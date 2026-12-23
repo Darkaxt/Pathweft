@@ -129,6 +129,15 @@ impl ComputeClock {
         false
     }
 
+    /// Ends once a limit is passed. The interrupt handler runs only while JavaScript does; a script waiting for something that
+    /// never comes is found here.
+    async fn run_out(&self) -> Refusal {
+        while !self.should_interrupt() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Refusal::Other("The host script took too long".into())
+    }
+
     fn interrupt_reason(&self) -> Option<&'static str> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).interrupted
     }
@@ -524,12 +533,10 @@ async fn run_call_inner(
                 .eval(invoke)
                 .catch(&ctx)
                 .map_err(|e| caught_to_refusal(&ctx, e, &clock))?;
-            let out: String = promise
-                .into_future()
-                .await
-                .catch(&ctx)
-                .map_err(|e| caught_to_refusal(&ctx, e, &clock))?;
-            Ok(out)
+            tokio::select! {
+                out = promise.into_future::<String>() => out.catch(&ctx).map_err(|e| caught_to_refusal(&ctx, e, &clock)),
+                late = clock.run_out() => Err(late),
+            }
         })
         .await;
 
@@ -637,15 +644,24 @@ fn install_helpers(
     .map_err(|e| e.to_string())?;
     globals.set("__pwSetCookie", set_cookie_fn).map_err(|e| e.to_string())?;
 
-    // The helpers below answer JSON; `{ "fail": text }` becomes a refusal with that text in PW_SHIM.
+    install_requests(ctx, web.clone(), clock, max_requests)?;
+    install_wait(ctx, hooks.clone(), call, clock, host_name)?;
+    install_captcha(ctx, web, hooks, call, clock, host_id, host_name)?;
+
+    // Assemble `globalThis.pw` in JS.
+    ctx.eval::<(), _>(PW_SHIM).map_err(|e| e.to_string())
+}
+
+// The helpers below answer JSON; `{ "fail": text }` becomes a refusal with that text in PW_SHIM.
+
+fn install_requests(ctx: &Ctx<'_>, web: Option<Arc<dyn Web>>, clock: &Arc<ComputeClock>, max_requests: usize) -> Result<(), String> {
     let req_count = Arc::new(AtomicUsize::new(0));
-    let web_req = web.clone();
-    let clock_req = Arc::clone(clock);
+    let clock = Arc::clone(clock);
     let req_fn = Function::new(
         ctx.clone(),
         Async(move |method: String, addr: String, form_json: String, opts_json: String| {
-            let web = web_req.clone();
-            let clock = Arc::clone(&clock_req);
+            let web = web.clone();
+            let clock = Arc::clone(&clock);
             let over = req_count.fetch_add(1, Ordering::Relaxed) >= max_requests;
             async move {
                 let Some(web) = web else { return fail("No network here") };
@@ -667,17 +683,18 @@ fn install_helpers(
         }),
     )
     .map_err(|e| e.to_string())?;
-    globals.set("__pwReq", req_fn).map_err(|e| e.to_string())?;
+    ctx.globals().set("__pwReq", req_fn).map_err(|e| e.to_string())
+}
 
-    let hooks_w = hooks.clone();
-    let clock_w = Arc::clone(clock);
-    let hname_w = host_name.to_string();
+fn install_wait(ctx: &Ctx<'_>, hooks: Option<Arc<dyn DirectHooks>>, call: CallKind, clock: &Arc<ComputeClock>, host_name: &str) -> Result<(), String> {
+    let clock = Arc::clone(clock);
+    let hname = host_name.to_string();
     let wait_fn = Function::new(
         ctx.clone(),
         Async(move |secs: f64, why: Option<String>| {
-            let hooks = hooks_w.clone();
-            let clock = Arc::clone(&clock_w);
-            let hname = hname_w.clone();
+            let hooks = hooks.clone();
+            let clock = Arc::clone(&clock);
+            let hname = hname.clone();
             async move {
                 let (CallKind::Direct, Some(hooks)) = (call, hooks) else { return fail("The host script waited outside a download") };
                 if !(0.0..=f64::from(MAX_WAIT_SECS)).contains(&secs) {
@@ -694,21 +711,29 @@ fn install_helpers(
         }),
     )
     .map_err(|e| e.to_string())?;
-    globals.set("__pwWait", wait_fn).map_err(|e| e.to_string())?;
+    ctx.globals().set("__pwWait", wait_fn).map_err(|e| e.to_string())
+}
 
-    let hooks_c = hooks;
-    let web_cap = web;
-    let clock_c = Arc::clone(clock);
-    let hid_c = host_id.to_string();
-    let hname_c = host_name.to_string();
+fn install_captcha(
+    ctx: &Ctx<'_>,
+    web: Option<Arc<dyn Web>>,
+    hooks: Option<Arc<dyn DirectHooks>>,
+    call: CallKind,
+    clock: &Arc<ComputeClock>,
+    host_id: &str,
+    host_name: &str,
+) -> Result<(), String> {
+    let clock = Arc::clone(clock);
+    let hid = host_id.to_string();
+    let hname = host_name.to_string();
     let cap_fn = Function::new(
         ctx.clone(),
         Async(move |spec_json: String| {
-            let hooks = hooks_c.clone();
-            let web = web_cap.clone();
-            let clock = Arc::clone(&clock_c);
-            let hid = hid_c.clone();
-            let hname = hname_c.clone();
+            let hooks = hooks.clone();
+            let web = web.clone();
+            let clock = Arc::clone(&clock);
+            let hid = hid.clone();
+            let hname = hname.clone();
             async move {
                 let (CallKind::Direct, Some(hooks), Some(web)) = (call, hooks, web) else {
                     return fail("The host script asked for a CAPTCHA outside a download");
@@ -734,10 +759,7 @@ fn install_helpers(
         }),
     )
     .map_err(|e| e.to_string())?;
-    globals.set("__pwCaptcha", cap_fn).map_err(|e| e.to_string())?;
-
-    // Assemble `globalThis.pw` in JS.
-    ctx.eval::<(), _>(PW_SHIM).map_err(|e| e.to_string())
+    ctx.globals().set("__pwCaptcha", cap_fn).map_err(|e| e.to_string())
 }
 
 fn fail(text: impl Into<String>) -> String {
@@ -751,7 +773,7 @@ fn page_json(resp: &Resp) -> String {
 
 const PW_SHIM: &str = r#"
 const __refusal = (kind, text, seconds) =>
-    Object.assign(new Error(text ?? kind), { __pwRefusal: { kind, text: text ?? "", seconds: seconds ?? 0 } });
+    Object.assign(new Error(text ?? kind), { refusal: { kind, text: text ?? "", seconds: seconds ?? 0 } });
 const __answer = text => {
     const r = JSON.parse(text);
     if (r.fail !== undefined) throw __refusal("error", r.fail);
@@ -849,7 +871,7 @@ fn caught_to_refusal(ctx: &Ctx<'_>, err: CaughtError<'_>, clock: &ComputeClock) 
     };
     if let Some(val) = val_opt {
         if let Some(obj) = val.as_object() {
-            if let Ok(r_val) = obj.get::<_, Object<'_>>("__pwRefusal") {
+            if let Ok(r_val) = obj.get::<_, Object<'_>>("refusal") {
                 let kind: String = r_val.get("kind").unwrap_or_default();
                 let text: String = r_val.get("text").unwrap_or_default();
                 let secs: u32 = r_val.get("seconds").unwrap_or(0);
@@ -927,7 +949,7 @@ pub fn parse_direct(v: Json) -> Result<Direct, Refusal> {
     let url = obj
         .get("url")
         .and_then(Json::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
         .ok_or_else(|| Refusal::Other("Host script did not return a download link".into()))?
         .to_string();
     let headers = obj

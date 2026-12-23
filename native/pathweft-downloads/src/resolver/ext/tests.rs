@@ -162,6 +162,18 @@ async fn a_dropped_call_ends_its_script() {
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// HOST-01: a script that waits for something that never comes ends too, though none of its code runs meanwhile.
+#[tokio::test]
+async fn a_script_that_waits_for_nothing_ends() {
+    let web = Pages::new([]);
+    let url = Url::parse("https://a.example/1").unwrap();
+    let src = r#"host({ id: "t", name: "T", version: 1, domains: ["a.example"], async list() { await new Promise(() => {}); } });"#;
+    let limits = Limits { compute: Duration::from_millis(300), ..Limits::default() };
+    let call = run_call("t", "T", src, Arc::new(HashMap::new()), CallKind::List, &web, &url, None, None, limits);
+    let err = tokio::time::timeout(Duration::from_secs(10), call).await.expect("the call ends").unwrap_err();
+    assert!(err.to_string().contains("took too long"), "got: {err}");
+}
+
 struct TestHooks {
     cancel: watch::Receiver<bool>,
     captcha_rx: Mutex<Option<oneshot::Receiver<Option<String>>>>,

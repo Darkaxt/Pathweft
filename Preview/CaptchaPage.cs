@@ -22,7 +22,7 @@ internal sealed class CaptchaPage : IDisposable
     CoreWebView2Environment environment;
     Stream response;
     string profile;
-    bool started, first = true;
+    bool started, first = true, served;
 
     internal WebView2 View { get; } = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x16, 0x1B, 0x24) };
 
@@ -92,7 +92,9 @@ internal sealed class CaptchaPage : IDisposable
             settings.AreHostObjectsAllowed = false; settings.AreDefaultScriptDialogsEnabled = false; settings.AreDevToolsEnabled = false; settings.IsStatusBarEnabled = false;
             settings.AreDefaultContextMenusEnabled = false; settings.AreBrowserAcceleratorKeysEnabled = false; settings.IsPasswordAutosaveEnabled = false; settings.IsGeneralAutofillEnabled = false;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Document);
-            core.WebResourceRequested += (_, e) => { if (e.Request.Uri == new Uri(address).AbsoluteUri) e.Response = Page(); };
+            // The first document asked for is its own page, however the browser writes the address: the host's page never loads here.
+            core.WebResourceRequested += (_, e) => { if (served) return; served = true; e.Response = Page(); };
+            core.NavigationCompleted += (_, _) => { if (served || closed.IsCancellationRequested) return; core.Stop(); failed("The CAPTCHA could not be shown."); };
             core.NavigationStarting += (_, e) => { e.Cancel = !first; first = false; }; // only its own page, once
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;

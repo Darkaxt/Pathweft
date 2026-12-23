@@ -131,5 +131,44 @@
       }
     ],
     "error": { "kind": "error" }
+  },
+  {
+    "name": "list project leaves out a file that is gone",
+    "call": "list",
+    "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+        "text": "<meta name=\"description\" content=\"Show files in the project My Pack (0123456789abcdef0123456789abcdef)\"><a href=\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\">f1</a><a href=\"/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\">f2</a>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": 404,
+        "text": "<p>Not found</p>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "text": "<input name=\"_csrf_token\" value=\"t2\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://multiup.io/en/mirror/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "form": {
+          "_csrf_token": "t2"
+        },
+        "text": "<button link=\"https://1fichier.com/?part2\" validity=\"valid\">1Fichier</button>"
+      }
+    ],
+    "result": {
+      "package": "My Pack",
+      "files": [],
+      "folders": [],
+      "links": [
+        "https://1fichier.com/?part2"
+      ]
+    }
   }
 ]

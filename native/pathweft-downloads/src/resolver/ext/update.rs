@@ -42,6 +42,18 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// Folders an update left behind when the service was ended in the middle of it.
+fn clear_leftovers(data_dir: &Path) {
+    let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 3600));
+    for e in std::fs::read_dir(data_dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with("hosts-update.tmp-") || name.starts_with("hosts-update.bak-")) && old(&e) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Download and verify updated host scripts into `<data_dir>/hosts-update`.
 pub async fn update_hosts(
     web: &dyn Web,
@@ -103,6 +115,7 @@ pub async fn update_hosts(
     staged.push(("index.json".into(), index_resp.body));
 
     // Write every verified file into a temporary directory, then swap into `hosts-update`.
+    clear_leftovers(data_dir);
     let nonce = hex::encode(rand::random::<[u8; 6]>());
     let tmp_dir = data_dir.join(format!("hosts-update.tmp-{nonce}"));
     let bak_dir = data_dir.join(format!("hosts-update.bak-{nonce}"));

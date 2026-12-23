@@ -367,6 +367,34 @@ impl RealWeb {
         Self { clients: self.clients.clone(), byparr: self.byparr.clone(), public_only: true, jar: Arc::clone(&self.jar) }
     }
 
+    /// DL-13: whether an address, by itself or by what its name stands for, is on the internet. None: the name is not known here.
+    async fn is_public(&self, url: &Url) -> Option<bool> {
+        if self.is_test_target(url) {
+            return Some(true);
+        }
+        if is_private_host(url) {
+            return Some(false);
+        }
+        let (host, port) = (url.host_str().unwrap_or(""), url.port_or_known_default().unwrap_or(443));
+        let found: Vec<SocketAddr> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port)).await.ok()?.collect();
+        (!found.is_empty()).then(|| found.iter().all(|a| !is_private(a.ip())))
+    }
+
+    /// DL-13: a link a host gave for a file must not reach this PC or the local network, also when the engine opens it.
+    pub async fn refuse_private(&self, address: &str) -> Result<(), String> {
+        let url = Url::parse(address).map_err(|_| "Not a usable address".to_string())?;
+        match self.is_public(&url).await {
+            Some(false) => Err("The link points at this PC or the local network".into()),
+            None if self.clients.proxied => Err("The link's name has no public address".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The server on this PC that answers for the made-up hosts of a check; there is none outside the checks.
+    fn is_test_target(&self, url: &Url) -> bool {
+        self.clients.routes.values().any(|base| Url::parse(base).is_ok_and(|b| b.origin() == url.origin()))
+    }
+
     fn jar(&self) -> std::sync::MutexGuard<'_, Jar> {
         self.jar.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -382,23 +410,16 @@ impl RealWeb {
                 return Err(err.clone());
             }
         }
-        if route.is_none() && self.public_only && is_private_host(url) {
+        let guarded = self.public_only && route.is_none() && !self.is_test_target(url);
+        if guarded && is_private_host(url) {
             return Err("The link points at this PC or the local network".into());
         }
-        if route.is_none() && self.public_only && self.clients.proxied {
+        if guarded && self.clients.proxied && self.is_public(url).await != Some(true) {
             // DL-13: a page's link must not reach the local network through the proxy either. A name this PC cannot resolve is not
             // opened: the proxy might know a private address for it.
-            let host = url.host_str().unwrap_or("");
-            let port = url.port_or_known_default().unwrap_or(443);
-            let public = match tokio::net::lookup_host((host.trim_matches(['[', ']']), port)).await {
-                Ok(found) => { let all: Vec<SocketAddr> = found.collect(); !all.is_empty() && all.iter().all(|a| !is_private(a.ip())) }
-                Err(_) => false,
-            };
-            if !public {
-                return Err("The link's name has no public address".into());
-            }
+            return Err("The link's name has no public address".into());
         }
-        let client = if self.public_only && route.is_none() { &self.clients.public } else { &self.clients.any };
+        let client = if guarded { &self.clients.public } else { &self.clients.any };
         let address = match &route {
             Some(base) => {
                 let tail = &url[url::Position::BeforePath..url::Position::AfterQuery];
@@ -588,6 +609,20 @@ mod tests {
         ] {
             assert_eq!(is_private_host(&Url::parse(address).unwrap()), private, "{address}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_hosts_link_never_points_home() {
+        let web = |routes: &[(&str, &str)]| RealWeb::new(Clients::new(routes.iter().map(|(h, b)| (h.to_string(), b.to_string())).collect()).unwrap(), None).public();
+        let real = web(&[]);
+        for address in ["http://127.0.0.1:81/f", "http://192.168.1.1/f", "http://nas.local/f", "http://localhost/f", "not an address"] {
+            assert!(real.refuse_private(address).await.is_err(), "{address}");
+            assert!(real.send(Req::get(address)).await.is_err(), "{address}");
+        }
+        assert!(real.refuse_private("https://8.8.8.8/f").await.is_ok());
+        let test = web(&[("host.example", "http://127.0.0.1:81")]);
+        assert!(test.refuse_private("http://127.0.0.1:81/f").await.is_ok());
+        assert!(test.refuse_private("http://127.0.0.1:82/f").await.is_err());
     }
 
     #[test]
