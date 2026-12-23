@@ -132,7 +132,7 @@ internal sealed class RunningApps : IRunningApps
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
-    static string ImagePath(int pid)
+    internal static string ImagePath(int pid)
     {
         IntPtr handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
         if (handle == IntPtr.Zero) return null;

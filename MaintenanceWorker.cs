@@ -278,6 +278,7 @@ internal static class MaintenanceWorker
         if(request.Action=="process-metadata")
             return JsonSerializer.Serialize(PerformanceProcessMetadataReader.ReadElevated(JsonSerializer.Deserialize<PerformanceProcessIdentity[]>(request.Id)??throw new InvalidDataException("Missing process identities"),cancel));
         if(request.Action=="reinstall-pawnio")return JsonSerializer.Serialize(await Task.Run(()=>PawnIoMaintenance.Execute(cancel),cancel));
+        if(request.Action=="lenovo-programs")return await Task.Run(()=>FileExplorer.Thermals.LenovoPrograms.Elevated(request.Id,request.Journal),cancel);
         if(request.Action=="install-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Install(),cancel));
         if(request.Action=="remove-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Remove(),cancel));
         if(request.Action=="restore-point")return await WindowsAction("RestorePoint",cancel:cancel);

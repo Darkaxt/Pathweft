@@ -501,6 +501,7 @@ internal static class MaintenanceStartup
     {
         readonly List<object> owned=new();readonly dynamic scheduler;
         internal dynamic Root=>Own(scheduler.GetFolder("\\"));
+        internal dynamic Folder(string path)=>Own(scheduler.GetFolder(path));
         internal TaskSession(){scheduler=Own(Activator.CreateInstance(System.Type.GetTypeFromProgID("Schedule.Service",true)));try{scheduler.Connect();}catch{Dispose();throw;}}
         internal dynamic Own(object value){if(value!=null)owned.Add(value);return value;}
         internal void Each(Action<dynamic,TaskSession> visit,CancellationToken cancel,Action<string,Exception> unavailable=null)

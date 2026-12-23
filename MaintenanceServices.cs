@@ -95,7 +95,7 @@ internal static class MaintenanceServices
         records[id]=records[id] with{Phase="applied"};Maintenance.Save(records,journal);
         return changed.State==1?"Service stopped and startup disabled.":"Startup disabled; stop requested. Current state: "+changed.Label+".";
     }
-    static void Configure(string name,uint start,bool delayed,bool stop)
+    internal static void Configure(string name,uint start,bool delayed,bool stop)
     {
         IntPtr manager=OpenSCManager(null,null,1);if(manager==IntPtr.Zero)throw new Win32Exception();IntPtr service=IntPtr.Zero;
         try
@@ -108,6 +108,17 @@ internal static class MaintenanceServices
         }
         finally{if(service!=IntPtr.Zero)CloseServiceHandle(service);CloseServiceHandle(manager);}
     }
+    internal static void StartNow(string name)
+    {
+        IntPtr manager=OpenSCManager(null,null,1);if(manager==IntPtr.Zero)throw new Win32Exception();IntPtr service=IntPtr.Zero;
+        try
+        {
+            service=OpenService(manager,name,16);if(service==IntPtr.Zero)throw new Win32Exception();
+            if(!StartService(service,0,IntPtr.Zero)&&Marshal.GetLastWin32Error()!=1056)throw new Win32Exception();
+        }
+        finally{if(service!=IntPtr.Zero)CloseServiceHandle(service);CloseServiceHandle(manager);}
+    }
+    [DllImport("advapi32.dll",EntryPoint="StartServiceW",SetLastError=true)]static extern bool StartService(IntPtr service,uint count,IntPtr arguments);
     [StructLayout(LayoutKind.Sequential)]struct Status{public uint Type,State,Controls,Exit,Specific,Checkpoint,Hint;}
     [StructLayout(LayoutKind.Sequential)]struct Configuration{public uint Type,Start,Error;public IntPtr Binary,Group;public uint Tag;public IntPtr Dependencies,Account,Display;}
     [StructLayout(LayoutKind.Sequential)]struct ServiceEntry{public IntPtr Name,Display;public Status Status;public uint ProcessId,Flags;}
