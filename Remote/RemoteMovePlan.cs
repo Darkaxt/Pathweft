@@ -117,7 +117,7 @@ internal static class RemoteMoveEngine
             {
                 token.ThrowIfCancellationRequested();
                 string rel = relative + "/" + item.Name;
-                result.Members.Add(new Member { Source = RemoteConnections.Resolve(root).Address(item.Path), Relative = rel, IsDir = item.IsDir, Size = Math.Max(0, item.Size), Top = top });
+                result.Members.Add(new Member { Source = fs.Connection.Address(item.Path), Relative = rel, IsDir = item.IsDir, Size = Math.Max(0, item.Size), Top = top });
                 if (item.IsDir) WalkRemote(fs, root, item.Path, rel, top);
             }
         }
