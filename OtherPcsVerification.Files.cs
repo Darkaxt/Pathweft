@@ -41,6 +41,8 @@ public partial class MainWindow
         fakeFs.AddFile("/box/Case.txt", "upper");
         fakeFs.AddFile("/box/case.txt", "lower");
         fakeFs.AddFile("/box/unreadable.txt", "secret", failDownload: true);
+        fakeFs.AddFile("/box/nosize.txt", "unknown-size", unknownSize: true);
+        fakeFs.AddFile("/box/changing.txt", "v1", mutateOnDownload: "v2-changed");
         fakeFs.AddDir("/box/denied", failList: true);
         fakeFs.InjectOnSecondList("/box", new RemoteItem("arrived.txt", "/box/arrived.txt", false, 4, DateTime.UtcNow));
 
@@ -63,6 +65,12 @@ public partial class MainWindow
             check(fakeFs.Has("/box/existing.txt") && fakeFs.Has("/box/Case.txt") && fakeFs.Has("/box/case.txt")
                   && fakeFs.Has("/box/unreadable.txt") && fakeFs.Has("/box/denied") && fakeFs.Has("/box"),
                 "PC-01: skipped, case siblings, unreadable, unlistable and non-empty parent folder stayed");
+            check(File.Exists(Path.Combine(dest, "box", "nosize.txt")) && fakeFs.Has("/box/nosize.txt")
+                  && res.Errors.Any(e => e.Contains("the server does not tell its size", StringComparison.Ordinal)),
+                "PC-01: unknown remote size copies but keeps source on move");
+            check(fakeFs.Has("/box/changing.txt")
+                  && res.Errors.Any(e => e.Contains("changed during the transfer", StringComparison.Ordinal)),
+                "PC-01: source changed during transfer stays and is named");
             check(!fakeFs.AnyRecursiveDelete,
                 "PC-01: move never called recursive delete on source");
             check(res.Errors.Count > 0,
@@ -88,20 +96,23 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(left, "same.txt"), "1");
         File.WriteAllText(Path.Combine(right, "same.txt"), "1");
 
-        // CompareEntryLists with case siblings in exact-case mode.
+        // CompareEntryLists: Photo.jpg vs photo.jpg (unambiguous) matches ignoring case;
+        // Note.txt + note.txt (ambiguous siblings) matches exact names and leaves leftover unselected.
         var now = DateTime.UtcNow;
         var lEntries = new List<Entry>
         {
+            new() { Name = "Photo.jpg", Path = Path.Combine(left, "Photo.jpg"), Size = 10, Modified = now },
             new() { Name = "Note.txt", Path = Path.Combine(left, "Note.txt"), Size = 5, Modified = now },
             new() { Name = "note.txt", Path = Path.Combine(left, "note.txt"), Size = 6, Modified = now },
         };
         var rEntries = new List<Entry>
         {
+            new() { Name = "photo.jpg", Path = Path.Combine(right, "photo.jpg"), Size = 10, Modified = now },
             new() { Name = "Note.txt", Path = Path.Combine(right, "Note.txt"), Size = 5, Modified = now },
         };
-        var (ld, rd) = CompareEntryLists(lEntries, rEntries, exactCase: true);
-        check(ld.Contains("note.txt") && !ld.Contains("Note.txt") && rd.Count == 0,
-            "PC-02: compare keeps case siblings apart when exact case applies");
+        var (ld, rd) = CompareEntryLists(lEntries, rEntries);
+        check(!ld.Contains("Photo.jpg") && !rd.Contains("photo.jpg") && !ld.Contains("Note.txt") && !ld.Contains("note.txt") && rd.Count == 0,
+            "PC-02: unambiguous names match ignoring case while case-sibling leftovers stay unselected");
 
         // Denied folder in FolderSync.Compare -> Not compared, no action.
         var dirInfo = new DirectoryInfo(denied);
@@ -183,21 +194,26 @@ public partial class MainWindow
         {
             var initial = store.All;
             string err = store.Put("second");
-            check(initial.Count == 0 && err != null && err.Contains("Not saved yet", StringComparison.Ordinal) && store.HasUnsavedChanges,
-                "PC-04: locked list is not overwritten and reports Not saved yet");
+            check(initial.Count == 0 && err != null && err.Contains("Not saved yet", StringComparison.Ordinal) && store.HasUnsavedChanges && JsonStoreRegistry.PendingStoreCount > 0,
+                "PC-04: locked list is not overwritten, reports Not saved yet, and registers for retry");
         }
-        string flushErr = store.TryFlush();
+        // FlushAll (timer / exit path) merges and writes without needing another read first.
+        JsonStoreRegistry.FlushAll();
         var merged = store.All;
-        check(flushErr == null && merged.Contains("first") && merged.Contains("second"),
-            "PC-04: once readable, held change merges with earlier entries");
+        check(!store.HasUnsavedChanges && merged.Contains("first") && merged.Contains("second"),
+            "PC-04: registry flush merges held change with earlier entries once readable");
 
-        // Damaged file is backed up to .bad before writing a new one.
+        // Damaged files use .bad, .bad2 without overwriting the first .bad.
         string badFile = Path.Combine(work, "damaged.json");
-        File.WriteAllText(badFile, "{not valid json");
+        File.WriteAllText(badFile, "{first damaged");
         var badStore = new JsonStore<string>(() => badFile);
         _ = badStore.Put("recovered");
-        check(File.Exists(badFile + ".bad") && badStore.All.Contains("recovered"),
-            "PC-04: damaged file is kept aside as .bad before writing");
+        File.WriteAllText(badFile, "{second damaged");
+        badStore.Reload();
+        _ = badStore.Put("recovered2");
+        check(File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("first damaged")
+              && File.Exists(badFile + ".bad2"),
+            "PC-04: damaged files are kept aside under .bad then .bad2 without losing the oldest");
     }
 
     // PC-05: case siblings in a case-sensitive folder keep separate notes; reading, changing and clearing one leaves the other intact.
@@ -274,9 +290,22 @@ public partial class MainWindow
         catch (IOException) { threw = true; }
         check(threw && File.ReadAllText(Path.Combine(settings2, "data-root.txt")).Trim() == @"Z:\Missing\Pathweft",
             "PC-06: existing data-root.txt is never changed silently");
+
+        // User-picked folder on Windows system drive is rejected and asked again until a data drive folder is chosen.
+        string settings3 = Path.Combine(work, "s3");
+        Directory.CreateDirectory(settings3);
+        int pickStep = 0, rejectedCount = 0;
+        string pickedRoot = StartupStorage.SelectAndProvisionBulk(
+            settings3, @"C:\", Path.Combine(work, "sysfallback"), "S-1-5-21-test", drives,
+            tryProvision: p => p.StartsWith(@"F:\", StringComparison.OrdinalIgnoreCase),
+            chooseFolder: () => ++pickStep == 1 ? @"C:\BadChoice" : @"F:\PickedData",
+            notifyRejectedFolder: _ => rejectedCount++);
+        check(rejectedCount == 1 && pickedRoot.Equals(@"F:\PickedData", StringComparison.OrdinalIgnoreCase)
+              && File.ReadAllText(Path.Combine(settings3, "data-root.txt")).Trim() == pickedRoot,
+            "PC-06: picked folder on system drive is rejected and asked again");
     }
 
-    // PC-07: empty location.txt or damaged/locked settings.txt fails cleanly with IOException (Retry path), never overwriting settings.
+    // PC-07: empty location.txt, damaged settings.txt recovery with defaults, and hidden-start retry up to 60s.
     static void CheckPc07(string root, Action<bool, string> check)
     {
         string work = Path.Combine(root, "pc07");
@@ -287,14 +316,36 @@ public partial class MainWindow
         try { StartupStorage.ReadLocationPointer(loc, work); }
         catch (IOException) { emptyLocFailed = true; }
 
+        // Damaged settings.txt offers UseDefaults, backs up to .bad, and startup succeeds.
         string badSettings = Path.Combine(work, "settings.txt");
         File.WriteAllBytes(badSettings, [0, 1, 2, 3]);
-        bool damagedFailed = false;
-        try { StartupStorage.ReadSettingsLines(badSettings); }
-        catch (IOException) { damagedFailed = true; }
+        bool offeredDefaults = false;
+        bool recovered = StartupStorage.Initialize(
+            hidden: false,
+            askRecovery: (_, canUseDefaults) => { offeredDefaults = canUseDefaults; return StartupRecoveryChoice.UseDefaults; },
+            waitMs: _ => { },
+            loadAndPrepare: () => { _ = StartupStorage.ReadSettingsLines(badSettings); });
+        check(emptyLocFailed && offeredDefaults && recovered && File.Exists(badSettings + ".bad") && !File.Exists(badSettings),
+            "PC-07: damaged settings offers default-settings recovery, backs up to .bad, and starts");
 
-        check(emptyLocFailed && damagedFailed,
-            "PC-07: empty location pointer and damaged settings trigger startup recovery instead of crashing or resetting");
+        // Hidden start retries with waitMs for slow-waking drive, then prompts only after max attempts.
+        int waits = 0, hiddenPrompts = 0;
+        bool woke = StartupStorage.Initialize(
+            hidden: true,
+            askRecovery: (_, _) => { hiddenPrompts++; return StartupRecoveryChoice.Cancel; },
+            waitMs: _ => waits++,
+            loadAndPrepare: () => { if (waits < 3) throw new IOException("Drive waking"); });
+        check(woke && waits == 3 && hiddenPrompts == 0,
+            "PC-07: hidden start retries silently until slow-waking drive responds");
+
+        int failWaits = 0, failPrompts = 0;
+        bool gaveUp = StartupStorage.Initialize(
+            hidden: true,
+            askRecovery: (_, _) => { failPrompts++; return StartupRecoveryChoice.Cancel; },
+            waitMs: _ => failWaits++,
+            loadAndPrepare: () => throw new IOException("Drive still missing"));
+        check(!gaveUp && failWaits == StartupStorage.HiddenRetryMaxAttempts && failPrompts == 1,
+            "PC-07: hidden start shows recovery message after 60s of retries");
     }
 
     // PC-08: portable copy in drive root uses that drive's own Data folder.
@@ -321,14 +372,15 @@ public partial class MainWindow
     // Minimal in-memory IRemoteFileSystem fake for PC-01.
     sealed class FakeRemoteFs : IRemoteFileSystem
     {
-        readonly Dictionary<string, (bool IsDir, string Content, bool FailDownload, bool FailList)> items = new(StringComparer.Ordinal);
+        readonly Dictionary<string, (bool IsDir, string Content, bool FailDownload, bool FailList, bool UnknownSize, string MutateOnDownload, DateTime Modified)> items = new(StringComparer.Ordinal);
         readonly Dictionary<string, int> listCounts = new(StringComparer.Ordinal);
         readonly Dictionary<string, RemoteItem> secondListInject = new(StringComparer.Ordinal);
         public RemoteConnection Connection { get; } = new() { Id = "pc01-fake", Kind = "sftp", Host = "127.0.0.1", Port = 22, User = "test" };
         internal bool AnyRecursiveDelete { get; private set; }
 
-        internal void AddDir(string path, bool failList = false) => items[path] = (true, null, false, failList);
-        internal void AddFile(string path, string content, bool failDownload = false) => items[path] = (false, content, failDownload, false);
+        internal void AddDir(string path, bool failList = false) => items[path] = (true, null, false, failList, false, null, DateTime.UtcNow);
+        internal void AddFile(string path, string content, bool failDownload = false, bool unknownSize = false, string mutateOnDownload = null)
+            => items[path] = (false, content, failDownload, false, unknownSize, mutateOnDownload, DateTime.UtcNow);
         internal void InjectOnSecondList(string dir, RemoteItem item) => secondListInject[dir] = item;
         internal bool Has(string path) => items.ContainsKey(path);
 
@@ -339,14 +391,17 @@ public partial class MainWindow
             if (items.TryGetValue(norm, out var dir) && dir.FailList) throw new IOException("Access denied");
             listCounts[norm] = listCounts.GetValueOrDefault(norm) + 1;
             if (listCounts[norm] >= 2 && secondListInject.TryGetValue(norm, out var extra))
-                items[extra.Path] = (extra.IsDir, "late", false, false);
+                items[extra.Path] = (extra.IsDir, "late", false, false, false, null, DateTime.UtcNow);
 
             var result = new List<RemoteItem>();
             foreach (var (k, v) in items)
             {
                 if (k == norm) continue;
                 if (RemotePath.Parent(k) == norm)
-                    result.Add(new RemoteItem(RemotePath.Name(k), k, v.IsDir, v.IsDir ? 0 : (v.Content?.Length ?? 0), DateTime.UtcNow));
+                {
+                    long sz = v.IsDir ? 0 : v.UnknownSize ? -1 : (v.Content?.Length ?? 0);
+                    result.Add(new RemoteItem(RemotePath.Name(k), k, v.IsDir, sz, v.Modified));
+                }
             }
             return Task.FromResult(result);
         }
@@ -356,6 +411,8 @@ public partial class MainWindow
             if (!items.TryGetValue(norm, out var entry) || entry.FailDownload) throw new IOException("Cannot read remote file");
             File.WriteAllText(localFile, entry.Content);
             progress?.Report(entry.Content.Length);
+            if (entry.MutateOnDownload != null)
+                items[norm] = (false, entry.MutateOnDownload, false, false, entry.UnknownSize, null, entry.Modified.AddSeconds(5));
             return Task.CompletedTask;
         }
         public Task Upload(string localFile, string remotePath, bool replace, IProgress<long> progress, CancellationToken cancel)
@@ -363,11 +420,11 @@ public partial class MainWindow
             string norm = RemotePath.Normalize(remotePath);
             if (!replace && items.ContainsKey(norm)) throw new IOException("Already exists");
             string text = File.ReadAllText(localFile);
-            items[norm] = (false, text, false, false);
+            items[norm] = (false, text, false, false, false, null, DateTime.UtcNow);
             progress?.Report(text.Length);
             return Task.CompletedTask;
         }
-        public Task CreateFolder(string path, CancellationToken cancel) { items[RemotePath.Normalize(path)] = (true, null, false, false); return Task.CompletedTask; }
+        public Task CreateFolder(string path, CancellationToken cancel) { items[RemotePath.Normalize(path)] = (true, null, false, false, false, null, DateTime.UtcNow); return Task.CompletedTask; }
         public Task Delete(string path, bool isDir, bool recursive, CancellationToken cancel)
         {
             if (recursive) AnyRecursiveDelete = true;
