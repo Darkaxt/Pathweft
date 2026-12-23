@@ -89,9 +89,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
             subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
-            buttons[i].Margin=new Thickness(0,0,i==Folder?0:tight?4:10,0);
         }
-        if(now!=density){DensifyNetworkWidgets(ActualWidth<900,tight);DensifyThermalsCard(compact,tight);DensifyBatteryCard(compact,tight);}
+        if(now!=density){UpdateCardMargins(tight);DensifyNetworkWidgets(ActualWidth<900,tight);DensifyThermalsCard(compact,tight);DensifyBatteryCard(compact,tight);}
         density=now;
         Refresh();
     }

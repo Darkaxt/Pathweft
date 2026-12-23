@@ -7,7 +7,8 @@ using FileExplorer.Thermals;
 
 namespace FileExplorer.Overlay;
 
-internal sealed record OsdPosition(double X, double Y);
+/// Position in physical pixels relative to the display's working area.
+internal sealed record OsdPosition(int X, int Y);
 
 internal sealed record OsdConfig
 {
@@ -26,7 +27,7 @@ internal sealed record OsdConfig
     public int CpuHot { get; init; } = 85;
     public int GpuWarn { get; init; } = 75;
     public int GpuHot { get; init; } = 83;
-    public string GpuKey { get; init; } = "";
+    public string LastDisplay { get; init; } = "";
     public string[] Items { get; init; } = DefaultItems;
     public Dictionary<string, OsdPosition> Positions { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -39,7 +40,7 @@ internal sealed record OsdConfig
         var pos = new Dictionary<string, OsdPosition>(StringComparer.OrdinalIgnoreCase);
         if (Positions != null)
             foreach (var (k, v) in Positions)
-                if (!string.IsNullOrWhiteSpace(k) && v != null && double.IsFinite(v.X) && double.IsFinite(v.Y))
+                if (!string.IsNullOrWhiteSpace(k) && v != null)
                     pos[k] = v;
         return this with
         {
@@ -55,7 +56,7 @@ internal sealed record OsdConfig
             CpuHot = Math.Clamp(CpuHot, 40, 110),
             GpuWarn = Math.Clamp(GpuWarn, 40, 110),
             GpuHot = Math.Clamp(GpuHot, 40, 110),
-            GpuKey = GpuKey ?? "",
+            LastDisplay = LastDisplay ?? "",
             Items = items,
             Positions = pos,
         };
@@ -66,11 +67,13 @@ internal sealed record OsdConfig
 }
 
 /// OSD-01: reads and writes osd.json whole and atomically, keeping a damaged file beside the new one (osd.json.bad).
+/// Only a JsonException marks the file damaged; transient I/O or sharing errors keep the last good values.
 internal static class OsdSettings
 {
     internal const string FileName = "osd.json";
     internal static string FilePath => Path.Combine(Settings.Dir, FileName);
     private static readonly object gate = new();
+    private static OsdConfig lastGood;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -83,27 +86,26 @@ internal static class OsdSettings
         lock (gate)
         {
             string path = FilePath;
-            if (!File.Exists(path)) return new OsdConfig().Normalize();
-            try
-            {
-                string text = File.ReadAllText(path);
-                var cfg = JsonSerializer.Deserialize<OsdConfig>(text, Json);
-                if (cfg != null) return cfg.Normalize();
-            }
+            if (!File.Exists(path)) return lastGood = new OsdConfig().Normalize();
+            string text;
+            try { text = File.ReadAllText(path); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                try
+                try { Thread.Sleep(50); text = File.ReadAllText(path); }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
                 {
-                    Thread.Sleep(50);
-                    var cfg = JsonSerializer.Deserialize<OsdConfig>(File.ReadAllText(path), Json);
-                    if (cfg != null) return cfg.Normalize();
+                    return lastGood ?? new OsdConfig().Normalize();
                 }
-                catch { /* fall through to backup if damaged */ }
+            }
+            try
+            {
+                var cfg = JsonSerializer.Deserialize<OsdConfig>(text, Json);
+                if (cfg != null) return lastGood = cfg.Normalize();
             }
             catch (JsonException) { }
 
             PreserveDamaged(path);
-            return new OsdConfig().Normalize();
+            return lastGood = new OsdConfig().Normalize();
         }
     }
 
@@ -117,6 +119,7 @@ internal static class OsdSettings
             string temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(normalized, Json));
             File.Move(temp, path, overwrite: true);
+            lastGood = normalized;
         }
     }
 

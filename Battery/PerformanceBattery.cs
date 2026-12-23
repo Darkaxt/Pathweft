@@ -75,7 +75,6 @@ internal sealed partial class PerformancePanel
         batteryValue.FontSize = tight ? 11 : compact ? 16 : 20; batteryValue.Margin = new Thickness(compact ? 0 : 5, 0, 0, 0);
         batterySubtitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         batteryCard.Padding = tight ? new Thickness(6, 9, 6, 9) : new Thickness(12, 9, 14, 9);
-        batteryCard.Margin = new Thickness(tight ? 4 : 10, 0, 0, 0);
     }
 
     async Task PollBatteryAsync()
@@ -87,8 +86,11 @@ internal sealed partial class PerformancePanel
         if (disposed || snap == null) return;
         batterySnapshot = snap;
         bool hasBattery = snap.Batteries.Length > 0;
-        if (hasBattery && !cards.Children.Contains(batteryCard)) { cards.Children.Add(batteryCard); cards.Columns = cards.Children.Count; Densify(); }
-        else if (!hasBattery && cards.Children.Contains(batteryCard)) { cards.Children.Remove(batteryCard); cards.Columns = cards.Children.Count; Densify(); if (selected == Battery) Select(-1); }
+        if (hasBattery != IsCardAvailable("battery"))
+        {
+            ShowCard("battery", hasBattery);
+            if (!hasBattery && selected == Battery) Select(-1);
+        }
         if (!hasBattery) return;
 
         var first = snap.Batteries[0];

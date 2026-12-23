@@ -425,8 +425,8 @@ internal sealed class Sampler
             return Program.ActiveLamps?.Dispatch(request) ?? throw new RequestException("unknown op");
         if (operation == "lights_screen") return Program.ActiveScreen?.Dispatch(request) ?? throw new RequestException("unknown op");
         // OSD-03: real-time ETW frame-rate session.
-        if (operation is "frames_start" or "frames" or "frames_stop")
-            return Program.ActiveFrames?.Dispatch(request) ?? new { ok = true, fps = (double?)null, low = (double?)null, ms = (double?)null };
+        if (operation is "frames_start" or "frames" or "frames_stop" or "frames_selftest")
+            return Program.ActiveFrames?.Dispatch(request) ?? new { ok = true, active = false, fps = (double?)null, low = (double?)null, ms = (double?)null };
         // THERM-36, THERM-37: the drives the drive watch read, and the tracked media error counts; read-only.
         if (request.GetProperty("op").GetString() == "drives")
             return DriveWatch.Current?.Answer() ?? new { ok = true, drives = Array.Empty<object>(), tracked = Array.Empty<object>() };

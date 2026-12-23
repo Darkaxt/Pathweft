@@ -11,8 +11,8 @@ using Microsoft.Win32;
 namespace FileExplorer.Overlay;
 
 /// OSD-01, OSD-03: hosts the on-screen display in Pathweft's helper (Agent.cs).
-/// Polls the hardware service and ETW frames only while visible and the display is on;
-/// supports "only while a game runs", a global show/hide shortcut, and automation steps.
+/// Always started in the helper (with no window, timer or game source until needed);
+/// polls the hardware service and ETW frames only while visible and the display is on.
 internal sealed class OsdHost : NativeWindow, IDisposable
 {
     private const int HotkeyId = 0x504F;
@@ -32,6 +32,7 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     internal static OsdHost Current { get; private set; }
     internal static void Start() { if (Current == null) { Current = new OsdHost(); Current.Begin(); } }
     internal static void Stop() { Current?.Dispose(); Current = null; }
+    internal static bool ShortcutConflict => Current?.shortcutConflict == true;
 
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer poll;
@@ -43,12 +44,23 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private OsdWindow window;
     private IntPtr powerNotify;
     private bool hotkeyRegistered;
+    private bool shortcutConflict;
     private bool displayOn = true;
     private bool gameRunning;
+    private bool fahrenheit;
     private bool? manualOverride;
     private int? trackedPid;
+    private long lastFrameStartStamp;
+    private long lastTopmostStamp;
     private bool busy;
     private bool disposed;
+
+#if DEBUG
+    internal bool ShouldShowForVerification => ShouldShow;
+    internal void ApplyForVerification() => Apply();
+    internal void SetGameRunningForVerification(bool running) { gameRunning = running; SyncVisibility(); }
+    internal void SimulateMoveForVerification(string display, OsdPosition pos) => SaveMovedPosition(display, pos);
+#endif
 
     internal OsdHost()
     {
@@ -62,8 +74,9 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         Guid guid = GuidConsoleDisplayState;
         powerNotify = RegisterPowerSettingNotification(Handle, ref guid, 0);
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        fahrenheit = ThermalsSettings.Read().Fahrenheit;
         osdWatcher = OsdSettings.Watch(Apply);
-        thermalsWatcher = new ThermalsSettingsWatcher(Apply);
+        thermalsWatcher = new ThermalsSettingsWatcher(() => fahrenheit = ThermalsSettings.Read().Fahrenheit);
         Apply();
     }
 
@@ -79,8 +92,11 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private void Apply()
     {
         if (disposed) return;
+        var prev = config;
         config = OsdSettings.Read();
-        manualOverride = null;
+        // Reset manual override only when Enabled or OnlyInGames changed (never when dragging saves a position).
+        if (config.Enabled != prev.Enabled || config.OnlyInGames != prev.OnlyInGames)
+            manualOverride = null;
         poll.Interval = TimeSpan.FromMilliseconds(config.RefreshMs);
         BindHotkey();
         SyncGameSource();
@@ -90,9 +106,13 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private void BindHotkey()
     {
         if (hotkeyRegistered) { UnregisterHotKey(Handle, HotkeyId); hotkeyRegistered = false; }
+        shortcutConflict = false;
         if (string.IsNullOrWhiteSpace(config.Shortcut)) return;
         if (CoolerHotkeys.Parse(config.Shortcut) is { } key)
+        {
             hotkeyRegistered = RegisterHotKey(Handle, HotkeyId, key.Modifiers | 0x4000, key.Key);
+            shortcutConflict = !hotkeyRegistered;
+        }
     }
 
     private void SyncGameSource()
@@ -100,8 +120,9 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         bool needGame = config.Enabled && config.OnlyInGames;
         if (needGame && gameSource == null)
         {
+            var gameStarted = new AutomationPart("game.started", []);
             gameSource = new ProcessEventSource();
-            gameSource.Start([new AutomationPart("game.started", []), new AutomationPart("game.stopped", [])], sig =>
+            gameSource.Start([gameStarted, new AutomationPart("game.stopped", [])], sig =>
             {
                 bool running = sig.Kind == "game.started";
                 dispatcher.BeginInvoke(() =>
@@ -110,6 +131,8 @@ internal sealed class OsdHost : NativeWindow, IDisposable
                     SyncVisibility();
                 });
             });
+            // A game already running when the display starts gives no edge event: seed from Holds().
+            gameRunning = gameSource.Holds(gameStarted) == true;
         }
         else if (!needGame && gameSource != null)
         {
@@ -121,18 +144,20 @@ internal sealed class OsdHost : NativeWindow, IDisposable
 
     private bool ShouldShow => !disposed && displayOn && (manualOverride ?? (config.Enabled && (!config.OnlyInGames || gameRunning)));
 
+    private void SaveMovedPosition(string display, OsdPosition pos)
+    {
+        OsdSettings.Update(c =>
+        {
+            var positions = new Dictionary<string, OsdPosition>(c.Positions, StringComparer.OrdinalIgnoreCase) { [display] = pos };
+            return c with { LastDisplay = display, Positions = positions };
+        });
+    }
+
     private void SyncVisibility()
     {
         if (ShouldShow)
         {
-            if (window == null)
-            {
-                window = new OsdWindow((display, pos) => OsdSettings.Update(c =>
-                {
-                    var positions = new Dictionary<string, OsdPosition>(c.Positions, StringComparer.OrdinalIgnoreCase) { [display] = pos };
-                    return c with { Positions = positions };
-                }));
-            }
+            window ??= new OsdWindow(SaveMovedPosition);
             window.ApplyConfig(config);
             if (!window.IsVisible && ThermalsHost.LaunchesForVerificationOff) window.Show();
             if (!poll.IsEnabled) { poll.Start(); _ = PollAsync(); }
@@ -151,6 +176,12 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         busy = true;
         try
         {
+            if (window != null && (lastTopmostStamp == 0 || Stopwatch.GetElapsedTime(lastTopmostStamp) >= TimeSpan.FromSeconds(3)))
+            {
+                lastTopmostStamp = Stopwatch.GetTimestamp();
+                window.EnsureTopmost();
+            }
+
             var snap = await HardwareClient.SnapshotAsync(stop.Token);
             var reading = snap is { Stale: false } s ? s.Reading : HardwareReading.Empty;
             int? cooler = snap is { Stale: false, Cooler: { State: CoolerState.Connected } c } ? c.Percent : null;
@@ -161,10 +192,7 @@ internal sealed class OsdHost : NativeWindow, IDisposable
                 await StopFramesAsync();
 
             if (!disposed && window != null)
-            {
-                bool fahrenheit = ThermalsSettings.Read().Fahrenheit;
                 window.UpdateReading(reading, cooler, frames, fahrenheit);
-            }
         }
         catch (OperationCanceledException) { }
         catch { /* Hardware service unavailable: keep last or "--" */ }
@@ -182,9 +210,15 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         if (trackedPid != pid)
         {
             trackedPid = pid;
+            lastFrameStartStamp = Stopwatch.GetTimestamp();
             await HardwareClient.FramesStartAsync(pid.Value, cancel);
         }
         var sample = await HardwareClient.FramesAsync(cancel);
+        if (sample is { Active: false } && (lastFrameStartStamp == 0 || Stopwatch.GetElapsedTime(lastFrameStartStamp) >= TimeSpan.FromSeconds(5)))
+        {
+            lastFrameStartStamp = Stopwatch.GetTimestamp();
+            await HardwareClient.FramesStartAsync(pid.Value, cancel);
+        }
         return sample is { } f ? new OsdFrameSample(f.Fps, f.Low, f.Ms) : OsdFrameSample.Empty;
     }
 

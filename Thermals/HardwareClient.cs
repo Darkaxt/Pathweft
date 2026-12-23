@@ -58,9 +58,9 @@ internal static class HardwareClient
     /// OSD-03: real-time ETW frame-rate session in the hardware service.
     internal static Task<JsonElement?> FramesStartAsync(int pid, CancellationToken cancel)
         => Shared.RequestAsync("frames_start", new { pid }, cancel);
-    internal static async Task<(double? Fps, double? Low, double? Ms)?> FramesAsync(CancellationToken cancel)
+    internal static async Task<(bool Active, double? Fps, double? Low, double? Ms)?> FramesAsync(CancellationToken cancel)
         => await Shared.RequestAsync("frames", null, cancel).ConfigureAwait(false) is { } r
-            ? (Number(r, "fps"), Number(r, "low"), Number(r, "ms")) : null;
+            ? (r.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True, Number(r, "fps"), Number(r, "low"), Number(r, "ms")) : null;
     internal static Task<JsonElement?> FramesStopAsync(CancellationToken cancel)
         => Shared.RequestAsync("frames_stop", null, cancel);
 

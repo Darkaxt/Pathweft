@@ -236,7 +236,7 @@ public static class Agent
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
-        if(Overlay.OsdSettings.Read().Enabled){if(!startMenu)Appearance.Initialize();Overlay.OsdHost.Start();}
+        Overlay.OsdHost.Start(); // OSD-01: idle until enabled or shown by automation
         Automations.AutomationHost.Start(); // AUTO-04
         Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);

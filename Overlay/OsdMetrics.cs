@@ -66,11 +66,11 @@ internal static class OsdMetrics
     internal static OsdMetric ById(string id) => All.FirstOrDefault(m => m.Id == id);
     internal static bool AnyNeedsFrames(IEnumerable<string> ids) => ids.Any(id => ById(id)?.NeedsFrames == true);
 
-    internal static OsdMetric[] Available(HardwareReading reading, bool includeAllWhenUnknown = true)
+    internal static OsdMetric[] Available(HardwareReading reading, bool hasConnectedCooler = false, bool includeAllWhenUnknown = true)
     {
         if (reading == null || ReferenceEquals(reading, HardwareReading.Empty))
             return includeAllWhenUnknown ? All : [];
-        return All.Where(m => m.NeedsFrames || m.Id == "fan.cooler" || m.HasValue(reading)).ToArray();
+        return All.Where(m => m.NeedsFrames || (m.Id == "fan.cooler" ? hasConnectedCooler : m.HasValue(reading))).ToArray();
     }
 
     private static OsdLevel TempLevel(double? temp, int warn, int hot)
