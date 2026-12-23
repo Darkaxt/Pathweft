@@ -506,7 +506,7 @@ public partial class MainWindow
                     string d = Path.Combine(dir13, tag);
                     Directory.CreateDirectory(d);
                     string stateFile = Path.Combine(dir13, tag + ".json");
-                    File.WriteAllText(stateFile, $$"""{"supported":true,"mode":2,"lights":{"length":33,"parents":{{parentsJson}}}}""");
+                    File.WriteAllText(stateFile, $$$"""{"supported":true,"mode":2,"lights":{"length":33,"parents":{{{parentsJson}}}}}""");
                     string pipe = "Pathweft-PC13-" + tag + "-" + Guid.NewGuid().ToString("N");
                     var p = StartFakeHardware(exe, pipe, d, fix13, "--laptop-host-fake", stateFile);
                     if (p == null) return null;

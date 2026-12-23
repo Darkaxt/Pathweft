@@ -128,7 +128,7 @@ internal sealed class FirewallState
         }
         catch(Exception error)when(error is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or TypeLoadException or UnauthorizedAccessException)
         {
-            return new FirewallState{Rules=[..rules],CurrentProfiles=current,EnabledProfiles=null,DefaultBlockIn=blockIn,DefaultBlockOut=blockOut,DefaultInKnown=inKnown,DefaultOutKnown=outKnown,Error="Windows Firewall rules could not be read: "+error.Message};
+            return new FirewallState{Rules=[..rules],CurrentProfiles=current,EnabledProfiles=null,DefaultInKnown=0,DefaultOutKnown=0,Error="Windows Firewall rules could not be read: "+error.Message};
         }
         finally{if(policy!=null&&Marshal.IsComObject(policy))Marshal.FinalReleaseComObject(policy);}
         // PC-25: if Windows Firewall is enabled on none of the current profiles, check Security Center for a third-party firewall.

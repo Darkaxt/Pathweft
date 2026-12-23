@@ -214,10 +214,11 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             if (layout.ColumnCount < 4) { tableIndex++; continue; }
             var numbers = ExtractNumbers(table.FollowingLine);
             bool eligible = tableIndex == 0
-                && (string.IsNullOrWhiteSpace(table.PrecedingLine) || DetectSourceFailure([table.PrecedingLine], null) != null)
+                && (!(table.PrecedingLine ?? "").Any(char.IsLetterOrDigit) || DetectSourceFailure([table.PrecedingLine], null) != null)
                 && (numbers.Count == 0 || numbers.Contains(table.Rows.Count) || (table.SkippedRows > 0 && numbers.Contains(table.Rows.Count + table.SkippedRows)));
             string heldReason = eligible
                 ? ""
+                : tableIndex == 0 ? "WinGet did not list this as an ordinary upgrade (held from automatic updates)"
                 : "WinGet requires explicit targeting for this upgrade (held from automatic updates)";
             tableIndex++;
             foreach (string row in table.Rows)
