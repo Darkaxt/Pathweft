@@ -55,7 +55,7 @@ host({
 | `await pw.wait(seconds, why)` | A countdown (HOST-04), at most 600 s. Only in `direct`. |
 | `await pw.captcha({ kind, siteKey, page, action, invisible, image })` | Asks the user (HOST-05) and gives the token or the text. `kind`: `recaptcha2`, `recaptcha3`, `hcaptcha`, `turnstile`, `image` (`image` is then the picture's address). Only in `direct`. |
 | `pw.log(text)` | A line for a developer; never addresses, names, cookies or tokens. |
-| `throw pw.gone()`, `pw.password()`, `pw.error(text)`, `pw.retry(seconds, text)` | Not there; needs its password (or this one is wrong); a short sentence shown as it is; the same, tried again by itself after the time. |
+| `throw pw.gone()`, `pw.password()`, `pw.error(text)`, `pw.retry(seconds, text)` | Not there; needs its password (or this one is wrong); a short sentence shown as it is; the same, tried again by itself after the time, as often as the host says so. A script that catches one reads `e.refusal.kind`: `gone`, `password`, `error` or `retry`. |
 
 ## Tests
 

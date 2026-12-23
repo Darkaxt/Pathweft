@@ -248,7 +248,7 @@ host({
 
     pw.setCookie(`https://${url.host}/`, "LG", "en");
     const pageUrl = `https://${url.host}/?${fid}&lg=en`;
-    const res = await pw.get(pageUrl);
+    const res = await pw.get(pageUrl, { headersOnly: true }); // a page is read whole; of a file only its headers
     if (res.gone) throw pw.gone();
     // A file whose owner pays for its traffic is answered at once, without a page.
     const isFile = /attachment/i.test(res.headers["content-disposition"] || "") || (res.ok && !/^(text\/|$)/i.test(res.headers["content-type"] || ""));

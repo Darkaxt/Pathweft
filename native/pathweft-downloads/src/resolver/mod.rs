@@ -191,7 +191,8 @@ impl Crawl {
         }
         let web = if item.public { &self.public } else { &self.web };
         if let Some(host) = host_for(&url) {
-            return self.share(web.as_ref(), host.as_ref(), &url, item).await;
+            // DL-13: what a host's script or page leads to is held to public addresses, also for a pasted link.
+            return self.share(self.public.as_ref(), host.as_ref(), &url, item).await;
         }
         if self.torbox.has(&url) {
             let f = Found { kind: Kind::TorBoxOnly, name: text::name_of(&item.url), torbox: true, ..item.found() };
@@ -311,9 +312,9 @@ impl Crawl {
         }
         if item.depth < MAX_DEPTH {
             let first = out.found.len();
-            out.next.extend(list.folders.into_iter().enumerate().map(|(i, (address, name))| Item { listing: Some(address.clone()), package: package.clone(), folder: join(&[name]), ..item.child(address, first + i) }));
+            out.next.extend(list.folders.into_iter().enumerate().map(|(i, (address, name))| Item { listing: Some(address.clone()), package: package.clone(), public: true, folder: join(&[name]), ..item.child(address, first + i) }));
             let links_start = first + out.next.len();
-            out.next.extend(list.links.into_iter().enumerate().map(|(i, address)| Item { package: package.clone(), public: item.public, explicit: true, referer: None, ..item.child(address, links_start + i) }));
+            out.next.extend(list.links.into_iter().enumerate().map(|(i, address)| Item { package: package.clone(), public: true, explicit: true, referer: None, ..item.child(address, links_start + i) }));
         }
         out
     }
@@ -820,6 +821,19 @@ pub mod tests {
         let l = &v["packages"][0]["links"];
         assert_eq!((l[0]["mirror"].as_bool(), l[1]["mirror"].as_bool(), l[1]["host"].as_str()), (Some(false), Some(true), Some("Pixeldrain")));
         assert_eq!(v["packages"][1]["links"][0]["detail"], "No files found on this page");
+    }
+
+    #[tokio::test]
+    async fn a_hosts_links_never_point_home() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let page = format!("https://multiup.io/en/mirror/{id}/a.zip");
+        let web = Pages::new([
+            (page.as_str(), 200, r#"<button link="http://192.168.1.1/a.zip">r</button><button link="https://a.example/a.zip">a</button>"#),
+            ("http://192.168.1.1/a.zip", 200, "1234"),
+            ("https://a.example/a.zip", 200, "1234"),
+        ]);
+        let v = resolve(web, text_request(&page), TorBoxScope::default()).await;
+        assert_eq!(names(&v), ["a.zip||a.zip|offline|-", "a.zip||a.zip|online|4"]);
     }
 
     #[tokio::test]

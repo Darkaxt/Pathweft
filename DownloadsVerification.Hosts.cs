@@ -23,8 +23,9 @@ internal static partial class DownloadsVerification
             // Made up for the checks.
             host({
               id: "fixture", name: "Fixture host", version: 1, domains: ["{{AskingHost}}"],
-              async list(url) { return { package: null, files: [{ page: url.href, name: "asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
+              async list(url) { return { package: null, files: [{ page: url.href, name: url.path.endsWith("hang") ? "hang.bin" : "asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
               async direct(url) {
+                if (url.path.endsWith("hang")) await new Promise(() => {});
                 const text = await pw.captcha({ kind: "image", page: url.href, image: "https://{{AskingHost}}/picture.png" });
                 const answer = await pw.post("https://{{AskingHost}}/answer", { text });
                 if (!answer.ok) throw pw.error("Fixture host did not take the answer");
@@ -61,6 +62,11 @@ internal static partial class DownloadsVerification
         check(again, "HOST-05 Try again asks anew");
         await captcha.SettleAsync("AB12");
         check(await WaitUntilAsync(() => Task.FromResult(Whole()), TimeSpan.FromSeconds(20)) && (await client.CaptchasAsync()).Length == 0, "HOST-04/HOST-05 once answered, the download goes on and arrives whole");
+
+        var (hangId, hang) = await DownloadAdds.LookAsync(client, [$"https://{AskingHost}/f/hang"], null);
+        await client.AddResolvedAsync(hangId, hang.Links, outDir, subfolders: false, torBox: false);
+        bool ended = await WaitUntilAsync(async () => (row = ((await client.ListAllAsync()) ?? []).FirstOrDefault(i => i.Name == "hang.bin"))?.Status == "error", TimeSpan.FromSeconds(30));
+        check(ended && (row.ErrorMessage + row.ModuleNote).Contains("took too long", StringComparison.Ordinal), $"HOST-01 a host file that waits for nothing is stopped and says so: {row?.Status} {row?.ErrorMessage}{row?.ModuleNote}");
 
         pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures;
         await CaptchaLineAsync(pictures, check);

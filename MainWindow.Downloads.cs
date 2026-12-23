@@ -67,7 +67,7 @@ public partial class MainWindow
         DownloadUnpack.StartShared(client, this);
     }
 
-    readonly HashSet<string> captchasTold = new(StringComparer.Ordinal);
+    static readonly HashSet<string> captchasTold = new(StringComparer.Ordinal); // told once, however many windows are open
 
     /// HOST-05: a host asks for a CAPTCHA. The open Downloads view shows it; elsewhere a notice says so.
     async Task TellCaptchasAsync(DownloadsClient client)

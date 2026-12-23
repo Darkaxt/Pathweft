@@ -469,16 +469,18 @@ function create(opts) {
         for (let attempt = 0; attempt < 3; attempt++) {
           const waitStr = doRegexWaittime(res.text);
           const waitSeconds = waitStr ? Number(waitStr) : 0;
-          const t0 = Date.now();
+          const long = waitSeconds > 90; // an answer to a CAPTCHA lasts about two minutes
 
           if (isPasswordProtected(res.text, form2)) {
             if (!password) throw pw.password();
             setField(form2, "password", password);
           }
 
+          if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
+          const t0 = Date.now();
           await doHandleCaptcha(res.text, form2, res.url);
 
-          if (waitSeconds > 0) {
+          if (waitSeconds > 0 && !long) {
             const elapsed = Math.floor((Date.now() - t0) / 1000);
             const remaining = waitSeconds - elapsed;
             if (remaining > 0) await pw.wait(remaining, `${opts.name}: ${remaining} s`);

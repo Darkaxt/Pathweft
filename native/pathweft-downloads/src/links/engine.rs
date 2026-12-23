@@ -129,6 +129,25 @@ impl DirectHooks for JobHooks {
     }
 }
 
+async fn cancelled(cancel: &mut watch::Receiver<bool>) {
+    if cancel.wait_for(|c| *c).await.is_err() {
+        std::future::pending::<()>().await; // nobody is left to cancel it
+    }
+}
+
+/// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
+/// (HOST-04); other sources get ten tries.
+fn not_given(j: &mut Job, message: String, retry: Option<u64>, host: bool) {
+    j.note = message;
+    if !(host && retry.is_some()) {
+        j.tries += 1;
+    }
+    match retry {
+        Some(s) if j.tries < 10 => j.after = now() + s.max(5),
+        _ => j.step = Step::Failed,
+    }
+}
+
 impl Links {
     /// DL-26: "Try again" on a failed download (`pathweft.again`).
     pub async fn try_again(&self, gid: &str) -> Result<String, String> {
@@ -278,13 +297,16 @@ impl Links {
         let web = self.web();
         match source {
             Source::Host { host, page } => {
+                let web = web.public(); // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or(("This host is no longer supported".to_string(), None))?;
                 let url = Url::parse(page).map_err(|_| ("The stored address is damaged".to_string(), None))?;
-                h.direct_with(&web, &url, password, hooks).await.map(|d| (d, web)).map_err(|e| match e {
+                let direct = h.direct_with(&web, &url, password, hooks).await.map_err(|e| match e {
                     Refusal::Retry(secs, msg) => (format!("{}: {msg}", h.name()), Some(u64::from(secs))),
                     other => (format!("{}: {other}", h.name()), None),
-                })
+                })?;
+                web.refuse_private(&direct.url).await.map_err(|e| (format!("{}: {e}", h.name()), None))?;
+                Ok((direct, web))
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or(("TorBox has no key in Settings".to_string(), None))?;
@@ -368,7 +390,7 @@ impl Links {
         }
     }
 
-    async fn hand_over_one(self: &Arc<Self>, mut job: Job, cancel_rx: watch::Receiver<bool>) {
+    async fn hand_over_one(self: &Arc<Self>, mut job: Job, mut cancel_rx: watch::Receiver<bool>) {
         let job_id = job.id.clone();
         let _flight = Flight { links: Arc::clone(self), job_id: job_id.clone() };
         let work = job.work.clone();
@@ -380,26 +402,25 @@ impl Links {
             job_id: job_id.clone(),
             cancel: cancel_rx.clone(),
         });
-        let (direct, web) = match self.direct(source, job.password.as_deref(), Some(hooks)).await {
-            Ok(d) => d,
-            Err((message, retry)) => {
-                if *cancel_rx.borrow() {
-                    self.edit(&job_id, |j| j.note.clear());
-                    return;
-                }
-                self.edit(&job_id, |j| {
-                    j.tries += 1;
-                    j.note = message;
-                    match retry {
-                        Some(s) if j.tries < 10 => j.after = now() + s,
-                        _ => j.step = Step::Failed,
-                    }
-                });
+        // Pause and Remove end it wherever it is, also a script that waits for nothing.
+        let answer = tokio::select! {
+            biased;
+            _ = cancelled(&mut cancel_rx) => None,
+            answer = self.direct(source, job.password.as_deref(), Some(hooks)) => Some(answer),
+        };
+        let host = matches!(source, Source::Host { .. });
+        let (direct, web) = match answer {
+            Some(Ok(d)) => d,
+            None => {
+                self.edit(&job_id, |j| j.note.clear());
+                return;
+            }
+            Some(Err((message, retry))) => {
+                self.edit(&job_id, |j| not_given(j, message, retry, host));
                 let _ = self.save();
                 return;
             }
         };
-        let host = matches!(source, Source::Host { .. });
         let answer = if host || job.unnamed {
             web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() })
                 .await
@@ -626,6 +647,38 @@ pub(super) fn merge_plan_options(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_job() -> Job {
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, password: None }
+    }
+
+    #[test]
+    fn a_host_that_names_a_time_is_asked_again_without_end() {
+        let mut j = a_job();
+        for _ in 0..50 {
+            not_given(&mut j, "One at a time".into(), Some(300), true);
+        }
+        assert!(j.step == Step::Waiting && j.after >= now() + 290 && j.note == "One at a time");
+        not_given(&mut j, "Gone".into(), None, true);
+        assert!(j.step == Step::Failed);
+        let mut j = a_job();
+        for n in 1..=10 {
+            not_given(&mut j, "Busy".into(), Some(30), false);
+            assert_eq!(j.step == Step::Failed, n == 10);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_is_heard_and_a_lost_sender_is_none() {
+        let (tx, mut rx) = watch::channel(false);
+        let soon = Duration::from_millis(50);
+        assert!(tokio::time::timeout(soon, cancelled(&mut rx)).await.is_err());
+        tx.send(true).unwrap();
+        assert!(tokio::time::timeout(soon, cancelled(&mut rx)).await.is_ok());
+        let (tx, mut rx) = watch::channel(false);
+        drop(tx);
+        assert!(tokio::time::timeout(soon, cancelled(&mut rx)).await.is_err());
+    }
 
     #[test]
     fn typed_headers_stay_and_the_source_wins() {
