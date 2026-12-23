@@ -66,5 +66,6 @@ internal sealed class LenovoIo(ILenovoHost host)
         Write(Light, "Set_Lighting_Current_Status", ("Lighting_ID", id), ("Current_State_Type", state), ("Current_Brightness_Level", level));
 
     public uint Energy(uint code, uint input) => Do("the energy driver", h => h.Energy(code, input));
+    public byte[] EnergyBlock(uint code, uint input, int outputSize) => Do("the energy driver", h => h.EnergyBlock(code, input, outputSize));
     public static uint Swap(uint value) => BinaryPrimitives.ReverseEndianness(value);
 }
