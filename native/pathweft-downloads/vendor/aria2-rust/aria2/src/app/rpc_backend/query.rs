@@ -50,6 +50,12 @@ impl CoreRpcBackend {
                 bt.and_then(|bt| bt.bitfield.as_deref()),
             ));
 
+        // Pathweft DL-20: a pause is reported before its work has ended, and a download resumed meanwhile goes on with its old
+        // connections and options. Whoever changes options waits for this to be gone.
+        if group.status().is_paused() && group.num_commands() > 0 {
+            info.stopping = Some("true".to_string());
+        }
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }

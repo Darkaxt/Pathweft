@@ -43,7 +43,7 @@ impl ProxySync {
             self.go_on(rpc, gid).await?;
         }
         let proxy = part(engine_options);
-        if proxy == self.applied {
+        if proxy == self.applied && proxy == self.target {
             return Ok(());
         }
         if proxy != self.target {
@@ -51,8 +51,9 @@ impl ProxySync {
             self.took.clear();
         }
         // The resting ones first, they take it at once: one that gets the place of a paused download must not start the old way.
-        for gid in gids(rpc.tell_waiting_all().await?) {
-            self.give(rpc, &gid).await?;
+        let resting = gids(rpc.tell_waiting_all().await?);
+        for gid in &resting {
+            self.give(rpc, gid).await?;
         }
         // The last one first: each goes back to the front, so they end in their old order.
         for gid in gids(rpc.tell_active().await?).into_iter().rev().filter(|g| !self.took.contains(g)).collect::<Vec<_>>() {
@@ -70,6 +71,12 @@ impl ProxySync {
             };
             self.go_on(rpc, gid).await?;
             given?;
+        }
+        // One that was started or paused at this very moment is in neither list with its new options: once more.
+        for gid in resting.iter().filter(|g| !self.took.contains(*g)) {
+            if matches!(status(rpc, gid).await?.as_str(), "active" | "waiting" | "paused") {
+                return Err("a download changed its state meanwhile".into());
+            }
         }
         self.applied = self.target.clone();
         self.took.clear();
@@ -97,10 +104,15 @@ impl ProxySync {
     /// Takes our pause back. Without an answer it stays noted for the next call or the next start.
     async fn go_on(&mut self, rpc: &RpcClient, gid: String) -> Result<(), String> {
         let outcome: Result<(), String> = async {
-            // A pause that has not landed yet may still do so; after ten seconds there was none.
-            if wait_while(rpc, &gid, "active").await? == "paused" {
-                rpc.call("aria2.unpause", vec![json!(gid)]).await?;
-                let _ = rpc.change_position(&gid, 0, "POS_SET").await;
+            let state = wait_while(rpc, &gid, "active").await?;
+            if state == "paused" || state == "active" {
+                match rpc.call_checked("aria2.unpause", vec![json!(gid)]).await {
+                    Ok(_) => {
+                        let _ = rpc.change_position(&gid, 0, "POS_SET").await;
+                    }
+                    Err(CallError::Rejected(_)) if state == "active" => {} // it was never paused
+                    Err(e) => return Err(e.to_string()),
+                }
             }
             Ok(())
         }
@@ -119,9 +131,11 @@ fn gids(downloads: Vec<Value>) -> Vec<String> {
     downloads.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect()
 }
 
-/// The engine's word for the download's state; empty when it does not know it any more.
+/// The engine's word for the download's state; empty when it does not know it any more. A paused one whose connections are still
+/// being ended counts as active: resumed now, it would go on with them.
 async fn status(rpc: &RpcClient, gid: &str) -> Result<String, String> {
     match rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await {
+        Ok(d) if d["stopping"] == "true" => Ok("active".into()),
         Ok(d) => Ok(d["status"].as_str().unwrap_or_default().to_string()),
         Err(CallError::Rejected(_)) => Ok(String::new()),
         Err(CallError::Uncertain(e)) => Err(e),

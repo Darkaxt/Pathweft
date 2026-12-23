@@ -127,6 +127,7 @@ All files are in `<profile>\downloads\`, where `<profile>` is Pathweft's profile
 - Ruling (S239): unpacking is Pathweft's work, not the service's - the archive code, its limits against hostile archives and the Transfers panel are there - nothing is unpacked while Pathweft is not running at all.
 - Ruling (S239): while a proxy is on, a link that a page (not the user) gives is opened only when this PC resolves its name to public addresses alone - the proxy resolves names itself and could reach the local network - on a PC without name service of its own such links stay unopened, typed ones work.
 - Ruling (S239): limits, seeding and the other values changed in Settings apply to downloads added from then on, as in aria2; only the proxy reaches existing ones, because it is a promise about the way out - Details, Options changes one download.
+- Ruling (S239): while the queue is full, a running download that is given another proxy may change places with the first waiting one and then wait at the front - holding the queue still for it would mean pausing everything - it goes on by itself.
 - Ruling (S239): the engine's hooks (programs started on events) stay out of reach - a settings file must not be a way to start programs - Pathweft's Automation is the place for that.
 - Ruling: Byparr retries only on HTTP 403, 429 and 503 - those are what challenge pages answer with - a challenge served with status 200 is not caught.
 
