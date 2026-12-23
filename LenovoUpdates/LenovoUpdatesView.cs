@@ -274,7 +274,7 @@ internal sealed class LenovoUpdatesView : Grid
             string msg = skippedCount > 0
                 ? $"Found {allPackages.Length} packages; {skippedCount} unreadable or hosted elsewhere were left out."
                 : $"Found {allPackages.Length} packages.";
-            statusBar.Show(new(msg, pills, ""));
+            statusBar.Show(new(msg, [.. pills], ""));
             Render();
         }
         catch (OperationCanceledException)
