@@ -29,7 +29,7 @@ sealed partial class PackageProbe
             "Delivered CPU widget opens analysis in the main browser region");
         Check(!((Button)owner.FindName("TerminalCommand")).IsEnabled,"Delivered main analysis disables hidden file commands");
         Call(panelType,panel,"Select",2);Layout();
-        var picker=Descendants<ComboBox>(analysis).Single(x=>x.DisplayMemberPath=="Name");
+        var picker=(ComboBox)panelType.GetField("gpuPicker",Flags).GetValue(panel); // the tuning cards have drop-downs too
         // MONITOR-45: the picker shows only with more than one adapter.
         Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==(picker.Items.Count>1?Visibility.Visible:Visibility.Collapsed),
             "Delivered GPU adapter selector uses the themed application template and shows only with more than one adapter");
