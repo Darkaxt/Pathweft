@@ -122,8 +122,8 @@ internal static class DisplayActions
     }
 
     /// The lowest rate of Windows' dynamic one, where the driver lists it.
-    static double Low(IReadOnlyDictionary<Guid, object> properties) =>
-        properties.TryGetValue(DynamicRefreshRatePropertyGuid, out var value) && value is Windows.Devices.Display.Core.DisplayPresentationRate rate
+    static double Low(IEnumerable<KeyValuePair<Guid, object>> properties) =>
+        properties.FirstOrDefault(p => p.Key == DynamicRefreshRatePropertyGuid).Value is Windows.Devices.Display.Core.DisplayPresentationRate rate
             ? (double)rate.VerticalSyncRate.Numerator / Math.Max(1, rate.VerticalSyncRate.Denominator) : 0;
 
     internal static bool IsDynamicRateActive()
