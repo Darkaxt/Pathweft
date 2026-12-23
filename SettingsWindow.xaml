@@ -664,7 +664,7 @@
           </StackPanel>
         </Border>
 
-        <!-- Automation: Notices -->
+        <!-- General: Notices -->
         <Border x:Name="NoticesCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="Notices" Style="{StaticResource H}"/>

@@ -81,7 +81,8 @@ internal static class MacroStore
             Steps = seq.Steps.Take(MacroStep.MaxSteps).Select(s => s with { DelayMs = Math.Clamp(s.DelayMs, 0, MacroStep.MaxDelayMs) }).ToArray(),
         };
         var list = data.Sequences.Where(s => s.Digit != clamped.Digit).ToList();
-        if (clamped.Steps.Length > 0) list.Add(clamped);
+        // Options chosen before the recording are kept.
+        if (clamped.Steps.Length > 0 || clamped.Repeat != 1 || clamped.IgnoreDelays || !clamped.BreakOnKey) list.Add(clamped);
         list.Sort((a, b) => a.Digit.CompareTo(b.Digit));
         return data with { Sequences = [.. list] };
     }

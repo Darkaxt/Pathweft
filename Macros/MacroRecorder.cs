@@ -25,6 +25,7 @@ internal sealed class MacroRecorder : IDisposable
     readonly HashSet<int> heldButtons = [];
     readonly HookProc kbDelegate, mouseDelegate;
     Thread hookThread;
+    IDisposable hold;
     uint hookThreadId;
     bool recording, recordClicks, recordMove, waitingForFirstPress, hitLimit;
     long lastAt;
@@ -39,11 +40,12 @@ internal sealed class MacroRecorder : IDisposable
         mouseDelegate = OnMouse;
     }
 
-    internal void Start(bool clicks, bool movement, bool useRealHooks = true)
+    /// False when Windows refuses the hooks: nothing is recorded then.
+    internal bool Start(bool clicks, bool movement, bool useRealHooks = true)
     {
         lock (sync)
         {
-            if (recording) return;
+            if (recording) return true;
             steps.Clear();
             heldKeys.Clear();
             heldButtons.Clear();
@@ -54,21 +56,18 @@ internal sealed class MacroRecorder : IDisposable
             lastAt = Stopwatch.GetTimestamp();
             recording = true;
         }
-        try
-        {
-            Directory.CreateDirectory(Settings.Dir);
-            File.WriteAllText(MacroStore.RecordingLockPath, "1");
-        }
-        catch (Exception) { }
+        hold = HeldFile.Hold(MacroStore.RecordingLockPath); // the helper plays no macro meanwhile
         SystemEvents.SessionSwitch += OnSessionSwitch;
         if (useRealHooks)
         {
             using var installed = new ManualResetEventSlim();
+            bool hooked = false;
             hookThread = new Thread(() =>
             {
                 hookThreadId = GetCurrentThreadId();
-                IntPtr kb = SetWindowsHookEx(WhKeyboardLl, kbDelegate, IntPtr.Zero, 0);
-                IntPtr ms = (clicks || movement) ? SetWindowsHookEx(WhMouseLl, mouseDelegate, IntPtr.Zero, 0) : IntPtr.Zero;
+                IntPtr kb = SetWindowsHookEx(WhKeyboardLl, kbDelegate, GetModuleHandle(null), 0);
+                IntPtr ms = (clicks || movement) ? SetWindowsHookEx(WhMouseLl, mouseDelegate, GetModuleHandle(null), 0) : IntPtr.Zero;
+                hooked = kb != IntPtr.Zero && (ms != IntPtr.Zero || !(clicks || movement));
                 installed.Set();
                 while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0) { }
                 if (ms != IntPtr.Zero) UnhookWindowsHookEx(ms);
@@ -76,7 +75,9 @@ internal sealed class MacroRecorder : IDisposable
             }) { IsBackground = true, Name = "Macro recorder hooks" };
             hookThread.Start();
             installed.Wait();
+            if (!hooked) { Stop(); return false; }
         }
+        return true;
     }
 
     internal MacroStep[] Stop()
@@ -109,7 +110,7 @@ internal sealed class MacroRecorder : IDisposable
             if (tid != 0) PostThreadMessage(tid, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
             if (Thread.CurrentThread != toJoin) toJoin.Join(1000);
         }
-        try { File.Delete(MacroStore.RecordingLockPath); } catch (Exception) { }
+        Interlocked.Exchange(ref hold, null)?.Dispose();
         Stopped?.Invoke(result, limitReached);
         return result;
     }
@@ -220,7 +221,10 @@ internal sealed class MacroRecorder : IDisposable
             switch (msg)
             {
                 case WmMouseMove: RecordMouse(MacroEventKind.MouseMove, x: info.X, y: info.Y, flags: info.Flags); break;
-                case WmLButtonDown: RecordMouse(MacroEventKind.MouseDown, button: 1, x: info.X, y: info.Y, flags: info.Flags); break;
+                case WmLButtonDown:
+                    // The press on Stop is kept from the page: it would start a new recording there.
+                    if (RecordMouse(MacroEventKind.MouseDown, button: 1, x: info.X, y: info.Y, flags: info.Flags)) return (IntPtr)1;
+                    break;
                 case WmLButtonUp: RecordMouse(MacroEventKind.MouseUp, button: 1, x: info.X, y: info.Y, flags: info.Flags); break;
                 case WmRButtonDown: RecordMouse(MacroEventKind.MouseDown, button: 2, x: info.X, y: info.Y, flags: info.Flags); break;
                 case WmRButtonUp: RecordMouse(MacroEventKind.MouseUp, button: 2, x: info.X, y: info.Y, flags: info.Flags); break;
@@ -248,4 +252,5 @@ internal sealed class MacroRecorder : IDisposable
     [DllImport("user32.dll")] static extern int GetMessage(out Msg msg, IntPtr hwnd, uint min, uint max);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
 }

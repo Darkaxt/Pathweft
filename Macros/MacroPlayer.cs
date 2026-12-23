@@ -81,7 +81,7 @@ internal static class MacroPlayer
 
     static void RefreshRecordingLock()
     {
-        recordingActive = File.Exists(MacroStore.RecordingLockPath);
+        recordingActive = HeldFile.IsHeld(MacroStore.RecordingLockPath);
     }
 
     internal static void Reload()
@@ -178,17 +178,13 @@ internal static class MacroPlayer
             playingCts = cts;
             playingDigit = sequence.Digit;
             playingBreakOnKey = sequence.BreakOnKey;
+            // Set under the lock, so that Stop always waits for the player that holds keys down.
+            return playingTask = Task.Run(() =>
+            {
+                try { prevTask?.Wait(500); } catch (Exception) { }
+                PlayCore(sequence, cts);
+            });
         }
-        var task = Task.Run(() =>
-        {
-            try { prevTask?.Wait(500); } catch (Exception) { }
-            PlayCore(sequence, cts);
-        });
-        lock (Sync)
-        {
-            if (ReferenceEquals(playingCts, cts)) playingTask = task;
-        }
-        return task;
     }
 
     static void PlayCore(MacroSequence sequence, CancellationTokenSource cts)

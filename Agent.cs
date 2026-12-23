@@ -202,6 +202,7 @@ public static class Agent
             }){IsBackground=true,Name="Pathweft hooks"};
             hookThread.Start();
             installed.Wait();
+            if(hook==IntPtr.Zero)hookThread=null; // tried again when it is next needed
             if(withStartMenuMouse&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
             return hook!=IntPtr.Zero;
         }

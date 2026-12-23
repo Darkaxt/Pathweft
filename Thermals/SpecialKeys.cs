@@ -52,6 +52,7 @@ internal static class SpecialKeyStore
             var c = JsonSerializer.Deserialize<Contents>(text, Format);
             if (c?.Keys != null)
             {
+                c = c with { Keys = c.Keys.Where(k => k != null).DistinctBy(k => k.Key).ToArray() };
                 lock (CacheSync) lastGood = c;
                 return c;
             }
@@ -259,11 +260,9 @@ internal static class SpecialKeys
     /// in Settings.Dir so the helper ignores the pressed key while Add key is waiting.
     internal static async Task<int?> DiscoverNextAsync(CancellationToken cancel)
     {
-        string lockFile = SpecialKeyStore.DiscoverLockPath;
+        using var hold = HeldFile.Hold(SpecialKeyStore.DiscoverLockPath);
         try
         {
-            Directory.CreateDirectory(Settings.Dir);
-            File.WriteAllText(lockFile, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
             using var p = new NetworkClient(PipeName(), "hardware service");
             var first = await p.RequestAsync("laptop_keys", new { after = -1L }, cancel).ConfigureAwait(false);
             long seq = first.HasValue && first.Value.TryGetProperty("seq", out var sv) && sv.TryGetInt64(out long s) ? s : 0;
@@ -278,38 +277,19 @@ internal static class SpecialKeys
                             if (item.TryGetProperty("key", out var k) && k.TryGetInt32(out int code))
                                 return code;
                 }
+                await Task.Delay(100, cancel).ConfigureAwait(false); // a third waiter is answered at once
             }
         }
         catch (Exception) { }
-        finally
-        {
-            try { File.Delete(lockFile); } catch (Exception) { }
-        }
         return null;
     }
 
-    static bool IsDiscovering()
-    {
-        try
-        {
-            string lockFile = SpecialKeyStore.DiscoverLockPath;
-            if (!File.Exists(lockFile)) return false;
-            return (DateTime.UtcNow - File.GetLastWriteTimeUtc(lockFile)) < TimeSpan.FromSeconds(60);
-        }
-        catch (Exception) { return false; }
-    }
+    static bool IsDiscovering() => HeldFile.IsHeld(SpecialKeyStore.DiscoverLockPath);
 
     static async Task PollLoopAsync(CancellationToken cancel)
     {
-        // Sync initial sequence immediately (after = -1 returns present seq with no wait).
-        try
-        {
-            var init = await KeysPipe().RequestAsync("laptop_keys", new { after = -1L }, cancel).ConfigureAwait(false);
-            if (init.HasValue && init.Value.TryGetProperty("seq", out var sv) && sv.TryGetInt64(out long s))
-                lastSeq = s;
-        }
-        catch (Exception) { }
-
+        // -1 until the service answers: its present number, and none of the keys pressed before.
+        lastSeq = -1;
         while (!cancel.IsCancellationRequested)
         {
             try
@@ -322,7 +302,11 @@ internal static class SpecialKeys
                         foreach (var item in kv.EnumerateArray())
                             if (item.TryGetProperty("key", out var k) && k.TryGetInt32(out int code))
                                 HandleKey(code);
+                    // Answered at once without waiting: the laptop does not report its keys (asked again later), or others wait too.
+                    bool supported = root.Value.TryGetProperty("supported", out var sup) && sup.ValueKind == JsonValueKind.True;
+                    await Task.Delay(supported ? 50 : 30_000, cancel).ConfigureAwait(false);
                 }
+                else await Task.Delay(2000, cancel).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
             catch (Exception) { try { await Task.Delay(2000, cancel).ConfigureAwait(false); } catch (OperationCanceledException) { break; } }
@@ -452,13 +436,16 @@ internal static class SpecialKeys
                 Automations.AutomationSound.SetMicrophoneMuted(!muted);
                 break;
             case FnF8:
-                bool on = Automations.AutomationRadios.IsAirplaneModeOn() == true;
-                Automations.AutomationRadios.SetAirplaneMode(!on);
-                Notices.ScreenNotice.Show("airplane_mode", "Airplane mode", !on ? "On" : "Off");
+                if (Automations.AutomationRadios.IsAirplaneModeOn() is not bool on) break;
+                string refused = Automations.AutomationRadios.SetAirplaneMode(!on);
+                Notices.ScreenNotice.Show("airplane_mode", "Airplane mode", refused ?? (!on ? "On" : "Off"));
                 break;
             case FnF8Touchpad:
+                bool? before = DisplayActions.TouchpadLocked();
                 DisplayActions.ToggleTouchpad();
-                Notices.ScreenNotice.Show("touchpad", "Touchpad", DisplayActions.TouchpadLocked() == true ? "Locked" : "Unlocked");
+                // Windows writes the new state a moment after the key.
+                for (int i = 0; i < 20 && DisplayActions.TouchpadLocked() == before; i++) Thread.Sleep(50);
+                if (DisplayActions.TouchpadLocked() is bool locked) Notices.ScreenNotice.Show("touchpad", "Touchpad", locked ? "Locked" : "Unlocked");
                 break;
         }
     }

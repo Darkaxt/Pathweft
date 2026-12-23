@@ -150,21 +150,13 @@ internal sealed class LaptopEventSource : IAutomationSource
                         string source = string.Equals(info.Source, "unknown", StringComparison.OrdinalIgnoreCase) ? null : info.Source;
 
                         if (ObserveState(ref lastMode, mode))
-                        {
-                            Notices.ScreenNotice.Show("power_mode", "Power mode", LaptopClient.ModeName(mode));
                             raise?.Invoke(new AutomationSignal("laptop.mode", new Dictionary<string, string> { ["mode"] = mode }));
-                        }
                         if (ObserveState(ref lastPreset, preset))
                             raise?.Invoke(new AutomationSignal("laptop.preset", new Dictionary<string, string> { ["preset"] = preset }));
                         if (ObserveState(ref lastGraphics, graphics))
                             raise?.Invoke(new AutomationSignal("laptop.graphics", new Dictionary<string, string> { ["mode"] = graphics }));
-                        if (ObserveState(ref lastSource, source))
-                        {
-                            string adapterText = source switch { "adapter" => "Connected", "low_wattage" => "Weak charger connected", "battery" => "On battery", _ => source };
-                            Notices.ScreenNotice.Show("power_adapter", "Power adapter", adapterText);
-                            if (string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
-                                raise?.Invoke(new AutomationSignal("power.weak_charger"));
-                        }
+                        if (ObserveState(ref lastSource, source) && string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
+                            raise?.Invoke(new AutomationSignal("power.weak_charger"));
                     }
                     else if (!string.IsNullOrEmpty(info.Error))
                     {

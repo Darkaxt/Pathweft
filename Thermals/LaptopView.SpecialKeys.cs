@@ -71,6 +71,7 @@ internal sealed partial class LaptopView
         page.Children.Add(specialKeysSection);
 
         Unloaded += (_, _) => discoverCancel?.Cancel();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is false) discoverCancel?.Cancel(); };
         _ = CheckSpecialKeysSupportedAsync();
     }
 

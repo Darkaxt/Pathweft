@@ -31,6 +31,9 @@ internal sealed class MacrosPage : ContentControl
     readonly ListView stepsView = new() { Height = 220, Margin = new(0, 6, 0, 0) };
     readonly MacroRecorder recorder = new();
     bool filling;
+    int recordingDigit;
+    // The Stop button on the screen in pixels, for the recorder's thread, which must never wait for this one.
+    volatile int[] stopArea;
 
     internal MacrosPage()
     {
@@ -84,11 +87,13 @@ internal sealed class MacrosPage : ContentControl
         recorder.Stopped += (recorded, hitLimit) => Dispatcher.BeginInvoke(() =>
         {
             recordBtn.Content = "Record";
+            stopArea = null;
+            foreach (var control in WhileIdle) control.IsEnabled = true;
             statusText.Text = hitLimit ? $"Stopped at the {MacroStep.MaxSteps:N0} step limit." : "";
             if (recorded.Length > 0)
             {
                 var data = MacroStore.Read();
-                var cur = MacroStore.ForDigit(data, SelectedDigit);
+                var cur = MacroStore.ForDigit(data, recordingDigit);
                 MacroStore.Write(MacroStore.WithSequence(data, cur with { Steps = recorded }));
                 LoadSelected();
             }
@@ -99,8 +104,16 @@ internal sealed class MacrosPage : ContentControl
             if (recorder.IsRecording) { recorder.Stop(); return; }
             statusText.Text = "";
             recordBtn.Content = "Stop (Esc)";
-            recorder.Start(recordClicksBox.IsChecked == true, recordMoveBox.IsChecked == true);
+            recordingDigit = SelectedDigit;
+            foreach (var control in WhileIdle) control.IsEnabled = false;
+            FindStopArea();
+            if (!recorder.Start(recordClicksBox.IsChecked == true, recordMoveBox.IsChecked == true))
+                Dispatcher.BeginInvoke(() => statusText.Text = "Windows refused to record the keyboard.");
         };
+        // While recording, Enter and Space are part of the macro and do not press Stop.
+        recordBtn.PreviewKeyDown += (_, e) => e.Handled = recorder.IsRecording;
+        LayoutUpdated += (_, _) => { if (recorder.IsRecording) FindStopArea(); };
+        IsVisibleChanged += (_, e) => { if (e.NewValue is false) recorder.Stop(); };
         clearBtn.Click += (_, _) =>
         {
             if (PromptDialog.Choose(Window.GetWindow(this), "Clear this macro?", $"Remove all steps for Numpad {SelectedDigit}?", "Clear", "Cancel") != 0)
@@ -150,18 +163,20 @@ internal sealed class MacrosPage : ContentControl
 
     bool IsPointOnRecordButton(int screenX, int screenY)
     {
-        try
-        {
-            return Dispatcher.Invoke(() =>
-            {
-                if (!recordBtn.IsVisible) return false;
-                var tl = recordBtn.PointToScreen(new Point(0, 0));
-                var br = recordBtn.PointToScreen(new Point(recordBtn.ActualWidth, recordBtn.ActualHeight));
-                return screenX >= tl.X && screenX <= br.X && screenY >= tl.Y && screenY <= br.Y;
-            });
-        }
-        catch (Exception) { return false; }
+        return stopArea is { } a && screenX >= a[0] && screenY >= a[1] && screenX <= a[2] && screenY <= a[3];
     }
+
+    Control[] WhileIdle => [digitCombo, repeatCombo, ignoreDelaysBox, breakOnKeyBox, recordClicksBox, recordMoveBox, clearBtn, deleteStepBtn, setWaitBtn];
+
+    void FindStopArea()
+    {
+        if (!recordBtn.IsVisible || PresentationSource.FromVisual(recordBtn) == null) { stopArea = null; return; }
+        if (window == null && (window = Window.GetWindow(this)) != null) window.LocationChanged += (_, _) => { if (recorder.IsRecording) FindStopArea(); };
+        var from = recordBtn.PointToScreen(new Point(0, 0));
+        var to = recordBtn.PointToScreen(new Point(recordBtn.ActualWidth, recordBtn.ActualHeight));
+        stopArea = [(int)from.X, (int)from.Y, (int)to.X, (int)to.Y];
+    }
+    Window window;
 
     int SelectedDigit => Math.Clamp(digitCombo.SelectedIndex, 0, 9);
 

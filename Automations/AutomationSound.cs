@@ -129,7 +129,7 @@ internal static class AutomationSound
                 }
                 catch (Exception) { }
             }
-            AttachAll(initialSync: true);
+            AttachAll();
         }
 
         void ScheduleReattach()
@@ -138,11 +138,11 @@ internal static class AutomationSound
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Interlocked.Exchange(ref reattachQueued, 0);
-                AttachAll(initialSync: false);
+                AttachAll();
             });
         }
 
-        void AttachAll(bool initialSync)
+        void AttachAll()
         {
             lock (sync)
             {
@@ -170,11 +170,9 @@ internal static class AutomationSound
                 lastMicMuted = mic;
                 lastSpkMuted = spk;
             }
-            if (initialSync)
-            {
-                if (mic is bool m) _ = Thermals.LaptopClient.SetKeyLightAsync("microphone", m);
-                if (spk is bool s) _ = Thermals.LaptopClient.SetKeyLightAsync("speakers", s);
-            }
+            // At the start, and when another device takes over with another state.
+            if (mic is bool m) _ = Thermals.LaptopClient.SetKeyLightAsync("microphone", m);
+            if (spk is bool s) _ = Thermals.LaptopClient.SetKeyLightAsync("speakers", s);
         }
 
         void AttachAllCaptureLocked(IMMDeviceEnumerator en)

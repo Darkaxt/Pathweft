@@ -110,7 +110,7 @@ internal static class LaptopClient
             else
                 keyLightSupported = false;
         }
-        catch (Exception) { keyLightSupported = false; }
+        catch (Exception) { } // the service is not there yet: asked again at the next change
     }
 }
 

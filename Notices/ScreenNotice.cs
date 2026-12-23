@@ -41,6 +41,7 @@ internal static class ScreenNotice
     static long lastForwardedSeq;
     static System.Windows.Forms.PowerLineStatus? lastPowerLine;
     static CancellationTokenSource laptopPollCts;
+    static volatile bool laptopReports;
 
 #if DEBUG
     internal static Action<string, string, string> ShownForVerification;
@@ -113,6 +114,7 @@ internal static class ScreenNotice
                 laptopPollCts.Cancel();
                 laptopPollCts.Dispose();
                 laptopPollCts = null;
+                laptopReports = false;
             }
         }
     }
@@ -136,6 +138,7 @@ internal static class ScreenNotice
                         lastMode = mode;
                         lastSource = src;
                         seeded = true;
+                        laptopReports = src != null;
                     }
                     else
                     {
@@ -171,7 +174,7 @@ internal static class ScreenNotice
         if (lastPowerLine == now) return;
         lastPowerLine = now;
         // If laptop polling is active and already handles adapter + weak charger, skip duplicate generic notice.
-        if (laptopPollCts != null) return;
+        if (laptopReports) return;
         if (now is System.Windows.Forms.PowerLineStatus.Online or System.Windows.Forms.PowerLineStatus.Offline)
             Show("power_adapter", "Power adapter", now == System.Windows.Forms.PowerLineStatus.Online ? "Connected" : "On battery");
     }
@@ -188,6 +191,13 @@ internal static class ScreenNotice
             Show(msg.Kind, msg.Title, msg.Text);
         }
         catch (Exception) { }
+    }
+
+    /// Whether a notice of this kind is shown now.
+    internal static bool Wants(string kind)
+    {
+        var cfg = watcher != null ? cached : NoticeSettings.Read();
+        return cfg.On && cfg.IsKindEnabled(kind) && (cfg.ShowOverFullscreen || !IsFullscreenActive());
     }
 
     /// The single entry point for KEY-04 on-screen notices.

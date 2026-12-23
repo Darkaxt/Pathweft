@@ -321,7 +321,8 @@ internal static class AutomationHost
 
     internal static void Notice(string text)
     {
-        Notices.ScreenNotice.Show("automations", "Automation", text);
+        // One notice, not two: the on-screen one takes the balloon's place while it is on.
+        if (Notices.ScreenNotice.Wants("automations")) { Notices.ScreenNotice.Show("automations", "Automation", text); return; }
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => TrayLink.Notice("Automations", text, System.Windows.Forms.ToolTipIcon.Info));
     }
 
