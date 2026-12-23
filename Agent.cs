@@ -77,7 +77,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true}||Automations.AutomationHost.Wanted;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -236,6 +236,7 @@ public static class Agent
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
+        Overlay.OsdHost.Start(); // OSD-01: idle until enabled or shown by automation
         Automations.AutomationHost.Start(); // AUTO-04
         Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
@@ -248,7 +249,7 @@ public static class Agent
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.LightScreen.Use(false);
-            Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            Thermals.ThermalsHost.Stop();Overlay.OsdHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };
