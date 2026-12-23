@@ -29,16 +29,16 @@ internal static class AutomationEvents
             [new("percent", "Battery level", AutomationInput.Number, Fallback: "80", Min: 1, Max: 100, Unit: "%")],
             HasBattery, p => $"Battery at or above {p.Number("percent", 80)}%"),
 
-        // Laptop
+        // Laptop (PC-16: offer only events and values this PC can have)
         new("laptop.mode", "Laptop", "Power mode changed",
             [new("mode", "Power mode", AutomationInput.Choice, LaptopEventSource.ModeChoices, "balance")],
-            HasLaptop, p => $"Power mode is {LaptopClient.ModeName(p["mode"] ?? "balance")}"),
+            LaptopEventSource.HasModes, p => $"Power mode is {LaptopClient.ModeName(p["mode"] ?? "balance")}"),
         new("laptop.preset", "Laptop", "Custom preset changed",
             [new("preset", "Preset", AutomationInput.Choice, LaptopEventSource.PresetChoices)],
-            HasLaptop, p => $"Custom preset is {LaptopEventSource.PresetName(p["preset"])}"),
+            LaptopEventSource.HasPresets, p => $"Custom preset is {LaptopEventSource.PresetName(p["preset"])}"),
         new("laptop.graphics", "Laptop", "Graphics mode changed",
             [new("mode", "Graphics mode", AutomationInput.Choice, LaptopEventSource.GraphicsChoices, "hybrid")],
-            HasLaptop, p => $"Graphics mode is {LaptopClient.StateName("graphics", p["mode"] ?? "hybrid")}"),
+            LaptopEventSource.HasGraphics, p => $"Graphics mode is {LaptopClient.StateName("graphics", p["mode"] ?? "hybrid")}"),
 
         // Programs
         new("game.started", "Programs", "A game started",

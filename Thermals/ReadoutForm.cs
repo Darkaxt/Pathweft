@@ -110,13 +110,15 @@ internal sealed class ReadoutForm : Form
         if (tray == IntPtr.Zero || !ReadoutNative.GetWindowRect(tray, out var rc)) { Visible = false; return; }
         var bar = rc.ToRectangle();
         var monitor = Screen.FromRectangle(bar).Bounds;
+        // PC-22: a side taskbar (vertical) never hosts the horizontal strip.
+        if (bar.Width <= 0 || bar.Height <= 0 || bar.Width <= bar.Height) { Visible = false; return; }
         int barDpi = (int)ReadoutNative.GetDpiForWindow(tray);
         if (barDpi == 0) barDpi = 96;
         bool relayout = needsLayout || barDpi != dpi || bar.Height != taskbar.Height;
         taskbar = bar;
         if (relayout) { dpi = barDpi; needsLayout = false; Relayout(); }
-        // An auto-hidden taskbar or a full-screen game or video: out of the way, as the taskbar is.
-        if (Rectangle.Intersect(bar, monitor).Height < Px(20) || FullscreenActive(monitor)) { Visible = false; return; }
+        // PC-22: an auto-hidden, side, too-narrow taskbar or a full-screen game or video: stay away.
+        if (!FitsTaskbar(bar, monitor, size, dpi) || FullscreenActive(monitor)) { Visible = false; return; }
         var next = new Point(dragging ? pos.X : ComputeX(tray), bar.Top + (bar.Height - size.Height) / 2);
         var tint = ReadoutNative.SurfaceColor(tray, dpi, light, surface);
         bool changed = tint != surface;
@@ -133,6 +135,15 @@ internal sealed class ReadoutForm : Form
         IntPtr area = ReadoutNative.FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
         if (area != IntPtr.Zero && ReadoutNative.GetWindowRect(area, out var nr)) notify = nr.ToRectangle();
         return Place(taskbar, notify, host.Settings.OffsetFromRight, size.Width, dpi, ReadoutNative.TaskbarStrips(taskbar, Handle));
+    }
+
+    /// PC-22: only a horizontal, visible taskbar wide and tall enough for the strip can host the readout.
+    internal static bool FitsTaskbar(Rectangle bar, Rectangle monitor, Size stripSize, int dpi)
+    {
+        if (bar.Width <= 0 || bar.Height <= 0 || bar.Width <= bar.Height) return false;
+        var visible = Rectangle.Intersect(bar, monitor);
+        int minHeight = (int)Math.Round(20 * dpi / 96.0);
+        return visible.Height >= minHeight && visible.Width >= stripSize.Width && bar.Width >= stripSize.Width;
     }
 
     /// Left of the notification area (the ^, language and clock block), or the dragged offset from the right edge.

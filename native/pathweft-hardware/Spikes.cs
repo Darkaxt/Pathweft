@@ -56,12 +56,14 @@ internal sealed class Spikes(string directory)
         foreach (string line in lines) if (Parse(line) is { } spike) rows.Enqueue(spike);
     }
 
-    private static Spike Parse(string line)
+    internal static Spike Parse(string line)
     {
         int quote = line.IndexOf(",\"", StringComparison.Ordinal);
         string[] f = (quote < 0 ? line : line[..quote]).Split(',');
         if (f.Length < 7 || !DateTime.TryParseExact(f[0], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var local)) return null;
-        static float? N(string s) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+        static float? N(string s) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : null;
+        // PC-18: a spike whose stored temperature is missing or damaged is left out.
+        if (N(f[2]) is not float before || N(f[3]) is not float temp || before is <= 0 or >= 150 || temp is <= 0 or >= 150) return null;
         string people = quote < 0 ? "" : line[(quote + 2)..].TrimEnd('"').Replace("\"\"", "\"");
         if (people.StartsWith('\'')) people = people[1..];
         var top = people.Split("; ", StringSplitOptions.RemoveEmptyEntries).Select(p =>
@@ -70,7 +72,7 @@ internal sealed class Spikes(string directory)
             return space > 0 && N(p[(space + 1)..].TrimEnd('%')) is float percent ? new ProcessUsage(p[..space], percent) : null;
         }).Where(p => p != null).ToArray();
         return new(new DateTimeOffset(local), f[1].StartsWith("jump", StringComparison.Ordinal) ? "jump" : "hot",
-            N(f[2]) ?? 0, N(f[3]) ?? 0, N(f[4]), N(f[5]), N(f[6]), top);
+            before, temp, N(f[4]), N(f[5]), N(f[6]), top);
     }
 
     public Spike[] Latest(int limit) => rows.Reverse().Take(limit).ToArray();

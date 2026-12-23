@@ -285,10 +285,17 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         public void Dispose() { }
     }
 
-    public (bool Ac, bool Saver, bool Battery) SystemPower()
+    public (PowerLine Line, bool Saver, bool Battery) SystemPower()
     {
         var p = Load()["power"];
-        return ((bool?)p?["ac"] ?? true, (bool?)p?["saver"] ?? false, (bool?)p?["battery"] ?? true);
+        var line = p?["line"]?.GetValue<string>() switch
+        {
+            "mains" => PowerLine.Mains,
+            "battery" => PowerLine.Battery,
+            "unknown" => PowerLine.Unknown,
+            _ => (bool?)p?["ac"] is bool ac ? (ac ? PowerLine.Mains : PowerLine.Battery) : PowerLine.Mains,
+        };
+        return (line, (bool?)p?["saver"] ?? false, (bool?)p?["battery"] ?? true);
     }
 
     public void SetWindowsMode(Guid active, Guid adapter, Guid battery) =>

@@ -411,6 +411,9 @@ internal sealed class ThermalsView : Grid
         spikesDue = true; _ = RefreshAsync();
     }
 
+    /// PC-20: stability log state for the Performance card and tab label.
+    internal StabilityStatus StabilityState => stabilityWatcher?.Status ?? StabilityStatus.Loading;
+
     /// Stability events after the last Mark as seen (for the tab's label).
     internal int NewStabilityEvents
     {
@@ -513,7 +516,7 @@ internal sealed class ThermalsView : Grid
         string Tone(double? t, int hot, string normal) => t is { } v && v >= hot ? "RiskHigh" : normal;
         string V(double? v, string format, string suffix) => v is { } x ? x.ToString(format, CultureInfo.CurrentCulture) + suffix : null;
         if (now.Stale) Add("Reading is stale", "RiskHigh", "The hardware service's last sample is older than 3 seconds");
-        Add("CPU " + ThermalsMetrics.Temp(r.CpuTemp), Tone(r.CpuTemp, settings.CpuHot, "Accent"), r.CpuTemp == null ? "CPU temperature needs the PawnIO driver" : null);
+        Add("CPU " + ThermalsMetrics.Temp(r.CpuTemp), Tone(r.CpuTemp, settings.CpuHot, "Accent"), now.MissingCpuTempHint);
         if (V(r.CpuLoad, "0", "%") is { } load) Add("CPU " + load, "Accent");
         if (V(r.CpuPower, "0", " W") is { } power) Add("CPU " + power, "Accent");
         if (V(r.CpuClock / 1000, "0.00", " GHz") is { } clock) Add("CPU " + clock, "Accent", "Fastest core");

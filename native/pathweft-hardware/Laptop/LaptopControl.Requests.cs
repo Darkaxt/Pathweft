@@ -209,7 +209,7 @@ internal sealed partial class LaptopControl
         if (ruleOn) next.LastSource = Source();
         bool wasAuto = Automatic;
         Commit(next);
-        if (!wasAuto) lastAc = host.SystemPower().Ac;
+        if (!wasAuto) lastLine = host.SystemPower().Line;
         if (!config.SourceRule) deferredSource = null;
         if (!config.KeepPreset && !config.WindowsMode) { watch?.Dispose(); watch = null; }
         string holder = Holder();

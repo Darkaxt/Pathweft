@@ -157,29 +157,33 @@ internal sealed partial class LaptopControl : IDisposable
     }
     private long modeCheck, nextWatch;
 
-    private bool lastAc = true;
+    private PowerLine lastLine = PowerLine.Unknown;
     private bool SourceChanged()
     {
-        bool ac = host.SystemPower().Ac;
-        bool changed = ac != lastAc;
-        lastAc = ac;
+        var line = host.SystemPower().Line;
+        if (line == PowerLine.Unknown) return false;
+        bool changed = lastLine != PowerLine.Unknown && line != lastLine;
+        lastLine = line;
         return changed;
     }
 
-    /// adapter, low_wattage (an adapter that cannot run the laptop at full power) or battery (Power.IsPowerAdapterConnectedAsync).
+    /// adapter, low_wattage, battery or unknown (PC-14).
     private string Source()
     {
-        if (!io.Do("the power state", h => h.SystemPower()).Ac) return "battery";
+        var line = io.Do("the power state", h => h.SystemPower()).Line;
+        if (line == PowerLine.Unknown) return "unknown";
+        if (line == PowerLine.Battery) return "battery";
         bool Good(string method) { try { return io.ZoneGet(method) == 1; } catch (Exception ex) when (LenovoIo.Failed(ex) && ex is not TimeoutException) { return true; } }
         return Good("IsACFitForOC") && Good("GetPowerChargeMode") ? "adapter" : "low_wattage";
     }
 
     /// LN-04: acts once per change, after the same source was seen twice a second apart (a plug that is still settling reports
-    /// low wattage first).
+    /// low wattage first). PC-14: unknown changes no remembered state and fires nothing.
     private void CheckSource(bool settled)
     {
         string now = Source();
         source = now;
+        if (now == "unknown") { settlingSource = null; return; }
         if (now == config.LastSource) { settlingSource = null; return; }
         if (!settled && settlingSource == now) return; // waiting for the second look
         if (settlingSource != now)
@@ -281,7 +285,7 @@ internal sealed partial class LaptopControl : IDisposable
     private void SetMode(string wanted, string why)
     {
         if (!has.Modes.Contains(wanted)) throw new LaptopException("This laptop has no such power mode.");
-        if (wanted is "performance" or "extreme" or "custom" && !config.AllowOnBattery && !io.Do("the power state", h => h.SystemPower()).Ac)
+        if (wanted is "performance" or "extreme" or "custom" && !config.AllowOnBattery && io.Do("the power state", h => h.SystemPower()).Line != PowerLine.Mains)
             throw new LaptopException("This mode needs the power adapter. Allow on battery turns it on anyway.");
         string before = ModeNow();
         // Firmware that ignores these two changes made directly (PowerModeFeature.SetStateAsync).
@@ -369,7 +373,7 @@ internal sealed partial class LaptopControl : IDisposable
         bool present = io.Do("the graphics cards", h => h.DiscretePresent(card.Vendor, card.Device));
         io.ZoneSet("NotifyDGPUStatus", present ? 1 : 0, "Status");
         int wanted = io.ZoneGet("GetIGPUModeStatus");
-        bool off = wanted == 1 || wanted == 2 && !io.Do("the power state", h => h.SystemPower()).Ac;
+        bool off = wanted == 1 || wanted == 2 && io.Do("the power state", h => h.SystemPower()).Line == PowerLine.Battery;
         if (present && off && ++cardTries < 5) cardDue = After(polled ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(5));
     }
 

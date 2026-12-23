@@ -28,11 +28,17 @@ internal sealed class WindowEventSource : IAutomationSource
     bool failedLogged;
 
     bool wantPower, wantBattery, wantLid, wantDisplayPower, wantSession, wantDevices, wantMonitors, wantHdr;
-    bool? lastOnAc, lastLidOpen, lastDisplayOn, lastHdrOn;
+    PowerLine lastPowerLine = PowerLine.Unknown;
+    bool? lastLidOpen, lastDisplayOn, lastHdrOn;
     int lastBatteryPercent = -1;
     HashSet<(long, uint)> lastExternal; // null until Windows has answered once
 
-    internal sealed record PowerReading(bool OnAc, bool HasBattery, int Percent);
+    /// PC-14: three-state power line; unknown allows no transition and changes no remembered state.
+    internal enum PowerLine { Unknown, Battery, Mains }
+    internal sealed record PowerReading(PowerLine Line, bool HasBattery, int Percent)
+    {
+        internal bool OnAc => Line == PowerLine.Mains;
+    }
 
     public void Start(IReadOnlyList<AutomationPart> wanted, Action<AutomationSignal> raise)
     {
@@ -54,7 +60,7 @@ internal sealed class WindowEventSource : IAutomationSource
 
         this.raise = raise;
         var power = QueryPowerStatus();
-        lastOnAc = power.OnAc;
+        lastPowerLine = power.Line;
         lastLidOpen = null;
         lastDisplayOn = null;
         lastBatteryPercent = power.HasBattery ? power.Percent : -1;
@@ -84,8 +90,8 @@ internal sealed class WindowEventSource : IAutomationSource
         if (wanted == null) return null;
         return wanted.Kind switch
         {
-            "power.adapter" => QueryPowerStatus().OnAc,
-            "power.battery" => !QueryPowerStatus().OnAc,
+            "power.adapter" => QueryPowerStatus().Line switch { PowerLine.Mains => true, PowerLine.Battery => false, _ => null },
+            "power.battery" => QueryPowerStatus().Line switch { PowerLine.Battery => true, PowerLine.Mains => false, _ => null },
             "power.battery_below" => QueryPowerStatus() is { HasBattery: true } p ? p.Percent <= wanted.Number("percent", 20) : false,
             "power.battery_above" => QueryPowerStatus() is { HasBattery: true } p ? p.Percent >= wanted.Number("percent", 80) : false,
             "session.lock" => QuerySessionLocked(),
@@ -253,18 +259,20 @@ internal sealed class WindowEventSource : IAutomationSource
 
     internal static bool StateChanged(bool? previous, bool current) => previous is { } before && before != current;
 
+    /// PC-14: unknown fires no event and changes no remembered state (mains -> unknown -> mains fires nothing).
+    internal static string NextPowerEvent(ref PowerLine lastKnown, PowerLine current)
+    {
+        if (current == PowerLine.Unknown) return null;
+        if (lastKnown == PowerLine.Unknown) { lastKnown = current; return null; }
+        if (current == lastKnown) return null;
+        lastKnown = current;
+        return current == PowerLine.Mains ? "power.adapter" : "power.battery";
+    }
+
     void CheckPowerChanges()
     {
         var p = QueryPowerStatus();
-        if (StateChanged(lastOnAc, p.OnAc))
-        {
-            lastOnAc = p.OnAc;
-            Emit(p.OnAc ? "power.adapter" : "power.battery");
-        }
-        else
-        {
-            lastOnAc = p.OnAc;
-        }
+        if (NextPowerEvent(ref lastPowerLine, p.Line) is { } kind) Emit(kind);
         if (wantBattery && p.HasBattery) EmitBatteryChange(p.Percent);
     }
 
@@ -369,13 +377,17 @@ internal sealed class WindowEventSource : IAutomationSource
         Stop();
     }
 
-    internal static PowerReading QueryPowerStatus()
+    internal static PowerReading QueryPowerStatus() =>
+        GetSystemPowerStatus(out var s) ? ParsePowerStatus(true, s.ACLineStatus, s.BatteryFlag, s.BatteryLifePercent) : new(PowerLine.Unknown, false, 100);
+
+    /// PC-14: pure three-state parser shared by the event source, conditions and tests.
+    internal static PowerReading ParsePowerStatus(bool ok, byte acLineStatus, byte batteryFlag, byte batteryLifePercent)
     {
-        if (!GetSystemPowerStatus(out var s)) return new(true, false, 100);
-        bool onAc = s.ACLineStatus == 1;
-        bool hasBattery = (s.BatteryFlag & 128) == 0 && s.BatteryLifePercent <= 100;
-        int pct = hasBattery ? s.BatteryLifePercent : 100;
-        return new(onAc, hasBattery, pct);
+        if (!ok) return new(PowerLine.Unknown, false, 100);
+        PowerLine line = acLineStatus == 1 ? PowerLine.Mains : acLineStatus == 0 ? PowerLine.Battery : PowerLine.Unknown;
+        bool hasBattery = (batteryFlag & 128) == 0 && batteryFlag != 255 && batteryLifePercent <= 100;
+        int pct = hasBattery ? batteryLifePercent : 100;
+        return new(line, hasBattery, pct);
     }
 
     internal static bool HasLidSwitch()

@@ -9,6 +9,7 @@ internal sealed class RtssPublisher : IDisposable
 {
     const string Mapping = "RTSSSharedMemoryV2";
     const int MaxSize = 64 * 1024 * 1024;
+    internal const int BackoffMs = 30_000;
     static readonly byte[] Owner = "Pathweft\0"u8.ToArray();
     string mapping = Mapping;
     long next, lastWrite;
@@ -16,8 +17,11 @@ internal sealed class RtssPublisher : IDisposable
     bool releasePending = true;
     long retryClearAt;
     int clearAttempts;
+    internal bool NotRunning { get; private set; }
     internal bool ReleasePending => releasePending && clearAttempts < 20;
 #if DEBUG
+    int probeCount;
+    internal int ProbeCountForVerification => probeCount;
     internal RtssPublisher(string mapping) => this.mapping = mapping;
 #endif
     internal RtssPublisher()
@@ -28,16 +32,19 @@ internal sealed class RtssPublisher : IDisposable
 #endif
     }
 
+    /// PC-19: explicit Refresh checks again at once.
+    internal void RefreshNow() => next = 0;
+
     internal void Update(long now, ThermalsSettings.Values settings, int? rpm)
     {
-        if (!settings.Rtss || rpm is not >= 0) { Clear(now); return; }
+        if (!settings.Rtss || rpm is not >= 0) { if (!settings.Rtss) NotRunning = false; Clear(now); return; }
         if (now < next) return;
         string prefix = settings.RtssCustom ? FormattableString.Invariant($"<P={settings.RtssX},{settings.RtssY}>") : "";
         string text = prefix + FormattableString.Invariant($"<C><S>Cooler Fan: {rpm} RPM");
         next = now + settings.RtssInterval;
         if (text == published && now - lastWrite < 5000) return;
-        if (Access(text)) { releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
-        else next = now + 2000;
+        if (Access(text)) { NotRunning = false; releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
+        else { NotRunning = true; next = now + BackoffMs; }
     }
 
     void Clear(long now)
@@ -64,6 +71,9 @@ internal sealed class RtssPublisher : IDisposable
 
     bool Access(string text)
     {
+#if DEBUG
+        if (text != null) probeCount++;
+#endif
         try
         {
             using var file = MemoryMappedFile.OpenExisting(mapping, MemoryMappedFileRights.ReadWrite);

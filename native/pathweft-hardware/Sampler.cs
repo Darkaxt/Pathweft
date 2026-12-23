@@ -237,14 +237,24 @@ internal sealed class Sampler
         return error;
     }
 
+    private string pawnIoState = "unknown";
+
     private bool ReadPawnIoRunning(bool force = false)
     {
         long now = Stopwatch.GetTimestamp();
         if (force || pawnIoChecked == 0 || Stopwatch.GetElapsedTime(pawnIoChecked, now) >= TimeSpan.FromSeconds(30))
         {
             pawnIoChecked = now;
-            try { pawnIoRunning = ServiceCommands.PawnIoRunning(); }
-            catch (System.ComponentModel.Win32Exception) { pawnIoRunning = false; }
+            try
+            {
+                pawnIoRunning = ServiceCommands.PawnIoRunning();
+                pawnIoState = pawnIoRunning ? "running" : "stopped";
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                pawnIoRunning = false;
+                pawnIoState = "unknown";
+            }
         }
         return pawnIoRunning;
     }
@@ -430,10 +440,22 @@ internal sealed class Sampler
                 {
                     ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
                     samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
-                    pawnio = latest.CpuTemp.HasValue && (latest.CpuUsesPawnIo || fixture != null), data_bytes = dataBytes,
+                    pawnio = latest.CpuTemp.HasValue && (latest.CpuUsesPawnIo || fixture != null),
+                    has_cpu_temp = latest.CpuTemp.HasValue,
+                    sensor_ready = sampleStamp != 0 && !temperatureStarting && !TemperatureWarning,
+                    pawnio_state = fixture != null ? (latest.CpuTemp.HasValue ? "running" : "unknown") : pawnIoState,
+                    data_bytes = dataBytes,
                     laptop_fan_reader = laptopFans?.BackendName, history_error = historyError
                 },
-                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief(), sensor_warning = TemperatureWarning, sensor_warning_detail = RecentCloseWarning },
+                "snapshot" => new
+                {
+                    ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last,
+                    stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3,
+                    cooler = cooler?.Brief(), sensor_warning = TemperatureWarning, sensor_warning_detail = RecentCloseWarning,
+                    sensor_ready = sampleStamp != 0 && !temperatureStarting && !TemperatureWarning,
+                    pawnio_state = fixture != null ? (latest.CpuTemp.HasValue ? "running" : "unknown") : pawnIoState,
+                    cpu_temp_needs_pawnio = !latest.CpuTemp.HasValue && (fixture == null && pawnIoState == "stopped")
+                },
                 "history" => (fanHistory.Has(String(request, "metric")) ? fanHistory : history).Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
                 "sensors" => new { ok = true, hardware },
                 "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },

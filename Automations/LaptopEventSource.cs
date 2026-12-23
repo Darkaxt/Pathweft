@@ -69,13 +69,17 @@ internal sealed class LaptopEventSource : IAutomationSource
     }
 
     internal static bool IsAvailable() => AutomationDevices.Laptop?.Supported == true;
+    /// PC-16: per-capability availability so the event editor offers only events and values this PC can have.
+    internal static bool HasModes() => AutomationDevices.Laptop?.Supported == true && AutomationDevices.Laptop.Modes.Length > 0;
+    internal static bool HasPresets() => AutomationDevices.Laptop?.Supported == true && (AutomationDevices.Laptop.Config?.Presets?.Length ?? 0) > 0;
+    internal static bool HasGraphics() => AutomationDevices.Laptop?.Supported == true && AutomationDevices.Laptop.Feature("graphics")?.States is { Length: > 0 };
 
     internal static (string Id, string Name)[] ModeChoices()
     {
         var info = AutomationDevices.Laptop;
         if (info?.Supported == true && info.Modes.Length > 0)
             return info.Modes.Select(id => (id, LaptopClient.ModeName(id))).ToArray();
-        return LaptopClient.Modes.Select(m => (m.Id, m.Name)).ToArray();
+        return [];
     }
 
     internal static (string Id, string Name)[] PresetChoices()
@@ -95,74 +99,76 @@ internal sealed class LaptopEventSource : IAutomationSource
 
     internal static (string Id, string Name)[] GraphicsChoices()
     {
-        var sw = LaptopClient.Of("graphics");
-        return sw?.States ?? [("hybrid", "Hybrid"), ("integrated", "Integrated only"), ("auto", "Automatic"), ("discrete", "Discrete")];
+        var states = AutomationDevices.Laptop?.Feature("graphics")?.States;
+        if (states is { Length: > 0 })
+            return states.Select(id => (id, LaptopClient.StateName("graphics", id))).ToArray();
+        return [];
+    }
+
+    /// PC-15: a transition fires only between two known states; a missing reading keeps the last known one.
+    internal static bool ObserveState(ref string lastKnown, string current)
+    {
+        if (string.IsNullOrEmpty(current)) return false;
+        if (string.IsNullOrEmpty(lastKnown)) { lastKnown = current; return false; }
+        if (string.Equals(current, lastKnown, StringComparison.OrdinalIgnoreCase)) return false;
+        lastKnown = current;
+        return true;
+    }
+
+    /// PC-15: a detection that failed (not one that found nothing) is tried again with growing waits; null stops.
+    internal static TimeSpan? NextDelay(LaptopInfo info, int consecutiveFailures)
+    {
+        if (info != null && !info.Supported && string.IsNullOrEmpty(info.Error)) return null;
+        if (info != null && info.Supported) return FastPoll;
+        int seconds = Math.Min(300, 5 * (1 << Math.Min(Math.Max(0, consecutiveFailures), 6)));
+        return TimeSpan.FromSeconds(seconds);
     }
 
     async Task PollLoopAsync(CancellationToken ct)
     {
-        bool initialized = false;
-        var unansweredSince = Stopwatch.StartNew();
+        int failures = 0;
 
         while (!ct.IsCancellationRequested)
         {
-            bool answered = false;
+            LaptopInfo info = null;
             try
             {
-                var info = (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(ct)).ConfigureAwait(false)).Answer;
+                info = (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(ct)).ConfigureAwait(false)).Answer;
                 if (info != null)
                 {
-                    answered = true;
-                    unansweredSince.Restart();
                     AutomationDevices.Laptop = info;
-                    if (!info.Supported) return;
-
-                    string mode = info.Mode;
-                    string preset = info.Config?.Active;
-                    string graphics = info.Feature("graphics")?.State;
-                    string source = info.Source;
-
-                    if (!initialized)
+                    if (info.Supported)
                     {
-                        lastMode = mode;
-                        lastPreset = preset;
-                        lastGraphics = graphics;
-                        lastSource = source;
-                        initialized = true;
+                        failures = 0;
+                        string mode = info.Mode;
+                        string preset = info.Config?.Active;
+                        string graphics = info.Feature("graphics")?.State;
+                        string source = string.Equals(info.Source, "unknown", StringComparison.OrdinalIgnoreCase) ? null : info.Source;
+
+                        if (ObserveState(ref lastMode, mode))
+                            raise?.Invoke(new AutomationSignal("laptop.mode", new Dictionary<string, string> { ["mode"] = mode }));
+                        if (ObserveState(ref lastPreset, preset))
+                            raise?.Invoke(new AutomationSignal("laptop.preset", new Dictionary<string, string> { ["preset"] = preset }));
+                        if (ObserveState(ref lastGraphics, graphics))
+                            raise?.Invoke(new AutomationSignal("laptop.graphics", new Dictionary<string, string> { ["mode"] = graphics }));
+                        if (ObserveState(ref lastSource, source) && string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
+                            raise?.Invoke(new AutomationSignal("power.weak_charger"));
                     }
-                    else
+                    else if (!string.IsNullOrEmpty(info.Error))
                     {
-                        if (!string.Equals(mode, lastMode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            lastMode = mode;
-                            if (!string.IsNullOrEmpty(mode))
-                                raise?.Invoke(new AutomationSignal("laptop.mode", new Dictionary<string, string> { ["mode"] = mode }));
-                        }
-                        if (!string.Equals(preset, lastPreset, StringComparison.OrdinalIgnoreCase))
-                        {
-                            lastPreset = preset;
-                            if (!string.IsNullOrEmpty(preset))
-                                raise?.Invoke(new AutomationSignal("laptop.preset", new Dictionary<string, string> { ["preset"] = preset }));
-                        }
-                        if (!string.Equals(graphics, lastGraphics, StringComparison.OrdinalIgnoreCase))
-                        {
-                            lastGraphics = graphics;
-                            if (!string.IsNullOrEmpty(graphics))
-                                raise?.Invoke(new AutomationSignal("laptop.graphics", new Dictionary<string, string> { ["mode"] = graphics }));
-                        }
-                        if (!string.Equals(source, lastSource, StringComparison.OrdinalIgnoreCase))
-                        {
-                            lastSource = source;
-                            if (string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
-                                raise?.Invoke(new AutomationSignal("power.weak_charger"));
-                        }
+                        failures++;
                     }
+                }
+                else
+                {
+                    failures++;
                 }
             }
             catch (OperationCanceledException) { return; }
 
-            var delay = !answered && unansweredSince.Elapsed >= SlowAfter ? SlowPoll : FastPoll;
-            try { await Task.Delay(delay, ct).ConfigureAwait(false); }
+            var delay = NextDelay(info, failures);
+            if (delay is not { } wait) return;
+            try { await Task.Delay(wait, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
     }

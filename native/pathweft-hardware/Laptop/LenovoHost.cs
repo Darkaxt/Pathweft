@@ -32,7 +32,10 @@ internal sealed record LenovoMachine(string Type, string Model, string Bios)
         BiosIs(family) && Bios.Length >= 6 && int.TryParse(Bios.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture, out int v) && v < version;
 }
 
-/// source: adapter, low_wattage or battery.
+/// PC-14: three-state power line; unknown is never mains or battery.
+internal enum PowerLine { Unknown, Battery, Mains }
+
+/// source: adapter, low_wattage, battery or unknown.
 internal sealed record PowerNow(string Source, bool BatterySaver, bool HasBattery);
 
 /// The keyboard's lighting device: feature reports of one length (33 for four zones, 960 for per-key lighting).
@@ -55,7 +58,7 @@ internal interface ILenovoHost : IDisposable
     uint Energy(uint code, uint input);
     /// The device with this report length after skipping that many matches, or null.
     ILenovoLights Lights(int length, int skip);
-    (bool Ac, bool Saver, bool Battery) SystemPower();
+    (PowerLine Line, bool Saver, bool Battery) SystemPower();
     void SetWindowsMode(Guid active, Guid adapter, Guid battery);
     /// Other tools that control the same hardware and are running now.
     string[] Tools();
@@ -183,8 +186,12 @@ internal sealed class LenovoHost : ILenovoHost
         public void Dispose() => handle.Dispose();
     }
 
-    public (bool Ac, bool Saver, bool Battery) SystemPower() =>
-        Native.GetSystemPowerStatus(out var s) ? (s.AcLineStatus != 0, s.SystemStatusFlag == 1, (s.BatteryFlag & 0x80) == 0 && s.BatteryFlag != 255) : (true, false, false);
+    public (PowerLine Line, bool Saver, bool Battery) SystemPower()
+    {
+        if (!Native.GetSystemPowerStatus(out var s)) return (PowerLine.Unknown, false, false);
+        var line = s.AcLineStatus == 1 ? PowerLine.Mains : s.AcLineStatus == 0 ? PowerLine.Battery : PowerLine.Unknown;
+        return (line, s.SystemStatusFlag == 1, (s.BatteryFlag & 0x80) == 0 && s.BatteryFlag != 255);
+    }
 
     /// Windows' power mode is an overlay on a balanced plan; the two registry values keep the choice for each source.
     public void SetWindowsMode(Guid active, Guid adapter, Guid battery)
