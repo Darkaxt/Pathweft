@@ -31,6 +31,7 @@ where the laptop has them.
 | S236 | Lighting: L03, L05, L06, L07, E07 (LN-12: per-key effects, preset banks, LampArray, profile files) |
 | S237 | Lenovo updates and information: U01 to U05, B05 to B07, M05 (LN4) |
 | S238 | Keys and macros K05 to K08, on-screen display and notices M02 to M04, M06, graphics card G02 to G05, presets P07, P11, P13, P18, other software U06, migration X01 to X09, and a state for every remaining row (LN5) |
+| S240 | Performance: discrete graphics overclocking P20, processor tuning P19 (the toolkit's is for AMD processors), Windows power plans P06. Owner (2026-12-23): "the other 3 elements are related and fit in the Perfomance module"; this replaces the manager's earlier rulings to leave them out. The custom boot logo (B12) comes last, only if he asks for it ("less likely to be used") |
 
 ## Rulings
 

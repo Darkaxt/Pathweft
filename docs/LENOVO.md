@@ -154,7 +154,7 @@ firmware yet beyond reads. Compared with the toolkit's Features, Controllers and
 | Mode on AC and battery (its most used automation) | LN-04 (1.1.259) |
 | Windows power mode mapping | LN-04 (1.1.259); switching power plans: not included |
 | Battery, USB, boot, locks, overdrive, hybrid graphics, logo, ports and power button light | LN-05 (1.1.259); flip to start through UEFI variables and ThinkPad charge thresholds: not included |
-| White, four-zone and per-key keyboards | LN-06 (1.1.259); per-key effects, screen colours, four-zone presets and Dynamic Lighting devices: LN-12, LN-14 to LN-17, S236 |
+| White, four-zone and per-key keyboards | LN-06 (1.1.259); per-key effects, screen colours, four-zone presets and Dynamic Lighting devices: LN-12, LN-14 to LN-17 (1.1.264), checked with fakes only |
 | Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
 | Quick actions | LN-09 tiles (1.1.259) |
 | Fn lock released while Ctrl, Shift or Alt is held | LN-13 (1.1.261) |

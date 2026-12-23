@@ -143,6 +143,7 @@ release:
    `libreoffice/runtime-<version>`; point LibreOfficeRuntimeRoot in FileExplorer.csproj
    at it. Inventory-LibreOfficeSources.py and Import-PreviewRendererIcons.py renew the
    source inventory and the icon record.
-3. Render the retained fallback documents with the old and the new folder and compare
-   pages, text and pictures; run the four office scenarios; then set the manifest's
+3. Render the retained fallback documents with copies of the old and the new folder
+   (running from the cache leaves compiled Python files in it, which packaging refuses)
+   and compare pages, text and pictures; run the four office scenarios; then set the manifest's
    status to `qualified`.
