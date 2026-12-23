@@ -128,8 +128,8 @@ public partial class MainWindow
             try
             {
                 Settings.ControlDEndpoint = "";
-                var single = new ControlDAccount("us", [new ControlDEndpoint("ep1", "This PC", null)]);
-                var multi = new ControlDAccount("us", [new ControlDEndpoint("epA", "Other PC", null), new ControlDEndpoint("epB", "This PC", null)]);
+                var single = new ControlDAccount("us", [new ControlDEndpoint("ep1", "This PC")]);
+                var multi = new ControlDAccount("us", [new ControlDEndpoint("epA", "Other PC"), new ControlDEndpoint("epB", "This PC")]);
                 check(ControlDCollector.MainEndpoint(single) == "ep1",
                     "PC-26: single-endpoint account confirms its endpoint without a click");
                 check(ControlDCollector.MainEndpoint(multi) == null,

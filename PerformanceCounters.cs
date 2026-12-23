@@ -389,7 +389,7 @@ internal static class GpuInventory
             var busy=gpuValues.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id)
                 .GroupBy(x=>x.Key[(x.Key.IndexOf("_eng_",StringComparison.Ordinal)+5)..])
                 .Select(group=>group.Sum(x=>x.Value)).ToArray();
-            var identity=adapters.TryGetValue(id,out var info)?info:("GPU adapter unavailable",0L);
+            (string Name,long Capacity) identity=adapters.TryGetValue(id,out var info)?info:("GPU adapter unavailable",0L);
             return new GpuReading(id,identity.Name,continuous&&busy.Length>0?Math.Clamp(busy.Max(),0,100):null,
                 mem.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id).Select(x=>(long?)x.Value).FirstOrDefault(),identity.Capacity);
         }).ToArray();

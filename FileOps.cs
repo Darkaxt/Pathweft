@@ -560,7 +560,7 @@ public partial class MainWindow
     void ComparePanes()
     {
         if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
-        var (leftDiff, rightDiff) = CompareEntryLists(Left.Items, Right.Items);
+        var (leftDiff, rightDiff) = CompareEntryLists([.. Left.Items], [.. Right.Items]);
         Left.SetSelection(e => leftDiff.Contains(e.Name));
         Right.SetSelection(e => rightDiff.Contains(e.Name));
         int nl = Left.Selected.Count, nr = Right.Selected.Count;

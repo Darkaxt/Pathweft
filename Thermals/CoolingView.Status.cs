@@ -148,7 +148,7 @@ internal sealed partial class CoolingView
                     try
                     {
                         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                        if (await CoolerClient.SelectUnitAsync(unitId, cts.Token) is { } updated) { info = updated; ShowStatus(); Fill(); }
+                        if (await CoolerClient.SelectUnitAsync(unitId, cts.Token) is { } updated) { info = updated; ShowChips(); Fill(); }
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { Add(ex.Message, "RiskHigh", both: true); }
                     finally { pick.IsEnabled = true; }

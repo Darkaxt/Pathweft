@@ -52,8 +52,8 @@ public partial class MainWindow
             check(!f1 && !f2 && !f3 && f4 && lastGraphics == "discrete",
                 "PC-15: missing graphics reading keeps last known state and does not fire on recovery");
 
-            var unsupported = new LaptopInfo(false, [], null, null, [], [], [], [], null, null, null, null, null);
-            var failed = new LaptopInfo(false, [], null, null, [], [], [], [], null, null, "WMI unavailable", null, null);
+            var unsupported = LaptopInfo.None;
+            var failed = LaptopInfo.None with { Error = "WMI unavailable" };
             var dStop = LaptopEventSource.NextDelay(unsupported, 1);
             var dFail1 = LaptopEventSource.NextDelay(failed, 1);
             var dFail3 = LaptopEventSource.NextDelay(failed, 3);
@@ -66,20 +66,7 @@ public partial class MainWindow
             var prevLaptop = AutomationDevices.Laptop;
             try
             {
-                AutomationDevices.Laptop = new LaptopInfo(
-                    Supported: true,
-                    Modes: ["quiet", "balance"],
-                    Mode: "balance",
-                    Source: "adapter",
-                    Tools: [],
-                    Features: [],
-                    Limits: [],
-                    Fans: [],
-                    Keyboard: null,
-                    Config: null,
-                    Error: null,
-                    PresetError: null,
-                    CapabilityNote: null);
+                AutomationDevices.Laptop = LaptopInfo.None with { Supported = true, Modes = ["quiet", "balance"], Mode = "balance", Source = "adapter" };
                 check(LaptopEventSource.HasModes() && !LaptopEventSource.HasPresets() && !LaptopEventSource.HasGraphics(),
                     "PC-16: capability gates hide unsupported preset and graphics triggers while keeping modes");
                 check(LaptopEventSource.ModeChoices().Length == 2 && LaptopEventSource.GraphicsChoices().Length == 0,
