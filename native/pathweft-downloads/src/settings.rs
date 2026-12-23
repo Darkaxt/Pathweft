@@ -166,6 +166,13 @@ pub struct FoldersSettings {
     pub rules: Vec<FolderRule>,
 }
 
+/// HOST-03: file-host extension updates.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostsSettings {
+    #[serde(default, rename = "dailyUpdate")]
+    pub daily_update: bool,
+}
+
 /// Leniently deserialize `engine` so numbers/booleans become strings and non-scalar values
 /// do not reset the entire `settings.json` to defaults.
 fn deserialize_engine_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
@@ -228,6 +235,8 @@ pub struct Settings {
     pub schedule: ScheduleSettings,
     #[serde(default)]
     pub folders: FoldersSettings,
+    #[serde(default)]
+    pub hosts: HostsSettings,
 }
 
 impl Default for Settings {
@@ -249,6 +258,7 @@ impl Default for Settings {
             sites: Vec::new(),
             schedule: ScheduleSettings::default(),
             folders: FoldersSettings::default(),
+            hosts: HostsSettings::default(),
         }
     }
 }

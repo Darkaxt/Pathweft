@@ -401,11 +401,50 @@ async fn start_links(
     owned: &OwnedGids,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
+    resolver::ext::init(downloads_dir);
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
     let api = server::Api::new(secret, Arc::clone(&links), state, win::derive_grab_event_name(profile));
     let (port, server) = server::serve(Arc::clone(&api), shutdown_rx.clone()).await?;
     let click = tokio::spawn(server::click_n_load_port(api, Arc::clone(settings), shutdown_rx.clone()));
-    Ok((port, vec![tokio::spawn(links.run(shutdown_rx.clone())), click, server]))
+    let daily = spawn_daily_host_updater(Arc::clone(&links), Arc::clone(settings), shutdown_rx.clone());
+    Ok((port, vec![tokio::spawn(links.run(shutdown_rx.clone())), click, server, daily]))
+}
+
+/// HOST-03: when `hosts.dailyUpdate` is on, check for updated host scripts once every 24 hours.
+fn spawn_daily_host_updater(
+    links: Arc<Links>,
+    settings: Arc<RwLock<Settings>>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // First tick fires immediately; wait a minute after startup before checking.
+        interval.tick().await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+            _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { return },
+        }
+        loop {
+            let enabled = settings.read().is_ok_and(|s| s.hosts.daily_update);
+            if enabled {
+                let web = links.web();
+                let base = resolver::ext::update::HOSTS_UPDATE_BASE;
+                match resolver::ext::update::update_hosts(&web, links.data_dir(), base).await {
+                    Ok(s) if s.updated > 0 => {
+                        resolver::ext::registry().reload();
+                        tracing::info!("updated {} host script(s)", s.updated);
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("daily host update failed: {e}"),
+                }
+            }
+            tokio::select! {
+                _ = interval.tick() => {}
+                _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { return },
+            }
+        }
+    })
 }
 
 /// The engine's start arguments. An engine option must never keep the service from starting (DL-19): when the engine does not take

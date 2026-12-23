@@ -2,6 +2,7 @@
 //! whether they are there. After JDownloader's jd/controlling/linkcrawler/LinkCrawler.java (https://jdownloader.org).
 
 pub mod containers;
+pub mod ext;
 pub mod hosts;
 pub mod text;
 pub mod web;
@@ -13,7 +14,7 @@ use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
 use aria2_protocol::metalink::parser::MetalinkDocument;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -31,14 +32,12 @@ const MAX_TIME: Duration = Duration::from_secs(180);
 const KEPT: Duration = Duration::from_secs(1800);
 const MAX_SESSIONS: usize = 40;
 
-pub static HOSTS: LazyLock<Vec<Box<dyn Host>>> = LazyLock::new(hosts::all);
-
-pub fn host_by_id(id: &str) -> Option<&'static dyn Host> {
-    HOSTS.iter().find(|h| h.id() == id).map(|h| h.as_ref())
+pub fn host_by_id(id: &str) -> Option<Arc<dyn Host>> {
+    ext::registry().host_by_id(id)
 }
 
-pub fn host_for(url: &Url) -> Option<&'static dyn Host> {
-    HOSTS.iter().find(|h| h.takes(url)).map(|h| h.as_ref())
+pub fn host_for(url: &Url) -> Option<Arc<dyn Host>> {
+    ext::registry().host_for(url)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -192,7 +191,7 @@ impl Crawl {
         }
         let web = if item.public { &self.public } else { &self.web };
         if let Some(host) = host_for(&url) {
-            return self.share(web.as_ref(), host, &url, item).await;
+            return self.share(web.as_ref(), host.as_ref(), &url, item).await;
         }
         if self.torbox.has(&url) {
             let f = Found { kind: Kind::TorBoxOnly, name: text::name_of(&item.url), torbox: true, ..item.found() };
@@ -280,7 +279,7 @@ impl Crawl {
         }
     }
 
-    async fn share(&self, web: &dyn Web, host: &'static dyn Host, url: &Url, item: Item) -> Outcome {
+    async fn share(&self, web: &dyn Web, host: &dyn Host, url: &Url, item: Item) -> Outcome {
         let list = match host.list(web, url, self.password.as_deref()).await {
             Ok(l) => l,
             Err(Refusal::Gone) => {
@@ -313,6 +312,8 @@ impl Crawl {
         if item.depth < MAX_DEPTH {
             let first = out.found.len();
             out.next.extend(list.folders.into_iter().enumerate().map(|(i, (address, name))| Item { listing: Some(address.clone()), package: package.clone(), folder: join(&[name]), ..item.child(address, first + i) }));
+            let links_start = first + out.next.len();
+            out.next.extend(list.links.into_iter().enumerate().map(|(i, address)| Item { package: package.clone(), public: item.public, explicit: true, referer: None, ..item.child(address, links_start + i) }));
         }
         out
     }
@@ -557,6 +558,7 @@ fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
 }
 
 async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: TorBoxScope, mut cancelled: watch::Receiver<bool>) {
+    ext::registry().refresh_if_changed();
     let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox, sites: request.sites.clone() });
     let mut queue: VecDeque<Item> = VecDeque::new();
     let mut notes: Vec<String> = Vec::new();

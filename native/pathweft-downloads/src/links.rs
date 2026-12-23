@@ -12,15 +12,31 @@ use crate::torbox::{Entry, Section, TorBox, TorBoxError};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use url::Url;
 
 mod engine;
 use engine::merge_plan_options;
+
+pub(crate) struct PendingCaptcha {
+    pub id: String,
+    pub job: String,
+    pub host: String,
+    pub name: String,
+    pub kind: String,
+    pub site_key: Option<String>,
+    pub page: Option<String>,
+    pub action: Option<String>,
+    pub invisible: bool,
+    pub image_data: Option<String>,
+    pub user_agent: String,
+    pub asked_at: u64,
+    pub tx: Option<oneshot::Sender<Option<String>>>,
+}
 
 const TICK: Duration = Duration::from_secs(2);
 const TORBOX_EVERY: Duration = Duration::from_secs(5);
@@ -145,6 +161,10 @@ pub struct Links {
     again: Mutex<HashSet<String>>,
     /// Magnet child GIDs that have already been started once (DL-24).
     started_gids: Mutex<HashSet<String>>,
+    /// Jobs currently resolving `direct` in their own task (HOST-04, HOST-05): job id -> cancel tx.
+    in_flight: Mutex<HashMap<String, watch::Sender<bool>>>,
+    /// Pending user CAPTCHAs (HOST-05).
+    captchas: Mutex<Vec<PendingCaptcha>>,
     wake: Notify,
 }
 
@@ -192,7 +212,7 @@ impl Links {
             }),
             Err(_) => Store::default(),
         };
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), in_flight: Mutex::default(), captchas: Mutex::default(), wake: Notify::new() };
         links.share_owned();
         Arc::new(links)
     }
@@ -246,6 +266,69 @@ impl Links {
 
     pub fn sites(&self) -> Vec<crate::settings::SiteSignIn> {
         self.settings().sites
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Pending CAPTCHAs for `pathweft.captchas` (HOST-05).
+    pub fn captchas(&self) -> Value {
+        let list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
+        json!(list.iter().map(|c| json!({
+            "id": c.id,
+            "job": c.job,
+            "host": c.host,
+            "name": c.name,
+            "kind": c.kind,
+            "siteKey": c.site_key,
+            "page": c.page,
+            "action": c.action,
+            "invisible": c.invisible,
+            "imageData": c.image_data,
+            "userAgent": c.user_agent,
+            "askedAt": c.asked_at,
+        })).collect::<Vec<_>>())
+    }
+
+    /// Deliver a user's CAPTCHA answer (`pathweft.captchaAnswer`).
+    pub fn captcha_answer(&self, id: &str, answer: String) -> bool {
+        let mut list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(pos) = list.iter().position(|c| c.id == id) else { return false };
+        let mut cap = list.remove(pos);
+        if let Some(tx) = cap.tx.take() {
+            let _ = tx.send(Some(answer));
+        }
+        true
+    }
+
+    /// Cancel a pending CAPTCHA (`pathweft.captchaCancel`).
+    pub fn captcha_cancel(&self, id: &str) -> bool {
+        let mut list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(pos) = list.iter().position(|c| c.id == id) else { return false };
+        let mut cap = list.remove(pos);
+        if let Some(tx) = cap.tx.take() {
+            let _ = tx.send(None);
+        }
+        true
+    }
+
+    fn cancel_in_flight(&self, job_id: &str) {
+        if let Some(tx) = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).get(job_id) {
+            let _ = tx.send(true);
+        }
+        let mut list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
+        let mut i = 0;
+        while i < list.len() {
+            if list[i].job == job_id {
+                let mut cap = list.remove(i);
+                if let Some(tx) = cap.tx.take() {
+                    let _ = tx.send(None);
+                }
+            } else {
+                i += 1;
+            }
+        }
     }
 
     /// DL-24: paused magnet child torrents waiting for file selection when `pause-metadata` is on.
@@ -470,6 +553,7 @@ impl Links {
             let _ = std::fs::remove_file(path);
         }
         if gone.is_some() {
+            self.cancel_in_flight(id);
             let _ = self.save();
         }
         gone.is_some()
@@ -478,13 +562,16 @@ impl Links {
     /// Pause, resume, or try a failed one again; None for every job.
     pub fn pause(&self, id: Option<&str>, paused: bool) -> usize {
         let mut changed = 0;
+        let mut paused_ids = Vec::new();
         for j in self.store().jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
             // "Resume all" leaves failed ones alone; resuming one of them tries it again.
             if j.step == Step::Failed && (paused || id.is_none()) {
                 continue;
             }
             j.paused = paused;
-            if !paused {
+            if paused {
+                paused_ids.push(j.id.clone());
+            } else {
                 j.after = 0;
                 j.tries = 0;
                 if j.step == Step::Failed {
@@ -494,6 +581,9 @@ impl Links {
                 }
             }
             changed += 1;
+        }
+        for pid in paused_ids {
+            self.cancel_in_flight(&pid);
         }
         if changed > 0 {
             let _ = self.save();

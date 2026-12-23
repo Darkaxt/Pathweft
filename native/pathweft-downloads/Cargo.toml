@@ -96,6 +96,9 @@ aria2-core.workspace = true
 aes = "0.9"
 regex = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+# HOST-01..03: JavaScript file-host extensions embedded and loaded at runtime.
+rquickjs = { version = "0.11", features = ["futures"] }
+include_dir = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

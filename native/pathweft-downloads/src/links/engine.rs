@@ -1,17 +1,121 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::{Handed, Job, Links, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
+use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
-use crate::resolver::{host_by_id, text};
-use crate::resolver::hosts::Direct;
+use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
 use crate::resolver::web::{RealWeb, Req, Web, is_page};
+use crate::resolver::{host_by_id, text};
 use crate::rpc_client::CallError;
+use async_trait::async_trait;
+use base64::Engine;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{oneshot, watch};
 use url::Url;
+
+const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
+
+struct JobHooks {
+    links: Arc<Links>,
+    job_id: String,
+    cancel: watch::Receiver<bool>,
+}
+
+#[async_trait]
+impl DirectHooks for JobHooks {
+    async fn wait(&self, host_name: &str, seconds: u32, _why: Option<&str>) -> Result<(), Refusal> {
+        let mut cancel = self.cancel.clone();
+        for remaining in (1..=seconds).rev() {
+            if *cancel.borrow() {
+                return Err(Refusal::Other("Cancelled".into()));
+            }
+            // Updated in memory only; never written to disk every second.
+            self.links.edit(&self.job_id, |j| j.note = format!("{host_name}: {remaining} s"));
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = cancel.changed() => {
+                    if *cancel.borrow() {
+                        return Err(Refusal::Other("Cancelled".into()));
+                    }
+                }
+            }
+        }
+        self.links.edit(&self.job_id, |j| j.note.clear());
+        Ok(())
+    }
+
+    async fn captcha(
+        &self,
+        host_id: &str,
+        host_name: &str,
+        spec: CaptchaSpec,
+        web: &dyn Web,
+    ) -> Result<String, Refusal> {
+        let mut cancel = self.cancel.clone();
+        if *cancel.borrow() {
+            return Err(Refusal::Other("Cancelled".into()));
+        }
+        let image_data = if spec.kind == "image" {
+            if let Some(img_url) = spec.image.as_deref() {
+                let resp = web
+                    .send(Req::get(img_url))
+                    .await
+                    .map_err(|e| Refusal::Other(format!("Could not fetch CAPTCHA image: {e}")))?;
+                if !resp.ok() {
+                    return Err(Refusal::Other(format!("CAPTCHA image answered HTTP {}", resp.status)));
+                }
+                Some(base64::engine::general_purpose::STANDARD.encode(&resp.body))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let cap_id = format!("cap-{}", hex::encode(rand::random::<[u8; 6]>()));
+        let (tx, rx) = oneshot::channel();
+        let user_agent = web.user_agent(spec.page.as_deref().unwrap_or(""));
+        {
+            let mut list = self.links.captchas.lock().unwrap_or_else(|e| e.into_inner());
+            list.push(PendingCaptcha {
+                id: cap_id.clone(),
+                job: self.job_id.clone(),
+                host: host_id.to_string(),
+                name: host_name.to_string(),
+                kind: spec.kind,
+                site_key: spec.site_key,
+                page: spec.page,
+                action: spec.action,
+                invisible: spec.invisible,
+                image_data,
+                user_agent,
+                asked_at: now(),
+                tx: Some(tx),
+            });
+        }
+        self.links.edit(&self.job_id, |j| j.note = format!("{host_name}: Waiting for CAPTCHA"));
+
+        let res = tokio::select! {
+            ans = rx => match ans {
+                Ok(Some(token)) => Ok(token),
+                _ => Err(Refusal::Other("The CAPTCHA was not answered".into())),
+            },
+            _ = tokio::time::sleep(CAPTCHA_TIMEOUT) => {
+                Err(Refusal::Other("The CAPTCHA was not answered".into()))
+            }
+            _ = cancel.changed() => {
+                Err(Refusal::Other("Cancelled".into()))
+            }
+        };
+        self.links.captchas.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.id != cap_id);
+        self.links.edit(&self.job_id, |j| j.note.clear());
+        res
+    }
+}
 
 impl Links {
     /// DL-26: "Try again" on a failed download (`pathweft.again`).
@@ -44,7 +148,7 @@ impl Links {
             let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
                 return Err("The download's file path is unknown".into());
             };
-            let (direct, web) = self.direct(&h.source, h.password.as_deref()).await.map_err(|(e, _)| e)?;
+            let (direct, web) = self.direct(&h.source, h.password.as_deref(), None).await.map_err(|(e, _)| e)?;
             let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
             let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, name, plain, &direct, &web, &h.source));
             let new_gid = self.rpc.add_uri(&[direct.url], &o).await.map_err(|e| match e {
@@ -132,13 +236,22 @@ impl Links {
         self.share_owned();
     }
 
-    async fn direct(&self, source: &Source, password: Option<&str>) -> Result<(Direct, RealWeb), (String, Option<u64>)> {
+    async fn direct(
+        &self,
+        source: &Source,
+        password: Option<&str>,
+        hooks: Option<Arc<dyn DirectHooks>>,
+    ) -> Result<(Direct, RealWeb), (String, Option<u64>)> {
         let web = self.web();
         match source {
             Source::Host { host, page } => {
+                crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or(("This host is no longer supported".to_string(), None))?;
                 let url = Url::parse(page).map_err(|_| ("The stored address is damaged".to_string(), None))?;
-                h.direct(&web, &url, password).await.map(|d| (d, web)).map_err(|e| (format!("{}: {e}", h.name()), None))
+                h.direct_with(&web, &url, password, hooks).await.map(|d| (d, web)).map_err(|e| match e {
+                    Refusal::Retry(secs, msg) => (format!("{}: {msg}", h.name()), Some(u64::from(secs))),
+                    other => (format!("{}: {other}", h.name()), None),
+                })
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or(("TorBox has no key in Settings".to_string(), None))?;
@@ -171,88 +284,181 @@ impl Links {
     }
 
     /// Gives the engine the next files while it has free places, so their links are fresh.
-    pub(super) async fn hand_over(&self) {
-        let ready = |j: &&Job| matches!(j.work, Work::File { .. }) && j.step == Step::Waiting && !j.paused && j.after <= now();
+    /// Each job runs `direct` in its own task so waits and CAPTCHAs never block other jobs.
+    pub(super) async fn hand_over(self: &Arc<Self>) {
+        let in_flight: HashSet<String> = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        let ready = |j: &&Job| {
+            matches!(j.work, Work::File { .. })
+                && j.step == Step::Waiting
+                && !j.paused
+                && j.after <= now()
+                && !in_flight.contains(&j.id)
+        };
         if !self.store().jobs.iter().any(|j| ready(&j)) {
             return;
         }
         let (Ok(active), Ok(waiting)) = (self.rpc.tell_active().await, self.rpc.tell_waiting_all().await) else { return };
-        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count();
-        for _ in busy..self.settings().max_concurrent.max(1) as usize {
-            let Some(mut job) = self.store().jobs.iter().find(ready).cloned() else { return };
-            let work = job.work.clone();
-            let Work::File { source } = &work else { return };
-            let (direct, web) = match self.direct(source, job.password.as_deref()).await {
-                Ok(d) => d,
-                Err((message, retry)) => {
-                    self.edit(&job.id, |j| {
-                        j.tries += 1;
-                        j.note = message;
-                        match retry { Some(s) if j.tries < 10 => j.after = now() + s, _ => j.step = Step::Failed }
-                    });
-                    let _ = self.save();
+        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.len();
+        let limit = self.settings().max_concurrent.max(1) as usize;
+        if busy >= limit {
+            return;
+        }
+        let mut to_start = Vec::new();
+        {
+            let s = self.store();
+            for j in s.jobs.iter().filter(|j| ready(j)) {
+                if busy + to_start.len() >= limit {
+                    break;
+                }
+                to_start.push(j.clone());
+            }
+        }
+        for job in to_start {
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            {
+                let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                if map.contains_key(&job.id) {
                     continue;
                 }
-            };
-            let host = matches!(source, Source::Host { .. });
-            let answer = if host || job.unnamed { web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() }).await.ok() } else { None };
-            // A site that is out of quota or changed its pages sends a page with "200 OK": it must not end up under the file's name.
-            if host && answer.as_ref().is_some_and(|a| a.ok() && is_page(a)) && !job.name.to_ascii_lowercase().contains(".htm") {
-                self.edit(&job.id, |j| { j.step = Step::Failed; j.note = "The site sent a page instead of the file".into(); });
-                let _ = self.save();
-                continue;
+                map.insert(job.id.clone(), cancel_tx);
             }
-            if job.unnamed {
-                let wanted = direct.name.clone().or_else(|| answer.as_ref().and_then(text::name_from_answer)).map(|n| text::safe_name(&n));
-                if let Some(n) = wanted {
-                    let mut s = self.store();
-                    let mut taken = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-                    job.name = unique(&mut taken, &job.dir, &n);
-                    if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job.id) { j.name = job.name.clone(); j.unnamed = false; }
+            let links = Arc::clone(self);
+            tokio::spawn(async move {
+                links.hand_over_one(job, cancel_rx).await;
+            });
+        }
+    }
+
+    async fn hand_over_one(self: &Arc<Self>, mut job: Job, cancel_rx: watch::Receiver<bool>) {
+        let job_id = job.id.clone();
+        let work = job.work.clone();
+        let Work::File { source } = &work else {
+            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
+            return;
+        };
+        let hooks: Arc<dyn DirectHooks> = Arc::new(JobHooks {
+            links: Arc::clone(self),
+            job_id: job_id.clone(),
+            cancel: cancel_rx.clone(),
+        });
+        let (direct, web) = match self.direct(source, job.password.as_deref(), Some(hooks)).await {
+            Ok(d) => d,
+            Err((message, retry)) => {
+                self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
+                if *cancel_rx.borrow() {
+                    self.edit(&job_id, |j| j.note.clear());
+                    return;
                 }
-            }
-            // Removed or paused while the link was asked for.
-            let mut still = false;
-            self.edit(&job.id, |j| if !j.paused { j.step = Step::Adding; still = true; });
-            if !still {
-                continue;
-            }
-            // Written first: a crash between here and the engine's answer must not add it twice.
-            if self.save().is_err() {
-                self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + 30; j.note = "The service could not write its files".into(); });
+                self.edit(&job_id, |j| {
+                    j.tries += 1;
+                    j.note = message;
+                    match retry {
+                        Some(s) if j.tries < 10 => j.after = now() + s,
+                        _ => j.step = Step::Failed,
+                    }
+                });
+                let _ = self.save();
                 return;
             }
-            let mut o = self.engine_options(&job.dir, &job.name, job.plain, &direct, &web, source);
-            if !job.options.is_empty() {
-                let existing_headers: Vec<String> = o
-                    .remove("header")
-                    .and_then(|v| v.as_array().cloned())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect();
-                merge_plan_options(&mut o, &job.options, existing_headers, false);
-            }
-            let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
-                Ok(gid) => {
-                    if job.start == "next" {
-                        let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
-                    }
-                    Ok(gid)
-                }
-                Err(CallError::Rejected(e)) => Err(plain_error(&e)),
-                Err(CallError::Uncertain(_)) => match self.find_download(&job.dir, &job.name).await {
-                    Ok(Some(gid)) => Ok(gid),
-                    _ => Err("The engine's answer was lost; look at the list before trying again".into()),
-                },
-            };
-            match outcome {
-                Ok(gid) => self.handed(&job, gid),
-                Err(e) => self.edit(&job.id, |j| { j.step = Step::Failed; j.note = e; }),
-            }
+        };
+        let host = matches!(source, Source::Host { .. });
+        let answer = if host || job.unnamed {
+            web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() })
+                .await
+                .ok()
+        } else {
+            None
+        };
+        if host && answer.as_ref().is_some_and(|a| a.ok() && is_page(a)) && !job.name.to_ascii_lowercase().contains(".htm") {
+            self.edit(&job_id, |j| {
+                j.step = Step::Failed;
+                j.note = "The site sent a page instead of the file".into();
+            });
             let _ = self.save();
-            let _ = self.rpc.save_session().await;
+            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
+            return;
         }
+        if job.unnamed {
+            let wanted = direct
+                .name
+                .clone()
+                .or_else(|| answer.as_ref().and_then(text::name_from_answer))
+                .map(|n| text::safe_name(&n));
+            if let Some(n) = wanted {
+                let mut s = self.store();
+                let mut taken = s
+                    .jobs
+                    .iter()
+                    .filter(|j| j.id != job_id)
+                    .map(|j| path_key(&j.dir, &j.name))
+                    .collect();
+                job.name = unique(&mut taken, &job.dir, &n);
+                if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job_id) {
+                    j.name = job.name.clone();
+                    j.unnamed = false;
+                }
+            }
+        }
+        let mut still = false;
+        self.edit(&job_id, |j| {
+            if !j.paused {
+                j.step = Step::Adding;
+                still = true;
+            }
+        });
+        if !still {
+            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
+            return;
+        }
+        if self.save().is_err() {
+            self.edit(&job_id, |j| {
+                j.step = Step::Waiting;
+                j.after = now() + 30;
+                j.note = "The service could not write its files".into();
+            });
+            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
+            return;
+        }
+        let mut o = self.engine_options(&job.dir, &job.name, job.plain, &direct, &web, source);
+        if !job.options.is_empty() {
+            let existing_headers: Vec<String> = o
+                .remove("header")
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            merge_plan_options(&mut o, &job.options, existing_headers, false);
+        }
+        let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
+            Ok(gid) => {
+                if job.start == "next" {
+                    let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
+                }
+                Ok(gid)
+            }
+            Err(CallError::Rejected(e)) => Err(plain_error(&e)),
+            Err(CallError::Uncertain(_)) => match self.find_download(&job.dir, &job.name).await {
+                Ok(Some(gid)) => Ok(gid),
+                _ => Err("The engine's answer was lost; look at the list before trying again".into()),
+            },
+        };
+        match outcome {
+            Ok(gid) => self.handed(&job, gid),
+            Err(e) => self.edit(&job_id, |j| {
+                j.step = Step::Failed;
+                j.note = e;
+            }),
+        }
+        let _ = self.save();
+        let _ = self.rpc.save_session().await;
+        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
     }
 
     /// DL-16: a download whose link stopped working gets one new link and goes on with what it has.
@@ -278,7 +484,7 @@ impl Links {
             if self.save().is_err() {
                 continue;
             }
-            let outcome = match self.direct(&h.source, h.password.as_deref()).await {
+            let outcome = match self.direct(&h.source, h.password.as_deref(), None).await {
                 Ok((direct, web)) => {
                     let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
                     let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
