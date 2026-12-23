@@ -870,9 +870,9 @@ public partial class App : Application
             Check(PaneView.ArchiveOf(Path.Combine(zipPath, "docs")) is ({ } za, "docs") && za == zipPath && PaneView.ArchiveOf(arch) == null,
                   "archives: a path running through a ZIP is found, a plain folder isn't");
 
-            // 1.0.51 Reset to defaults: every setting belongs to a card that resets it, or is knowingly kept (Windows
+            // 1.0.51 Reset to defaults: every setting belongs to a page that resets it (SETTINGS-04), or is knowingly kept (Windows
             // integration, what Pathweft remembers by itself); a reset puts back the defaults and touches nothing else
-            var resettable = SettingsWindow.AppearanceKeys.Concat(SettingsWindow.FilesKeys).Concat(SettingsWindow.TransfersKeys).ToList();
+            var resettable = SettingsWindow.AllResettableKeys.ToList();
             var defaults = Settings.DefaultKeys.ToHashSet();
             Check(defaults.All(k => resettable.Contains(k) || SettingsWindow.NotReset.Contains(k)), "reset: every setting is in a card or kept on purpose, missing "
                   + string.Join(",", defaults.Where(k => !resettable.Contains(k) && !SettingsWindow.NotReset.Contains(k))));
@@ -880,13 +880,13 @@ public partial class App : Application
             Settings.PerformanceRetention=30;
             (Settings.Accent, Settings.TipDelay, Settings.Autoscroll, Settings.CloseEmptyPane, Settings.ShowHidden, Settings.Verify, Settings.CloseToTray, Settings.RowPad)
                 = ("#FF0000", 2500, true, true, true, true, true, 6);
-            Settings.Reset(SettingsWindow.AppearanceKeys);
-            Check(Settings.Accent == "#4C8DFF" && Settings.RowPad == 3 && !Settings.Autoscroll && !Settings.CloseEmptyPane
-                  && Settings.TipDelay == 2500 && Settings.ShowHidden && Settings.Verify && Settings.CloseToTray, "reset: one card, and only that card");
+            Settings.Reset(SettingsWindow.LayoutKeys);
+            Check(Settings.RowPad == 3 && !Settings.CloseEmptyPane && Settings.Accent == "#FF0000" && Settings.Autoscroll
+                  && Settings.TipDelay == 2500 && Settings.ShowHidden && Settings.Verify && Settings.CloseToTray, "reset: one page, and only that page");
             Settings.Reset(resettable);
             Check(Settings.PerformanceRetention==30,"reset: unrelated cards preserve performance retention");
             Settings.PerformanceRetention=7;
-            Check(Settings.TipDelay == 1500 && !Settings.ShowHidden && !Settings.Verify && Settings.CloseToTray && Settings.AutoscrollSideways, "reset: all three cards; Windows integration kept");
+            Check(Settings.Accent == "#4C8DFF" && !Settings.Autoscroll && Settings.TipDelay == 1500 && !Settings.ShowHidden && !Settings.Verify && Settings.CloseToTray && Settings.AutoscrollSideways, "reset: all pages; Windows settings kept");
             Settings.CloseToTray = false;
 
             // 1.0.51 Quick access lists: the file of 1.0.50 and before is one list, written back exactly as it was

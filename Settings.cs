@@ -35,6 +35,7 @@ public static class Settings
     public static double PipWidth, PipHeight; // PREVIEW-47: the picture-in-picture card's size as dragged; 0 = automatic
     public static int Stats = 2;             // the cards below the panes: 2 full, 1 compact (one line each), 0 hidden
     public static double TerminalHeight = 220; // BROWSE-08: the panes' terminal panel
+    public static double DownloadsDetailsHeight = 240; // DL-23: the details pane under the downloads list
     public static double SidebarScale = 1, TabsScale = 1, PathScale = 1, ListScale = 1; // per area, on top of TextScale: 0.8–1.5
     public static HashSet<string> DisabledPreviewModules = new(new[] { "f3d" }, StringComparer.Ordinal);
     public static volatile int PerformanceRetention=7;
@@ -170,6 +171,7 @@ public static class Settings
                 case "scale.tabs" when double.TryParse(v, CultureInfo.InvariantCulture, out var s2) && double.IsFinite(s2): TabsScale = Math.Clamp(s2, 0.8, 1.5); break;
                 case "scale.path" when double.TryParse(v, CultureInfo.InvariantCulture, out var s3) && double.IsFinite(s3): PathScale = Math.Clamp(s3, 0.8, 1.5); break;
                 case "terminal.height" when double.TryParse(v, CultureInfo.InvariantCulture, out var th) && double.IsFinite(th): TerminalHeight = Math.Clamp(th, 120, 2000); break;
+                case "downloads.detailsheight" when double.TryParse(v, CultureInfo.InvariantCulture, out var dh) && double.IsFinite(dh): DownloadsDetailsHeight = Math.Clamp(dh, 120, 600); break;
                 case "scale.list" when double.TryParse(v, CultureInfo.InvariantCulture, out var s4) && double.IsFinite(s4): ListScale = Math.Clamp(s4, 0.8, 1.5); break;
                 case "preview.modules.disabled": DisabledPreviewModules = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal); break;
                 case "itemtips": ItemTips = v == "1"; break;
@@ -284,6 +286,7 @@ public static class Settings
             $"scale.path={PathScale.ToString(CultureInfo.InvariantCulture)}",
             $"scale.list={ListScale.ToString(CultureInfo.InvariantCulture)}",
             $"terminal.height={TerminalHeight.ToString(CultureInfo.InvariantCulture)}",
+            $"downloads.detailsheight={DownloadsDetailsHeight.ToString(CultureInfo.InvariantCulture)}",
             $"preview.modules.disabled={string.Join(",", DisabledPreviewModules.OrderBy(id => id, StringComparer.Ordinal))}",
             $"itemtips={(ItemTips ? 1 : 0)}",
             $"deletesound={(DeleteSound ? 1 : 0)}",

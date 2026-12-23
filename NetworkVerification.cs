@@ -826,8 +826,8 @@ public partial class MainWindow
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check, Identical in green")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block a folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
         check(move.Contains("missing from the last move")&&move.Contains("Add button")&&move.Contains("not connected"),"NET-60, NET-61 Help: unreadable or disconnected programs count as there, the repair of the last move");
-        string services=HelpWindow.TextForVerification("Settings → Services")??"";
-        check(services.Contains("Pathweft index")&&services.Contains("Indexed contents")&&services.Contains("Network monitor")&&services.Contains("Capture")&&services.Contains("GlassWire move"),"SERVICES-01 Help: the Services page");
+        string index=HelpWindow.TextForVerification("Settings → File index")??"",monitor=HelpWindow.TextForVerification("Settings → Network monitor")??"";
+        check(index.Contains("Pathweft index")&&index.Contains("Indexed contents")&&monitor.Contains("Capture")&&monitor.Contains("GlassWire move"),"SETTINGS-03 Help: the File index and Network monitor pages");
     }
 
     // NET-12: get_network_usage and get_network_connections on the --performance-mcp server, through the pipe.
