@@ -95,9 +95,10 @@ internal static class FileNotes
     static string ResolveKey(string path)
     {
         if(notes.ContainsKey(path))return path;
-        // PC-05: ignore case only when the folder is known to be case-insensitive.
-        if(FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))==false
-            &&byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1)
+        // PC-05: look in byInsensitive first; only ask FolderCaseSensitivity when another spelling exists.
+        // Unknown (null) ignores case as before so network drives keep working.
+        if(byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1
+            &&FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))!=true)
             return matches[0];
         return path;
     }
@@ -111,8 +112,8 @@ internal static class FileNotes
             Load();
             if(notes.Count==0)return null;
             if(notes.TryGetValue(path,out var hit))return hit.Note;
-            if(FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))==false
-                &&byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1
+            if(byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1
+                &&FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))!=true
                 &&notes.TryGetValue(matches[0],out var folded))
                 return folded.Note;
             return null;
@@ -164,10 +165,11 @@ internal static class FileNotes
                 using var db=Open();
                 foreach(var (from,to) in moved)
                 {
-                    if(!notes.Remove(from,out var record)||notes.ContainsKey(to))continue;
-                    RemoveIndex(from);notes[to]=record;AddIndex(to);
+                    string fromKey=ResolveKey(from);
+                    if(!notes.Remove(fromKey,out var record)||notes.ContainsKey(to))continue;
+                    RemoveIndex(fromKey);notes[to]=record;AddIndex(to);
                     using var update=db.CreateCommand();update.CommandText="UPDATE notes SET path=$to WHERE path=$from";
-                    update.Parameters.AddWithValue("$to",to);update.Parameters.AddWithValue("$from",from);update.ExecuteNonQuery();
+                    update.Parameters.AddWithValue("$to",to);update.Parameters.AddWithValue("$from",fromKey);update.ExecuteNonQuery();
                 }
             }
             stale=gone;
@@ -183,8 +185,9 @@ internal static class FileNotes
             Load();using var db=Open();
             foreach(var path in stale.Where(path=>!Exists(path)))
             {
-                using var delete=db.CreateCommand();delete.CommandText="DELETE FROM notes WHERE path=$path";delete.Parameters.AddWithValue("$path",path);
-                removed+=delete.ExecuteNonQuery();notes.Remove(path);RemoveIndex(path);
+                string key=ResolveKey(path);
+                using var delete=db.CreateCommand();delete.CommandText="DELETE FROM notes WHERE path=$path";delete.Parameters.AddWithValue("$path",key);
+                removed+=delete.ExecuteNonQuery();notes.Remove(key);RemoveIndex(key);
             }
             stale=new();
         }

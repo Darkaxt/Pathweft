@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -5,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 namespace FileExplorer;
 
 // PC-02, PC-05: queries NTFS per-directory case sensitivity via NtQueryInformationFile(FileCaseSensitiveInformation = 71).
-// Returns true (case-sensitive), false (case-insensitive), or null (unknown / query failed).
+// Returns true (case-sensitive), false (case-insensitive), or null (unknown / query failed), cached per folder for the session.
 internal static class FolderCaseSensitivity
 {
     const int FileCaseSensitiveInformation = 71;
@@ -15,6 +16,8 @@ internal static class FolderCaseSensitivity
     const uint FileShareAll = 7;
     const uint OpenExisting = 3;
 
+    static readonly ConcurrentDictionary<string, bool?> cache = new(StringComparer.OrdinalIgnoreCase);
+
     // Optional hook for verification with fake/virtual folders.
     internal static Func<string, bool?> OverrideForTests;
 
@@ -22,15 +25,21 @@ internal static class FolderCaseSensitivity
     {
         if (string.IsNullOrWhiteSpace(directoryPath)) return null;
         if (OverrideForTests != null) return OverrideForTests(directoryPath);
+        string key;
+        try { key = Path.GetFullPath(directoryPath).TrimEnd('\\'); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException) { return null; }
+        return cache.GetOrAdd(key, Query);
+    }
+
+    static bool? Query(string full)
+    {
         try
         {
-            string full = Path.GetFullPath(directoryPath);
             string winPath = full.StartsWith(@"\\?\") ? full : full.StartsWith(@"\\") ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
             using var handle = CreateFileW(winPath, FileReadAttributes, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagBackupSemantics, IntPtr.Zero);
             if (handle.IsInvalid) return null;
             int status = NtQueryInformationFile(handle, out _, out uint flags, sizeof(uint), FileCaseSensitiveInformation);
             if (status == 0) return (flags & FileCsFlagCaseSensitiveDir) != 0;
-            // STATUS_INVALID_INFO_CLASS (0xC0000003) or STATUS_NOT_SUPPORTED (0xC00000BB) on FAT/exFAT/network: unknown.
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
