@@ -161,6 +161,9 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(downloadsDetailsPane, 5);
         downloadsPage.Children.Add(downloadsDetailsPane);
 
+        BuildDetailsFilesTab();
+        BuildDetailsOptionsTab();
+
         SelectDetailsTab(DetailsTab.Overview);
     }
 
@@ -296,7 +299,10 @@ internal sealed partial class PerformancePanel
         detailsTabButtons[(int)DetailsTab.Options].Visibility = !isJob ? Visibility.Visible : Visibility.Collapsed;
 
         if (detailsTabButtons[(int)activeDetailsTab].Visibility != Visibility.Visible)
-            SelectDetailsTab(DetailsTab.Overview);
+            BuildDetailsFilesTab();
+        BuildDetailsOptionsTab();
+
+        SelectDetailsTab(DetailsTab.Overview);
     }
 
     void SelectDetailsTab(DetailsTab tab)
@@ -403,9 +409,7 @@ internal sealed partial class PerformancePanel
         }
     }
 
-    // Implemented in Commit 2 (Files & Options tabs)
-    Task RefreshDetailsFilesTabAsync(string gid, long seq) => Task.CompletedTask;
-    Task RefreshDetailsOptionsTabAsync(string gid, long seq) => Task.CompletedTask;
+    // Files & Options tabs are implemented in NetworkDownloads.DetailsTabs.cs
 
 #if DEBUG
     internal bool DownloadsDetailsVisibleForVerification => downloadsDetailsPane.Visibility == Visibility.Visible;

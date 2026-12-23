@@ -17,8 +17,12 @@ internal sealed class DownloadsClickNLoadSettings
     [JsonPropertyName("enabled")] public bool Enabled { get; set; }
 }
 
-/// One file the service found (DL-13). State: online, offline or unknown. TorBox: no, yes or cached.
-internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror)
+/// One file inside a torrent or metalink (DL-24).
+internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
+
+/// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached.
+internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
+    string Kind = "file", ResolvedTorrentFile[] Files = null)
 {
     /// Taken unless it is gone or the same file is already in the list.
     internal bool Wanted => State != "offline" && !Mirror;
@@ -92,8 +96,19 @@ internal sealed partial class DownloadsClient
         {
             string package = Str(p, "name");
             foreach (var l in p.GetProperty("links").EnumerateArray())
+            {
+                ResolvedTorrentFile[] tfiles = null;
+                if (l.TryGetProperty("files", out var fl) && fl.ValueKind == JsonValueKind.Array && fl.GetArrayLength() > 0)
+                {
+                    var list = new List<ResolvedTorrentFile>();
+                    foreach (var f in fl.EnumerateArray())
+                        list.Add(new((int)ParseLong(f, "index"), Str(f, "path") ?? "", ParseLong(f, "size")));
+                    tfiles = list.ToArray();
+                }
                 links.Add(new((int)ParseLong(l, "id"), package, Str(l, "name"), Str(l, "folder") ?? "", ParseLong(l, "size", -1) is >= 0 and var size ? size : null, Str(l, "state"), Str(l, "host"),
-                    Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True));
+                    Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True,
+                    Str(l, "kind") ?? "file", tfiles));
+            }
         }
         return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());
     }
@@ -117,9 +132,10 @@ internal sealed partial class DownloadsClient
     }
 
     /// Adds links of a finished list. Ids are the engine's or a waiting job's.
-    internal async Task<DownloadAddResult> AddResolvedAsync(string id, ResolvedLink[] links, string folder, bool subfolders, bool torBox, bool plain = false, CancellationToken cancel = default)
+    internal async Task<DownloadAddResult> AddResolvedAsync(string id, ResolvedLink[] links, string folder, bool subfolders, bool torBox, bool plain = false, CancellationToken cancel = default,
+        Dictionary<string, string> options = null, Dictionary<string, int[]> files = null, string start = null)
     {
-        var r = await CallLinksAsync("pathweft.addResolved", new { id, links = links.Select(l => l.Id).ToArray(), dir = folder, subfolders, torbox = torBox, plain }, true, cancel);
+        var r = await CallLinksAsync("pathweft.addResolved", new { id, links = links.Select(l => l.Id).ToArray(), dir = folder, subfolders, torbox = torBox, plain, options, files, start }, true, cancel);
         var ids = r.GetProperty("gids").EnumerateArray().Concat(r.GetProperty("jobs").EnumerateArray()).Select(g => g.GetString()).ToList();
         bool unknown = false;
         var errors = new List<(string, string)>();
