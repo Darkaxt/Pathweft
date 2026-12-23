@@ -9,7 +9,9 @@ internal sealed class ChdImage : SparseDisc
 {
     static readonly byte[] Magic = "MComprHD"u8.ToArray();
     const int MaxHunkBytes = 1 << 20;
-    const int MaxMapBytes = 4 << 20;
+    // A dual-layer DVD in chdman's hunks of 4,096 bytes: 2.1 million hunks, about 8 MB of packed map.
+    const long MaxHunks = 2_600_000;
+    const int MaxMapBytes = 10 << 20;
     const int CacheSlots = 4;
 
     readonly GameBytes raw;
@@ -19,7 +21,8 @@ internal sealed class ChdImage : SparseDisc
     readonly bool isCd;
     readonly int dataOffsetInSector;
     readonly long startSector;
-    readonly byte[] map;
+    readonly byte[] map; // null: not packed, each hunk's place is read when it is asked for
+    readonly long mapOffset;
     readonly uint hunkCount;
     readonly (uint Hunk, byte[] Data)[] cache = new (uint, byte[])[CacheSlots];
     int cacheNext;
@@ -28,7 +31,7 @@ internal sealed class ChdImage : SparseDisc
     internal string Compression { get; }
 
     ChdImage(GameBytes raw, uint[] codecs, int hunkBytes, int unitBytes, bool isCd,
-        int dataOffsetInSector, long startSector, long sectorCount, byte[] map, uint hunkCount,
+        int dataOffsetInSector, long startSector, long sectorCount, byte[] map, long mapOffset, uint hunkCount,
         string holds, string compression)
         : base(sectorCount * 2048L, 2048)
     {
@@ -40,6 +43,7 @@ internal sealed class ChdImage : SparseDisc
         this.dataOffsetInSector = dataOffsetInSector;
         this.startSector = startSector;
         this.map = map;
+        this.mapOffset = mapOffset;
         this.hunkCount = hunkCount;
         Holds = holds;
         Compression = compression;
@@ -64,19 +68,17 @@ internal sealed class ChdImage : SparseDisc
             return null;
 
         long hunkCountLong = (logicalBytes + hunkBytes - 1) / hunkBytes;
-        if (hunkCountLong <= 0 || hunkCountLong > 2_000_000) return null;
+        if (hunkCountLong <= 0 || hunkCountLong > MaxHunks) return null;
         uint hunkCount = (uint)hunkCountLong;
 
         bool compressed = codecs[0] != 0;
-        byte[] map = compressed
-            ? ReadCompressedMap(file, mapOffset, hunkCount, (uint)hunkBytes, (uint)unitBytes)
-            : ReadUncompressedMap(file, mapOffset, hunkCount);
-        if (map is null) return null;
+        byte[] map = compressed ? ReadCompressedMap(file, mapOffset, hunkCount, (uint)hunkBytes, (uint)unitBytes) : null;
+        if (compressed ? map is null : mapOffset <= 0 || mapOffset > file.Length - hunkCount * 4L) return null;
 
         var meta = ReadMetadata(file, metaOffset, unitBytes, logicalBytes);
         string compStr = FormatCodecs(codecs);
         return new ChdImage(file, codecs, hunkBytes, unitBytes, meta.IsCd, meta.DataOffset,
-            meta.StartSector, meta.SectorCount, map, hunkCount, meta.Holds, compStr);
+            meta.StartSector, meta.SectorCount, map, mapOffset, hunkCount, meta.Holds, compStr);
     }
 
     protected override int ReadBlock(uint blockIdx, int offsetInBlock, Span<byte> dst)
@@ -114,7 +116,9 @@ internal sealed class ChdImage : SparseDisc
     {
         if (codecs[0] == 0)
         {
-            uint block = GameText.U32Big(map, (int)hunkIdx * 4);
+            byte[] place = raw.Take(mapOffset + hunkIdx * 4L, 4);
+            if (place is null) return null;
+            uint block = GameText.U32Big(place, 0);
             if (block == 0) return new byte[hunkBytes];
             return raw.Take((long)block * hunkBytes, hunkBytes);
         }
@@ -197,13 +201,6 @@ internal sealed class ChdImage : SparseDisc
         catch (ZstdException) { return -1; }
     }
 
-    static byte[] ReadUncompressedMap(GameBytes file, long mapOffset, uint hunkCount)
-    {
-        long bytes = hunkCount * 4L;
-        if (bytes > MaxMapBytes) return null;
-        return file.Take(mapOffset, (int)bytes);
-    }
-
     static byte[] ReadCompressedMap(GameBytes file, long mapOffset, uint hunkCount, uint hunkBytes, uint unitBytes)
     {
         byte[] hdr = file.Take(mapOffset, 16);
@@ -215,10 +212,10 @@ internal sealed class ChdImage : SparseDisc
         int lengthBits = hdr[12], selfBits = hdr[13], parentBits = hdr[14];
         if (mapBytes == 0 || mapBytes > MaxMapBytes || lengthBits > 32 || selfBits > 32 || parentBits > 48)
             return null;
-        if (hunkCount * 12L > (24 << 20)) return null;
 
-        byte[] comp = file.Take(mapOffset + 16, (int)mapBytes);
-        if (comp is null) return null;
+        if (mapOffset + 16 > file.Length - mapBytes) return null;
+        byte[] comp = new byte[mapBytes]; // more than Take gives at once
+        if (file.Read(mapOffset + 16, comp) != comp.Length) return null;
 
         var bits = new BitReader(comp);
         if (!Huffman16.TryImportRle(ref bits, out var huff)) return null;
@@ -374,14 +371,15 @@ internal sealed class ChdImage : SparseDisc
     internal static ushort Crc16Ccitt(ReadOnlySpan<byte> data)
     {
         ushort crc = 0xFFFF;
-        foreach (byte b in data)
-        {
-            crc ^= (ushort)(b << 8);
-            for (int i = 0; i < 8; i++)
-                crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
-        }
+        foreach (byte b in data) crc = (ushort)((crc << 8) ^ CrcTable[(crc >> 8) ^ b]);
         return crc;
     }
+    static readonly ushort[] CrcTable = [.. Enumerable.Range(0, 256).Select(n =>
+    {
+        int crc = n << 8;
+        for (int i = 0; i < 8; i++) crc = (crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : crc << 1;
+        return (ushort)crc;
+    })];
 
     struct BitReader(byte[] data)
     {

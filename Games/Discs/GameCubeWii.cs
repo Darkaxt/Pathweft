@@ -142,7 +142,7 @@ internal sealed class GameCubeWiiFormat : IGameFormat
             if (isDir)
             {
                 uint nextIdx = GameText.U32Big(fst, entryOff + 8);
-                if (nextIdx <= (uint)idx) break;
+                if (nextIdx <= (uint)idx || nextIdx >= fileCount) break;
                 idx = (int)nextIdx;
                 continue;
             }

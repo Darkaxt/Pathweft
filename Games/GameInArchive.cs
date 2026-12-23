@@ -9,26 +9,19 @@ internal static class GameInArchive
     /// What may have to be unpacked before the game's first byte comes out.
     internal const long MostBefore = 64L << 20;
 
-    internal static Archive.Raw Find(string archive)
-    {
-        var entries = Archive.Read(archive);
-        if (!entries.Any(e => !e.IsDir && GameFiles.IsGameName(e.Path))) return null;
-        // a .tar.gz is one stream: every file lies behind the ones before it
-        bool solid = archive.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase) || archive.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || Archive.IsSolid(archive);
-        return Find(entries, solid);
-    }
-
-    /// Null when the archive holds no game, several, or one that is not worth unpacking for a title.
-    internal static Archive.Raw Find(IReadOnlyList<Archive.Raw> entries, bool solid)
+    /// Null when the archive holds no game, several, or one behind a password.
+    internal static Archive.Raw Find(IReadOnlyList<Archive.Raw> entries)
     {
         var files = entries.Where(e => !e.IsDir && GameFiles.IsGameName(e.Path)).ToList();
-        // beside a game: its patches and files of types other programs use too (a README.md)
-        if (files.Any(e => !Patch(e.Path) && !GameFiles.SharedType(e.Path))) files.RemoveAll(e => Patch(e.Path) || GameFiles.SharedType(e.Path) && !Track(e.Path));
-        else if (files.Any(e => !Patch(e.Path))) files.RemoveAll(e => Patch(e.Path));
         if (files.Count == 0) return null;
         // a disc in several tracks: the sheet names them; without unpacking it, the first data track is the first file of a CD and the largest of a GD-ROM
         var sheets = files.Where(e => Path.GetExtension(e.Path).ToLowerInvariant() is ".cue" or ".gdi").ToList();
         if (sheets.Count > 1) return null;
+        // a README.md or a firmware.bin beside it, or alone: dumps are made of whole blocks, and nothing is unpacked to learn that
+        if (sheets.Count == 0) files.RemoveAll(e => !WholeBlocks(e));
+        // beside a game: its patches and files of types other programs use too
+        if (files.Any(e => !Patch(e.Path) && !GameFiles.SharedType(e.Path))) files.RemoveAll(e => Patch(e.Path) || GameFiles.SharedType(e.Path) && !Track(e.Path));
+        else if (files.Any(e => !Patch(e.Path))) files.RemoveAll(e => Patch(e.Path));
         Archive.Raw game;
         if (sheets.Count == 1)
         {
@@ -37,11 +30,14 @@ internal static class GameInArchive
             game = dreamcast ? tracks.MaxBy(e => e.Size) : tracks.MinBy(e => e.Path, ExplorerOrder.Instance);
         }
         else game = files.Count == 1 ? files[0] : null;
-        if (game == null || game.Encrypted || game.Size <= 0) return null;
-        long before = solid ? entries.Where(e => !e.IsDir && e.Index < game.Index).Sum(e => e.Size) : 0;
-        return before > MostBefore ? null : game;
+        return game == null || game.Encrypted || game.Size <= 0 ? null : game;
     }
 
+    /// Not worth a title when the archive is solid: all of that would be unpacked first.
+    internal static bool FarInside(IReadOnlyList<Archive.Raw> entries, Archive.Raw game) =>
+        entries.Where(e => !e.IsDir && e.Index < game.Index).Sum(e => e.Size) > MostBefore;
+
+    static bool WholeBlocks(Archive.Raw entry) => Path.GetExtension(entry.Path).ToLowerInvariant() is not (".md" or ".bin" or ".iso" or ".img") || entry.Size % 512 == 0 || entry.Size % 2352 == 0;
     static bool Patch(string path) => Path.GetExtension(path).ToLowerInvariant() is ".ips" or ".bps" or ".ups" or ".xdelta" or ".vcdiff" or ".ppf";
     static bool Track(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cue" or ".bin" or ".raw" or ".iso" or ".img";
 

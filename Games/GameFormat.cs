@@ -35,6 +35,8 @@ internal abstract class GameBytes
         return Read(at, data) == count ? data : null;
     }
     internal const int MostAtOnce = 4 << 20;
+    /// The disc in this file, once DiscImages has opened it: the readers asked one after another share it.
+    internal GameBytes Disc;
 
     /// A window on this one: a partition, a file of a disc image.
     internal GameBytes Part(long at, long length) => new Window(this, at, Math.Clamp(length, 0, Math.Max(0, Length - at)));

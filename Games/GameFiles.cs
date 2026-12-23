@@ -20,12 +20,12 @@ internal static class GameFiles
     static readonly HashSet<string> Sheets = new(StringComparer.OrdinalIgnoreCase) { ".cue", ".gdi" };
     /// Types other programs use too: a file of these is a game only when its content says so, and the menus don't offer the card for others.
     static readonly HashSet<string> Shared = new(StringComparer.OrdinalIgnoreCase)
-    { ".bin", ".iso", ".img", ".md", ".gen", ".vb", ".min", ".sms", ".gg", ".cue", ".pkg", ".raw", ".elf", ".mb", ".app", ".tmd", ".dol", ".bs", ".fc", ".int", ".pc2", ".ids", ".smd", ".j64" };
-    /// Formats that can hold a picture of their own; the lists read no others.
+    { ".bin", ".iso", ".img", ".md", ".gen", ".vb", ".min", ".sms", ".gg", ".cue", ".pkg", ".bs", ".smd", ".sv", ".ws", ".gb", ".col", ".vec", ".sg", ".qd" };
+    /// Formats whose readers can give a picture; the lists read no others, and so no sheet's track either.
     static readonly HashSet<string> Pictured = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".3ds", ".cci", ".cia", ".cxi", ".3dsx", ".zcci", ".zcia", ".zcxi", ".z3dsx", ".nds", ".dsi", ".srl", ".ids",
-        ".iso", ".gcm", ".wbfs", ".ciso", ".gcz", ".cso", ".chd", ".wua", ".pkg", ".vpk", ".gdi", ".cdi", ".cue", ".nsp", ".xci",
+        ".3ds", ".cci", ".cia", ".cxi", ".3dsx", ".zcci", ".zcia", ".zcxi", ".z3dsx", ".nds", ".dsi", ".srl",
+        ".iso", ".gcm", ".ciso", ".gcz", ".cso", ".chd", ".wua", ".vpk",
     };
 
     internal static IReadOnlyCollection<string> Extensions => byExtension.Value.Keys;
@@ -77,20 +77,24 @@ internal static class GameFiles
         string name = TrackName(File.ReadAllLines(sheet), Path.GetExtension(sheet));
         if (name == null || name != Path.GetFileName(name)) return null;
         string file = Path.Combine(info.DirectoryName, name);
-        return File.Exists(file) ? file : null;
+        var track = new FileInfo(file);
+        // CORE-51: choosing a small sheet does not download the disc beside it
+        return track.Exists && !HashCache.IsPlaceholder(track.Attributes) ? file : null;
     }
     internal static string TrackName(IReadOnlyList<string> lines, string extension)
     {
         if (extension.Equals(".cue", StringComparison.OrdinalIgnoreCase))
         {
-            string file = null;
+            string file = null, found = null, before = null;
             foreach (string raw in lines)
             {
                 string line = raw.Trim();
-                if (line.StartsWith("FILE ", StringComparison.OrdinalIgnoreCase)) file = Quoted(line[5..].Trim());
-                else if (line.StartsWith("TRACK ", StringComparison.OrdinalIgnoreCase) && !line.EndsWith("AUDIO", StringComparison.OrdinalIgnoreCase)) return file;
+                // a Dreamcast disc: the game is in its second area, the first holds a note for computers
+                if (line.StartsWith("REM HIGH-DENSITY", StringComparison.OrdinalIgnoreCase)) { before = found; found = null; }
+                else if (line.StartsWith("FILE ", StringComparison.OrdinalIgnoreCase)) file = Quoted(line[5..].Trim());
+                else if (line.StartsWith("TRACK ", StringComparison.OrdinalIgnoreCase) && !line.EndsWith("AUDIO", StringComparison.OrdinalIgnoreCase)) found ??= file;
             }
-            return null;
+            return found ?? before;
         }
         // .gdi: "track, first sector, type (4 = data), sector size, file, offset"; a Dreamcast game starts at sector 45000
         foreach (string line in lines.Skip(1))

@@ -56,8 +56,14 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
                 }
                 if (!entry.IsDir)
                 {
-                    content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
-                    if (PreviewModules.All.First(m => m.Id == "game").Enabled && await GameViewer.AboveTree(path, content, context)) return;
+                    bool games = PreviewModules.All.First(m => m.Id == "game").Enabled;
+                    var (root, listed, game) = await PreviewThread.Run(() =>
+                    {
+                        var entries = Archive.Read(path); // one listing for the tree and the game: a .tar.gz is unpacked whole for it
+                        return (ArchiveTree.Read(entries, "", context.Token), entries, games ? Games.GameInArchive.Find(entries) : null);
+                    }, context.Token);
+                    content = ArchiveTree.View(root, context);
+                    if (game != null) { await GameViewer.AboveTree(path, listed, game, content, context); return; }
                 }
                 else content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.ReadDirectory(path, context.Token, PaneView.ShowHidden), context.Token), context);
                 break;

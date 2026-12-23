@@ -61,28 +61,26 @@ internal sealed class GameViewer(Entry entry) : IViewer
         return card;
     }
 
-    /// The one game an archive holds, above the archive's own tree. False: the tree alone is the answer. The tree shows at once.
-    internal static async Task<bool> AboveTree(string archive, UIElement tree, ContextObject context)
+    /// The one game an archive holds, above the archive's own tree. The tree shows at once; the card comes when the game's start is unpacked.
+    internal static async Task AboveTree(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, UIElement tree, ContextObject context)
     {
-        Archive.Raw entry = null; GameInfo game = null; BitmapSource picture = null;
+        var place = new ScrollViewer { Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var panel = new DockPanel();
+        panel.SizeChanged += (_, _) => place.MaxHeight = panel.ActualHeight * 0.6; // the tree keeps its room in a small preview
+        DockPanel.SetDock(place, Dock.Top);
+        panel.Children.Add(place); panel.Children.Add(tree);
+        context.Token.ThrowIfCancellationRequested();
+        context.ViewerContent = panel;
         try
         {
-            entry = await PreviewThread.Run(() => GameInArchive.Find(archive), context.Token);
-            if (entry == null) return false;
-            var place = new ScrollViewer { Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            var panel = new DockPanel();
-            panel.SizeChanged += (_, _) => place.MaxHeight = panel.ActualHeight * 0.6; // the tree keeps its room in a small preview
-            DockPanel.SetDock(place, Dock.Top);
-            panel.Children.Add(place); panel.Children.Add(tree);
-            context.ViewerContent = panel;
-            (game, picture) = await PreviewThread.Run(() =>
+            var (game, picture) = await PreviewThread.Run(() =>
             {
+                if (GameInArchive.FarInside(entries, entry) && Archive.IsSolid(archive)) return (null, null);
                 var found = GameInArchive.Read(archive, entry, context.Token);
                 return (found, GamePictures.Bitmap(found?.Banner ?? found?.Icon));
             }, context.Token);
             if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
-            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return entry != null; } // the tree is still the answer
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the tree is still the answer
     }
 }

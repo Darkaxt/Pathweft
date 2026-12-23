@@ -234,8 +234,14 @@ internal static partial class Archive
     static bool Under(string path, string parent) => path.Equals(parent, StringComparison.OrdinalIgnoreCase) || path.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase);
     static string Prefix(string inner) => Clean(inner) is { Length: > 0 } name ? name + "/" : "";
 
+#if DEBUG
+    internal static int ListingsForVerification;
+#endif
     internal static List<Raw> Read(string archive)
     {
+#if DEBUG
+        Interlocked.Increment(ref ListingsForVerification);
+#endif
         if (archive.EndsWith(".001", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Split-volume containers are not supported for virtual browsing. Use a complete single-file archive.");
         var result = new List<Raw>();
@@ -288,7 +294,8 @@ internal static partial class Archive
         }
         return result;
     }
-    static void VisitTarGzip(string archive, Action<string, bool, long, DateTime, Stream> each)
+    /// done: asked after every entry; true ends the visit, and the rest is not unpacked.
+    static void VisitTarGzip(string archive, Action<string, bool, long, DateTime, Stream> each, Func<bool> done = null)
     {
         using var file = File.OpenRead(archive);
         using var gzip = new GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
@@ -300,6 +307,7 @@ internal static partial class Archive
                 throw new IOException("Unsupported TAR link or special entry: " + entry.Name);
             string name = Clean(entry.Name); if (name == "") continue;
             each(name, dir, entry.Length, entry.ModificationTime.LocalDateTime, entry.DataStream);
+            if (done?.Invoke() == true) return;
         }
     }
     public static List<Item> List(string archive, string inner)
@@ -358,7 +366,10 @@ internal static partial class Archive
         Check(job);
         using var bounded = new CheckedOutput(output, entry.Size, job);
         if (TarGzip(archive))
-            VisitTarGzip(archive, (name, dir, size, time, stream) => { if (name == entry.Path && !dir) stream.CopyTo(bounded); });
+        {
+            bool copied = false;
+            VisitTarGzip(archive, (name, dir, size, time, stream) => { if (name == entry.Path && !dir) { stream?.CopyTo(bounded); copied = true; } }, () => copied);
+        }
         else
         {
             using var reader = Open(archive);
@@ -787,8 +798,8 @@ internal static partial class Archive
         for (int n = 2; NameTaken(archive); n++) archive = System.IO.Path.Combine(folder, $"{stem} ({n}){extension}");
         return archive;
     }
-    /// Whether the archive is solid, as 7-Zip reports it.
-    internal static bool IsSolid(string archive) { using var reader = Open(archive); return reader.IsSolid; }
+    /// Whether the archive is solid, as 7-Zip reports it; a .tar.gz is one stream.
+    internal static bool IsSolid(string archive) { if (TarGzip(archive)) return true; using var reader = Open(archive); return reader.IsSolid; }
 
     /// A new archive of `files` (entry name → input file, null for a folder), staged beside it, read back and checked
     /// entry by entry before it takes its name. `options` (ARCHIVE-12, Compress…) sets level, method, password and

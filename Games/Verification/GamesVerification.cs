@@ -61,17 +61,38 @@ public partial class MainWindow
     {
         check(GameFiles.IsGameName("a.CCI") && GameFiles.IsGameName("a.nes") && GameFiles.IsGameName("a.chd") && GameFiles.IsGameName("a.xci") && !GameFiles.IsGameName("a.txt") && !GameFiles.IsGameName("a.7z"),
             "GAME-01: a game file is known by its extension, in any case; an archive is not one");
-        check(GameFiles.SharedType("readme.md") && GameFiles.SharedType("windows.iso") && !GameFiles.SharedType("a.nes"), "GAME-07: types other programs use too are known");
+        check(GameFiles.SharedType("readme.md") && GameFiles.SharedType("windows.iso") && GameFiles.SharedType("bus.sv") && !GameFiles.SharedType("a.nes"), "GAME-07: types other programs use too are known");
         check(GameFiles.TrackName(["FILE \"Game (Track 1).bin\" BINARY", "  TRACK 01 MODE1/2352", "    INDEX 01 00:00:00", "FILE \"Game (Track 2).bin\" BINARY", "  TRACK 02 AUDIO"], ".cue") == "Game (Track 1).bin"
             && GameFiles.TrackName(["FILE \"a.bin\" BINARY", " TRACK 01 AUDIO", "FILE \"b.bin\" BINARY", " TRACK 02 MODE2/2352"], ".cue") == "b.bin"
             && GameFiles.TrackName(["FILE a.wav WAVE", " TRACK 01 AUDIO"], ".cue") == null, "GAME-04: a .cue sheet leads to the file of its first data track; a music disc has none");
         check(GameFiles.TrackName(["3", "1 0 4 2352 track01.bin 0", "2 756 0 2352 track02.raw 0", "3 45000 4 2352 \"track 03.bin\" 0"], ".gdi") == "track 03.bin", "GAME-04: a .gdi sheet leads to the track at sector 45000");
+        check(GameFiles.TrackName(["REM SINGLE-DENSITY AREA", "FILE \"a (Track 1).bin\" BINARY", " TRACK 01 MODE1/2352", "FILE \"a (Track 2).bin\" BINARY", " TRACK 02 AUDIO", "REM HIGH-DENSITY AREA", "FILE \"a (Track 3).bin\" BINARY", " TRACK 03 MODE1/2352"], ".cue") == "a (Track 3).bin", "GAME-04: a Dreamcast .cue leads to the data track of its high-density area");
+        check(!new[] { ".cue", ".gdi", ".cdi", ".nsp", ".xci", ".pkg", ".wbfs" }.Any(e => GameFiles.MayHavePicture("a" + e)) && GameFiles.MayHavePicture("a.cci") && GameFiles.MayHavePicture("a.vpk"), "GAME-08: a type whose reader never gives a picture is not opened for a list");
+        var source = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("module bus(input wire clk);\r\n  // lines\r\n", 200)))[..4096];
+        check(GameFiles.Read(new GameInArchive.Beginning(source, 4096, 4096), "bus.sv") == null && GameFiles.Read(new GameInArchive.Beginning(new byte[4096], 4096, 4096), "game.sv") != null, "GAME-07: source code with a cartridge's extension is no game");
+        var megaCd = SampleMegaDrive("METEOR EXAMPLE"); "SEGADISCSYSTEM"u8.CopyTo(megaCd);
+        check(GameFiles.Read(new GameInArchive.Beginning(megaCd, megaCd.Length, megaCd.Length), "disc.bin")?.Console == "Sega Mega-CD", "GAME-04: a Mega-CD disc in plain sectors is not taken for a cartridge");
+        var opened = new GameInArchive.Beginning(new byte[0x9000], 0x9000, 0x9000);
+        check(ReferenceEquals(DiscImages.Open(opened), DiscImages.Open(opened)), "GAME-07: a disc is opened once for all its readers");
+        CheckGameCache(check);
         foreach (var (name, size, console) in new[] { ("a.a26", 4096, "Atari 2600"), ("a.gg", 32768, "Sega Game Gear"), ("a.sms", 1000, null) })
             check(GameFiles.Read(new GameInArchive.Beginning(new byte[size], size, size), name)?.Console == console, $"GAME-03: a file without a header of its own ({name}, {size} bytes) shows {console ?? "nothing"}");
         var stream = new GameStream(new MemoryStream(new byte[GameStream.Budget + (8 << 20)]), CancellationToken.None);
         bool stopped = false;
         try { for (int i = 0; i < 10; i++) stream.Take(i * 1000, GameBytes.MostAtOnce); } catch (InvalidDataException) { stopped = true; }
         check(stopped && stream.Used <= GameStream.Budget, "GAME-07: one file never costs more than 16 MB of reading");
+    }
+
+    static void CheckGameCache(Action<bool, string> check)
+    {
+        static BitmapSource Icon() { var b = BitmapSource.Create(48, 48, 96, 96, PixelFormats.Bgra32, null, new byte[48 * 48 * 4], 48 * 4); b.Freeze(); return b; }
+        long one = new GameImages(Icon(), null).Bytes;
+        var cache = new PictureCache(one * 100);
+        long most = 0;
+        for (int i = 0; i < 1000; i++) { cache.Add("file " + i, new(Icon(), null)); cache.Get("file 0"); most = Math.Max(most, cache.Bytes); }
+        check(most <= one * 100 && cache.Get("file 0") != null && cache.Get("file 1") == null && cache.Get("file 999") != null, $"GAME-08: the kept pictures stay within their budget ({most:N0} of {one * 100:N0} bytes); the least recently used go first");
+        for (int i = 0; i < 200_000; i++) cache.Add("none " + i, new(null, null));
+        check(cache.Bytes <= one * 100, "GAME-08: files without a picture count too");
     }
 
     /// Every reader with noise behind every known beginning: an answer or none, never an exception, and quickly.
@@ -173,9 +194,11 @@ public partial class MainWindow
         byte[] text = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("Read me. ", 400)));
         foreach (string type in new[] { "7z", "zip" })
         {
+            Archive.ListingsForVerification = 0;
             await Show(Pack("one." + type, ("readme.txt", text), ("notes.md", text), ("orbit.3dsx", SampleGame3ds("Orbit Example"))));
             check(session.ModuleId == "archive" && GameTexts(body.Content).Contains("Orbit Example") && GameParts<TreeView>((DependencyObject)body.Content).Any(t => t.Items.Count == 3),
                 $"GAME-06: a {type} with one game shows that game above its tree");
+            check(Archive.ListingsForVerification == 1, $"GAME-07: for both the archive is listed once ({Archive.ListingsForVerification})");
         }
         var above = (FrameworkElement)body.Content; var tree = GameParts<TreeView>(above).Single();
         PreviewBody.Content = null; body.Content = null; // laid out by itself, in the size of a small preview
@@ -185,6 +208,8 @@ public partial class MainWindow
         PreviewBody.Content = body;
         await Show(Pack("two.7z", ("a.3dsx", SampleGame3ds("Orbit Example")), ("b.3dsx", SampleGame3ds("Second Example"))));
         check(body.Content is TreeView, "GAME-06: an archive with several games shows its tree alone");
+        await Show(Pack("source.zip", ("README.md", text), ("main.txt", text)));
+        check(body.Content is TreeView, "GAME-07: a README.md is not unpacked to look for a game");
         await Show(Pack("none.zip", ("readme.txt", text)));
         check(body.Content is TreeView, "GAME-06: an archive without a game too");
         await Show(Pack("patched.zip", ("rom.md", SampleMegaDrive("METEOR EXAMPLE")), ("fix.ips", "PATCHEOF"u8.ToArray())));
@@ -193,15 +218,34 @@ public partial class MainWindow
 
         Archive.Raw File_(int index, string name, long size, bool encrypted = false) => new(index, name, false, size, default, encrypted);
         var big = new[] { File_(0, "manual.pdf", GameInArchive.MostBefore + 1), File_(1, "game.nds", 1000) };
-        check(GameInArchive.Find(big, solid: true) == null && GameInArchive.Find(big, solid: false)?.Path == "game.nds", "GAME-06: a game far inside a solid archive is not unpacked for its title; in one with separate files it is");
-        check(GameInArchive.Find([File_(0, "game.nds", 1000, true)], false) == null, "GAME-06: no password is asked for a title");
-        check(GameInArchive.Find([File_(0, "Game.cue", 200), File_(1, "Game (Track 01).bin", 5000), File_(2, "Game (Track 02).bin", 90000)], false)?.Path == "Game (Track 01).bin"
-            && GameInArchive.Find([File_(0, "disc.gdi", 200), File_(1, "track01.bin", 5000), File_(2, "track03.bin", 90000)], false)?.Path == "track03.bin", "GAME-06: a disc in several tracks is one game");
+        check(GameInArchive.Find(big) == big[1] && GameInArchive.FarInside(big, big[1]) && !GameInArchive.FarInside([big[1]], big[1]), "GAME-06: a game far inside a solid archive is not unpacked for its title; in one with separate files it is");
+        check(GameInArchive.Find([File_(0, "game.nds", 1000, true)]) == null, "GAME-06: no password is asked for a title");
+        check(GameInArchive.Find([File_(0, "Game.cue", 200), File_(1, "Game (Track 01).bin", 5000), File_(2, "Game (Track 02).bin", 90000)])?.Path == "Game (Track 01).bin"
+            && GameInArchive.Find([File_(0, "disc.gdi", 200), File_(1, "track01.bin", 5000), File_(2, "track03.bin", 90000)])?.Path == "track03.bin", "GAME-06: a disc in several tracks is one game");
         // a large game: only its start comes out
         var large = new byte[GameStream.Budget + (4 << 20)]; SampleGame3ds("Orbit Example").CopyTo(large, 0);
         string stored = Pack("large.7z", ("large.3dsx", large));
-        var game = await Task.Run(() => GameInArchive.Read(stored, GameInArchive.Find(stored), CancellationToken.None));
+        var game = await Task.Run(() => GameInArchive.Read(stored, GameInArchive.Find(Archive.Read(stored)), CancellationToken.None));
         check(game?.Title == "Orbit Example" && game.Icon != null, "GAME-07: of a game larger than 16 MB inside an archive only the start is unpacked, and it is enough");
+        // a .tar.gz whose end is damaged: the game before it still reads, so the rest was not unpacked
+        string tar = Path.Combine(folder, "early.tgz");
+        using (var packed = new MemoryStream())
+        {
+            using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.NoCompression, leaveOpen: true))
+            using (var writer = new System.Formats.Tar.TarWriter(gzip))
+                foreach (var (name, data) in new[] { ("orbit.3dsx", SampleGame3ds("Orbit Example")), ("rest.dat", new byte[8 << 20]) })
+                    writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream(data) });
+            File.WriteAllBytes(tar, packed.ToArray()[..(4 << 20)]);
+        }
+        var early = await Task.Run(() => GameInArchive.Read(tar, File_(0, "orbit.3dsx", SampleGame3ds("Orbit Example").Length), CancellationToken.None));
+        check(early?.Title == "Orbit Example" && Archive.IsSolid(tar), "GAME-07: of a .tar.gz nothing behind the game is unpacked");
+        // the track of a sheet that is only online
+        string sheet = Path.Combine(folder, "disc.cue"), track = Path.Combine(folder, "disc.bin");
+        File.WriteAllText(sheet, "FILE \"disc.bin\" BINARY\r\n  TRACK 01 MODE1/2048\r\n"); var disc = SampleMegaDrive("METEOR EXAMPLE"); "SEGADISCSYSTEM"u8.CopyTo(disc); File.WriteAllBytes(track, disc);
+        check(GameFiles.Read(sheet, CancellationToken.None)?.Title == "METEOR EXAMPLE", "GAME-04: a .cue shows the game of its track");
+        File.SetAttributes(track, FileAttributes.Offline);
+        try { check(GameFiles.Read(sheet, CancellationToken.None) == null, "GAME-07: a track that is only online is not downloaded for its sheet"); }
+        finally { File.SetAttributes(track, FileAttributes.Normal); }
     }
 
     async Task CheckGameLists(string root, Action<bool, string> check)

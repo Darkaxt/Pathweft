@@ -263,5 +263,23 @@
         "sha256": "485b276b3d2bfaa26df348e1e5c84df3648981e09b88531a6a53006f0705c24b"
       }
     ]
+  },
+  {
+    "id": "ZstdSharp.Port",
+    "version": "0.8.6",
+    "repo": "oleg-st/ZstdSharp",
+    "revision": "f475a7d4746d305094fbb09563cb0fcb167bec18",
+    "license": "MIT",
+    "sourceArchive": "oleg-st-ZstdSharp-f475a7d4746d305094fbb09563cb0fcb167bec18.zip",
+    "sourceUrl": "https://codeload.github.com/oleg-st/ZstdSharp/zip/f475a7d4746d305094fbb09563cb0fcb167bec18",
+    "sourceSha256": "ab2d81e454bf0fbc54afcd8c20198c7924a042ca143ff276d6050c598adf7e68",
+    "packageArchive": "zstdsharp.port.0.8.6.nupkg",
+    "packageSha256": "adcdd858ff347f292aba30ec0fbd925ce035b410e8cb62abbd5113382f1e4f1f",
+    "notices": [
+      {
+        "path": "vendor/Specialists/licenses/ZstdSharp.Port/LICENSE.txt",
+        "sha256": "9a6a7216e532c4ee4f78881d31fb641c27148eb01b2d0e8e3235ffe9a70a662c"
+      }
+    ]
   }
 ]

@@ -15,7 +15,9 @@ internal sealed class PlainCartridge : IGameFormat
     public GameInfo Read(GameBytes file, string name)
     {
         // a dump is made of whole 512-byte blocks, some with a copier's 512 bytes before them; a text file by that name is not
-        if (file.Length is < 2048 or > Largest || file.Length % 512 != 0) return null;
+        if (file.Length is < 2048 or > Largest || file.Length % 512 != 0 || Text(file.Take(0, 512))) return null;
         return Consoles.TryGetValue(System.IO.Path.GetExtension(name), out string console) ? new GameInfo(console) : null;
     }
+    /// Source code by the same extension (.sv, .vec): lines without a control character among them; no program looks so.
+    static bool Text(byte[] start) => start != null && start.Contains((byte)10) && start.All(b => b >= 32 || b is 9 or 10 or 13);
 }

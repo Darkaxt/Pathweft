@@ -98,7 +98,7 @@ internal sealed class WiiUFormat : IGameFormat
         {
             int idx = (int)(rootStart + i);
             if ((tree[idx * 16] & 0x80) != 0) continue;
-            string dirName = ReadZName(names, (int)(GameText.U32Big(tree, idx * 16) & 0x7FFFFFFF));
+            string dirName = ReadZName(names, (int)(GameText.U32Big(tree, idx * 16) & 0x7FFFFFFF), 256);
             if (dirName is null) continue;
             if (FindChild(tree, names, nodeCount, idx, "meta", isFile: false) >= 0)
             {
@@ -152,7 +152,8 @@ internal sealed class WiiUFormat : IGameFormat
     static bool InBounds(ulong off, ulong sz, long len) =>
         off <= (ulong)len && sz <= (ulong)len - off;
 
-    static string ReadZName(byte[] names, int offset)
+    /// Null also for a name longer than asked for: a hostile file's names would cost minutes to compare.
+    static string ReadZName(byte[] names, int offset, int longest)
     {
         if (offset < 0 || offset >= names.Length) return null;
         int len = names[offset++];
@@ -161,7 +162,7 @@ internal sealed class WiiUFormat : IGameFormat
             if (offset >= names.Length) return null;
             len = ((len & 0x7F) << 8) | names[offset++];
         }
-        if (len <= 0 || offset + len > names.Length) return null;
+        if (len <= 0 || len > longest || offset + len > names.Length) return null;
         return Encoding.UTF8.GetString(names, offset, len);
     }
 
@@ -177,7 +178,7 @@ internal sealed class WiiUFormat : IGameFormat
             uint flagAndOff = GameText.U32Big(tree, idx * 16);
             bool nodeIsFile = (flagAndOff & 0x80000000) != 0;
             if (nodeIsFile != isFile) continue;
-            string name = ReadZName(names, (int)(flagAndOff & 0x7FFFFFFF));
+            string name = ReadZName(names, (int)(flagAndOff & 0x7FFFFFFF), target.Length);
             if (name is not null && name.Equals(target, StringComparison.OrdinalIgnoreCase))
                 return idx;
         }

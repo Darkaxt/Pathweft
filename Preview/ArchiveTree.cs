@@ -61,11 +61,12 @@ internal static class ArchiveTree
         catch(UnauthorizedAccessException){return false;}
     }
 
-    internal static Node Read(string archive, string inner, CancellationToken token)
+    internal static Node Read(string archive, string inner, CancellationToken token) => Read(Archive.Read(archive), inner, token);
+    internal static Node Read(IReadOnlyList<Archive.Raw> entries, string inner, CancellationToken token)
     {
         var root = new Node("", "", true);
         string prefix = inner.Length == 0 ? "" : Archive.Clean(inner) + "/";
-        foreach (var entry in Archive.Read(archive))
+        foreach (var entry in entries)
         {
             token.ThrowIfCancellationRequested();
             if (!entry.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;

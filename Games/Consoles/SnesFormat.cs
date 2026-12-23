@@ -46,7 +46,7 @@ internal sealed class SnesFormat : IGameFormat
 
             if (!isExHiRom)
             {
-                int bsxScore = ScoreBsxHeader(h, isHiRom);
+                int bsxScore = ScoreBsxHeader(h, isHiRom, (file.Length - copier) % 0x20000 == 0);
                 if (bsxScore > 0 && (best is null || bsxScore > best.Value.Score))
                     best = new Candidate(h, true, bsxScore);
             }
@@ -85,7 +85,8 @@ internal sealed class SnesFormat : IGameFormat
         _ => false
     };
 
-    static int ScoreBsxHeader(byte[] h, bool isHiRom)
+    /// wholeMemory: a dump of the memory pack; without a valid checksum only such a file counts, .bs is also a type of source code.
+    static int ScoreBsxHeader(byte[] h, bool isHiRom, bool wholeMemory)
     {
         if (h[0x10] == 0 || h[0x10] == (byte)' ') return 0;
         byte mapping = h[0x28];
@@ -102,7 +103,7 @@ internal sealed class SnesFormat : IGameFormat
 
         ushort comp = GameText.U16(h, 0x2C);
         ushort sum = GameText.U16(h, 0x2E);
-        return (ushort)(sum ^ 0xFFFF) == comp ? 5 : 2;
+        return (ushort)(sum ^ 0xFFFF) == comp ? 5 : wholeMemory ? 2 : 0;
     }
 
     static bool ValidExtField(byte a, byte b) =>

@@ -7,9 +7,10 @@ namespace FileExplorer.Games;
 
 internal static class DiscImages
 {
-    internal static GameBytes Open(GameBytes file)
+    internal static GameBytes Open(GameBytes file) => file is null || file.Length < 12 ? file : file.Disc ??= Find(file);
+
+    static GameBytes Find(GameBytes file)
     {
-        if (file is null || file.Length < 12) return file;
         int headLen = (int)Math.Min(48, file.Length);
         byte[] head = file.Take(0, headLen);
         if (head is null) return file;

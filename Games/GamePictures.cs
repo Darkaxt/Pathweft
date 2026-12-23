@@ -47,9 +47,9 @@ internal static class GamePictures
         return result;
     }
 
-    // One answer per file version, "none" included: a folder shown again is not read again.
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapSource> known = new(StringComparer.OrdinalIgnoreCase);
-    const int MostKnown = 6000;
+    // One answer per file version, "none" included: a folder shown again is not read again. The pictures are kept as small as
+    // the file has them and enlarged where they are shown: 3,000 tiles of 256 pixels would hold 790 MB.
+    static readonly PictureCache known = new(64L << 20);
 #if DEBUG
     internal static int ReadsForVerification;
     internal static void ForgetForVerification() { known.Clear(); ReadsForVerification = 0; }
@@ -59,26 +59,71 @@ internal static class GamePictures
     internal static BitmapSource For(Entry entry, int size, CancellationToken cancel)
     {
         if (entry.IsDir || entry.IsUp || !GameFiles.MayHavePicture(entry.Name) || entry.Size == 0) return null;
-        string key = $"{entry.Path}|{entry.Modified.Ticks}|{entry.Size}|{size}";
-        if (known.TryGetValue(key, out var picture)) return picture;
-        if (!System.IO.Path.IsPathFullyQualified(entry.Path) || PaneView.ArchiveOf(System.IO.Path.GetDirectoryName(entry.Path)) != null) return null; // inside an archive; a disc image itself is one too
-        if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes)) return null; // CORE-51: nothing is downloaded for a list
         try
         {
+            string key = $"{entry.Path}|{entry.Modified.Ticks}|{entry.Size}";
+            var game = known.Get(key);
+            if (game == null)
+            {
+                if (!System.IO.Path.IsPathFullyQualified(entry.Path) || PaneView.ArchiveOf(System.IO.Path.GetDirectoryName(entry.Path)) != null) return null; // inside an archive; a disc image itself is one too
+                if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes)) return null; // CORE-51: nothing is downloaded for a list
 #if DEBUG
-            Interlocked.Increment(ref ReadsForVerification);
+                Interlocked.Increment(ref ReadsForVerification);
 #endif
-            var game = GameFiles.Read(entry.Path, cancel);
-            picture = Fit(Bitmap(size > 32 ? game?.Banner ?? game?.Icon : game?.Icon), size > 32 ? size : 48);
+                var read = GameFiles.Read(entry.Path, cancel);
+                known.Add(key, game = new(Small(Bitmap(read?.Icon)), Small(Bitmap(read?.Banner))));
+            }
+            var picture = Fit(size > 32 ? game.Banner ?? game.Icon : game.Icon, size > 32 ? size : 48);
+            if (picture != null) own.AddOrUpdate(picture, known);
+            return picture;
         }
         // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
         catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
-        if (picture != null) own.AddOrUpdate(picture, known);
-        if (known.Count >= MostKnown) known.Clear();
-        return known[key] = picture;
     }
+    /// No tile shows more than 256 pixels.
+    static BitmapSource Small(BitmapSource picture) => picture != null && Math.Max(picture.PixelWidth, picture.PixelHeight) > 256 ? Fit(picture, 256) : picture;
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> own = [];
     /// A picture out of a game file, not the icon of a type.
     internal static bool Own(ImageSource image) => image != null && own.TryGetValue(image, out _);
+}
+
+/// What a game file shows of itself; both null: nothing.
+internal sealed record GameImages(BitmapSource Icon, BitmapSource Banner)
+{
+    static long Of(BitmapSource b) => b == null ? 0 : (long)b.PixelWidth * b.PixelHeight * 4;
+    /// With the key and the objects around it, so that files without a picture count too.
+    internal long Bytes { get; } = 1024 + Of(Icon) + Of(Banner);
+}
+
+/// Bounded by bytes, as Thumbnails is: over the budget the least recently used go until a quarter of it is free.
+internal sealed class PictureCache(long most)
+{
+    readonly Dictionary<string, (GameImages Images, long Used)> known = new(StringComparer.OrdinalIgnoreCase);
+    long clock;
+    internal long Bytes { get; private set; }
+    internal GameImages Get(string key)
+    {
+        lock (known)
+        {
+            if (!known.TryGetValue(key, out var hit)) return null;
+            known[key] = (hit.Images, ++clock);
+            return hit.Images;
+        }
+    }
+    internal void Add(string key, GameImages images)
+    {
+        lock (known)
+        {
+            if (!known.TryAdd(key, (images, ++clock))) return;
+            Bytes += images.Bytes;
+            if (Bytes <= most) return;
+            foreach (var old in known.OrderBy(k => k.Value.Used).ToList())
+            {
+                if (Bytes <= most / 4 * 3) return;
+                known.Remove(old.Key); Bytes -= old.Value.Images.Bytes;
+            }
+        }
+    }
+    internal void Clear() { lock (known) { known.Clear(); Bytes = 0; } }
 }

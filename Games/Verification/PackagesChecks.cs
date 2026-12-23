@@ -16,6 +16,7 @@ internal static class PackagesChecks
         CheckMegaCd(check);
         CheckChd(check);
         CheckChdAsMame(check);
+        CheckChdDualLayer(check);
         CheckLzma(check);
         CheckCdi(check);
         CheckPkgAndVpk(check);
@@ -237,6 +238,40 @@ internal static class PackagesChecks
         WriteTrack(cd, 512, 0, "TRACK:2 TYPE:MODE1_RAW SUBTYPE:NONE FRAMES:4 PREGAP:2 PGTYPE:VMODE1_RAW PGSUB:RW POSTGAP:0");
         hunk.CopyTo(cd, 2 * Hunk + 2 * 2448 + 16);
         check(new ChdFormat().Read(Mem(cd), "cd.chd") is { Console: "Sega Saturn", Title: "Orbit Example" }, "CHD: the data track after an audio track, behind its pregap");
+    }
+
+    /// 8.5 GB in hunks of 4,096 bytes, as chdman packs a DVD; every hunk is stored as it is. Only the first is there.
+    static void CheckChdDualLayer(Action<bool, string> check)
+    {
+        check(ChdImage.Crc16Ccitt("123456789"u8) == 0x29B1, "CHD: CRC-16 gives its known answer");
+        const int Hunks = 2_090_000, Hunk = 4096;
+        var bits = new BitWriter();
+        for (int i = 0; i < 4; i++) bits.Write(0, 4);
+        for (int i = 0; i < 4; i++) bits.Write(1, 4); // symbols 4 and 5: one bit each, so "stored" is a 0
+        for (int i = 0; i < 10; i++) bits.Write(0, 4);
+        byte[] codes = bits.ToArray();
+        var body = new byte[codes.Length + (Hunks * 17L + 7) / 8]; // a bit for the kind and 16 for a checksum of 0
+        codes.CopyTo(body, 0);
+        var map = new byte[Hunks * 12];
+        for (int i = 0; i < Hunks; i++)
+        {
+            map[i * 12] = 4; map[i * 12 + 2] = Hunk >> 8;
+            long at = 128 + (long)i * Hunk;
+            BinaryPrimitives.WriteUInt16BigEndian(map.AsSpan(i * 12 + 4), (ushort)(at >> 32)); BinaryPrimitives.WriteUInt32BigEndian(map.AsSpan(i * 12 + 6), (uint)at);
+        }
+        const int MapAt = 128 + Hunk;
+        byte[] chd = ChdHeader(MapAt + 16 + body.Length, 0x7A6C6962u, (long)Hunks * Hunk, MapAt, 0, Hunk, 2048);
+        "SEGA SEGASATURN "u8.CopyTo(chd.AsSpan(128));
+        BinaryPrimitives.WriteInt32BigEndian(chd.AsSpan(MapAt), body.Length);
+        chd[MapAt + 9] = 128;
+        BinaryPrimitives.WriteUInt16BigEndian(chd.AsSpan(MapAt + 10), ChdImage.Crc16Ccitt(map));
+        chd[MapAt + 12] = 12; chd[MapAt + 13] = 1; chd[MapAt + 14] = 1;
+        body.CopyTo(chd, MapAt + 16);
+        long started = Environment.TickCount64;
+        var image = ChdImage.TryOpen(Mem(chd));
+        long took = Environment.TickCount64 - started;
+        check(body.Length > GameBytes.MostAtOnce && image?.Length == (long)Hunks * Hunk && image.Take(0, 16)?.AsSpan().SequenceEqual("SEGA SEGASATURN "u8) == true,
+            $"CHD: a dual-layer DVD with a map of {body.Length:N0} bytes opens ({took} ms)");
     }
 
     static byte[] ChdHeader(int size, uint codec, long logical, long mapAt, long metaAt, int hunk, int unit)

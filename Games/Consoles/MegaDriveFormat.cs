@@ -11,6 +11,7 @@ internal sealed class MegaDriveFormat : IGameFormat
 
     public GameInfo Read(GameBytes file, string name)
     {
+        if (file.Take(0, 14)?.AsSpan().SequenceEqual("SEGADISCSYSTEM"u8) == true) return null; // a Mega-CD disc: its own reader
         byte[] header = ReadHeader(file, out bool isSmd);
         if (header is null) return null;
 
