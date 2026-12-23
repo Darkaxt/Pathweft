@@ -99,7 +99,8 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
     public List<Dictionary<string, object>> Rows(string cls, params string[] fields)
     {
         if (Ready(cls)["rows"]?[cls] is not JsonArray rows) throw new WmiUnavailableException(cls + " is not available");
-        return rows.OfType<JsonObject>().Select(r => fields.ToDictionary(f => f, f => (object)(int?)(long?)r[f])).ToList();
+        return rows.OfType<JsonObject>().Select(r => fields.ToDictionary(f => f, f =>
+            r[f]?.GetValueKind() == System.Text.Json.JsonValueKind.String ? (object)(string)r[f] : (object)(int?)(long?)r[f])).ToList();
     }
 
     /// The energy driver's codes, as the real one answers them (Features/*.cs of the toolkit).

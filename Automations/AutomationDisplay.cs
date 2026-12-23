@@ -30,6 +30,19 @@ internal static class AutomationDisplay
         return (now.Frequency, [.. rates]);
     }
 
+    internal static string SetRateDynamic()
+    {
+        if (!Thermals.DisplayActions.DynamicRateSupported()) return "This display does not support dynamic refresh rate.";
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null)
+        {
+            AutomationSteps.CallsForVerification.Add("display.rate dynamic");
+            return null;
+        }
+#endif
+        return Thermals.DisplayActions.SetDynamicRate(true);
+    }
+
     internal static string SetRate(int rate)
     {
         if (rate <= 1) return "Choose a valid refresh rate.";
@@ -125,6 +138,8 @@ internal static class AutomationDisplay
         return DeviceIoControl(handle.DangerousGetHandle(), IoctlQueryBrightness, IntPtr.Zero, 0, levels, (uint)levels.Length, out uint bytes, IntPtr.Zero) && bytes > 0;
     }
 
+    internal static bool SyncBrightnessAcrossPlans { get; set; }
+
     internal static string SetBrightness(int percent)
     {
         if (percent < 0 || percent > 100) return "Brightness must be between 0 and 100%.";
@@ -133,14 +148,45 @@ internal static class AutomationDisplay
         if (AutomationSteps.CallsForVerification != null)
         {
             AutomationSteps.CallsForVerification.Add($"display.brightness {percent}");
+            if (SyncBrightnessAcrossPlans)
+                AutomationSteps.CallsForVerification.Add($"display.brightness.sync {percent}");
             return null;
         }
 #endif
         using var handle = OpenLcd();
         if (handle == null) return "The built-in display brightness interface could not be opened.";
         var data = new DisplayBrightness { Policy = 3, Ac = (byte)percent, Dc = (byte)percent };
-        return DeviceIoControl(handle.DangerousGetHandle(), IoctlSetBrightness, ref data, (uint)Marshal.SizeOf<DisplayBrightness>(), IntPtr.Zero, 0, out _, IntPtr.Zero)
-            ? null : $"Windows refused brightness {percent}%.";
+        if (!DeviceIoControl(handle.DangerousGetHandle(), IoctlSetBrightness, ref data, (uint)Marshal.SizeOf<DisplayBrightness>(), IntPtr.Zero, 0, out _, IntPtr.Zero))
+            return $"Windows refused brightness {percent}%.";
+        if (SyncBrightnessAcrossPlans)
+            SyncBrightnessAcrossPowerPlans(percent);
+        return null;
+    }
+
+    // MODE-04: writes AC and DC brightness for every Windows power scheme in the video subgroup.
+    internal static int SyncBrightnessAcrossPowerPlans(int percent)
+    {
+        uint value = (uint)Math.Clamp(percent, 0, 100);
+        Guid subgroup = GuidVideoSubgroup;
+        Guid setting = GuidVideoBrightness;
+        int updated = 0;
+        uint index = 0;
+        while (true)
+        {
+            uint size = (uint)Marshal.SizeOf<Guid>();
+            IntPtr buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                uint res = PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, AccessScheme, index++, buf, ref size);
+                if (res != 0) break;
+                Guid scheme = Marshal.PtrToStructure<Guid>(buf);
+                uint ac = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value);
+                uint dc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref subgroup, ref setting, value);
+                if (ac == 0 || dc == 0) updated++;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        return updated;
     }
 
     internal static bool HdrSupported()
@@ -311,6 +357,17 @@ internal static class AutomationDisplay
     static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool DeviceIoControl(IntPtr handle, uint code, IntPtr input, uint inSize, [Out] byte[] output, uint outSize, out uint returned, IntPtr overlapped);
+    const uint AccessScheme = 16;
+    static readonly Guid GuidVideoSubgroup = new("7516b95f-f776-4464-8c53-06167f40cc99");
+    static readonly Guid GuidVideoBrightness = new("aded5e82-b909-4619-9949-f5d71dac0bcb");
+
+    [DllImport("powrprof.dll")]
+    static extern uint PowerEnumerate(IntPtr rootPowerKey, IntPtr schemeGuid, IntPtr subGroupOfPowerSettingsGuid, uint accessFlags, uint index, IntPtr buffer, ref uint bufferSize);
+    [DllImport("powrprof.dll")]
+    static extern uint PowerWriteACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, uint acValueIndex);
+    [DllImport("powrprof.dll")]
+    static extern uint PowerWriteDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupOfPowerSettingsGuid, ref Guid powerSettingGuid, uint dcValueIndex);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool DeviceIoControl(IntPtr handle, uint code, ref DisplayBrightness input, uint inSize, IntPtr output, uint outSize, out uint returned, IntPtr overlapped);
 }

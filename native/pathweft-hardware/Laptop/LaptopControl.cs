@@ -32,6 +32,8 @@ internal sealed partial class LaptopControl : IDisposable
     private bool detected;
     private long nextDetect, toolsAt, sourceDue, nextTick, resumeDue, cardDue, fnHoldDue;
     private int cardTries;
+    private GraphicsNotify graphicsNotify;
+    private AiMode aiMode;
     private string[] tools = [];
     private bool hadHolder, fnHeld;
     private int fnReleaseTries;
@@ -364,17 +366,26 @@ internal sealed partial class LaptopControl : IDisposable
     private void CardChanged()
     {
         cardTries = 0;
+        graphicsNotify ??= new GraphicsNotify(io);
+        graphicsNotify.Reset();
         cardDue = After(polled ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(5));
     }
 
     private void SettleCard()
     {
-        if (LenovoFeatures.Card(io) is not { } card) return;
-        bool present = io.Do("the graphics cards", h => h.DiscretePresent(card.Vendor, card.Device));
-        io.ZoneSet("NotifyDGPUStatus", present ? 1 : 0, "Status");
-        int wanted = io.ZoneGet("GetIGPUModeStatus");
-        bool off = wanted == 1 || wanted == 2 && io.Do("the power state", h => h.SystemPower()).Line == PowerLine.Battery;
-        if (present && off && ++cardTries < 5) cardDue = After(polled ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(5));
+        graphicsNotify ??= new GraphicsNotify(io);
+        graphicsNotify.Step(++cardTries, out bool retry);
+        if (retry) cardDue = After(polled ? TimeSpan.FromMilliseconds(200) : TimeSpan.FromSeconds(5));
+    }
+
+    private object HandleAiMode(bool? on, string game, bool hasGame)
+    {
+        Detect();
+        if (has == null) return new { ok = false, state = "unsupported" };
+        aiMode ??= new AiMode(io);
+        var power = Power();
+        var (ok, subMode, state) = aiMode.Apply(on, game, ReadMode(), power.Source, updateGame: hasGame);
+        return new { ok, supported = aiMode.IsSupported(), on = aiMode.Enabled, sub_mode = subMode, state };
     }
 
     /// LN-13: temporarily releases Fn lock while a chosen modifier key is held; restores it on release or 3 s after the last renewal.

@@ -97,6 +97,14 @@ internal static class LaptopClient
         => LaptopAnswer.Parse(await Pipe.RequestAsync("laptop_preset", fields, cancel).ConfigureAwait(false));
     internal static async Task HoldAsync(bool down, CancellationToken cancel)
         => await Pipe.RequestAsync("laptop_hold", new { down }, cancel).ConfigureAwait(false);
+
+    internal static async Task<string> AiModeAsync(bool? on, string game, CancellationToken cancel)
+    {
+        var payload = new Dictionary<string, object>();
+        if (on.HasValue) payload["on"] = on.Value;
+        payload["game"] = game;
+        return await Pipe.RequestAsync("laptop_ai", payload, cancel).ConfigureAwait(false);
+    }
 }
 
 internal sealed record LaptopFeatureInfo(string Id, string State, string[] States, bool Restart);

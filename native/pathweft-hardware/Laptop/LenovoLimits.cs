@@ -115,6 +115,43 @@ internal sealed class LenovoLimits(LenovoIo io, LenovoCapabilities has)
         else io.Write(s.Class, s.Set, (s.Input, value));
     }
 
+    /// MODE-02: firmware defaults for Quiet, Balance or Performance where listed.
+    public Dictionary<string, int> DefaultsForMode(string mode)
+    {
+        uint modeByte = mode?.ToLowerInvariant() switch
+        {
+            "quiet" => 0x0100u,
+            "balance" => 0x0200u,
+            "performance" => 0x0300u,
+            _ => 0u
+        };
+        var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (modeByte == 0 || has.Preset != "values") return result;
+        try
+        {
+            var rows = io.Rows("LENOVO_CAPABILITY_DATA_01", "IDs", "DefaultValue")
+                .Where(r => r.Values.All(v => v != null))
+                .GroupBy(r => unchecked((uint)Convert.ToInt64(r["IDs"], CultureInfo.InvariantCulture)))
+                .ToDictionary(g => g.Key, g => g.First());
+            foreach (var s in Sources)
+            {
+                uint id = (s.Capability & ModeMask) | modeByte;
+                if (rows.TryGetValue(id, out var row))
+                    result[s.Id] = Number(row["DefaultValue"]);
+            }
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+        return result;
+    }
+
+    /// MODE-02: platform minimum fan table for Custom presets (zeros allowed on older Gen <= 7 platforms per toolkit rule).
+    public static int[] PlatformFanMinimum(LenovoMachine machine)
+    {
+        if (machine != null && machine.Generation is > 0 and <= 7)
+            return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        return [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    }
+
     public bool? FullSpeed() => Try<bool?>(() => has.Preset == "values" && has.Has(FullSpeedId) ? io.Feature(FullSpeedId) != 0 : io.Read("LENOVO_FAN_METHOD", "Fan_Get_FullSpeed", "Status") != 0, null);
     public void FullSpeed(bool on)
     {

@@ -14,7 +14,9 @@ internal sealed partial class LaptopView
 {
     readonly ComboBox presetBox = Combo("Custom preset");
     readonly Button apply = new() { Content = "Apply" }, save = new() { Content = "Save" }, undo = new() { Content = "Undo changes" }, add = new() { Content = "New preset" },
-        rename = new() { Content = "Rename" }, copy = new() { Content = "Duplicate" }, remove = new() { Content = "Delete" }, importToolkit = new() { Content = "Import from Legion Toolkit" };
+        rename = new() { Content = "Rename" }, copy = new() { Content = "Duplicate" }, remove = new() { Content = "Delete" }, importToolkit = new() { Content = "Import from Legion Toolkit" },
+        resetFans = new() { Content = "Reset fan table" };
+    readonly ComboBox startFromBox = Combo("Start from mode");
     readonly CheckBox keep = new() { Content = "Keep my preset applied", Margin = new(0, 0, 0, 8), ToolTip = "Writes the preset whenever the laptop enters Custom mode, also with Fn+Q, and after sleep or a restart" },
         fullSpeed = new() { Content = "Fans at full speed", Margin = new(0, 8, 0, 6) };
     readonly WrapPanel presetState = new() { Margin = new(0, 0, 0, 4) };
@@ -67,8 +69,25 @@ internal sealed partial class LaptopView
         AutomationProperties.SetName(fullSpeed, "Fans at full speed");
         fullSpeed.Click += (_, _) => { fanTable.IsEnabled = fullSpeed.IsChecked != true; Edit(); };
         fanTable.Changed += Edit;
+        resetFans.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        resetFans.Margin = new(0, 6, 8, 4);
+        AutomationProperties.SetName(resetFans, "Reset fan table to default");
+        resetFans.Click += (_, _) =>
+        {
+            if (info?.FanTable is { Length: 10 } def) { fanTable.Values = [.. def]; Edit(); }
+        };
+        startFromBox.MinWidth = 150; startFromBox.Margin = new(0, 6, 8, 4);
+        startFromBox.Items.Add(new ComboBoxItem { Content = "Start from...", Tag = "" });
+        startFromBox.Items.Add(new ComboBoxItem { Content = "Quiet defaults", Tag = "quiet" });
+        startFromBox.Items.Add(new ComboBoxItem { Content = "Balance defaults", Tag = "balance" });
+        startFromBox.Items.Add(new ComboBoxItem { Content = "Performance defaults", Tag = "performance" });
+        startFromBox.SelectedIndex = 0;
+        Picked(startFromBox, mode => { if (!string.IsNullOrEmpty(mode)) { _ = LoadModeDefaults(mode); startFromBox.SelectedIndex = 0; } });
+        var presetExtras = new WrapPanel();
+        presetExtras.Children.Add(startFromBox);
+        presetExtras.Children.Add(resetFans);
         AutomationProperties.SetName(presetState, "Preset state");
-        presetBody.Children.Add(limitRows); presetBody.Children.Add(fullSpeed); presetBody.Children.Add(fanTable);
+        presetBody.Children.Add(limitRows); presetBody.Children.Add(presetExtras); presetBody.Children.Add(fullSpeed); presetBody.Children.Add(fanTable);
         var panel = new StackPanel();
         panel.Children.Add(tools); panel.Children.Add(keep); panel.Children.Add(presetState); panel.Children.Add(presetBody);
         presetCard = Section("Custom mode", panel);
@@ -76,6 +95,29 @@ internal sealed partial class LaptopView
     }
 
     void Edit() { if (filling) return; presetDirty = true; PresetButtons(); }
+
+    async Task LoadModeDefaults(string mode)
+    {
+        try
+        {
+            var answer = await LaptopClient.PresetAsync(new { action = "defaults", mode }, CancellationToken.None);
+            if (string.IsNullOrWhiteSpace(answer?.Message)) return;
+            using var doc = System.Text.Json.JsonDocument.Parse(answer.Message);
+            if (!doc.RootElement.TryGetProperty("values", out var values) || values.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+            filling = true;
+            try
+            {
+                foreach (var prop in values.EnumerateObject())
+                {
+                    if (limitSliders.TryGetValue(prop.Name, out var entry) && prop.Value.TryGetInt32(out int v))
+                        entry.Slider.Value = Math.Clamp(v, entry.Slider.Minimum, entry.Slider.Maximum);
+                }
+            }
+            finally { filling = false; }
+            Edit();
+        }
+        catch { }
+    }
 
     void PresetButtons()
     {

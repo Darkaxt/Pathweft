@@ -27,6 +27,7 @@ internal sealed partial class LaptopControl
             case "laptop_lights": return Run(() => Lights(r));
             case "laptop_battery": return Run(Battery);
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
+            case "laptop_ai": return Run(() => HandleAiMode(Flag(r, "on"), Text(r, "game"), r.TryGetProperty("game", out _)));
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
             default: throw new RequestException("unknown op");
@@ -116,6 +117,7 @@ internal sealed partial class LaptopControl
             preset_state = applied is { } a ? (a.Failed.Length > 0 || a.Unverified.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
             preset_failed = applied?.Failed ?? [],
             preset_unverified = applied?.Unverified ?? [],
+            graphics_notify = graphicsNotify?.LastResult is { } gn ? new { state = gn.State, attempts = gn.Attempts, @interface = gn.Interface, message = gn.Message } : null,
             last_error = lastError,
         });
     }
@@ -345,17 +347,21 @@ internal sealed partial class LaptopControl
                     }
                     var dropped = preset.Values.Keys.Where(k => !allowed.ContainsKey(k)).ToList();
                     var fitted = new Dictionary<string, int>();
-                    var moved = new List<string>();
+                    var outOfRange = new List<string>();
                     foreach (var (k, v) in preset.Values)
                     {
                         if (!allowed.TryGetValue(k, out var lim)) continue;
-                        int fit = lim.Fit(v);
-                        fitted[k] = fit;
-                        if (fit != v) moved.Add(k);
+                        bool valid = lim.Steps.Length > 0 ? lim.Steps.Contains(v) : v >= lim.Min && v <= lim.Max;
+                        if (!valid)
+                        {
+                            outOfRange.Add($"{k}={v} (allowed {lim.Min}..{lim.Max})");
+                            continue;
+                        }
+                        fitted[k] = lim.Fit(v);
                     }
                     preset.Values = fitted;
                     if (dropped.Count > 0) item.Notes.Add("left out: " + string.Join(", ", dropped));
-                    if (moved.Count > 0) item.Notes.Add("adjusted: " + string.Join(", ", moved));
+                    if (outOfRange.Count > 0) item.Notes.Add("out of range, not applied: " + string.Join(", ", outOfRange));
                     preset.Name = Unique(afterImport.Presets, preset.Name);
                     afterImport.Presets.Add(preset);
                     report.Add(item.Notes.Count == 0 ? $"{preset.Name}: imported" : $"{preset.Name}: imported ({string.Join("; ", item.Notes)})");
@@ -363,7 +369,10 @@ internal sealed partial class LaptopControl
                 afterImport.Normalize();
                 Commit(afterImport);
                 return ("saved", string.Join("\n", report));
-            default: throw new LaptopException("action is save, delete, choose, apply or import.");
+            case "defaults":
+                var modeDefaults = limits.DefaultsForMode(Text(r, "mode"));
+                return ("ok", System.Text.Json.JsonSerializer.Serialize(new { values = modeDefaults, fan_minimum = LenovoLimits.PlatformFanMinimum(io.Do("machine", h => h.Machine())) }));
+            default: throw new LaptopException("action is save, delete, choose, apply, import or defaults.");
         }
     }
 

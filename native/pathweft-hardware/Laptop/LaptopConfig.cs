@@ -120,6 +120,9 @@ internal sealed class LaptopConfig
             var preset = new LaptopPreset { Name = p["Name"] is JsonValue n && n.TryGetValue(out string name) ? name : null };
             foreach (var (theirs, ours) in Names)
                 if (p[theirs] is JsonObject limit && limit["Value"] is JsonValue v && v.TryGetValue(out int value)) preset.Values.TryAdd(ours, value);
+            // MODE-02: name the toolkit's alternative graphics power field at import and do not apply it.
+            foreach (string alt in new[] { "GPUPowerBoostAlternative", "GPUAlternativePower", "GPUConfigurableTGPAlternative" })
+                if (p[alt] != null) notes.Add($"{alt} not applied");
             if (p["FanTable"] is JsonObject fans)
             {
                 var raw = new int[10];
@@ -132,8 +135,8 @@ internal sealed class LaptopConfig
                 if (!valid) notes.Add("fan table left out");
                 else
                 {
-                    // The older interface allows level 0 at the cool points; Pathweft's lowest is 1.
-                    var fitted = raw.Select((l, i) => Math.Clamp(l, Cooler.LaptopFollow.Minimum[i], 10)).ToArray();
+                    // MODE-02: keep 0..10 here; the platform's own minimum (including zeros on older laptops) applies when writing.
+                    var fitted = raw.Select(l => Math.Clamp(l, 0, 10)).ToArray();
                     if (!fitted.SequenceEqual(raw)) notes.Add("fan table adjusted");
                     preset.FanTable = fitted;
                 }

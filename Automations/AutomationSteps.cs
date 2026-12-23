@@ -75,7 +75,7 @@ internal static class AutomationSteps
         new("display.rate", "Display", "Refresh rate",
             [new("rate", "Refresh rate", AutomationInput.Choice, RateChoices)],
             () => AutomationDisplay.Rates() is { Rates.Length: > 1 },
-            p => $"Set refresh rate to {p["rate"]} Hz",
+            p => string.Equals(p["rate"], "dynamic", StringComparison.OrdinalIgnoreCase) ? "Set refresh rate to Dynamic" : $"Set refresh rate to {p["rate"]} Hz",
             false, RunDisplayRateAsync),
 
         new("display.resolution", "Display", "Resolution",
@@ -422,6 +422,8 @@ internal static class AutomationSteps
 
     static Task<string> RunDisplayRateAsync(AutomationPart p, AutomationRun _, CancellationToken __)
     {
+        if (string.Equals(p["rate"], "dynamic", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(AutomationDisplay.SetRateDynamic());
         if (!int.TryParse(p["rate"], out int hz)) return Task.FromResult("Choose a valid refresh rate.");
         return Task.FromResult(AutomationDisplay.SetRate(hz));
     }
@@ -588,8 +590,12 @@ internal static class AutomationSteps
         };
     }
 
-    static (string Id, string Name)[] RateChoices() =>
-        AutomationDisplay.Rates() is { } r ? r.Rates.Select(hz => (hz.ToString(CultureInfo.InvariantCulture), hz + " Hz")).ToArray() : [];
+    static (string Id, string Name)[] RateChoices()
+    {
+        var list = AutomationDisplay.Rates() is { } r ? r.Rates.Select(hz => (hz.ToString(CultureInfo.InvariantCulture), hz + " Hz")).ToList() : [];
+        if (Thermals.DisplayActions.DynamicRateSupported()) list.Add(("dynamic", "Dynamic"));
+        return [.. list];
+    }
 
     static (string Id, string Name)[] ResolutionChoices() =>
         AutomationDisplay.Resolutions().Select(r => ($"{r.Width}x{r.Height}", $"{r.Width} x {r.Height}")).ToArray();

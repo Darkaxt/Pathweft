@@ -13,8 +13,88 @@ internal static class DisplayActions
     /// Verification: the calls that would change the desktop, instead of making them; and the display's rates.
     internal static List<string> CallsForVerification;
     internal static (int Now, int[] Rates)? RatesForVerification;
+    internal static bool? DynamicSupportedForVerification;
+    internal static bool? DynamicActiveForVerification;
     internal static bool? TouchpadForVerification;
 #endif
+
+    static readonly HashSet<int> excludedRates = [];
+    static bool excludeDynamic;
+
+    /// MODE-03: rates left out of the tile and Fn+R; at least one rate always stays available.
+    internal static IReadOnlyCollection<int> ExcludedRates => excludedRates;
+    internal static bool ExcludeDynamic => excludeDynamic;
+
+    internal static bool SetExcludedRates(IEnumerable<int> excluded, bool skipDynamic = false)
+    {
+        var available = Rates();
+        if (available == null) return false;
+        var next = new HashSet<int>(excluded ?? []);
+        bool hasDynamic = DynamicRateSupported();
+        int remaining = available.Value.Rates.Count(r => !next.Contains(r)) + (hasDynamic && !skipDynamic ? 1 : 0);
+        if (remaining < 1) return false;
+        excludedRates.Clear();
+        foreach (int r in next) excludedRates.Add(r);
+        excludeDynamic = skipDynamic;
+        return true;
+    }
+
+    internal static bool DynamicRateSupported()
+    {
+#if DEBUG
+        if (CallsForVerification != null) return DynamicSupportedForVerification == true;
+#endif
+        return QueryBuiltInPath(out _, out _, out int idx) && idx >= 0;
+    }
+
+    internal static bool IsDynamicRateActive()
+    {
+#if DEBUG
+        if (CallsForVerification != null) return DynamicActiveForVerification == true;
+#endif
+        if (!QueryBuiltInPath(out var paths, out _, out int idx) || idx < 0) return false;
+        return (paths[idx].Flags & PathBoostRefreshRate) != 0;
+    }
+
+    internal static string SetDynamicRate(bool on)
+    {
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add(on ? "rate dynamic" : "rate fixed");
+            DynamicActiveForVerification = on;
+            return null;
+        }
+#endif
+        if (!QueryBuiltInPath(out var paths, out var modes, out int idx) || idx < 0)
+            return "The built-in display was not found.";
+        if (on) paths[idx].Flags |= PathBoostRefreshRate;
+        else paths[idx].Flags &= ~PathBoostRefreshRate;
+        const uint flags = SdcApply | SdcUseSuppliedDisplayConfig | SdcSaveToDatabase | SdcAllowChanges | SdcVirtualRefreshRateAware;
+        int result = SetDisplayConfig((uint)paths.Length, paths, (uint)(modes.Length / 64), modes, flags);
+        return result == 0 ? null : $"Windows refused dynamic refresh rate (code {result}).";
+    }
+
+    /// MODE-03: cycles to the next allowed refresh rate (skipping left-out rates); called by Fn+R and Quick controls.
+    internal static (string Error, string Chosen) NextRate()
+    {
+        var info = Rates();
+        if (info == null) return ("The built-in display was not found.", null);
+        var choices = info.Value.Rates.Where(r => !excludedRates.Contains(r)).Select(r => (Dynamic: false, Rate: r)).ToList();
+        if (DynamicRateSupported() && !excludeDynamic)
+            choices.Add((Dynamic: true, Rate: 0));
+        if (choices.Count == 0) return ("No refresh rates are available.", null);
+
+        bool nowDynamic = IsDynamicRateActive();
+        int currentIdx = nowDynamic
+            ? choices.FindIndex(c => c.Dynamic)
+            : choices.FindIndex(c => !c.Dynamic && c.Rate == info.Value.Now);
+        var next = choices[(currentIdx + 1) % choices.Count];
+        if (next.Dynamic)
+            return (SetDynamicRate(true), "Dynamic");
+        if (nowDynamic) SetDynamicRate(false);
+        return (SetRate(next.Rate), $"{next.Rate} Hz");
+    }
 
     /// The built-in display's rate now and the rates Windows lists for its current resolution; null without a built-in display.
     internal static (int Now, int[] Rates)? Rates()
@@ -95,7 +175,25 @@ internal static class DisplayActions
         return EnumDisplaySettingsEx(device, index, ref mode, 0) ? mode : null;
     }
 
+    static bool QueryBuiltInPath(out PathInfo[] path, out byte[] mode, out int builtInIndex)
+    {
+        path = null; mode = null; builtInIndex = -1;
+        const uint flags = QdcOnlyActivePaths | QdcVirtualRefreshRateAware;
+        if (GetDisplayConfigBufferSizes(flags, out uint paths, out uint modes) != 0) return false;
+        path = new PathInfo[paths];
+        mode = new byte[modes * 64];
+        if (QueryDisplayConfig(flags, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return false;
+        for (int i = 0; i < (int)paths; i++)
+        {
+            if (Automations.WindowEventSource.IsBuiltIn(path[i].TargetTechnology)) { builtInIndex = i; return true; }
+        }
+        return false;
+    }
+
     const int Current = -1, UpdateRegistry = 1, Interlaced = 2, FrequencyField = 0x400000;
+    const uint QdcOnlyActivePaths = 2, QdcVirtualRefreshRateAware = 0x00000040;
+    const uint PathBoostRefreshRate = 0x00000010;
+    const uint SdcApply = 0x00000080, SdcUseSuppliedDisplayConfig = 0x00000020, SdcSaveToDatabase = 0x00000200, SdcAllowChanges = 0x00000400, SdcVirtualRefreshRateAware = 0x00020000;
 
     // Pack 4: a LUID is two 32-bit fields, so it is not aligned to 8 bytes as the long standing in for it would be.
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -122,6 +220,7 @@ internal static class DisplayActions
 
     [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
     [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] PathInfo[] path, ref uint modes, [Out] byte[] mode, IntPtr topology);
+    [DllImport("user32.dll")] static extern int SetDisplayConfig(uint pathCount, [In] PathInfo[] path, uint modeCount, [In] byte[] mode, uint flags);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplaySettingsExW")] static extern bool EnumDisplaySettingsEx(string device, int index, ref DevMode mode, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")] static extern int ChangeDisplaySettingsEx(string device, ref DevMode mode, IntPtr window, uint flags, IntPtr parameter);

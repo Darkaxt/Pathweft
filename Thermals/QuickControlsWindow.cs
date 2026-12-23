@@ -61,6 +61,9 @@ internal sealed class QuickControlsWindow : Window
     readonly Border sliderSection;
     readonly TextBlock sliderValue;
     readonly Slider speedSlider;
+    readonly Border brightnessSection;
+    readonly TextBlock brightnessValue;
+    readonly Slider brightnessSlider;
     readonly TextBlock statusText;
     readonly TextBlock footerText;
 
@@ -85,6 +88,8 @@ internal sealed class QuickControlsWindow : Window
     internal string ActiveChevronTileId => activeChevronTileId;
 #if DEBUG
     internal object BodyForVerification => bodyHost.Content;
+    internal Slider BrightnessSliderForVerification => brightnessSlider;
+    internal bool BrightnessVisibleForVerification => brightnessSection.Visibility == Visibility.Visible;
 #endif
 
     internal QuickControlsWindow(ThermalsHost host, QuickControlsController controller = null)
@@ -156,6 +161,24 @@ internal sealed class QuickControlsWindow : Window
         sliderSection.SetResourceReference(Border.BorderBrushProperty, "Flyout.Line");
         DockPanel.SetDock(sliderSection, Dock.Bottom);
         root.Children.Add(sliderSection);
+
+        // MODE-04: display brightness slider where the display supports it.
+        brightnessValue = new TextBlock { Text = "50%", FontSize = 12, MinWidth = 42, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        brightnessValue.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        brightnessSlider = new Slider { Minimum = 0, Maximum = 100, Value = 50, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(brightnessSlider, "Display brightness");
+        brightnessSlider.ValueChanged += (_, _) => brightnessValue.Text = $"{(int)Math.Round(brightnessSlider.Value)}%";
+        brightnessSlider.PreviewMouseLeftButtonUp += (_, _) => CommitBrightness();
+        brightnessSlider.KeyUp += (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End) CommitBrightness(); };
+        var brightnessRow = new DockPanel { Margin = new Thickness(20, 12, 20, 14) };
+        var sun = Icon("\uE706", 16); sun.Margin = new Thickness(0, 0, 14, 0);
+        DockPanel.SetDock(sun, Dock.Left); brightnessRow.Children.Add(sun);
+        DockPanel.SetDock(brightnessValue, Dock.Right); brightnessRow.Children.Add(brightnessValue);
+        brightnessRow.Children.Add(brightnessSlider);
+        brightnessSection = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Automations.AutomationDisplay.BrightnessSupported() ? Visibility.Visible : Visibility.Collapsed, Child = brightnessRow };
+        brightnessSection.SetResourceReference(Border.BorderBrushProperty, "Flyout.Line");
+        DockPanel.SetDock(brightnessSection, Dock.Bottom);
+        root.Children.Add(brightnessSection);
 
         // The tiles, with the page dots at their right edge
         var center = new Grid();
@@ -511,5 +534,16 @@ internal sealed class QuickControlsWindow : Window
             statusText.Visibility = Visibility.Visible;
         }
         finally { busy = false; }
+    }
+
+    void CommitBrightness()
+    {
+        int value = (int)Math.Round(brightnessSlider.Value);
+        string error = Automations.AutomationDisplay.SetBrightness(value);
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            statusText.Text = error;
+            statusText.Visibility = Visibility.Visible;
+        }
     }
 }
