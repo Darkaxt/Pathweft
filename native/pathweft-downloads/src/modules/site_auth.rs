@@ -36,7 +36,8 @@ fn has_standalone_530(text: &str) -> bool {
 /// Whether an engine error message indicates an auth failure for the given URL scheme.
 pub fn is_auth_failure(scheme: &str, error_message: &str) -> bool {
     match scheme {
-        "http" | "https" => http_status(error_message) == Some(401),
+        // The second form is the engine's answer when the sign-in it had was refused.
+        "http" | "https" => http_status(error_message) == Some(401) || error_message.to_ascii_lowercase().contains("credentials already tried"),
         "ftp" => {
             let lower = error_message.to_ascii_lowercase();
             has_standalone_530(&lower)
