@@ -61,10 +61,19 @@ public partial class MainWindow
         // BROWSE-18: the right-click menu of a text field takes the focus without ending the edit.
         static void RightPress(System.Windows.Controls.TextBox box)=>box.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Right){RoutedEvent=UIElement.PreviewMouseRightButtonDownEvent});
         static void FocusTo(System.Windows.Controls.TextBox box,System.Windows.IInputElement to)=>box.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,0,box,to){RoutedEvent=System.Windows.Input.Keyboard.LostKeyboardFocusEvent});
+        // Windows' own way in: the opening event travels from the text up through the list, which must leave it to the box.
+        static bool TakenByAnother(DependencyObject from)
+        {
+            var opening=(System.Windows.Controls.ContextMenuEventArgs)Activator.CreateInstance(typeof(System.Windows.Controls.ContextMenuEventArgs),
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic,null,[from,true,4d,4d],null);
+            ((UIElement)from).RaiseEvent(opening);return opening.Handled;
+        }
         Left.EditPath();var address=Left.FilterBox;RightPress(address);
         var fieldMenu=address.ContextMenu;
         check(fieldMenu?.Items.OfType<System.Windows.Controls.MenuItem>().Select(i=>i.Header as string).SequenceEqual(["Cut","Copy","Paste","Select all"])==true
             &&fieldMenu.GetType()==typeof(System.Windows.Controls.ContextMenu),"BROWSE-18: a text field's right-click menu is Pathweft's own, with Cut, Copy, Paste and Select all");
+        MenuIcons.Complete(fieldMenu);
+        check(!TakenByAnother(address)&&!MenuIcons.NeedingIcons(fieldMenu).Any(i=>MenuIcons.Missing(i.Icon)),"BROWSE-18: nothing takes the address box's menu from it, and each of its commands has an icon");
         FocusTo(address,fieldMenu);
         check(address.IsVisible&&address.Text.TrimEnd('\\')==Left.Dir.TrimEnd('\\')&&address.SelectedText==address.Text,"BROWSE-18: opening that menu keeps the address box open with its text selected");
         Left.List.Focus();fieldMenu.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.ContextMenu.ClosedEvent));
@@ -74,7 +83,9 @@ public partial class MainWindow
         var renaming=Left.Items.Single(e=>e.Name=="before.txt");Left.List.SelectedItem=renaming;Left.BeginRename();
         System.Windows.Controls.TextBox renameField=null;
         await Until(()=>(renameField=RenameField(Left.List))!=null,3000);
-        RightPress(renameField);FocusTo(renameField,renameField.ContextMenu);
+        RightPress(renameField);
+        check(!TakenByAnother(System.Windows.Media.VisualTreeHelper.GetChild(renameField,0))&&renaming.Renaming,"BROWSE-18: the file list leaves a right click in the name being typed to the name's own menu");
+        FocusTo(renameField,renameField.ContextMenu);
         check(renaming.Renaming,"BROWSE-18: opening that menu does not end renaming a file");
         FocusTo(renameField,Left.List);
         check(!renaming.Renaming,"BROWSE-18: leaving the name for the list still ends the rename");

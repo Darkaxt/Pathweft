@@ -34,6 +34,7 @@ public partial class MainWindow
             SetActive(p);
             // COLS-01: a column header opens its own menu (the columns), never the folder's
             if (InColumnHeader(e.OriginalSource as DependencyObject, p.List)) return;
+            if (PaneView.InTextBox(e.OriginalSource)) return; // BROWSE-18: a name being typed has its own menu
             // right-click on empty space (in Details also right of the columns) = the folder itself, not
             // whatever is still selected
             var row = p.RowAt(e.OriginalSource as DependencyObject);

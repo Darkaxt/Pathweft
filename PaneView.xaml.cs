@@ -2338,7 +2338,7 @@ public partial class PaneView : UserControl
     /// How far the Details columns are scrolled sideways: pointer positions are in the list's own frame.
     double ScrollX => FindScroller(List)?.HorizontalOffset ?? 0;
 
-    static bool InTextBox(object source)
+    internal static bool InTextBox(object source)
     {
         var d = source as DependencyObject;
         while (d != null && d is not TextBox) d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
