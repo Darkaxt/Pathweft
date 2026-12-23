@@ -1,0 +1,35 @@
+# Game files (S242)
+
+Owner (2026-12-23), with a picture of a Nintendo 3DS `.cci` shown as hexadecimal bytes: "add metadata parsing for my ROMs [...] You will agree that this is not that useful"; and "in the case of specific ROM extensions (not 7z or similar) we could assign the banner as the binary icon". Issue 342. Ported from rom-properties (https://github.com/GerbilSoft/rom-properties, v2.9, GPL-2.0) into Pathweft's own code; no program of its is shipped or started.
+
+What rom-properties 2.9 has: titles for nearly every console below, icons for 3DS, DS, Wii U and Xbox, banners for GameCube and PSP, compressed 3DS files (Z3DS) and `.wua`; of `.rvz` only the disc header. It has nothing for `.chd` and for Switch files.
+
+## Requirements
+
+| ID | Requirement |
+| --- | --- |
+| GAME-01 | A game file in the preview shows a card: its own picture where the file holds one, title, console, and what the format has of product code or serial, title ID, region, version, publisher, languages and size. Values the file does not hold are left out. Hexadecimal stays in the preview's view menu. |
+| GAME-02 | Nintendo 3DS: `.3ds`, `.cci`, `.cia`, `.cxi`, `.3dsx` and the compressed `.zcci`, `.zcia`, `.zcxi`, `.z3dsx`. Title, publisher and icon from the SMDH. An encrypted file shows what its header holds and says that it is encrypted. |
+| GAME-03 | Cartridges: NES and Famicom Disk System, SNES, Game Boy and Color, Game Boy Advance, DS and DSi (icon and titles), Nintendo 64, Virtual Boy, Pokemon Mini, Mega Drive, 32X, Master System, Game Gear, Neo Geo Pocket, WonderSwan, Atari Lynx and 7800. A type without a header of its own shows the console and size. |
+| GAME-04 | Discs: GameCube and Wii as `.iso`, `.gcm`, `.wbfs`, `.ciso`, `.gcz` and the header of `.rvz` and `.wia`; Wii U `.wua` and `.wux`; PlayStation, PS2 and PSP as `.iso`, `.cso` and `.chd`; PS3 and Vita packages (`.pkg`, `.vpk`); Dreamcast and Saturn as `.gdi`, `.cdi`, `.cue` and `.chd`; Switch `.nsp` and `.xci` with what is readable without keys. |
+| GAME-05 | Patches: `.ips`, `.bps`, `.ups`, `.xdelta`, `.ppf`: what they are, and the source size and checksum where the format holds them. |
+| GAME-06 | An archive (7z, ZIP, RAR) that holds one game shows that game above its tree. |
+| GAME-07 | Only the parts needed are read, never more than 16 MB of one file unasked. On a cloud drive nothing is read for a whole folder unasked (CORE-51). A damaged or hostile file ends in the hexadecimal view, never in a crash or a hang. |
+| GAME-08 | In lists and tiles a game file shows its own icon, in large tiles its banner; without one, the icon of its type. Archives keep theirs. Types shared with other programs (`.bin`, `.iso`, `.img`) only when the content is a game. Read in the background, kept per file version. |
+
+## Rulings
+
+- Ruling: Pathweft's own code reads the files, not rom-properties' command line program - it needs a whole file on disk, so it could read neither inside an archive nor only a part of a cloud file - more code to keep.
+- Ruling: no keys are shipped or asked for - what an encrypted file hides stays hidden, and the card says so.
+- Ruling: covers from the internet, No-Intro and Redump names, columns and search are later work.
+
+## Safety of the checks
+
+Checks use files made by the check itself, with made-up titles; never the owner's games, and none is named in the repository.
+
+## Review Focus
+
+- A file whose header promises more than it has; sizes and offsets near 2^64; a compressed frame that grows without end.
+- A 7z with several files, a solid 7z of several GB (it must not be unpacked for a title), a password.
+- `.bin`, `.iso`, `.md`, `.sms`, `.gg`, `.vb` and `.min` files that are not games (Markdown, scripts, disc images of Windows).
+- A folder of ten thousand games on a hard drive, and one on a cloud drive.

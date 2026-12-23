@@ -1,10 +1,12 @@
 # Pathweft specification
 
-Version 1.230 - 2026-12-23. Owner: Darkaxt.
+Version 1.231 - 2026-12-23. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 
 Spec 1.229 adds HOST-01 to HOST-07 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): file hosts as extensions of the downloads service, their updates, waits and CAPTCHAs.
+
+Spec 1.231 adds GAME-01 to GAME-08 in [GAMES.md](GAMES.md): game files in the preview, inside archives, and with their own icon in lists and tiles.
 
 Spec 1.230 adds TUNE-01 to TUNE-06 in [TUNING.md](TUNING.md): Windows power plans, plans by power mode, processor values and graphics overclocking in Performance. TUNE-07 (AMD processors) is a later stage.
 

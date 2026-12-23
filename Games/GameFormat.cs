@@ -1,0 +1,102 @@
+// GAME-01, GAME-07 (docs/GAMES.md): what every reader of a game format gets and gives back.
+// The readers are ported from rom-properties (https://github.com/GerbilSoft/rom-properties, v2.9, GPL-2.0).
+using System.Buffers.Binary;
+using System.IO;
+using System.Text;
+
+namespace FileExplorer.Games;
+
+/// Pixels as WPF wants them: blue, green, red, alpha (straight), rows from the top.
+internal sealed record GamePicture(int Width, int Height, byte[] Bgra);
+
+/// Only what the file itself says. Rows are shown in this order; an empty value is left out by the page.
+internal sealed record GameInfo(string Console, string Title = null)
+{
+    internal List<(string Name, string Value)> Rows { get; } = [];
+    internal GamePicture Icon { get; init; }
+    internal GamePicture Banner { get; init; }
+    /// What an encrypted file hides stays hidden; the page says so.
+    internal bool Encrypted { get; init; }
+    internal GameInfo With(string name, string value) { if (!string.IsNullOrWhiteSpace(value)) Rows.Add((name, value.Trim())); return this; }
+}
+
+/// A part of a file, or of what a container holds, by position. Never throws for a position or size the file only promises.
+internal abstract class GameBytes
+{
+    internal abstract long Length { get; }
+    /// How many bytes were there; 0 outside the file.
+    internal abstract int Read(long at, Span<byte> into);
+
+    /// Exactly count bytes, or null.
+    internal byte[] Take(long at, int count)
+    {
+        if (at < 0 || count < 0 || count > MostAtOnce || at > Length - count) return null;
+        var data = new byte[count];
+        return Read(at, data) == count ? data : null;
+    }
+    internal const int MostAtOnce = 4 << 20;
+
+    /// A window on this one: a partition, a file of a disc image.
+    internal GameBytes Part(long at, long length) => new Window(this, at, Math.Clamp(length, 0, Math.Max(0, Length - at)));
+
+    sealed class Window(GameBytes whole, long start, long length) : GameBytes
+    {
+        internal override long Length => length;
+        internal override int Read(long at, Span<byte> into)
+        {
+            if (start < 0 || at < 0 || at >= length) return 0;
+            return whole.Read(start + at, into[..(int)Math.Min(into.Length, length - at)]);
+        }
+    }
+}
+
+/// A stream with a budget: one file never costs more than 16 MB of reading.
+internal sealed class GameStream(Stream stream, CancellationToken cancel) : GameBytes
+{
+    internal const long Budget = 16 << 20;
+    long left = Budget;
+    internal long Used => Budget - left;
+    internal override long Length { get; } = stream.Length;
+    internal override int Read(long at, Span<byte> into)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (at < 0 || at >= Length || into.IsEmpty) return 0;
+        if (into.Length > left) throw new InvalidDataException("This game file asks for too much reading.");
+        stream.Position = at;
+        int got = stream.ReadAtLeast(into, into.Length, throwOnEndOfStream: false);
+        left -= got;
+        return got;
+    }
+}
+
+internal interface IGameFormat
+{
+    /// With the dot, lower case.
+    string[] Extensions { get; }
+    /// Null when the content is not this format (also for a file that only has the extension). A damaged file: null or what is certain.
+    /// May throw InvalidDataException; nothing else.
+    GameInfo Read(GameBytes file, string name);
+}
+
+internal static class GameText
+{
+    static GameText() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    internal static readonly Encoding ShiftJis = Encoding.GetEncoding(932), Western = Encoding.GetEncoding(1252);
+
+    /// Up to the first zero, without control characters, trimmed; null when nothing is left.
+    internal static string Clean(ReadOnlySpan<byte> bytes, Encoding encoding)
+    {
+        string text = encoding.GetString(bytes);
+        int end = text.IndexOf('\0');
+        if (end >= 0) text = text[..end];
+        text = new string([.. text.Select(c => char.IsControl(c) ? ' ' : c)]).Trim();
+        return text.Length == 0 ? null : text;
+    }
+    internal static string Ascii(ReadOnlySpan<byte> bytes) => Clean(bytes, Western);
+    internal static ushort U16(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt16LittleEndian(b[at..]);
+    internal static uint U32(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b[at..]);
+    internal static ulong U64(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt64LittleEndian(b[at..]);
+    internal static ushort U16Big(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt16BigEndian(b[at..]);
+    internal static uint U32Big(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32BigEndian(b[at..]);
+    internal static ulong U64Big(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt64BigEndian(b[at..]);
+}
