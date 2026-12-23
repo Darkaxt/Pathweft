@@ -46,6 +46,8 @@ internal sealed class ProcessEventSource : IAutomationSource
     HashSet<string> knownGameNames = new(StringComparer.OrdinalIgnoreCase);
 
     GameStateTracker gameTracker = new();
+    string lastAiGame;
+    long lastAiLeaseTick;
     readonly Dictionary<int, string> runningPrograms = [];
     readonly Dictionary<int, Process> exitedHooks = [];
 
@@ -214,6 +216,24 @@ internal sealed class ProcessEventSource : IAutomationSource
         }
     }
 
+    // MODE-01: report running game to the hardware service for AI mode and renew the 60 s lease every 20 s.
+    void SyncAiGame(string gameName)
+    {
+        long tick = Environment.TickCount64;
+        bool changed = !string.Equals(gameName, lastAiGame, StringComparison.OrdinalIgnoreCase);
+        bool renew = gameName != null && tick - lastAiLeaseTick >= 20_000;
+        if (!changed && !renew) return;
+        lastAiGame = gameName;
+        lastAiLeaseTick = tick;
+        _ = NotifyAiModeAsync(gameName);
+    }
+
+    static async Task NotifyAiModeAsync(string gameName)
+    {
+        try { await Thermals.LaptopClient.AiModeAsync(null, gameName, CancellationToken.None).ConfigureAwait(false); }
+        catch { }
+    }
+
     void PollTick()
     {
         lock (sync)
@@ -267,6 +287,8 @@ internal sealed class ProcessEventSource : IAutomationSource
             if (initial)
             {
                 gameTracker.Seed(gamePids);
+                string firstGame = gamePids.Count > 0 && live.TryGetValue(gamePids[0], out var firstSnap) ? firstSnap.Name : null;
+                SyncAiGame(firstGame);
             }
             else
             {
@@ -275,6 +297,8 @@ internal sealed class ProcessEventSource : IAutomationSource
                     string ev = gameTracker.OnStarted(pid, now);
                     if (ev != null) Emit(ev);
                 }
+                string activeGame = gamePids.Count > 0 && live.TryGetValue(gamePids[0], out var activeSnap) ? activeSnap.Name : null;
+                SyncAiGame(activeGame);
                 bool anyStopped = false;
                 foreach (int pid in gameTracker.ActivePids.Where(id => !live.ContainsKey(id)).ToArray())
                 {

@@ -179,7 +179,7 @@ internal sealed partial class CoolerControl : IDisposable
     }
 
     /// LN-03: the laptop preset's fan table, written on this thread because it owns the table (THERM-24).
-    public bool SetLaptopTable(int[] table) => (bool)Run(() => laptop.SetBase(table));
+    public bool SetLaptopTable(int[] table, int[] minimum = null) => (bool)Run(() => laptop.SetBase(table, minimum));
 
     /// THERM-33: the cooler's measured speed for the fan history while it is connected and its status is fresh; null
     /// otherwise, so a cached speed is never recorded as a reading (issue 108).

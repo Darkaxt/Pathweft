@@ -74,14 +74,12 @@ internal sealed partial class LaptopView
         AutomationProperties.SetName(resetFans, "Reset fan table to default");
         resetFans.Click += (_, _) =>
         {
-            if (info?.FanTable is { Length: 10 } def) { fanTable.Values = [.. def]; Edit(); }
+            // MODE-02: donor GetDefaultFanTableAsync() is [1..10].
+            fanTable.Values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+            Edit();
         };
         startFromBox.MinWidth = 150; startFromBox.Margin = new(0, 6, 8, 4);
-        startFromBox.Items.Add(new ComboBoxItem { Content = "Start from...", Tag = "" });
-        startFromBox.Items.Add(new ComboBoxItem { Content = "Quiet defaults", Tag = "quiet" });
-        startFromBox.Items.Add(new ComboBoxItem { Content = "Balance defaults", Tag = "balance" });
-        startFromBox.Items.Add(new ComboBoxItem { Content = "Performance defaults", Tag = "performance" });
-        startFromBox.SelectedIndex = 0;
+        startFromBox.Visibility = Visibility.Collapsed;
         Picked(startFromBox, mode => { if (!string.IsNullOrEmpty(mode)) { _ = LoadModeDefaults(mode); startFromBox.SelectedIndex = 0; } });
         var presetExtras = new WrapPanel();
         presetExtras.Children.Add(startFromBox);
@@ -101,22 +99,27 @@ internal sealed partial class LaptopView
         try
         {
             var answer = await LaptopClient.PresetAsync(new { action = "defaults", mode }, CancellationToken.None);
-            if (string.IsNullOrWhiteSpace(answer?.Message)) return;
-            using var doc = System.Text.Json.JsonDocument.Parse(answer.Message);
-            if (!doc.RootElement.TryGetProperty("values", out var values) || values.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+            if (answer == null || !answer.Done || answer.Values == null)
+            {
+                Say(answer?.Message ?? "Could not read mode defaults.", "RiskHigh");
+                return;
+            }
             filling = true;
             try
             {
-                foreach (var prop in values.EnumerateObject())
+                foreach (var (id, v) in answer.Values)
                 {
-                    if (limitSliders.TryGetValue(prop.Name, out var entry) && prop.Value.TryGetInt32(out int v))
+                    if (limitSliders.TryGetValue(id, out var entry))
                         entry.Slider.Value = Math.Clamp(v, entry.Slider.Minimum, entry.Slider.Maximum);
                 }
             }
             finally { filling = false; }
             Edit();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Say("Could not read mode defaults: " + ex.Message, "RiskHigh");
+        }
     }
 
     void PresetButtons()
@@ -160,6 +163,18 @@ internal sealed partial class LaptopView
         if (!presetBox.IsDropDownOpen) Fill(presetBox, names, draftId ?? c.ActivePreset?.Id);
         presetBox.Visibility = names.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         keep.IsChecked = c.KeepPreset;
+        var defModes = info.DefaultModes ?? [];
+        if (defModes.Length > 0)
+        {
+            var choices = new List<Choice> { new("", "Start from...") };
+            foreach (string m in defModes) choices.Add(new(m, LaptopClient.ModeName(m) + " defaults"));
+            if (!startFromBox.IsDropDownOpen) Fill(startFromBox, choices, "");
+            startFromBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            startFromBox.Visibility = Visibility.Collapsed;
+        }
         var preset = Shown;
         string stamp = PresetStamp(preset);
         if (preset != null && !presetDirty && stamp != shownPreset)

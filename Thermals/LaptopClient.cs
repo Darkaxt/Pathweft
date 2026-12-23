@@ -98,7 +98,7 @@ internal static class LaptopClient
     internal static async Task HoldAsync(bool down, CancellationToken cancel)
         => await Pipe.RequestAsync("laptop_hold", new { down }, cancel).ConfigureAwait(false);
 
-    internal static async Task<string> AiModeAsync(bool? on, string game, CancellationToken cancel)
+    internal static async Task<JsonElement?> AiModeAsync(bool? on, string game, CancellationToken cancel)
     {
         var payload = new Dictionary<string, object>();
         if (on.HasValue) payload["on"] = on.Value;
@@ -124,10 +124,13 @@ internal sealed record LaptopConfigInfo(bool AllowOnBattery, bool KeepPreset, bo
     internal LaptopPresetInfo ActivePreset => Presets.FirstOrDefault(p => p.Id == Active) ?? Presets.FirstOrDefault();
 }
 
+internal sealed record LaptopGraphicsNotifyInfo(string State, int Attempts, string Interface, string Message);
+
 internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, string Source, string[] Tools, LaptopFeatureInfo[] Features, LaptopLimitInfo[] Limits, LaptopFanInfo[] Fans, int[] FanTable, int[] FanMinimum,
-    bool? FullSpeed, bool PresetsSupported, LaptopKeyboardInfo Keyboard, bool PrecisionTouchpad, LaptopConfigInfo Config, string PresetState, string[] PresetFailed, string Error, string[] PresetUnverified = null)
+    bool? FullSpeed, bool PresetsSupported, LaptopKeyboardInfo Keyboard, bool PrecisionTouchpad, LaptopConfigInfo Config, string PresetState, string[] PresetFailed, string Error, string[] PresetUnverified = null,
+    string[] DefaultModes = null, bool AiSupported = false, bool AiMode = false, LaptopGraphicsNotifyInfo GraphicsNotify = null)
 {
-    internal static readonly LaptopInfo None = new(false, [], null, null, [], [], [], [], null, [], null, false, null, false, null, null, [], null, []);
+    internal static readonly LaptopInfo None = new(false, [], null, null, [], [], [], [], null, [], null, false, null, false, null, null, [], null, [], [], false, false, null);
     internal LaptopFeatureInfo Feature(string id) => Features.FirstOrDefault(f => f.Id == id);
     /// The other tool that writes presets on the same events (LN-08), or null.
     internal string Holder => Tools.FirstOrDefault();
@@ -149,6 +152,10 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
             foreach (var p in w.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.String) windows[p.Name] = p.Value.GetString();
         var k = Child(r, "keyboard");
         var z = Child(k, "zones");
+        var gn = Child(r, "graphics_notify");
+        LaptopGraphicsNotifyInfo notify = gn.ValueKind == JsonValueKind.Object
+            ? new(HardwareClient.Text(gn, "state"), Number(gn, "attempts"), HardwareClient.Text(gn, "interface"), HardwareClient.Text(gn, "message"))
+            : null;
         return new(true, Texts(r, "modes"), HardwareClient.Text(r, "mode"), HardwareClient.Text(r, "source"), Texts(r, "tools"),
             List(r, "features").Select(f => new LaptopFeatureInfo(HardwareClient.Text(f, "id"), HardwareClient.Text(f, "state"), Texts(f, "states"), Flag(f, "restart"))).ToArray(),
             List(r, "limits").Select(l => new LaptopLimitInfo(HardwareClient.Text(l, "id"), Number(l, "value"), Number(l, "min"), Number(l, "max"), Math.Max(1, Number(l, "step")), Numbers(l, "steps"), (int?)HardwareClient.Number(l, "default"))).ToArray(),
@@ -160,7 +167,8 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
             Flag(r, "precision_touchpad"),
             new(Flag(c, "allow_on_battery"), Flag(c, "keep_preset"), Flag(c, "source_rule"), HardwareClient.Text(c, "adapter_mode"), HardwareClient.Text(c, "battery_mode"), Flag(c, "windows_mode"), windows,
                 HardwareClient.Text(c, "active"), List(c, "presets").Select(Preset).ToArray()),
-            HardwareClient.Text(r, "preset_state"), Texts(r, "preset_failed"), HardwareClient.Text(r, "last_error"), Texts(r, "preset_unverified"));
+            HardwareClient.Text(r, "preset_state"), Texts(r, "preset_failed"), HardwareClient.Text(r, "last_error"), Texts(r, "preset_unverified"),
+            Texts(r, "default_modes"), Flag(r, "ai_supported"), Flag(r, "ai_mode"), notify);
     }
 
     static LaptopZonesInfo ParseZones(JsonElement z) =>
@@ -176,10 +184,26 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
 }
 
 /// Outcome: applied, saved, waiting (another tool runs), refused or failed; Message is the service's reason, or "restart".
-internal sealed record LaptopAnswer(string Outcome, string Message, LaptopInfo Info)
+internal sealed record LaptopAnswer(string Outcome, string Message, LaptopInfo Info, Dictionary<string, int> Values = null, int[] FanTable = null)
 {
-    internal static LaptopAnswer Parse(JsonElement? root) => root is not { } r ? null
-        : new(HardwareClient.Text(r, "outcome"), HardwareClient.Text(r, "message"), r.TryGetProperty("status", out var s) ? LaptopInfo.Parse(s) : null);
+    internal static LaptopAnswer Parse(JsonElement? root)
+    {
+        if (root is not { } r) return null;
+        Dictionary<string, int> values = null;
+        if (r.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Object)
+        {
+            values = new Dictionary<string, int>();
+            foreach (var p in v.EnumerateObject())
+                if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int n)) values[p.Name] = n;
+        }
+        int[] fanTable = null;
+        if (r.TryGetProperty("fan_table", out var ft) && ft.ValueKind == JsonValueKind.Array)
+        {
+            var arr = ft.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out _)).Select(x => x.GetInt32()).ToArray();
+            if (arr.Length == 10) fanTable = arr;
+        }
+        return new(HardwareClient.Text(r, "outcome"), HardwareClient.Text(r, "message"), r.TryGetProperty("status", out var s) ? LaptopInfo.Parse(s) : null, values, fanTable);
+    }
     internal bool Done => Outcome is "applied" or "saved";
     internal bool NeedsRestart => Outcome == "applied" && Message == "restart";
 }

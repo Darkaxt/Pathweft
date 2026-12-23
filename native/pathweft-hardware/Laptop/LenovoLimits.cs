@@ -116,41 +116,64 @@ internal sealed class LenovoLimits(LenovoIo io, LenovoCapabilities has)
     }
 
     /// MODE-02: firmware defaults for Quiet, Balance or Performance where listed.
+    /// Matches GodModeController.cs:895-925 (Legacy: LENOVO_DEFAULT_VALUE_IN_DIFFERENT_MODE_DATA)
+    /// and GodModeController.cs:1326-1341 (Legion: (CapabilityID & 0xFFFF00FF) + ((mode + 1) << 8)).
     public Dictionary<string, int> DefaultsForMode(string mode)
     {
-        uint modeByte = mode?.ToLowerInvariant() switch
+        int modeNum = mode?.ToLowerInvariant() switch
         {
-            "quiet" => 0x0100u,
-            "balance" => 0x0200u,
-            "performance" => 0x0300u,
-            _ => 0u
+            "quiet" => 1,
+            "balance" => 2,
+            "performance" => 3,
+            _ => 0
         };
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (modeByte == 0 || has.Preset != "values") return result;
+        if (modeNum == 0) return result;
         try
         {
-            var rows = io.Rows("LENOVO_CAPABILITY_DATA_01", "IDs", "DefaultValue")
-                .Where(r => r.Values.All(v => v != null))
-                .GroupBy(r => unchecked((uint)Convert.ToInt64(r["IDs"], CultureInfo.InvariantCulture)))
-                .ToDictionary(g => g.Key, g => g.First());
-            foreach (var s in Sources)
+            if (has.Preset == "values")
             {
-                uint id = (s.Capability & ModeMask) | modeByte;
-                if (rows.TryGetValue(id, out var row))
-                    result[s.Id] = Number(row["DefaultValue"]);
+                uint modeByte = (uint)modeNum << 8;
+                var rows = io.Rows("LENOVO_CAPABILITY_DATA_01", "IDs", "DefaultValue")
+                    .Where(r => r.Values.All(v => v != null))
+                    .GroupBy(r => unchecked((uint)Convert.ToInt64(r["IDs"], CultureInfo.InvariantCulture)))
+                    .ToDictionary(g => g.Key, g => g.First());
+                foreach (var s in Sources)
+                {
+                    uint id = (s.Capability & ModeMask) + modeByte;
+                    if (rows.TryGetValue(id, out var row))
+                    {
+                        int val = Number(row["DefaultValue"]);
+                        if (val >= 0) result[s.Id] = val;
+                    }
+                }
+            }
+            else if (has.Preset == "methods")
+            {
+                string[] fields = ["Mode", .. Sources.Where(s => s.ByMode != null).Select(s => s.ByMode).Distinct()];
+                var rows = io.Rows("LENOVO_DEFAULT_VALUE_IN_DIFFERENT_MODE_DATA", fields);
+                var row = rows.FirstOrDefault(r => r.TryGetValue("Mode", out var m) && m != null && Number(m) == modeNum);
+                if (row != null)
+                {
+                    foreach (var s in Sources.Where(s => s.ByMode != null))
+                        if (row.TryGetValue(s.ByMode, out var v) && v != null)
+                            result[s.Id] = Number(v);
+                }
             }
         }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { }
         return result;
     }
 
-    /// MODE-02: platform minimum fan table for Custom presets (zeros allowed on older Gen <= 7 platforms per toolkit rule).
-    public static int[] PlatformFanMinimum(LenovoMachine machine)
-    {
-        if (machine != null && machine.Generation is > 0 and <= 7)
-            return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        return [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-    }
+    public string[] AvailableDefaultModes() =>
+        new[] { "quiet", "balance", "performance" }.Where(m => DefaultsForMode(m).Count > 0).ToArray();
+
+    /// MODE-02: platform minimum fan table for Custom presets (GodModeController.cs:1054, Compatibility.cs:481).
+    /// LegacyLegion (Preset == "methods"): [0, 0, 0, 0, 0, 0, 0, 1, 3, 5]; all other platforms: [1, 1, 1, 1, 1, 1, 1, 1, 3, 5].
+    public static int[] PlatformFanMinimum(LenovoCapabilities has) =>
+        has?.Preset == "methods"
+            ? [0, 0, 0, 0, 0, 0, 0, 1, 3, 5]
+            : [1, 1, 1, 1, 1, 1, 1, 1, 3, 5];
 
     public bool? FullSpeed() => Try<bool?>(() => has.Preset == "values" && has.Has(FullSpeedId) ? io.Feature(FullSpeedId) != 0 : io.Read("LENOVO_FAN_METHOD", "Fan_Get_FullSpeed", "Status") != 0, null);
     public void FullSpeed(bool on)

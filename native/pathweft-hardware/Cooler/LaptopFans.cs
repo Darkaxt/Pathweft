@@ -284,8 +284,13 @@ internal sealed class LaptopFollow : IDisposable
 
     internal static int[] TableFor(int level) => Minimum.Select(m => Math.Max(m, level)).ToArray();
 
-    internal static bool Valid(int[] table) =>
-        table is { Length: >= 10 } && table.Take(10).Select((v, i) => v >= Minimum[i] && v <= 10).All(ok => ok);
+    internal static bool Valid(int[] table) => Valid(table, Minimum);
+
+    internal static bool Valid(int[] table, int[] minimum)
+    {
+        int[] floor = minimum is { Length: >= 10 } ? minimum : Minimum;
+        return table is { Length: >= 10 } && table.Take(10).Select((v, i) => v >= floor[i] && v <= 10).All(ok => ok);
+    }
 
     /// Each level's speed: the firmware's own list when it has ten rising values, else even steps from minimum to maximum.
     internal static int[] Levels(int[] data, int min, int max)
@@ -370,9 +375,9 @@ internal sealed class LaptopFollow : IDisposable
 
     /// LN-03: the fan table of the owner's Custom preset. While Pathweft's own table is in the firmware (the fans follow the cooler) the
     /// preset's becomes the table restored afterwards (false); otherwise it is written now (true).
-    public bool SetBase(int[] table)
+    public bool SetBase(int[] table, int[] minimum = null)
     {
-        if (!Valid(table)) throw new ArgumentException("a fan table is ten levels 1..10 above the firmware's minimum");
+        if (!Valid(table, minimum ?? Minimum)) throw new ArgumentException("a fan table is ten levels 0..10 above the platform's minimum");
         if (ours)
         {
             saved = table[..10];

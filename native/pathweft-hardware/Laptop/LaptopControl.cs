@@ -16,7 +16,7 @@ internal sealed partial class LaptopControl : IDisposable
     private readonly ServiceLog log;
     private readonly string path;
     private readonly bool polled;
-    private readonly Func<int[], bool> fanTable;
+    private readonly Func<int[], int[], bool> fanTable;
     private readonly Cooler.ILaptopFirmware fans;
     private readonly BlockingCollection<Action> work = new();
     private readonly Thread thread;
@@ -49,7 +49,7 @@ internal sealed partial class LaptopControl : IDisposable
 
     /// host is null for a console instance without a fake. fanTable hands a fan table to the cooler control (THERM-24), which writes it,
     /// or keeps it for later while the laptop fans follow the cooler (false).
-    public LaptopControl(string directory, ServiceLog log, ILenovoHost host, Cooler.ILaptopFirmware fans, Func<int[], bool> fanTable, bool polled)
+    public LaptopControl(string directory, ServiceLog log, ILenovoHost host, Cooler.ILaptopFirmware fans, Func<int[], int[], bool> fanTable, bool polled)
     {
         this.host = host;
         this.log = log;
@@ -77,15 +77,16 @@ internal sealed partial class LaptopControl : IDisposable
         {
             try
             {
-                int wait = !Automatic && cardDue == 0 && !HasHold ? Timeout.Infinite : polled || HasHold ? 100 : 1000;
+                int wait = !Automatic && cardDue == 0 && !HasHold && !(aiMode?.HasActiveLease == true) ? Timeout.Infinite : polled || HasHold ? 100 : 1000;
                 if (work.TryTake(out var action, wait)) Guard("a queued change", action);
                 if (stopped) break;
                 if (HasHold && Due(ref fnHoldDue)) Guard("releasing Fn hold", ReleaseFnHold);
-                if (Automatic || cardDue != 0) Guard("the laptop's automatic settings", () => Tick(start: false));
+                if (Automatic || cardDue != 0 || aiMode?.HasActiveLease == true) Guard("the laptop's automatic settings", () => Tick(start: false));
             }
             catch (InvalidOperationException) when (work.IsAddingCompleted) { break; }
         }
         if (fnHeld) Guard("releasing Fn hold", ReleaseFnHold);
+        if (aiMode != null) Guard("stopping AI mode", () => aiMode.Stop());
         StopScreenIfRunning();
         watch?.Dispose();
         keyboard?.Dispose();
@@ -128,6 +129,9 @@ internal sealed partial class LaptopControl : IDisposable
             if (has.Preset != null)
                 try { fanRows = io.Do("the fan tables", _ => fans?.Supported == true ? fans.Fans() : []); }
                 catch (Exception ex) when (LenovoIo.Failed(ex)) { log.Write("Laptop: reading the fan tables failed: " + ex.Message); }
+            config.Normalize(LenovoLimits.PlatformFanMinimum(has));
+            aiMode ??= new AiMode(io);
+            if (config.AiMode) aiMode.Apply(true, null, ReadMode(), Power().Source, updateGame: false);
             log.Write($"Laptop: found {has.Modes.Length} power modes, {features.Count} switches" + (has.Preset != null ? ", Custom presets" : "") + (keyboard.Kind != null ? ", a keyboard backlight" : "") + ".");
         }
         detected = true;
@@ -141,6 +145,7 @@ internal sealed partial class LaptopControl : IDisposable
         // The firmware's event reports a mode change at once; the check every 30 s is the safety net.
         nextTick = After(polled ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(1));
         if (Due(ref cardDue)) SettleCard();
+        aiMode?.ExpireLeaseIfDue(mode ?? ReadMode(), source ?? Power().Source);
         if (!Automatic) return;
         Detect();
         if (has == null) return;
@@ -185,6 +190,7 @@ internal sealed partial class LaptopControl : IDisposable
     {
         string now = Source();
         source = now;
+        aiMode?.Reconcile(mode ?? ReadMode(), now);
         if (now == "unknown") { settlingSource = null; return; }
         if (now == config.LastSource) { settlingSource = null; return; }
         if (!settled && settlingSource == now) return; // waiting for the second look
@@ -224,6 +230,7 @@ internal sealed partial class LaptopControl : IDisposable
     /// What follows a mode change: the preset in Custom mode, the new mode's own limits on the older interface, Windows' power mode.
     private void Entered(string before, string now)
     {
+        aiMode?.Reconcile(now, source ?? Power().Source);
         slowAt = 0; // the limits and switches can differ in the new mode
         if (now != "custom")
         {
@@ -340,7 +347,7 @@ internal sealed partial class LaptopControl : IDisposable
         bool live = true;
         if (!preset.FullSpeed && preset.FanTable != null && fanRows.Length > 0)
         {
-            Step("fan_table", () => live = fanTable(preset.FanTable));
+            Step("fan_table", () => live = fanTable(preset.FanTable, LenovoLimits.PlatformFanMinimum(has)));
             if (!failed.Contains("fan_table"))
             {
                 if (!live) unverified.Add("fan_table");
@@ -383,8 +390,14 @@ internal sealed partial class LaptopControl : IDisposable
         Detect();
         if (has == null) return new { ok = false, state = "unsupported" };
         aiMode ??= new AiMode(io);
+        if (on.HasValue && on.Value != config.AiMode)
+        {
+            var next = config.Clone();
+            next.AiMode = on.Value;
+            Commit(next);
+        }
         var power = Power();
-        var (ok, subMode, state) = aiMode.Apply(on, game, ReadMode(), power.Source, updateGame: hasGame);
+        var (ok, subMode, state) = aiMode.Apply(on ?? config.AiMode, game, ReadMode(), power.Source, updateGame: hasGame);
         return new { ok, supported = aiMode.IsSupported(), on = aiMode.Enabled, sub_mode = subMode, state };
     }
 

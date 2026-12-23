@@ -138,7 +138,41 @@ internal static class AutomationDisplay
         return DeviceIoControl(handle.DangerousGetHandle(), IoctlQueryBrightness, IntPtr.Zero, 0, levels, (uint)levels.Length, out uint bytes, IntPtr.Zero) && bytes > 0;
     }
 
-    internal static bool SyncBrightnessAcrossPlans { get; set; }
+#if DEBUG
+    internal static int? BrightnessForVerification;
+    internal static bool? SyncBrightnessForVerification;
+#endif
+    internal static bool SyncBrightnessAcrossPlans
+    {
+        get
+        {
+#if DEBUG
+            if (SyncBrightnessForVerification.HasValue) return SyncBrightnessForVerification.Value;
+#endif
+            return Thermals.ThermalsSettings.Read().SyncBrightness;
+        }
+        set
+        {
+#if DEBUG
+            if (AutomationSteps.CallsForVerification != null) { SyncBrightnessForVerification = value; return; }
+#endif
+            Thermals.ThermalsSettings.Set(Thermals.ThermalsSettings.SyncBrightnessKey, value);
+        }
+    }
+
+    internal static int? GetBrightness()
+    {
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null) return BrightnessForVerification;
+#endif
+        using var handle = OpenLcd();
+        if (handle == null) return null;
+        var data = new DisplayBrightness();
+        if (!DeviceIoControl(handle.DangerousGetHandle(), IoctlQueryDisplayBrightness, IntPtr.Zero, 0, ref data, (uint)Marshal.SizeOf<DisplayBrightness>(), out _, IntPtr.Zero))
+            return null;
+        bool onAc = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+        return onAc ? data.Ac : data.Dc;
+    }
 
     internal static string SetBrightness(int percent)
     {
@@ -308,7 +342,8 @@ internal static class AutomationDisplay
     }
 
     const int Current = -1, UpdateRegistry = 1, Interlaced = 2, WidthField = 0x80000, HeightField = 0x100000, FrequencyField = 0x400000;
-    const uint IoctlQueryBrightness = 0x00230494, IoctlSetBrightness = 0x0023049C;
+    // Verified from Windows SDK 10.0.19041.0 shared\ntddvdeo.h: 0x125, 0x126, 0x127.
+    const uint IoctlQueryBrightness = 0x00230494, IoctlQueryDisplayBrightness = 0x00230498, IoctlSetBrightness = 0x0023049C;
     // DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2.value bits (wingdi.h): bit 4 = highDynamicRangeSupported, bit 6 = wideColorSupported.
     const uint HdrSupportedBit = 1u << 4, WideColorSupportedBit = 1u << 6;
 
@@ -370,4 +405,6 @@ internal static class AutomationDisplay
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool DeviceIoControl(IntPtr handle, uint code, ref DisplayBrightness input, uint inSize, IntPtr output, uint outSize, out uint returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr handle, uint code, IntPtr input, uint inSize, ref DisplayBrightness output, uint outSize, out uint returned, IntPtr overlapped);
 }

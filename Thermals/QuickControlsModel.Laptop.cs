@@ -74,10 +74,21 @@ internal sealed partial class QuickControlsController
         }
         if (DisplayActions.Rates() is { Rates.Length: > 1 } rates)
         {
+            var (excluded, skipDynamic) = DisplayActions.LoadExcludedRates();
+            bool dynSupported = DisplayActions.DynamicRateSupported();
+            bool dynActive = dynSupported && DisplayActions.IsDynamicRateActive();
             Task Rate(int hz) { LastError = DisplayActions.SetRate(hz); return Task.CompletedTask; }
-            int top = rates.Rates[^1], low = rates.Rates.FirstOrDefault(r => r >= 60 && r != top, rates.Rates[0]);
-            Add("display.rate", "\uE7F4", "Refresh rate", rates.Now + " Hz", rates.Now == top, _ => Rate(rates.Now == top ? low : top),
-                rates.Rates.Select(r => new QuickControlChoice(r.ToString(System.Globalization.CultureInfo.InvariantCulture), r + " Hz", r == rates.Now, _ => Rate(r))).ToArray());
+            Task DynamicRate() { LastError = DisplayActions.SetDynamicRate(true); return Task.CompletedTask; }
+            Task Next() { LastError = DisplayActions.NextRate().Error; return Task.CompletedTask; }
+            var choices = rates.Rates
+                .Where(r => !excluded.Contains(r))
+                .Select(r => new QuickControlChoice(r.ToString(System.Globalization.CultureInfo.InvariantCulture), r + " Hz", !dynActive && r == rates.Now, _ => Rate(r)))
+                .ToList();
+            if (dynSupported && !skipDynamic)
+                choices.Add(new QuickControlChoice("dynamic", "Dynamic", dynActive, _ => DynamicRate()));
+            int top = rates.Rates[^1];
+            string state = dynActive ? "Dynamic" : rates.Now + " Hz";
+            Add("display.rate", "\uE7F4", "Refresh rate", state, dynActive || rates.Now == top, _ => Next(), [.. choices]);
         }
         Add("display.off", "\uE708", "Turn off displays", "", false, async ct => { await Task.Delay(500, ct); DisplayActions.TurnOff(); });
     }

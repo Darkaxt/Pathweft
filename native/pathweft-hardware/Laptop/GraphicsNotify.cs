@@ -22,67 +22,91 @@ internal sealed class GraphicsNotify(LenovoIo io)
     private const uint CapabilityGpuStatus = 0x02070000;
     private const uint CapabilityGpuDidVid = 0x02090000;
 
+    private GraphicsNotifyKind? detected;
+
     internal GraphicsNotifyResult LastResult { get; private set; } = GraphicsNotifyResult.Idle;
 
     internal GraphicsNotifyKind DetectInterface()
     {
-        if (TryGetCapabilityHardwareId() != null) return GraphicsNotifyKind.Capability;
-        if (TryGetFeatureFlagsHardwareId() != null) return GraphicsNotifyKind.FeatureFlags;
-        if (LenovoFeatures.Card(io) != null) return GraphicsNotifyKind.GameZone;
-        return GraphicsNotifyKind.None;
+        if (detected.HasValue) return detected.Value;
+        // Catch only WmiUnavailableException when probing; transient failures (busy/timeout) propagate so we retry later.
+        if (TryGetCapabilityHardwareId() != null) return (detected = GraphicsNotifyKind.Capability).Value;
+        if (TryGetFeatureFlagsHardwareId() != null) return (detected = GraphicsNotifyKind.FeatureFlags).Value;
+        if (LenovoFeatures.Card(io) != null) return (detected = GraphicsNotifyKind.GameZone).Value;
+        return (detected = GraphicsNotifyKind.None).Value;
     }
 
     internal GraphicsNotifyResult Step(int attempt, out bool retry)
     {
         retry = false;
-        var kind = DetectInterface();
+        GraphicsNotifyKind kind;
+        try
+        {
+            kind = DetectInterface();
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex) && ex is not WmiUnavailableException)
+        {
+            retry = attempt < MaxAttempts;
+            LastResult = new(retry ? "retrying" : "error", attempt, "unknown", $"Firmware busy while checking graphics interface: {ex.Message}");
+            return LastResult;
+        }
+
         if (kind == GraphicsNotifyKind.None)
         {
             LastResult = new("unsupported", attempt, "none", "No graphics notification interface found.");
             return LastResult;
         }
 
-        var card = kind switch
+        try
         {
-            GraphicsNotifyKind.Capability => TryGetCapabilityHardwareId(),
-            GraphicsNotifyKind.FeatureFlags => TryGetFeatureFlagsHardwareId(),
-            GraphicsNotifyKind.GameZone => LenovoFeatures.Card(io),
-            _ => null
-        };
-        if (card == null)
-        {
-            LastResult = new("unsupported", attempt, InterfaceName(kind), "Discrete graphics hardware id unavailable.");
+            var card = kind switch
+            {
+                GraphicsNotifyKind.Capability => TryGetCapabilityHardwareId(),
+                GraphicsNotifyKind.FeatureFlags => TryGetFeatureFlagsHardwareId(),
+                GraphicsNotifyKind.GameZone => LenovoFeatures.Card(io),
+                _ => null
+            };
+            if (card == null)
+            {
+                LastResult = new("unsupported", attempt, InterfaceName(kind), "Discrete graphics hardware id unavailable.");
+                return LastResult;
+            }
+
+            bool present = io.Do("the graphics cards", h => h.DiscretePresent(card.Value.Vendor, card.Value.Device));
+            Notify(kind, present);
+
+            int wanted = io.ZoneGet("GetIGPUModeStatus");
+            bool wantOff = wanted == 1 || (wanted == 2 && io.Do("the power state", h => h.SystemPower()).Line == PowerLine.Battery);
+
+            if (!wantOff)
+            {
+                LastResult = new("not_needed", attempt, InterfaceName(kind), "Integrated only is no longer active.");
+                return LastResult;
+            }
+
+            if (!present)
+            {
+                LastResult = new("ejected", attempt, InterfaceName(kind), "Discrete graphics card is off.");
+                return LastResult;
+            }
+
+            if (attempt < MaxAttempts)
+            {
+                retry = true;
+                LastResult = new("retrying", attempt, InterfaceName(kind), $"Discrete graphics card still present (attempt {attempt} of {MaxAttempts}).");
+            }
+            else
+            {
+                LastResult = new("still_present", attempt, InterfaceName(kind), "Discrete graphics card stayed present after three checks.");
+            }
             return LastResult;
         }
-
-        bool present = io.Do("the graphics cards", h => h.DiscretePresent(card.Value.Vendor, card.Value.Device));
-        Notify(kind, present);
-
-        int wanted = io.ZoneGet("GetIGPUModeStatus");
-        bool wantOff = wanted == 1 || (wanted == 2 && io.Do("the power state", h => h.SystemPower()).Line == PowerLine.Battery);
-
-        if (!wantOff)
+        catch (Exception ex) when (LenovoIo.Failed(ex) && ex is not WmiUnavailableException)
         {
-            LastResult = new("not_needed", attempt, InterfaceName(kind), "Integrated only is no longer active.");
+            retry = attempt < MaxAttempts;
+            LastResult = new(retry ? "retrying" : "error", attempt, InterfaceName(kind), $"Graphics notification failed: {ex.Message}");
             return LastResult;
         }
-
-        if (!present)
-        {
-            LastResult = new("ejected", attempt, InterfaceName(kind), "Discrete graphics card is off.");
-            return LastResult;
-        }
-
-        if (attempt < MaxAttempts)
-        {
-            retry = true;
-            LastResult = new("retrying", attempt, InterfaceName(kind), $"Discrete graphics card still present (attempt {attempt} of {MaxAttempts}).");
-        }
-        else
-        {
-            LastResult = new("still_present", attempt, InterfaceName(kind), "Discrete graphics card stayed present after three checks.");
-        }
-        return LastResult;
     }
 
     internal void Reset() => LastResult = GraphicsNotifyResult.Idle;
@@ -108,12 +132,12 @@ internal sealed class GraphicsNotify(LenovoIo io)
     {
         try
         {
-            uint val = Convert.ToUInt32(io.Do("GetFeatureValue", h => h.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "value", ("IDs", CapabilityGpuDidVid))));
+            uint val = Convert.ToUInt32(io.Do("GetFeatureValue", h => h.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "Value", ("IDs", CapabilityGpuDidVid))));
             uint vendor = val & 0xFFFF;
             uint device = val >> 16;
             return vendor == 0 || device == 0 ? null : ($"{vendor:X4}", $"{device:X4}");
         }
-        catch { return null; }
+        catch (WmiUnavailableException) { return null; }
     }
 
     private (string Vendor, string Device)? TryGetFeatureFlagsHardwareId()
@@ -125,7 +149,7 @@ internal sealed class GraphicsNotify(LenovoIo io)
             uint device = val >> 16;
             return vendor == 0 || device == 0 ? null : ($"{vendor:X4}", $"{device:X4}");
         }
-        catch { return null; }
+        catch (WmiUnavailableException) { return null; }
     }
 
     private static string InterfaceName(GraphicsNotifyKind kind) => kind switch
