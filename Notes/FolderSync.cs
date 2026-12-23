@@ -167,35 +167,39 @@ internal static class FolderSync
                 return;
             }
 
-            bool? csL = FolderCaseSensitivity.IsCaseSensitive(l);
-            bool? csR = FolderCaseSensitivity.IsCaseSensitive(r);
-            bool bothInsensitive = csL == false && csR == false;
-
-            // Detect case-only siblings within either side or across sides when comparing exact names.
+            // PC-02: infer case ambiguity from the two listings themselves (never query filesystem case sensitivity).
+            // A name with case-only siblings on either side matches exact names and marks leftovers as "Not compared";
+            // all other names match ignoring case, as before (keeping FAT/exFAT/shares regression-free).
             var leftGroups = a.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
             var rightGroups = b.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-            IEnumerable<string> keys = bothInsensitive
-                ? a.Keys.Union(b.Keys, StringComparer.OrdinalIgnoreCase)
-                : a.Keys.Union(b.Keys, StringComparer.Ordinal);
-
-            var aInsensitive = bothInsensitive ? a.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase) : null;
-            var bInsensitive = bothInsensitive ? b.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase) : null;
-
-            foreach (var name in keys.OrderBy(n => n, ExplorerOrder.Instance))
+            var pairs = new List<(string Name, Item Left, Item Right, bool AmbiguousLeftover)>();
+            foreach (var groupKey in leftGroups.Keys.Union(rightGroups.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(n => n, ExplorerOrder.Instance))
             {
-                cancel.ThrowIfCancellationRequested();
-                Item x = null, y = null;
-                if (bothInsensitive)
+                leftGroups.TryGetValue(groupKey, out var lg);
+                rightGroups.TryGetValue(groupKey, out var rg);
+                lg ??= []; rg ??= [];
+                if (lg.Count <= 1 && rg.Count <= 1)
                 {
-                    aInsensitive.TryGetValue(name, out x);
-                    bInsensitive.TryGetValue(name, out y);
+                    Item x = lg.Count == 1 ? a[lg[0]] : null;
+                    Item y = rg.Count == 1 ? b[rg[0]] : null;
+                    string display = lg.Count == 1 ? lg[0] : rg[0];
+                    pairs.Add((display, x, y, false));
                 }
                 else
                 {
-                    a.TryGetValue(name, out x);
-                    b.TryGetValue(name, out y);
+                    foreach (var exactName in lg.Union(rg, StringComparer.Ordinal).OrderBy(n => n, ExplorerOrder.Instance))
+                    {
+                        a.TryGetValue(exactName, out var x);
+                        b.TryGetValue(exactName, out var y);
+                        pairs.Add((exactName, x, y, x == null || y == null));
+                    }
                 }
+            }
+
+            foreach (var (name, x, y, ambiguousLeftover) in pairs)
+            {
+                cancel.ThrowIfCancellationRequested();
                 string rel = relative.Length == 0 ? name : relative + "\\" + name;
 
                 if (x?.ReadError != null || y?.ReadError != null)
@@ -210,13 +214,7 @@ internal static class FolderSync
                     continue;
                 }
 
-                // PC-02: if either side has multiple case-only siblings and the destination is not confirmed case-sensitive,
-                // mark as a clash with no action rather than merging or overwriting.
-                bool leftHasSiblings = leftGroups.TryGetValue(name, out var lg) && lg.Count > 1;
-                bool rightHasSiblings = rightGroups.TryGetValue(name, out var rg) && rg.Count > 1;
-                bool crossCaseMismatch = !bothInsensitive && (x == null || y == null)
-                    && ((x != null && rightGroups.ContainsKey(name)) || (y != null && leftGroups.ContainsKey(name)));
-                if ((leftHasSiblings && csR != true) || (rightHasSiblings && csL != true) || (crossCaseMismatch && (csL != true || csR != true)))
+                if (ambiguousLeftover)
                 {
                     rows.Add(new SyncRow
                     {

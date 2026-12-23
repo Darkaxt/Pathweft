@@ -509,23 +509,20 @@ public partial class MainWindow
     // ---- Compare the two panes (Shift+F2), Total Commander style ----
     // Selects, on each side, what is missing on the other side or newer than its twin (same date but a
     // different size selects both). Folders are compared by name only. F5 then copies the selection over.
-    // PC-02: use exact names when either folder is case-sensitive or unknown; never merge or throw on case siblings.
+    // PC-02: infer case ambiguity from the two listings themselves (no filesystem query). A name with
+    // case-only siblings on either side matches exact names and leaves leftovers unselected; all other
+    // names match ignoring case, as before.
     internal static (HashSet<string> LeftDiff, HashSet<string> RightDiff) CompareEntryLists(
-        IReadOnlyList<Entry> leftItems, IReadOnlyList<Entry> rightItems, bool exactCase)
+        IReadOnlyList<Entry> leftItems, IReadOnlyList<Entry> rightItems)
     {
-        var comparer = exactCase ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        var l = new Dictionary<string, Entry>(comparer);
-        var r = new Dictionary<string, Entry>(comparer);
-        var clashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var e in leftItems)
-            if (!l.TryAdd(e.Name, e)) clashes.Add(e.Name);
-        foreach (var e in rightItems)
-            if (!r.TryAdd(e.Name, e)) clashes.Add(e.Name);
+        var leftGroups = leftItems.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var rightGroups = rightItems.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
-        bool Differs(Entry a, Dictionary<string, Entry> other)
+        static bool EntryDiffers(Entry a, Entry b)
         {
-            if (clashes.Contains(a.Name)) return false; // ambiguous case clash: leave unselected
-            if (!other.TryGetValue(a.Name, out var b) || a.IsDir != b.IsDir) return true;
+            if (b == null || a.IsDir != b.IsDir) return true;
             if (a.IsDir) return false;
             var seconds = (a.Modified - b.Modified).TotalSeconds;
             return seconds > 2 || Math.Abs(seconds) <= 2 && a.Size != b.Size; // 2 s: FAT and some shares round times
@@ -533,16 +530,37 @@ public partial class MainWindow
 
         var leftDiff = new HashSet<string>(StringComparer.Ordinal);
         var rightDiff = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in leftItems) if (Differs(e, r)) leftDiff.Add(e.Name);
-        foreach (var e in rightItems) if (Differs(e, l)) rightDiff.Add(e.Name);
+
+        foreach (var key in leftGroups.Keys.Union(rightGroups.Keys, StringComparer.OrdinalIgnoreCase))
+        {
+            leftGroups.TryGetValue(key, out var lg);
+            rightGroups.TryGetValue(key, out var rg);
+            lg ??= []; rg ??= [];
+
+            if (lg.Count <= 1 && rg.Count <= 1)
+            {
+                var x = lg.FirstOrDefault();
+                var y = rg.FirstOrDefault();
+                if (x != null && EntryDiffers(x, y)) leftDiff.Add(x.Name);
+                if (y != null && EntryDiffers(y, x)) rightDiff.Add(y.Name);
+            }
+            else
+            {
+                var rByExact = rg.GroupBy(e => e.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                var lByExact = lg.GroupBy(e => e.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                foreach (var x in lg)
+                    if (rByExact.TryGetValue(x.Name, out var y) && EntryDiffers(x, y)) leftDiff.Add(x.Name);
+                foreach (var y in rg)
+                    if (lByExact.TryGetValue(y.Name, out var x) && EntryDiffers(y, x)) rightDiff.Add(y.Name);
+            }
+        }
         return (leftDiff, rightDiff);
     }
 
     void ComparePanes()
     {
         if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
-        bool exact = FolderCaseSensitivity.IsCaseSensitive(Left.Dir) != false || FolderCaseSensitivity.IsCaseSensitive(Right.Dir) != false;
-        var (leftDiff, rightDiff) = CompareEntryLists(Left.Items, Right.Items, exact);
+        var (leftDiff, rightDiff) = CompareEntryLists(Left.Items, Right.Items);
         Left.SetSelection(e => leftDiff.Contains(e.Name));
         Right.SetSelection(e => rightDiff.Contains(e.Name));
         int nl = Left.Selected.Count, nr = Right.Selected.Count;
