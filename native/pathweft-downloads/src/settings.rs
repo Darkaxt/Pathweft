@@ -604,6 +604,39 @@ mod tests {
     }
 
     #[test]
+    fn settings_to_global_options_handles_seeding_modes_and_clamping() {
+        let s = Settings {
+            dir: r"D:\Downloads".to_string(),
+            max_concurrent: 5,
+            connections_per_server: 99,
+            max_download_kbps: 0,
+            max_upload_kbps: 128,
+            seeding: "hour1".to_string(),
+            byparr: ByparrSettings::default(),
+            ..Default::default()
+        };
+        let empty = BTreeMap::new();
+        let empty_keys = HashSet::new();
+        let (opts, restart) = s.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys);
+        assert!(restart.is_empty());
+        assert_eq!(opts.get("max-connection-per-server").map(String::as_str), Some("16"));
+        assert_eq!(opts.get("split").map(String::as_str), Some("16"));
+        assert_eq!(opts.get("max-overall-download-limit").map(String::as_str), Some("0"));
+        assert_eq!(opts.get("max-overall-upload-limit").map(String::as_str), Some("128K"));
+        assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
+        assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
+
+        let none = Settings { seeding: "none".into(), ..s.clone() };
+        assert_eq!(none.seeding_options(), ("0".to_string(), "0".to_string()));
+        let ratio = Settings { seeding: "ratio1".into(), ..s.clone() };
+        assert_eq!(ratio.seeding_options(), ("5256000".to_string(), "1.0".to_string()));
+        let until = Settings { seeding: "until".into(), seed_ratio: 2.5, seed_minutes: 0, ..s.clone() };
+        assert_eq!(until.seeding_options(), ("5256000".to_string(), "2.5".to_string()));
+        let always = Settings { seeding: "always".into(), ..s };
+        assert_eq!(always.seeding_options(), ("5256000".to_string(), "0".to_string()));
+    }
+
+    #[test]
     fn restart_list_persists_until_reverted_to_startup_value() {
         let startup = BTreeMap::from([("listen-port".to_string(), "6881".to_string())]);
         let mut seen: HashSet<String> = startup.keys().cloned().collect();
