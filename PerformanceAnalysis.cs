@@ -74,6 +74,7 @@ internal sealed partial class PerformancePanel
     internal int RangeMinutesForVerification(int index){changingRange=true;try{range.SelectedIndex=index;}finally{changingRange=false;}return RangeMinutes();}
     internal bool AnalysisLayoutForVerification=>analysisGraph.ActualHeight>=60&&table.ActualHeight>=80&&table.ActualHeight<details.ActualHeight;
     internal PerformanceTimeline TimelineForVerification=>analysisGraph;
+    internal double TuningHeightForVerification=>tuning.ActualHeight;
     internal void SetHistorySourceForVerification(string source,bool live=false){historySource=source;includeLiveHistory=source==null||live;eventsContext=default;}
     internal Task InvestigationReadyForVerification=>historyQuery;
     internal Task HoverReadyForVerification=>hoverQuery;
@@ -228,9 +229,9 @@ internal sealed partial class PerformancePanel
         {
             // Star rows need a finite height even inside the small-window
             // scroller, preserving table virtualization and the whole timeline.
-            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+bar.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48);
+            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+bar.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48)+tuning.ActualHeight; // its cards push the table down, not the chart together
         }
-        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();bar.SizeChanged+=(_,_)=>FitAnalysis();
+        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();bar.SizeChanged+=(_,_)=>FitAnalysis();tuning.SizeChanged+=(_,_)=>FitAnalysis();
         details.Child=analysisScroll;ready=true;MarkViews();MarkTableMode();ChangedAnalysis();
     }
     static Button Action(string label,Action click)

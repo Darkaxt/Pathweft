@@ -25,9 +25,16 @@ public partial class MainWindow
         return plans;
     }
 
+    /// No scenario asks this PC's plans or graphics driver, not even to read.
+    static void PretendTuning()
+    {
+        ModePlansSection.Source = PretendPlans;
+        var card = new TuningVerification.FakeGraphicsTuner();
+        GraphicsTuneHost.Live = () => new(card.State, card.Ranges, card.Current, null);
+    }
+
     async Task VerifyTuning240Async(Action<bool, string> check)
     {
-        ModePlansSection.Source = PretendPlans; // for every page built from here on
         TuningVerificationPlans.RunPlans(check);
         TuningVerification.RunGraphics(check);
         await VerifyPlanCard240(check);

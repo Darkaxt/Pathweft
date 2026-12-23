@@ -181,7 +181,9 @@ internal static class GraphicsTuneHost
         else await Agent.ApplyAsync(Environment.ProcessPath);
     }
 
-    internal static GraphicsTuneLive ReadLive()
+    internal static Func<GraphicsTuneLive> Live = ReadLive;
+
+    static GraphicsTuneLive ReadLive()
     {
         var tuner = new NvidiaTuner();
         tuner.Refresh();

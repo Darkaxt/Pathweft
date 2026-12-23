@@ -59,6 +59,12 @@ public partial class MainWindow
         var bar=performance.DetailBarForVerification(text);
         check(bar.Pills.Any(x=>x.StartsWith("Average "))&&bar.Pills.Any(x=>x.StartsWith("Peak 96%")),"MONITOR-37 average and peak are chips in the bar: "+string.Join(" | ",bar.Pills));
         await Shot("graph-window");
+        double chart=performance.TimelineForVerification.ActualHeight;
+        performance.Select(PerformancePanel.Gpu);await UntilTrue(()=>Task.FromResult(performance.TuningHeightForVerification>60),5000);await Shot("gpu");
+        performance.Select(PerformancePanel.Ram);await UntilTrue(()=>Task.FromResult(performance.TuningHeightForVerification==0),5000);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+        double plain=performance.TimelineForVerification.ActualHeight;
+        performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);
+        check(chart>=plain-1&&chart>=170,$"TUNE-01 the power plan card takes no height from the chart: {chart:0} with it, {plain:0} without");
         // The selection and the table's selected row survive a follow read; a newer sample appears.
         performance.SelectedRowForVerification=busyRow;
         using(var store=new PerformanceHistory(path))store.Record(new PerformanceSample(DateTimeOffset.UtcNow,30,[],[],null,new(40,100)),[new ProcessMetric(4321,started,"redesign-busy",10,512L*1024*1024)],null);

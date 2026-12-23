@@ -25,7 +25,8 @@ internal sealed class PowerPlanCard : Border
         uint? EnergyDc,
         bool HasUndo);
 
-    readonly IPowerPlans plans;
+    readonly Lazy<IPowerPlans> source;
+    IPowerPlans plans => source.Value;
     readonly Func<PlanSettingsData> readSettings;
     readonly Action<PlanSettingsData> writeSettings;
     readonly Func<bool> hasBattery;
@@ -61,7 +62,7 @@ internal sealed class PowerPlanCard : Border
         Action<PlanSettingsData> writeSettings = null,
         Func<bool> hasBattery = null)
     {
-        this.plans = plans ?? ModePlansSection.Source();
+        source = new(() => plans ?? ModePlansSection.Source());
         this.readSettings = readSettings ?? PlanSettings.Read;
         this.writeSettings = writeSettings ?? PlanSettings.Write;
         this.hasBattery = hasBattery ?? DetectBattery;

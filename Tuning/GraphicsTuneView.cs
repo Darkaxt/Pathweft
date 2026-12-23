@@ -66,7 +66,7 @@ internal sealed class GraphicsTuneView : Border
         Func<DateTime> utcNow = null)
     {
         this.readState = readState ?? GraphicsTuneSettings.Default.Read;
-        this.readLive = readLive ?? GraphicsTuneHost.ReadLive;
+        this.readLive = readLive ?? (() => GraphicsTuneHost.Live());
         this.ask = ask ?? GraphicsTuneHost.AskAsync;
         this.utcNow = utcNow ?? (() => DateTime.UtcNow);
 
