@@ -75,6 +75,61 @@ public partial class MainWindow
                 "PC-01: move never called recursive delete on source");
             check(res.Errors.Count > 0,
                 "PC-01: transfer reported why items stayed");
+
+            // Round 2 #1: uploading 3 files into one remote folder lists that target folder once for verification (plus initial top-clash check).
+            string uploadSrc = Path.Combine(work, "upload-src");
+            Directory.CreateDirectory(uploadSrc);
+            File.WriteAllText(Path.Combine(uploadSrc, "f1.txt"), "one");
+            File.WriteAllText(Path.Combine(uploadSrc, "f2.txt"), "two");
+            File.WriteAllText(Path.Combine(uploadSrc, "f3.txt"), "three");
+            var uploadDst = new FakeRemoteFs("pc01-up");
+            uploadDst.AddDir("/target");
+            var upRes = RemoteMoveEngine.Execute(
+                [Path.Combine(uploadSrc, "f1.txt"), Path.Combine(uploadSrc, "f2.txt"), Path.Combine(uploadSrc, "f3.txt")],
+                uploadDst.Connection.Address("/target"),
+                isMove: false,
+                _ => uploadDst,
+                (_, _) => true,
+                CancellationToken.None);
+            // 1 List for top-clash check + 1 List for batch post-upload verification (not 1 per file).
+            check(upRes.CopiedFiles == 3 && uploadDst.ListCount("/target") == 2,
+                "PC-01: remote upload verifies once per target folder rather than once per file");
+
+            // Round 2 #2: server-to-server move where source server reports size -1 and target reports real size keeps source.
+            var s2sSrc = new FakeRemoteFs("pc01-s2s-src", "127.0.0.1");
+            var s2sDst = new FakeRemoteFs("pc01-s2s-dst", "127.0.0.2");
+            s2sSrc.AddDir("/src");
+            s2sSrc.AddFile("/src/nosize.bin", "payload", unknownSize: true);
+            s2sDst.AddDir("/dst");
+            var s2sRes = RemoteMoveEngine.Execute(
+                [s2sSrc.Connection.Address("/src/nosize.bin")],
+                s2sDst.Connection.Address("/dst"),
+                isMove: true,
+                at => at.Host == "127.0.0.1" ? s2sSrc : s2sDst,
+                (_, _) => true,
+                CancellationToken.None);
+            check(s2sDst.Has("/dst/nosize.bin") && s2sSrc.Has("/src/nosize.bin")
+                  && s2sRes.Errors.Any(e => e.Contains("the server does not tell its size", StringComparison.Ordinal)),
+                "PC-01: server-to-server move with unknown source size keeps source");
+
+            // Round 2 #3: two sources with the same exact name from different folders to a remote server clash and neither is deleted.
+            string dirA = Path.Combine(work, "dupA"), dirB = Path.Combine(work, "dupB");
+            Directory.CreateDirectory(dirA); Directory.CreateDirectory(dirB);
+            string dupA = Path.Combine(dirA, "same.txt"), dupB = Path.Combine(dirB, "same.txt");
+            File.WriteAllText(dupA, "fromA"); File.WriteAllText(dupB, "fromB");
+            var dupDst = new FakeRemoteFs("pc01-dup");
+            dupDst.AddDir("/dst");
+            var dupRes = RemoteMoveEngine.Execute(
+                [dupA, dupB],
+                dupDst.Connection.Address("/dst"),
+                isMove: true,
+                _ => dupDst,
+                (_, _) => true,
+                CancellationToken.None,
+                deleteLocalFile: File.Delete,
+                deleteLocalEmptyDir: p => Directory.Delete(p, false));
+            check(File.Exists(dupA) && File.Exists(dupB) && !dupDst.Has("/dst/same.txt") && dupRes.SkippedFiles == 2,
+                "PC-01: two sources with the same name from different folders clash on remote target and both stay");
         }
         finally
         {
@@ -375,8 +430,13 @@ public partial class MainWindow
         readonly Dictionary<string, (bool IsDir, string Content, bool FailDownload, bool FailList, bool UnknownSize, string MutateOnDownload, DateTime Modified)> items = new(StringComparer.Ordinal);
         readonly Dictionary<string, int> listCounts = new(StringComparer.Ordinal);
         readonly Dictionary<string, RemoteItem> secondListInject = new(StringComparer.Ordinal);
-        public RemoteConnection Connection { get; } = new() { Id = "pc01-fake", Kind = "sftp", Host = "127.0.0.1", Port = 22, User = "test" };
+        public RemoteConnection Connection { get; }
         internal bool AnyRecursiveDelete { get; private set; }
+
+        internal FakeRemoteFs(string id = "pc01-fake", string host = "127.0.0.1")
+            => Connection = new() { Id = id, Kind = "sftp", Host = host, Port = 22, User = "test" };
+
+        internal int ListCount(string path) => listCounts.GetValueOrDefault(RemotePath.Normalize(path));
 
         internal void AddDir(string path, bool failList = false) => items[path] = (true, null, false, failList, false, null, DateTime.UtcNow);
         internal void AddFile(string path, string content, bool failDownload = false, bool unknownSize = false, string mutateOnDownload = null)

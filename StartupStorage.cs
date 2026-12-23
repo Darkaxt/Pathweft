@@ -1,5 +1,5 @@
 using System.IO;
-using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace FileExplorer;
 
@@ -16,18 +16,8 @@ internal sealed class DamagedSettingsException(string filePath, string message) 
 
 static class StartupStorage
 {
-    const uint MbRetryCancel = 0x00000005;
-    const uint MbYesNoCancel = 0x00000003;
-    const uint MbOk = 0x00000000;
-    const uint MbIconError = 0x00000010;
-    const int IdRetry = 4;
-    const int IdYes = 6;
-    const int IdNo = 7;
     internal const int HiddenRetryMaxAttempts = 30; // 30 * 2s = 60s for slow-waking drives at sign-in
     internal const int HiddenRetryDelayMs = 2000;
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern int MessageBoxW(nint hWnd, string text, string caption, uint type);
 
     // PC-08: preserve drive roots ("E:\") while trimming trailing separators on subfolders ("E:\App").
     internal static string NormalizePortableDir(string baseDirectory)
@@ -130,7 +120,7 @@ static class StartupStorage
 
         if (chooseFolder != null)
         {
-            notifyRejectedFolder ??= msg => MessageBoxW(0, msg, "Pathweft", MbOk | MbIconError);
+            notifyRejectedFolder ??= ShowNoticeDialog;
             while (true)
             {
                 string picked = chooseFolder();
@@ -236,14 +226,37 @@ static class StartupStorage
 
     static StartupRecoveryChoice ShowRecoveryDialog(string message, bool canUseDefaults)
     {
-        if (canUseDefaults)
+        var retry = new TaskDialogButton("Retry");
+        var defaults = new TaskDialogButton("Start with default settings");
+        var close = new TaskDialogButton("Close");
+        var page = new TaskDialogPage
         {
-            int res = MessageBoxW(0, message + "\n\nYes = Retry\nNo = Start with default settings\nCancel = Exit", "Pathweft", MbYesNoCancel | MbIconError);
-            return res == IdYes ? StartupRecoveryChoice.Retry : res == IdNo ? StartupRecoveryChoice.UseDefaults : StartupRecoveryChoice.Cancel;
-        }
-        return MessageBoxW(0, message, "Pathweft", MbRetryCancel | MbIconError) == IdRetry
-            ? StartupRecoveryChoice.Retry
-            : StartupRecoveryChoice.Cancel;
+            Caption = "Pathweft",
+            Heading = canUseDefaults ? "Settings file is damaged" : "Storage is unavailable",
+            Text = message,
+            Icon = TaskDialogIcon.Error,
+            DefaultButton = retry,
+        };
+        page.Buttons.Add(retry);
+        if (canUseDefaults) page.Buttons.Add(defaults);
+        page.Buttons.Add(close);
+        var clicked = TaskDialog.ShowDialog(page);
+        if (clicked == retry) return StartupRecoveryChoice.Retry;
+        if (canUseDefaults && clicked == defaults) return StartupRecoveryChoice.UseDefaults;
+        return StartupRecoveryChoice.Cancel;
+    }
+
+    static void ShowNoticeDialog(string message)
+    {
+        var page = new TaskDialogPage
+        {
+            Caption = "Pathweft",
+            Heading = "Choose another folder",
+            Text = message,
+            Icon = TaskDialogIcon.Error,
+            Buttons = { new TaskDialogButton("OK") },
+        };
+        TaskDialog.ShowDialog(page);
     }
 
     static string PickDataFolder()

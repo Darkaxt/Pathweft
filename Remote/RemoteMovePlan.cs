@@ -48,6 +48,7 @@ internal static class RemoteMoveEngine
         internal required Action<string> DeleteLocalEmptyDir { get; init; }
         internal RunResult Result { get; } = new();
         internal Dictionary<string, HashSet<string>> RemoteExistingCache { get; } = new(StringComparer.Ordinal);
+        internal List<(Member Item, string RemoteTarget)> UploadedToVerify { get; } = new();
     }
 
     internal static RunResult Execute(
@@ -93,6 +94,8 @@ internal static class RemoteMoveEngine
         if (replace == null) return ctx.Result;
 
         TransferAll(ctx, replace.Value);
+        if (ctx.DestRemote && ctx.UploadedToVerify.Count > 0 && !ctx.Token.IsCancellationRequested)
+            VerifyRemoteUploads(ctx);
         if (ctx.IsMove && !ctx.Token.IsCancellationRequested)
             RemoveSources(ctx);
         return ctx.Result;
@@ -221,6 +224,18 @@ internal static class RemoteMoveEngine
 
     static void MarkCaseClashes(Context ctx)
     {
+        // PC-01: two members with the same exact Relative (e.g. from different folders in search/collection) always clash.
+        foreach (var group in ctx.Result.Members.GroupBy(m => m.Relative, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            foreach (var m in group)
+            {
+                if (m.State != MemberState.Pending) continue;
+                m.State = MemberState.CaseClash;
+                m.Reason = "two sources have the same name";
+                ctx.Result.SkippedFiles++;
+                ctx.Result.Errors.Add($"{m.Relative}: skipped (two sources have the same name)");
+            }
+        }
         bool destCaseSensitive = ctx.DestRemote || FolderCaseSensitivity.IsCaseSensitive(ctx.Destination) == true;
         if (destCaseSensitive) return;
         foreach (var group in ctx.Result.Members.GroupBy(m => m.Relative, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
@@ -301,28 +316,70 @@ internal static class RemoteMoveEngine
             item.Modified = info.LastWriteTimeUtc;
         }
         ctx.DestFs.Upload(local, target, replace, progress, ctx.Token).GetAwaiter().GetResult();
-        string parent = RemotePath.Parent(target);
-        string name = RemotePath.Name(target);
-        var arrived = ctx.DestFs.List(parent, ctx.Token).GetAwaiter().GetResult().FirstOrDefault(i => i.Name == name && !i.IsDir);
-        ctx.RemoteExistingCache.Remove(parent);
-        if (arrived == null)
-            throw new IOException("Uploaded file could not be verified on the server.");
-        if (arrived.Size < 0)
+        ctx.RemoteExistingCache.Remove(RemotePath.Parent(target));
+        ctx.UploadedToVerify.Add((item, target));
+    }
+
+    // PC-01: verify all uploaded files with one List per target folder (never N listings for N files).
+    static void VerifyRemoteUploads(Context ctx)
+    {
+        foreach (var folderGroup in ctx.UploadedToVerify.GroupBy(u => RemotePath.Parent(u.RemoteTarget), StringComparer.Ordinal))
         {
-            ctx.Result.CopiedFiles++;
-            if (ctx.IsMove)
+            ctx.Token.ThrowIfCancellationRequested();
+            Dictionary<string, RemoteItem> listing;
+            try
             {
-                item.State = MemberState.Skipped;
-                item.Reason = "the server does not tell its size";
-                ctx.Result.Errors.Add($"{item.Relative}: kept (the server does not tell its size)");
+                listing = ctx.DestFs.List(folderGroup.Key, ctx.Token).GetAwaiter().GetResult()
+                    .Where(i => !i.IsDir)
+                    .GroupBy(i => i.Name, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
             }
-            else item.State = MemberState.Moved;
-            return;
+            catch (Exception ex) when (IsTransferError(ex))
+            {
+                foreach (var (item, _) in folderGroup)
+                {
+                    item.State = MemberState.Failed;
+                    item.Reason = ex.Message;
+                    ctx.Result.Errors.Add($"{item.Relative}: could not verify on server ({ex.Message})");
+                }
+                continue;
+            }
+
+            foreach (var (item, target) in folderGroup)
+            {
+                string name = RemotePath.Name(target);
+                if (!listing.TryGetValue(name, out var arrived))
+                {
+                    item.State = MemberState.Failed;
+                    item.Reason = "Uploaded file could not be verified on the server.";
+                    ctx.Result.Errors.Add($"{item.Relative}: {item.Reason}");
+                    continue;
+                }
+                // If either source or target server does not report a size (-1), copy counts as done,
+                // but on a move the source stays because arrival whole cannot be proven.
+                if (item.Size < 0 || arrived.Size < 0)
+                {
+                    ctx.Result.CopiedFiles++;
+                    if (ctx.IsMove)
+                    {
+                        item.State = MemberState.Skipped;
+                        item.Reason = "the server does not tell its size";
+                        ctx.Result.Errors.Add($"{item.Relative}: kept (the server does not tell its size)");
+                    }
+                    else item.State = MemberState.Moved;
+                    continue;
+                }
+                if (arrived.Size != item.Size)
+                {
+                    item.State = MemberState.Failed;
+                    item.Reason = "Uploaded file size does not match source.";
+                    ctx.Result.Errors.Add($"{item.Relative}: {item.Reason}");
+                    continue;
+                }
+                item.State = MemberState.Moved;
+                ctx.Result.CopiedFiles++;
+            }
         }
-        if (item.Size >= 0 && arrived.Size != item.Size)
-            throw new IOException("Uploaded file size does not match source.");
-        item.State = MemberState.Moved;
-        ctx.Result.CopiedFiles++;
     }
 
     static void TransferToLocal(Context ctx, Member item, bool replace, IProgress<long> progress)

@@ -9,8 +9,8 @@ internal interface IJsonFlushable
     string TryFlush();
 }
 
-// PC-04: one shared timer across all JSON stores retries held changes every 5 seconds,
-// and App.Exit calls FlushAll() once more before Pathweft closes.
+// PC-04: one shared timer across all JSON stores retries held changes every 5 seconds on the UI dispatcher,
+// and App.Exit calls FlushAll() once more on the UI thread before Pathweft closes.
 internal static class JsonStoreRegistry
 {
     static readonly object gate = new();
@@ -22,7 +22,7 @@ internal static class JsonStoreRegistry
         lock (gate)
         {
             pending.Add(store);
-            timer ??= new Timer(_ => FlushAll(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+            timer ??= new Timer(_ => DispatchFlush(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         }
     }
 
@@ -33,6 +33,13 @@ internal static class JsonStoreRegistry
             pending.Remove(store);
             if (pending.Count == 0) { timer?.Dispose(); timer = null; }
         }
+    }
+
+    static void DispatchFlush()
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.HasShutdownStarted)
+            dispatcher.BeginInvoke(FlushAll);
     }
 
     internal static void FlushAll()
