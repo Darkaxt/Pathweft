@@ -400,7 +400,7 @@ internal sealed partial class DownloadsClient
     {
         "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause",
         "aria2.pauseAll", "aria2.unpauseAll", "aria2.remove", "aria2.removeDownloadResult",
-        "aria2.purgeDownloadResult", "aria2.changeOption"
+        "aria2.purgeDownloadResult", "aria2.changeOption", "aria2.changePosition"
     };
 
     static async Task CheckpointSessionAsync(int port, string secret)
