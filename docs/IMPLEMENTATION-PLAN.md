@@ -3,7 +3,7 @@
 Authority: [SPECIFICATION.md](SPECIFICATION.md), version 1.30, 2026-11-16,
 including the user-authorized continued comparison requirement TRANSFER-07.
 
-Current 2026-12-23/spec1.227: S241 RELEASED 1.1.266 (other PCs, slow drives). ACTIVE: S237 (Lenovo updates and information). NEXT: S238 (the rest of audit issue 264), S240 (Performance: graphics overclocking, processor tuning, power plans), S242 (game files in the preview), S243 (ambient lights, lower priority). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
+Current 2026-12-23/spec1.227: S241 RELEASED 1.1.266 (other PCs, slow drives). ACTIVE: S237 (Lenovo updates and information, the rest of the slow drives; source complete, 1.1.267). NEXT: S238 (the rest of audit issue 264), S240 (Performance: graphics overclocking, processor tuning, power plans), S242 (game files in the preview), S243 (ambient lights, lower priority). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
 
 Completed stages before S215, their execution contracts, the acceptance and historical ledgers and the earlier
 Current lines are in [plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md](plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md)

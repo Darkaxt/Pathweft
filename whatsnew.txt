@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.267 | 2026-12-23 | Lenovo updates, your battery, and slow drives that don't hold you up
+- **Lenovo updates** (on Lenovo PCs): Maintenance → Windows Update has a further source, **Lenovo**. It lists drivers, software and BIOS updates for your machine and says which ones are newer than what you have. Search, order and hide them. **Download** checks each file against Lenovo's checksum; **Install** is a second click that also checks the signature. A BIOS update asks its own question and is refused on battery.
+- **Battery**: a card of its own in Performance on any laptop, with charge, watts in or out, time left, health, cycles and since when you have been on battery. On Lenovo laptops also its temperature and its manufacture and first use dates.
+- **About this laptop** (Settings → Laptop): model, machine type, BIOS, the serial number behind **Show**, and **Check warranty**, which asks before it sends the serial number to Lenovo.
+- **Sensors for HWiNFO** (Settings → Thermals, off): fan speeds and the battery's temperature as sensors in HWiNFO64.
+- **Slow drives, the rest**: renaming, new folders and files, grouping into a folder, Undo, Compress, renaming several files and the text editor wait for a slow or sleeping drive in the background. The window stays usable.
+
 ## 1.1.266 | 2026-12-23 | Safer with your files, your devices and other PCs
 - **Moving to and from a server**: a file is removed at its old place only after it arrived whole. Whatever was skipped, could not be read or came later stays, and Pathweft says so.
 - **Compare and sync** leave out what could not be read, and keep files apart whose names differ only in capitals.
