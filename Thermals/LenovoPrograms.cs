@@ -215,8 +215,9 @@ internal static class LenovoPrograms
         // What an earlier, interrupted Turn off noted stays: that was the state to go back to.
         var earlier = Notes().GetValueOrDefault(p.Id) ?? [];
         Note(p.Id, [.. earlier, .. parts.Where(x => !earlier.Any(e => e.Kind == x.Kind && e.Name.Equals(x.Name, StringComparison.OrdinalIgnoreCase)))]);
-        var user = TurnOff(p, pc, user: true);
+        // The administrator's part first: refused or cancelled there, nothing has changed.
         var rest = JsonSerializer.Deserialize<LenovoResult>(await AskAsync("off:" + p.Id, null));
+        var user = TurnOff(p, pc, user: true);
         return new(user.Changed + rest.Changed, [.. rest.Failed, .. user.Failed]);
     }
 

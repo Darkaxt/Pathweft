@@ -11,7 +11,7 @@ internal static class AutomationImport
 #if DEBUG
     internal static string FolderForVerification;
 #endif
-    static string Folder
+    internal static string Folder
     {
         get
         {
@@ -25,7 +25,9 @@ internal static class AutomationImport
     /// The toolkit's file, or null without one.
     internal static string Source => Folder is { } f && Path.Combine(f, "automation.json") is var path && File.Exists(path) ? path : null;
 
-    internal static (AutomationItem[] Added, string[] Without) Read(string path)
+    internal static (AutomationItem[] Added, string[] Without) Read(string path) => Read(path, out _);
+    /// Ids: ours by the toolkit's, for what refers to an automation (the special keys, MOVE-02).
+    internal static (AutomationItem[] Added, string[] Without) Read(string path, out Dictionary<string, string> ids)
     {
         using var file = JsonDocument.Parse(File.ReadAllText(path));
         if (!file.RootElement.TryGetProperty("Pipelines", out var pipelines) || pipelines.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("the file holds no automations");
@@ -59,6 +61,7 @@ internal static class AutomationImport
         {
             Steps = [.. r.Item.Steps.Select(s => s.Kind == "automation.run" ? s with { Options = new() { ["automation"] = read.FirstOrDefault(x => x.Theirs == s["automation"]).Item?.Id ?? "" } } : s)]
         }).ToArray();
+        ids = read.Where(r => r.Theirs != null).DistinctBy(r => r.Theirs, StringComparer.OrdinalIgnoreCase).ToDictionary(r => r.Theirs, r => r.Item.Id, StringComparer.OrdinalIgnoreCase);
         return (added, [.. without.Distinct()]);
     }
 

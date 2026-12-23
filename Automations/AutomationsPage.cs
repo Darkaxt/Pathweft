@@ -44,9 +44,37 @@ internal sealed class AutomationsPage : ContentControl
         bar.Children.Add(Wide("Add automation…", () => _ = EditAsync(null)));
         if (AutomationImport.Source != null) bar.Children.Add(Wide("Import from Lenovo Legion Toolkit…", Import));
         shown.Children.Add(list); shown.Children.Add(bar);
-        Content = new StackPanel { Children = { on, shown, status } };
+        Content = new StackPanel { Children = { on, shown, status, CommandLinePart() } };
         timer.Tick += (_, _) => Refresh();
         IsVisibleChanged += (_, _) => { if (IsVisible) { Refresh(); timer.Start(); _ = KnowDevices(); } else timer.Stop(); };
+    }
+
+    /// MOVE-04 (docs/TOOLKIT.md): the switch, and while it is on the commands beside the toolkit's.
+    static StackPanel CommandLinePart()
+    {
+        var table = new Grid { Margin = new(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        table.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        table.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        void Line(string left, string right, bool heading)
+        {
+            int at = table.RowDefinitions.Count;
+            table.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            foreach (var (text, column) in new[] { (left, 0), (right, 1) })
+            {
+                var cell = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 24, 2), FontWeight = heading ? FontWeights.SemiBold : FontWeights.Normal };
+                if (!heading) cell.FontFamily = new FontFamily("Cascadia Mono, Consolas");
+                Grid.SetRow(cell, at); Grid.SetColumn(cell, column);
+                table.Children.Add(cell);
+            }
+        }
+        Line("Lenovo Legion Toolkit", "Pathweft.exe", heading: true);
+        foreach (var (theirs, ours) in CommandLine.Toolkit) Line(theirs, ours, heading: false);
+        AutomationProperties.SetName(table, "Commands");
+        var allowed = new CheckBox { Content = "Command line", IsChecked = Settings.CommandLine, Margin = new(0, 14, 0, 4), ToolTip = "Scripts can read and set the laptop's controls and run your automations: Pathweft.exe --laptop list, Pathweft.exe --automation run <name>" };
+        AutomationProperties.SetName(allowed, "Command line");
+        table.Visibility = Settings.CommandLine ? Visibility.Visible : Visibility.Collapsed;
+        allowed.Click += (_, _) => { Settings.CommandLine = allowed.IsChecked == true; Settings.Save(); table.Visibility = Settings.CommandLine ? Visibility.Visible : Visibility.Collapsed; };
+        return new StackPanel { Children = { allowed, table } };
     }
 
     /// The window closes: a run started here ends with it.

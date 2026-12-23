@@ -77,7 +77,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.Lights, Group = "Hardware", Title = "Lights", Card = LightsCard, OnOpen = () => LightsHost.Content ??= new Thermals.LampsView(), Visible = lightsHere },
             new() { Page = SettingsPage.Actions, Group = "Automation", Title = "Actions", Card = ActionsCard, OnOpen = () => MacrosHost.Content ??= new Macros.MacrosPage() },
             new() { Page = SettingsPage.Automation, Group = "Automation", Title = "Automation", Card = AutomationCard, OnOpen = () => AutomationPage.Content ??= NewAutomationsPage() },
-            new() { Page = SettingsPage.Data, Group = "Pathweft", Title = "Data and reset", Card = DataCard, OnOpen = RefreshStorage },
+            new() { Page = SettingsPage.Data, Group = "Pathweft", Title = "Data and reset", Card = DataCard, OnOpen = () => { BackupHost.Content ??= new SettingsBackupPage(main); RefreshStorage(); } },
             new() { Page = SettingsPage.About, Group = "Pathweft", Title = "About", Card = AboutCard },
         ];
 
@@ -130,6 +130,7 @@ public partial class SettingsWindow
         if (AutomationPage.Content == null) AutomationPage.Content = NewAutomationsPage();
         if (MacrosHost.Content == null) MacrosHost.Content = new Macros.MacrosPage();
         if (NoticesHost.Content == null) NoticesHost.Content = new Notices.NoticesPage();
+        BackupHost.Content ??= new SettingsBackupPage(main);
         EnsureDownloadsView();
         if (PageEntry(SettingsPage.Laptop).Visible && LaptopHost.Content == null) LaptopHost.Content = new Thermals.LaptopView();
         if (PageEntry(SettingsPage.Lights).Visible && LightsHost.Content == null) LightsHost.Content = new Thermals.LampsView();

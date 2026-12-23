@@ -25,13 +25,15 @@ internal sealed class LenovoUpdatesSettings
     }
 
     internal bool IsHidden(LenovoPackage package) =>
-        package != null && Hidden.Contains(package.HideKey);
+        package != null && (Hidden.Contains(package.HideKey) || Hidden.Contains(EveryVersion(package.Id)));
+    /// As Lenovo Legion Toolkit hides them, by id alone; only its import writes this (MOVE-02).
+    internal static string EveryVersion(string id) => "any:" + id;
 
     internal void SetHidden(LenovoPackage package, bool hide)
     {
         if (package == null) return;
         if (hide) Hidden.Add(package.HideKey);
-        else Hidden.Remove(package.HideKey);
+        else { Hidden.Remove(package.HideKey); Hidden.Remove(EveryVersion(package.Id)); }
     }
 
     internal static LenovoUpdatesSettings Load(string profileDir = null)

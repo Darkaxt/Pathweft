@@ -126,6 +126,7 @@ public partial class MainWindow
             await VerifyLaptopFollow(root, check);
             await VerifyLaptopView(root, check);
             await VerifyLaptopTiles(check);
+            await VerifyMove238Async(root, check);
         }
         finally { NetworkClient.AbsentFor = absent; }
     }

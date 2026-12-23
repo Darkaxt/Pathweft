@@ -75,7 +75,7 @@ internal sealed partial class LaptopView
         resetFans.Click += (_, _) =>
         {
             // MODE-02: donor GetDefaultFanTableAsync() is [1..10].
-            fanTable.Values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+            fanTable.Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], info?.FanMinimum ?? LaptopInfo.None.FanMinimum ?? [1, 1, 1, 1, 1, 1, 1, 1, 3, 5], info?.Fans ?? []);
             Edit();
         };
         startFromBox.MinWidth = 150; startFromBox.Margin = new(0, 6, 8, 4);

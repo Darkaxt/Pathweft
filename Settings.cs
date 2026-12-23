@@ -60,6 +60,7 @@ public static class Settings
     public static string LastSeenVersion = "";   // What's new is shown once per version
     public static bool NativeMenu;          // right-click shows the Windows menu instead of ours
     public static bool TakeWinE;         // with Windows integration on, Win+E opens Pathweft; off = File Explorer
+    public static bool CommandLine;      // MOVE-04: Pathweft.exe --laptop and --automation answer on the console; off by default
     public static bool OwnStartMenu;     // Win, Ctrl+Esc and the Start button open Pathweft's Start menu (S6, beside StartAllBack); off = StartAllBack's
     public static bool PreviewLoop;             // the media preview starts each video or song over at its end (its Loop button)
     public static bool CloseToTray;             // closing hides the window to the notification area; the next open is instant
@@ -195,6 +196,7 @@ public static class Settings
                 case "shortcutfolders": ShortcutsWithFolders = v == "1"; break;
                 case "nativemenu": NativeMenu = v == "1"; break;
                 case "wine": TakeWinE = v != "0"; break;
+                case "commandline": CommandLine = v == "1"; break;
                 case "startmenu": OwnStartMenu = v == "1"; break;
                 case "lastseen": LastSeenVersion = v; break;
                 case "tray": CloseToTray = v == "1"; break;
@@ -311,6 +313,7 @@ public static class Settings
             $"shortcutfolders={(ShortcutsWithFolders ? 1 : 0)}",
             $"nativemenu={(NativeMenu ? 1 : 0)}",
             $"wine={(TakeWinE ? 1 : 0)}",
+            $"commandline={(CommandLine ? 1 : 0)}",
             $"startmenu={(OwnStartMenu ? 1 : 0)}",
             $"lastseen={LastSeenVersion}",
             $"tray={(CloseToTray ? 1 : 0)}",

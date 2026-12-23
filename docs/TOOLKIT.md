@@ -37,6 +37,14 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 
 | Rows | State |
 | --- | --- |
+| K05 special keys, K06 macros, K07 and K08 microphone and speakers | In Pathweft: Settings, Laptop, Special keys; Settings, Actions, Macros; Quick controls (KEY-01..03) |
+| M02 sensor values, M03 dashboard, M04 on-screen display, M06 notices | In Pathweft: Settings, Thermals, On-screen display; Quick controls and the Performance cards; Settings, Notices (OSD-01..04, KEY-04) |
+| G02 to G05 graphics card | In Pathweft: Performance, the graphics page; Settings, Laptop (GPU-01..05) |
+| P07, P11, P13, P18 Balance with games and presets | In Pathweft: Settings, Laptop (MODE-01, MODE-02) |
+| D03, D04, D10 refresh rate and brightness | In Pathweft: Settings, Laptop and Quick controls (MODE-03, MODE-04) |
+| U06 Lenovo's own programs | In Pathweft: Settings, Laptop, Lenovo's programs (MOVE-01) |
+| X01, X02 command line | In Pathweft: Settings, Automation, Command line (MOVE-04). HDR, resolution, microphone and speakers go through an automation |
+| X03 settings | In Pathweft: Settings, Laptop, Lenovo Legion Toolkit takes them over; Settings, Data and reset, Settings backup (MOVE-02, MOVE-03) |
 | X04 start-up, tray, window, diagnostics, reset | In Pathweft: Settings, General and Services; the diagnostics ZIP. Minimise-to-tray of the toolkit's own window has no counterpart: Pathweft's helper stays without a window |
 | X05 language, theme, accent, background | In Pathweft: Settings, Appearance. Languages other than English and the toolkit's window backgrounds: not included |
 | X06 update channel and frequency | In Pathweft: Help and Settings; one release channel |
@@ -55,6 +63,10 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 - New automation steps: `macro.play`, `osd.show`, `osd.hide`, `display.rate` with the value `dynamic`.
 
 ## Rulings
+
+- Ruling: a settings backup leaves out the services' own settings (cooler, laptop presets, lights, network, downloads) and what belongs to this PC (Windows integration, window size, recent folders) - the services keep them under an administrator's folder - a second PC needs those set again.
+- Ruling: macros are a group of their own in a backup, not ticked at first - a recording can hold a typed password - someone who wants them ticks one box.
+- Ruling: an import turns the switches for macros and special keys off, and adds no digit or key that already has a choice - nothing new acts by itself and nothing of the owner's is replaced - he turns one switch on again.
 
 - Ruling: the notices and macros are for any PC and off at first - they need no Lenovo part - a Lenovo owner coming from the toolkit has to turn them on.
 - Ruling: Close programs asks each program to close before anything is ended; the toolkit ends them at once - unsaved work is the user's - it takes one more click.

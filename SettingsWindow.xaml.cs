@@ -233,6 +233,7 @@ public partial class SettingsWindow : Window
     /// history retention in System analysis, and remembered state.
     internal static readonly string[] NotReset =
     {
+        "commandline", // Settings, Automation, which a reset leaves as it is (MOVE-04)
         "wine", "startmenu", "tray", "adminatstart", "preview", "previewwidth", "pipwidth", "pipheight", "lastseen", "recent", "destinations", "sidebar", "sidebarorder", "sidebarcollapsed", "split", "maximized", "window", "quicklist",
         "performance.cards.order", "performance.cards.hidden", // the Performance page's cards as arranged there (OSD-04)
         "performance.days", "crcfolders", "crcarchives", "hashlower", // chosen from a Details column header, like the other remembered view state

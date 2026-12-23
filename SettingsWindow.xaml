@@ -682,6 +682,8 @@
             <Button x:Name="ChangeDataLocation" Content="Change location…" Style="{StaticResource Tab}" Padding="12,6" HorizontalAlignment="Left" Click="ChangeDataLocation_Click" AutomationProperties.Name="Change data location"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" Text="Moves your settings, cache and working files to an empty folder on a data drive. Pathweft restarts when the move is complete."/>
             <TextBlock x:Name="StorageStatus" Style="{StaticResource Hint}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="Settings backup" FontWeight="SemiBold" Margin="0,14,0,6"/>
+            <ContentControl x:Name="BackupHost" Focusable="False"/>
             <TextBlock Text="Reset" FontWeight="SemiBold" Margin="0,14,0,6"/>
             <Button x:Name="ResetAll" Content="Reset to defaults…" Style="{StaticResource Tab}" HorizontalAlignment="Left" Padding="12,6" Click="ResetAll_Click"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Appearance, Layout, Browsing, Previews and Transfers go back to defaults. Windows, services, automations and remembered state stay."/>

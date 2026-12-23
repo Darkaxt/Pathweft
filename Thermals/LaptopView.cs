@@ -78,10 +78,11 @@ internal sealed partial class LaptopView : ContentControl
         page.Children.Add(groups);
         BuildSpecialKeys();
         BuildPrograms();
+        BuildToolkitImport();
         page.Children.Add(about);
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         timer.Tick += (_, _) => _ = RefreshAsync();
-        IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); _ = ShowProgramsAsync(); } else timer.Stop(); };
+        IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); _ = ShowProgramsAsync(); ShowToolkitImport(); } else timer.Stop(); };
     }
 
     static ComboBox Combo(string name)

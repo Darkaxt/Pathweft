@@ -36,6 +36,8 @@ static class Program
         {Environment.ExitCode=ActivityRecorder.Run();return;}
         if(args.Length==1&&args[0]=="--performance-mcp")
         {Environment.ExitCode=PerformanceMcp.Run().GetAwaiter().GetResult();return;}
+        if(CommandLine.Handles(args))
+        {Environment.ExitCode=CommandLine.Run(args);return;}
         if(args.Length==4&&args[0]=="--performance-io-worker")
         {Environment.ExitCode=PerformanceIoWorker.Run(args[1],int.Parse(args[2]),long.Parse(args[3])).GetAwaiter().GetResult();return;}
         if(args.Length is 2 or 3&&args[0]=="--content-index-worker")
@@ -51,6 +53,8 @@ static class Program
         {Environment.ExitCode=Preview.OfficeWorker.Run().GetAwaiter().GetResult();return;}
         if(args.FirstOrDefault(a=>a.StartsWith("--relocate-profile=")) is { } relocation)
         { Environment.ExitCode=StorageLocation.Run(relocation["--relocate-profile=".Length..]);return; }
+        if(args.Length==1&&args[0].StartsWith("--restore-settings="))
+        { Environment.ExitCode=SettingsBackup.Run(args[0]["--restore-settings=".Length..]);return; }
 #if DEBUG
         if(args.Length==3&&args[0]=="--verify-administrator-owner")
         {Environment.ExitCode=AdministratorOwnerVerification.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
