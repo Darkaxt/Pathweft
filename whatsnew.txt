@@ -1,6 +1,18 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.268 | 2026-12-23 | On-screen display, macros, notices, and the rest of Legion Toolkit
+- **On-screen display** (Settings → Thermals, off): frames per second, temperatures, usage, clocks, power, fans and network speed over your games, as a bar or a panel. Choose the values, colours, limits, size and a shortcut.
+- **Macros** (Settings → Actions, off): record keys and mouse, and play them from the numpad's digits or as a step of an automation.
+- **Notices** (Settings → Notices, off): a small message on the screen for Caps Lock, microphone, power mode, refresh rate and more. Each kind has its switch.
+- **Graphics card** (Performance → GPU, laptops with an NVIDIA card): whether it is on and which programs use it. Close them, restart the card, choose the card for each program, or keep the card awake.
+- **Quick controls**: microphone, speakers and display brightness. Windows' dynamic refresh rate is offered where your display has it, and rates you don't use can be left out.
+- **Performance**: right-click a card to hide or move it.
+- **Laptop** (Lenovo): your own actions for the special keys, Balance with games, presets that start from another mode's values, and Lenovo's own programs turned off and back on.
+- **Moving from Lenovo Legion Toolkit** (Settings → Laptop): Import takes over its automations, macros, keys, presets, lights and more. What acts by itself comes in switched off.
+- **Settings backup** (Settings → Data and reset): save your settings in one file and restore them. Passwords are never in it.
+- **Command line** (Settings → Automation, off): read and change the laptop's controls and run automations from a script.
+
 ## 1.1.267 | 2026-12-23 | Lenovo updates, your battery, and slow drives that don't hold you up
 - **Lenovo updates** (on Lenovo PCs): Maintenance → Windows Update has a further source, **Lenovo**. It lists drivers, software and BIOS updates for your machine and says which ones are newer than what you have. Search, order and hide them. **Download** checks each file against Lenovo's checksum; **Install** is a second click that also checks the signature. A BIOS update asks its own question and is refused on battery.
 - **Battery**: a card of its own in Performance on any laptop, with charge, watts in or out, time left, health, cycles and since when you have been on battery. On Lenovo laptops also its temperature and its manufacture and first use dates.
