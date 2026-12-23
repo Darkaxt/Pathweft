@@ -326,7 +326,208 @@ public partial class MainWindow
             }
         }
 
+        // PC-10: ISP device swap during wait fails with no write and allows a later job; two devices refused before a job exists.
+        {
+            var isp = new Pc10FakeIsp();
+            var svc = new Pathweft.Hardware.Cooler.CoolerFirmwareService(null, isp, TimeSpan.Zero, TimeSpan.Zero);
+            byte[] img = new byte[1024];
+            img.AsSpan().Fill(0x5A);
+
+            isp.PresentCount = 2;
+            bool twoRefused = false;
+            try { svc.StartFlash(() => true, null, img, "test.bin", confirmed: true); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("More than one", StringComparison.Ordinal)) { twoRefused = true; }
+            check(twoRefused && svc.GetJob(true, null) == null && isp.OpenCalls == 0,
+                "PC-10a: two ISP devices refused before a job exists and nothing is opened");
+
+            isp.PresentCount = 1;
+            isp.InstanceId = @"USB\VID_4348&PID_55E0\UNIT_A";
+            isp.SwapOnQuery = 2;
+            isp.SwapToInstanceId = @"USB\VID_4348&PID_55E0\UNIT_B";
+            var swapJob = svc.StartFlash(() => true, null, img, "test.bin", confirmed: true);
+            Pathweft.Hardware.Cooler.CoolerFirmwareJobSnapshot done = null;
+            for (int i = 0; i < 100 && ((done = svc.GetJob(true, swapJob.Id))?.State == "running"); i++) await Task.Delay(20);
+            check(done is { State: "failed", Success: false } && isp.OpenCalls == 0,
+                "PC-10b: ISP instance swap during wait fails before opening or writing");
+
+            isp.SwapOnQuery = 0;
+            isp.InstanceId = @"USB\VID_4348&PID_55E0\UNIT_B";
+            bool nextStarted = false;
+            try { var j2 = svc.StartFlash(() => true, null, img, "test.bin", confirmed: true); nextStarted = j2 != null; }
+            catch { }
+            check(nextStarted,
+                "PC-10c: a new firmware job can start after a refused or swapped attempt");
+        }
+
+        // PC-12 & PC-13: real hardware service process with --lamps-fake and --laptop-host-fake.
+        {
+            string exe = Path.Combine(AppContext.BaseDirectory, "pathweft-hardwared.exe");
+            if (File.Exists(exe))
+            {
+                // PC-12a: two equal lamp arrays, A switched on, then only B -> B is not taken over.
+                string dir12 = Path.Combine(root, "pc12");
+                Directory.CreateDirectory(dir12);
+                string data12 = Path.Combine(dir12, "data");
+                Directory.CreateDirectory(data12);
+                string fix12 = Path.Combine(dir12, "fixture.jsonl");
+                File.WriteAllText(fix12, """{"cpu_temp":55,"gpu_temp":50}""" + "\n");
+                string lampsState = Path.Combine(dir12, "lamps.json");
+                File.WriteAllText(lampsState, """
+                    {"devices":[
+                      {"path":"fake-lamp-a","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]},
+                      {"path":"fake-lamp-b","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]}
+                    ]}
+                    """);
+                string pipe12 = "Pathweft-PC12-" + Guid.NewGuid().ToString("N");
+                var p12 = StartFakeHardware(exe, pipe12, data12, fix12, "--lamps-fake", lampsState);
+                if (p12 != null)
+                {
+                    try
+                    {
+                        var c12 = new NetworkClient(pipe12, "pc12-service");
+                        JsonElement? st = null;
+                        for (int i = 0; i < 40 && st == null; i++)
+                        {
+                            try { using var cts = new CancellationTokenSource(2000); st = await c12.RequestAsync("lamps_status", null, cts.Token); }
+                            catch { await Task.Delay(150); }
+                        }
+                        string idA = st is { } r1 && r1.TryGetProperty("devices", out var devs) && devs.GetArrayLength() == 2
+                            ? devs[0].GetProperty("id").GetString() : null;
+                        if (idA != null)
+                        {
+                            using var cts = new CancellationTokenSource(3000);
+                            await c12.RequestAsync("lamps_device", new { id = idA, on = true }, cts.Token);
+                        }
+                        // Remove A, leaving only B
+                        File.WriteAllText(lampsState, """
+                            {"devices":[
+                              {"path":"fake-lamp-a","vid":4617,"pid":1,"name":"Strip","kind":"chassis","gone":true,"lamps":[{"x_um":0,"y_um":0}]},
+                              {"path":"fake-lamp-b","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]}
+                            ]}
+                            """);
+                        using (var cts = new CancellationTokenSource(3000))
+                            await c12.RequestAsync("lamps_refresh", null, cts.Token);
+                        JsonElement? stAfter = null;
+                        using (var cts = new CancellationTokenSource(3000))
+                            stAfter = await c12.RequestAsync("lamps_status", null, cts.Token);
+                        bool bNotTaken = stAfter is { } r2 && r2.TryGetProperty("devices", out var d2)
+                            && d2.EnumerateArray().Where(x => x.GetProperty("connected").GetBoolean()).All(x => !x.GetProperty("on").GetBoolean());
+                        check(idA != null && bNotTaken,
+                            "PC-12a: two equal lamp arrays with A switched on then only B present does not take over B");
+                    }
+                    finally { StopFakeHardware(p12); }
+                }
+
+                // PC-12b: one array with legacy ordinal key keeps its switch and writes new key to disk.
+                string data12b = Path.Combine(dir12, "data-upgrade");
+                Directory.CreateDirectory(data12b);
+                File.WriteAllText(Path.Combine(data12b, "lamps.json"), """{"devices":{"vid_1209_pid_0001_0":{"on":true}}}""");
+                string lampsStateB = Path.Combine(dir12, "lamps-upgrade.json");
+                File.WriteAllText(lampsStateB, """{"devices":[{"path":"fake-lamp-only","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]}]}""");
+                string pipe12b = "Pathweft-PC12b-" + Guid.NewGuid().ToString("N");
+                var p12b = StartFakeHardware(exe, pipe12b, data12b, fix12, "--lamps-fake", lampsStateB);
+                if (p12b != null)
+                {
+                    try
+                    {
+                        var c12b = new NetworkClient(pipe12b, "pc12b-service");
+                        JsonElement? st = null;
+                        for (int i = 0; i < 40 && st == null; i++)
+                        {
+                            try { using var cts = new CancellationTokenSource(2000); st = await c12b.RequestAsync("lamps_status", null, cts.Token); }
+                            catch { await Task.Delay(150); }
+                        }
+                        bool keptOn = st is { } r && r.TryGetProperty("devices", out var devs) && devs.GetArrayLength() == 1 && devs[0].GetProperty("on").GetBoolean();
+                        string saved = File.ReadAllText(Path.Combine(data12b, "lamps.json"));
+                        check(keptOn && !saved.Contains("vid_1209_pid_0001_0", StringComparison.Ordinal) && saved.Contains("vid_1209_pid_0001_", StringComparison.Ordinal),
+                            "PC-12b: one lamp array with legacy ordinal entry keeps its switch and saves the new unit key");
+                    }
+                    finally { StopFakeHardware(p12b); }
+                }
+
+                // PC-13a & PC-13b: two four-zone keyboard interfaces with same parent vs different parents.
+                string dir13 = Path.Combine(root, "pc13");
+                Directory.CreateDirectory(dir13);
+                string fix13 = Path.Combine(dir13, "fixture.jsonl");
+                File.WriteAllText(fix13, """{"cpu_temp":55,"gpu_temp":50}""" + "\n");
+
+                async Task<LaptopInfo> RunLaptopFake(string tag, string parentsJson)
+                {
+                    string d = Path.Combine(dir13, tag);
+                    Directory.CreateDirectory(d);
+                    string stateFile = Path.Combine(dir13, tag + ".json");
+                    File.WriteAllText(stateFile, $$"""{"supported":true,"mode":2,"lights":{"length":33,"parents":{{parentsJson}}}}""");
+                    string pipe = "Pathweft-PC13-" + tag + "-" + Guid.NewGuid().ToString("N");
+                    var p = StartFakeHardware(exe, pipe, d, fix13, "--laptop-host-fake", stateFile);
+                    if (p == null) return null;
+                    try
+                    {
+                        var c = new NetworkClient(pipe, "pc13-" + tag);
+                        for (int i = 0; i < 40; i++)
+                        {
+                            try
+                            {
+                                using var cts = new CancellationTokenSource(2000);
+                                if (await c.RequestAsync("laptop_status", null, cts.Token) is { } r) return LaptopInfo.Parse(r);
+                            }
+                            catch { await Task.Delay(150); }
+                        }
+                        return null;
+                    }
+                    finally { StopFakeHardware(p); }
+                }
+
+                var sameParent = await RunLaptopFake("same", """["kbd-1","kbd-1"]""");
+                check(sameParent?.Keyboard?.Kind == "zones",
+                    "PC-13a: two four-zone interfaces with the same parent are controlled as one keyboard");
+
+                var diffParent = await RunLaptopFake("diff", """["kbd-1","kbd-2"]""");
+                check(diffParent?.Keyboard?.Kind == null && !string.IsNullOrEmpty(diffParent?.Keyboard?.Note),
+                    "PC-13b: two four-zone interfaces with different parents send nothing and report a note");
+            }
+        }
+
         await Task.CompletedTask;
+    }
+
+    static Process StartFakeHardware(string exe, string pipe, string data, string fixture, string flag, string arg)
+    {
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", flag, arg })
+            start.ArgumentList.Add(a);
+        var proc = Process.Start(start);
+        if (proc != null) { proc.BeginOutputReadLine(); proc.BeginErrorReadLine(); }
+        return proc;
+    }
+
+    static void StopFakeHardware(Process proc)
+    {
+        try { proc.StandardInput.Close(); } catch { }
+        if (!proc.WaitForExit(5000)) try { proc.Kill(true); } catch { }
+        proc.Dispose();
+    }
+
+    sealed class Pc10FakeIsp : Pathweft.Hardware.Cooler.IWinUsbIsp
+    {
+        int queryCount;
+        public int PresentCount { get; set; } = 1;
+        public string InstanceId { get; set; } = @"USB\VID_4348&PID_55E0\UNIT_A";
+        public int SwapOnQuery { get; set; }
+        public string SwapToInstanceId { get; set; }
+        public int OpenCalls { get; private set; }
+
+        public Pathweft.Hardware.Cooler.IspDriverStatus QueryStatus()
+        {
+            if (SwapOnQuery > 0 && ++queryCount >= SwapOnQuery && SwapToInstanceId != null)
+                InstanceId = SwapToInstanceId;
+            return new(PresentCount > 0, true, InstanceId, @"USB\VID_4348&PID_55E0", PresentCount);
+        }
+
+        public Pathweft.Hardware.Cooler.IWinUsbIspTransport Open(string expectedInstanceId)
+        {
+            OpenCalls++;
+            throw new InvalidOperationException("Pc10FakeIsp.Open should not be reached in refusal/swap tests.");
+        }
     }
 }
 #endif

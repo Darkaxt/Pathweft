@@ -137,13 +137,21 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         }
     }
 
-    public ILenovoLights Lights(int length, int skip) => skip == 0 && (int?)Load()["lights"]?["length"] == length ? new Device(this, length) : null;
+    public ILenovoLights Lights(int length, int skip)
+    {
+        var lights = Load()["lights"];
+        if ((int?)lights?["length"] != length) return null;
+        if (lights?["parents"] is JsonArray parents)
+            return skip < parents.Count ? new Device(this, length, (string)parents[skip]) : null;
+        return skip == 0 ? new Device(this, length, (string)lights?["parent"]) : null;
+    }
 
     /// The per-key device answers C4, C5, CA, CC, CD, D1, A5 and a plain state read, keeps written profiles (CB), applies C8/C9.
-    private sealed class Device(FakeLenovoHost owner, int length) : ILenovoLights
+    private sealed class Device(FakeLenovoHost owner, int length, string parentId = null) : ILenovoLights
     {
         private byte[] last;
         public int Length => length;
+        public string ParentId => parentId;
 
         public bool Set(byte[] report)
         {
