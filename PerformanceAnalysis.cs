@@ -21,7 +21,7 @@ internal sealed partial class PerformancePanel
     readonly TextBox threshold=new(){Width=150,Text="80",Tag="%",ToolTip="Events lists the moments the usage went over this value; press Enter to apply"};
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
-    readonly FileExplorer.Graphics.GraphicsCardView graphicsCardView=new();
+    readonly FileExplorer.GraphicsCards.GraphicsCardView graphicsCardView=new();
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
     CancellationTokenSource hoverCancel;Task hoverQuery=Task.CompletedTask,hoverWork=Task.CompletedTask;
     bool ready;string sortProperty;ListSortDirection sortDirection;

@@ -301,7 +301,7 @@ internal sealed partial class LaptopView : ContentControl
     {
         static bool? nvidia; // a laptop's card does not change while Pathweft runs
         internal static DisplayFacts Read() => new(DisplayActions.Rates(), DisplayActions.DynamicRateSupported(), DisplayActions.IsDynamicRateActive(),
-            Automations.AutomationDisplay.BrightnessSupported(), nvidia ??= Graphics.NvapiGraphicsCardReader.HasActiveNvidiaDisplayAdapter(out _) != false);
+            Automations.AutomationDisplay.BrightnessSupported(), nvidia ??= GraphicsCards.NvapiGraphicsCardReader.HasActiveNvidiaDisplayAdapter(out _) != false);
     }
     DisplayFacts facts = new(null, false, false, false, false);
 

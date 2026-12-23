@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace FileExplorer.Graphics;
+namespace FileExplorer.GraphicsCards;
 
 internal enum GraphicsCardState
 {

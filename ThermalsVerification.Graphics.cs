@@ -1,7 +1,7 @@
 #if DEBUG
 using System.IO;
 using System.Runtime.InteropServices;
-using FileExplorer.Graphics;
+using FileExplorer.GraphicsCards;
 using FileExplorer.Thermals;
 
 namespace FileExplorer;

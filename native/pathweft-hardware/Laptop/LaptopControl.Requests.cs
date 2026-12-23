@@ -258,7 +258,7 @@ internal sealed partial class LaptopControl
         {
             next.AiMode = aiOn;
             aiMode ??= new AiMode(io);
-            aiMode.Apply(aiOn, null, ReadMode(), Power().Source, updateGame: false);
+            aiMode.Apply(aiOn, null, ReadMode(), Source(), updateGame: false);
         }
         next.SourceRule = Flag(r, "source_rule") ?? next.SourceRule;
         next.WindowsMode = Flag(r, "windows_mode") ?? next.WindowsMode;

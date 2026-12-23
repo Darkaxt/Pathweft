@@ -222,7 +222,7 @@ public static class Agent
         bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
         Thermals.LaptopFnHold.Use(thermals.FnHold);
         Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
-        Graphics.KeepAwakeHost.Use(thermals); // GPU-03
+        GraphicsCards.KeepAwakeHost.Use(thermals); // GPU-03
         Thermals.GameBalance.Use(thermals.GameBalance); // MODE-01
         Automations.BrightnessSync.Use(thermals.SyncBrightness); // MODE-04
         if(startMenu)
@@ -246,7 +246,7 @@ public static class Agent
             var latest = Thermals.ThermalsSettings.Read();
             Thermals.LaptopFnHold.Use(latest.FnHold); // LN-13
             Thermals.LightScreen.Use(latest.LightScreen);
-            Graphics.KeepAwakeHost.Use(latest); // GPU-03
+            GraphicsCards.KeepAwakeHost.Use(latest); // GPU-03
             Thermals.GameBalance.Use(latest.GameBalance);
             Automations.BrightnessSync.Use(latest.SyncBrightness);
         });
@@ -278,7 +278,7 @@ public static class Agent
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.LightScreen.Use(false);
-            Graphics.KeepAwakeHost.Stop();
+            GraphicsCards.KeepAwakeHost.Stop();
             Thermals.GameBalance.Use(false);
             Automations.BrightnessSync.Use(false);
             Thermals.ThermalsHost.Stop();Overlay.OsdHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();

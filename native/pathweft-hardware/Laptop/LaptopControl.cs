@@ -426,8 +426,7 @@ internal sealed partial class LaptopControl : IDisposable
             next.AiMode = on.Value;
             Commit(next);
         }
-        var power = Power();
-        var (ok, subMode, state) = aiMode.Apply(on ?? config.AiMode, game, ReadMode(), power.Source, updateGame: hasGame);
+        var (ok, subMode, state) = aiMode.Apply(on ?? config.AiMode, game, ReadMode(), Source(), updateGame: hasGame);
         return new { ok, supported = aiMode.IsSupported(), on = aiMode.Enabled, sub_mode = subMode, state };
     }
 

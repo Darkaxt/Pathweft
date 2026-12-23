@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using FileExplorer.Thermals;
 using Microsoft.Win32;
 
-namespace FileExplorer.Graphics;
+namespace FileExplorer.GraphicsCards;
 
 internal enum KeepAwakePinMode
 {

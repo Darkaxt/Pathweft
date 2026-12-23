@@ -5,7 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using FileExplorer.Thermals;
 
-namespace FileExplorer.Graphics;
+namespace FileExplorer.GraphicsCards;
 
 internal sealed class GraphicsCardView : Border
 {

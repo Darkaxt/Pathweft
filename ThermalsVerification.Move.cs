@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using FileExplorer.Automations;
-using FileExplorer.LenovoUpdates;
 using FileExplorer.Macros;
 using FileExplorer.Notices;
 using FileExplorer.Overlay;
