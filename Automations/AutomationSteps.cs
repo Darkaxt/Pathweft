@@ -196,7 +196,33 @@ internal static class AutomationSteps
             () => true,
             p => $"Run automation {AutomationName(p["automation"])}",
             false, RunOtherAutomationAsync),
+
+        new("osd.show", "Pathweft", "Show on-screen display",
+            [],
+            () => true,
+            _ => "Show on-screen display",
+            false, (_, _, _) => RunOsdAsync(true)),
+
+        new("osd.hide", "Pathweft", "Hide on-screen display",
+            [],
+            () => true,
+            _ => "Hide on-screen display",
+            false, (_, _, _) => RunOsdAsync(false)),
     ];
+
+    static Task<string> RunOsdAsync(bool show)
+    {
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add(show ? "osd.show" : "osd.hide");
+            return Task.FromResult<string>(null);
+        }
+#endif
+        if (show) Overlay.OsdHost.Current?.ShowOverlay();
+        else Overlay.OsdHost.Current?.HideOverlay();
+        return Task.FromResult<string>(null);
+    }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()
     {

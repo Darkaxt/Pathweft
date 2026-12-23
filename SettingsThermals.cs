@@ -85,6 +85,24 @@ public partial class SettingsWindow
         }
         ThermalsRows.Children.Add(metrics);
         ThermalsChoice("Text size", "fontsize", v.FontSize, Enumerable.Range(9, 8).Select(n => (n + " px", n)).ToArray());
+        // OSD-02: one dropdown sets Celsius or Fahrenheit for the display and the taskbar readout (display only).
+        var unitRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+        unitRow.Children.Add(new TextBlock { Text = "Temperature unit", Width = 170, VerticalAlignment = VerticalAlignment.Center });
+        var unitBox = new ComboBox { Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
+        unitBox.Items.Add(new ComboBoxItem { Content = "Celsius (°C)", Tag = "c" });
+        unitBox.Items.Add(new ComboBoxItem { Content = "Fahrenheit (°F)", Tag = "f" });
+        unitBox.SelectedIndex = v.Fahrenheit ? 1 : 0;
+        unitBox.SelectionChanged += (_, _) =>
+        {
+            if (thermalsBuilding || unitBox.SelectedItem is not ComboBoxItem { Tag: string u }) return;
+            ThermalsMetrics.UseFahrenheit = u == "f";
+            SaveThermals(ThermalsSettings.TempUnitKey, u);
+        };
+        unitRow.Children.Add(unitBox);
+        ThermalsRows.Children.Add(unitRow);
+
+        ThermalsHeading("On-screen display");
+        ThermalsRows.Children.Add(Overlay.OsdPage.Build(SaveThermals));
         var reset = new Button { Content = "Reset position", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = v.OffsetFromRight != null, ToolTip = "Back beside the notification area" };
         reset.SetResourceReference(StyleProperty, "Ghost");
         reset.Click += (_, _) => { SaveThermals("offset", null); reset.IsEnabled = false; };

@@ -115,6 +115,7 @@ internal sealed class ThermalsHost : IDisposable
     {
         if (disposed) return;
         settings = ThermalsSettings.Read();
+        ThermalsMetrics.UseFahrenheit = settings.Fahrenheit;
         if (!settings.CoolerAccent) accentSettle.Observe(Environment.TickCount64, null);
         ShowTray();
         if (settings.Readout && form == null) { form = new ReadoutForm(this); form.Show(); }

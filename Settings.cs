@@ -80,6 +80,8 @@ public static class Settings
     public static bool PackagesAutoUpdate = true; // MAINT-109: programs update by themselves (issue 125: required, on by default)
     public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
     public static string PackagesViewSorts = ""; // MAINT-51: remembered sort per Windows apps view (Discover/Updates/Installed)
+    public static string PerformanceCardOrder = ""; // OSD-04: comma-separated card IDs for the Performance strip
+    public static string PerformanceCardHidden = ""; // OSD-04: comma-separated hidden card IDs for the Performance strip
 
     // Started at sign-in, hidden in the notification area (needs CloseToTray). The logon task (installed copy) or the
     // Run value (other copies) is the truth; a test copy (PATHWEFT_PROFILE) never writes either.
@@ -204,6 +206,8 @@ public static class Settings
                 case "packages.autoupdate": PackagesAutoUpdate = v != "0"; break;
                 case "packages.disabled": PackagesDisabledManagers = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase); break;
                 case "packages.sort": PackagesViewSorts = v; break;
+                case "performance.cards.order": PerformanceCardOrder = v; break;
+                case "performance.cards.hidden": PerformanceCardHidden = v; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
                 case "closeemptypane": CloseEmptyPane = v == "1"; break;
                 case "controld": ControlD = v == "1"; break;
@@ -318,6 +322,8 @@ public static class Settings
             $"packages.autoupdate={(PackagesAutoUpdate ? 1 : 0)}",
             $"packages.disabled={string.Join(",", PackagesDisabledManagers.OrderBy(id => id, StringComparer.OrdinalIgnoreCase))}",
             $"packages.sort={PackagesViewSorts}",
+            $"performance.cards.order={PerformanceCardOrder}",
+            $"performance.cards.hidden={PerformanceCardHidden}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",
             $"closeemptypane={(CloseEmptyPane ? 1 : 0)}",
             $"controld={(ControlD ? 1 : 0)}",

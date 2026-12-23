@@ -68,6 +68,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         }
         Children.Add(cards);Children.Add(networkCards);
         BuildAnalysis();BuildNetwork();BuildThermals();BuildBattery();
+        InitPerformanceCards();
         SizeChanged+=(_,_)=>Densify();
         IsVisibleChanged+=async(_,_)=>{presented=Showing;SetDetailKind();Refresh();await UpdateScope();MaybeEnableIo();};
         monitor.Changed+=Updated;

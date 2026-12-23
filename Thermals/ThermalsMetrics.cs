@@ -34,7 +34,14 @@ internal static class ThermalsMetrics
     // Threshold colours apply to the CPU and GPU core temperatures only.
     internal static double? Raw(ThermalsMetric m, HardwareReading r) => m.Id switch { "cpu.temp" => r.CpuTemp, "gpu.temp" => r.GpuTemp, _ => null };
 
-    internal static string Temp(double? t) => t is { } v ? $"{v:0}°C" : "--°C";
+    internal static bool UseFahrenheit { get; set; }
+
+    internal static string Temp(double? t) => Temp(t, UseFahrenheit);
+    internal static string Temp(double? t, bool fahrenheit)
+    {
+        if (t is not { } v) return fahrenheit ? "--°F" : "--°C";
+        return fahrenheit ? $"{v * 9.0 / 5.0 + 32.0:0}°F" : $"{v:0}°C";
+    }
     internal static string Percent(double? v) => v is { } p ? $"{p:0}%" : "--%";
     // Short rates in bytes per second: 1 digit units as taskbar-thermals (K, M, G).
     internal static string Rate(double? v)

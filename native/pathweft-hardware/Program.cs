@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake" or "--drives-fake" or "--laptop-host-fake" or "--lamps-fake") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake" or "--drives-fake" or "--laptop-host-fake" or "--lamps-fake" or "--frames-fake") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -66,13 +66,15 @@ internal static class Program
         options.TryGetValue("--laptop-host-fake", out string laptopHostFake);
         // Nor the Dynamic Lighting devices (LN-16): without --lamps-fake the console instance finds no devices.
         options.TryGetValue("--lamps-fake", out string lampsFake);
+        // Nor the ETW frames session (OSD-03): without --frames-fake the console instance runs no ETW trace.
+        options.TryGetValue("--frames-fake", out string framesFake);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake, drivesFake, laptopHostFake, lampsFake);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake, drivesFake, laptopHostFake, lampsFake, framesFake);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -89,9 +91,11 @@ internal static class Program
     public static volatile ScreenColours ActiveScreen;
     /// LN-16: Dynamic Lighting (HID LampArray) devices.
     public static volatile Lamps.LampControl ActiveLamps;
+    /// OSD-03: real-time ETW frame-rate tracker.
+    public static volatile FrameTracker ActiveFrames;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
-        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null, string laptopHostFake = null, string lampsFake = null)
+        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null, string laptopHostFake = null, string lampsFake = null, string framesFake = null)
     {
         var log = new ServiceLog(directory);
         Cooler.CoolerOpener open = !console ? Cooler.CoolerDiscovery.OpenReal : coolerFake == null ? null : (allowBle, lastBle, confirmed) => Cooler.CoolerDiscovery.OpenFake(coolerFake, allowBle, lastBle, confirmed);
@@ -114,6 +118,9 @@ internal static class Program
         ActiveLamps = lamps;
         using var screen = new ScreenColours(controls, lamps);
         ActiveScreen = screen;
+        IFrameTrace frameTrace = !console ? new EtwFrameTrace() : framesFake == null ? null : new FakeFrameTrace(framesFake);
+        using var frames = frameTrace != null ? new FrameTracker(frameTrace, log) : null;
+        ActiveFrames = frames;
         // THERM-29: the service reconnects as soon as Windows reports a cooler plugged in. The console instance registers too (it
         // opens nothing; its cooler is the fake), so the verification sees the native registration and removal succeed.
         using var arrival = Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
@@ -132,7 +139,7 @@ internal static class Program
         {
             lifetime.Cancel();
             try { await Task.WhenAll(sample, server, watch).ConfigureAwait(false); }
-            finally { ActiveCooler = null; ActiveLaptop = null; ActiveLamps = null; ActiveScreen = null; log.Write("Stopped"); }
+            finally { ActiveCooler = null; ActiveLaptop = null; ActiveLamps = null; ActiveScreen = null; ActiveFrames = null; log.Write("Stopped"); }
         }
     }
 
