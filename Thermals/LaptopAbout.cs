@@ -135,17 +135,18 @@ internal sealed class LaptopAbout : StackPanel
             var res = await LenovoWarranty.LookupAsync(serialCache, machine.MachineType, china, handler);
             if (res.Outcome == WarrantyOutcome.Found)
             {
+                warrantyText.Text = FormatWarranty(res.Start, res.End);
+                checkWarranty.Content = "Refresh warranty";
                 ThermalsSettings.Set(
                     (ThermalsSettings.WarrantyStartKey, res.Start?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""),
                     (ThermalsSettings.WarrantyEndKey, res.End?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""));
-                warrantyText.Text = FormatWarranty(res.Start, res.End);
-                checkWarranty.Content = "Refresh warranty";
             }
             else
             {
                 warrantyText.Text = res.Message;
             }
         }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { } // shown, only not kept
         finally
         {
             checking = false;
@@ -183,7 +184,7 @@ internal sealed class LaptopAbout : StackPanel
 #if DEBUG
         if (ChinaForVerification.HasValue) return ChinaForVerification.Value;
 #endif
-        return LenovoWarranty.IsChineseMachine();
+        return LenovoWarranty.IsChineseMachine(machine.Model);
     }
 
     int Choose(string question, string detail, params string[] buttons)
@@ -245,7 +246,7 @@ internal sealed class LaptopAbout : StackPanel
         if (end is DateTime endDate)
         {
             int days = (endDate.Date - DateTime.Today).Days;
-            range += days > 0 ? $" (Active, {days} days left)" : " (Expired)";
+            range += days > 1 ? $" (active, {days} days left)" : days >= 0 ? " (active, ends " + (days == 0 ? "today)" : "tomorrow)") : " (expired)";
         }
         return range;
     }

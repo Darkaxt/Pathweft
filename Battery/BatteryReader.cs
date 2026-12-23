@@ -1,5 +1,5 @@
 // LN-23 (docs/LENOVO.md): battery reading through SetupAPI and IOCTL_BATTERY_QUERY_TAG/_INFORMATION/_STATUS,
-// Lenovo's energy driver battery block (from the hardware service's laptop_status), and "on battery since" from
+// Lenovo's energy driver battery block (from the hardware service's laptop_battery), and "on battery since" from
 // System event 105. Ported from Lenovo Legion Toolkit (ab16eb1b, System/Battery.cs).
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
@@ -59,7 +59,11 @@ internal interface IBatterySource
 internal sealed class BatteryTracker
 {
     readonly Dictionary<string, (int? Min, int? Max)> rateExtremes = new(StringComparer.Ordinal);
+    static readonly TimeSpan BlocksEvery = TimeSpan.FromSeconds(30), BlocksWait = TimeSpan.FromMilliseconds(500);
     Task<BatterySnapshot> pending;
+    Task<LenovoBatteryBlock[]> blocksRead;
+    LenovoBatteryBlock[] blocks = [];
+    long blocksAt;
     readonly object gate = new();
 
     /// One read at a time; a late read is dropped, never queued (LN-23).
@@ -69,7 +73,7 @@ internal sealed class BatteryTracker
         lock (gate)
         {
             if (pending is { IsCompleted: false }) return null;
-            task = pending = Task.Run(() => ReadOnceAsync(source, sinceLastStartOnly, cancel), CancellationToken.None);
+            task = pending = Task.Run(() => ReadOnceAsync(source, sinceLastStartOnly), CancellationToken.None);
         }
         using var delayCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         var winner = await Task.WhenAny(task, Task.Delay(timeout, delayCancel.Token)).ConfigureAwait(false);
@@ -121,7 +125,8 @@ internal sealed class BatteryTracker
                 (minMw, maxMw) = prev;
             }
 
-            var block = blocks != null && i < blocks.Length ? blocks[i] : null;
+            // The driver numbers its batteries itself: with another count than Windows' only a single battery is certain.
+            var block = blocks != null && (blocks.Length == raw.Length || raw.Length == 1) && i < blocks.Length ? blocks[i] : null;
             samples[i] = new(
                 b.Id, percent, onLine, charging, discharging, low, relative,
                 rateMw, minMw, maxMw,
@@ -152,7 +157,7 @@ internal sealed class BatteryTracker
         return (min, max);
     }
 
-    async Task<BatterySnapshot> ReadOnceAsync(IBatterySource source, bool sinceLastStartOnly, CancellationToken cancel)
+    async Task<BatterySnapshot> ReadOnceAsync(IBatterySource source, bool sinceLastStartOnly)
     {
         var raw = source.ReadBatteries();
         if (raw == null || raw.Length == 0)
@@ -162,10 +167,22 @@ internal sealed class BatteryTracker
         }
         bool anyOnBattery = raw.Any(b => (b.PowerState & BatteryReader.PowerOnLine) == 0);
         DateTime? since = anyOnBattery ? source.ReadOnBatterySince(sinceLastStartOnly) : null;
-        LenovoBatteryBlock[] blocks = [];
-        try { blocks = await source.ReadLenovoBlocksAsync(cancel).ConfigureAwait(false) ?? []; }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or JsonException) { }
+        // Lenovo's part is slow to change and comes through the service: it never holds Windows' own values up.
+        if (blocksRead == null && (blocksAt == 0 || Environment.TickCount64 - blocksAt >= BlocksEvery.TotalMilliseconds)) blocksRead = LenovoBlocksAsync(source);
+        if (blocksRead != null && await Task.WhenAny(blocksRead, Task.Delay(BlocksWait)).ConfigureAwait(false) == blocksRead)
+        {
+            blocks = await blocksRead.ConfigureAwait(false);
+            blocksAt = Environment.TickCount64;
+            blocksRead = null;
+        }
         return Evaluate(raw, blocks, since);
+    }
+
+    static async Task<LenovoBatteryBlock[]> LenovoBlocksAsync(IBatterySource source)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        try { return await source.ReadLenovoBlocksAsync(limit.Token).ConfigureAwait(false) ?? []; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or JsonException) { return []; }
     }
 }
 
@@ -205,7 +222,17 @@ internal sealed class BatteryReader : IBatterySource
         return [.. list];
     }
 
+    // The event log is read again at most every 10 seconds; the poll asks every 2.
+    (long At, bool SinceStart, DateTime? Value) since;
+
     public DateTime? ReadOnBatterySince(bool sinceLastStartOnly)
+    {
+        if (since.At != 0 && since.SinceStart == sinceLastStartOnly && Environment.TickCount64 - since.At < 10_000) return since.Value;
+        since = (Environment.TickCount64, sinceLastStartOnly, FromLog(sinceLastStartOnly));
+        return since.Value;
+    }
+
+    static DateTime? FromLog(bool sinceLastStartOnly)
     {
         try
         {
@@ -231,14 +258,15 @@ internal sealed class BatteryReader : IBatterySource
         }
     }
 
-    /// LN-23: newest first, stop at the first change to the adapter; when sinceLastStartOnly is on, ignore events before lastStart.
+    /// LN-23: newest first, stop at the first change to the adapter. With sinceLastStartOnly nothing counts before the last start; a PC
+    /// that was started on battery has been on it since then.
     internal static DateTime? ComputeOnBatterySince(IEnumerable<(DateTime Time, bool AcOnline)> newestFirst, bool sinceLastStartOnly, DateTime lastStart)
     {
         DateTime? earliest = null;
         foreach (var (time, acOnline) in newestFirst)
         {
-            if (sinceLastStartOnly && time < lastStart) break;
             if (acOnline) break;
+            if (sinceLastStartOnly && time < lastStart) return lastStart;
             earliest = time;
         }
         return earliest;
@@ -246,13 +274,14 @@ internal sealed class BatteryReader : IBatterySource
 
     public async Task<LenovoBatteryBlock[]> ReadLenovoBlocksAsync(CancellationToken cancel)
     {
-        var root = await LaptopClient.Pipe.RequestAsync("laptop_status", new { fresh = false }, cancel).ConfigureAwait(false);
+        if (!LenovoMachine.Read().IsLenovo) return [];
+        var root = await LaptopClient.Pipe.RequestAsync("laptop_battery", null, cancel).ConfigureAwait(false);
         return ParseLenovoBlocks(root);
     }
 
     internal static LenovoBatteryBlock[] ParseLenovoBlocks(JsonElement? root)
     {
-        if (root is not { ValueKind: JsonValueKind.Object } r || !r.TryGetProperty("battery", out var arr) || arr.ValueKind != JsonValueKind.Array) return [];
+        if (root is not { ValueKind: JsonValueKind.Object } r || !r.TryGetProperty("batteries", out var arr) || arr.ValueKind != JsonValueKind.Array) return [];
         var list = new List<LenovoBatteryBlock>();
         foreach (var item in arr.EnumerateArray())
         {

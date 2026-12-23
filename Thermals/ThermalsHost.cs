@@ -39,7 +39,9 @@ internal sealed class ThermalsHost : IDisposable
     readonly ContextMenuStrip menu = new() { ShowImageMargin = false, ShowCheckMargin = true };
     readonly RtssPublisher rtss = new();
     readonly HwinfoPublisher hwinfo = new();
-    double? lastBatteryTempC;
+    double? batteryTemperature;
+    long nextBattery;
+    bool batteryBusy;
     readonly AccentSettle accentSettle = new();
     long nextAccentAttempt;
     bool accentBusy;
@@ -102,8 +104,8 @@ internal sealed class ThermalsHost : IDisposable
         thrm.Changed += () => dispatcher.InvokeAsync(() => form?.Show());
         _ = Task.Run(() => thrm.RunAsync(stop.Token));
         _ = Task.Run(() => stability.Start(TimeSpan.FromDays(7))).ContinueWith(_ => dispatcher.InvokeAsync(OnStabilityLoaded), TaskScheduler.Default);
+        hwinfo.Clear(); // LN-25: what a crash left behind
         Apply();
-        if (!settings.Hwinfo) hwinfo.Clear(); // LN-25: clean up any leftover key after a crash
         Poll();
         if (LaunchesForVerificationOff) _ = QuickControlsWindow.PrepareAsync(this);
     }
@@ -148,7 +150,23 @@ internal sealed class ThermalsHost : IDisposable
     void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,
         !suspended && Cooler is { State: CoolerState.Connected } c ? c.Rpm : null);
 
-    void UpdateHwinfo() => hwinfo.Update(Environment.TickCount64, settings.Hwinfo && !suspended, Reading.Fans, lastBatteryTempC);
+    void UpdateHwinfo() => hwinfo.Update(Environment.TickCount64, settings.Hwinfo && !suspended, Reading.Fans, batteryTemperature);
+
+    /// LN-25: every 10 seconds and on its own, so a slow firmware never holds the readings up.
+    async Task ReadBatteryTemperature()
+    {
+        if (batteryBusy || suspended || !settings.Hwinfo || Environment.TickCount64 < nextBattery) return;
+        batteryBusy = true;
+        nextBattery = Environment.TickCount64 + 10_000;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+            var blocks = await Battery.BatteryReader.Shared.ReadLenovoBlocksAsync(limit.Token);
+            batteryTemperature = blocks.FirstOrDefault(b => b.TemperatureC.HasValue)?.TemperatureC;
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or System.Text.Json.JsonException) { batteryTemperature = null; }
+        finally { batteryBusy = false; }
+    }
 
     void OnPowerMode(object sender, PowerModeChangedEventArgs e)
     {
@@ -185,15 +203,7 @@ internal sealed class ThermalsHost : IDisposable
             HardwareSnapshot now = null;
             try { now = await HardwareClient.SnapshotAsync(cancel.Token); }
             catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
-            if (!disposed && settings.Hwinfo && !suspended)
-            {
-                try
-                {
-                    var blocks = await Battery.BatteryReader.Shared.ReadLenovoBlocksAsync(cancel.Token);
-                    lastBatteryTempC = blocks.FirstOrDefault(b => b.TemperatureC.HasValue)?.TemperatureC;
-                }
-                catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or System.Text.Json.JsonException) { lastBatteryTempC = null; }
-            }
+            _ = ReadBatteryTemperature();
             if (!disposed) Accept(now);
             if (!disposed && settings.Alerts && settings.AlertDrives && DateTime.UtcNow - drivesRead >= DrivesEvery) { drivesRead = DateTime.UtcNow; await CheckDrives(); }
         }

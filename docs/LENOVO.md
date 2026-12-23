@@ -105,7 +105,9 @@ Rulings:
 - Ruling: every catalogue, read-me and download address must be HTTPS on lenovo.com or a subdomain, redirects included; the XML is read without external entities - a changed catalogue must not start another download - a package hosted elsewhere is left out and counted.
 - Ruling: without a checksum there is no download (the toolkit refuses too), and the browser link is offered instead - an unverified driver is not worth the risk - a few old packages need the browser.
 - Ruling: a package whose dependencies element is missing is Can't tell (the toolkit: no update) - missing data is not an answer - a few more rows in All packages.
-- Ruling: the China-only warranty service is used only for machines sold there, as in the toolkit - otherwise the lookup finds nothing.
+- Ruling: the China-only warranty service is used only for the models sold there (the toolkit's list), whatever Windows' language - otherwise the lookup finds nothing.
+- Ruling: a driver list Windows does not give, or a version that cannot be compared, makes a rule Can't tell - the toolkit says no update - an update would be hidden without a word.
+- Ruling: a package of the support site that is not a program is downloaded and its folder opened - only a signed program is started - archives are unpacked by hand.
 
 Review focus: a machine type the catalogue does not know; the connection lost in the middle of a download; a package listed twice under both catalogues; a PC with two batteries or none; a value that Windows reports as unknown (-1 or 0x80000000).
 
@@ -137,6 +139,7 @@ colour_pulse, smooth, raining, ripples, lightning, audio_bounce, audio_ripple, s
 - `laptop_set {keyboard:{write_profile:{profile, effects:[...], revision}}}`: refused when `revision` is not the profile's current one (null: no check).
 - `laptop_status` keyboard kind `keys` adds `screen:"off|waiting|running"`; kind `zones` is `{kind, active:0..4, presets:[{effect, speed, brightness, colours}] (four), zones: the active one or null}`,
   and `laptop_set {keyboard:{...}}` takes `preset:0..4`, `next:true`, `same_colour:true`, `on:true` (the last one used, when off), `import:"text of rgb_keyboard.json"`; effect, speed, brightness and colours edit the active preset, or the last one used when off.
+- `laptop_battery {}`: `{ok, batteries:[{temperature_c, manufactured, first_used}]}` from Lenovo's energy driver, at most 10 seconds old (LN-23).
 - `lights_screen {columns, rows, colours:"base64 RGB, row by row"}` from the helper, answered `{ok, wanted:{columns, rows, boost}|null}`; sent with no colours it only asks what is wanted.
 - `lamps_status {}`: `{ok, devices:[{id, name, kind:"keyboard|mouse|game_controller|peripheral|scene|notification|chassis|wearable|furniture|art|other", lamps, on, connected, error}], brightness:0..100, speed:10..500, smooth}`.
 - `lamps_get {id, get:"map"|"effects"|"state"}`: map `{ok, width, height, lamps:[{n, x, y, key}]}` in millimetres; effects `{ok, effects:[{type, colours, direction, lamps:[n]}], rest:{type, colours, direction}}`; state `{ok, colours:[rgb per lamp]}`.

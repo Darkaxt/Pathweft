@@ -1,9 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using System.Windows;
 
@@ -13,13 +11,16 @@ namespace FileExplorer;
 // verified install (lock file against writing, re-hash, Authenticode check, BIOS/battery gate, confirm, start).
 internal static class LenovoUpdateDownloader
 {
+    const int NotSigned = unchecked((int)0x800B0100), NoSignatureFormat = unchecked((int)0x800B0003);
+#if DEBUG
     internal static Func<string, bool> LaunchForVerification;
     internal static Func<bool> OnBatteryForVerification;
     internal static Func<string, (bool Valid, string Signer, string Error)> VerifySignatureForVerification;
+#endif
 
     internal static string TargetFilePath(LenovoPackage package, string folder)
     {
-        string safeTitle = SanitizeFileName(package.Title);
+        string safeTitle = SanitizeFileName(package.Title.Length > 80 ? package.Title[..80] : package.Title);
         string safeName = SanitizeFileName(package.FileName);
         return Path.Combine(folder, $"{safeTitle} - {safeName}");
     }
@@ -62,7 +63,7 @@ internal static class LenovoUpdateDownloader
                 byte[] buf = new byte[81920];
                 while (true)
                 {
-                    int read = await src.ReadAsync(buf, cancel).ConfigureAwait(false);
+                    int read = await LenovoUpdateHttp.ReadAsync(src, buf, cancel).ConfigureAwait(false);
                     if (read == 0) break;
                     await dst.WriteAsync(buf.AsMemory(0, read), cancel).ConfigureAwait(false);
                     hasher.AppendData(buf, 0, read);
@@ -91,94 +92,84 @@ internal static class LenovoUpdateDownloader
         }
     }
 
-    internal static (bool Started, string Message) VerifyAndInstall(
+    /// LN-22: the hash and the signature are checked off the window's thread (a package can be a gigabyte), and the file stays
+    /// open against writing, renaming and deleting from that check until the installer has it.
+    internal static async Task<(bool Started, string Message)> VerifyAndInstallAsync(
         LenovoPackage package,
         string filePath,
         string expectedSha256,
         Func<string, string, string[], int> confirm)
     {
+        const string onBattery = "Connect the power adapter before installing a BIOS or firmware update.";
         if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
             return (false, "The downloaded file could not be found.");
-
-        bool onBattery = OnBatteryForVerification != null
-            ? OnBatteryForVerification()
-            : SystemParameters.PowerLineStatus == PowerLineStatus.Offline;
-
-        if (package.IsBiosOrFirmware && onBattery)
-            return (false, "Connect the power adapter before installing a BIOS or firmware update.");
-
+        if (package.IsBiosOrFirmware && !OnAdapter()) return (false, onBattery);
         if (string.IsNullOrWhiteSpace(expectedSha256))
             return (false, "No checksum is available to verify this file.");
 
-        // Keep the file open against writing from the check until it is started.
-        using var lockStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-
-        string actualSha = Convert.ToHexString(SHA256.HashData(lockStream));
-        if (!actualSha.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            return (false, "The file no longer matches its SHA-256 checksum.");
-
-        var sig = VerifySignatureForVerification != null
-            ? VerifySignatureForVerification(filePath)
-            : VerifyAuthenticode(filePath);
-
-        if (!sig.Valid)
-            return (false, sig.Error);
-
-        string restartNote = package.Reboot switch
-        {
-            LenovoRebootType.Forced or LenovoRebootType.Bios => "A restart will follow.",
-            LenovoRebootType.Requested or LenovoRebootType.Delayed => "A restart may be needed.",
-            _ => "No restart is expected.",
-        };
-
-        string question;
-        string detail;
-        if (package.IsBiosOrFirmware)
-        {
-            question = $"Install BIOS or firmware update: {package.Title}?";
-            detail = $"File: {Path.GetFileName(filePath)}\nSigned by: {sig.Signer}\n\n"
-                + "Make sure the power adapter stays connected, close other programs, and do not interrupt the update. "
-                + restartNote;
-        }
-        else
-        {
-            question = $"Start installer: {package.Title}?";
-            detail = $"File: {Path.GetFileName(filePath)}\nSigned by: {sig.Signer}\n\n{restartNote}";
-        }
-
-        int choice = confirm(question, detail, ["Start installer", "Cancel"]);
-        if (choice != 0)
-            return (false, "Cancelled.");
-
-        if (LaunchForVerification != null)
-        {
-            bool ok = LaunchForVerification(filePath);
-            return ok ? (true, "Installer started.") : (false, "Installer could not be started.");
-        }
-
-        Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
-        return (true, "Installer started.");
-    }
-
-    internal static (bool Valid, string Signer, string Error) VerifyAuthenticode(string filePath)
-    {
-        int trust = VerifyTrust(filePath);
-        if (trust == unchecked((int)0x800B0100))
-            return (false, "", "The file is not digitally signed.");
-
-        string signer = "";
+        FileStream held = null;
         try
         {
-#pragma warning disable SYSLIB0057
-            var cert = X509Certificate.CreateFromSignedFile(filePath);
-#pragma warning restore SYSLIB0057
-            signer = Regex.Match(cert.Subject, @"CN=(""[^""]+""|[^,]+)").Groups[1].Value.Trim('"');
+            held = await Task.Run(() => new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read));
+            string actualSha = await Task.Run(() => Convert.ToHexString(SHA256.HashData(held)));
+            if (!actualSha.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                return (false, "The file no longer matches its SHA-256 checksum.");
+            var sig = await Task.Run(() => Signature(filePath));
+            if (!sig.Valid) return (false, sig.Error);
+
+            string restart = package.Reboot switch
+            {
+                LenovoRebootType.Forced or LenovoRebootType.Bios => "The PC restarts afterwards.",
+                LenovoRebootType.Requested or LenovoRebootType.Delayed => "It may ask for a restart.",
+                // The support site does not say whether a restart follows.
+                _ => package.State == LenovoPackageState.None ? "Lenovo does not say whether a restart follows." : "No restart is expected.",
+            };
+            string detail = $"File: {Path.GetFileName(filePath)}\nSigned by: {sig.Signer}\n\n";
+            int choice = package.IsBiosOrFirmware
+                ? confirm($"Install this BIOS or firmware update: {package.Title}?", detail
+                    + "Keep the power adapter connected, close every other program and do not interrupt it. " + restart, ["Start installer", "Cancel"])
+                : confirm($"Start the installer: {package.Title}?", detail + restart, ["Start installer", "Cancel"]);
+            if (choice != 0) return (false, "Cancelled.");
+            // The adapter may have been unplugged while the question was open.
+            if (package.IsBiosOrFirmware && !OnAdapter()) return (false, onBattery);
+#if DEBUG
+            if (LaunchForVerification != null)
+                return LaunchForVerification(filePath) ? (true, "Installer started.") : (false, "The installer could not be started.");
+#endif
+            using var started = Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+            return (true, "Installer started.");
         }
-        catch (CryptographicException) { }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return (false, "Cancelled.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return (false, ex.Message);
+        }
+        finally { held?.Dispose(); }
+    }
 
+    /// A firmware update needs the adapter seen as connected; an unknown power state is not good enough on a PC with a battery.
+    static bool OnAdapter()
+    {
+#if DEBUG
+        if (OnBatteryForVerification != null) return !OnBatteryForVerification();
+#endif
+        return SystemParameters.PowerLineStatus == PowerLineStatus.Online;
+    }
+
+    internal static (bool Valid, string Signer, string Error) Signature(string filePath)
+    {
+#if DEBUG
+        if (VerifySignatureForVerification != null) return VerifySignatureForVerification(filePath);
+#endif
+        int trust = MaintenanceApps.Verify(filePath);
+        if (trust is NotSigned or NoSignatureFormat)
+            return (false, "", "The file is not digitally signed, so Pathweft does not start it.");
         if (trust != 0)
-            return (false, signer, "The file's digital signature is not valid.");
-
+            return (false, "", "The file's digital signature is not valid, so Pathweft does not start it.");
+        string signer = MaintenanceApps.Signer(filePath);
         return (true, signer.Length > 0 ? signer : "a trusted publisher", "");
     }
 
@@ -209,50 +200,4 @@ internal static class LenovoUpdateDownloader
         string invalid = Regex.Escape(new string(Path.GetInvalidFileNameChars()));
         return Regex.Replace(name.Trim(), $@"([{invalid}]*\.+$)|([{invalid}]+)", "_");
     }
-
-    static int VerifyTrust(string file)
-    {
-        var fileInfo = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = file };
-        IntPtr info = Marshal.AllocHGlobal(Marshal.SizeOf<TrustFile>());
-        try
-        {
-            Marshal.StructureToPtr(fileInfo, info, false);
-            var data = new TrustData
-            {
-                Size = (uint)Marshal.SizeOf<TrustData>(),
-                UiChoice = 2,
-                RevocationChecks = 0,
-                UnionChoice = 1,
-                File = info,
-                StateAction = 0,
-                ProviderFlags = 0x1000 | 0x10,
-            };
-            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
-            return WinVerifyTrust(new IntPtr(-1), ref action, ref data);
-        }
-        finally
-        {
-            Marshal.DestroyStructure<TrustFile>(info);
-            Marshal.FreeHGlobal(info);
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct TrustFile { internal uint Size; [MarshalAs(UnmanagedType.LPWStr)] internal string Path; internal IntPtr Handle, Subject; }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct TrustData
-    {
-        internal uint Size;
-        internal IntPtr Policy, Sip;
-        internal uint UiChoice, RevocationChecks, UnionChoice;
-        internal IntPtr File;
-        internal uint StateAction;
-        internal IntPtr State, Url;
-        internal uint ProviderFlags, UiContext;
-        internal IntPtr Signature;
-    }
-
-    [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
-    static extern int WinVerifyTrust(IntPtr window, ref Guid action, ref TrustData data);
 }

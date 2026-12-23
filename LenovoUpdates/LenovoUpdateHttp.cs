@@ -12,6 +12,7 @@ internal static class LenovoUpdateHttp
 {
     internal const int MaxCatalogBytes = 8 * 1024 * 1024;
     internal const int MaxRedirects = 5;
+    static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(30);
 
     internal static bool IsAllowedUrl(string url, out Uri uri)
     {
@@ -57,17 +58,13 @@ internal static class LenovoUpdateHttp
             {
                 resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
             catch (HttpRequestException ex)
             {
-                throw new LenovoCatalogException(LenovoCatalogErrorKind.NoConnection, "Could not reach Lenovo's update server.", ex);
+                throw new LenovoCatalogException(LenovoCatalogErrorKind.NoConnection, "Could not reach Lenovo's server.", ex);
             }
-            catch (TaskCanceledException ex)
+            catch (OperationCanceledException ex) when (!cancel.IsCancellationRequested)
             {
-                throw new LenovoCatalogException(LenovoCatalogErrorKind.NoConnection, "Connection to Lenovo's update server timed out.", ex);
+                throw new LenovoCatalogException(LenovoCatalogErrorKind.NoConnection, "Lenovo's server did not answer in time.", ex);
             }
 
             if (IsRedirect(resp.StatusCode))
@@ -88,7 +85,7 @@ internal static class LenovoUpdateHttp
             if (resp.StatusCode == HttpStatusCode.NotFound)
             {
                 resp.Dispose();
-                throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "This machine type was not found in Lenovo's update catalogue.");
+                throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "Lenovo's server does not have this file.");
             }
 
             if (!resp.IsSuccessStatusCode)
@@ -121,7 +118,7 @@ internal static class LenovoUpdateHttp
         int total = 0;
         while (true)
         {
-            int read = await stream.ReadAsync(buffer, cancel).ConfigureAwait(false);
+            int read = await ReadAsync(stream, buffer, cancel).ConfigureAwait(false);
             if (read == 0) break;
             total += read;
             if (total > maxBytes)
@@ -129,6 +126,18 @@ internal static class LenovoUpdateHttp
             ms.Write(buffer, 0, read);
         }
         return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    /// One read of an answer's body: HttpClient's own limit ends with the headers, so a connection that goes quiet is given up here.
+    internal static async Task<int> ReadAsync(Stream stream, byte[] buffer, CancellationToken cancel)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(StallLimit);
+        try { return await stream.ReadAsync(buffer, limit.Token).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or HttpRequestException || ex is OperationCanceledException && !cancel.IsCancellationRequested)
+        {
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.NoConnection, "The connection to Lenovo's server was lost.", ex);
+        }
     }
 
     internal static XmlDocument LoadXmlSafe(string xml)

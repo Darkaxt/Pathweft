@@ -132,6 +132,10 @@ public partial class SettingsWindow
         ThermalsShortcut("Open quick controls", FileExplorer.Thermals.QuickControlsConfig.HotkeyKey, qc.Hotkey, FileExplorer.Thermals.QuickControlsConfig.HotkeyDefault);
 
         AddRtssSettings(v);
+        var hwinfo = ThermalsHelperCheck("Sensors for HWiNFO", ThermalsSettings.HwinfoKey, v.Hwinfo,
+            "Fan speeds and the battery's temperature as custom sensors in HWiNFO64, while it is installed");
+        // The helper removes them itself; this is for a helper that is not running.
+        hwinfo.Unchecked += (_, _) => new FileExplorer.Thermals.HwinfoPublisher().Clear();
 
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
         coolerHeading = ThermalsHeading("Cooler");

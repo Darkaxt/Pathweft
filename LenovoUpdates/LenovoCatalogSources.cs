@@ -30,7 +30,12 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
         string catalogUrl = $"{CatalogBaseUrl}/{machineType}_{osString}.xml";
 
         using var client = LenovoUpdateHttp.CreateClient(handlerFactory?.Invoke());
-        string catalogXml = await LenovoUpdateHttp.GetStringCappedAsync(client, catalogUrl, cancel).ConfigureAwait(false);
+        string catalogXml;
+        try { catalogXml = await LenovoUpdateHttp.GetStringCappedAsync(client, catalogUrl, cancel).ConfigureAwait(false); }
+        catch (LenovoCatalogException ex) when (ex.Kind == LenovoCatalogErrorKind.NotFound)
+        {
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "Lenovo's update catalogue has no list for this machine type and Windows version. The support site may have one.", ex);
+        }
 
         XmlDocument catalogDoc;
         try { catalogDoc = LenovoUpdateHttp.LoadXmlSafe(catalogXml); }
@@ -60,6 +65,7 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
         var packages = new LenovoPackage[total];
         int done = 0;
         int skipped = 0;
+        LenovoCatalogException lost = null;
         using var gate = new SemaphoreSlim(MaxConcurrency, MaxConcurrency);
 
         var tasks = new Task[total];
@@ -76,9 +82,9 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
                     if (pkg != null) packages[index] = pkg;
                     else Interlocked.Increment(ref skipped);
                 }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    if (ex is LenovoCatalogException { Kind: LenovoCatalogErrorKind.NoConnection } gone) Volatile.Write(ref lost, gone);
                     Interlocked.Increment(ref skipped);
                 }
                 finally
@@ -91,6 +97,8 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
         }
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
+        // The connection went away before any package was read: that is no connection, not an empty list.
+        if (skipped == total && lost != null) throw lost;
         return new LenovoCatalogResult(packages.Where(p => p != null).ToArray(), skipped, Name);
     }
 
@@ -178,12 +186,10 @@ internal sealed class PcSupportCatalogSource(Func<HttpMessageHandler> handlerFac
             throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's support site returned an unreadable answer.", ex);
         }
 
-        var items = root?["body"]?["DownloadItems"] as JsonArray;
-        if (items == null)
-        {
-            progress?.Report((1, 1));
-            return new LenovoCatalogResult([], 0, Name);
-        }
+        if (root is not JsonObject answer)
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's support site returned an unexpected answer.");
+        if ((answer["body"] as JsonObject)?["DownloadItems"] is not JsonArray items)
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "Lenovo's support site lists nothing for this machine type.");
 
         var packages = new List<LenovoPackage>();
         int skipped = 0;
@@ -191,9 +197,9 @@ internal sealed class PcSupportCatalogSource(Func<HttpMessageHandler> handlerFac
         foreach (var node in items)
         {
             cancel.ThrowIfCancellationRequested();
-            if (node == null || !IsCompatible(node, osString)) continue;
             try
             {
+                if (node == null || !IsCompatible(node, osString)) continue;
                 var pkg = ParsePackage(node);
                 if (pkg != null) packages.Add(pkg);
                 else skipped++;

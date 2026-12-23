@@ -177,7 +177,7 @@ internal sealed class LenovoHost : ILenovoHost
                 energy = null;
                 throw new InvalidOperationException("Lenovo's energy driver refused the request (error " + error + ")");
             }
-            return returned >= outputSize ? output : null;
+            return returned >= LaptopControl.BatteryFirstUseAt + 2 ? output : null;
         }
     }
 

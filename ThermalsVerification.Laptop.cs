@@ -115,6 +115,7 @@ public partial class MainWindow
         {
             await VerifyLaptopAbsent(root, exe, check);
             await VerifyLaptopModes(root, exe, check);
+            await VerifyLaptopBattery(root, exe, check);
             await VerifyLaptopSwitches(root, exe, check);
             await VerifyLaptopPresets(root, exe, check);
             await VerifyLaptopAutomatic(root, exe, check);
@@ -126,6 +127,16 @@ public partial class MainWindow
             await VerifyLaptopTiles(check);
         }
         finally { NetworkClient.AbsentFor = absent; }
+    }
+
+    /// LN-23: the battery block of Lenovo's driver, through the service: number 1 is empty and left out.
+    static async Task VerifyLaptopBattery(string root, string exe, Action<bool, string> check)
+    {
+        var state = LaptopFixture();
+        state["energy"]["battery"] = new JsonArray(new JsonObject { ["temperature_c"] = 31.5, ["manufactured"] = "2024-03-15", ["first_used"] = "2024-06-01" }, new JsonObject());
+        using var t = new LaptopTrial(root, exe, "battery", state);
+        var blocks = FileExplorer.Battery.BatteryReader.ParseLenovoBlocks(await t.Ask("laptop_battery"));
+        check(blocks is [{ TemperatureC: 31.5, Manufactured: "2024-03-15", FirstUsed: "2024-06-01" }], "LN-23 the service reads the battery's temperature and dates from Lenovo's driver and leaves an empty one out");
     }
 
     static async Task VerifyLaptopAbsent(string root, string exe, Action<bool, string> check)

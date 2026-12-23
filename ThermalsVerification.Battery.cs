@@ -87,8 +87,12 @@ public partial class MainWindow
         check(allTime == t0.AddMinutes(-20) && sinceStart == t0.AddMinutes(-5),
             "LN-23 on battery since stops at adapter event and respects last-start switch");
 
+        check(BatteryReader.ComputeOnBatterySince([(t0.AddMinutes(-20), false)], true, lastStart) == lastStart
+            && BatteryReader.ComputeOnBatterySince([(t0.AddMinutes(-20), true)], true, lastStart) == null,
+            "LN-23 a PC started on battery counts from the start; one started on the adapter counts nothing");
+
         // LN-23: service fake battery block parsing
-        using var doc = JsonDocument.Parse("{\"battery\":[{\"temperature_c\":32.5,\"manufactured\":\"2024-03-15\",\"first_used\":null}]}");
+        using var doc = JsonDocument.Parse("{\"batteries\":[{\"temperature_c\":32.5,\"manufactured\":\"2024-03-15\",\"first_used\":null}]}");
         var blocks = BatteryReader.ParseLenovoBlocks(doc.RootElement);
         check(blocks.Length == 1 && blocks[0].TemperatureC == 32.5 && blocks[0].Manufactured == "2024-03-15" && blocks[0].FirstUsed == null,
             "LN-23 service battery block parses temperature, dates and nulls");

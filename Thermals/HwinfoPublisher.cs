@@ -18,7 +18,7 @@ internal sealed class HwinfoPublisher : IDisposable
     readonly string root;
     long nextWrite;
     bool written;
-    bool namesWritten;
+    string names;
 
     internal HwinfoPublisher(string rootPath = null)
     {
@@ -48,25 +48,30 @@ internal sealed class HwinfoPublisher : IDisposable
         nextWrite = now + IntervalMs;
         if (!RootExists()) return;
 
+        var values = new List<(string Key, string Name, object Value, RegistryValueKind Kind)>();
+        for (int i = 0; i < (fans?.Length ?? 0); i++)
+            if (fans[i].Rpm is double rpm and >= 0)
+                values.Add(("Fan" + i, string.IsNullOrWhiteSpace(fans[i].Name) ? $"Fan {i + 1}" : fans[i].Name, (int)Math.Round(rpm), RegistryValueKind.DWord));
+        if (batteryTempC is double celsius)
+            values.Add(("Temp0", "Battery Temperature", celsius.ToString("0.0", CultureInfo.InvariantCulture), RegistryValueKind.String));
+        // A fan or battery that is gone must not stay in HWiNFO with its last value.
+        string set = string.Join("\n", values.Select(v => v.Key + "=" + v.Name));
+        if (set != names)
+        {
+            if (written) Clear();
+            nextWrite = now + IntervalMs;
+        }
+        if (values.Count == 0) return;
         try
         {
-            if (fans != null)
-            {
-                int index = 0;
-                foreach (var fan in fans)
-                {
-                    if (fan.Rpm is not double rpm || rpm < 0) continue;
-                    string name = string.IsNullOrWhiteSpace(fan.Name) ? $"Fan {index}" : fan.Name;
-                    WriteSensor("Fan", index, name, (int)Math.Round(rpm), RegistryValueKind.DWord);
-                    index++;
-                }
-            }
-            string tempText = batteryTempC.HasValue
-                ? batteryTempC.Value.ToString("0.0", CultureInfo.InvariantCulture)
-                : string.Empty;
-            WriteSensor("Temp", 0, "Battery Temperature", tempText, RegistryValueKind.String);
             written = true;
-            namesWritten = true;
+            foreach (var v in values)
+            {
+                using var key = Registry.CurrentUser.CreateSubKey($@"{GroupKeyPath}\{v.Key}");
+                key.SetValue("Value", v.Value, v.Kind);
+                if (set != names) key.SetValue("Name", v.Name, RegistryValueKind.String);
+            }
+            names = set;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
     }
@@ -75,7 +80,7 @@ internal sealed class HwinfoPublisher : IDisposable
     internal void Clear()
     {
         written = false;
-        namesWritten = false;
+        names = null;
         nextWrite = 0;
         try
         {
@@ -95,14 +100,5 @@ internal sealed class HwinfoPublisher : IDisposable
             return key != null;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return false; }
-    }
-
-    void WriteSensor(string type, int index, string name, object value, RegistryValueKind kind)
-    {
-        using var key = Registry.CurrentUser.CreateSubKey($@"{GroupKeyPath}\{type}{index}");
-        if (key == null) return;
-        key.SetValue("Value", value, kind);
-        if (!namesWritten || key.GetValue("Name") == null)
-            key.SetValue("Name", name, RegistryValueKind.String);
     }
 }

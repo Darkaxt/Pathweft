@@ -38,7 +38,9 @@ internal sealed class LenovoUpdatesView : Grid
     readonly MaintenanceStatusBar statusBar;
 
     readonly Dictionary<string, (string Path, string Sha256)> downloaded = new(StringComparer.OrdinalIgnoreCase);
-    readonly Dictionary<string, CancellationTokenSource> downloadStops = new(StringComparer.OrdinalIgnoreCase);
+    // A running download keeps its own bar and Stop, which move to the package's new row when the list is drawn again.
+    readonly Dictionary<string, (CancellationTokenSource Stop, Grid Row, ProgressBar Bar)> active = new(StringComparer.OrdinalIgnoreCase);
+    bool installing;
 
     LenovoUpdatesSettings settings;
     LenovoPackage[] allPackages = [];
@@ -48,8 +50,6 @@ internal sealed class LenovoUpdatesView : Grid
     CancellationTokenSource searchStop;
     Task searchTask = Task.CompletedTask;
 
-    internal event Action Changed;
-    internal bool Busy => searchingNow || downloadStops.Count > 0;
 
     internal LenovoUpdatesView()
     {
@@ -87,6 +87,9 @@ internal sealed class LenovoUpdatesView : Grid
             if (settings.Source == next) return;
             settings.Source = next;
             settings.Save(ProfileDir());
+            allPackages = [];
+            searched = false;
+            Render();
             StartSearch();
         };
         top.Children.Add(catalogCombo);
@@ -98,6 +101,7 @@ internal sealed class LenovoUpdatesView : Grid
 
         searchBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(searchBox, "Filter Lenovo packages");
+        searchBox.Tag = "Filter";
         searchBox.ToolTip = "Filter by title, description, category or file name";
         searchBox.TextChanged += (_, _) => Render();
         top.Children.Add(searchBox);
@@ -190,8 +194,7 @@ internal sealed class LenovoUpdatesView : Grid
     {
         disposed = true;
         searchStop?.Cancel();
-        foreach (var cts in downloadStops.Values) cts.Cancel();
-        downloadStops.Clear();
+        foreach (var download in active.Values) download.Stop.Cancel();
     }
 
     void ShowTab(string name)
@@ -233,7 +236,6 @@ internal sealed class LenovoUpdatesView : Grid
         searchBar.IsIndeterminate = true;
         searchText.Text = settings.Source == "pcsupport" ? "Searching Lenovo support site…" : "Searching Lenovo update catalogue…";
         status.Text = searchText.Text;
-        Changed?.Invoke();
 
         try
         {
@@ -266,6 +268,9 @@ internal sealed class LenovoUpdatesView : Grid
             if (skippedCount > 0)
                 pills.Add(new($"{skippedCount} left out", "TransferWarn"));
 
+            int unknown = allPackages.Count(p => p.State == LenovoPackageState.Unknown);
+            if (unknown > 0) pills.Add(new($"{unknown} can't tell", "Muted"));
+
             string msg = skippedCount > 0
                 ? $"Found {allPackages.Length} packages; {skippedCount} unreadable or hosted elsewhere were left out."
                 : $"Found {allPackages.Length} packages.";
@@ -291,13 +296,20 @@ internal sealed class LenovoUpdatesView : Grid
                 status.Text = title + ".";
             }
         }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
+        {
+            if (stop == searchStop && !disposed)
+            {
+                ShowError("Lenovo's answer could not be read", ex.Message);
+                status.Text = "Lenovo's answer could not be read.";
+            }
+        }
         finally
         {
             if (stop == searchStop)
             {
                 searchingNow = false;
                 searching.Visibility = Visibility.Collapsed;
-                if (!disposed) Changed?.Invoke();
             }
         }
     }
@@ -354,7 +366,9 @@ internal sealed class LenovoUpdatesView : Grid
                 ? "Not searched yet."
                 : activeTab == "Updates" && settings.Source == "pcsupport"
                     ? "The Lenovo support site does not include detection rules. Open All packages to browse available versions."
-                    : "No packages match.";
+                    : activeTab == "Updates" && query.Length == 0
+                        ? "Nothing to update. Packages Pathweft can't judge are under All packages."
+                        : "No packages match.";
         }
     }
 
@@ -377,17 +391,6 @@ internal sealed class LenovoUpdatesView : Grid
         var rowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(rowActions, Dock.Right);
 
-        var rowProgress = new Grid { Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-        rowProgress.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        rowProgress.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        var bar = new ProgressBar { Height = 4, Maximum = 100, VerticalAlignment = VerticalAlignment.Center };
-        bar.SetResourceReference(Control.ForegroundProperty, "Accent");
-        var stopBtn = new Button { Content = "Stop", MinHeight = 24, Margin = new(8, 0, 0, 0) };
-        stopBtn.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        SetColumn(stopBtn, 1);
-        rowProgress.Children.Add(bar);
-        rowProgress.Children.Add(stopBtn);
-
         if (!string.IsNullOrEmpty(pkg.ReadmeUrl))
         {
             var readmeBtn = new Button { Content = "Read me", MinHeight = 28, Margin = new(0, 0, 6, 0) };
@@ -397,12 +400,23 @@ internal sealed class LenovoUpdatesView : Grid
             rowActions.Children.Add(readmeBtn);
         }
 
-        if (downloaded.TryGetValue(pkg.HideKey, out var dl))
+        bool running = active.TryGetValue(pkg.HideKey, out var download);
+        if (running) { } // its bar and Stop are below
+        else if (downloaded.TryGetValue(pkg.HideKey, out var dl) && !pkg.IsInstaller)
+        {
+            var showBtn = new Button { Content = "Open folder", MinHeight = 28, Margin = new(0, 0, 6, 0), ToolTip = "This package is not an installer; open it yourself" };
+            showBtn.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(showBtn, "Open the folder of " + pkg.Title);
+            showBtn.Click += (_, _) => OpenFolder(dl.Path);
+            rowActions.Children.Add(showBtn);
+        }
+        else if (dl.Path != null)
         {
             var installBtn = new Button { Content = "Install…", MinHeight = 28, Margin = new(0, 0, 6, 0) };
             installBtn.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(installBtn, "Install " + pkg.Title);
-            installBtn.Click += (_, _) => InstallPackage(pkg, dl.Path, dl.Sha256);
+            installBtn.IsEnabled = !installing;
+            installBtn.Click += (_, _) => _ = InstallPackageAsync(pkg, dl.Path, dl.Sha256);
             rowActions.Children.Add(installBtn);
         }
         else if (pkg.HasChecksum)
@@ -410,7 +424,7 @@ internal sealed class LenovoUpdatesView : Grid
             var dlBtn = new Button { Content = "Download", MinHeight = 28, Margin = new(0, 0, 6, 0) };
             dlBtn.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(dlBtn, "Download " + pkg.Title);
-            dlBtn.Click += (_, _) => _ = DownloadPackageAsync(pkg, dlBtn, rowProgress, bar, stopBtn);
+            dlBtn.Click += (_, _) => _ = DownloadPackageAsync(pkg);
             rowActions.Children.Add(dlBtn);
         }
         else
@@ -471,37 +485,44 @@ internal sealed class LenovoUpdatesView : Grid
         }
 
         root.Children.Add(pills);
-        root.Children.Add(rowProgress);
+        if (running)
+        {
+            (download.Row.Parent as Panel)?.Children.Remove(download.Row);
+            root.Children.Add(download.Row);
+        }
         return card;
     }
 
-    async Task DownloadPackageAsync(LenovoPackage pkg, Button dlBtn, Grid rowProgress, ProgressBar bar, Button stopBtn)
+    async Task DownloadPackageAsync(LenovoPackage pkg)
     {
-        if (downloadStops.ContainsKey(pkg.HideKey)) return;
-        var cts = new CancellationTokenSource();
-        downloadStops[pkg.HideKey] = cts;
-        dlBtn.IsEnabled = false;
-        rowProgress.Visibility = Visibility.Visible;
-        bar.Value = 0;
-        RoutedEventHandler onStop = (_, _) => cts.Cancel();
-        stopBtn.Click += onStop;
-        Changed?.Invoke();
-
+        if (disposed || active.ContainsKey(pkg.HideKey)) return;
+        using var stop = new CancellationTokenSource();
+        var bar = new ProgressBar { Height = 4, Maximum = 100, VerticalAlignment = VerticalAlignment.Center };
+        bar.SetResourceReference(Control.ForegroundProperty, "Accent");
+        var stopButton = new Button { Content = "Stop", MinHeight = 24, Margin = new(8, 0, 0, 0) };
+        stopButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(stopButton, "Stop downloading " + pkg.Title);
+        stopButton.Click += (_, _) => { stopButton.IsEnabled = false; stop.Cancel(); };
+        SetColumn(stopButton, 1);
+        var row = new Grid { Margin = new(0, 6, 0, 0), Children = { bar, stopButton } };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        active[pkg.HideKey] = (stop, row, bar);
+        error.Visibility = Visibility.Collapsed;
+        Render();
         try
         {
             var progress = new Progress<(long Received, long Total)>(p =>
             {
-                if (disposed) return;
                 bar.IsIndeterminate = p.Total <= 0;
                 if (p.Total > 0) bar.Value = Math.Min(100, p.Received * 100.0 / p.Total);
             });
-            var (path, sha) = await LenovoUpdateDownloader.DownloadAsync(pkg, settings.EffectiveDownloadFolder(), progress, cts.Token, HandlerForDownload());
-            if (!disposed)
-            {
-                downloaded[pkg.HideKey] = (path, sha);
-                status.Text = $"Downloaded {pkg.Title} to {path}.";
-                Render();
-            }
+            string folder = settings.EffectiveDownloadFolder();
+            var token = stop.Token;
+            // Off the window's thread from its first step: the folder may be on a slow drive.
+            var (path, sha) = await Task.Run(() => LenovoUpdateDownloader.DownloadAsync(pkg, folder, progress, token, HandlerForDownload()));
+            downloaded[pkg.HideKey] = (path, sha);
+            if (!disposed) status.Text = $"Downloaded {pkg.Title} to {path}.";
         }
         catch (OperationCanceledException)
         {
@@ -517,35 +538,45 @@ internal sealed class LenovoUpdatesView : Grid
         }
         finally
         {
-            stopBtn.Click -= onStop;
-            downloadStops.Remove(pkg.HideKey);
-            cts.Dispose();
-            if (!disposed)
-            {
-                rowProgress.Visibility = Visibility.Collapsed;
-                dlBtn.IsEnabled = true;
-                Changed?.Invoke();
-            }
+            active.Remove(pkg.HideKey);
+            if (!disposed) Render();
         }
     }
 
-    void InstallPackage(LenovoPackage pkg, string filePath, string sha256)
+    // One installer at a time, each from its own click (LN-22).
+    async Task InstallPackageAsync(LenovoPackage pkg, string filePath, string sha256)
     {
-        var (started, message) = LenovoUpdateDownloader.VerifyAndInstall(
-            pkg,
-            filePath,
-            sha256,
-            (q, d, b) => PromptDialog.Choose(Window.GetWindow(this), q, d, b));
-        if (!started && message != "Cancelled.")
-            ShowError("Could not start installer", message);
-        status.Text = message;
+        if (installing || disposed) return;
+        installing = true;
+        error.Visibility = Visibility.Collapsed;
+        status.Text = $"Checking {pkg.Title}…";
+        Render();
+        try
+        {
+            var (started, message) = await LenovoUpdateDownloader.VerifyAndInstallAsync(pkg, filePath, sha256,
+                (question, detail, buttons) => disposed ? 1 : PromptDialog.Choose(Window.GetWindow(this), question, detail, buttons));
+            if (disposed) return;
+            if (!started && message != "Cancelled.") ShowError("The installer was not started", message);
+            status.Text = message;
+        }
+        finally
+        {
+            installing = false;
+            if (!disposed) Render();
+        }
+    }
+
+    static void OpenFolder(string path)
+    {
+        try { Process.Start(new ProcessStartInfo(Path.GetDirectoryName(path)) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     static void OpenBrowser(string url)
     {
         if (!LenovoUpdateHttp.IsAllowedUrl(url, out _)) return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception) { }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     string ProfileDir()

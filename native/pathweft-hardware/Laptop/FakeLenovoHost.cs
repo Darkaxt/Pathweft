@@ -141,7 +141,7 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
     {
         var state = Ready("energy");
         if (state["energy"] is not JsonObject e) throw new WmiUnavailableException("no energy driver (fake)");
-        if (code != 0x83102138 || outputSize < 19 || e["battery"] is not JsonArray list || input >= list.Count || list[(int)input] is not JsonObject b) return null;
+        if (code != LaptopControl.BatteryCode || outputSize != LaptopControl.BatteryBlockSize || e["battery"] is not JsonArray list || input >= list.Count || list[(int)input] is not JsonObject b) return null;
         var block = new byte[outputSize];
         ushort temp = b["temperature"] is JsonValue tv && tv.TryGetValue<int>(out int ti) ? (ushort)ti
             : b["temperature_c"] is JsonValue tc && tc.TryGetValue<double>(out double td) ? (ushort)Math.Round(td * 10.0 + 2731.6) : (ushort)0;
@@ -152,9 +152,9 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
                 return (ushort)(((d.Year - 1980) << 9) | (d.Month << 5) | d.Day);
             return 0;
         }
-        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(13, 2), temp);
-        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(15, 2), EncodeDate(b["manufactured"]));
-        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(17, 2), EncodeDate(b["first_used"]));
+        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(14), temp);
+        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(16), EncodeDate(b["manufactured"]));
+        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(18), EncodeDate(b["first_used"]));
         return block;
     }
 

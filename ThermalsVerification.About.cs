@@ -73,6 +73,11 @@ public partial class MainWindow
                 }));
             check(redir.Outcome == WarrantyOutcome.MissingAnswer, "LN-24 warranty redirect to another host is refused");
 
+            var shape = await LenovoWarranty.LookupAsync("FAKE-SN-001", "82XX", false,
+                new FakeWarrantyHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"code\":0,\"data\":\"none\"}", Encoding.UTF8, "application/json") }));
+            check(shape.Outcome == WarrantyOutcome.MissingAnswer && LenovoWarranty.IsChineseMachine("Legion Y9000P") && !LenovoWarranty.IsChineseMachine("Legion Test 16ABC8"),
+                "LN-24 an answer of another shape is said to be unreadable; China's service is only for the models sold there");
+
             Uri opened = null;
             about.OpenUrlForVerification = u => opened = u;
             about.OpenSupportForVerification();
@@ -105,6 +110,12 @@ public partial class MainWindow
             using (var temp0 = Registry.CurrentUser.OpenSubKey($@"{pub.GroupKeyPath}\Temp0"))
                 check(Equals(fan0?.GetValue("Value"), 2400) && Equals(temp0?.GetValue("Value"), "33.5"),
                     "LN-25 HWiNFO writes fan speed and battery temperature under Pathweft key");
+
+            // A fan that went away does not stay with its last value
+            pub.Update(4000, true, fans[..1], 33.5);
+            using (var fan1 = Registry.CurrentUser.OpenSubKey($@"{pub.GroupKeyPath}\Fan1"))
+            using (var fan0 = Registry.CurrentUser.OpenSubKey($@"{pub.GroupKeyPath}\Fan0"))
+                check(fan1 == null && Equals(fan0?.GetValue("Name"), "CPU Fan"), "LN-25 a fan that is gone is removed from HWiNFO's sensors");
 
             // Switch off -> deletes Pathweft key only, keeps sibling
             pub.Update(5000, false, fans, 33.5);

@@ -11,7 +11,7 @@ namespace FileExplorer;
 // #48 WU-01..WU-09: Maintenance → Windows Update. The page shows at once and searches afterwards; changes go through
 // the administrator session's maintenance worker. Available, Installed and Hidden come from one search, History from WUA's history.
 // S166: the Policies tab (WU-07), the offline scan source (WU-08), and manual download with install from folder (WU-09).
-internal sealed class WindowsUpdateView : Grid
+internal sealed partial class WindowsUpdateView : Grid
 {
     internal event Action Changed;
     internal static readonly string[] Tabs=["Available","Installed","Hidden","History","Policies"];
@@ -22,10 +22,9 @@ internal sealed class WindowsUpdateView : Grid
     }
     sealed class PolicyParts{internal Border Now,Saved,Recommended;internal Button[] Choices;internal Button Apply,Restore;internal TextBlock Detail;internal ComboBox Day,Hour;}
     Border tabStrip;readonly Button[] tabButtons=new Button[Tabs.Length];readonly TextBlock[] tabCounts=new TextBlock[Tabs.Length];
-    readonly Button windowsSource=new(){Content="Windows Update"},microsoftSource=new(){Content="Microsoft Update"},offlineSource=new(){Content="Offline scan"},lenovoSource=new(){Content="Lenovo"};
+    readonly Button windowsSource=new(){Content="Windows Update"},microsoftSource=new(){Content="Microsoft Update"},offlineSource=new(){Content="Offline scan"};
     readonly StackPanel options=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,6)};
     readonly StackPanel banners=new();
-    LenovoUpdatesView lenovoView;bool lenovoMode;
     readonly Button searchAgain=new(){Content="Search again",MinHeight=30,Margin=new(8,0,0,0)};
     readonly CheckBox superseded=new(){Content="Include superseded updates",VerticalAlignment=VerticalAlignment.Center,Margin=new(10,0,0,0)};
     readonly CheckBox manual=new(){Content="Manual download",VerticalAlignment=VerticalAlignment.Center,Margin=new(10,0,0,0)};
@@ -85,7 +84,7 @@ internal sealed class WindowsUpdateView : Grid
     // WU-07: the state chosen on each policy card before Apply; WU-09: the folder the review card installs from.
     readonly Dictionary<string,string> policyChoice=new();readonly Dictionary<string,PolicyParts> policyCards=new();
     bool policyBusy;Task policyTask=Task.CompletedTask;string pendingFolder;
-    internal bool Busy=>searchingNow||operating||policyBusy||(lenovoView?.Busy??false);
+    internal bool Busy=>searchingNow||operating||policyBusy;
     internal int AvailableCount=>found?.Available.Length??0;
     internal (string Group,int Count)[] GroupCounts=>found==null?[]:WindowsUpdate.Groups.Select(g=>(g,found.Available.Count(u=>u.Group==g))).Where(x=>x.Item2>0).ToArray();
     internal bool Searched=>searched;
@@ -103,14 +102,12 @@ internal sealed class WindowsUpdateView : Grid
         modePill.Content=modeChips;modePill.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(modePill,"Update policies now in effect");
         modePill.ToolTip="The update policies now in effect. Click to change them on the Policies tab.";modePill.Click+=(_,_)=>ShowTab("Policies");
         AutomationProperties.SetName(windowsSource,"Search Windows Update");AutomationProperties.SetName(microsoftSource,"Search Microsoft Update");AutomationProperties.SetName(offlineSource,"Search with the offline scan file");
-        AutomationProperties.SetName(lenovoSource,"Search Lenovo updates");
         windowsSource.ToolTip="Updates for Windows, its drivers and Microsoft Defender";
         microsoftSource.ToolTip="Windows Update and updates for other Microsoft products, such as Office";
         offlineSource.ToolTip="Search with Microsoft's offline scan file (about 700 MB, downloaded again only when Microsoft publishes a newer one) instead of the Windows Update servers. "+
             "It finds security updates without contacting Windows Update; install what it finds with Manual download.";
-        lenovoSource.ToolTip="Drivers, software and firmware from Lenovo for this PC";
-        lenovoSource.Visibility=LenovoMachine.Read().IsLenovo?Visibility.Visible:Visibility.Collapsed;
-        windowsSource.Click+=(_,_)=>ChooseSource("wu");microsoftSource.Click+=(_,_)=>ChooseSource("mu");offlineSource.Click+=(_,_)=>ChooseSource("offline");lenovoSource.Click+=(_,_)=>ChooseSource("lenovo");
+        BuildLenovoSource();
+        windowsSource.Click+=(_,_)=>ChooseSource("wu");microsoftSource.Click+=(_,_)=>ChooseSource("mu");offlineSource.Click+=(_,_)=>ChooseSource("offline");
         searchAgain.SetResourceReference(StyleProperty,"AuxiliaryAction");searchAgain.Click+=(_,_)=>StartSearch();
         superseded.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");superseded.IsChecked=Settings.WindowsUpdateSuperseded;
         superseded.ToolTip="Also list updates a newer update may already replace. Off by default.";
@@ -243,35 +240,9 @@ internal sealed class WindowsUpdateView : Grid
 
     void ChooseSource(string source)
     {
-        if(source=="lenovo")
-        {
-            if(lenovoMode)return;
-            lenovoMode=true;
-            if(lenovoView==null)
-            {
-                lenovoView=new LenovoUpdatesView();lenovoView.Changed+=()=>Changed?.Invoke();
-                SetRow(lenovoView,1);SetRowSpan(lenovoView,6);Children.Add(lenovoView);
-            }
-            SetWindowsUpdateVisible(false);lenovoView.Visibility=Visibility.Visible;
-            UpdateSource();lenovoView.EnsureSearched();Changed?.Invoke();
-            return;
-        }
-        bool leavingLenovo=lenovoMode;
-        if(lenovoMode)
-        {
-            lenovoMode=false;
-            if(lenovoView!=null)lenovoView.Visibility=Visibility.Collapsed;
-            SetWindowsUpdateVisible(true);
-        }
-        if(!leavingLenovo&&Settings.WindowsUpdateSource==source)return;
+        bool back=LeaveLenovo();
+        if(Settings.WindowsUpdateSource==source){if(back)EnsureSearched();return;}
         Settings.WindowsUpdateSource=source;Settings.Save();UpdateSource();StartSearch();
-    }
-    void SetWindowsUpdateVisible(bool visible)
-    {
-        var v=visible?Visibility.Visible:Visibility.Collapsed;
-        tabStrip.Visibility=v;searchAgain.Visibility=v;options.Visibility=v;intro.Visibility=v;
-        banners.Visibility=v;scroll.Visibility=v;actions.Visibility=v;statusBar.Root.Visibility=v;
-        if(!visible){review.Visibility=Visibility.Collapsed;operation.Visibility=Visibility.Collapsed;}
     }
     void UpdateSource()
     {
@@ -543,7 +514,7 @@ internal sealed class WindowsUpdateView : Grid
         // WU-05: Uninstall only when every checked update is removable.
         uninstall.IsEnabled=idle&&picked.Length>0&&picked.All(u=>u.Uninstallable&&u.Kb.StartsWith("KB",StringComparison.Ordinal)&&u.Kb.Length>2);
         uninstall.ToolTip=picked.Length>0&&!picked.All(u=>u.Uninstallable)?"Some selected updates cannot be uninstalled":"Remove the selected updates with Windows' own wusa";
-        selectAll.IsEnabled=clear.IsEnabled=idle;searchAgain.IsEnabled=windowsSource.IsEnabled=microsoftSource.IsEnabled=offlineSource.IsEnabled=superseded.IsEnabled=manual.IsEnabled=!operating&&!policyBusy&&!disposed;
+        selectAll.IsEnabled=clear.IsEnabled=idle;searchAgain.IsEnabled=windowsSource.IsEnabled=microsoftSource.IsEnabled=offlineSource.IsEnabled=lenovoSource.IsEnabled=superseded.IsEnabled=manual.IsEnabled=!operating&&!policyBusy&&!disposed;
         register.IsEnabled=unregister.IsEnabled=idle;restartNow.IsEnabled=!operating;
         freeDownloads.Visibility=!policies&&!historyTab&&downloadsSize!=0?Visibility.Visible:Visibility.Collapsed;freeDownloads.IsEnabled=idle;
         freeDownloads.Content=downloadsSize is >0?$"Free {MainWindow.Fmt(downloadsSize.Value)} of update downloads…":"Free update downloads…";
@@ -982,8 +953,6 @@ internal sealed class WindowsUpdateView : Grid
     internal string RowReasonForVerification(string id)=>rows.TryGetValue(id,out var row)?row.Reason?.Text??"":"";
     internal string ActiveTabForVerification=>tab;
     internal string SourceTagForVerification=>lenovoSource.Tag as string=="on"?"lenovo":windowsSource.Tag as string=="on"?"wu":microsoftSource.Tag as string=="on"?"mu":offlineSource.Tag as string=="on"?"offline":"";
-    internal LenovoUpdatesView LenovoViewForVerification=>lenovoView;
-    internal bool LenovoSourceShownForVerification=>lenovoSource.Visibility==Visibility.Visible;
     internal Func<string,string> FolderForVerification;
     internal (string Edition,int Build,bool Home)? EditionForVerification;
     internal Task PolicyTaskForVerification=>policyTask;

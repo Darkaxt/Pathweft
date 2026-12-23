@@ -139,12 +139,12 @@ internal static class LenovoUpdateRules
     static RuleValue EvalDriver(XmlElement node, LenovoMachineFacts facts, bool detectInstall)
     {
         var hwIds = node.SelectNodes("HardwareID")?.OfType<XmlNode>().Select(n => n.InnerText?.Trim() ?? "").Where(s => s.Length > 0).ToArray() ?? [];
-        if (hwIds.Length == 0) return RuleValue.Unknown;
+        if (hwIds.Length == 0 || facts.Drivers == null) return RuleValue.Unknown;
 
         DateTime? ruleDate = DateTime.TryParse(node.SelectSingleNode("Date")?.InnerText, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
         Version ruleVer = Version.TryParse(KeepVersionChars(node.SelectSingleNode("Version")?.InnerText), out var v) ? v : null;
 
-        var driver = (facts.Drivers ?? []).FirstOrDefault(di => hwIds.Any(id =>
+        var driver = facts.Drivers.FirstOrDefault(di => hwIds.Any(id =>
             di.DeviceId.StartsWith(id, StringComparison.OrdinalIgnoreCase)
             || di.HardwareId.StartsWith(id, StringComparison.OrdinalIgnoreCase)));
 
@@ -155,6 +155,8 @@ internal static class LenovoUpdateRules
             newerAvailable = ruleDate.Value >= driver.Date.Value && ruleVer > driver.Version;
         else if (ruleVer != null && driver.Version != null)
             newerAvailable = ruleVer > driver.Version;
+        else if (ruleVer != null || detectInstall)
+            return RuleValue.Unknown; // there is a driver, but nothing to compare it by
 
         bool result = detectInstall ? newerAvailable : !newerAvailable;
         return result ? RuleValue.Yes : RuleValue.No;
@@ -163,8 +165,8 @@ internal static class LenovoUpdateRules
     static RuleValue EvalPnPId(XmlElement node, LenovoMachineFacts facts)
     {
         string hwId = node.InnerText?.Trim();
-        if (string.IsNullOrEmpty(hwId)) return RuleValue.Unknown;
-        bool exists = (facts.Drivers ?? []).Any(di =>
+        if (string.IsNullOrEmpty(hwId) || facts.Drivers == null) return RuleValue.Unknown;
+        bool exists = facts.Drivers.Any(di =>
             di.DeviceId.StartsWith(hwId, StringComparison.OrdinalIgnoreCase)
             || di.HardwareId.StartsWith(hwId, StringComparison.OrdinalIgnoreCase));
         return exists ? RuleValue.Yes : RuleValue.No;
@@ -215,7 +217,7 @@ internal static class LenovoUpdateRules
             installedText = installedText.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? installedText;
 
         if (!Version.TryParse(installedText, out var installedVer))
-            return RuleValue.No;
+            return RuleValue.Unknown;
 
         bool match = detectInstall ? ruleVer > installedVer : ruleVer <= installedVer;
         return match ? RuleValue.Yes : RuleValue.No;

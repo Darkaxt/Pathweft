@@ -42,12 +42,12 @@ internal static class LenovoUpdatesVerification
             Os: LenovoOs.Windows11,
             WindowsBuild: 26100,
             CpuAddressWidth: 64,
-            BiosPrefix: "J2CN",
+            BiosPrefix: "ZZCN",
             BiosVersion: 40,
             Drivers:
             [
-                new LenovoDriverInfo(@"PCI\VEN_10DE&DEV_2800", @"PCI\VEN_10DE&DEV_2800&SUBSYS_0001", new Version(31, 0, 15, 0), new DateTime(2025, 1, 1)),
-                new LenovoDriverInfo(@"USB\VID_048D&PID_C985", @"USB\VID_048D&PID_C985", new Version(2, 0, 0, 0), new DateTime(2025, 6, 1)),
+                new LenovoDriverInfo(@"PCI\VEN_FFFF&DEV_0001", @"PCI\VEN_FFFF&DEV_0001&SUBSYS_0001", new Version(31, 0, 15, 0), new DateTime(2025, 1, 1)),
+                new LenovoDriverInfo(@"USB\VID_FFFF&PID_0001", @"USB\VID_FFFF&PID_0001", new Version(2, 0, 0, 0), new DateTime(2025, 6, 1)),
             ],
             RegistryKeyExists: k => k.Equals(@"HKEY_LOCAL_MACHINE\SOFTWARE\Fixture\Present", StringComparison.OrdinalIgnoreCase),
             RegistryGetValue: (k, n) =>
@@ -79,11 +79,11 @@ internal static class LenovoUpdatesVerification
                 <_OS><OS>win11</OS></_OS>
                 <_WindowsBuildVersion><AddressWidth>22000</AddressWidth></_WindowsBuildVersion>
                 <_CPUAddressWidth><AddressWidth>64</AddressWidth></_CPUAddressWidth>
-                <_PnPID>PCI\VEN_10DE&amp;DEV_2800</_PnPID>
+                <_PnPID>PCI\VEN_FFFF&amp;DEV_0001</_PnPID>
               </Dependencies>
               <DetectInstall>
                 <_Driver>
-                  <HardwareID>PCI\VEN_10DE&amp;DEV_2800</HardwareID>
+                  <HardwareID>PCI\VEN_FFFF&amp;DEV_0001</HardwareID>
                   <Version>32.0.1.0</Version>
                   <Date>2026-01-15</Date>
                 </_Driver>
@@ -92,7 +92,7 @@ internal static class LenovoUpdatesVerification
             """;
 
         string biosPkgXml = $"""
-            <Package id="pkg-bios" version="J2CN45WW">
+            <Package id="pkg-bios" version="ZZCN45WW">
               <Title><Desc>BIOS Update</Desc></Title>
               <ReleaseDate>2026-02-01</ReleaseDate>
               <Reboot type="5" />
@@ -100,10 +100,10 @@ internal static class LenovoUpdatesVerification
                 <Installer><File><Name>bios.exe</Name><Size>{payload.Length}</Size><CRC>{payloadSha}</CRC></File></Installer>
               </Files>
               <Dependencies>
-                <_Bios><Level>J2CN40WW</Level></_Bios>
+                <_Bios><Level>ZZCN40WW</Level></_Bios>
               </Dependencies>
               <DetectInstall>
-                <_Bios><Level>J2CN45WW</Level></_Bios>
+                <_Bios><Level>ZZCN45WW</Level></_Bios>
               </DetectInstall>
             </Package>
             """;
@@ -181,6 +181,16 @@ internal static class LenovoUpdatesVerification
             </DetectInstall>
             """);
 
+        var noDrivers = facts with { Drivers = null };
+        var stNoDriverList = LenovoUpdateRules.Evaluate(LenovoUpdateHttp.LoadXmlSafe(@"<Package><Dependencies><_PnPID>PCI\VEN_FFFF</_PnPID></Dependencies></Package>"), noDrivers);
+        check(stNoDriverList == LenovoPackageState.Unknown, "LN-20 without Windows' driver list a driver rule is Can't tell, not Not applicable");
+
+        var offline = new VantageCatalogSource(() => new FakeHandler((req, _) => req.RequestUri.AbsolutePath.StartsWith("/catalog/", StringComparison.Ordinal)
+            ? Task.FromResult(OkText(catalogXml)) : throw new HttpRequestException("offline")));
+        LenovoCatalogErrorKind? lostKind = null;
+        try { await offline.GetPackagesAsync("99ZZ", LenovoOs.Windows11, facts, null, default); } catch (LenovoCatalogException ex) { lostKind = ex.Kind; }
+        check(lostKind == LenovoCatalogErrorKind.NoConnection, "LN-19 a connection lost after the catalogue is No connection, not an empty list");
+
         check(stMissingDeps == LenovoPackageState.Unknown
             && stExt == LenovoPackageState.Unknown
             && stUnknownEl == LenovoPackageState.Unknown
@@ -244,14 +254,14 @@ internal static class LenovoUpdatesVerification
             LenovoUpdateDownloader.VerifySignatureForVerification = null;
             LenovoUpdateDownloader.OnBatteryForVerification = () => false;
             LenovoUpdateDownloader.LaunchForVerification = _ => true;
-            var unsignedRes = LenovoUpdateDownloader.VerifyAndInstall(goodPkg, dlPath, payloadSha, (_, _, _) => 0);
+            var unsignedRes = await LenovoUpdateDownloader.VerifyAndInstallAsync(goodPkg, dlPath, payloadSha, (_, _, _) => 0);
             check(!unsignedRes.Started && unsignedRes.Message.Contains("signed", StringComparison.OrdinalIgnoreCase),
                 $"LN-22 unsigned file is refused ({unsignedRes.Message})");
 
             var biosPkg = catRes.Packages.First(p => p.Id == "pkg-bios");
             LenovoUpdateDownloader.VerifySignatureForVerification = _ => (true, "Lenovo", "");
             LenovoUpdateDownloader.OnBatteryForVerification = () => true;
-            var biosBatRes = LenovoUpdateDownloader.VerifyAndInstall(biosPkg, dlPath, payloadSha, (_, _, _) => 0);
+            var biosBatRes = await LenovoUpdateDownloader.VerifyAndInstallAsync(biosPkg, dlPath, payloadSha, (_, _, _) => 0);
             check(!biosBatRes.Started && biosBatRes.Message.Contains("power adapter", StringComparison.OrdinalIgnoreCase),
                 $"LN-22 BIOS update is refused on battery ({biosBatRes.Message})");
 
@@ -259,9 +269,23 @@ internal static class LenovoUpdatesVerification
             string biosQuestion = "";
             string launched = null;
             LenovoUpdateDownloader.LaunchForVerification = p => { launched = p; return true; };
-            var biosAcRes = LenovoUpdateDownloader.VerifyAndInstall(biosPkg, dlPath, payloadSha, (q, _, _) => { biosQuestion = q; return 0; });
+            var biosAcRes = await LenovoUpdateDownloader.VerifyAndInstallAsync(biosPkg, dlPath, payloadSha, (q, _, _) => { biosQuestion = q; return 0; });
             check(biosAcRes.Started && biosQuestion.Contains("BIOS", StringComparison.OrdinalIgnoreCase) && launched == dlPath,
                 "LN-22 BIOS update on power adapter asks its own question and starts via hook");
+
+            bool battery = false; launched = null;
+            LenovoUpdateDownloader.OnBatteryForVerification = () => battery;
+            var unplugged = await LenovoUpdateDownloader.VerifyAndInstallAsync(biosPkg, dlPath, payloadSha, (_, _, _) => { battery = true; return 0; });
+            check(!unplugged.Started && launched == null, "LN-22 unplugging the adapter while the question is open stops the BIOS update");
+
+            LenovoUpdateDownloader.OnBatteryForVerification = () => false;
+            bool writable = true;
+            await LenovoUpdateDownloader.VerifyAndInstallAsync(goodPkg, dlPath, payloadSha, (_, _, _) =>
+            {
+                try { using var change = new FileStream(dlPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); } catch (IOException) { writable = false; }
+                return 1;
+            });
+            check(!writable, "LN-22 the checked file cannot be changed while the question is open");
         }
         finally
         {
@@ -274,7 +298,7 @@ internal static class LenovoUpdatesVerification
         var view = new LenovoUpdatesView
         {
             ProfileDirForVerification = profileDir,
-            MachineForVerification = new LenovoMachine("LENOVO", "Fixture", "99ZZ", "J2CN40WW", "2025-01-01"),
+            MachineForVerification = new LenovoMachine("LENOVO", "Fixture", "99ZZ", "ZZCN40WW", "2025-01-01"),
             FactsForVerification = facts,
             SourceFactoryForVerification = _ => vantage,
         };

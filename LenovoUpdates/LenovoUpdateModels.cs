@@ -66,7 +66,12 @@ internal sealed record LenovoPackage(
         Reboot == LenovoRebootType.Bios
         || Category.Contains("BIOS", StringComparison.OrdinalIgnoreCase)
         || Category.Contains("UEFI", StringComparison.OrdinalIgnoreCase)
-        || Category.Contains("Firmware", StringComparison.OrdinalIgnoreCase);
+        || Category.Contains("Firmware", StringComparison.OrdinalIgnoreCase)
+        || Title.Contains("BIOS", StringComparison.OrdinalIgnoreCase)
+        || Title.Contains("Firmware", StringComparison.OrdinalIgnoreCase);
+
+    /// Something Windows can start; the support site also has archives and documents.
+    internal bool IsInstaller => System.IO.Path.GetExtension(FileName).ToLowerInvariant() is ".exe" or ".msi";
 
     internal string HideKey => $"{Source}:{Id}:{Version}";
 }
@@ -75,6 +80,7 @@ internal sealed record LenovoCatalogResult(LenovoPackage[] Packages, int Skipped
 
 internal sealed record LenovoDriverInfo(string DeviceId, string HardwareId, Version Version, DateTime? Date);
 
+/// Drivers is null when Windows did not give the list: every rule about drivers is then Can't tell.
 internal sealed record LenovoMachineFacts(
     LenovoOs Os,
     int WindowsBuild,
@@ -133,7 +139,7 @@ internal sealed record LenovoMachineFacts(
         }
         catch (Exception)
         {
-            // If WMI is unavailable, return empty list; rules will handle missing drivers.
+            return null;
         }
         return [.. list];
     }

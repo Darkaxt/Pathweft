@@ -23,8 +23,9 @@ internal static class LenovoWarranty
     static readonly string[] ChinaProducts = ["笔记本标准服务", "消费笔记本二年全面保修送修", "Lenovo Care 智"];
     static readonly string[] ChinaExcluded = ["综合软件支持", "7*24技术支持服务", "一年一次到店体检", "专属人工 ", "硬盘不回收"];
 
-    internal static bool IsChineseMachine(CultureInfo culture = null) =>
-        (culture ?? CultureInfo.CurrentUICulture).IetfLanguageTag.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase);
+    /// The model names Lenovo sells only in China (the toolkit's list). The language of Windows says nothing about the machine.
+    internal static bool IsChineseMachine(string model) =>
+        new[] { "R7000", "R9000", "Y7000", "Y9000" }.Any(m => (model ?? "").Contains(m, StringComparison.OrdinalIgnoreCase));
 
     /// Built locally from the machine type; never taken from the server's answer (LN-24).
     internal static Uri SupportPageUri(string machineType, bool china)
@@ -56,7 +57,7 @@ internal static class LenovoWarranty
         {
             return new(WarrantyOutcome.NoConnection, null, null, "Lenovo's warranty service did not answer within 10 seconds.");
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // not JSON, or JSON of another shape
         {
             return new(WarrantyOutcome.MissingAnswer, null, null, "Lenovo's warranty service returned an unreadable answer.");
         }

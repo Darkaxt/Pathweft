@@ -25,6 +25,7 @@ internal sealed partial class LaptopControl
             case "laptop_set": return Run(() => Changed(() => Set(r)));
             case "laptop_preset": return Run(() => Changed(() => Preset(r)));
             case "laptop_lights": return Run(() => Lights(r));
+            case "laptop_battery": return Run(Battery);
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
@@ -115,30 +116,42 @@ internal sealed partial class LaptopControl
             preset_state = applied is { } a ? (a.Failed.Length > 0 || a.Unverified.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
             preset_failed = applied?.Failed ?? [],
             preset_unverified = applied?.Unverified ?? [],
-            battery = ReadBatteryBlocks(),
             last_error = lastError,
         });
     }
 
-    // LN-23: Lenovo's energy driver battery block (IOCTL 0x83102138, input index 0..2).
-    private object[] ReadBatteryBlocks()
+    // LN-23: what only Lenovo's energy driver knows about the batteries (IOCTL 0x83102138, input 0 to 2). The toolkit's
+    // LENOVO_BATTERY_INFORMATION is 13 bytes, then three 16-bit words on even addresses (14, 16 and 18), 84 bytes in all.
+    internal const uint BatteryCode = 0x83102138;
+    internal const int BatteryBlockSize = 84, BatteryTemperatureAt = 14, BatteryMadeAt = 16, BatteryFirstUseAt = 18;
+    private static readonly TimeSpan BatteryEvery = TimeSpan.FromSeconds(10);
+    private object batteryAnswer;
+    private long batteryAt;
+
+    private object Battery()
     {
+        if (batteryAnswer != null && Stopwatch.GetElapsedTime(batteryAt) < BatteryEvery) return batteryAnswer;
         var list = new List<object>();
         for (uint index = 0; index < 3; index++)
         {
             byte[] block;
-            try { block = io.EnergyBlock(0x83102138, index, 83); }
+            try { block = io.EnergyBlock(BatteryCode, index, BatteryBlockSize); }
             catch (WmiUnavailableException) { break; }
             catch (Exception ex) when (LenovoIo.Failed(ex)) { continue; }
-            if (block is not { Length: >= 19 }) continue;
-            ushort rawTemp = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(13, 2));
-            ushort rawMfg = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(15, 2));
-            ushort rawFirst = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(17, 2));
-            if (rawTemp is ushort.MinValue or ushort.MaxValue && rawMfg == 0 && rawFirst == 0) continue;
-            double? tempC = rawTemp is ushort.MinValue or ushort.MaxValue ? null : ((rawTemp - 2731.6) / 10.0) is double t and >= 0 ? Math.Round(t, 1) : null;
-            list.Add(new { temperature_c = tempC, manufactured = DecodeBatteryDate(rawMfg), first_used = DecodeBatteryDate(rawFirst) });
+            if (block == null) continue;
+            ushort temperature = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(BatteryTemperatureAt));
+            // As in the toolkit: no temperature means no battery behind this number.
+            if (temperature is ushort.MinValue or ushort.MaxValue) continue;
+            double celsius = (temperature - 2731.6) / 10.0;
+            list.Add(new
+            {
+                temperature_c = celsius is >= 0 and < 150 ? Math.Round(celsius, 1) : (double?)null,
+                manufactured = DecodeBatteryDate(BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(BatteryMadeAt))),
+                first_used = DecodeBatteryDate(BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(BatteryFirstUseAt))),
+            });
         }
-        return [.. list];
+        batteryAt = Stopwatch.GetTimestamp();
+        return batteryAnswer = new { ok = true, batteries = list.ToArray() };
     }
 
     private static string DecodeBatteryDate(ushort s)
