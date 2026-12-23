@@ -245,9 +245,21 @@ public partial class MainWindow
             finally { stopPipe.Cancel(); try { await server; } catch { } }
         }
 
+        // PC-11: a Bluetooth cooler is its address, for every collection and after pairing again; a USB path has none.
+        {
+            const string ble = @"HID\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&0137d7_PID&1004_REV&0110_0a1b2c3d4e5f";
+            var one = Pathweft.Hardware.Cooler.CoolerUnit.BluetoothAddress(ble + @"&Col01\9&1&0&0000");
+            var two = Pathweft.Hardware.Cooler.CoolerUnit.BluetoothAddress(ble + @"&Col02\9&2&0&0001");
+            bool usb = Pathweft.Hardware.Cooler.CoolerUnit.TryProduct(@"\\?\hid#vid_37d7&pid_1002#7&1&0&0000", out ushort wired);
+            bool air = Pathweft.Hardware.Cooler.CoolerUnit.TryProduct(@"\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&0137d7_pid&1004_rev&0110_0a1b2c3d4e5f#9&1&0&0000", out ushort wireless);
+            check(one == 0x0A1B2C3D4E5F && two == one && Pathweft.Hardware.Cooler.CoolerUnit.BluetoothAddress(@"HID\VID_37D7&PID_1002\7&1&0&0000") == null && usb && wired == 0x1002 && air && wireless == 0x1004,
+                "PC-11: a Bluetooth cooler is told apart by its address, and its product is read from both kinds of path");
+        }
+
         // PC-11: real hardware service process with --cooler-fake and <log>.units.
         {
-            string exe = Path.Combine(AppContext.BaseDirectory, "pathweft-hardwared.exe");
+            string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE");
+            check(File.Exists(exe), "PC-10 to PC-13: the hardware service is there to be checked");
             if (File.Exists(exe))
             {
                 string dir = Path.Combine(root, "pc11");
@@ -361,7 +373,8 @@ public partial class MainWindow
 
         // PC-12 & PC-13: real hardware service process with --lamps-fake and --laptop-host-fake.
         {
-            string exe = Path.Combine(AppContext.BaseDirectory, "pathweft-hardwared.exe");
+            string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE");
+            check(File.Exists(exe), "PC-10 to PC-13: the hardware service is there to be checked");
             if (File.Exists(exe))
             {
                 // PC-12a: two equal lamp arrays, A switched on, then only B -> B is not taken over.
