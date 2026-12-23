@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Text.Json;
+using System.Windows.Threading;
 using FileExplorer.Battery;
 
 namespace FileExplorer;
