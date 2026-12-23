@@ -9,6 +9,7 @@ internal static partial class HelpTopics
         ("Transfers", "Every copy and move is a card in the Transfers window, which opens with it and comes forward when files already exist (the Transfers button at the bottom brings it back): one scan first (so the time left is real), progress, speed over time as a chart, pause, cancel. Several to the same drive run one after another; to different drives, together"),
         ("Files already there", "One question for the whole transfer, inside its card: Keep both (the existing file stays as name.old.ext and the incoming one takes its name), Replace if newer, Replace, or Skip"),
         ("Moving on one drive", "Instant at any size: nothing is copied, the files are renamed into place. A folder moved onto a folder of the same name is merged, file by file"),
+        ("Moving to or from a server", "Every file is removed at its old place only after its copy was checked, and a folder only when it is empty. What was skipped, could not be read, changed meanwhile or came later stays, and the transfer names it."),
         ("Settings → Transfers → Verify", "Reads both copies back after copying and compares them (xxHash3)"),
         ("Ctrl+F5 / F6", "Copy / move the selection to the other pane (with one pane, the first press brings it back)"),
         ("Right-click → Copy to / Move to", "The folders your copies and moves went to lately, or Choose a folder…"),

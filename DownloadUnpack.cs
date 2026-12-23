@@ -343,7 +343,12 @@ internal sealed class DownloadUnpack
         {
             cancel.ThrowIfCancellationRequested();
             using var piece = new FileStream(whole + "." + i.ToString("D3", CultureInfo.InvariantCulture), FileMode.Open, FileAccess.Read, FileShare.Read);
-            piece.CopyTo(output, 1 << 20);
+            var buffer = new byte[1 << 20];
+            for (int read; (read = piece.Read(buffer)) > 0;)
+            {
+                cancel.ThrowIfCancellationRequested();
+                output.Write(buffer, 0, read);
+            }
         }
         return target;
     }

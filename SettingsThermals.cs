@@ -90,7 +90,7 @@ public partial class SettingsWindow
         reset.Click += (_, _) => { SaveThermals("offset", null); reset.IsEnabled = false; };
         ThermalsRows.Children.Add(reset);
 
-        ThermalsHeading("Colours");
+        ThermalsHeading("Colors");
         var temps = Enumerable.Range(40, 71).Select(n => (n + " °C", n)).ToArray();
         ThermalsChoice("CPU warm from", "cpuwarn", v.CpuWarn, temps);
         ThermalsChoice("CPU hot from", "cpuhot", v.CpuHot, temps);

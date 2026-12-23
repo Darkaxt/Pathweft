@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.226 - 2026-12-23. Owner: Darkaxt.
+Version 1.227 - 2026-12-23. Owner: Darkaxt.
+
+### Pathweft on other PCs (S241)
+
+Spec 1.227 adds PC-01 to PC-29 in [OTHER-PCS.md](OTHER-PCS.md): what Pathweft does on PCs that differ from the one it was written on.
 
 ### Settings in groups and the full downloader (S239)
 

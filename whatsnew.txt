@@ -1,6 +1,18 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.266 | 2026-12-23 | Safer with your files, your devices and other PCs
+- **Moving to and from a server**: a file is removed at its old place only after it arrived whole. Whatever was skipped, could not be read or came later stays, and Pathweft says so.
+- **Compare and sync** leave out what could not be read, and keep files apart whose names differ only in capitals.
+- **Remove leftovers** says when something would not go to the Recycle Bin, and asks before deleting it for good.
+- **Your lists** (workspaces, aliases, collections, saved searches, actions, folder profiles) are never overwritten because their file was locked for a moment. A damaged one is kept aside.
+- **Coolers and lights**: Pathweft controls only the one you use. When another one of the same kind appears, it asks first.
+- **Automations** no longer react to a reading that was only missing for a moment, and offer only events this PC can have.
+- **Thermals** tells a missing temperature, a sleeping sensor and a missing driver apart. A new graphics card shows up without a restart.
+- **Protect** says when Windows Firewall is off or another firewall is in charge.
+- **Package updates**: WinGet packages that want to be updated by hand stay out of the automatic updates in every language.
+- **Start**: a storage drive that wakes slowly, a locked or damaged settings file no longer end Pathweft; you can retry or start with default settings.
+
 ## 1.1.265 | 2026-12-23 | Settings in order, and a full downloader
 - **Settings** has groups now: General, Files, Internet, Hardware, Automation and Pathweft. Every feature has its own page and its switch is on it; the Services page is gone. **Search settings** at the top (Ctrl+F) finds any setting and takes you to it.
 - **Downloads** has its own page with everything the engine can do: tries and timeouts, ports, peers, trackers, encryption, free seeding limits, a proxy, sign-ins for sites, a speed schedule and folders by type. **Advanced** lists every other option with its description and default.

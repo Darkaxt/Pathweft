@@ -116,6 +116,7 @@ public partial class SettingsWindow
             return;
         }
         SettingsCategories.SelectedItem = entry;
+        SettingsCategories.ScrollIntoView(entry);
     }
 
     /// SETTINGS-02: build late-constructed pages so search can inspect their logical trees before they are opened.
