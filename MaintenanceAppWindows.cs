@@ -154,12 +154,10 @@ internal sealed class LeftoversWindow : Window
         public string Reason=>Eligibility==MaintenanceLeftovers.RecycleEligibility.Recyclable
             ?Leftover.Reason
             :Leftover.Reason+" — "+MaintenanceLeftovers.PermanentDeleteReason(Eligibility);
-        internal Item(Leftover leftover)
+        internal Item(Leftover leftover, MaintenanceLeftovers.RecycleEligibility eligibility)
         {
             Leftover=leftover;
-            Eligibility=leftover.Kind is "Folder" or "Shortcut"
-                ?MaintenanceLeftovers.CheckRecycleEligibility(leftover.Path)
-                :MaintenanceLeftovers.RecycleEligibility.Recyclable;
+            Eligibility=eligibility;
             // PC-03: never preselect items that would be deleted permanently.
             Selected=leftover.Confidence==MaintenanceLeftovers.Likely
                 &&Eligibility==MaintenanceLeftovers.RecycleEligibility.Recyclable;
@@ -191,9 +189,11 @@ internal sealed class LeftoversWindow : Window
         _=>[],
     }).ToArray();
 #endif
-    internal LeftoversWindow(Window owner,InstalledApp app,Leftover[] found)
+    internal LeftoversWindow(Window owner,InstalledApp app,Leftover[] found,IReadOnlyDictionary<string,MaintenanceLeftovers.RecycleEligibility> eligibilities=null)
     {
-        this.app=app;items=found.Select(x=>new Item(x)).ToArray();
+        this.app=app;
+        items=found.Select(x=>new Item(x,
+            eligibilities!=null&&eligibilities.TryGetValue(x.Identity,out var e)?e:MaintenanceLeftovers.RecycleEligibility.Recyclable)).ToArray();
         backupFolder=Path.Combine(MaintenanceLeftovers.BackupRoot,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+string.Concat(app.Name.Where(char.IsLetterOrDigit).Take(40)));
         Owner=owner;Title="Leftovers — Pathweft";Width=860;MinWidth=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
         var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
@@ -292,7 +292,7 @@ internal sealed class LeftoversWindow : Window
         if(machinePermanent.Length>0)
         {
             skipped+=machinePermanent.Length;
-            foreach(var p in machinePermanent)details.Add(p.Display+": skipped (elevated permanent removal requires separate worker support)");
+            foreach(var p in machinePermanent)details.Add(p.Display+": Not removed: it cannot go to the Recycle Bin. Delete it in Explorer if you are sure.");
         }
         foreach(var item in items.Where(x=>x.Selected))item.Selected=false;list.Items.Refresh();
         ShowOutcome(removed,skipped,details.SelectMany(d=>d.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)).ToArray());
@@ -337,7 +337,12 @@ internal sealed class LeftoversWindow : Window
     }
     internal static async Task<string> Show(Window owner,InstalledApp app,Leftover[] found)
     {
-        var window=new LeftoversWindow(owner,app,found);
+        // PC-03: check Recycle Bin eligibility off the UI thread so large folders never block the window.
+        var eligibilities=await Task.Run(()=>found.ToDictionary(
+            x=>x.Identity,
+            x=>x.Kind is "Folder" or "Shortcut"?MaintenanceLeftovers.CheckRecycleEligibility(x.Path):MaintenanceLeftovers.RecycleEligibility.Recyclable,
+            StringComparer.OrdinalIgnoreCase));
+        var window=new LeftoversWindow(owner,app,found,eligibilities);
 #if DEBUG
         if(DriveForVerification!=null){await DriveForVerification(window);return window.Result;}
 #endif
