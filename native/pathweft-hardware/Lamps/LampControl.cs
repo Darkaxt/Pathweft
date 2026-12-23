@@ -223,6 +223,18 @@ internal sealed class LampControl : IScreenLights, IDisposable
             listStale = false;
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var countByVp = found.GroupBy(f => (f.VendorId, f.ProductId)).ToDictionary(g => g.Key, g => g.Count());
+            bool configChanged = false;
+
+            // PC-12: with two or more units of a model, drop legacy ordinal entries once so neither unit inherits old opt-in.
+            foreach (var ((vid, pid), count) in countByVp)
+            {
+                if (count <= 1) continue;
+                for (int ord = 0; ord < count; ord++)
+                {
+                    if (config.Devices.Remove(LampConfig.DeviceKey(vid, pid, ord)))
+                        configChanged = true;
+                }
+            }
 
             foreach (var desc in found.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
             {
@@ -236,6 +248,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                     {
                         config.Devices[key] = legacyEntry;
                         config.Devices.Remove(legacyKey);
+                        configChanged = true;
                     }
                 }
                 string id = LampConfig.DeviceId(key);
@@ -283,6 +296,10 @@ internal sealed class LampControl : IScreenLights, IDisposable
                     log.Write($"Lamps: device disconnected ({m.Descriptor.Attributes.Kind}).");
                 }
             }
+
+            if (configChanged)
+                try { config.Save(configPath); }
+                catch (IOException ex) { log.Write("Lamps: saving config failed: " + ex.Message); }
         }
     }
 

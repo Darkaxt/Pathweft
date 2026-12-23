@@ -67,9 +67,11 @@ internal sealed class SensorReader : IDisposable
     private IHardware[] boards;
     private readonly PerformanceCounter cpuUtility, diskRead, diskWrite;
     private Dictionary<string, (long Rx, long Tx)> previous = new();
-    private long netStamp, storageStamp;
+    private long netStamp, storageStamp, displayStamp;
+    private string displaySignature;
     // Drives answer SMART queries: read their temperatures every 30 s, not every sample.
     private static readonly TimeSpan StorageEvery = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DisplayCheckEvery = TimeSpan.FromSeconds(3);
 
     /// THERM-31 (THRM bridge InitializeHardwareMonitor): with readGpu off the graphics cards are not opened at all, so the
     /// library never polls a laptop's sleeping card.
@@ -94,6 +96,8 @@ internal sealed class SensorReader : IDisposable
         gpu = null;
         asleep = [];
         storageStamp = 0;
+        displaySignature = GpuPowerGate.DisplayAdapterSignature();
+        displayStamp = Stopwatch.GetTimestamp();
     }
 
     public string CpuName => cpu?.Name;
@@ -217,6 +221,17 @@ internal sealed class SensorReader : IDisposable
 
     public Reading Read()
     {
+        // PC-24: rebuild the reader when a display adapter arrives or leaves (checked without waking a sleeping GPU).
+        if (readGpu && Stopwatch.GetElapsedTime(displayStamp) >= DisplayCheckEvery)
+        {
+            displayStamp = Stopwatch.GetTimestamp();
+            string currentSig = GpuPowerGate.DisplayAdapterSignature();
+            if (currentSig != displaySignature)
+            {
+                computer.Close();
+                OpenComputer();
+            }
+        }
         bool storage = storageStamp == 0 || Stopwatch.GetElapsedTime(storageStamp) >= StorageEvery;
         if (storage) storageStamp = Stopwatch.GetTimestamp();
         // THERM-31: a graphics card Windows has put to sleep (THRM GpuPowerStateGate) is not updated, and its sensors are

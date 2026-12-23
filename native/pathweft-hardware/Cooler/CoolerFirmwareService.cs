@@ -97,6 +97,14 @@ internal sealed class CoolerFirmwareService
                 throw new InvalidOperationException($"The firmware image exceeds the {CoolerFirmwareImage.MaxDownloadBytes} byte limit.");
         }
 
+        // PC-10: bind confirmation to the exact download-mode unit present now, before creating a job or waiting.
+        var confirmedStatus = isp.QueryStatus();
+        if (!confirmedStatus.DevicePresent)
+            throw new InvalidOperationException("No cooler in download mode was found. Hold the button on the cooler, then plug in USB.");
+        if (confirmedStatus.PresentCount > 1)
+            throw new InvalidOperationException("More than one cooler in download mode was found. Disconnect the other device first.");
+        string confirmedInstanceId = confirmedStatus.InstanceId;
+
         CoolerFirmwareEntry resolvedEntry = null;
         JobState job;
         lock (gate)
@@ -109,14 +117,6 @@ internal sealed class CoolerFirmwareService
             job = new JobState { Id = $"fw-{++jobCounter}" };
             currentJob = job;
         }
-
-        // PC-10: bind confirmation to the exact download-mode unit present now, before any download or wait.
-        var confirmedStatus = isp.QueryStatus();
-        if (!confirmedStatus.DevicePresent)
-            throw new InvalidOperationException("No cooler in download mode was found. Hold the button on the cooler, then plug in USB.");
-        if (confirmedStatus.PresentCount > 1)
-            throw new InvalidOperationException("More than one cooler in download mode was found. Disconnect the other device first.");
-        string confirmedInstanceId = confirmedStatus.InstanceId;
 
         string safeName = string.IsNullOrWhiteSpace(localName) ? "local image" : System.IO.Path.GetFileName(localName.Trim());
         _ = Task.Run(() => RunFlashJobAsync(job, isDebugMode, resolvedEntry, localBytes, safeName, confirmedInstanceId));

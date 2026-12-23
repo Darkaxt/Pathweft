@@ -47,6 +47,36 @@ internal sealed partial class CoolerControl
             return;
         }
         var link = result.Link;
+        // PC-11: bind control to the chosen unit; never send to an unmatched or ambiguous unit.
+        if (result.Units is { Length: > 0 } units)
+        {
+            string savedUnit;
+            lock (sync) { presentUnits = units; savedUnit = config.SelectedUnit; }
+            var (chosen, needsChoice, _) = CoolerConfig.MatchUnit(savedUnit, units.Select(u => u.UnitId).ToArray());
+            if (needsChoice || (chosen != null && result.OpenedUnitId != null && !string.Equals(result.OpenedUnitId, chosen, StringComparison.OrdinalIgnoreCase)))
+            {
+                link?.Dispose();
+                lock (sync) { unitChoiceNeeded = true; bs1Unresponsive = false; }
+                SetState("choose_unit");
+                Schedule(null);
+                return;
+            }
+            if (chosen != null && string.IsNullOrEmpty(savedUnit))
+            {
+                CoolerConfig bound;
+                lock (sync) { config.SelectedUnit = chosen; unitChoiceNeeded = false; bound = config; }
+                try { bound.Save(path); }
+                catch (IOException ex) { log.Write("Cooler: saving selected unit failed: " + ex.Message); }
+            }
+            else
+            {
+                lock (sync) unitChoiceNeeded = false;
+            }
+        }
+        else
+        {
+            lock (sync) { presentUnits = []; unitChoiceNeeded = false; }
+        }
         if (link == null) { lock (sync) bs1Unresponsive = false; SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
         lock (sync) next.SetDebugCapture(config.DebugMode);

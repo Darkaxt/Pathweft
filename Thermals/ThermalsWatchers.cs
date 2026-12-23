@@ -55,7 +55,7 @@ internal sealed class StabilityWatcher : IDisposable
         {
             if (FixtureEvents != null) foreach (var e in FixtureEvents) Add(e);
             Status = FixtureStatus ?? StabilityStatus.Ready;
-            Available = Status == StabilityStatus.Ready;
+            Available = Status is StabilityStatus.Ready or StabilityStatus.Partial;
             Loaded = true;
             return;
         }
@@ -87,7 +87,7 @@ internal sealed class StabilityWatcher : IDisposable
         Status = historyOk && liveOk ? StabilityStatus.Ready
             : historyOk || liveOk ? StabilityStatus.Partial
             : StabilityStatus.Unreadable;
-        Available = Status == StabilityStatus.Ready;
+        Available = Status is StabilityStatus.Ready or StabilityStatus.Partial;
         Loaded = true;
     }
 

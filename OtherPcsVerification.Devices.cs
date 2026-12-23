@@ -135,8 +135,17 @@ public partial class MainWindow
             pub.RefreshNow();
             pub.Update(33000, settings, 2200);
             int probesAfterRefresh = pub.ProbeCountForVerification;
-            check(pub.NotRunning && probesBefore30s == 1 && probesAfter30s == 2 && probesAfterRefresh == 3,
+            check(pub.NotRunning && pub.StatusText == "RTSS is not running" && probesBefore30s == 1 && probesAfter30s == 2 && probesAfterRefresh == 3,
                 "PC-19: missing RTSS marks NotRunning, probes at most every 30 s, and probes at once on Refresh");
+        }
+
+        // PC-11: CoolerInfo parses unit_choice_needed, units_count and opaque unit rows.
+        {
+            using var doc = JsonDocument.Parse("""{"enabled":true,"state":"choose_unit","units_count":2,"unit_choice_needed":true,"units":[{"id":"a1b2c3d4","model":"BS2 Pro","transport":"usb"},{"id":"e5f60718","model":"BS2 Pro","transport":"usb"}]}""");
+            var info = CoolerInfo.Parse(doc.RootElement);
+            check(info.UnitChoiceNeeded && info.UnitsCount == 2 && info.Units.Length == 2
+                && CoolerClient.StateText(info.State) == "Choose a cooler",
+                "PC-11: cooler_status exposes unit choice state and opaque unit list");
         }
 
         // PC-20: stability watcher distinguishes Ready (none), Partial and Unreadable.
@@ -159,7 +168,7 @@ public partial class MainWindow
                 wDenied.Start(TimeSpan.FromDays(7));
 
                 check(wNone.Status == StabilityStatus.Ready && wNone.Available
-                    && wPart.Status == StabilityStatus.Partial && !wPart.Available
+                    && wPart.Status == StabilityStatus.Partial && wPart.Available
                     && wDenied.Status == StabilityStatus.Unreadable && !wDenied.Available,
                     "PC-20: stability events distinguish none (Ready), only a part (Partial) and not readable (Unreadable)");
             }

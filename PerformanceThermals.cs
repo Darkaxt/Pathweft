@@ -186,7 +186,7 @@ internal sealed partial class PerformancePanel
     }
 
     /// The Cooling tab shows once the hardware service answers cooler_status (a service from before TH2 does not).
-    /// PC-21: a refusal (unknown op from an older service) is not repeated until the service disconnects/restarts or Refresh.
+    /// PC-21: only "unknown op" (older service) suppresses probing until the service disconnects/restarts or Refresh.
     async Task CheckCooling(bool force=false)
     {
         if(force)coolerRefused=false;
@@ -196,7 +196,7 @@ internal sealed partial class PerformancePanel
             using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if(await CoolerClient.StatusAsync(cancel.Token)!=null){coolerKnown=true;thermalsTabs[3].Visibility=Visibility.Visible;}
         }
-        catch(InvalidOperationException error)when(error.InnerException==null){coolerRefused=true;}
+        catch(InvalidOperationException error)when(error.InnerException==null&&string.Equals(error.Message,"unknown op",StringComparison.OrdinalIgnoreCase)){coolerRefused=true;}
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
     }
 

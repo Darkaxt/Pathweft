@@ -42,6 +42,8 @@ internal sealed record PowerNow(string Source, bool BatterySaver, bool HasBatter
 internal interface ILenovoLights : IDisposable
 {
     int Length { get; }
+    /// PC-13: parent device identity so two HID collections of one keyboard count as one device.
+    string ParentId => null;
     bool Set(byte[] report);
     /// The feature report 7, or null when the device does not answer.
     byte[] Get();
@@ -166,16 +168,26 @@ internal sealed class LenovoHost : ILenovoHost
                 // Four zones: product C9xx; the per-key device is told by its report length and its own compatibility answer.
                 if (Native.HidD_GetAttributes(handle, ref attributes) && attributes.VendorId == 0x048D
                     && (length != LenovoKeyboard.ZoneReport || (attributes.ProductId & 0xFF00) == 0xC900) && Native.FeatureLength(handle) == length && skip-- == 0)
-                    return new LightsDevice(handle, length);
+                    return new LightsDevice(handle, length, ParentOf(path));
             }
             handle.Dispose();
         }
         return null;
     }
 
-    private sealed class LightsDevice(SafeFileHandle handle, int length) : ILenovoLights
+    private static string ParentOf(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        int col = path.IndexOf("&col", StringComparison.OrdinalIgnoreCase);
+        if (col > 0) return path[..col];
+        int guid = path.IndexOf("#{", StringComparison.Ordinal);
+        return guid > 0 ? path[..guid] : path;
+    }
+
+    private sealed class LightsDevice(SafeFileHandle handle, int length, string parentId) : ILenovoLights
     {
         public int Length => length;
+        public string ParentId => parentId;
         public bool Set(byte[] report) => Native.HidD_SetFeature(handle, report, report.Length);
         public byte[] Get()
         {

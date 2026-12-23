@@ -29,6 +29,13 @@ internal sealed partial class LaptopView
         (keyLevel, keyProfile, zoneEffect, zoneSpeed, zoneBrightness, keyLogo, zonePresets, zoneColours, zoneDetails, zoneSameColour, zoneImport)
             = (null, null, null, null, null, null, [], [], null, null, null);
         if (info.Keyboard is not { } k) return;
+        if (k.Kind == null && k.Note is { Length: > 0 } note)
+        {
+            var hint = new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 4) };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            keyboardPanel.Children.Add(hint);
+            return;
+        }
         void Lights(object fields) => _ = Send(new { keyboard = fields });
         switch (k.Kind)
         {

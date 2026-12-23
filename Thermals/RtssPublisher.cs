@@ -17,7 +17,15 @@ internal sealed class RtssPublisher : IDisposable
     bool releasePending = true;
     long retryClearAt;
     int clearAttempts;
-    internal bool NotRunning { get; private set; }
+    internal enum RtssState { Off, Running, NotRunning, Rejected }
+    internal RtssState State { get; private set; }
+    internal bool NotRunning => State is RtssState.NotRunning or RtssState.Rejected;
+    internal string StatusText => State switch
+    {
+        RtssState.NotRunning => "RTSS is not running",
+        RtssState.Rejected => "RTSS does not take the value",
+        _ => null,
+    };
     internal bool ReleasePending => releasePending && clearAttempts < 20;
 #if DEBUG
     int probeCount;
@@ -37,14 +45,15 @@ internal sealed class RtssPublisher : IDisposable
 
     internal void Update(long now, ThermalsSettings.Values settings, int? rpm)
     {
-        if (!settings.Rtss || rpm is not >= 0) { if (!settings.Rtss) NotRunning = false; Clear(now); return; }
+        if (!settings.Rtss || rpm is not >= 0) { if (!settings.Rtss) State = RtssState.Off; Clear(now); return; }
         if (now < next) return;
         string prefix = settings.RtssCustom ? FormattableString.Invariant($"<P={settings.RtssX},{settings.RtssY}>") : "";
         string text = prefix + FormattableString.Invariant($"<C><S>Cooler Fan: {rpm} RPM");
         next = now + settings.RtssInterval;
         if (text == published && now - lastWrite < 5000) return;
-        if (Access(text)) { NotRunning = false; releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
-        else { NotRunning = true; next = now + BackoffMs; }
+        var outcome = Access(text);
+        if (outcome == RtssState.Running) { State = RtssState.Running; releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
+        else { State = outcome; next = now + BackoffMs; }
     }
 
     void Clear(long now)
@@ -52,7 +61,7 @@ internal sealed class RtssPublisher : IDisposable
         if (ReleasePending && now >= retryClearAt)
         {
             clearAttempts++;
-            releasePending = !Access(null);
+            releasePending = Access(null) != RtssState.Running;
             retryClearAt = now + 250;
         }
         published = null;
@@ -64,12 +73,12 @@ internal sealed class RtssPublisher : IDisposable
         // Bounded final retry when the helper itself is exiting and no timer will remain.
         for (int attempt = 0; releasePending && attempt < 20; attempt++)
         {
-            releasePending = !Access(null);
+            releasePending = Access(null) != RtssState.Running;
             if (releasePending && attempt < 19) Thread.Sleep(10);
         }
     }
 
-    bool Access(string text)
+    RtssState Access(string text)
     {
 #if DEBUG
         if (text != null) probeCount++;
@@ -78,11 +87,11 @@ internal sealed class RtssPublisher : IDisposable
         {
             using var file = MemoryMappedFile.OpenExisting(mapping, MemoryMappedFileRights.ReadWrite);
             using var view = file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.ReadWrite);
-            if (view.Capacity is < 40 or > MaxSize) return text == null;
-            return AccessView(view, text);
+            if (view.Capacity is < 40 or > MaxSize) return text == null ? RtssState.Running : RtssState.Rejected;
+            return AccessView(view, text) ? RtssState.Running : RtssState.Rejected;
         }
-        catch (FileNotFoundException) { return text == null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+        catch (FileNotFoundException) { return text == null ? RtssState.Running : RtssState.NotRunning; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return RtssState.Rejected; }
     }
 
     static unsafe bool AccessView(MemoryMappedViewAccessor view, string text)

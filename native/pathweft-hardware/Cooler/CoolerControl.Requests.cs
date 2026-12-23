@@ -8,6 +8,28 @@ namespace Pathweft.Hardware.Cooler;
 // CoolerControl.cs, audit issue 147).
 internal sealed partial class CoolerControl
 {
+    /// PC-11: bind cooler control to the chosen opaque unit id ("Use this cooler").
+    private object SelectUnit(JsonElement r)
+    {
+        RefuseDuringTest();
+        string id = Str(r, "id");
+        if (string.IsNullOrWhiteSpace(id)) throw new CoolerException("id is required.");
+        CoolerConfig next;
+        lock (sync)
+        {
+            if (presentUnits.Length > 0 && !presentUnits.Any(u => string.Equals(u.UnitId, id, StringComparison.OrdinalIgnoreCase)))
+                throw new CoolerException("That cooler is not connected.");
+            next = config.Clone();
+            next.SelectedUnit = id;
+            config = next;
+            unitChoiceNeeded = false;
+        }
+        try { next.Save(path); }
+        catch (IOException ex) { throw new CoolerException("Could not save the chosen cooler: " + ex.Message); }
+        Connect(manual: true);
+        return Status();
+    }
+
     private object Set(JsonElement r)
     {
         if (testLease != null && Choice(r, "connection", ["connect", "disconnect"]) is "disconnect"

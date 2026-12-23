@@ -24,8 +24,20 @@ internal interface ICoolerLink : IDisposable
     CoolerHidInfo Describe();
 }
 
+/// PC-11: one physical cooler unit discovered on USB (grouped by parent device) or BLE (by address).
+/// UnitId is an opaque SHA-256 hash of the private device identity so raw paths/serials never leave the service.
+internal sealed record CoolerUnit(string UnitId, string Model, string Transport, ushort Product, string Path = null, ulong? BleAddress = null)
+{
+    public static string HashIdentity(string raw)
+    {
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw ?? ""));
+        return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
+    }
+}
+
 /// THERM-53: result of one discovery attempt (BS2/BS3 HID -> BS1 USB HID -> BS1 BLE).
-internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null);
+internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null,
+    CoolerUnit[] Units = null, string OpenedUnitId = null);
 
 /// THERM-53: link opener delegate with manual-override and BLE-allowed flags.
 internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress);

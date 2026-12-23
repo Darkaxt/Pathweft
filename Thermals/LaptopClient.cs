@@ -106,7 +106,7 @@ internal sealed record LaptopPresetInfo(string Id, string Name, Dictionary<strin
 /// Kind keys: Brightness 0..9, Profile, Logo (null without a logo light), Screen (off|waiting|running).
 /// Kind white: Level of Levels. Kind zones: Active (0=Off, 1..4=Preset), Presets (four), Zones (active one or null).
 internal sealed record LaptopKeyboardInfo(string Kind, int Brightness, int Profile, bool? Logo, int Level, int Levels, LaptopZonesInfo Zones,
-    int Active = 0, LaptopZonesInfo[] Presets = null, string Screen = null);
+    int Active = 0, LaptopZonesInfo[] Presets = null, string Screen = null, string Note = null);
 internal sealed record LaptopZonesInfo(string Effect, int Speed, int Brightness, string[] Colours)
 {
     internal static readonly LaptopZonesInfo Default = new("static", 2, 2, ["FFFFFF", "FFFFFF", "FFFFFF", "FFFFFF"]);
@@ -147,8 +147,8 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
             List(r, "fans").Select(f => new LaptopFanInfo(Number(f, "id"), Ten(f, "levels"), Ten(f, "points"))).ToArray(),
             Ten(r, "fan_table"), Ten(r, "fan_minimum") ?? [1, 1, 1, 1, 1, 1, 1, 1, 3, 5],
             Child(r, "full_speed").ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null }, Flag(r, "presets_supported"),
-            HardwareClient.Text(k, "kind") is { } kind ? new(kind, Number(k, "brightness"), Number(k, "profile"), Child(k, "logo").ValueKind is JsonValueKind.True or JsonValueKind.False ? Flag(k, "logo") : null, Number(k, "level"), Number(k, "levels"),
-                ParseZones(z), Number(k, "active"), List(k, "presets").Select(ParseZones).Where(p => p != null).ToArray(), HardwareClient.Text(k, "screen")) : null,
+            (HardwareClient.Text(k, "kind") ?? HardwareClient.Text(k, "note")) != null ? new(HardwareClient.Text(k, "kind"), Number(k, "brightness"), Number(k, "profile"), Child(k, "logo").ValueKind is JsonValueKind.True or JsonValueKind.False ? Flag(k, "logo") : null, Number(k, "level"), Number(k, "levels"),
+                ParseZones(z), Number(k, "active"), List(k, "presets").Select(ParseZones).Where(p => p != null).ToArray(), HardwareClient.Text(k, "screen"), HardwareClient.Text(k, "note")) : null,
             Flag(r, "precision_touchpad"),
             new(Flag(c, "allow_on_battery"), Flag(c, "keep_preset"), Flag(c, "source_rule"), HardwareClient.Text(c, "adapter_mode"), HardwareClient.Text(c, "battery_mode"), Flag(c, "windows_mode"), windows,
                 HardwareClient.Text(c, "active"), List(c, "presets").Select(Preset).ToArray()),

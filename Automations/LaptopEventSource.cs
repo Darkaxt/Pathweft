@@ -116,17 +116,20 @@ internal sealed class LaptopEventSource : IAutomationSource
     }
 
     /// PC-15: a detection that failed (not one that found nothing) is tried again with growing waits; null stops.
-    internal static TimeSpan? NextDelay(LaptopInfo info, int consecutiveFailures)
+    /// An unanswered service keeps the old SlowAfter/SlowPoll (up to 30 s) timing.
+    internal static TimeSpan? NextDelay(LaptopInfo info, int detectionFailures, TimeSpan unansweredElapsed = default)
     {
         if (info != null && !info.Supported && string.IsNullOrEmpty(info.Error)) return null;
         if (info != null && info.Supported) return FastPoll;
-        int seconds = Math.Min(300, 5 * (1 << Math.Min(Math.Max(0, consecutiveFailures), 6)));
+        if (info == null) return unansweredElapsed >= SlowAfter ? SlowPoll : FastPoll;
+        int seconds = Math.Min(300, 5 * (1 << Math.Min(Math.Max(0, detectionFailures), 6)));
         return TimeSpan.FromSeconds(seconds);
     }
 
     async Task PollLoopAsync(CancellationToken ct)
     {
-        int failures = 0;
+        int detectionFailures = 0;
+        var unansweredSince = Stopwatch.StartNew();
 
         while (!ct.IsCancellationRequested)
         {
@@ -136,10 +139,11 @@ internal sealed class LaptopEventSource : IAutomationSource
                 info = (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(ct)).ConfigureAwait(false)).Answer;
                 if (info != null)
                 {
-                    AutomationDevices.Laptop = info;
+                    unansweredSince.Restart();
                     if (info.Supported)
                     {
-                        failures = 0;
+                        AutomationDevices.Laptop = info;
+                        detectionFailures = 0;
                         string mode = info.Mode;
                         string preset = info.Config?.Active;
                         string graphics = info.Feature("graphics")?.State;
@@ -156,17 +160,19 @@ internal sealed class LaptopEventSource : IAutomationSource
                     }
                     else if (!string.IsNullOrEmpty(info.Error))
                     {
-                        failures++;
+                        // PC-15: keep the last good answer so a transient detection error does not hide laptop events.
+                        if (AutomationDevices.Laptop?.Supported != true) AutomationDevices.Laptop = info;
+                        detectionFailures++;
                     }
-                }
-                else
-                {
-                    failures++;
+                    else
+                    {
+                        AutomationDevices.Laptop = info;
+                    }
                 }
             }
             catch (OperationCanceledException) { return; }
 
-            var delay = NextDelay(info, failures);
+            var delay = NextDelay(info, detectionFailures, unansweredSince.Elapsed);
             if (delay is not { } wait) return;
             try { await Task.Delay(wait, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }

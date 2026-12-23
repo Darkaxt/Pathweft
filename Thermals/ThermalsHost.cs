@@ -138,6 +138,7 @@ internal sealed class ThermalsHost : IDisposable
     }
 
     internal bool RtssNotRunning => rtss.NotRunning;
+    internal string RtssStatusText => rtss.StatusText;
     internal void RefreshRtss() { rtss.RefreshNow(); UpdateRtss(); }
 
     void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,

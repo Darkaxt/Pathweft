@@ -30,6 +30,29 @@ internal sealed class GpuPowerGate
         return string.IsNullOrEmpty(id) ? allNvidiaAsleep : sleeping.Contains(id);
     }
 
+    /// PC-24: sorted present display adapter instance IDs, read from SetupAPI without waking any sleeping GPU.
+    public static string DisplayAdapterSignature()
+    {
+        Guid cls = DisplayClass;
+        IntPtr set = SetupDiGetClassDevsW(ref cls, IntPtr.Zero, IntPtr.Zero, DigcfPresent);
+        if (set == IntPtr.Zero || set == new IntPtr(-1)) return "";
+        try
+        {
+            var ids = new List<string>();
+            var id = new StringBuilder(256);
+            var info = new DevInfo { Size = (uint)Marshal.SizeOf<DevInfo>() };
+            for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref info); i++)
+            {
+                id.Clear();
+                if (SetupDiGetDeviceInstanceIdW(set, ref info, id, (uint)id.Capacity, out _))
+                    ids.Add(id.ToString());
+            }
+            ids.Sort(StringComparer.OrdinalIgnoreCase);
+            return string.Join("|", ids);
+        }
+        finally { SetupDiDestroyDeviceInfoList(set); }
+    }
+
     private void ReadSleeping()
     {
         Guid cls = DisplayClass;

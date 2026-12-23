@@ -89,7 +89,8 @@ internal sealed record QuickControlsSnapshot(
     int? BatteryPercent,
     bool BatteryCharging,
     LaptopInfo Laptop = null,
-    bool RtssNotRunning = false);
+    bool RtssNotRunning = false,
+    string RtssStatusText = null);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -141,7 +142,7 @@ internal sealed partial class QuickControlsController
         var reading = ReadingProvider?.Invoke() ?? host?.Reading ?? HardwareReading.Empty;
         var (batPct, batChg) = BatteryProvider?.Invoke() ?? ReadBattery();
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText);
         return Current;
     }
 
@@ -291,7 +292,7 @@ internal sealed partial class QuickControlsController
 
             all.Add(new QuickControlTile(
                 "cooler.rtss", "\uE7F4", "RTSS overlay",
-                !s.Thermals.Rtss ? "Off" : s.RtssNotRunning ? "RTSS is not running" : "On",
+                !s.Thermals.Rtss ? "Off" : s.RtssNotRunning ? (s.RtssStatusText ?? "RTSS is not running") : "On",
                 Available: true, Active: s.Thermals.Rtss && !s.RtssNotRunning, Unavailable: false, UnavailableReason: null,
                 ToggleAsync: _ => { ThermalsSettings.Set("rtss", !s.Thermals.Rtss); return Task.CompletedTask; }));
 

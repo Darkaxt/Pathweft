@@ -77,15 +77,22 @@ internal sealed partial class LenovoKeyboard : IDisposable
             catch (Exception ex) when (LenovoIo.Failed(ex)) { }
             return;
         }
-        // PC-13: four-zone keyboard is controlled only when exactly one matching interface is present.
+        // PC-13: four-zone keyboard is controlled only when exactly one physical device matches.
+        // Two HID collections of the same parent device count as one keyboard.
         var firstZone = Open(ZoneReport, 0);
         if (firstZone != null)
         {
-            var secondZone = Open(ZoneReport, 1);
-            if (secondZone != null)
+            bool ambiguous = false;
+            for (int skip = 1; Open(ZoneReport, skip) is { } nextZone; skip++)
+            {
+                bool sameDevice = !string.IsNullOrEmpty(firstZone.ParentId)
+                    && string.Equals(firstZone.ParentId, nextZone.ParentId, StringComparison.OrdinalIgnoreCase);
+                nextZone.Dispose();
+                if (!sameDevice) { ambiguous = true; break; }
+            }
+            if (ambiguous)
             {
                 firstZone.Dispose();
-                secondZone.Dispose();
                 RefusalReason = "Multiple matching four-zone keyboard interfaces were found; nothing is sent.";
                 return;
             }
@@ -167,7 +174,7 @@ internal sealed partial class LenovoKeyboard : IDisposable
             "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = logo ? Ask(GetLogo) == 1 : (bool?)null, screen = screenState },
             "zones" => new { kind = Kind, active = zp.Active, presets = zp.Presets, zones = zp.Current },
             "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
-            _ => null,
+            _ => RefusalReason != null ? new { kind = (string)null, note = RefusalReason } : null,
         };
     }
 
