@@ -294,10 +294,13 @@ internal sealed class DownloadUnpack
 
     internal async Task<(bool Succeeded, string Note)> ExtractArchiveAsync(string archivePath, string dest, CancellationToken cancel)
     {
+        string joined = null;
         try
         {
-            string[] topNames = await Task.Run(() => Archive.List(archivePath, "").Select(i => i.Name).ToArray(), cancel);
             Directory.CreateDirectory(dest);
+            // name.zip.001, .002 ... are the pieces of one file, and the archive code reads whole ones only.
+            if (IsNumericSplitArchive(archivePath)) archivePath = joined = await Task.Run(() => JoinPieces(archivePath, dest, cancel), cancel);
+            string[] topNames = await Task.Run(() => Archive.List(archivePath, "").Select(i => i.Name).ToArray(), cancel);
 
             if (mainWindow != null)
             {
@@ -323,6 +326,26 @@ internal sealed class DownloadUnpack
         {
             return (false, ex.Message);
         }
+        finally
+        {
+            if (joined != null)
+                try { File.Delete(joined); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// The pieces that follow the first one, put together in the new folder.
+    static string JoinPieces(string first, string dest, CancellationToken cancel)
+    {
+        string whole = first[..^4], target = Path.Combine(dest, "joining-" + Guid.NewGuid().ToString("N")[..8] + "-" + Path.GetFileName(whole));
+        using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        for (int i = 1; File.Exists(whole + "." + i.ToString("D3", CultureInfo.InvariantCulture)); i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            using var piece = new FileStream(whole + "." + i.ToString("D3", CultureInfo.InvariantCulture), FileMode.Open, FileAccess.Read, FileShare.Read);
+            piece.CopyTo(output, 1 << 20);
+        }
+        return target;
     }
 
     static void TryDeleteDir(string path)

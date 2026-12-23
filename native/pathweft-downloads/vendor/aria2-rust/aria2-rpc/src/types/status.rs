@@ -288,6 +288,9 @@ pub struct StatusInfo {
     /// Whether integrity verification is pending ("true"/"false" string)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_integrity_pending: Option<String>,
+    /// Pathweft DL-20: "true" while a paused download's connections are still being ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopping: Option<String>,
 }
 
 impl Default for StatusInfo {
@@ -323,6 +326,7 @@ impl Default for StatusInfo {
             num_seeders: None,
             verified_length: None,
             verify_integrity_pending: None,
+            stopping: None,
         }
     }
 }

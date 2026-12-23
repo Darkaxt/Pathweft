@@ -190,7 +190,14 @@ public partial class SettingsWindow
         _ = Dispatcher.InvokeAsync(() =>
         {
             UpdateLayout();
-            var target = ResolveVisibleTarget(entry.Element, card);
+            var element = entry.Element;
+            if (!IsInside(element, card))
+            {
+                // Some pages build their rows again when they are opened: the setting is looked up anew by its words.
+                BuildSearchIndex();
+                element = searchIndex.FirstOrDefault(e => e.Page == entry.Page && e.Text == entry.Text && e.Heading == entry.Heading)?.Element ?? card;
+            }
+            var target = ResolveVisibleTarget(element, card);
             if (target == null) return;
             target.BringIntoView();
             HighlightElement(target);
@@ -220,6 +227,13 @@ public partial class SettingsWindow
         }
         Scan(card);
         return lastVisibleSwitch ?? card;
+    }
+
+    static bool IsInside(DependencyObject element, FrameworkElement card)
+    {
+        for (var d = element; d != null; d = LogicalTreeHelper.GetParent(d))
+            if (ReferenceEquals(d, card)) return true;
+        return false;
     }
 
     static bool IsEffectivelyVisible(FrameworkElement element, FrameworkElement card)

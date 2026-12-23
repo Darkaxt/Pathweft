@@ -525,10 +525,17 @@ internal sealed partial class PerformancePanel
             {
                 var last = active[^1];
                 active.RemoveAt(active.Count - 1);
-                if (await DownloadsClientInstance.PauseAsync(last.Gid) == null) continue;
-                // Only a paused one can go back to the queue; it then waits behind the one started here.
-                await DownloadsClientInstance.WaitPausedAsync(last.Gid);
-                if (await DownloadsClientInstance.ResumeAfterOwnPauseAsync(last.Gid)) await DownloadsClientInstance.TryMoveAsync(last.Gid, 1);
+                bool pauseSent = true; // also when the answer is lost
+                try
+                {
+                    pauseSent = await DownloadsClientInstance.PauseAsync(last.Gid) != null;
+                    // Only a paused one can go back to the queue; it then waits behind the one started here.
+                    if (pauseSent) await DownloadsClientInstance.WaitPausedAsync(last.Gid);
+                }
+                finally
+                {
+                    if (pauseSent && await DownloadsClientInstance.ResumeAfterOwnPauseAsync(last.Gid)) await DownloadsClientInstance.TryMoveAsync(last.Gid, 1);
+                }
             }
         }
         DownloadProgressWatcher.NotifyChanged();

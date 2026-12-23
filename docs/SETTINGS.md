@@ -39,7 +39,7 @@ Until 1.1.264 the window was one flat list of 15 pages in the order they were bu
 ## Rulings
 
 - Ruling: the groups use the list's own grouping, not heading entries among the pages - keyboard, screen readers and code see only pages - costs a group style.
-- Ruling: search shows single settings, not only pages - with 20 pages a page name is not what one looks for - costs building the late pages when the first letter is typed.
+- Ruling: search shows single settings, not only pages - with 19 pages a page name is not what one looks for - costs building the late pages when the first letter is typed.
 
 ## Review Focus
 

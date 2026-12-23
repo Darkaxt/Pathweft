@@ -87,7 +87,9 @@ impl App {
         // the password, and the proxy may have been switched on or off since.
         let mut proxy = Vec::new();
         for name in ["all-proxy", "all-proxy-user", "all-proxy-passwd", "no-proxy"] {
-            proxy.push((name, self.get_opt_str(name).await.filter(|value| !value.is_empty())));
+            // As text: no-proxy is kept as a list, which get_opt_str does not give.
+            let value = self.config.read().await.get_global_option(name).await;
+            proxy.push((name, value.map(|value| value.to_string()).filter(|value| !value.is_empty())));
         }
 
         for entry in &entries {

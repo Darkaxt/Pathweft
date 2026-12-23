@@ -16,7 +16,7 @@ internal sealed record DownloadModuleNote(string Module, string Note, string Rep
 internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
-    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null)
+    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false)
 {
     internal double Progress => TotalLength > 0 ? Math.Clamp(CompletedLength * 100.0 / TotalLength, 0, 100) : (Status == "complete" ? 100 : 0);
     internal string FirstFile => Files.Length > 0 ? Files[0] : null;
@@ -570,7 +570,7 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray());
+        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true");
     }
 
     static string Str(JsonElement el, string prop) =>

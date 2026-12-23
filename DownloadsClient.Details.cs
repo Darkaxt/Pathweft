@@ -263,14 +263,14 @@ internal sealed partial class DownloadsClient
         catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
     }
 
-    /// Waits until the engine says paused; false when the download ended instead or 10 seconds passed.
+    /// Waits until the engine says paused and its connections are ended (resumed earlier, it would go on with the old options); false when the download ended instead or 10 seconds passed.
     internal async Task<bool> WaitPausedAsync(string gid, CancellationToken cancel = default)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
         {
             var now = await TellStatusAsync(gid, cancel);
-            if (now?.Status == "paused") return true;
+            if (now is { Status: "paused", Stopping: false }) return true;
             if (now == null || now.Status is "complete" or "error" or "removed") return false;
             await Task.Delay(150, cancel);
         }
