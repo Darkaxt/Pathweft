@@ -460,7 +460,7 @@ public partial class MainWindow
                 // PC-12b: one array with legacy ordinal key keeps its switch and writes new key to disk.
                 string data12b = Path.Combine(dir12, "data-upgrade");
                 Directory.CreateDirectory(data12b);
-                File.WriteAllText(Path.Combine(data12b, "lamps.json"), """{"devices":{"vid_1209_pid_0001_0":{"on":true}}}""");
+                File.WriteAllText(Path.Combine(data12b, "lamps.json"), """{"devices":{"1209:0001:0":{"on":true}}}""");
                 string lampsStateB = Path.Combine(dir12, "lamps-upgrade.json");
                 File.WriteAllText(lampsStateB, """{"devices":[{"path":"fake-lamp-only","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]}]}""");
                 string pipe12b = "Pathweft-PC12b-" + Guid.NewGuid().ToString("N");
@@ -478,49 +478,26 @@ public partial class MainWindow
                         }
                         bool keptOn = st is { } r && r.TryGetProperty("devices", out var devs) && devs.GetArrayLength() == 1 && devs[0].GetProperty("on").GetBoolean();
                         string saved = File.ReadAllText(Path.Combine(data12b, "lamps.json"));
-                        check(keptOn && !saved.Contains("vid_1209_pid_0001_0", StringComparison.Ordinal) && saved.Contains("vid_1209_pid_0001_", StringComparison.Ordinal),
-                            "PC-12b: one lamp array with legacy ordinal entry keeps its switch and saves the new unit key");
+                        check(keptOn && !saved.Contains("1209:0001:0", StringComparison.Ordinal) && saved.Contains("vid_1209_pid_0001_", StringComparison.Ordinal),
+                            $"PC-12b: one lamp array with the entry 1.1.265 wrote keeps its switch and saves the new unit key ({keptOn})");
                     }
                     finally { StopFakeHardware(p12b); }
                 }
 
                 // PC-13a & PC-13b: two four-zone keyboard interfaces with same parent vs different parents.
-                string dir13 = Path.Combine(root, "pc13");
-                Directory.CreateDirectory(dir13);
-                string fix13 = Path.Combine(dir13, "fixture.jsonl");
-                File.WriteAllText(fix13, """{"cpu_temp":55,"gpu_temp":50}""" + "\n");
-
-                async Task<LaptopInfo> RunLaptopFake(string tag, string parentsJson)
+                async Task<LaptopInfo> RunLaptopFake(string tag, string parentA, string parentB)
                 {
-                    string d = Path.Combine(dir13, tag);
-                    Directory.CreateDirectory(d);
-                    string stateFile = Path.Combine(dir13, tag + ".json");
-                    File.WriteAllText(stateFile, $$$"""{"supported":true,"mode":2,"lights":{"length":33,"parents":{{{parentsJson}}}}}""");
-                    string pipe = "Pathweft-PC13-" + tag + "-" + Guid.NewGuid().ToString("N");
-                    var p = StartFakeHardware(exe, pipe, d, fix13, "--laptop-host-fake", stateFile);
-                    if (p == null) return null;
-                    try
-                    {
-                        var c = new NetworkClient(pipe, "pc13-" + tag);
-                        for (int i = 0; i < 40; i++)
-                        {
-                            try
-                            {
-                                using var cts = new CancellationTokenSource(2000);
-                                if (await c.RequestAsync("laptop_status", null, cts.Token) is { } r) return LaptopInfo.Parse(r);
-                            }
-                            catch { await Task.Delay(150); }
-                        }
-                        return null;
-                    }
-                    finally { StopFakeHardware(p); }
+                    var fixture = LaptopFixture();
+                    fixture["lights"] = new System.Text.Json.Nodes.JsonObject { ["length"] = 33, ["parents"] = new System.Text.Json.Nodes.JsonArray(parentA, parentB) };
+                    using var trial = new LaptopTrial(root, exe, "pc13-" + tag, fixture);
+                    return await trial.Status();
                 }
 
-                var sameParent = await RunLaptopFake("same", """["kbd-1","kbd-1"]""");
+                var sameParent = await RunLaptopFake("same", "kbd-1", "kbd-1");
                 check(sameParent?.Keyboard?.Kind == "zones",
                     "PC-13a: two four-zone interfaces with the same parent are controlled as one keyboard");
 
-                var diffParent = await RunLaptopFake("diff", """["kbd-1","kbd-2"]""");
+                var diffParent = await RunLaptopFake("diff", "kbd-1", "kbd-2");
                 check(diffParent?.Keyboard?.Kind == null && !string.IsNullOrEmpty(diffParent?.Keyboard?.Note),
                     "PC-13b: two four-zone interfaces with different parents send nothing and report a note");
             }
