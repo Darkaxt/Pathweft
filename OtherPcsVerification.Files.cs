@@ -193,7 +193,6 @@ public partial class MainWindow
 
         // Denied folder in FolderSync.Compare -> Not compared, no action.
         var dirInfo = new DirectoryInfo(denied);
-        var origAcl = dirInfo.GetAccessControl();
         var user = WindowsIdentity.GetCurrent().User;
         var denyRule = new FileSystemAccessRule(user, FileSystemRights.ListDirectory, AccessControlType.Deny);
         try
@@ -209,7 +208,9 @@ public partial class MainWindow
         }
         finally
         {
-            try { dirInfo.SetAccessControl(origAcl); } catch { }
+            var acl = dirInfo.GetAccessControl();
+            acl.RemoveAccessRule(denyRule); // the ACL read before counts as unchanged, so writing it back did nothing
+            dirInfo.SetAccessControl(acl);
         }
     }
 
