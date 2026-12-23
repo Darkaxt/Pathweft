@@ -3,7 +3,7 @@
 Authority: [SPECIFICATION.md](SPECIFICATION.md), version 1.30, 2026-11-16,
 including the user-authorized continued comparison requirement TRANSFER-07.
 
-Current 2026-12-23/spec1.231: S240 RELEASED 1.1.270 (Performance: power plans, processor settings, graphics overclocking). ACTIVE: S242 (game files in the preview and as icons; GAMES.md). NEXT: S245 (AMD processor tuning), S246 (more file hosts), S243 (ambient lights, lower priority). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
+Current 2026-12-24/spec1.232: S240 RELEASED 1.1.270 (Performance: power plans, processor settings, graphics overclocking). ACTIVE: S242 (game files in the preview and as icons; GAMES.md; with NET-78, the live network rate). NEXT: S245 (AMD processor tuning), S246 (more file hosts), S243 (ambient lights, lower priority). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
 
 Completed stages before S215, their execution contracts, the acceptance and historical ledgers and the earlier
 Current lines are in [plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md](plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md)

@@ -6,6 +6,7 @@
 - **One game in an archive**: the preview of a 7z, ZIP or RAR shows that game above the list of files.
 - **Icons**: where a game file holds its own picture (3DS, DS, PSP, Wii U, GameCube and others), lists show it as the file's icon and large tiles show the banner. On a cloud drive nothing is downloaded for that.
 - **Encrypted files** show what can be read without keys and say that the rest is encrypted.
+- **Traffic Monitor** shows the current speed again. Its card and the live app list could stand still on an old value; the recorded history was right.
 
 ## 1.1.270 | 2026-12-24 | Power plans, processor and graphics tuning in Performance
 - **Power plan** (Performance → CPU): pick the Windows power plan, and for the active one the processor's boost, maximum state and energy preference, plugged in and on battery. Undo puts back what was there before.

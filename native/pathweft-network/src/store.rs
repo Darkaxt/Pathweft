@@ -7,6 +7,7 @@
 //! computed at write time, so a clock or zone change never resets history.
 
 use crate::collector::{IfClass, LookupOutcome};
+use crate::log::info;
 use crate::lru::Lru;
 use crate::timeutil::{self, LocalDays};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -17,6 +18,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub const SCHEMA_VERSION: i64 = 1;
+
+/// The last second of the year 9999: no real record is later (NET-78).
+const LAST_TIME: i64 = 253_402_300_799;
 
 /// Retention and cap (config.json).
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -235,6 +239,26 @@ pub fn open_write(path: &Path) -> Result<Connection, String> {
     Ok(c)
 }
 
+/// NET-78: 1.1.217 to 1.1.230 stamped the seconds still in memory at a service stop near i64::MAX. Those rows
+/// were the newest for ever, so the live rate never moved and the size cap would have cut the whole fine tier.
+/// The bound is absolute, not the clock: a PC that starts with a wrong date must not lose its history.
+fn remove_impossible_times(conn: &Connection) -> Result<usize, String> {
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let mut n = 0;
+    for table in ["fine", "minute", "hour"] {
+        n += tx.execute(&format!("DELETE FROM {table} WHERE t > ?1"), [LAST_TIME]).map_err(err)?;
+    }
+    // Day and month keys (YYYYMMDD, YYYYMM) of such a time overflowed to either side.
+    for table in ["day", "month", "day_hosts"] {
+        n += tx.execute(&format!("DELETE FROM {table} WHERE t < 0 OR t > 99991231"), []).map_err(err)?;
+    }
+    let now = timeutil::now_unix();
+    tx.execute("UPDATE apps SET first_seen=?2 WHERE first_seen > ?1", [LAST_TIME, now]).map_err(err)?;
+    tx.execute("UPDATE apps SET last_seen=first_seen WHERE last_seen > ?1", [LAST_TIME]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(n)
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store, String> {
         let conn = Connection::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -250,6 +274,10 @@ impl Store {
             }
             Some(v) if v > SCHEMA_VERSION => return Err(format!("the store has schema {v}, newer than this service ({SCHEMA_VERSION})")),
             Some(_) => {}
+        }
+        let removed = remove_impossible_times(&conn)?;
+        if removed > 0 {
+            info!("removed {removed} rows with impossible times");
         }
         Ok(Store { conn, hosts: Lru::new(HOSTS_CACHED), names: Lru::new(HOSTS_CACHED), apps: Lru::new(APPS_CACHED) })
     }
@@ -539,7 +567,7 @@ impl Store {
         let mut guard = 0;
         while self.used_bytes() > cap && guard < 200 {
             guard += 1;
-            let span = |table: &str| -> Option<(i64, i64)> { self.conn.query_row(&format!("SELECT MIN(t), MAX(t) FROM {table}"), [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))).ok().and_then(|(a, b)| Some((a?, b?))) };
+            let span = |table: &str| -> Option<(i64, i64)> { self.conn.query_row(&format!("SELECT MIN(t), MAX(t) FROM {table}"), [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))).ok().and_then(|(a, b)| Some((a?, b?.min(now)))) }; // NET-78: seconds ahead of the clock don't widen a step
             if let Some((lo, hi)) = span("fine") {
                 let cut = lo + ((hi - lo) / 20).max(1);
                 removed += self.delete_fine_before(cut)?;
@@ -702,6 +730,34 @@ mod tests {
         assert!(oldest > now - 86_400);
         let month: i64 = s.conn.query_row("SELECT SUM(rx) FROM month", [], |r| r.get(0)).unwrap();
         assert_eq!(month, 400_000 * 1000);
+    }
+
+    #[test]
+    fn rows_with_impossible_times_are_removed_at_open_and_real_ones_stay() {
+        let p = temp_db("impossible");
+        let mut days = LocalDays::default();
+        let now = 1_796_205_601;
+        let real: Vec<i64> = {
+            let mut s = Store::open(&p).unwrap();
+            let (a, _) = s.app(&app("k"), i64::MAX - 1).unwrap();
+            s.write(&[row(now, a, "2.2.2.2", IfClass::Physical, 7, 1, None)], &mut days).unwrap();
+            let count = |table: &str| s.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            let real = ["fine", "minute", "hour", "day", "month", "day_hosts"].map(count).to_vec();
+            // As 1.1.217 to 1.1.230 left them; the overflowed day key was negative.
+            s.conn.execute_batch(&format!(
+                "INSERT INTO fine(t, app, host, port, proto, iface, rx, tx, dns_match) SELECT {far}, app, host, port, proto, iface, 5, 5, 0 FROM fine;
+                 INSERT INTO minute VALUES({far} / 60 * 60, {a}, 0, 5, 5); INSERT INTO hour VALUES({far} / 3600 * 3600, {a}, 0, 5, 5);
+                 INSERT INTO day VALUES(-2922770226569873, {a}, 0, 5, 5); INSERT INTO month VALUES(-29227702265698, {a}, 0, 5, 5);
+                 INSERT INTO day_hosts VALUES(-2922770226569873, {a}, 1, 0, 5, 5);", far = i64::MAX - 1)).unwrap();
+            real
+        };
+        let s = Store::open(&p).unwrap();
+        let count = |table: &str| s.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(["fine", "minute", "hour", "day", "month", "day_hosts"].map(count).to_vec(), real);
+        let (t, rx): (i64, i64) = s.conn.query_row("SELECT MAX(t), SUM(rx) FROM fine", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((t, rx), (now, 7));
+        let seen: i64 = s.conn.query_row("SELECT MAX(last_seen) FROM apps", [], |r| r.get(0)).unwrap();
+        assert!(seen <= timeutil::now_unix());
     }
 
     #[test]

@@ -694,6 +694,7 @@ mod tests {
         c.network(7 * 3600, &ev(50, 1, PROTO_TCP, Direction::Send, "1.1.1.1", "192.168.1.10", 443, 1));
         let rows = c.take_traffic(i64::MAX);
         assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(k, _)| k.t == 7 * 3600), "the final flush keeps the times (NET-78)");
         assert!(rows.iter().all(|(_, v)| v.dns.is_none() && v.dns_match == MATCH_NONE));
     }
 

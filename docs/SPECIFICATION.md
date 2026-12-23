@@ -1,10 +1,12 @@
 # Pathweft specification
 
-Version 1.231 - 2026-12-23. Owner: Darkaxt.
+Version 1.232 - 2026-12-24. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 
 Spec 1.229 adds HOST-01 to HOST-07 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): file hosts as extensions of the downloads service, their updates, waits and CAPTCHAs.
+
+Spec 1.232 adds NET-78 in [NETWORK-MONITOR.md](NETWORK-MONITOR.md): the live network rate is the traffic of now.
 
 Spec 1.231 adds GAME-01 to GAME-08 in [GAMES.md](GAMES.md): game files in the preview, inside archives, and with their own icon in lists and tiles.
 

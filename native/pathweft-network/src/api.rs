@@ -705,16 +705,17 @@ fn protect_change(op: &str, req: &Value, ctx: &Context) -> Result<Value, String>
 /// `live(seconds)`: per-app bytes over the last seconds written (fine tier).
 fn live(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let seconds = int_arg(req, "seconds", 10, 1, 300)?;
-    let latest: Option<i64> = conn.query_row("SELECT MAX(t) FROM fine", [], |r| r.get(0)).map_err(sql)?;
+    // NET-78: the newest second up to now; a row stamped ahead of the clock must not pin the window.
+    let latest: Option<i64> = conn.query_row("SELECT MAX(t) FROM fine WHERE t <= ?1", [ctx.now + 60], |r| r.get(0)).map_err(sql)?;
     let Some(latest) = latest else {
         return Ok(json!({"apps": [], "window": seconds, "latest": null}));
     };
     let from = latest - seconds + 1;
     let mut st = conn
-        .prepare("SELECT f.app, a.name, a.kind, SUM(f.rx), SUM(f.tx) FROM fine f JOIN apps a ON a.id = f.app WHERE f.t >= ?1 GROUP BY f.app ORDER BY SUM(f.rx) + SUM(f.tx) DESC LIMIT 200")
+        .prepare("SELECT f.app, a.name, a.kind, SUM(f.rx), SUM(f.tx) FROM fine f JOIN apps a ON a.id = f.app WHERE f.t BETWEEN ?1 AND ?2 GROUP BY f.app ORDER BY SUM(f.rx) + SUM(f.tx) DESC LIMIT 200")
         .map_err(sql)?;
     let list: Vec<Value> = st
-        .query_map([from], |r| {
+        .query_map([from, latest], |r| {
             let (rx, tx): (i64, i64) = (r.get(3)?, r.get(4)?);
             Ok(json!({"app": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "in": rx, "out": tx,
                 "in_per_s": rx as f64 / seconds as f64, "out_per_s": tx as f64 / seconds as f64}))
@@ -1053,6 +1054,8 @@ mod tests {
         assert_eq!(r["apps"][0]["name"], "curl.exe");
         let r = call(&s, now, json!({"v": 1, "op": "live", "seconds": 30}));
         assert_eq!(r["apps"].as_array().unwrap().len(), 2);
+        s.conn.execute("INSERT INTO fine(t, app, host, port, proto, iface, rx, tx, dns_match) VALUES(?1, ?2, 1, 1, 6, 0, 9, 9, 0)", [now + 7200, a]).unwrap();
+        assert_eq!(call(&s, now, json!({"v": 1, "op": "live", "seconds": 30})), r, "a row ahead of the clock changes nothing");
         assert_eq!(call(&s, now, json!({"v": 2, "op": "health"}))["ok"], false);
         assert_eq!(call(&s, now, json!({"op": "nope"}))["ok"], false);
         assert_eq!(call(&s, now, json!({"op": "usage", "start": 5, "end": 1}))["ok"], false);
