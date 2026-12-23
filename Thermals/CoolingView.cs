@@ -47,7 +47,7 @@ internal sealed partial class CoolingView : Grid
     // THERM-44: the learned adjustments as numbers, one chip per adjusted point.
     readonly WrapPanel learnedChips = new() { VerticalAlignment = VerticalAlignment.Center };
     // THERM-44 (THRM's gear RPM editor): each gear's three speeds, saved together; Reset speeds puts the defaults back.
-    readonly TextBox[][] gearSpeeds = Enumerable.Range(0, 4).Select(_ => Enumerable.Range(0, 3).Select(_ => new TextBox { Width = 70, Margin = new(0, 0, 8, 4), VerticalContentAlignment = VerticalAlignment.Center }).ToArray()).ToArray();
+    readonly TextBox[][] gearSpeeds = Enumerable.Range(0, 4).Select(_ => Enumerable.Range(0, 3).Select(_ => new TextBox { Width = 70, Margin = new(0, 0, 8, 4), VerticalContentAlignment = VerticalAlignment.Center }.Styled()).ToArray()).ToArray();
     readonly Button editSpeeds = new() { Content = "Gear speeds", Margin = new(0, 8, 8, 6) }, saveSpeeds = new() { Content = "Save speeds", Margin = new(0, 4, 8, 6) },
         resetSpeeds = new() { Content = "Reset speeds", Margin = new(0, 4, 8, 6) };
     readonly StackPanel speedsPanel = new() { Visibility = Visibility.Collapsed };

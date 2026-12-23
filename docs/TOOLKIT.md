@@ -60,19 +60,37 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | X07 extensions | Not included: Pathweft loads no foreign code; Run a program and the command line cover scripts |
 | X08 launch arguments, script console | Not included: tools for the toolkit's own development |
 | X09 About and Donate | Not included: the toolkit's own pages. Its authors are named in the acknowledgements |
+| P01 to P05, P10, P12, P15 modes, presets and fan table | In Pathweft since 1.1.259: Settings, Laptop (LN-01 to LN-04) |
+| P09, P14, P16, P17 presets that keep their identity, say what took effect, wait for another program and import with its gaps named | In Pathweft since 1.1.261 (LN-03, audit issues 258 to 263) |
+| K01, K03, K04, G01, D01, L08 to L10, B01, B02, B08 to B10 switches | In Pathweft since 1.1.259 (LN-05) |
+| K02 Fn lock released while a key is held | In Pathweft since 1.1.261 (LN-13) |
+| D02, D05 refresh rate, turn off displays | In Pathweft since 1.1.259 (LN-07) |
+| D06 to D09, E05 HDR, colour management, resolution, scaling | In Pathweft since 1.1.263 as steps of an automation, which Quick controls can show as a tile (AUTO-03, AUTO-07). No page of their own: Windows has it |
+| L01, L02, L04 keyboards | In Pathweft since 1.1.259 (LN-06) |
+| L03, L05 to L07, E07 four-zone presets, per-key effects, Dynamic Lighting, profile files | In Pathweft since 1.1.264 (LN-12, LN-14 to LN-17), checked with fakes only; one-zone Spectrum keyboards (L06) not checked at all |
+| B04 to B07 battery | In Pathweft: the basic values since 1.1.259, temperature, power, capacity, health, cycles, dates and time on battery since 1.1.267 |
+| M01 readings | In Pathweft: Performance and Thermals; not the same set of sensors |
+| A01, A02 quick actions and automations | In Pathweft since 1.1.263 (AUTO-01, AUTO-04, AUTO-06, AUTO-07) |
+| T01, T03 to T10 events | In Pathweft since 1.1.263 (AUTO-02) |
+| E02, E06, E08, E09 device switches, lights, sound, Wi-Fi and airplane mode | In Pathweft since 1.1.263 (AUTO-03) |
+| E11 wait, another automation, a notice | In Pathweft since 1.1.263 (AUTO-03, AUTO-04) |
 | P06, P19, P20 | Planned: S240 |
 | B12 boot logo | Not included unless the owner asks |
 | P08, B03, B11 | Not included: machines without the gaming interface |
 
 ## Interfaces between the parts
 
-- Service requests (named pipe, as laptop_status): `laptop_keys` (waits up to 25 s, returns the numbers since a sequence), `laptop_key_light` {key, on}, `frames_start` {pid}, `frames` (fps, low, ms), `frames_stop`, `laptop_ai` {on, game}.
+- Service requests (named pipe, as laptop_status): `laptop_keys` (waits up to 10 s, returns the numbers since a sequence), `laptop_key_light` {key, on}, `frames_start` {pid}, `frames` (fps, low, ms), `frames_stop`, `laptop_ai` {on, game}.
 - `ScreenNotice.Show(kind, title, text)` in Notices/ScreenNotice.cs is the only way to show a notice of KEY-04; the parts call it with the kind's id.
 - `MacroStore`, `SpecialKeyStore` and `OsdSettings` read and write their own file in the profile, whole and atomically, and keep a damaged file beside the new one; MOVE-02 and MOVE-03 use only these.
 - New automation steps: `macro.play`, `osd.show`, `osd.hide`, `display.rate` with the value `dynamic`.
 
 ## Rulings
 
+- Ruling: macros play in the helper only, and only while the Macros switch is on, also for Play a macro of an automation - only there can the digit, the lock screen, the switch and closing Pathweft stop them - an automation with that step needs the switch on.
+- Ruling: a macro ends when a window of an administrator's program or the lock screen comes to the front, and a key it holds is released once Windows takes input from Pathweft again - Windows drops such input without an error - the rest of that macro is not played.
+- Ruling: the notices for Fn lock, camera, touchpad, airplane mode and keyboard light follow the Notices switch alone - they need the laptop's key reports, not the Special keys switch - while Lenovo Hotkeys runs, it shows its own.
+- Ruling: a notice is a nearly opaque panel without blur - only a layered window lets clicks through, and Windows gives those no glass.
 - Ruling: a settings backup leaves out the services' own settings (cooler, laptop presets, lights, network, downloads) and what belongs to this PC (Windows integration, window size, recent folders) - the services keep them under an administrator's folder - a second PC needs those set again.
 - Ruling: macros are a group of their own in a backup, not ticked at first - a recording can hold a typed password - someone who wants them ticks one box.
 - Ruling: an import turns the switches for macros and special keys off, and adds no digit or key that already has a choice - nothing new acts by itself and nothing of the owner's is replaced - he turns one switch on again.

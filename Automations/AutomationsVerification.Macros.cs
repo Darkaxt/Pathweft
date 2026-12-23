@@ -85,6 +85,42 @@ internal static partial class AutomationsVerification
             var (nx, ny) = MacroPlayer.NormalizeVirtualDesktop(-960, 540);
             check(nx > 16000 && nx < 17000 && ny > 32000 && ny < 33500, $"KEY-02 virtual desktop normalization ({nx},{ny})");
 
+            // An administrator's window in front: the macro ends, and its key is released once Windows passes input on again
+            lock (sent) sent.Clear();
+            MacroPlayer.Start();
+            bool refused = false;
+            MacroInput.RefusedForVerification = () => refused;
+            var blocked = MacroPlayer.PlayAsync(new(3, [new(MacroEventKind.KeyDown, 0, Key: 0x41), new(MacroEventKind.KeyDown, 400, Key: 0x42), new(MacroEventKind.KeyUp, 0, Key: 0x41)]));
+            await Task.Delay(100);
+            refused = true;
+            await Task.Delay(700);
+            bool kept, held = !blocked.IsCompleted;
+            lock (sent) kept = sent.Count == 1;
+            refused = false;
+            await blocked;
+            lock (sent) check(held && kept && sent.Count == 2 && sent[1].StartsWith("key up vk=0x41"), "KEY-02 behind an administrator's window a macro sends nothing more, and its held key is released afterwards: " + string.Join(", ", sent));
+            MacroInput.RefusedForVerification = null;
+
+            // Passed on to the helper from another process: played there, waited for, stopped when the run is stopped
+            lock (sent) sent.Clear();
+            MacroStore.Write(new MacroData(true, [slowSeq, otherSeq]));
+            check(await MacroRequests.PlayAsync(2, CancellationToken.None) is { } absent && absent.Contains("not running"), "KEY-02 Play a macro without the helper says so and plays nothing here");
+            MacroRequests.Start();
+            try
+            {
+                bool played = await MacroRequests.PlayAsync(2, CancellationToken.None) == null;
+                lock (sent) check(played && sent.Any(s => s.Contains("hwheel delta=120")), "KEY-02 the helper plays the macro and the step ends with it");
+                lock (sent) sent.Clear();
+                using var ending = new CancellationTokenSource(300);
+                bool ended = false;
+                try { await MacroRequests.PlayAsync(1, ending.Token); } catch (OperationCanceledException) { ended = true; }
+                await Task.Delay(200);
+                lock (sent) check(ended && !MacroPlayer.IsPlaying && sent.Any(s => s.StartsWith("key up vk=0x41")), "KEY-02 a stopped run stops the macro in the helper and releases its key");
+                MacroStore.Write(new MacroData(false, [slowSeq, otherSeq]));
+                check(await MacroRequests.PlayAsync(2, CancellationToken.None) is { } off && off.Contains("Macros are off"), "KEY-02 no macro plays while the Macros switch is off");
+            }
+            finally { MacroRequests.Stop(); MacroPlayer.Stop(); }
+
             // Automation step macro.play
             var stepCalls = new List<string>();
             AutomationSteps.CallsForVerification = stepCalls;

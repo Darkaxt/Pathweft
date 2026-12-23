@@ -136,9 +136,9 @@ internal sealed partial class LaptopControl : IDisposable
         try
         {
             io.Do("key light", h => { h.Call("LENOVO_UTILITY_DATA", "SetFeature", null, ("featuretype", (uint)featureType)); return true; });
-            return new { ok = true, supported = true };
+            return new { ok = true, supported = true, done = true };
         }
-        catch (Exception ex) when (LenovoIo.Failed(ex)) { return new { ok = true, supported = false }; }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { return new { ok = true, supported = true, done = false }; }
     }
 
     /// LN-01: once per service run, tried again later when the firmware did not answer in time.

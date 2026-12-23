@@ -38,6 +38,8 @@ internal static class MacroPlayer
     internal static void SetRecordingForVerification(bool on) => recordingActive = on;
 #endif
 
+    static volatile bool stopping;
+
     internal static bool IsPlaying { get { lock (Sync) return playingCts != null; } }
 
     internal static void Start()
@@ -45,6 +47,7 @@ internal static class MacroPlayer
         lock (Sync)
         {
             if (watcher != null) return;
+            stopping = false;
             Directory.CreateDirectory(Settings.Dir);
             watcher = new FileSystemWatcher(Settings.Dir) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime };
             watcher.Changed += OnFileChanged;
@@ -66,6 +69,7 @@ internal static class MacroPlayer
         {
             watcher?.Dispose();
             watcher = null;
+            stopping = true;
             CancelLocked();
             waitTask = playingTask;
         }
@@ -203,13 +207,16 @@ internal static class MacroPlayer
                     var step = sequence.Steps[i];
                     int waitMs = sequence.IgnoreDelays ? (i > 0 || r > 0 ? 1 : 0) : Math.Clamp(step.DelayMs, 0, MacroStep.MaxDelayMs);
                     if (waitMs > 0 && token.WaitHandle.WaitOne(waitMs)) break;
+                    // An administrator's window came to the front: it takes nothing from here, and the hook that stops a macro is silent too.
+                    if (MacroInput.Refused()) return;
                     SendStep(step, heldKeys, heldButtons, ref lastX, ref lastY);
                 }
             }
         }
         finally
         {
-            // Release every key and mouse button still held on every exit path.
+            // Release every key and mouse button still held on every exit path, once Windows passes it on again.
+            while ((heldKeys.Count > 0 || heldButtons.Count > 0) && !stopping && MacroInput.Refused()) Thread.Sleep(100);
             for (int i = heldKeys.Count - 1; i >= 0; i--)
             {
                 var (k, s, e) = heldKeys[i];

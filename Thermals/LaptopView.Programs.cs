@@ -51,12 +51,13 @@ internal sealed partial class LaptopView
             state.SetResourceReference(TextBlock.ForegroundProperty, s.On ? "NetworkAllowed" : "Muted");
             side.Children.Add(state);
             // Turned off elsewhere: nothing was noted, so there is nothing Pathweft could put back.
-            if (s.On || s.Noted)
+            // Both after a Turn off that some part refused: the rest can be tried again, or everything put back.
+            foreach (bool off in new[] { true, false }.Where(off => off ? s.On : s.Noted))
             {
-                var button = new Button { Content = s.On ? "Turn off…" : "Turn on", Tag = s, MinWidth = 90, ToolTip = s.On ? "Stops it and keeps it from starting; it stays installed" : "Puts back the state it had before Pathweft turned it off" };
+                var button = new Button { Content = off ? "Turn off…" : "Turn on", Tag = s, MinWidth = 90, Margin = new(0, 0, off && s.Noted ? 6 : 0, 0), ToolTip = off ? "Stops it and keeps it from starting; it stays installed" : "Puts back the state it had before Pathweft turned it off" };
                 button.SetResourceReference(StyleProperty, "AuxiliaryAction");
-                AutomationProperties.SetName(button, (s.On ? "Turn off " : "Turn on ") + s.Program.Name);
-                button.Click += (_, _) => { var task = SwitchProgramAsync(s);
+                AutomationProperties.SetName(button, (off ? "Turn off " : "Turn on ") + s.Program.Name);
+                button.Click += (_, _) => { var task = SwitchProgramAsync(s, off);
 #if DEBUG
                     LastProgramForVerification = task;
 #endif
@@ -67,10 +68,10 @@ internal sealed partial class LaptopView
         }
     }
 
-    async Task SwitchProgramAsync(LenovoPrograms.Status s)
+    async Task SwitchProgramAsync(LenovoPrograms.Status s, bool off)
     {
         if (programsBusy) return;
-        if (s.On)
+        if (off)
         {
             var parts = s.Parts.Where(p => !LenovoPrograms.IsOff(p)).Select(LenovoPrograms.Describe).Append("Its open programs");
             if (Choose($"Turn off {s.Program.Name}?", "These are stopped and no longer start by themselves:\n" + string.Join("\n", parts) + "\n\nNothing is uninstalled. Turn on puts back the state of now.", "Turn off", "Cancel") != 0) return;
@@ -79,9 +80,9 @@ internal sealed partial class LaptopView
         programRows.IsEnabled = false;
         try
         {
-            var r = s.On ? await LenovoPrograms.TurnOffAsync(s.Program) : await LenovoPrograms.TurnOnAsync(s.Program);
+            var r = off ? await LenovoPrograms.TurnOffAsync(s.Program) : await LenovoPrograms.TurnOnAsync(s.Program);
             if (r.Failed.Length > 0) SayProgram([$"{s.Program.Name}: not everything changed", .. r.Failed], "TransferWarn");
-            else SayProgram([$"{s.Program.Name} is {(s.On ? "off" : "as it was")}"], "NetworkAllowed");
+            else SayProgram([$"{s.Program.Name} is {(off ? "off" : "as it was")}"], "NetworkAllowed");
         }
         catch (Exception ex) when (ProgramError(ex)) { SayProgram([ex.Message], "RiskHigh"); }
         finally { programsBusy = false; programRows.IsEnabled = true; }

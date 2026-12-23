@@ -91,6 +91,8 @@ public partial class SettingsWindow
         unitRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
         unitRow.Children.Add(new TextBlock { Text = "Temperature unit", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         var unitBox = new ComboBox();
+        unitBox.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        System.Windows.Automation.AutomationProperties.SetName(unitBox, "Temperature unit");
         unitBox.Items.Add(new ComboBoxItem { Content = "Celsius (°C)", Tag = "c" });
         unitBox.Items.Add(new ComboBoxItem { Content = "Fahrenheit (°F)", Tag = "f" });
         unitBox.SelectedIndex = v.Fahrenheit ? 1 : 0;
@@ -217,6 +219,7 @@ public partial class SettingsWindow
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         var box = new TextBox { Text = value, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center,
             ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace puts " + fallback + " back" };
+        box.Styled();
         System.Windows.Automation.AutomationProperties.SetName(box, label);
         box.PreviewKeyDown += (_, e) =>
         {
@@ -296,7 +299,7 @@ public partial class SettingsWindow
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
             row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-            var box = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), ToolTip = "-1000 to 1000" };
+            var box = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), ToolTip = "-1000 to 1000" }.Styled();
             System.Windows.Automation.AutomationProperties.SetName(box, "RTSS " + label);
             Grid.SetColumn(box, 1);
             row.Children.Add(box);

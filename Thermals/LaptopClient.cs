@@ -114,10 +114,8 @@ internal static class LaptopClient
         try
         {
             var res = await Pipe.RequestAsync("laptop_key_light", new { key, on }, cancel).ConfigureAwait(false);
-            if (res.HasValue && res.Value.TryGetProperty("supported", out var sv))
-                keyLightSupported = sv.ValueKind == JsonValueKind.True;
-            else
-                keyLightSupported = false;
+            // No answer (the service restarts) leaves it open; "supported" is the laptop's series, not whether this one call worked.
+            if (res.HasValue && res.Value.TryGetProperty("supported", out var sv)) keyLightSupported = sv.ValueKind == JsonValueKind.True;
         }
         catch (Exception) { } // the service is not there yet: asked again at the next change
     }

@@ -163,7 +163,7 @@ public partial class MainWindow
             {
                 var hwnd = new WindowInteropHelper(win).Handle;
                 int ex = ScreenNotice.GetWindowLong(hwnd, -20);
-                int required = ScreenNotice.WsExNoActivate | ScreenNotice.WsExTransparent | ScreenNotice.WsExToolWindow;
+                int required = ScreenNotice.WsExNoActivate | ScreenNotice.WsExTransparent | ScreenNotice.WsExToolWindow | 0x00080000; // layered
                 check((ex & required) == required && !win.IsActive, $"KEY-04 real notice window has click-through non-activating styles (0x{ex:X}) and never activates");
                 LaptopPicture((FrameworkElement)win.Content, (int)Math.Ceiling(win.ActualWidth), (int)Math.Ceiling(win.ActualHeight), "notice");
             }

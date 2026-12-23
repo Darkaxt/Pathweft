@@ -162,6 +162,9 @@ public partial class MainWindow
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } pictures)
             {
                 Directory.CreateDirectory(pictures);
+                Notices.NoticeSettings.Write(new Notices.NoticeData(On: true));
+                settings.NoticesHost.Content = null; // built anew with the switch on
+                Overlay.OsdSettings.Update(c => c with { Enabled = true });
                 foreach (var page in settings.PageEntries)
                 {
                     settings.ShowPage(page.Page);
@@ -176,6 +179,8 @@ public partial class MainWindow
                 await Settle(settings);
                 await S1Verification.Snapshot(settings, pictures, "settings-search");
                 settings.SettingsSearchBox.Text = "";
+                Notices.NoticeSettings.Write(new Notices.NoticeData());
+                Overlay.OsdSettings.Update(c => c with { Enabled = false });
             }
         }
         finally

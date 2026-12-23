@@ -139,7 +139,7 @@ internal sealed partial class CoolingView
                 AutomationProperties.SetName(on, rule.Name + " on");
                 on.Click += (_, _) => SendSchedule();
                 line.Children.Add(on);
-                var name = new TextBox { Text = rule.Name, Width = 120, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 32 };
+                var name = new TextBox { Text = rule.Name, Width = 120, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 32 }.Styled();
                 AutomationProperties.SetName(name, "Period name");
                 line.Children.Add(name);
                 var days = DayNames.Select((d, i) =>
@@ -152,7 +152,7 @@ internal sealed partial class CoolingView
                 }).ToArray();
                 TextBox Time(string text, string what)
                 {
-                    var box = new TextBox { Text = text, Width = 52, Margin = new(4, 0, 4, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 5, ToolTip = what + " (HH:mm)" };
+                    var box = new TextBox { Text = text, Width = 52, Margin = new(4, 0, 4, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 5, ToolTip = what + " (HH:mm)" }.Styled(narrow: true);
                     AutomationProperties.SetName(box, rule.Name + " " + what.ToLowerInvariant());
                     return box;
                 }

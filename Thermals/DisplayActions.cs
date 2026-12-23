@@ -300,6 +300,8 @@ internal static class DisplayActions
         path = new PathInfo[paths];
         mode = new byte[modes * 64];
         if (QueryDisplayConfig(flags, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return false;
+        Array.Resize(ref path, (int)paths); // fewer than the buffer had room for
+        Array.Resize(ref mode, (int)modes * 64);
         for (int i = 0; i < (int)paths; i++)
         {
             if (Automations.WindowEventSource.IsBuiltIn(path[i].TargetTechnology)) { builtInIndex = i; return true; }

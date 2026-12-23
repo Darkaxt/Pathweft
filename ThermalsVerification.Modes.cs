@@ -104,24 +104,24 @@ public partial class MainWindow
             // Enable AI mode and report listed game
             await t.Set(new { ai_mode = true });
             int before = t.Log.Length;
-            await LaptopClient.AiModeAsync(null, "gameB.exe", CancellationToken.None);
+            await t.Ask("laptop_ai", new { game = "gameB.exe" });
             check(t.Log[before..].Contains("LENOVO_GAMEZONE_DATA.SetIntelligentSubMode Data=5"),
                 "MODE-01 AI mode sets listed sub-mode (5) for gameB.exe in Balance on mains");
 
             // Unlisted game uses first listed sub-mode (3)
             before = t.Log.Length;
-            await LaptopClient.AiModeAsync(null, "unlisted.exe", CancellationToken.None);
+            await t.Ask("laptop_ai", new { game = "unlisted.exe" });
             check(t.Log[before..].Contains("LENOVO_GAMEZONE_DATA.SetIntelligentSubMode Data=3"),
                 "MODE-01 AI mode uses first listed sub-mode (3) for unlisted game");
 
             // Game ends -> back to 0
             before = t.Log.Length;
-            await LaptopClient.AiModeAsync(null, null, CancellationToken.None);
+            await t.Ask("laptop_ai", new { game = (string)null });
             check(t.Log[before..].Contains("LENOVO_GAMEZONE_DATA.SetIntelligentSubMode Data=0"),
                 "MODE-01 AI mode resets to 0 when game ends");
 
             // Game running, then mode changes away from Balance -> back to 0
-            await LaptopClient.AiModeAsync(null, "gameA.exe", CancellationToken.None);
+            await t.Ask("laptop_ai", new { game = "gameA.exe" });
             before = t.Log.Length;
             await t.Set(new { mode = "performance" });
             check(t.Log[before..].Contains("LENOVO_GAMEZONE_DATA.SetIntelligentSubMode Data=0"),
@@ -129,7 +129,7 @@ public partial class MainWindow
 
             // Back to Balance, game running, then switch goes off -> back to 0
             await t.Set(new { mode = "balance" });
-            await LaptopClient.AiModeAsync(null, "gameA.exe", CancellationToken.None);
+            await t.Ask("laptop_ai", new { game = "gameA.exe" });
             before = t.Log.Length;
             await t.Set(new { ai_mode = false });
             check(t.Log[before..].Contains("LENOVO_GAMEZONE_DATA.SetIntelligentSubMode Data=0"),

@@ -53,6 +53,7 @@ internal sealed class GraphicsCardView : Border
         Padding = new Thickness(12, 10, 12, 10);
         SetResourceReference(StyleProperty, "AuxiliaryCard");
 
+        SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Palette.E8EEF6");
         detailText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         actionStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         closeProgramsButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
@@ -62,15 +63,14 @@ internal sealed class GraphicsCardView : Border
         closeProgramsButton.Click += async (_, _) => await CloseProgramsAsync();
         restartCardButton.Click += async (_, _) => await RestartCardAsync();
 
-        var header = new DockPanel { LastChildFill = false };
+        // Side by side when there is room, else the buttons under the state.
+        var header = new WrapPanel();
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         left.Children.Add(stateText);
         left.Children.Add(detailText);
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(closeProgramsButton);
         right.Children.Add(restartCardButton);
-        DockPanel.SetDock(left, Dock.Left);
-        DockPanel.SetDock(right, Dock.Right);
         header.Children.Add(left);
         header.Children.Add(right);
 
@@ -335,6 +335,9 @@ internal sealed class GraphicsCardView : Border
                 "Pathweft will restart the NVIDIA graphics device through the administrator session. Programs that use the graphics card may fail or close.",
                 "Restart card", "Cancel") != 0)
                 return;
+
+            current = await reader.ReadAsync(hybrid, CancellationToken.None); // it may have gone off, or got a display, while the question was open
+            if (current.State == GraphicsCardState.Off || current.DisplayConnected != false) { ApplyStatus(current); ShowActionStatus("The graphics card changed meanwhile. Nothing was restarted."); return; }
 
             var (ok, message) = await actions.RestartCardAsync(current.DeviceId, CancellationToken.None);
             ShowActionStatus(ok ? message : $"Restart failed: {message}");
