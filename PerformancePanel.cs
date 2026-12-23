@@ -116,6 +116,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     }
     internal void Select(int index)
     {
+        HangLog.Doing(index switch{Cpu=>"Performance: CPU",Ram=>"Performance: memory",Gpu=>"Performance: graphics",Drive=>"Performance: drive",Folder=>"Performance: folder",Network=>"Performance: network",Thermals=>"Performance: thermals",_=>"Performance: closed"});
         bool hadFocus=IsKeyboardFocusWithin;int previous=selected;
         if(index!=previous){hoverCancel?.Cancel();ClearInvestigation();Unpause();}
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;

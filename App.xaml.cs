@@ -370,6 +370,7 @@ public partial class App : Application
         { Shutdown(2); return; } // fail before constructing a window when a hidden trial profile is unrecognized
 #endif
         UseTipDelay();
+        HangLog.Start(Dispatcher); // CORE-49
         ShellMenu.FollowSystemTheme(); // the Windows right-click menu dark in dark mode
         // folder sizes from previous sessions are read after the first frame, or on first need (SizeCache.StartLoading)
         Exit += (_, _) => { SizeCache.Save(); JsonStoreRegistry.FlushAll(); };

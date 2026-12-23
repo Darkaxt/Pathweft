@@ -227,6 +227,17 @@ public partial class MainWindow
                 "PC-29: straddling middle row is skipped without cutting off later rows or holding eligible updates");
         }
 
+        // CORE-49: a blocked window leaves its trace, and names no path.
+        {
+            HangLog.Doing("check: blocked on purpose");
+            await Task.Delay(1500);
+            Thread.Sleep(3600); // the window's own thread
+            await Task.Delay(1500);
+            string[] hangs = File.Exists(HangLog.FilePath) ? File.ReadAllLines(HangLog.FilePath) : [];
+            check(hangs.Any(l => l.Contains("not answering for") && l.Contains("check: blocked on purpose")) && hangs.Any(l => l.Contains("answers again after")) && !hangs.Any(l => l.Contains(":\\")),
+                "CORE-49: a window that does not answer is recorded with its last steps and its end: " + string.Join(" / ", hangs.TakeLast(2)));
+        }
+
         await Task.CompletedTask;
     }
 }

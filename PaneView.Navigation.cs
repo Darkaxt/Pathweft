@@ -47,6 +47,7 @@ public partial class PaneView : UserControl
     void Navigate(string dir,string select,bool record,bool refresh)
     {
         if(SpaceAnalyzing){AfterSpace(()=>Navigate(dir,select,record));return;}
+        HangLog.Doing(refresh?"folder: read again":"folder: opened");
         if (dir.Equals(ThisPC, StringComparison.OrdinalIgnoreCase)) { NavigateThisPC(select ?? Dir, record); return; }
         if (RemoteAddress.IsRemote(dir)) { NavigateRemote(dir, select, record); return; } // BROWSE-09
         if (ArchiveOf(dir) is { } inArchive) { NavigateArchive(dir.TrimEnd('\\'), inArchive, select ?? ChildToward(dir, Dir), record); return; }

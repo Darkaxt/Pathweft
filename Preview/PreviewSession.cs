@@ -54,7 +54,7 @@ internal sealed class PreviewSession : IDisposable
     internal bool SlowChipShownForVerification => ReferenceEquals(target.Content, slowPanel) && slowChip.IsVisible && (string)slowChip.Tag == "Accent";
     internal Button TryAgainForVerification => ReferenceEquals(target.Content, slowPanel) ? tryAgain : null;
 #endif
-    void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
+    void Step(string name) { HangLog.Doing("preview: " + name); step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
     /// Work on a worker thread; the time it waited for one shows as its own step.
     /// PREVIEW-55 (#49): a thread of its own (PreviewThread), not the shared worker pool.
     Task<T> Run<T>(string name, Func<T> work, CancellationToken token)

@@ -107,6 +107,7 @@ public partial class SettingsWindow
 
     internal void ShowPage(SettingsPage page)
     {
+        HangLog.Doing("Settings: " + page);
         var entry = PageEntry(page);
         // Review focus: a link to Laptop or Lights while its service is still starting opens the page and keeps it listed.
         if (!entry.Visible) SetPageVisible(page, true);

@@ -339,6 +339,7 @@ internal sealed partial class PerformancePanel
 
     void SelectNetworkTab(int tab)
     {
+        HangLog.Doing("Network: "+tab switch{1=>"Protect",2=>"Scanner",3=>"Control D",4=>"Downloads",_=>"Traffic"});
         networkTab=tab;
         if(tab==3&&!ControlDShown)tab=networkTab=0;
         if(tab==4&&!DownloadsShown)tab=networkTab=0;
