@@ -3,7 +3,6 @@
 // BIOS version and date, firmware capabilities, and warranty lookup with user confirmation.
 using System.Diagnostics;
 using System.Globalization;
-using System.Management;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Automation;
@@ -203,14 +202,11 @@ internal sealed class LaptopAbout : StackPanel
 #endif
         try
         {
-            using var search = new ManagementObjectSearcher(@"root\cimv2", "SELECT SerialNumber FROM Win32_BIOS");
-            foreach (ManagementObject row in search.Get())
-                using (row)
-                {
-                    if (row["SerialNumber"] is string s && !string.IsNullOrWhiteSpace(s)) return s.Trim();
-                }
+            var bios = MaintenanceSecurity.Wmi.Query(@"root\cimv2", "SELECT SerialNumber FROM Win32_BIOS");
+            foreach (var row in bios.Items)
+                if (bios.Get(row, "SerialNumber") is string s && !string.IsNullOrWhiteSpace(s)) return s.Trim();
         }
-        catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException or InvalidOperationException) { }
         return "";
     }
 
