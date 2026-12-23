@@ -14,7 +14,9 @@ internal sealed class SyncRow
     public string LeftText { get; init; } = "";
     public string RightText { get; init; } = "";
     public bool IsDir { get; init; }
+    public bool NotCompared { get; init; }
     internal Act[] Acts { get; init; } = { Act.Skip };
+    public bool CanAct => Acts.Length > 1;
     public string[] Labels => Acts.Select(a => a switch
     {
         Act.ToRight => IsDir ? "Copy to the right  →" : "Copy  →", Act.ToLeft => IsDir ? "←  Copy to the left" : "←  Copy",
@@ -54,7 +56,7 @@ internal sealed class FolderSyncDialog : AuxDialog
             "<TextBlock Text='{Binding Kind}' FontSize='11' Opacity='0.65'/></StackPanel>" +
             "<TextBlock Grid.Column='1' Text='{Binding LeftText}' FontSize='11' Opacity='0.8' VerticalAlignment='Center' Margin='0,0,8,0'/>" +
             "<TextBlock Grid.Column='2' Text='{Binding RightText}' FontSize='11' Opacity='0.8' VerticalAlignment='Center' Margin='0,0,8,0'/>" +
-            "<ComboBox Grid.Column='3' ItemsSource='{Binding Labels}' SelectedIndex='{Binding Pick, Mode=TwoWay}' VerticalAlignment='Center' MinHeight='26'/>" +
+            "<ComboBox Grid.Column='3' ItemsSource='{Binding Labels}' SelectedIndex='{Binding Pick, Mode=TwoWay}' IsEnabled='{Binding CanAct}' VerticalAlignment='Center' MinHeight='26'/>" +
             "</Grid></DataTemplate>");
         rows.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         ScrollViewer.SetHorizontalScrollBarVisibility(rows, ScrollBarVisibility.Disabled);
@@ -80,8 +82,11 @@ internal sealed class FolderSyncDialog : AuxDialog
             Rows = await Task.Run(() => FolderSync.Compare(left, right, deep, byContent, progress, cts.Token), cts.Token);
             rows.ItemsSource = Rows;
             int conflicts = Rows.Count(r => r.Chosen == SyncRow.Act.Skip);
+            int notCompared = Rows.Count(r => r.NotCompared);
             state.Text = Rows.Count == 0 ? "The two folders hold the same files." + (byContent ? " Contents compared." : " Compared by size and date.")
-                : $"{Rows.Count:N0} differences, {conflicts:N0} left as Skip to decide." + (byContent ? " Same size and date with different content counts as a difference." : " Files with the same size and date were not read.");
+                : $"{Rows.Count:N0} differences, {conflicts:N0} left as Skip to decide"
+                  + (notCompared > 0 ? $" ({notCompared:N0} not compared, left out)" : "")
+                  + "." + (byContent ? " Same size and date with different content counts as a difference." : " Files with the same size and date were not read.");
         }
         catch (OperationCanceledException) { state.Text = "Comparison stopped."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { state.Text = "Could not compare: " + ex.Message; }
@@ -104,20 +109,35 @@ internal sealed class FolderSyncDialog : AuxDialog
 
 internal static class FolderSync
 {
-    sealed record Item(string Path, bool IsDir, long Size, DateTime Modified, FileAttributes Attributes);
+    sealed record Item(string Path, bool IsDir, long Size, DateTime Modified, FileAttributes Attributes, string ReadError = null);
 
-    static Dictionary<string, Item> Read(string folder, CancellationToken cancel)
+    // PC-02: never swallow unreadable directories or merge case-only siblings.
+    static (Dictionary<string, Item> Items, string Error) Read(string folder, CancellationToken cancel)
     {
-        var found = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
-        foreach (var info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }))
+        var found = new Dictionary<string, Item>(StringComparer.Ordinal);
+        try
         {
-            cancel.ThrowIfCancellationRequested();
-            bool dir = (info.Attributes & FileAttributes.Directory) != 0;
-            found[info.Name] = new(info.FullName, dir, dir ? 0 : ((FileInfo)info).Length, info.LastWriteTime, info.Attributes);
+            foreach (var info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = 0 }))
+            {
+                cancel.ThrowIfCancellationRequested();
+                bool dir = (info.Attributes & FileAttributes.Directory) != 0;
+                long size = 0;
+                string err = null;
+                if (!dir)
+                {
+                    try { size = ((FileInfo)info).Length; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { err = ex.Message; }
+                }
+                found[info.Name] = new(info.FullName, dir, size, info.LastWriteTime, info.Attributes, err);
+            }
+            return (found, null);
         }
-        return found;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (found, ex.Message);
+        }
     }
-    static string Describe(Item i) => i == null ? "—" : i.IsDir ? "Folder" : $"{DrivePresentation.Size(i.Size)}  ·  {i.Modified:g}";
+    static string Describe(Item i) => i == null ? "—" : i.ReadError != null ? "Not readable" : i.IsDir ? "Folder" : $"{DrivePresentation.Size(i.Size)}  ·  {i.Modified:g}";
 
     internal static List<SyncRow> Compare(string left, string right, bool deep, bool byContent, IProgress<string> progress, CancellationToken cancel)
     {
@@ -128,12 +148,86 @@ internal static class FolderSync
         void Walk(string relative, string l, string r)
         {
             progress?.Report("Comparing " + (relative.Length == 0 ? "the two folders" : relative) + "…");
-            var a = Read(l, cancel); var b = Read(r, cancel);
-            foreach (var name in a.Keys.Union(b.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(n => n, ExplorerOrder.Instance))
+            var (a, errL) = Read(l, cancel);
+            var (b, errR) = Read(r, cancel);
+            if (errL != null || errR != null)
+            {
+                string why = errL != null && errR != null ? "both sides could not be read"
+                    : errL != null ? "left could not be read: " + errL : "right could not be read: " + errR;
+                rows.Add(new SyncRow
+                {
+                    Relative = relative.Length == 0 ? "(root)" : relative,
+                    IsDir = true,
+                    NotCompared = true,
+                    LeftText = errL != null ? "Not compared" : "Folder",
+                    RightText = errR != null ? "Not compared" : "Folder",
+                    Kind = "Not compared (" + why + ")",
+                    Acts = new[] { SyncRow.Act.Skip },
+                });
+                return;
+            }
+
+            bool? csL = FolderCaseSensitivity.IsCaseSensitive(l);
+            bool? csR = FolderCaseSensitivity.IsCaseSensitive(r);
+            bool bothInsensitive = csL == false && csR == false;
+
+            // Detect case-only siblings within either side or across sides when comparing exact names.
+            var leftGroups = a.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            var rightGroups = b.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+            IEnumerable<string> keys = bothInsensitive
+                ? a.Keys.Union(b.Keys, StringComparer.OrdinalIgnoreCase)
+                : a.Keys.Union(b.Keys, StringComparer.Ordinal);
+
+            var aInsensitive = bothInsensitive ? a.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase) : null;
+            var bInsensitive = bothInsensitive ? b.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase) : null;
+
+            foreach (var name in keys.OrderBy(n => n, ExplorerOrder.Instance))
             {
                 cancel.ThrowIfCancellationRequested();
-                a.TryGetValue(name, out var x); b.TryGetValue(name, out var y);
+                Item x = null, y = null;
+                if (bothInsensitive)
+                {
+                    aInsensitive.TryGetValue(name, out x);
+                    bInsensitive.TryGetValue(name, out y);
+                }
+                else
+                {
+                    a.TryGetValue(name, out x);
+                    b.TryGetValue(name, out y);
+                }
                 string rel = relative.Length == 0 ? name : relative + "\\" + name;
+
+                if (x?.ReadError != null || y?.ReadError != null)
+                {
+                    rows.Add(new SyncRow
+                    {
+                        Relative = rel, IsDir = (x ?? y).IsDir, NotCompared = true,
+                        LeftText = Describe(x), RightText = Describe(y),
+                        Kind = "Not compared (" + (x?.ReadError ?? y?.ReadError) + ")",
+                        Acts = new[] { SyncRow.Act.Skip },
+                    });
+                    continue;
+                }
+
+                // PC-02: if either side has multiple case-only siblings and the destination is not confirmed case-sensitive,
+                // mark as a clash with no action rather than merging or overwriting.
+                bool leftHasSiblings = leftGroups.TryGetValue(name, out var lg) && lg.Count > 1;
+                bool rightHasSiblings = rightGroups.TryGetValue(name, out var rg) && rg.Count > 1;
+                bool crossCaseMismatch = !bothInsensitive && (x == null || y == null)
+                    && ((x != null && rightGroups.ContainsKey(name)) || (y != null && leftGroups.ContainsKey(name)));
+                if ((leftHasSiblings && csR != true) || (rightHasSiblings && csL != true) || (crossCaseMismatch && (csL != true || csR != true)))
+                {
+                    rows.Add(new SyncRow
+                    {
+                        Relative = rel, IsDir = (x ?? y).IsDir, NotCompared = true,
+                        LeftText = Describe(x), RightText = Describe(y),
+                        Kind = "Not compared (names differ only in case)",
+                        Acts = new[] { SyncRow.Act.Skip },
+                    });
+                    continue;
+                }
+
                 bool link = (x?.Attributes ?? 0).HasFlag(FileAttributes.ReparsePoint) || (y?.Attributes ?? 0).HasFlag(FileAttributes.ReparsePoint);
                 if (x == null || y == null)
                 {

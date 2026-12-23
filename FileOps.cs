@@ -509,20 +509,42 @@ public partial class MainWindow
     // ---- Compare the two panes (Shift+F2), Total Commander style ----
     // Selects, on each side, what is missing on the other side or newer than its twin (same date but a
     // different size selects both). Folders are compared by name only. F5 then copies the selection over.
-    void ComparePanes()
+    // PC-02: use exact names when either folder is case-sensitive or unknown; never merge or throw on case siblings.
+    internal static (HashSet<string> LeftDiff, HashSet<string> RightDiff) CompareEntryLists(
+        IReadOnlyList<Entry> leftItems, IReadOnlyList<Entry> rightItems, bool exactCase)
     {
-        if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
-        var l = Left.Items.ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
-        var r = Right.Items.ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
-        static bool Differs(Entry a, Dictionary<string, Entry> other)
+        var comparer = exactCase ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var l = new Dictionary<string, Entry>(comparer);
+        var r = new Dictionary<string, Entry>(comparer);
+        var clashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in leftItems)
+            if (!l.TryAdd(e.Name, e)) clashes.Add(e.Name);
+        foreach (var e in rightItems)
+            if (!r.TryAdd(e.Name, e)) clashes.Add(e.Name);
+
+        bool Differs(Entry a, Dictionary<string, Entry> other)
         {
+            if (clashes.Contains(a.Name)) return false; // ambiguous case clash: leave unselected
             if (!other.TryGetValue(a.Name, out var b) || a.IsDir != b.IsDir) return true;
             if (a.IsDir) return false;
             var seconds = (a.Modified - b.Modified).TotalSeconds;
             return seconds > 2 || Math.Abs(seconds) <= 2 && a.Size != b.Size; // 2 s: FAT and some shares round times
         }
-        Left.SetSelection(e => Differs(e, r));
-        Right.SetSelection(e => Differs(e, l));
+
+        var leftDiff = new HashSet<string>(StringComparer.Ordinal);
+        var rightDiff = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in leftItems) if (Differs(e, r)) leftDiff.Add(e.Name);
+        foreach (var e in rightItems) if (Differs(e, l)) rightDiff.Add(e.Name);
+        return (leftDiff, rightDiff);
+    }
+
+    void ComparePanes()
+    {
+        if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
+        bool exact = FolderCaseSensitivity.IsCaseSensitive(Left.Dir) != false || FolderCaseSensitivity.IsCaseSensitive(Right.Dir) != false;
+        var (leftDiff, rightDiff) = CompareEntryLists(Left.Items, Right.Items, exact);
+        Left.SetSelection(e => leftDiff.Contains(e.Name));
+        Right.SetSelection(e => rightDiff.Contains(e.Name));
         int nl = Left.Selected.Count, nr = Right.Selected.Count;
         Status.Text = nl + nr == 0 ? "The two folders have the same files" : $"Different: {nl} on the left, {nr} on the right  ·  Ctrl+F5 copies the selection across";
     }
