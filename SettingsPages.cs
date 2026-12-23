@@ -63,6 +63,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.Layout, Group = "General", Title = "Layout", Card = LayoutCard },
             new() { Page = SettingsPage.Windows, Group = "General", Title = "Windows", Card = WindowsCard, OnOpen = RefreshFolderIntegration },
             new() { Page = SettingsPage.StartMenu, Group = "General", Title = "Start menu", Card = StartMenuCard, OnOpen = () => { ShowStartMenuPage(); startMenuBuilt = true; } },
+            new() { Page = SettingsPage.Notices, Group = "General", Title = "Notices", Card = NoticesCard, OnOpen = () => NoticesHost.Content ??= new Notices.NoticesPage() },
             new() { Page = SettingsPage.Browsing, Group = "Files", Title = "Browsing", Card = BrowsingCard },
             new() { Page = SettingsPage.Previews, Group = "Files", Title = "Previews", Card = PreviewsCard },
             new() { Page = SettingsPage.Transfers, Group = "Files", Title = "Transfers", Card = TransfersCard },
@@ -76,7 +77,6 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.Lights, Group = "Hardware", Title = "Lights", Card = LightsCard, OnOpen = () => LightsHost.Content ??= new Thermals.LampsView(), Visible = lightsHere },
             new() { Page = SettingsPage.Actions, Group = "Automation", Title = "Actions", Card = ActionsCard, OnOpen = () => MacrosHost.Content ??= new Macros.MacrosPage() },
             new() { Page = SettingsPage.Automation, Group = "Automation", Title = "Automation", Card = AutomationCard, OnOpen = () => AutomationPage.Content ??= NewAutomationsPage() },
-            new() { Page = SettingsPage.Notices, Group = "Automation", Title = "Notices", Card = NoticesCard, OnOpen = () => NoticesHost.Content ??= new Notices.NoticesPage() },
             new() { Page = SettingsPage.Data, Group = "Pathweft", Title = "Data and reset", Card = DataCard, OnOpen = RefreshStorage },
             new() { Page = SettingsPage.About, Group = "Pathweft", Title = "About", Card = AboutCard },
         ];

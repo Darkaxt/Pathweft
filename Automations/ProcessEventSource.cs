@@ -446,6 +446,8 @@ internal sealed class ProcessEventSource : IAutomationSource
         }
     }
 
+    internal static bool IsForegroundFullScreen() => ForegroundFullScreenPid() != 0;
+
     static int ForegroundFullScreenPid()
     {
         IntPtr h = GetForegroundWindow();

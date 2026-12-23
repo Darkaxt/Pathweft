@@ -1,10 +1,13 @@
-// KEY-02 (docs/TOOLKIT.md): numpad macro player and hook entry. Plays on its own thread so the keyboard hook returns in
-// under a millisecond; releases every held key and button on every stop (re-press, disable, break-on-key, lock screen, exit);
-// sends extended keys, scan codes, horizontal wheel, and multi-monitor virtual desktop coordinates properly.
+// KEY-02 (docs/TOOLKIT.md): numpad macro player and hook entry. OnHookKey never reads disk or spawns threads directly;
+// macros.json and recording lock state are kept in memory via FileSystemWatcher. One unified playback path for both
+// hook triggers and macro.play automation step; releases every held key and button on every stop and waits up to 1 s
+// on helper exit before unhooking.
 // Ported from Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
 // LenovoLegionToolkit.Lib.Macro/Utils/MacroPlayer.cs, MacroController.cs.
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace FileExplorer.Macros;
@@ -19,57 +22,98 @@ internal static class MacroPlayer
     const int SmXVirtualScreen = 76, SmYVirtualScreen = 77, SmCxVirtualScreen = 78, SmCyVirtualScreen = 79;
 
     static readonly object Sync = new();
+    static FileSystemWatcher watcher;
     static CancellationTokenSource playingCts;
+    static Task playingTask;
     static int? playingDigit;
     static bool playingBreakOnKey;
-    static int swallowedUpVk = -1;
-    static MacroData cached = new(false, []);
-    static long cachedAt;
+    static int swallowedDigitVk = -1;
+    static volatile MacroData cached = new(false, []);
+    static volatile bool recordingActive;
 
 #if DEBUG
     internal static Action<string> SendForVerification;
     internal static (int Left, int Top, int Width, int Height)? VirtualDesktopForVerification;
+    internal static void ReloadForVerification() => Reload();
+    internal static void SetRecordingForVerification(bool on) => recordingActive = on;
 #endif
 
     internal static bool IsPlaying { get { lock (Sync) return playingCts != null; } }
 
     internal static void Start()
     {
+        lock (Sync)
+        {
+            if (watcher != null) return;
+            Directory.CreateDirectory(Settings.Dir);
+            watcher = new FileSystemWatcher(Settings.Dir) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime };
+            watcher.Changed += OnFileChanged;
+            watcher.Created += OnFileChanged;
+            watcher.Deleted += OnFileChanged;
+            watcher.Renamed += OnFileChanged;
+            watcher.EnableRaisingEvents = true;
+        }
         Reload();
+        RefreshRecordingLock();
         SystemEvents.SessionSwitch += OnSessionSwitch;
     }
 
     internal static void Stop()
     {
         SystemEvents.SessionSwitch -= OnSessionSwitch;
-        Cancel();
+        Task waitTask;
+        lock (Sync)
+        {
+            watcher?.Dispose();
+            watcher = null;
+            CancelLocked();
+            waitTask = playingTask;
+        }
+        // Wait up to 1 s so held keys are released before the process exits or unhooking completes.
+        try { waitTask?.Wait(1000); } catch (Exception) { }
+    }
+
+    static void OnFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (string.Equals(e.Name, "macros.json", StringComparison.OrdinalIgnoreCase)) Reload();
+        else if (string.Equals(e.Name, "macros-recording.lock", StringComparison.OrdinalIgnoreCase)) RefreshRecordingLock();
+    }
+
+    static void RefreshRecordingLock()
+    {
+        recordingActive = File.Exists(MacroStore.RecordingLockPath);
     }
 
     internal static void Reload()
     {
         var data = MacroStore.Read();
-        lock (Sync)
-        {
-            cached = data;
-            cachedAt = Environment.TickCount64;
-            if (!data.On) CancelLocked();
-        }
+        cached = data;
+        if (data.On && Agent.IsRunningHere) Agent.EnsureKeyboardHook();
+        if (!data.On) Cancel();
     }
 
-    static void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    internal static void HandleSessionSwitch(SessionSwitchReason reason)
     {
-        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.RemoteDisconnect or SessionSwitchReason.ConsoleDisconnect)
+        if (reason is SessionSwitchReason.SessionLock or SessionSwitchReason.RemoteDisconnect or SessionSwitchReason.ConsoleDisconnect)
             Cancel();
     }
 
-    /// Fast hook callback from Agent.cs: returns true to swallow the numpad digit so it does not reach the active program.
+    static void OnSessionSwitch(object sender, SessionSwitchEventArgs e) => HandleSessionSwitch(e.Reason);
+
+    /// Fast hook callback from Agent.cs: zero disk I/O, no thread creation. Returns true to swallow the numpad digit.
     internal static bool OnHookKey(int vk, int flags, bool down)
     {
         if ((flags & 0x10) != 0) return false; // LLKHF_INJECTED: ignore our own SendInput
-        if (!down && vk == swallowedUpVk) { swallowedUpVk = -1; return true; }
+        if (recordingActive) return false;
 
-        if (Environment.TickCount64 - cachedAt > 1000) Reload();
+        // Swallow auto-repeats of a held trigger digit until its key-up; never let repeat stop the macro.
+        if (vk == swallowedDigitVk)
+        {
+            if (!down) swallowedDigitVk = -1;
+            return true;
+        }
 
+        var data = cached;
         MacroSequence toPlay = null;
         lock (Sync)
         {
@@ -78,21 +122,27 @@ internal static class MacroPlayer
                 if (down && playingDigit is int d && vk == 0x60 + d)
                 {
                     CancelLocked();
-                    swallowedUpVk = vk;
+                    swallowedDigitVk = vk;
                     return true;
+                }
+                if (down && vk >= 0x60 && vk <= 0x69 && !playingBreakOnKey &&
+                    data.Sequences.Any(s => s.Digit == vk - 0x60 && s.Steps.Length > 0))
+                {
+                    swallowedDigitVk = vk;
+                    return true; // swallow another macro digit while one plays with BreakOnKey off
                 }
                 if (down && playingBreakOnKey)
                     CancelLocked();
                 return false;
             }
-            if (!cached.On || !down || vk < 0x60 || vk > 0x69) return false;
+            if (!data.On || !down || vk < 0x60 || vk > 0x69) return false;
             int digit = vk - 0x60;
-            var seq = cached.Sequences.FirstOrDefault(s => s.Digit == digit);
+            var seq = data.Sequences.FirstOrDefault(s => s.Digit == digit);
             if (seq is not { Steps.Length: > 0 }) return false;
             toPlay = seq;
-            swallowedUpVk = vk;
+            swallowedDigitVk = vk;
         }
-        PlayAsync(toPlay);
+        ThreadPool.QueueUserWorkItem(_ => _ = PlayAsync(toPlay));
         return true;
     }
 
@@ -103,42 +153,61 @@ internal static class MacroPlayer
 
     static void CancelLocked()
     {
-        playingCts?.Cancel();
+        var cts = playingCts;
         playingCts = null;
         playingDigit = null;
         playingBreakOnKey = false;
+        if (cts != null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
-    internal static void PlayAsync(MacroSequence sequence)
+    /// Unified playback path for both the keyboard hook and the macro.play automation step.
+    internal static Task PlayAsync(MacroSequence sequence, CancellationToken externalCancel = default)
     {
-        var cts = new CancellationTokenSource();
+        var cts = externalCancel.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalCancel)
+            : new CancellationTokenSource();
+        Task prevTask;
         lock (Sync)
         {
             CancelLocked();
+            prevTask = playingTask;
             playingCts = cts;
             playingDigit = sequence.Digit;
             playingBreakOnKey = sequence.BreakOnKey;
         }
-        var thread = new Thread(() => PlaySync(sequence, cts)) { IsBackground = true, Name = "Macro player" };
-        thread.Start();
+        var task = Task.Run(() =>
+        {
+            try { prevTask?.Wait(500); } catch (Exception) { }
+            PlayCore(sequence, cts);
+        });
+        lock (Sync)
+        {
+            if (ReferenceEquals(playingCts, cts)) playingTask = task;
+        }
+        return task;
     }
 
-    internal static void PlaySync(MacroSequence sequence, CancellationTokenSource cts = null)
+    static void PlayCore(MacroSequence sequence, CancellationTokenSource cts)
     {
-        var token = cts?.Token ?? CancellationToken.None;
+        var token = cts.Token;
         var heldKeys = new List<(uint Key, uint Scan, bool Ext)>();
         var heldButtons = new HashSet<int>();
         int repeat = Math.Clamp(sequence.Repeat, 1, 10);
+        int? lastX = null, lastY = null;
         try
         {
             for (int r = 0; r < repeat && !token.IsCancellationRequested; r++)
             {
-                foreach (var step in sequence.Steps)
+                for (int i = 0; i < sequence.Steps.Length && !token.IsCancellationRequested; i++)
                 {
-                    if (token.IsCancellationRequested) break;
-                    if (!sequence.IgnoreDelays && step.DelayMs > 0)
-                        if (token.WaitHandle.WaitOne(step.DelayMs)) break;
-                    SendStep(step, heldKeys, heldButtons);
+                    var step = sequence.Steps[i];
+                    int waitMs = sequence.IgnoreDelays ? (i > 0 || r > 0 ? 1 : 0) : Math.Clamp(step.DelayMs, 0, MacroStep.MaxDelayMs);
+                    if (waitMs > 0 && token.WaitHandle.WaitOne(waitMs)) break;
+                    SendStep(step, heldKeys, heldButtons, ref lastX, ref lastY);
                 }
             }
         }
@@ -161,11 +230,11 @@ internal static class MacroPlayer
                     playingBreakOnKey = false;
                 }
             }
-            cts?.Dispose();
+            cts.Dispose();
         }
     }
 
-    static void SendStep(MacroStep step, List<(uint Key, uint Scan, bool Ext)> heldKeys, HashSet<int> heldButtons)
+    static void SendStep(MacroStep step, List<(uint Key, uint Scan, bool Ext)> heldKeys, HashSet<int> heldButtons, ref int? lastX, ref int? lastY)
     {
         switch (step.Kind)
         {
@@ -178,15 +247,26 @@ internal static class MacroPlayer
                 SendKey(step.Key, step.ScanCode, step.Extended, down: false);
                 break;
             case MacroEventKind.MouseDown:
+                if ((step.X != 0 || step.Y != 0) && (lastX != step.X || lastY != step.Y))
+                {
+                    SendMouseMove(step.X, step.Y);
+                    lastX = step.X; lastY = step.Y;
+                }
                 heldButtons.Add(step.Button);
                 SendMouseButton(step.Button, down: true);
                 break;
             case MacroEventKind.MouseUp:
+                if ((step.X != 0 || step.Y != 0) && (lastX != step.X || lastY != step.Y))
+                {
+                    SendMouseMove(step.X, step.Y);
+                    lastX = step.X; lastY = step.Y;
+                }
                 heldButtons.Remove(step.Button);
                 SendMouseButton(step.Button, down: false);
                 break;
             case MacroEventKind.MouseMove:
                 SendMouseMove(step.X, step.Y);
+                lastX = step.X; lastY = step.Y;
                 break;
             case MacroEventKind.MouseWheel:
                 SendWheel(step.Delta, horizontal: false);
@@ -279,7 +359,6 @@ internal static class MacroPlayer
         SendInput(1, [input], Marshal.SizeOf<Input>());
     }
 
-    // Standard Win32 INPUT (40 bytes on x64).
     [StructLayout(LayoutKind.Explicit, Size = 40)]
     struct Input
     {

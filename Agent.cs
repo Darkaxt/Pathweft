@@ -42,6 +42,7 @@ public static class Agent
     static LowLevelKeyboardProc callback;
     static Thread hookThread;
     static uint hookThreadId;
+    static readonly object hookSync = new();
     static bool swallowUp;
 
     static Process OwnedProcess()
@@ -77,7 +78,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true}||Automations.AutomationHost.Wanted;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true}||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -180,6 +181,32 @@ public static class Agent
         run?.DeleteValue(RunValue,false);
     }
 
+    /// KEY-02, KEY-04: installs the low-level keyboard hook on its own message-loop thread if not yet installed.
+    internal static bool EnsureKeyboardHook(bool withStartMenuMouse = false)
+    {
+        lock(hookSync)
+        {
+            if(hookThread!=null)return hook!=IntPtr.Zero;
+            bool mouse=false;
+            using var installed=new ManualResetEventSlim();
+            hookThread=new Thread(()=>
+            {
+                hookThreadId=GetCurrentThreadId();
+                callback=Hook;
+                hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
+                if(hook!=IntPtr.Zero&&withStartMenuMouse)mouse=StartMenu.StartMenuHost.HookMouse();
+                installed.Set();
+                if(hook==IntPtr.Zero)return;
+                while(GetMessage(out _,IntPtr.Zero,0,0)>0){ } // the hooks are called from inside this wait
+                StartMenu.StartMenuHost.UnhookMouse();UnhookWindowsHookEx(hook);
+            }){IsBackground=true,Name="Pathweft hooks"};
+            hookThread.Start();
+            installed.Wait();
+            if(withStartMenuMouse&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+            return hook!=IntPtr.Zero;
+        }
+    }
+
     public static int Run(System.Windows.Application app)
     {
         Settings.Load();
@@ -189,7 +216,7 @@ public static class Agent
         stop=new EventWaitHandle(false,EventResetMode.AutoReset,StopEventName);
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEventName);
         var thermals=Thermals.ThermalsSettings.Read();
-        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0;
+        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
         Thermals.LaptopFnHold.Use(thermals.FnHold);
         Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
         if(startMenu)
@@ -199,29 +226,8 @@ public static class Agent
             Appearance.Initialize();
             StartMenu.StartMenuHost.Start();
         }
-        // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them. Windows holds
-        // every key press and mouse move of the whole desktop until a low-level hook returns, so on the menu's UI thread
-        // each moment it spent building rows or icons froze the owner's mouse in every program.
-        bool mouse=false;
-        if(keys)
-        using(var installed=new ManualResetEventSlim())
-        {
-            hookThread=new Thread(()=>
-            {
-                hookThreadId=GetCurrentThreadId();
-                callback=Hook;
-                hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
-                if(hook!=IntPtr.Zero&&startMenu)mouse=StartMenu.StartMenuHost.HookMouse();
-                installed.Set();
-                if(hook==IntPtr.Zero)return;
-                while(GetMessage(out _,IntPtr.Zero,0,0)>0){ } // the hooks are called from inside this wait
-                StartMenu.StartMenuHost.UnhookMouse();UnhookWindowsHookEx(hook);
-            }){IsBackground=true,Name="Pathweft hooks"};
-            hookThread.Start();
-            installed.Wait();
-        }
-        if(keys&&hook==IntPtr.Zero){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
-        if(startMenu&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+        // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them.
+        if(keys&&!EnsureKeyboardHook(startMenu)){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
         // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
         if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
         var accentWatcher = new Thermals.ThermalsSettingsWatcher(() =>
@@ -239,6 +245,7 @@ public static class Agent
         Automations.AutomationHost.Start(); // AUTO-04
         Thermals.SpecialKeys.Start(); // KEY-01
         Macros.MacroPlayer.Start(); // KEY-02
+        Notices.ScreenNotice.Start(); // KEY-04
         var soundMuteWatch = Automations.AutomationSound.WatchMuteChanges((key, muted) => // KEY-03, KEY-04
         {
             _ = Thermals.LaptopClient.SetKeyLightAsync(key, muted);
@@ -250,11 +257,12 @@ public static class Agent
         app.Exit+=(_,_)=>
         {
             ready.Reset();
+            // KEY-02: release any held macro keys before unhooking the keyboard hook.
+            Macros.MacroPlayer.Stop();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
             soundMuteWatch.Dispose();
-            Notices.ScreenNotice.CloseAll();
-            Macros.MacroPlayer.Stop();
+            Notices.ScreenNotice.Stop();
             Thermals.SpecialKeys.Stop();
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");

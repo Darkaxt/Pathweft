@@ -26,23 +26,44 @@ internal static class SpecialKeyStore
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    static readonly object CacheSync = new();
+    static Contents lastGood = new(false, []);
+
     internal static string FilePath => Path.Combine(Settings.Dir, "specialkeys.json");
+    internal static string DiscoverLockPath => Path.Combine(Settings.Dir, "specialkeys-discover.lock");
 
     internal static Contents Read(out string damaged)
     {
         damaged = null;
         string text;
         try { text = File.ReadAllText(FilePath); }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(false, []); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            var empty = new Contents(false, []);
+            lock (CacheSync) lastGood = empty;
+            return empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            lock (CacheSync) return lastGood;
+        }
         try
         {
             var c = JsonSerializer.Deserialize<Contents>(text, Format);
-            if (c?.Keys != null) return c;
+            if (c?.Keys != null)
+            {
+                lock (CacheSync) lastGood = c;
+                return c;
+            }
         }
         catch (JsonException) { }
         damaged = FilePath + ".damaged";
-        if (File.GetLastWriteTimeUtc(damaged) != File.GetLastWriteTimeUtc(FilePath))
-            File.Copy(FilePath, damaged, overwrite: true);
+        try
+        {
+            if (File.GetLastWriteTimeUtc(damaged) != File.GetLastWriteTimeUtc(FilePath))
+                File.Copy(FilePath, damaged, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new(false, []);
     }
 
@@ -54,6 +75,7 @@ internal static class SpecialKeyStore
         string partial = FilePath + ".new";
         File.WriteAllText(partial, JsonSerializer.Serialize(contents, Format));
         File.Move(partial, FilePath, overwrite: true);
+        lock (CacheSync) lastGood = contents;
     }
 }
 
@@ -94,18 +116,28 @@ internal static class SpecialKeys
         _ => "Nothing",
     };
 
+    sealed class PendingPress(int key, string single)
+    {
+        internal int Key { get; } = key;
+        internal string Single { get; } = single;
+        internal Timer Timer { get; set; }
+    }
+
     static readonly object Sync = new();
     static NetworkClient pipe;
     static CancellationTokenSource loopStop;
     static FileSystemWatcher watcher;
-    static Timer pendingTimer;
-    static int? pendingKey;
-    static string pendingSingle;
+    static SpecialKeyStore.Contents cachedStore = new(false, []);
+    static PendingPress pending;
     static long lastSeq;
+    static bool hotkeysCached;
+    static long hotkeysCheckedAt;
 
 #if DEBUG
     internal static bool? HotkeysRunningForVerification;
     internal static Action<string> ActionForVerification;
+    internal static string PipeNameForVerification;
+    internal static void ReloadForVerification() { lock (Sync) cachedStore = SpecialKeyStore.Read(); }
 #endif
 
     internal static bool IsLenovoHotkeysRunning()
@@ -113,6 +145,16 @@ internal static class SpecialKeys
 #if DEBUG
         if (HotkeysRunningForVerification is { } fake) return fake;
 #endif
+        long now = Environment.TickCount64;
+        if (now - hotkeysCheckedAt < 2000) return hotkeysCached;
+        bool running = CheckLenovoHotkeysProcess();
+        hotkeysCached = running;
+        hotkeysCheckedAt = now;
+        return running;
+    }
+
+    static bool CheckLenovoHotkeysProcess()
+    {
         string[] names = ["LenovoUtilityUI", "LenovoUtilityService", "LenovoSmartKey"];
         foreach (string n in names)
         {
@@ -153,6 +195,7 @@ internal static class SpecialKeys
 
     internal static void Stop()
     {
+        NetworkClient oldPipe;
         lock (Sync)
         {
             watcher?.Dispose();
@@ -161,21 +204,26 @@ internal static class SpecialKeys
             loopStop?.Cancel();
             loopStop?.Dispose();
             loopStop = null;
+            oldPipe = pipe;
+            pipe = null;
         }
+        oldPipe?.Dispose();
     }
 
+    /// Helper-only: reloads specialkeys.json into memory and starts/stops the service reader loop.
     internal static void SyncLoop()
     {
+        var store = SpecialKeyStore.Read();
         lock (Sync)
         {
-            bool on = SpecialKeyStore.Read().On;
-            if (on && loopStop == null)
+            cachedStore = store;
+            if (store.On && loopStop == null)
             {
                 loopStop = new CancellationTokenSource();
                 var token = loopStop.Token;
                 _ = Task.Run(() => PollLoopAsync(token), token);
             }
-            else if (!on && loopStop != null)
+            else if (!store.On && loopStop != null)
             {
                 CancelPendingLocked();
                 loopStop.Cancel();
@@ -185,32 +233,78 @@ internal static class SpecialKeys
         }
     }
 
-    static NetworkClient KeysPipe() => pipe ??= new NetworkClient(HardwareClient.Shared.PipeName, "hardware service");
+    static string PipeName()
+    {
+#if DEBUG
+        if (!string.IsNullOrEmpty(PipeNameForVerification)) return PipeNameForVerification;
+#endif
+        return HardwareClient.Shared.PipeName;
+    }
 
-    /// Waits once for the next special key press from the hardware service (for Settings "Add key").
-    internal static async Task<int?> DiscoverNextAsync(CancellationToken cancel)
+    static NetworkClient KeysPipe() => pipe ??= new NetworkClient(PipeName(), "hardware service");
+
+    /// Checks whether the laptop's firmware reports LENOVO_UTILITY_EVENT.
+    internal static async Task<bool> IsSupportedAsync(CancellationToken cancel)
     {
         try
         {
-            var p = new NetworkClient(HardwareClient.Shared.PipeName, "hardware service");
-            var first = await p.RequestAsync("laptop_keys", new { after = long.MaxValue }, cancel).ConfigureAwait(false);
+            using var p = new NetworkClient(PipeName(), "hardware service");
+            var res = await p.RequestAsync("laptop_keys", new { after = -1L }, cancel).ConfigureAwait(false);
+            return res.HasValue && res.Value.TryGetProperty("supported", out var sv) && sv.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// Waits in repeated 10 s calls until a special key is pressed or cancelled. Creates a discovery lock file
+    /// in Settings.Dir so the helper ignores the pressed key while Add key is waiting.
+    internal static async Task<int?> DiscoverNextAsync(CancellationToken cancel)
+    {
+        string lockFile = SpecialKeyStore.DiscoverLockPath;
+        try
+        {
+            Directory.CreateDirectory(Settings.Dir);
+            File.WriteAllText(lockFile, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+            using var p = new NetworkClient(PipeName(), "hardware service");
+            var first = await p.RequestAsync("laptop_keys", new { after = -1L }, cancel).ConfigureAwait(false);
             long seq = first.HasValue && first.Value.TryGetProperty("seq", out var sv) && sv.TryGetInt64(out long s) ? s : 0;
-            var next = await p.RequestAsync("laptop_keys", new { after = seq }, cancel).ConfigureAwait(false);
-            if (next.HasValue && next.Value.TryGetProperty("keys", out var kv) && kv.ValueKind == JsonValueKind.Array)
-                foreach (var item in kv.EnumerateArray())
-                    if (item.TryGetProperty("key", out var k) && k.TryGetInt32(out int code))
-                        return code;
+            while (!cancel.IsCancellationRequested)
+            {
+                var next = await p.RequestAsync("laptop_keys", new { after = seq }, cancel).ConfigureAwait(false);
+                if (next.HasValue)
+                {
+                    if (next.Value.TryGetProperty("seq", out var nsv) && nsv.TryGetInt64(out long ns)) seq = ns;
+                    if (next.Value.TryGetProperty("keys", out var kv) && kv.ValueKind == JsonValueKind.Array)
+                        foreach (var item in kv.EnumerateArray())
+                            if (item.TryGetProperty("key", out var k) && k.TryGetInt32(out int code))
+                                return code;
+                }
+            }
         }
         catch (Exception) { }
+        finally
+        {
+            try { File.Delete(lockFile); } catch (Exception) { }
+        }
         return null;
+    }
+
+    static bool IsDiscovering()
+    {
+        try
+        {
+            string lockFile = SpecialKeyStore.DiscoverLockPath;
+            if (!File.Exists(lockFile)) return false;
+            return (DateTime.UtcNow - File.GetLastWriteTimeUtc(lockFile)) < TimeSpan.FromSeconds(60);
+        }
+        catch (Exception) { return false; }
     }
 
     static async Task PollLoopAsync(CancellationToken cancel)
     {
-        // Sync initial sequence so old buffered keys before turning on are not replayed.
+        // Sync initial sequence immediately (after = -1 returns present seq with no wait).
         try
         {
-            var init = await KeysPipe().RequestAsync("laptop_keys", new { after = long.MaxValue }, cancel).ConfigureAwait(false);
+            var init = await KeysPipe().RequestAsync("laptop_keys", new { after = -1L }, cancel).ConfigureAwait(false);
             if (init.HasValue && init.Value.TryGetProperty("seq", out var sv) && sv.TryGetInt64(out long s))
                 lastSeq = s;
         }
@@ -237,79 +331,84 @@ internal static class SpecialKeys
 
     internal static void HandleKey(int key)
     {
-        var store = SpecialKeyStore.Read();
-        if (!store.On || IsLenovoHotkeysRunning()) return;
-        if (HandleNoticeOnly(key)) return;
+        SpecialKeyStore.Contents store;
+        lock (Sync) store = cachedStore;
+        if (!store.On || IsDiscovering() || IsLenovoHotkeysRunning()) return;
+
+        // Show status notice if this is a status key, but still allow any bound automation to run.
+        ShowKeyNotice(key);
 
         var binding = store.Keys.FirstOrDefault(b => b.Key == key);
         string single = binding?.Single;
         string dbl = binding?.Double;
         bool hasDouble = !string.IsNullOrEmpty(dbl) && dbl != "none";
 
+        (int Key, string Action, bool IsDouble)? immediate = null;
+        (int Key, string Action, bool IsDouble)? flushed = null;
+
         lock (Sync)
         {
-            if (pendingKey == key && pendingTimer != null)
+            if (pending != null && pending.Key == key)
             {
                 CancelPendingLocked();
-                DispatchAction(key, dbl, isDouble: true);
-                return;
+                immediate = (key, dbl, true);
             }
-            if (pendingTimer != null)
+            else
             {
-                int prevKey = pendingKey.Value;
-                string prevSingle = pendingSingle;
-                CancelPendingLocked();
-                DispatchAction(prevKey, prevSingle, isDouble: false);
+                if (pending != null)
+                {
+                    flushed = (pending.Key, pending.Single, false);
+                    CancelPendingLocked();
+                }
+                if (!hasDouble)
+                {
+                    immediate = (key, single, false);
+                }
+                else
+                {
+                    var state = new PendingPress(key, single);
+                    pending = state;
+                    state.Timer = new Timer(_ => FlushPending(state), null, (int)DoubleWindow.TotalMilliseconds, Timeout.Infinite);
+                }
             }
-            if (!hasDouble)
-            {
-                DispatchAction(key, single, isDouble: false);
-                return;
-            }
-            pendingKey = key;
-            pendingSingle = single;
-            pendingTimer = new Timer(_ => FlushPending(), null, (int)DoubleWindow.TotalMilliseconds, Timeout.Infinite);
         }
+
+        if (flushed is { } f) DispatchAction(f.Key, f.Action, f.IsDouble);
+        if (immediate is { } m) DispatchAction(m.Key, m.Action, m.IsDouble);
     }
 
-    static void FlushPending()
+    static void FlushPending(PendingPress state)
     {
-        int key;
-        string single;
         lock (Sync)
         {
-            if (pendingKey == null) return;
-            key = pendingKey.Value;
-            single = pendingSingle;
+            if (!ReferenceEquals(pending, state)) return;
             CancelPendingLocked();
         }
-        DispatchAction(key, single, isDouble: false);
+        DispatchAction(state.Key, state.Single, isDouble: false);
     }
 
     static void CancelPendingLocked()
     {
-        pendingTimer?.Dispose();
-        pendingTimer = null;
-        pendingKey = null;
-        pendingSingle = null;
+        if (pending == null) return;
+        pending.Timer?.Dispose();
+        pending = null;
     }
 
-    static bool HandleNoticeOnly(int key)
+    static void ShowKeyNotice(int key)
     {
         switch (key)
         {
-            case FnLockOn: Notices.ScreenNotice.Show("fn_lock", "Fn lock", "On"); return true;
-            case FnLockOff: Notices.ScreenNotice.Show("fn_lock", "Fn lock", "Off"); return true;
-            case CameraOn: Notices.ScreenNotice.Show("camera", "Camera", "On"); return true;
-            case CameraOff: Notices.ScreenNotice.Show("camera", "Camera", "Off"); return true;
-            case SpectrumOff or WhiteOff: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Off"); return true;
-            case Spectrum1 or White1: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Low"); return true;
-            case Spectrum2: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Medium"); return true;
-            case Spectrum3 or White2: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "High"); return true;
+            case FnLockOn: Notices.ScreenNotice.Show("fn_lock", "Fn lock", "On"); break;
+            case FnLockOff: Notices.ScreenNotice.Show("fn_lock", "Fn lock", "Off"); break;
+            case CameraOn: Notices.ScreenNotice.Show("camera", "Camera", "On"); break;
+            case CameraOff: Notices.ScreenNotice.Show("camera", "Camera", "Off"); break;
+            case SpectrumOff or WhiteOff: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Off"); break;
+            case Spectrum1 or White1: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Low"); break;
+            case Spectrum2: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "Medium"); break;
+            case Spectrum3 or White2: Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", "High"); break;
             case >= SpectrumPreset1 and <= SpectrumPreset6:
                 Notices.ScreenNotice.Show("keyboard_light", "Keyboard light", $"Profile {key - SpectrumPreset1 + 1}");
-                return true;
-            default: return false;
+                break;
         }
     }
 
@@ -351,7 +450,6 @@ internal static class SpecialKeys
             case FnF4:
                 bool muted = Automations.AutomationSound.IsMicrophoneMuted() == true;
                 Automations.AutomationSound.SetMicrophoneMuted(!muted);
-                Notices.ScreenNotice.Show("microphone", "Microphone", !muted ? "Muted" : "Unmuted");
                 break;
             case FnF8:
                 bool on = Automations.AutomationRadios.IsAirplaneModeOn() == true;

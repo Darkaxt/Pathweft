@@ -204,25 +204,21 @@ internal static class AutomationSteps
             false, RunMacroAsync),
     ];
 
-    static Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
+    static async Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
     {
         int digit = Math.Clamp(part.Number("digit", 0), 0, 9);
 #if DEBUG
         if (CallsForVerification != null)
         {
             CallsForVerification.Add($"macro.play {digit}");
-            return Task.FromResult<string>(null);
+            return null;
         }
 #endif
         var data = Macros.MacroStore.Read();
         var seq = Macros.MacroStore.ForDigit(data, digit);
-        if (seq.Steps.Length == 0) return Task.FromResult($"No macro is recorded for Numpad {digit}.");
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        return Task.Run(() =>
-        {
-            Macros.MacroPlayer.PlaySync(seq, cts);
-            return (string)null;
-        }, cancel);
+        if (seq.Steps.Length == 0) return $"No macro is recorded for Numpad {digit}.";
+        await Macros.MacroPlayer.PlayAsync(seq, cancel).ConfigureAwait(false);
+        return null;
     }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()

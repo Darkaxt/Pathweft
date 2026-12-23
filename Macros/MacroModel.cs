@@ -1,5 +1,7 @@
 // KEY-02 (docs/TOOLKIT.md): numpad macro data model. Ported from Lenovo Legion Toolkit
 // (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b): LenovoLegionToolkit.Lib.Macro/Structs.cs, Enums.cs.
+using System.Windows.Input;
+
 namespace FileExplorer.Macros;
 
 internal enum MacroEventKind
@@ -24,10 +26,12 @@ internal sealed record MacroStep(
     int Y = 0,
     int Delta = 0)
 {
+    internal const int MaxSteps = 20_000, MaxDelayMs = 60_000;
+
     internal string Describe() => Kind switch
     {
-        MacroEventKind.KeyDown => $"Key down 0x{Key:X2}",
-        MacroEventKind.KeyUp => $"Key up 0x{Key:X2}",
+        MacroEventKind.KeyDown => $"Key down: {KeyName(Key)}",
+        MacroEventKind.KeyUp => $"Key up: {KeyName(Key)}",
         MacroEventKind.MouseDown => $"Mouse down ({ButtonName(Button)})",
         MacroEventKind.MouseUp => $"Mouse up ({ButtonName(Button)})",
         MacroEventKind.MouseMove => $"Mouse move ({X}, {Y})",
@@ -35,6 +39,12 @@ internal sealed record MacroStep(
         MacroEventKind.MouseHWheel => $"Horizontal wheel {Delta}",
         _ => Kind.ToString(),
     };
+
+    internal static string KeyName(uint vk)
+    {
+        var k = KeyInterop.KeyFromVirtualKey((int)vk);
+        return k != System.Windows.Input.Key.None ? k.ToString() : $"Key 0x{vk:X2}";
+    }
 
     static string ButtonName(int b) => b switch { 1 => "Left", 2 => "Right", 3 => "Middle", 4 => "X1", 5 => "X2", _ => "#" + b };
 }

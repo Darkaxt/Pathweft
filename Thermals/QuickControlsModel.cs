@@ -91,7 +91,11 @@ internal sealed record QuickControlsSnapshot(
     bool BatteryCharging,
     LaptopInfo Laptop = null,
     bool RtssNotRunning = false,
-    string RtssStatusText = null);
+    string RtssStatusText = null,
+    bool HasMicrophone = false,
+    bool MicrophoneMuted = false,
+    bool HasSpeakers = false,
+    bool SpeakersMuted = false);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -142,8 +146,16 @@ internal sealed partial class QuickControlsController
         bool controlDAvailable = hasControlDToken || Settings.ControlD;
         var reading = ReadingProvider?.Invoke() ?? host?.Reading ?? HardwareReading.Empty;
         var (batPct, batChg) = BatteryProvider?.Invoke() ?? ReadBattery();
+        var (hasMic, micMuted, hasSpk, spkMuted) = await Task.Run(() =>
+        {
+            bool hm = Automations.AutomationSound.HasMicrophone();
+            bool mm = hm && Automations.AutomationSound.IsMicrophoneMuted() == true;
+            bool hs = Automations.AutomationSound.HasSpeakers();
+            bool sm = hs && Automations.AutomationSound.IsSpeakersMuted() == true;
+            return (hm, mm, hs, sm);
+        }, cancel).ConfigureAwait(false);
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted);
         return Current;
     }
 
@@ -202,7 +214,7 @@ internal sealed partial class QuickControlsController
         }
 
         if (s != null) AddLaptopTiles(all, s);
-        AddSoundTiles(all);
+        if (s != null) AddSoundTiles(all, s);
         AddAutomationTiles(all);
 
         // Order according to layout.Order, appending any new tiles in their natural order.
@@ -217,35 +229,31 @@ internal sealed partial class QuickControlsController
         return ordered.ToArray();
     }
 
-    // KEY-03: Microphone and speakers tiles on any PC, through AutomationSound.
-    private void AddSoundTiles(List<QuickControlTile> all)
+    // KEY-03: Microphone and speakers tiles on any PC, using snapshot state read off the UI thread.
+    // The microphone on-screen notice is shown by the Core Audio mute callback, never duplicated here.
+    private void AddSoundTiles(List<QuickControlTile> all, QuickControlsSnapshot s)
     {
-        if (Automations.AutomationSound.HasMicrophone())
+        if (s.HasMicrophone)
         {
-            bool muted = Automations.AutomationSound.IsMicrophoneMuted() == true;
             all.Add(new QuickControlTile(
-                "sound.microphone", muted ? "\uE74F" : "\uE720", "Microphone",
-                muted ? "Muted" : "On",
-                Available: true, Active: !muted, Unavailable: false, UnavailableReason: null,
+                "sound.microphone", s.MicrophoneMuted ? "\uE74F" : "\uE720", "Microphone",
+                s.MicrophoneMuted ? "Muted" : "On",
+                Available: true, Active: !s.MicrophoneMuted, Unavailable: false, UnavailableReason: null,
                 ToggleAsync: _ =>
                 {
-                    bool next = !(Automations.AutomationSound.IsMicrophoneMuted() == true);
-                    LastError = Automations.AutomationSound.SetMicrophoneMuted(next);
-                    if (LastError == null) Notices.ScreenNotice.Show("microphone", "Microphone", next ? "Muted" : "Unmuted");
+                    LastError = Automations.AutomationSound.SetMicrophoneMuted(!s.MicrophoneMuted);
                     return Task.CompletedTask;
                 }));
         }
-        if (Automations.AutomationSound.HasSpeakers())
+        if (s.HasSpeakers)
         {
-            bool muted = Automations.AutomationSound.IsSpeakersMuted() == true;
             all.Add(new QuickControlTile(
-                "sound.speakers", muted ? "\uE74F" : "\uE767", "Speakers",
-                muted ? "Muted" : "On",
-                Available: true, Active: !muted, Unavailable: false, UnavailableReason: null,
+                "sound.speakers", s.SpeakersMuted ? "\uE74F" : "\uE767", "Speakers",
+                s.SpeakersMuted ? "Muted" : "On",
+                Available: true, Active: !s.SpeakersMuted, Unavailable: false, UnavailableReason: null,
                 ToggleAsync: _ =>
                 {
-                    bool next = !(Automations.AutomationSound.IsSpeakersMuted() == true);
-                    LastError = Automations.AutomationSound.SetSpeakersMuted(next);
+                    LastError = Automations.AutomationSound.SetSpeakersMuted(!s.SpeakersMuted);
                     return Task.CompletedTask;
                 }));
         }
