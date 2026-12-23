@@ -215,7 +215,7 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             var numbers = ExtractNumbers(table.FollowingLine);
             bool eligible = tableIndex == 0
                 && (numbers.Count > 0
-                    ? numbers.Contains(table.Rows.Count)
+                    ? numbers.Contains(table.Rows.Count) || (table.SkippedRows > 0 && numbers.Contains(table.Rows.Count + table.SkippedRows))
                     : string.IsNullOrWhiteSpace(table.PrecedingLine));
             string heldReason = eligible
                 ? ""

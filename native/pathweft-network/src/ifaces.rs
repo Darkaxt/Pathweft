@@ -7,12 +7,12 @@ use crate::ffi::*;
 use crate::net;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-// PC-27: updated each time the adapter snapshot is refreshed.
-static TAILSCALE_PRESENT: AtomicBool = AtomicBool::new(false);
+// PC-27: 0 = uninitialized, 1 = not present, 2 = present (updated on snapshot and lazily before first snapshot).
+static TAILSCALE_PRESENT: AtomicU8 = AtomicU8::new(0);
 
-const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as isize;
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
 const KEY_READ: u32 = 0x20019;
 
 #[link(name = "advapi32")]
@@ -36,7 +36,15 @@ pub fn tailscale_service_installed() -> bool {
 }
 
 pub fn tailscale_present() -> bool {
-    TAILSCALE_PRESENT.load(Ordering::Relaxed) || tailscale_service_installed()
+    match TAILSCALE_PRESENT.load(Ordering::Relaxed) {
+        2 => true,
+        1 => false,
+        _ => {
+            let present = tailscale_service_installed();
+            TAILSCALE_PRESENT.store(if present { 2 } else { 1 }, Ordering::Relaxed);
+            present
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -130,7 +138,8 @@ pub fn snapshot() -> Result<Vec<Adapter>, String> {
             a = ad.Next;
         }
     }
-    TAILSCALE_PRESENT.store(out.iter().any(|a| a.class == IfClass::Tailscale), Ordering::Relaxed);
+    let present = out.iter().any(|a| a.class == IfClass::Tailscale) || tailscale_service_installed();
+    TAILSCALE_PRESENT.store(if present { 2 } else { 1 }, Ordering::Relaxed);
     Ok(out)
 }
 

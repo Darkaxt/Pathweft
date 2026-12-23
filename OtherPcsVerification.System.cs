@@ -194,12 +194,22 @@ public partial class MainWindow
                 "--------------------------------------------------------",
                 "Normal App     Vendor.Normal  1.0      2.0        winget",
             ];
+            string[] straddlingMiddle =
+            [
+                "Name           Id             Version  Available  Source",
+                "--------------------------------------------------------",
+                "First App      Vendor.First   1.0      2.0        winget",
+                "VeryLongNameStraddlingIdCol   1.0      2.0        winget",
+                "Third App      Vendor.Third   1.0      2.0        winget",
+                "3 upgrades available.",
+            ];
             var enRows = WinGetAdapter.ParseUpdates(en);
             var frRows = WinGetAdapter.ParseUpdates(fr);
             var frOnlyRows = WinGetAdapter.ParseUpdates(frOnlyExplicit);
             var jpOnlyRows = WinGetAdapter.ParseUpdates(jpOnlyExplicit);
             var warnRows = WinGetAdapter.ParseUpdates(warningThenNormal);
             var bareRows = WinGetAdapter.ParseUpdates(bareNormal);
+            var straddleRows = WinGetAdapter.ParseUpdates(straddlingMiddle);
             check(enRows.Length == 2 && enRows[0].ExplicitOnlyReason == "" && enRows[1].ExplicitOnlyReason.Length > 0,
                 "PC-29: English WinGet normal upgrade eligible, explicit-only section held");
             check(frRows.Length == 2 && frRows[0].ExplicitOnlyReason == "" && frRows[1].ExplicitOnlyReason.Length > 0,
@@ -212,6 +222,9 @@ public partial class MainWindow
                 "PC-29: warning line before normal table with matching count stays eligible");
             check(bareRows.Length == 1 && bareRows[0].ExplicitOnlyReason == "",
                 "PC-29: normal table with no count and no preceding text stays eligible");
+            check(straddleRows.Length == 2 && straddleRows[0].Id == "Vendor.First" && straddleRows[1].Id == "Vendor.Third"
+                && straddleRows.All(r => r.ExplicitOnlyReason == ""),
+                "PC-29: straddling middle row is skipped without cutting off later rows or holding eligible updates");
         }
 
         await Task.CompletedTask;
