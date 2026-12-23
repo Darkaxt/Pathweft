@@ -317,7 +317,7 @@ public partial class PaneView
         }, DispatcherPriority.Loaded);
     }
 
-    IEnumerable<Entry> AssetEntries()
+    internal IEnumerable<Entry> AssetEntries()
     {
         if (!indexedSearch) return view?.Cast<Entry>() ?? Enumerable.Empty<Entry>();
         // Only realized rows in the viewport, including the panel's small
