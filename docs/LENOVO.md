@@ -85,7 +85,33 @@ LampArrayController.cs, Utils/LampEffects, Controls/KeyboardBacklight, Pages/Lam
 | LN-17 | Automations: the Keyboard backlight step also takes a four-zone preset, Next preset and a level or profile as before, and a new step loads a keyboard light profile file into the active or a chosen profile. The import from Lenovo Legion Toolkit (AUTO-09) maps the steps it named as without counterpart: RGB keyboard preset and Spectrum profile file. |
 | LN-18 | The map of a light device explains itself (owner, 2026-12-23: "what is this image supposed to represent?"): the heading is the product's own name, also behind Windows' virtual HID driver; all lights have one size, inside the device's outline; a line says how many are chosen and how. (S241) |
 
-Deferred, named and required (the rows of issue 264 per stage are in [AUTOMATION.md](AUTOMATION.md)): LN4 Lenovo updates, S237; macros, the on-screen display and LN5 parity, S238.
+## Requirements of S237 - updates and information (rows U01 to U05, B05 to B07 and M05 of issue 264)
+
+Ported from the toolkit at ab16eb1b: Lib/PackageDownloader (both catalogues, the detection rules), Lib/Utils/Warranty,
+Lib/System/Battery.cs, Lib/Integrations/HWiNFOIntegration.cs and the WPF pages Packages, Battery and Device information.
+
+| ID | Requirement |
+| --- | --- |
+| LN-19 | Lenovo's updates (U01). On a Lenovo PC, Maintenance, Windows Update has a further source, Lenovo. It lists drivers, software and firmware for the machine type and Windows version from Lenovo's update catalogue (download.lenovo.com) or, chosen in a dropdown, from Lenovo's support site (pcsupport.lenovo.com). Nothing is asked before the source is opened; only the machine type and the Windows version are sent. A machine that is not in the catalogue, no connection and an unreadable answer are three different messages. One unreadable package does not lose the list; the number left out is named. |
+| LN-20 | What applies (U01). A package of the update catalogue is Update, Installed or not applicable, or Can't tell, from its own rules: Windows, processor, installed driver version and date, device present, registry, BIOS level, and And, Or and Not. An unknown rule makes the result Can't tell, never Update. The support site gives no rules: its packages show the version only. |
+| LN-21 | The list (U02). Tabs Updates, All packages and Hidden with their counts; search over title, description, category and file name; order by name, category or date; Hide and Unhide per package, kept in Pathweft's settings by package and version source. Rows are those of Windows Update: title, version, date, size, category, restart, Read me. |
+| LN-22 | Download, then install (U03). Download saves to the chosen folder (the Downloads folder at first) with progress and Stop; a stopped or failed download leaves no file. The file is kept only when its SHA-256 matches the catalogue's or Lenovo's .sha256 file. Installing is a second click on a downloaded package: Pathweft checks the hash again and Lenovo's or the maker's valid signature, says what will start and whether a restart follows, then starts the installer. A BIOS or firmware package has its own question: power adapter connected, nothing else running, no interruption; it is refused on battery. Pathweft never installs, flashes or restarts by itself, and never several packages in one go. |
+| LN-23 | Battery (B05 to B07), on any laptop: charge, charging or discharging in watts with the lowest and highest since the last change of direction, temperature where Lenovo's driver gives it, time left, low battery; design, full and present capacity, health, cycles, manufacture and first use dates; on battery since, from Windows' log, with a switch that counts from the last start only. A value the battery does not report is left out. Several batteries are listed one by one. Shown in Performance as its own card; no battery, no card. |
+| LN-24 | About this laptop (U04, U05), in Settings, Laptop: maker, model, machine type, serial number (hidden until Show is pressed), BIOS version and date, and what the firmware supports. Warranty is a separate button: it says that the serial number is sent to Lenovo, then shows start, end and state, kept until Refresh, with Open support page. These values stay on this page: never in MCP answers, logs, the diagnostics ZIP or public evidence. |
+| LN-25 | Sensors for HWiNFO (M05): a switch, off by default, beside the one for RTSS. While it is on and HWiNFO64 is installed, the fan speeds and the battery temperature are written once a second to HWiNFO's custom sensors in the signed-in user's registry, under Pathweft's own name. Switching off, closing Pathweft and the next start after a crash remove exactly that key. |
+
+Rulings:
+- Ruling: Lenovo's external detection programs are not downloaded or run; such a package shows Can't tell - the toolkit runs a downloaded program only to fill a list - some packages lack a definite state.
+- Ruling: every catalogue, read-me and download address must be HTTPS on lenovo.com or a subdomain, redirects included; the XML is read without external entities - a changed catalogue must not start another download - a package hosted elsewhere is left out and counted.
+- Ruling: without a checksum there is no download (the toolkit refuses too), and the browser link is offered instead - an unverified driver is not worth the risk - a few old packages need the browser.
+- Ruling: a package whose dependencies element is missing is Can't tell (the toolkit: no update) - missing data is not an answer - a few more rows in All packages.
+- Ruling: the China-only warranty service is used only for machines sold there, as in the toolkit - otherwise the lookup finds nothing.
+
+Review focus: a machine type the catalogue does not know; the connection lost in the middle of a download; a package listed twice under both catalogues; a PC with two batteries or none; a value that Windows reports as unknown (-1 or 0x80000000).
+
+Checks: maintenance-packages (fake catalogue server with made-up machine types, tampered file, redirect to another host, stopped download, unsigned file, BIOS on battery), thermals (fake batteries, fake registry root for HWiNFO, fake warranty server). No check reaches Lenovo's servers, starts an installer or writes under HWiNFO's real key.
+
+Deferred, named and required (the rows of issue 264 per stage are in [AUTOMATION.md](AUTOMATION.md)): macros, the on-screen display and LN5 parity, S238.
 
 ### Interface between the service and Pathweft
 
