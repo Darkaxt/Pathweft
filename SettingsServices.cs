@@ -33,7 +33,7 @@ public partial class SettingsWindow
     }
 
     internal const string HardwareServiceName = "PathweftHardware";
-    void HardwareServiceThermals_Click(object sender, RoutedEventArgs e) => SelectThermals();
+    async void HardwareServiceRefresh_Click(object sender, RoutedEventArgs e) => await RefreshHardwareService();
 
     /// THERM-12: the hardware service's state, uptime, samples, PawnIO (CPU temperature) and its data on disk.
     internal async Task RefreshHardwareService()
@@ -71,60 +71,7 @@ public partial class SettingsWindow
         HardwareServiceTiles.Visibility = Visibility.Visible;
     }
 
-    async void ServicesRefresh_Click(object sender, RoutedEventArgs e) => await RefreshServices();
-
-    void OpenServices_Click(object sender, RoutedEventArgs e) => ShowServices();
-
-    internal void ShowServices(ServicesSection? section = null)
-    {
-        foreach (System.Windows.Controls.ListBoxItem item in SettingsCategories.Items)
-            if (ReferenceEquals(item.Tag, ServicesCard)) { SettingsCategories.SelectedItem = item; break; }
-        if (section is { } shown) ShowServicesSection(shown);
-    }
-
-    // SERVICES-05: the page shows one service at a time, chosen in a segmented pill (the Network view's
-    // NetworkPill and NetworkSegment) beside Refresh, instead of all four one under the other.
-    internal enum ServicesSection { Index, Network, Hardware, ControlD, Downloads }
-    readonly System.Windows.Controls.Button[] servicesTabs = new System.Windows.Controls.Button[5];
-    internal ServicesSection ServicesShown { get; private set; }
-    internal IReadOnlyList<System.Windows.Controls.Button> ServicesTabs => servicesTabs;
-
-    void BuildServicesTabs()
-    {
-        (string Glyph, string Label, string Tip)[] tabs =
-        [
-            ("\ue721", "Index", "The Pathweft index and indexed contents"),
-            ("\ue968", "Network", "The network monitor"),
-            ("\ue9f5", "Hardware", "The hardware service"),
-            ("\uea18", "Control D", "Control D"),
-            ("\ue896", "Downloads", "The downloads service"),
-        ];
-        for (int i = 0; i < tabs.Length; i++)
-        {
-            var section = (ServicesSection)i;
-            servicesTabs[i] = PerformancePanel.NetworkSegment(new System.Windows.Controls.Button(), tabs[i].Glyph, tabs[i].Label, tabs[i].Label);
-            servicesTabs[i].ToolTip = tabs[i].Tip;
-            servicesTabs[i].Click += (_, _) => ShowServicesSection(section);
-        }
-        var pill = PerformancePanel.NetworkPill(servicesTabs);
-        pill.HorizontalAlignment = HorizontalAlignment.Left;
-        // Five tabs: when the page is narrower than the pill (a scroll bar, a small window), the pill shrinks to fit
-        // instead of cutting off the last tab.
-        ServicesTabsHost.Content = new System.Windows.Controls.Viewbox { Child = pill, Stretch = System.Windows.Media.Stretch.Uniform, StretchDirection = System.Windows.Controls.StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
-        ShowDownloadsSettings();
-        ShowServicesSection(ServicesSection.Index);
-    }
-
-    internal void ShowServicesSection(ServicesSection section)
-    {
-        ServicesShown = section;
-        UIElement[] panes = [ServicesIndexPane, ServicesNetworkPane, ServicesHardwarePane, ServicesControlDPane, ServicesDownloadsPane];
-        for (int i = 0; i < panes.Length; i++)
-        {
-            panes[i].Visibility = i == (int)section ? Visibility.Visible : Visibility.Collapsed;
-            servicesTabs[i].Tag = i == (int)section ? "on" : null;
-        }
-    }
+    // SETTINGS-01, SETTINGS-03: each service lives on its own page, reached through ShowPage.
 
     static string Uptime(double seconds)
     {

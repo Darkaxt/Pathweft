@@ -100,18 +100,18 @@ public partial class MainWindow
             Settings.NativeTheme=appearance.Item2;Settings.NativeMode=appearance.Item3;Settings.TextScale=1.5;ApplyAppearance();
             Click(SettingsButton);await Layout();var settings=settingsWindow;
             check(settings?.IsVisible==true,"The header Settings icon opens the actual settings window");
-            var categories=(ListBox)settings.FindName("SettingsCategories");categories.SelectedIndex=6;await Layout();settings.UpdateLayout();
+            settings.ShowPage(SettingsWindow.SettingsPage.About);await Layout();settings.UpdateLayout();
             var about=(TextBlock)settings.FindName("AboutText");var card=(Border)settings.FindName("AboutCard");
             check(about.Text==$"Pathweft {Updater.Current} · Darkaxt"&&Descendants<TextBlock>(card).SelectMany(text=>text.Inlines.OfType<System.Windows.Documents.Hyperlink>()).All(link=>link.NavigateUri?.Host=="github.com"),"About retains Pathweft's version/project and removes upstream branding/contact/promotions");
             await S1Verification.Snapshot(settings,root,"about-"+appearance.Item1);
-            foreach(var pair in new[]{(1,"StatsBox","StatsCompactBox"),(1,"AutoscrollBox","AutoscrollUpDownBox"),(3,"TrayBox","StartupBox")})
+            foreach(var pair in new[]{(SettingsWindow.SettingsPage.Layout,"StatsBox","StatsCompactBox"),(SettingsWindow.SettingsPage.Browsing,"AutoscrollBox","AutoscrollUpDownBox"),(SettingsWindow.SettingsPage.Windows,"TrayBox","StartupBox")})
             {
-                categories.SelectedIndex=pair.Item1;await Layout();settings.UpdateLayout();
+                settings.ShowPage(pair.Item1);await Layout();settings.UpdateLayout();
                 var parent=(CheckBox)settings.FindName(pair.Item2);var child=(CheckBox)settings.FindName(pair.Item3);
                 double gap=child.TranslatePoint(new Point(),parent).Y-parent.ActualHeight;
                 check(gap>=5.9&&child.TranslatePoint(new Point(),parent).X>=21.9,"Indented child toggles preserve standard row separation and indentation: "+pair.Item3+" / "+appearance.Item1);
             }
-            categories.SelectedIndex=3;await Layout();await S1Verification.Snapshot(settings,root,"integration-spacing-"+appearance.Item1);
+            settings.ShowPage(SettingsWindow.SettingsPage.Windows);await Layout();await S1Verification.Snapshot(settings,root,"integration-spacing-"+appearance.Item1);
             settings.Close();
         }
         Settings.NativeTheme=true;Settings.NativeMode="dark";

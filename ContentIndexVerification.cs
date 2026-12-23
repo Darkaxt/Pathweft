@@ -260,7 +260,7 @@ public partial class MainWindow
             settings = new SettingsWindow(this);
             try
             {
-                settings.ShowServices();
+                settings.ShowPage(SettingsWindow.SettingsPage.Index);
                 settings.Show();
                 await Until(() => settings.Body.IsVisible, 5);
                 await settings.RefreshIndex();

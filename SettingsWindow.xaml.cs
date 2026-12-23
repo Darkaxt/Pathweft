@@ -11,28 +11,13 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         AuxiliaryWindows.Prepare(this,Root,scaleContent:false);
         Owner = main = owner;
-        Width=Math.Min(SystemParameters.WorkArea.Width,740*Math.Max(1,Settings.TextScale));
-        MinWidth=Math.Min(Width,620*Math.Max(1,Settings.TextScale));
-        Height=Math.Min(SystemParameters.WorkArea.Height,640*Math.Max(1,Settings.TextScale));
-        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Services",ServicesCard),("Start menu",StartMenuCard),("Thermals",ThermalsCard),("Laptop",LaptopCard),("Lights",LightsCard),("Actions",ActionsCard),("Automation",AutomationCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
-            SettingsCategories.Items.Add(new System.Windows.Controls.ListBoxItem{Content=title,Tag=card});
-        SettingsCategories.SelectionChanged+=(_,_)=>
-        {
-            var selected=(SettingsCategories.SelectedItem as System.Windows.Controls.ListBoxItem)?.Tag;
-            if(ReferenceEquals(selected,StartMenuCard))ShowStartMenuPage();
-            if(ReferenceEquals(selected,ThermalsCard))ShowThermalsPage();
-            if(ReferenceEquals(selected,LaptopCard))LaptopHost.Content??=new Thermals.LaptopView();
-            if(ReferenceEquals(selected,LightsCard))LightsHost.Content??=new Thermals.LampsView();
-            if(ReferenceEquals(selected,AutomationCard))AutomationPage.Content??=NewAutomationsPage();
-            if(ReferenceEquals(selected,ServicesCard)&&IsLoaded)_=RefreshServices();
-            foreach(System.Windows.UIElement card in SettingsCards.Children)card.Visibility=ReferenceEquals(card,selected)?Visibility.Visible:Visibility.Collapsed;
-            CategoryScroll.ScrollToTop();
-            if(IsLoaded&&selected is System.Windows.UIElement shown)Motion.Swap(shown);
-        };
-        SettingsCategories.SelectedIndex=0;
+        Width=Math.Min(SystemParameters.WorkArea.Width,860*Math.Max(1,Settings.TextScale));
+        MinWidth=Math.Min(Width,700*Math.Max(1,Settings.TextScale));
+        Height=Math.Min(SystemParameters.WorkArea.Height,760*Math.Max(1,Settings.TextScale));
+        BuildPages();
+        PreviewKeyDown += SettingsSearch_WindowKeyDown;
         _=OfferLaptop();
         _=OfferLights();
-        BuildServicesTabs();
 #if DEBUG
         HiddenTrialPresentation.Prepare(this);
 #endif
@@ -79,7 +64,7 @@ public partial class SettingsWindow : Window
             catch(Exception error)when(error is System.IO.IOException or System.Text.Json.JsonException){StorageStatus.Text="The last storage move result could not be read.";}
         }
     }
-    internal void SelectStorage() => SettingsCategories.SelectedItem=SettingsCategories.Items.Cast<System.Windows.Controls.ListBoxItem>().Single(item=>ReferenceEquals(item.Tag,StorageCard));
+    internal void SelectStorage() => ShowPage(SettingsPage.Data);
 #if DEBUG
     internal Func<string> ChooseStorageForVerification;
     internal Action<string> MoveStorageForVerification;
@@ -222,16 +207,28 @@ public partial class SettingsWindow : Window
             :"Your current folder handlers are unchanged.";
     }
 
-    // ---- Reset to defaults: a card's settings, or all three cards, as Pathweft comes (Settings.Reset) ----
-    // Windows integration is left out: it changes Windows (the default file manager, Win+E, sign-in), not Pathweft.
+    // ---- Reset to defaults: five page key lists (SETTINGS-04), plus packages.* in "Reset to defaults" only ----
+    // Windows, services, automations and remembered state stay as they are.
     internal static readonly string[] AppearanceKeys =
     {
-        "backdrop", "opacity", "bgimage", "bgopacity", "bgblur", "bgbright", "accent", "accentstrength", "rowpad", "textscale",
-        "scale.sidebar", "scale.tabs", "scale.path", "scale.list", "singlepane", "closeemptypane", "stats", "animations", "smoothscroll",
-        "autoscroll", "autoscrollx", "theme.native", "theme.mode", "theme.windowsaccent",
+        "backdrop", "opacity", "bgimage", "bgopacity", "bgblur", "bgbright", "accent", "accentstrength",
+        "animations", "theme.native", "theme.mode", "theme.windowsaccent",
     };
-    internal static readonly string[] FilesKeys = { "hidden", "shortcutfolders", "internaleditor", "preview.modules.disabled", "itemtips", "tipdelay", "deletesound", "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables", "hashlimit", "hashcache", "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort" };
-    internal static readonly string[] TransfersKeys = { "verify", "parallel" };
+    internal static readonly string[] LayoutKeys =
+    {
+        "rowpad", "textscale", "scale.sidebar", "scale.tabs", "scale.path", "scale.list",
+        "singlepane", "closeemptypane", "stats",
+    };
+    internal static readonly string[] BrowsingKeys =
+    {
+        "hidden", "shortcutfolders", "smoothscroll", "autoscroll", "autoscrollx", "itemtips", "tipdelay",
+        "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables",
+        "hashlimit", "hashcache",
+    };
+    internal static readonly string[] PreviewsKeys = { "internaleditor", "preview.modules.disabled" };
+    internal static readonly string[] TransfersKeys = { "verify", "parallel", "deletesound" };
+    internal static readonly string[] PackagesKeys = { "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort" };
+    internal static readonly string[] AllResettableKeys = AppearanceKeys.Concat(LayoutKeys).Concat(BrowsingKeys).Concat(PreviewsKeys).Concat(TransfersKeys).Concat(PackagesKeys).ToArray();
     /// Choices outside these cards retain their own controls: Windows integration,
     /// history retention in System analysis, and remembered state.
     internal static readonly string[] NotReset =
@@ -249,13 +246,17 @@ public partial class SettingsWindow : Window
     };
 
     void ResetAll_Click(object s, RoutedEventArgs e) =>
-        Reset(AppearanceKeys.Concat(FilesKeys).Concat(TransfersKeys), "Reset every setting to its default?",
-              "Appearance, Files and Transfers go back to how Pathweft comes. Windows integration stays as it is, and so do your tabs, Quick access lists and folder sizes.");
+        Reset(AllResettableKeys, "Reset every setting to its default?",
+              "Appearance, Layout, Browsing, Previews and Transfers go back to how Pathweft comes. Windows, services, automations and remembered state stay.");
 
     void ResetSection_Click(object s, RoutedEventArgs e)
     {
-        var (keys, card) = s == ResetAppearance ? (AppearanceKeys, "Appearance") : s == ResetFiles ? (FilesKeys, "Files") : (TransfersKeys, "Transfers");
-        Reset(keys, $"Reset {card} to its defaults?", $"Only the settings in the {card} card change.");
+        var (keys, page) = s == ResetAppearance ? (AppearanceKeys, "Appearance")
+            : s == ResetLayout ? (LayoutKeys, "Layout")
+            : s == ResetBrowsing ? (BrowsingKeys, "Browsing")
+            : s == ResetPreviews ? (PreviewsKeys, "Previews")
+            : (TransfersKeys, "Transfers");
+        Reset(keys, $"Reset {page} to its defaults?", $"Only the settings on {page} change.");
     }
 
     void Reset(IEnumerable<string> keys, string question, string detail)
@@ -739,10 +740,7 @@ public partial class SettingsWindow : Window
         finally{ShowValues();}
     }
 
-    // SAB-25 (owner 2026-12-02: "do we have any settings page to customize like it can be done in StartAllBack?"), revised
-    // by SAB-26: the menu is customized on Pathweft's own Start menu page.
-    void StartMenuCustomize_Click(object s, RoutedEventArgs e)
-        => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<System.Windows.Controls.ListBoxItem>().First(i => ReferenceEquals(i.Tag, StartMenuCard));
+    internal void OpenStartMenuPage() => ShowPage(SettingsPage.StartMenu);
 
     async void StartMenu_Click(object s, RoutedEventArgs e)
     {

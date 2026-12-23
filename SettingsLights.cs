@@ -9,18 +9,17 @@ namespace FileExplorer;
 public partial class SettingsWindow
 {
     static bool lightsHere;
-    ListBoxItem LightsItem => SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, LightsCard));
 #if DEBUG
     internal LampsView LampsViewForVerification => LightsHost.Content as LampsView;
-    internal bool LightsListedForVerification => LightsItem.Visibility == Visibility.Visible;
-    internal void SelectLightsForVerification() => SettingsCategories.SelectedItem = LightsItem;
+    internal bool LightsListedForVerification => PageEntry(SettingsPage.Lights).Visible;
+    internal void SelectLightsForVerification() => ShowPage(SettingsPage.Lights);
     internal Task LightsOfferForVerification { get; private set; }
     internal static void ResetLightsCacheForVerification() => lightsHere = false;
 #endif
 
     Task OfferLights()
     {
-        LightsItem.Visibility = lightsHere ? Visibility.Visible : Visibility.Collapsed;
+        SetPageVisible(SettingsPage.Lights, lightsHere || CurrentPage == SettingsPage.Lights);
         bool testCopy = Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"));
         var asked = testCopy ? Task.CompletedTask : AskLights();
 #if DEBUG
@@ -36,7 +35,7 @@ public partial class SettingsWindow
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             if (await LampsClient.StatusAsync(cancel.Token) is not { } s) return;
             lightsHere = s.Devices.Length > 0;
-            LightsItem.Visibility = lightsHere || ReferenceEquals(SettingsCategories.SelectedItem, LightsItem) ? Visibility.Visible : Visibility.Collapsed;
+            SetPageVisible(SettingsPage.Lights, lightsHere || CurrentPage == SettingsPage.Lights);
         }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
     }

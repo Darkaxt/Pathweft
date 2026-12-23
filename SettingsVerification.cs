@@ -1,0 +1,168 @@
+#if DEBUG
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace FileExplorer;
+
+// SETTINGS-01..SETTINGS-04: verification scenario for the grouped Settings window, search, one-place services and five-page reset.
+public partial class MainWindow
+{
+    internal static async Task VerifySettingsAsync(MainWindow main, Action<bool, string> check)
+    {
+        async Task Settle(Window w) => await w.Dispatcher.InvokeAsync(w.UpdateLayout, DispatcherPriority.ApplicationIdle);
+        var settings = new SettingsWindow(main);
+        HiddenTrialPresentation.Prepare(settings);
+        settings.Show();
+        settings.Body.Visibility = Visibility.Visible;
+        await Settle(settings);
+        try
+        {
+            // SETTINGS-01: groups and pages in order, no Services page.
+            string[] expectedOrder =
+            [
+                "General:Appearance", "General:Layout", "General:Windows", "General:Start menu",
+                "Files:Browsing", "Files:Previews", "Files:Transfers", "Files:File index", "Files:Tags and history",
+                "Internet:Downloads", "Internet:Network monitor", "Internet:Control D",
+                "Hardware:Thermals", "Hardware:Laptop", "Hardware:Lights",
+                "Automation:Actions", "Automation:Automation",
+                "Pathweft:Data and reset", "Pathweft:About",
+            ];
+            var actualOrder = settings.PageEntries.Select(e => $"{e.Group}:{e.Title}").ToArray();
+            check(actualOrder.SequenceEqual(expectedOrder), "SETTINGS-01: pages and groups match the specification order: " + string.Join(", ", actualOrder));
+            check(settings.FindName("ServicesCard") == null, "SETTINGS-01: ServicesCard is removed");
+
+            // SETTINGS-01: every named control of 1.1.264's window (except the removed Services/old-card names) still exists once.
+            string[] preservedNames =
+            [
+                "AppearanceCard", "ResetAppearance", "ThemeGlass", "ThemeNative", "NativeOptions", "ThemeSystem", "ThemeLight", "ThemeDark",
+                "WindowsAccentBox", "GlassOptions", "BdAcrylic", "BdMica", "BdSolid", "OpacityText", "OpacitySlider", "BgChoose", "BgNone",
+                "BgOpacityText", "BgOpacitySlider", "BgBlurText", "BgBlurSlider", "BgBrightText", "BgBrightSlider", "CustomAccentRow",
+                "AccentHex", "Swatches", "CustomAccentPicker", "Wheel", "WheelShade", "WheelMark", "ValueSlider", "AccentPreview",
+                "StrengthText", "StrengthSlider", "AnimationsBox",
+                "RowCompact", "RowNormal", "RowRoomy", "Text100", "Text115", "Text130", "Text150",
+                "ScaleSidebarText", "ScaleSidebar", "ScaleTabsText", "ScaleTabs", "ScalePathText", "ScalePath", "ScaleListText", "ScaleList",
+                "SinglePaneBox", "CloseEmptyPaneBox", "StatsBox", "StatsCompactBox",
+                "HiddenBox", "ShortcutFoldersBox", "SmoothScrollBox", "AutoscrollBox", "AutoscrollUpDownBox",
+                "ItemTipsBox", "TipDelayText", "TipDelaySlider", "TemplatesOpen", "TemplatesBrowse", "TemplatesFolderText",
+                "TemplatesHideExtBox", "TemplatesHideDigitsBox", "TemplatesVariablesBox", "HashLimitText", "HashLimitSlider",
+                "HashCacheText", "HashCacheSlider", "HashCacheClear", "HashCacheUsed", "MenuOwn", "MenuWin",
+                "EditorBox", "PreviewModulesPanel", "ArchiveWorkingCopiesButton",
+                "TransfersCard", "ResetTransfers", "VerifyBox", "ParallelBox", "DeleteSoundBox",
+                "DefaultBox", "FolderIntegrationStatus", "RestoreFolderHandlers", "FolderRouteRows", "AddFolderRoute", "ApplyFolderRoutes",
+                "ReloadFolderRoutes", "OpenFolderRoutesJson", "FolderRoutesStatus", "WinEBox", "WinEStatus", "TrayBox", "StartupBox",
+                "StartupStatus", "AdminAtStartBox", "AdminAtStartStatus", "ActivityBox", "ActivityStatus",
+                "StartMenuCard", "StartMenuBox", "StartMenuStatus", "StartMenuCopy", "StartMenuPageStatus", "StartMenuRows",
+                "IndexChips", "IndexStatus", "IndexTiles", "IndexStores", "IndexAddFolder", "IndexRefresh", "IndexInstall", "IndexUninstall",
+                "IndexActionStatus", "ContentIndexPanel", "ContentIndexStatus", "ContentTiles", "ContentScopes", "ContentScopeAdd",
+                "NetworkServiceStatus", "NetworkServiceChips", "NetworkServiceDetails", "NetworkCaptureTiles", "NetworkWritingHeading",
+                "NetworkWritingTiles", "NetworkDatabaseLimit", "NetworkDatabaseUsed", "NetworkDatabaseBar", "NetworkDatabaseTiles",
+                "NetworkHistoryRows", "NetworkSeenTiles", "NetworkProtectPanel", "NetworkProtectChips", "NetworkProtectMessage",
+                "NetworkProtectTiles", "NetworkMovePanel", "NetworkMoveChips", "NetworkMoveWhen", "NetworkMoveCounts",
+                "NetworkServiceRefresh", "NetworkServiceOpen", "NetworkServiceActionStatus",
+                "HardwareServiceStatus", "HardwareServiceChips", "HardwareServiceTiles",
+                "ControlDBox", "ControlDToken", "ControlDSave", "ControlDRemove", "ControlDCheck", "ControlDChips", "ControlDEndpointBox", "ControlDDaysBox",
+                "ThermalsCard", "ThermalsRows", "LaptopCard", "LaptopHost", "LightsCard", "LightsHost",
+                "ActionsCard", "ActionRows", "AddAction", "OpenActionsJson", "ActionsStatus", "AutomationCard", "AutomationPage",
+                "HistoryStatus", "ClearHistory", "OperationsStatus", "ClearOperations", "NotesStatus", "StaleNotes", "PruneNotes",
+                "DataLocation", "SettingsLocation", "ChangeDataLocation", "StorageStatus", "ResetAll",
+                "AboutCard", "AboutText", "SearchHelp", "OpenSettingsFolder", "UpdateCheck", "UpdateStatus",
+            ];
+            var missing = preservedNames.Where(n => settings.FindName(n) == null).ToArray();
+            check(missing.Length == 0, "SETTINGS-01: every named control of 1.1.264 still exists: missing " + string.Join(", ", missing));
+
+            // SETTINGS-03: one place per setting.
+            check(settings.StartMenuBox.IsDescendantOf(settings.StartMenuCard)
+                && settings.IndexChips.IsDescendantOf(settings.IndexCard)
+                && settings.NetworkServiceChips.IsDescendantOf(settings.NetworkCard)
+                && settings.HardwareServiceChips.IsDescendantOf(settings.ThermalsCard)
+                && settings.ControlDBox.IsDescendantOf(settings.ControlDCard)
+                && settings.DownloadsHost.IsDescendantOf(settings.DownloadsCard),
+                "SETTINGS-03: each service and the Start menu switch live on their own page");
+
+            // Entry points open the right page.
+            settings.SelectStorage(); await Settle(settings);
+            check(settings.CurrentPage == SettingsWindow.SettingsPage.Data && settings.DataCard.IsVisible, "SETTINGS-01: SelectStorage opens Data and reset");
+            settings.SelectThermals(); await Settle(settings);
+            check(settings.CurrentPage == SettingsWindow.SettingsPage.Thermals && settings.ThermalsCard.IsVisible, "SETTINGS-01: SelectThermals opens Thermals");
+            settings.OpenStartMenuPage(); await Settle(settings);
+            check(settings.CurrentPage == SettingsWindow.SettingsPage.StartMenu && settings.StartMenuCard.IsVisible, "SETTINGS-01: OpenStartMenuPage opens Start menu");
+
+            // SETTINGS-02: search by label, tooltip, late-built page, and no-match message.
+            settings.SettingsSearchBox.Text = "hidden";
+            await Settle(settings);
+            var labelHits = settings.SearchResultsForVerification;
+            check(labelHits.Any(h => h.Page == SettingsWindow.SettingsPage.Browsing && ReferenceEquals(h.Element, settings.HiddenBox)),
+                "SETTINGS-02: searching a label word finds HiddenBox on Browsing");
+
+            settings.SettingsSearchBox.Text = "Shift+Delete";
+            await Settle(settings);
+            var tipHits = settings.SearchResultsForVerification;
+            check(tipHits.Any(h => h.Page == SettingsWindow.SettingsPage.Transfers && ReferenceEquals(h.Element, settings.DeleteSoundBox)),
+                "SETTINGS-02: searching a tooltip word finds DeleteSoundBox on Transfers");
+
+            settings.SettingsSearchBox.Text = "RTSS";
+            await Settle(settings);
+            var lateHits = settings.SearchResultsForVerification;
+            check(lateHits.Any(h => h.Page == SettingsWindow.SettingsPage.Thermals),
+                "SETTINGS-02: searching a late-built page word finds Thermals");
+
+            settings.OpenSearchResult(labelHits.First(h => ReferenceEquals(h.Element, settings.HiddenBox)));
+            await Settle(settings);
+            await Task.Delay(50);
+            await Settle(settings);
+            check(settings.CurrentPage == SettingsWindow.SettingsPage.Browsing && ReferenceEquals(settings.LastHighlightedForVerification, settings.HiddenBox),
+                "SETTINGS-02: choosing a result opens its page and marks the control");
+
+            settings.SettingsSearchBox.Text = "row height";
+            await Settle(settings);
+            var rowHeightHits = settings.SearchResultsForVerification;
+            check(rowHeightHits.Any(h => h.Page == SettingsWindow.SettingsPage.Layout),
+                "SETTINGS-02: searching a plain row label ('row height') finds the Layout page");
+
+            settings.SettingsSearchBox.Text = "RTSS refresh rate";
+            await Settle(settings);
+            var hiddenHits = settings.SearchResultsForVerification;
+            var hiddenHit = hiddenHits.FirstOrDefault(h => h.Page == SettingsWindow.SettingsPage.Thermals);
+            check(hiddenHit != null, "SETTINGS-02: searching a hidden setting under an off switch finds it on Thermals");
+            if (hiddenHit != null)
+            {
+                settings.OpenSearchResult(hiddenHit);
+                await Settle(settings);
+                await Task.Delay(50);
+                await Settle(settings);
+                check(settings.LastHighlightedForVerification is CheckBox cb && (cb.Content as string) == "RTSS on-screen display",
+                    "SETTINGS-02: choosing a hidden setting marks the switch that reveals it");
+            }
+
+            settings.SettingsSearchBox.Text = "zzzzno-such-setting-xyz";
+            await Settle(settings);
+            check(settings.SettingsSearchEmpty.Visibility == Visibility.Visible && settings.SearchResultsForVerification.Count == 0,
+                "SETTINGS-02: nothing found shows 'No setting found'");
+
+            settings.SettingsSearchBox.Text = "";
+            await Settle(settings);
+            check(settings.SettingsCategories.Visibility == Visibility.Visible && settings.SettingsSearchResults.Visibility == Visibility.Collapsed,
+                "SETTINGS-02: clearing search restores the grouped page list");
+
+            // SETTINGS-04: five reset key lists + PackagesKeys cover all resettable keys, none twice.
+            var fivePages = SettingsWindow.AppearanceKeys
+                .Concat(SettingsWindow.LayoutKeys)
+                .Concat(SettingsWindow.BrowsingKeys)
+                .Concat(SettingsWindow.PreviewsKeys)
+                .Concat(SettingsWindow.TransfersKeys)
+                .Concat(SettingsWindow.PackagesKeys)
+                .ToArray();
+            var defaults = Settings.DefaultKeys.ToHashSet();
+            check(fivePages.Distinct().Count() == fivePages.Length
+                && fivePages.All(defaults.Contains)
+                && defaults.All(k => fivePages.Contains(k) || SettingsWindow.NotReset.Contains(k)),
+                "SETTINGS-04: the five page reset lists plus PackagesKeys cover every resettable setting once");
+        }
+        finally
+        {
+            settings.Close();
+        }
+    }
+}
+#endif

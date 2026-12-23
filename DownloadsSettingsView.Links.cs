@@ -7,7 +7,7 @@ using System.Windows.Media;
 
 namespace FileExplorer;
 
-/// DL-14, DL-17: Settings > Services > Downloads: the TorBox rows (the key goes only to Credential Manager) and the Click'n'Load switch.
+/// DL-14, DL-17: TorBox (key in Credential Manager only) and Click'n'Load controls, embedded in DownloadsSettingsView.
 internal sealed class DownloadsLinksPanel : StackPanel
 {
     readonly Func<DownloadsClient> client;
