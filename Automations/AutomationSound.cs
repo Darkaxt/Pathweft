@@ -12,6 +12,8 @@ internal static class AutomationSound
 #if DEBUG
     internal static bool? HasMicrophoneForVerification;
     internal static bool? HasSpeakersForVerification;
+    internal static bool? MicrophoneMutedForVerification;
+    internal static bool? SpeakersMutedForVerification;
     internal static Func<string, bool> SoundFileExistsForVerification;
 #endif
 
@@ -23,17 +25,36 @@ internal static class AutomationSound
         return CountEndpoints(FlowCapture) > 0;
     }
 
+    internal static bool? IsMicrophoneMuted()
+    {
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null || MicrophoneMutedForVerification.HasValue)
+            return HasMicrophone() ? (MicrophoneMutedForVerification ?? false) : null;
+#endif
+        if (!HasMicrophone()) return null;
+        bool allMuted = true, any = false;
+        ForEachEndpoint(FlowCapture, v =>
+        {
+            if (v.GetMute(out bool m) == 0) { any = true; if (!m) allMuted = false; }
+            return 0;
+        });
+        return any ? allMuted : null;
+    }
+
     internal static string SetMicrophoneMuted(bool mute)
     {
         if (!HasMicrophone()) return "No active microphone was found.";
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null)
         {
+            MicrophoneMutedForVerification = mute;
             AutomationSteps.CallsForVerification.Add($"sound.microphone {(mute ? "mute" : "unmute")}");
             return null;
         }
 #endif
-        return ForEachEndpoint(FlowCapture, v => v.SetMute(mute, Guid.Empty)) ? null : "The microphone state could not be changed.";
+        bool ok = ForEachEndpoint(FlowCapture, v => v.SetMute(mute, Guid.Empty));
+        if (ok) _ = Thermals.LaptopClient.SetKeyLightAsync("microphone", mute);
+        return ok ? null : "The microphone state could not be changed.";
     }
 
     internal static bool HasSpeakers()
@@ -44,17 +65,100 @@ internal static class AutomationSound
         return WithDefaultRenderEndpoint(_ => 0);
     }
 
+    internal static bool? IsSpeakersMuted()
+    {
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null || SpeakersMutedForVerification.HasValue)
+            return HasSpeakers() ? (SpeakersMutedForVerification ?? false) : null;
+#endif
+        bool muted = false;
+        return WithDefaultRenderEndpoint(v => v.GetMute(out muted)) ? muted : null;
+    }
+
     internal static string SetSpeakersMuted(bool mute)
     {
         if (!HasSpeakers()) return "No active speaker was found.";
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null)
         {
+            SpeakersMutedForVerification = mute;
             AutomationSteps.CallsForVerification.Add($"sound.speakers {(mute ? "mute" : "unmute")}");
             return null;
         }
 #endif
-        return WithDefaultRenderEndpoint(v => v.SetMute(mute, Guid.Empty)) ? null : "The speaker state could not be changed.";
+        bool ok = WithDefaultRenderEndpoint(v => v.SetMute(mute, Guid.Empty));
+        if (ok) _ = Thermals.LaptopClient.SetKeyLightAsync("speakers", mute);
+        return ok ? null : "The speaker state could not be changed.";
+    }
+
+    /// KEY-03: registers Windows' own IAudioEndpointVolumeCallback on default capture/render endpoints (no polling).
+    internal static IDisposable WatchMuteChanges(Action<string, bool> onChanged) => new SoundMuteWatcher(onChanged);
+
+    sealed class SoundMuteWatcher : IDisposable
+    {
+        readonly List<(IAudioEndpointVolume Volume, IntPtr CallbackPtr, CallbackImpl Impl)> hooks = [];
+
+        internal SoundMuteWatcher(Action<string, bool> onChanged)
+        {
+            Attach(FlowCapture, "microphone", onChanged);
+            Attach(FlowRender, "speakers", onChanged);
+        }
+
+        void Attach(int flow, string key, Action<string, bool> onChanged)
+        {
+            try
+            {
+                var enumerator = CreateEnumerator();
+                if (enumerator == null) return;
+                try
+                {
+                    if (enumerator.GetDefaultAudioEndpoint(flow, RoleMultimedia, out var device) != 0 || device == null) return;
+                    try
+                    {
+                        Guid iid = typeof(IAudioEndpointVolume).GUID;
+                        if (device.Activate(ref iid, ClsctxAll, IntPtr.Zero, out var obj) != 0 || obj is not IAudioEndpointVolume volume) return;
+                        var impl = new CallbackImpl(muted => onChanged(key, muted));
+                        IntPtr ptr = Marshal.GetComInterfaceForObject<CallbackImpl, IAudioEndpointVolumeCallback>(impl);
+                        if (volume.RegisterControlChangeNotify(ptr) == 0)
+                            hooks.Add((volume, ptr, impl));
+                        else
+                        {
+                            Marshal.Release(ptr);
+                            Marshal.ReleaseComObject(volume);
+                        }
+                    }
+                    finally { Marshal.ReleaseComObject(device); }
+                }
+                finally { Marshal.ReleaseComObject(enumerator); }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { }
+        }
+
+        public void Dispose()
+        {
+            foreach (var (volume, ptr, _) in hooks)
+            {
+                try { volume.UnregisterControlChangeNotify(ptr); } catch (Exception) { }
+                try { Marshal.Release(ptr); } catch (Exception) { }
+                try { Marshal.ReleaseComObject(volume); } catch (Exception) { }
+            }
+            hooks.Clear();
+        }
+
+        [ClassInterface(ClassInterfaceType.None)]
+        sealed class CallbackImpl(Action<bool> onMute) : IAudioEndpointVolumeCallback
+        {
+            public int OnNotify(IntPtr notifyData)
+            {
+                if (notifyData != IntPtr.Zero)
+                {
+                    // AUDIO_VOLUME_NOTIFICATION_DATA: Guid EventContext (16 bytes), BOOL bMuted (4 bytes at offset 16)
+                    bool muted = Marshal.ReadInt32(notifyData, 16) != 0;
+                    onMute(muted);
+                }
+                return 0;
+            }
+        }
     }
 
     internal static string SetVolume(int percent)
@@ -207,6 +311,12 @@ internal static class AutomationSound
         [PreserveSig] int GetChannelVolumeLevel(uint channel, out float levelDb);
         [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, [MarshalAs(UnmanagedType.LPStruct)] Guid eventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+    [ComImport, Guid("657804FA-D6AD-4496-8A60-352752AF4F89"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioEndpointVolumeCallback
+    {
+        [PreserveSig] int OnNotify(IntPtr notifyData);
     }
 
     [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "PlaySoundW")]

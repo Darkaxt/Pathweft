@@ -39,6 +39,7 @@ internal static class QuickControlsConfig
         "cooler.auto", "cooler.mode", "cooler.smart", "cooler.lights", "cooler.rtss", "cooler.laptop",
         "pathweft.readout", "pathweft.alerts", "pathweft.controld", "pathweft.protect",
         "laptop.mode", "laptop.preset", "laptop.charging", "laptop.graphics", "laptop.overdrive", "laptop.keyboard", "laptop.fn_lock", "laptop.win_key", "laptop.touchpad",
+        "sound.microphone", "sound.speakers",
         "display.rate", "display.off",
     ];
 
@@ -201,6 +202,7 @@ internal sealed partial class QuickControlsController
         }
 
         if (s != null) AddLaptopTiles(all, s);
+        AddSoundTiles(all);
         AddAutomationTiles(all);
 
         // Order according to layout.Order, appending any new tiles in their natural order.
@@ -213,6 +215,40 @@ internal sealed partial class QuickControlsController
             if (byId.Remove(t.Id, out _) && (includeHidden || !layout.Hidden.Contains(t.Id)))
                 ordered.Add(t);
         return ordered.ToArray();
+    }
+
+    // KEY-03: Microphone and speakers tiles on any PC, through AutomationSound.
+    private void AddSoundTiles(List<QuickControlTile> all)
+    {
+        if (Automations.AutomationSound.HasMicrophone())
+        {
+            bool muted = Automations.AutomationSound.IsMicrophoneMuted() == true;
+            all.Add(new QuickControlTile(
+                "sound.microphone", muted ? "\uE74F" : "\uE720", "Microphone",
+                muted ? "Muted" : "On",
+                Available: true, Active: !muted, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ =>
+                {
+                    bool next = !(Automations.AutomationSound.IsMicrophoneMuted() == true);
+                    LastError = Automations.AutomationSound.SetMicrophoneMuted(next);
+                    if (LastError == null) Notices.ScreenNotice.Show("microphone", "Microphone", next ? "Muted" : "Unmuted");
+                    return Task.CompletedTask;
+                }));
+        }
+        if (Automations.AutomationSound.HasSpeakers())
+        {
+            bool muted = Automations.AutomationSound.IsSpeakersMuted() == true;
+            all.Add(new QuickControlTile(
+                "sound.speakers", muted ? "\uE74F" : "\uE767", "Speakers",
+                muted ? "Muted" : "On",
+                Available: true, Active: !muted, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ =>
+                {
+                    bool next = !(Automations.AutomationSound.IsSpeakersMuted() == true);
+                    LastError = Automations.AutomationSound.SetSpeakersMuted(next);
+                    return Task.CompletedTask;
+                }));
+        }
     }
 
     // The cooler's tiles (QUICK-01), split from BuildTiles (audit issue 215).

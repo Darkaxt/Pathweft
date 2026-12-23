@@ -319,7 +319,11 @@ internal static class AutomationHost
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
 
-    internal static void Notice(string text) => System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => TrayLink.Notice("Automations", text, System.Windows.Forms.ToolTipIcon.Info));
+    internal static void Notice(string text)
+    {
+        Notices.ScreenNotice.Show("automations", "Automation", text);
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => TrayLink.Notice("Automations", text, System.Windows.Forms.ToolTipIcon.Info));
+    }
 
     static void Sleeping(object sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Suspend) runner?.DropEventRun(); }
 

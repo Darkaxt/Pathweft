@@ -97,6 +97,11 @@ internal static class LaptopClient
         => LaptopAnswer.Parse(await Pipe.RequestAsync("laptop_preset", fields, cancel).ConfigureAwait(false));
     internal static async Task HoldAsync(bool down, CancellationToken cancel)
         => await Pipe.RequestAsync("laptop_hold", new { down }, cancel).ConfigureAwait(false);
+    internal static async Task SetKeyLightAsync(string key, bool on, CancellationToken cancel = default)
+    {
+        try { await Pipe.RequestAsync("laptop_key_light", new { key, on }, cancel).ConfigureAwait(false); }
+        catch (Exception) { }
+    }
 }
 
 internal sealed record LaptopFeatureInfo(string Id, string State, string[] States, bool Restart);

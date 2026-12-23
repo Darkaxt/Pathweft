@@ -196,7 +196,34 @@ internal static class AutomationSteps
             () => true,
             p => $"Run automation {AutomationName(p["automation"])}",
             false, RunOtherAutomationAsync),
+
+        new("macro.play", "Pathweft", "Play a macro",
+            [new("digit", "Numpad key", AutomationInput.Choice, () => Enumerable.Range(0, 10).Select(i => (i.ToString(), $"Numpad {i}")).ToArray(), "0")],
+            () => true,
+            p => $"Play macro Numpad {p.Number("digit", 0)}",
+            false, RunMacroAsync),
     ];
+
+    static Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
+    {
+        int digit = Math.Clamp(part.Number("digit", 0), 0, 9);
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add($"macro.play {digit}");
+            return Task.FromResult<string>(null);
+        }
+#endif
+        var data = Macros.MacroStore.Read();
+        var seq = Macros.MacroStore.ForDigit(data, digit);
+        if (seq.Steps.Length == 0) return Task.FromResult($"No macro is recorded for Numpad {digit}.");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        return Task.Run(() =>
+        {
+            Macros.MacroPlayer.PlaySync(seq, cts);
+            return (string)null;
+        }, cancel);
+    }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()
     {

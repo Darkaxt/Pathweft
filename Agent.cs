@@ -237,6 +237,13 @@ public static class Agent
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
         Automations.AutomationHost.Start(); // AUTO-04
+        Thermals.SpecialKeys.Start(); // KEY-01
+        Macros.MacroPlayer.Start(); // KEY-02
+        var soundMuteWatch = Automations.AutomationSound.WatchMuteChanges((key, muted) => // KEY-03, KEY-04
+        {
+            _ = Thermals.LaptopClient.SetKeyLightAsync(key, muted);
+            if (key == "microphone") Notices.ScreenNotice.Show("microphone", "Microphone", muted ? "Muted" : "Unmuted");
+        });
         Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
@@ -245,6 +252,10 @@ public static class Agent
             ready.Reset();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            soundMuteWatch.Dispose();
+            Notices.ScreenNotice.CloseAll();
+            Macros.MacroPlayer.Stop();
+            Thermals.SpecialKeys.Stop();
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.LightScreen.Use(false);
@@ -261,10 +272,16 @@ public static class Agent
     internal static bool Matches(bool windows,bool control,bool alt,bool shift)=>windows&&!control&&!alt&&!shift;
     static IntPtr Hook(int code,IntPtr message,IntPtr data)
     {
-        if(code>=0 && Thermals.LaptopFnHold.Current is { } fnHold)
+        if(code>=0)
         {
             bool down=message==(IntPtr)0x100||message==(IntPtr)0x104,up=message==(IntPtr)0x101||message==(IntPtr)0x105;
-            if(down||up)fnHold.OnKey(Marshal.ReadInt32(data),down);
+            if(down||up)
+            {
+                int vk=Marshal.ReadInt32(data),flags=Marshal.ReadInt32(data,8);
+                if(Thermals.LaptopFnHold.Current is { } fnHold)fnHold.OnKey(vk,down);
+                if(Macros.MacroPlayer.OnHookKey(vk,flags,down))return (IntPtr)1;
+                Notices.ScreenNotice.OnLockKey(vk,down);
+            }
         }
         if(code>=0&&Settings.OwnStartMenu)
         {

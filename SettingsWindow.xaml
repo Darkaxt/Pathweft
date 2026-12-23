@@ -651,6 +651,8 @@
               <Button x:Name="OpenActionsJson" Content="Open JSON" Style="{StaticResource Tab}" Click="OpenActionsJson_Click"/>
             </WrapPanel>
             <TextBlock x:Name="ActionsStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="Macros" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <ContentControl x:Name="MacrosHost" Focusable="False"/>
           </StackPanel>
         </Border>
 
@@ -659,6 +661,14 @@
           <StackPanel>
             <TextBlock Text="Automation" Style="{StaticResource H}"/>
             <ContentControl x:Name="AutomationPage" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Automation: Notices -->
+        <Border x:Name="NoticesCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Notices" Style="{StaticResource H}"/>
+            <ContentControl x:Name="NoticesHost" Focusable="False" Margin="0,4,0,0"/>
           </StackPanel>
         </Border>
 

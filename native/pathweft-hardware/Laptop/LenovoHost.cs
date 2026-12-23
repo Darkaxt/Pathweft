@@ -70,6 +70,8 @@ internal interface ILenovoHost : IDisposable
     bool DiscretePresent(string vendor, string device);
     /// Calls changed on every firmware power mode event until disposed; null when the event cannot be registered.
     IDisposable WatchMode(Action changed);
+    /// KEY-01: calls pressed on every LENOVO_UTILITY_EVENT (PressTypeDataVal) until disposed; null when unavailable.
+    IDisposable WatchKeys(Action<int> pressed);
 }
 
 internal sealed class LenovoHost : ILenovoHost
@@ -280,6 +282,26 @@ internal sealed class LenovoHost : ILenovoHost
         try
         {
             watcher.EventArrived += (_, _) => changed();
+            watcher.Start();
+            return new Watch(watcher);
+        }
+        catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or COMException) { watcher.Dispose(); return null; }
+    }
+
+    public IDisposable WatchKeys(Action<int> pressed)
+    {
+        var watcher = new ManagementEventWatcher(new ManagementScope(Root), new WqlEventQuery("SELECT * FROM LENOVO_UTILITY_EVENT"));
+        try
+        {
+            watcher.EventArrived += (_, e) =>
+            {
+                try
+                {
+                    if (e.NewEvent?["PressTypeDataVal"] is { } raw)
+                        pressed(Convert.ToInt32(raw, CultureInfo.InvariantCulture));
+                }
+                catch (Exception) { }
+            };
             watcher.Start();
             return new Watch(watcher);
         }
