@@ -237,7 +237,6 @@ internal sealed class DownloadUnpack
                 }
             }
 
-            bool stateDirty = pruned;
             foreach (var (setKey, members) in completedSets)
             {
                 if (unfinishedSets.Contains(setKey)) continue;
@@ -268,7 +267,7 @@ internal sealed class DownloadUnpack
                     Notes[m.Item.Gid] = outcomeNote;
                     state.Gids.Add(m.Item.Gid);
                 }
-                stateDirty = true;
+                WriteState(state); // at once: a crash in the next archive must not unpack this one again
 
                 if (succeeded && settings.Unpack.Recycle && !isTorrent)
                 {
@@ -277,7 +276,7 @@ internal sealed class DownloadUnpack
                 }
             }
 
-            if (stateDirty) WriteState(state);
+            if (pruned) WriteState(state);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException) { }
         finally
@@ -286,7 +285,7 @@ internal sealed class DownloadUnpack
         }
     }
 
-    async Task<(bool Succeeded, string Note)> ExtractArchiveAsync(string archivePath, string dest, CancellationToken cancel)
+    internal async Task<(bool Succeeded, string Note)> ExtractArchiveAsync(string archivePath, string dest, CancellationToken cancel)
     {
         try
         {

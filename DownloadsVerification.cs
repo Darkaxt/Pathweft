@@ -360,6 +360,12 @@ internal static partial class DownloadsVerification
             {
                 try { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
                 catch (Exception ex) { Check(false, "The link checks stopped: " + ex); }
+                try { await RunDetailsAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check); }
+                catch (Exception ex) { Check(false, "The details checks stopped: " + ex); }
+                try { await RunUnpackAsync(client, profile, dlDir, fixturePort, Check); }
+                catch (Exception ex) { Check(false, "The unpacking checks stopped: " + ex); }
+                try { await RunOptionsAsync(client, profile, Check); }
+                catch (Exception ex) { Check(false, "The option checks stopped: " + ex); }
                 return true;
             }, CancellationToken.None);
             await client.SetEnabledAsync(false);

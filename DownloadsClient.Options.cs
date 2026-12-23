@@ -81,6 +81,11 @@ internal sealed partial class DownloadsClient
         return current;
     }
 
+    /// The engine gives a size's default in bytes; the page and its choices use the engine's other form, 20M.
+    internal static string ShortSize(string bytes) =>
+        !long.TryParse(bytes, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long n) || n == 0 ? bytes
+        : n % (1L << 30) == 0 ? $"{n >> 30}G" : n % (1L << 20) == 0 ? $"{n >> 20}M" : n % 1024 == 0 ? $"{n >> 10}K" : bytes;
+
     internal async Task<EngineOption[]> EngineOptionsAsync(CancellationToken cancel = default)
     {
         var r = await CallOptionsRpcAsync("pathweft.engineOptions", new { }, cancel);
@@ -94,10 +99,11 @@ internal sealed partial class DownloadsClient
                 double? min = o.TryGetProperty("min", out var mn) && mn.ValueKind == JsonValueKind.Number ? mn.GetDouble() : null;
                 double? max = o.TryGetProperty("max", out var mx) && mx.ValueKind == JsonValueKind.Number ? mx.GetDouble() : null;
                 bool live = !o.TryGetProperty("live", out var lv) || lv.ValueKind != JsonValueKind.False;
+                string type = Str(o, "type") ?? "text", standard = Str(o, "default") ?? "";
                 list.Add(new EngineOption(
                     Str(o, "name") ?? "",
-                    Str(o, "type") ?? "text",
-                    Str(o, "default") ?? "",
+                    type,
+                    type == "size" ? ShortSize(standard) : standard,
                     values, min, max,
                     Str(o, "description") ?? "",
                     Str(o, "group") ?? "general",

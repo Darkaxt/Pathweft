@@ -89,20 +89,15 @@ internal static partial class DownloadsVerification
         string torrentPath = Path.Combine(profile, "three-files.torrent");
         WriteMultiFileTorrent(torrentPath, $"http://127.0.0.1:{FreePort()}/announce", "three-pack",
             [("one.bin", 16384), ("two.bin", 16384), ("three.bin", 16384)]);
-        var addDlg = DownloadAddDialog.MakeForVerification(client, outDir);
+        var addDlg = DownloadAddDialog.MakeForVerification(client, outDir, file: torrentPath);
         addDlg.Show();
-        var tRows = await WaitUntilAsync(async () =>
-        {
-            if (addDlg.RowsForVerification.Length == 0 && !addDlg.DoneForVerification) return false;
-            return addDlg.DoneForVerification;
-        }, TimeSpan.FromSeconds(1));
+        bool listed = await WaitUntilAsync(() => Task.FromResult(addDlg.DoneForVerification && addDlg.RowsForVerification.Length == 3), TimeSpan.FromSeconds(15));
+        check(listed && addDlg.RowsForVerification.Select(r => r.Name).SequenceEqual(["one.bin", "two.bin", "three.bin"]) && !addDlg.OutForVerification.IsEnabled,
+            "DL-24 the Add box lists a torrent's files, and takes no file name for it: " + string.Join(", ", addDlg.RowsForVerification.Select(r => r.Name)));
+        if (listed) addDlg.RowsForVerification[2].Take = false;
+        await addDlg.AddForVerification();
         addDlg.Close();
-
-        string tGid = await client.AddTorrentFileAsync(torrentPath, new Dictionary<string, string>
-        {
-            ["dir"] = outDir,
-            ["select-file"] = "1,2"
-        });
+        string tGid = addDlg.Request == null ? null : (await addDlg.Request.AddAsync(client)).Gids.FirstOrDefault();
         DownloadFileEntry[] tFilesBefore = null;
         bool twoSelected = tGid != null && await WaitUntilAsync(async () =>
         {
@@ -152,7 +147,9 @@ internal static partial class DownloadsVerification
             var st = await client.TellStatusAsync(g1);
             return st == null || st.Status != "paused";
         }, TimeSpan.FromSeconds(8));
-        check(g1NotStuckPaused, "DL-25 Force start does not leave the displaced active download stuck paused");
+        bool forced = await WaitUntilAsync(async () => (await client.TellStatusAsync(g3))?.Status == "complete", TimeSpan.FromSeconds(20));
+        bool wentOn = await WaitUntilAsync(async () => (await client.TellStatusAsync(g1))?.Status is "active" or "complete", TimeSpan.FromSeconds(30));
+        check(g1NotStuckPaused && forced && wentOn, $"DL-25 Force start starts the chosen one, and the one it displaced goes on by itself (done {forced}, went on {wentOn})");
 
         foreach (string g in new[] { g1, g2, g3, gidOk, gidBad })
             if (!string.IsNullOrEmpty(g)) await client.RemoveAndDeleteAsync(g, deleteFiles: false);

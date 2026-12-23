@@ -321,7 +321,7 @@ internal sealed partial class DownloadsSettingsView
         btPeersErrorText = MakeErrorLine();
 
         btUploadSlotsBox = MakeTextBox("Upload slots", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-max-upload-slots"] = tb.Text.Trim() }, btUploadSlotsErrorText));
-        LabeledRow("Upload slots", btUploadSlotsBox, 160, engineBacked: true);
+        LabeledRow("Upload slots", btUploadSlotsBox, 160, restart: true, engineBacked: true);
         btUploadSlotsErrorText = MakeErrorLine();
 
         btPortsBox = MakeTextBox("Peer listening ports", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["listen-port"] = tb.Text.Trim() }, btPortsErrorText));
@@ -362,6 +362,7 @@ internal sealed partial class DownloadsSettingsView
         box.Click += (_, _) => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { [option] = box.IsChecked == true ? "true" : "false" });
         optionsPanel.Children.Add(box);
         engineRows.Add(box);
+        engineChecks[option] = box;
         return box;
     }
 
@@ -486,8 +487,8 @@ internal sealed partial class DownloadsSettingsView
             remove.SetResourceReference(StyleProperty, "Tab");
             remove.Click += (_, _) =>
             {
-                DownloadSignIns.Remove(host, Client);
-                RebuildSitesList();
+                try { DownloadSignIns.Remove(host, Client); RebuildSitesList(); }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { problem = "Site sign-in not removed: " + ex.Message; _ = RefreshStateAsync(); }
             };
             DockPanel.SetDock(remove, Dock.Right);
             row.Children.Add(remove);
@@ -519,17 +520,25 @@ internal sealed partial class DownloadsSettingsView
         {
             Title = "Add site sign-in",
             Owner = owner,
-            Width = 400,
+            Width = 420,
             SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false,
             Background = System.Windows.Media.Brushes.Transparent,
+            Foreground = MainWindow.Hex("#E8EEF6"),
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 12,
         };
-        var root = new Grid { Margin = new Thickness(18) };
+#if DEBUG
+        HiddenTrialPresentation.Prepare(dlg);
+#endif
+        dlg.SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(dlg);
+        var stack = new StackPanel { Margin = (Thickness)Application.Current.FindResource("AuxiliaryMargin") };
+        var root = new Grid { Background = MainWindow.Tint(), Children = { stack } };
+        dlg.Content = root;
         AuxiliaryWindows.Prepare(dlg, root);
 
-        var stack = new StackPanel();
         var hostBox = new TextBox { Tag = "files.example.com or *.example.com", Margin = new Thickness(0, 4, 0, 10) };
         hostBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(hostBox, "Host");
@@ -556,9 +565,9 @@ internal sealed partial class DownloadsSettingsView
         (string Host, string User, string Password)? output = null;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
         var cancel = new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
-        cancel.SetResourceReference(StyleProperty, "Tab");
-        var save = new Button { Content = "Save", IsDefault = true };
-        save.SetResourceReference(StyleProperty, "Tab");
+        cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        var save = new Button { Content = "Save", IsDefault = true, Tag = "on" };
+        save.SetResourceReference(StyleProperty, "AuxiliaryAction");
         save.Click += (_, _) =>
         {
             string h = DownloadSignIns.NormalizeHost(hostBox.Text);
@@ -572,8 +581,6 @@ internal sealed partial class DownloadsSettingsView
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
         stack.Children.Add(buttons);
-        root.Children.Add(stack);
-        dlg.Content = root;
         dlg.ShowDialog();
         return output;
     }

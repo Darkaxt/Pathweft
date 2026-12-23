@@ -19,6 +19,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     DownloadsState lastState;
     readonly DispatcherTimer statePollTimer;
     readonly List<UIElement> engineRows = [];
+    readonly Dictionary<string, CheckBox> engineChecks = new(StringComparer.Ordinal);
     TextBlock engineUnavailableNotice;
 
     // DL-18, DL-19: single table of engine option names owned by friendly rows; Advanced excludes these.
@@ -199,6 +200,8 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         engineByName = engineCatalogue.ToDictionary(o => o.Name, StringComparer.Ordinal);
         bool available = HasCatalogue;
         foreach (var row in engineRows) row.IsEnabled = available;
+        foreach (var (name, box) in engineChecks)
+            box.ToolTip = engineByName.TryGetValue(name, out var option) && !option.Live ? "Takes effect after a restart of the downloads service" : null;
         if (engineUnavailableNotice != null)
             engineUnavailableNotice.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
         RebuildAdvancedList();

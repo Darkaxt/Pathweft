@@ -223,15 +223,7 @@ internal sealed partial class DownloadsClient
         if (wasActive)
         {
             if (await PauseAsync(gid, cancel) == null) return false;
-            var deadline = DateTime.UtcNow.AddSeconds(10);
-            while (DateTime.UtcNow < deadline)
-            {
-                cancel.ThrowIfCancellationRequested();
-                var cur = await TellStatusAsync(gid, cancel);
-                if (cur?.Status == "paused") { pausedByUs = true; break; }
-                if (cur == null || cur.Status is "complete" or "error" or "removed") break;
-                await Task.Delay(150, cancel);
-            }
+            pausedByUs = await WaitPausedAsync(gid, cancel);
             if (!pausedByUs)
             {
                 LastError = "The download did not pause in time to apply the change.";
@@ -256,6 +248,20 @@ internal sealed partial class DownloadsClient
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
             }
         }
+    }
+
+    /// Waits until the engine says paused; false when the download ended instead or 10 seconds passed.
+    internal async Task<bool> WaitPausedAsync(string gid, CancellationToken cancel = default)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            var now = await TellStatusAsync(gid, cancel);
+            if (now?.Status == "paused") return true;
+            if (now == null || now.Status is "complete" or "error" or "removed") return false;
+            await Task.Delay(150, cancel);
+        }
+        return false;
     }
 
     // aria2-rpc accepts string arrays for multi-value options such as header.

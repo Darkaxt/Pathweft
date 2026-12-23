@@ -25,7 +25,8 @@ internal static partial class DownloadsVerification
         internal readonly string Credential = "Pathweft/TorBox/Test/" + Guid.NewGuid().ToString("N");
         internal readonly byte[] Data = new byte[96 * 1024];
         readonly HttpListener listener = new();
-        readonly string realTarget = TorBoxKey.Target;
+        readonly string realTarget = TorBoxKey.Target, realSecrets = DownloadsSecrets.TargetPrefix;
+        internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
         internal int FreshPages, DeadPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
         volatile bool expired;
         internal bool KeySeenElsewhere, TorBoxDown;
@@ -38,9 +39,10 @@ internal static partial class DownloadsVerification
             listener.Start();
             _ = Task.Run(Serve);
             TorBoxKey.Target = Credential;
+            DownloadsSecrets.TargetPrefix = Secrets;
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
-                credential = Credential, clicknload = ClickPort,
+                credential = Credential, clicknload = ClickPort, secrets = Secrets,
                 routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port }
             }));
         }
@@ -186,6 +188,7 @@ internal static partial class DownloadsVerification
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", null);
             try { RemoteCredentials.Delete(Credential); } catch (System.ComponentModel.Win32Exception) { }
             TorBoxKey.Target = realTarget;
+            DownloadsSecrets.TargetPrefix = realSecrets;
             listener.Close();
         }
     }

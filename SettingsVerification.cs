@@ -1,4 +1,5 @@
 #if DEBUG
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -159,10 +160,39 @@ public partial class MainWindow
                 && defaults.All(k => fivePages.Contains(k) || SettingsWindow.NotReset.Contains(k)),
                 "SETTINGS-04: the five page reset lists plus PackagesKeys cover every resettable setting once");
         }
+            if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } pictures)
+            {
+                Directory.CreateDirectory(pictures);
+                foreach (var page in settings.PageEntries)
+                {
+                    settings.ShowPage(page.Page);
+                    await Settle(settings);
+                    await Task.Delay(300); // pages that read their service first
+                    await Settle(settings);
+                    await S1Verification.Snapshot(settings, pictures, "settings-" + page.Page);
+                }
+                settings.ShowPage(SettingsWindow.SettingsPage.Appearance);
+                settings.SettingsSearchBox.Text = "color";
+                await Settle(settings);
+                await S1Verification.Snapshot(settings, pictures, "settings-search");
+                settings.SettingsSearchBox.Text = "";
+            }
+        }
         finally
         {
             settings.Close();
         }
+        await DownloadsVerification.VerifyDownloadsPageAsync(main, check);
+
+        // DL-29: with a window, an archive is unpacked as a transfer.
+        string work = Path.Combine(Settings.Dir, "unpack-" + Guid.NewGuid().ToString("N")), source = Path.Combine(work, "source"), zip = Path.Combine(work, "pack.zip"), target = Path.Combine(work, "pack");
+        Directory.CreateDirectory(Path.Combine(source, "inner"));
+        File.WriteAllText(Path.Combine(source, "one.txt"), "one");
+        File.WriteAllText(Path.Combine(source, "inner", "two.txt"), "two");
+        System.IO.Compression.ZipFile.CreateFromDirectory(source, zip);
+        var unpacked = await new DownloadUnpack(new DownloadsClient(work), main).ExtractArchiveAsync(zip, target, CancellationToken.None);
+        check(unpacked.Succeeded && File.ReadAllText(Path.Combine(target, "one.txt")) == "one" && File.ReadAllText(Path.Combine(target, "inner", "two.txt")) == "two", "DL-29 a downloaded archive is unpacked through the Transfers panel, folders kept: " + unpacked.Note);
+        Directory.Delete(work, true);
     }
 }
 #endif

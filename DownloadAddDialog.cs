@@ -570,7 +570,7 @@ internal sealed class DownloadAddDialog : Window
     }
 
 #if DEBUG
-    internal static DownloadAddDialog MakeForVerification(DownloadsClient client, string folder, string list = null) => Make(null, folder, client, null, list);
+    internal static DownloadAddDialog MakeForVerification(DownloadsClient client, string folder, string list = null, string file = null) => Make(null, folder, client, file, list);
     internal TextBox LinksForVerification => linksBox;
     internal TextBox PasswordForVerification => passwordBox;
     internal TextBox OutForVerification => optOutBox;

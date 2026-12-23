@@ -187,8 +187,7 @@ internal static class DownloadSignIns
     {
         string normalized = NormalizeHost(host);
         if (normalized.Length == 0) return;
-        try { DownloadsSecrets.Remove(DownloadsSecrets.SiteTarget(normalized)); }
-        catch (System.ComponentModel.Win32Exception) { }
+        DownloadsSecrets.Remove(DownloadsSecrets.SiteTarget(normalized));
         (client ?? DownloadsClient.Shared).UpdateSettings(s =>
             s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
     }

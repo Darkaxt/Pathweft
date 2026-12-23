@@ -467,7 +467,9 @@ impl Links {
 
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
-        if let Some(h) = self.store().downloads.get(gid).cloned() {
+        // Taken out first: the lock must not be held while the source is asked.
+        let handed = self.store().downloads.get(gid).cloned();
+        if let Some(h) = handed {
             let path = status["files"][0]["path"]
                 .as_str()
                 .map(PathBuf::from)
