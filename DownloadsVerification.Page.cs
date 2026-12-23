@@ -123,6 +123,20 @@ internal static partial class DownloadsVerification
             check(view.ScheduleErrorForVerification.Visibility == Visibility.Collapsed && client.ReadSettings().Schedule.From == "08:00",
                 "DL-27: valid schedule time '8:00' normalizes to '08:00' and saves");
 
+            // DL-20: a sign-in typed inside the proxy address goes to its own places.
+            view.ProxyAddressForVerification.Text = "me:p%40ss@proxy.invalid:8080";
+            view.ProxyAddressForVerification.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+            var typedProxy = client.ReadSettings().Proxy;
+            check(typedProxy is { Address: "http://proxy.invalid:8080", User: "me" } && RemoteCredentials.Read(DownloadsSecrets.ProxyTarget) == "p@ss" && !System.IO.File.ReadAllText(client.SettingsPath).Contains("p%40ss", StringComparison.Ordinal),
+                "DL-20: user name and password inside the proxy address go to the user field and Credential Manager");
+            DownloadsSecrets.Remove(DownloadsSecrets.ProxyTarget);
+            view.ProxyAddressForVerification.Text = "";
+            view.ProxyAddressForVerification.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+
+            // DL-19: a number or true written by hand is a value, not a damaged file.
+            var loose = System.Text.Json.JsonSerializer.Deserialize<DownloadsSettings>("{\"engine\":{\"max-tries\":7,\"continue\":true,\"dir\":\"x\"}}");
+            check(loose.Engine is { Count: 3 } && loose.Engine["max-tries"] == "7" && loose.Engine["continue"] == "true", "DL-19: engine options written as numbers or true are read");
+
             // Item 3: DownloadSignIns normalizes URL to host, saves to Credential Manager and settings.json, and removes cleanly.
             DownloadSignIns.Save("https://Files.Example.com/path", "alice", "s3cr3t", client);
             check(DownloadSignIns.List(client).Any(x => x.Host == "files.example.com" && x.User == "alice")

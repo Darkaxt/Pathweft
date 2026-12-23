@@ -271,21 +271,24 @@ pub fn default_download_dir() -> String {
 }
 
 impl Settings {
-    /// Load `settings.json`, validating `engine` options and returning any refused ones (DL-19).
-    /// Refused options are logged by name only (never their value) and removed so the service starts.
-    pub fn load_or_default_with_refused(path: &Path) -> (Self, BTreeMap<String, String>) {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            return (Self::default(), BTreeMap::new());
+    /// Load `settings.json`, validating `engine` options and returning any refused ones (DL-19). Refused options are logged by
+    /// name only (never their value) and removed so the service starts. Only a missing file means the defaults: one that is there
+    /// but cannot be used is an error, or a proxy, a folder and limits would silently be gone.
+    pub fn load(path: &Path) -> Result<(Self, BTreeMap<String, String>), String> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Self::default(), BTreeMap::new())),
+            Err(e) => return Err(format!("The settings file could not be read: {e}")),
         };
-        let mut parsed: Settings = serde_json::from_str(&raw).unwrap_or_default();
+        let mut parsed: Settings = serde_json::from_str(&raw).map_err(|e| format!("The settings file is damaged (line {})", e.line()))?;
         parsed.normalize();
         let refused = parsed.validate_engine_options();
-        (parsed, refused)
+        Ok((parsed, refused))
     }
 
-    /// Load `settings.json`, falling back to defaults if missing or unreadable.
-    pub fn load_or_default(path: &Path) -> Self {
-        Self::load_or_default_with_refused(path).0
+    /// What the service starts with while its settings cannot be used: nothing goes out, because nobody knows whether a proxy was on.
+    pub fn closed() -> Self {
+        Self { proxy: ProxySettings { enabled: true, ..Default::default() }, ..Default::default() }
     }
 
     /// Validate `self.engine` against the engine registry and Pathweft's owned list (DL-19).
@@ -374,7 +377,10 @@ impl Settings {
             return None;
         }
         let addr = self.proxy.address.trim();
-        if addr.is_empty() || ProxyUrl::parse(addr).is_err() {
+        if url::Url::parse(addr).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
+            // It would end up in the engine's session file.
+            Some("The proxy's user name and password belong in their own fields, not in the address".to_string())
+        } else if addr.is_empty() || ProxyUrl::parse(addr).is_err() {
             Some("The proxy address is not usable".to_string())
         } else {
             None
@@ -666,6 +672,28 @@ mod tests {
         let refused = s.validate_engine_options();
         assert!(refused.contains_key("bad"));
         assert!(!s.engine.contains_key("bad"));
+    }
+
+    #[test]
+    fn an_unusable_file_is_not_an_absent_one() {
+        let dir = std::env::temp_dir().join(format!("pathweft-settings-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        assert!(Settings::load(&file).is_ok());
+        std::fs::write(&file, r#"{"max_concurrent":"many"}"#).unwrap();
+        assert!(Settings::load(&file).is_err());
+        std::fs::write(&file, r#"{"max_concurrent":3}"#).unwrap();
+        assert_eq!(Settings::load(&file).unwrap().0.max_concurrent, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (opts, _) = Settings::closed().to_global_options(None, &ScheduleState::default(), &BTreeMap::new(), &HashSet::new());
+        assert_eq!(opts.get("all-proxy").map(String::as_str), Some(BLOCKED_PROXY_URL));
+    }
+
+    #[test]
+    fn a_sign_in_inside_the_proxy_address_is_refused() {
+        let s = Settings { proxy: ProxySettings { enabled: true, address: "http://me:secret@proxy.example:8080".into(), ..Default::default() }, ..Default::default() };
+        let (opts, _) = s.to_global_options(None, &ScheduleState::default(), &BTreeMap::new(), &HashSet::new());
+        assert!(s.proxy_engine_warning().is_some() && !opts.values().any(|v| v.contains("secret")));
     }
 
     #[test]

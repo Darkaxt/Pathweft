@@ -15,7 +15,7 @@ internal sealed class DownloadsSettings
     [JsonPropertyName("seeding")] public string Seeding { get; set; } = "none";
     [JsonPropertyName("seed_ratio")] public double SeedRatio { get; set; } = 1.0;
     [JsonPropertyName("seed_minutes")] public int SeedMinutes { get; set; } = 60;
-    [JsonPropertyName("engine")] public Dictionary<string, string> Engine { get; set; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("engine"), JsonConverter(typeof(EngineOptionsConverter))] public Dictionary<string, string> Engine { get; set; } = new(StringComparer.Ordinal);
     [JsonPropertyName("byparr")] public DownloadsByparrSettings Byparr { get; set; } = new();
     [JsonPropertyName("agent")] public DownloadsAgentSettings Agent { get; set; } = new();
     [JsonPropertyName("torbox")] public DownloadsTorBoxSettings TorBox { get; set; } = new();
@@ -125,6 +125,27 @@ internal sealed class DownloadsUnpackSettings
 }
 
 /// DL-20, DL-21: Credential Manager storage for Downloads proxy and site passwords (never written to settings.json or logs).
+/// DL-19: engine options as text. The service also takes a number or true and false written by hand, so the app does too.
+internal sealed class EngineOptionsConverter : JsonConverter<Dictionary<string, string>>
+{
+    public override Dictionary<string, string> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var document = JsonDocument.ParseValue(ref reader);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException("engine is not an object");
+        foreach (var option in document.RootElement.EnumerateObject())
+            map[option.Name] = option.Value.ValueKind == JsonValueKind.String ? option.Value.GetString() : option.Value.GetRawText(); // the service refuses a wrong one by name
+        return map;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, string> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        foreach (var (name, text) in value) writer.WriteString(name, text);
+        writer.WriteEndObject();
+    }
+}
+
 internal static class DownloadsSecrets
 {
     internal static string TargetPrefix = "Pathweft/Downloads/";

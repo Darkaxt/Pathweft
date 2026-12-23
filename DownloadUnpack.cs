@@ -223,18 +223,17 @@ internal sealed class DownloadUnpack
                 foreach (string f in it.Files.Where(IsUnpackableArchive))
                     unfinishedSets.Add(ClassifyPart(f).SetKey);
 
-            // DownloadItem.Files already contains only selected files for torrents.
+            // DownloadItem.Files already contains only selected files for torrents. Files are looked at off the UI thread: a download
+            // folder on a share that does not answer must not hold the window.
+            var completed = list.Items.Where(i => i.Status == "complete").SelectMany(i => i.Files.Where(IsUnpackableArchive).Select(f => (Item: i, Path: f))).ToArray();
+            completed = await Task.Run(() => completed.Where(c => File.Exists(c.Path)).ToArray(), cancel);
             var completedSets = new Dictionary<string, List<(DownloadItem Item, string Path, int Part, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var it in list.Items.Where(i => i.Status == "complete"))
+            foreach (var (it, f) in completed)
             {
-                foreach (string f in it.Files)
-                {
-                    if (!IsUnpackableArchive(f) || !File.Exists(f)) continue;
-                    var (key, part, primary) = ClassifyPart(f);
-                    if (!completedSets.TryGetValue(key, out var group))
-                        completedSets[key] = group = [];
-                    group.Add((it, f, part, primary));
-                }
+                var (key, part, primary) = ClassifyPart(f);
+                if (!completedSets.TryGetValue(key, out var group))
+                    completedSets[key] = group = [];
+                group.Add((it, f, part, primary));
             }
 
             foreach (var (setKey, members) in completedSets)
@@ -257,10 +256,17 @@ internal sealed class DownloadUnpack
                 }
 
                 foreach (var m in members) Notes[m.Item.Gid] = "Unpacking";
-                string dest = UniqueFolderBeside(primary.Path);
                 bool isTorrent = members.Any(m => m.Item.IsTorrent);
-                var (succeeded, outcomeNote) = await ExtractArchiveAsync(primary.Path, dest, cancel);
-                if (!succeeded) TryDeleteDir(dest);
+                bool succeeded = false;
+                string outcomeNote;
+                try
+                {
+                    // Made when it is named: on a failure only this folder of ours is deleted again.
+                    string dest = await Task.Run(() => { string folder = UniqueFolderBeside(primary.Path); Directory.CreateDirectory(folder); return folder; }, cancel);
+                    (succeeded, outcomeNote) = await ExtractArchiveAsync(primary.Path, dest, cancel);
+                    if (!succeeded) await Task.Run(() => TryDeleteDir(dest), CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { outcomeNote = ex.Message; }
 
                 foreach (var m in members)
                 {
@@ -271,7 +277,8 @@ internal sealed class DownloadUnpack
 
                 if (succeeded && settings.Unpack.Recycle && !isTorrent)
                 {
-                    var toRecycle = members.Select(m => m.Path).Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToList();
+                    var paths = members.Select(m => m.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var toRecycle = await Task.Run(() => paths.Where(File.Exists).ToList(), cancel);
                     if (toRecycle.Count > 0) RecycleParts(toRecycle);
                 }
             }

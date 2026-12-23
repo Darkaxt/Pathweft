@@ -33,7 +33,10 @@ public partial class SettingsWindow
     }
 
     internal const string HardwareServiceName = "PathweftHardware";
-    async void HardwareServiceRefresh_Click(object sender, RoutedEventArgs e) => await RefreshHardwareService();
+    async void HardwareServiceRefresh_Click(object sender, RoutedEventArgs e) => await RefreshHardware();
+
+    /// Also asks again whether this PC has a Laptop and a Lights page: the service may not have answered when the window opened.
+    internal Task RefreshHardware() => Task.WhenAll(RefreshHardwareService(), OfferLaptop(), OfferLights());
 
     /// THERM-12: the hardware service's state, uptime, samples, PawnIO (CPU temperature) and its data on disk.
     internal async Task RefreshHardwareService()

@@ -53,9 +53,6 @@ pub const OWNED_OPTIONS: &[(&str, &str)] = &[
     ("max-overall-upload-limit", "Set on the Downloads page"),
     ("seed-time", "Set on the Downloads page"),
     ("seed-ratio", "Set on the Downloads page"),
-    ("all-proxy", "Set on the Downloads page"),
-    ("all-proxy-user", "Set on the Downloads page"),
-    ("no-proxy", "Set on the Downloads page"),
     // Resume and global behaviour owned by Pathweft
     ("continue", "Owned by Pathweft's resume behaviour"),
     ("dry-run", "Not supported as a global setting"),
@@ -99,6 +96,10 @@ pub fn owned_reason(name: &str) -> Option<&'static str> {
     }
     if canonical.starts_with("on-") {
         return Some("External hooks are disabled for security");
+    }
+    // http-proxy, https-proxy and ftp-proxy would go around the switch, and an address can carry a password.
+    if canonical.contains("proxy") && !canonical.ends_with("-passwd") && canonical != "proxy-method" {
+        return Some("Set on the Downloads page");
     }
     OWNED_OPTIONS
         .iter()

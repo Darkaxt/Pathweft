@@ -259,6 +259,8 @@ pub struct Clients {
     any: reqwest::Client,
     public: reqwest::Client,
     byparr: reqwest::Client,
+    /// A proxy is in use: it resolves the names, not `PublicOnly`.
+    proxied: bool,
     /// When proxy is enabled but unusable, every non-loopback request is refused with this message.
     proxy_error: Option<String>,
     /// Verification only (testing.rs): host name → loopback address that answers for it.
@@ -327,6 +329,7 @@ impl Clients {
             any: base().build().map_err(fail)?,
             public: base().dns_resolver(Arc::new(PublicOnly { proxy_host })).build().map_err(fail)?,
             byparr: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(70)).build().map_err(fail)?,
+            proxied: reqwest_proxy.is_some(),
             proxy_error,
             routes: Arc::new(routes),
         })
@@ -369,6 +372,19 @@ impl RealWeb {
         }
         if route.is_none() && self.public_only && is_private_host(url) {
             return Err("The link points at this PC or the local network".into());
+        }
+        if route.is_none() && self.public_only && self.clients.proxied {
+            // DL-13: a page's link must not reach the local network through the proxy either. A name this PC cannot resolve is not
+            // opened: the proxy might know a private address for it.
+            let host = url.host_str().unwrap_or("");
+            let port = url.port_or_known_default().unwrap_or(443);
+            let public = match tokio::net::lookup_host((host.trim_matches(['[', ']']), port)).await {
+                Ok(found) => { let all: Vec<SocketAddr> = found.collect(); !all.is_empty() && all.iter().all(|a| !is_private(a.ip())) }
+                Err(_) => false,
+            };
+            if !public {
+                return Err("The link's name has no public address".into());
+            }
         }
         let client = if self.public_only && route.is_none() { &self.clients.public } else { &self.clients.any };
         let address = match &route {

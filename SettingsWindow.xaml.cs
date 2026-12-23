@@ -741,8 +741,6 @@ public partial class SettingsWindow : Window
         finally{ShowValues();}
     }
 
-    internal void OpenStartMenuPage() => ShowPage(SettingsPage.StartMenu);
-
     async void StartMenu_Click(object s, RoutedEventArgs e)
     {
         bool previous = Settings.OwnStartMenu;

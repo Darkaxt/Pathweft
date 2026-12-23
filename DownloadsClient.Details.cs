@@ -208,7 +208,7 @@ internal sealed partial class DownloadsClient
 
     // DL-24, DL-26: some options (such as select-file) only apply when not active.
     // A waiting download takes every option at once; only an active one needs pause, change, resume at position 0.
-    // Resume runs in finally so a refused or uncertain change never leaves it paused.
+    // Resume runs in finally, also when the pause itself timed out, so nothing here leaves it paused.
     internal async Task<bool> ChangeOptionWithRestartAsync(string gid, Dictionary<string, string> options, bool needsRestart, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return false;
@@ -218,36 +218,49 @@ internal sealed partial class DownloadsClient
 
         var before = await TellStatusAsync(gid, cancel);
         if (before == null) return false;
-        bool wasActive = before.Status == "active";
-        bool pausedByUs = false;
-        if (wasActive)
-        {
-            if (await PauseAsync(gid, cancel) == null) return false;
-            pausedByUs = await WaitPausedAsync(gid, cancel);
-            if (!pausedByUs)
-            {
-                LastError = "The download did not pause in time to apply the change.";
-                return false;
-            }
-        }
-
+        bool pauseSent = false;
         try
         {
+            if (before.Status == "active")
+            {
+                pauseSent = true; // also when the answer is lost
+                if (await PauseAsync(gid, cancel) == null) { pauseSent = false; return false; }
+                if (!await WaitPausedAsync(gid, cancel))
+                {
+                    LastError = "The download did not pause in time to apply the change.";
+                    return false;
+                }
+            }
             return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
         }
         finally
         {
-            if (pausedByUs)
-            {
-                try
-                {
-                    await UnpauseAsync(gid, CancellationToken.None);
-                    await ChangePositionAsync(gid, 0, "POS_SET", CancellationToken.None);
-                    DownloadProgressWatcher.NotifyChanged();
-                }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
-            }
+            if (pauseSent && await ResumeAfterOwnPauseAsync(gid)) await TryMoveAsync(gid, 0);
+            if (pauseSent) DownloadProgressWatcher.NotifyChanged();
         }
+    }
+
+    /// Takes back a pause of ours. The engine refuses to resume what has not paused yet, so a pause that lands late is waited for:
+    /// 10 seconds, or until the download ended. True when it goes on.
+    internal async Task<bool> ResumeAfterOwnPauseAsync(string gid)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            try
+            {
+                if (await UnpauseAsync(gid, CancellationToken.None) != null) return true;
+                if ((await TellStatusAsync(gid, CancellationToken.None))?.Status is null or "waiting" or "complete" or "error" or "removed") return false;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
+            await Task.Delay(250);
+        }
+        return false;
+    }
+
+    internal async Task TryMoveAsync(string gid, int position)
+    {
+        try { await ChangePositionAsync(gid, position, "POS_SET", CancellationToken.None); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
     }
 
     /// Waits until the engine says paused; false when the download ended instead or 10 seconds passed.

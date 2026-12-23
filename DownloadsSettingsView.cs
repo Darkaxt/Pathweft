@@ -463,6 +463,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     internal TextBlock ScheduleErrorForVerification => scheduleErrorText;
     internal ComboBox DownLimitComboForVerification => downLimitCombo;
     internal CheckBox ProxyBoxForVerification => proxyBox;
+    internal TextBox ProxyAddressForVerification => proxyAddressBox;
     internal CheckBox AgentBoxForVerification => agentBox;
     internal TextBox AdvancedFilterForVerification => advancedFilterBox;
     internal int AdvancedItemCountForVerification => advancedList.Items.Count;

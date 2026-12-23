@@ -9,6 +9,7 @@ mod folders;
 mod links;
 mod modules;
 mod options;
+mod proxy_sync;
 mod resolver;
 mod rpc_client;
 mod schedule;
@@ -249,6 +250,9 @@ fn spawn_settings_reconciler(
             &startup_engine,
             &seen_engine_keys,
         );
+        let mut proxy_applied = proxy_sync::part(&engine_applied);
+        let mut held = Vec::new();
+        let mut usable = (initial_applied, BTreeMap::new());
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -265,7 +269,15 @@ fn spawn_settings_reconciler(
                         let _ = rpc.shutdown().await;
                         continue;
                     }
-                    let (current, refused) = Settings::load_or_default_with_refused(&settings_path);
+                    // What was in force stays while the file cannot be used.
+                    let problem = match Settings::load(&settings_path) {
+                        Ok(read) => { usable = read; None }
+                        Err(e) => Some(e),
+                    };
+                    let (current, mut refused) = usable.clone();
+                    if let Some(e) = problem {
+                        refused.insert("settings".to_string(), e);
+                    }
                     let sched = schedule::evaluate(&current.schedule, win::local_time());
                     let proxy_pw = read_proxy_password(&current);
                     let proxy_cfg = proxy_config_from(&current, proxy_pw.clone());
@@ -310,12 +322,20 @@ fn spawn_settings_reconciler(
                         st.proxy_warning = current.proxy_engine_warning();
                     }
                     if opts == engine_applied {
+                        let proxy = proxy_sync::part(&opts);
+                        if proxy != proxy_applied {
+                            match proxy_sync::apply(&rpc, &proxy, &mut held).await {
+                                Ok(()) => proxy_applied = proxy,
+                                Err(e) => tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}"),
+                            }
+                        }
                         continue;
                     }
                     let _ = std::fs::create_dir_all(&current.dir);
                     match rpc.change_global_option(&opts).await {
                         Ok(_) => {
                             engine_applied = opts;
+                            interval.reset_immediately(); // the proxy's second half follows at once
                         }
                         Err(e) => {
                             // The engine may have taken it anyway: forget what it last accepted,
@@ -393,14 +413,45 @@ async fn start_links(
     Ok((port, vec![tokio::spawn(links.run(shutdown_rx.clone())), click, server]))
 }
 
+/// The engine's start arguments. An engine option must never keep the service from starting (DL-19): when the engine does not take
+/// them, it starts without the options from the settings, and they are named as refused.
+fn engine_arguments(
+    settings: &mut Settings,
+    refused: &mut BTreeMap<String, String>,
+    port: u16,
+    secret: &str,
+    downloads_dir: &Path,
+    proxy_password: Option<&str>,
+    sched: &schedule::ScheduleState,
+) -> Option<CliArgs> {
+    let first = match CliArgs::try_parse_from(settings.build_aria2_argv(port, secret, downloads_dir, proxy_password, sched, true)) {
+        Ok(c) => return Some(c),
+        Err(e) => e,
+    };
+    let reason = first.to_string().lines().next().unwrap_or("Refused by the engine").trim().to_string();
+    for k in settings.engine.keys() {
+        tracing::warn!("ignoring engine option '{k}' after CLI parse failure");
+        refused.insert(k.clone(), reason.clone());
+    }
+    settings.engine.clear();
+    CliArgs::try_parse_from(settings.build_aria2_argv(port, secret, downloads_dir, proxy_password, sched, false))
+        .map_err(|e| eprintln!("failed to parse internal aria2 arguments: {e}"))
+        .ok()
+}
+
+/// The value, or None with its error in the service's error output.
+fn or_said<T, E: std::fmt::Display>(outcome: Result<T, E>) -> Option<T> {
+    outcome.map_err(|e| eprintln!("{e}")).ok()
+}
+
 async fn run_service(profile: PathBuf) -> i32 {
     let downloads_dir = profile.join("downloads");
     if !is_downloads_enabled(&downloads_dir) {
         return 0;
     }
     let logs_dir = downloads_dir.join("logs");
-    if let Err(e) = std::fs::create_dir_all(&logs_dir) {
-        eprintln!("failed to create {}: {e}", logs_dir.display());
+    let created = std::fs::create_dir_all(&logs_dir).map_err(|e| format!("failed to create {}: {e}", logs_dir.display()));
+    if or_said(created).is_none() {
         return 1;
     }
 
@@ -409,71 +460,21 @@ async fn run_service(profile: PathBuf) -> i32 {
         Err(code) => return code,
     };
 
-    let port = match pick_free_loopback_port() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    };
+    let Some(port) = or_said(pick_free_loopback_port()) else { return 1 };
     let secret = generate_secret_hex();
     let settings_path = downloads_dir.join("settings.json");
     let rpc_json_path = downloads_dir.join("rpc.json");
 
-    let (mut initial_settings, mut initial_refused) = Settings::load_or_default_with_refused(&settings_path);
+    let (mut initial_settings, mut initial_refused) = Settings::load(&settings_path)
+        .unwrap_or_else(|e| (Settings::closed(), BTreeMap::from([("settings".to_string(), e)])));
     let _ = std::fs::create_dir_all(&initial_settings.dir);
     let initial_sched = schedule::evaluate(&initial_settings.schedule, win::local_time());
     let initial_proxy_pw = read_proxy_password(&initial_settings);
-    let initial_clients = match Clients::new_with_proxy(
-        testing::OVERRIDES.routes.clone(),
-        proxy_config_from(&initial_settings, initial_proxy_pw.clone()),
-    ) {
-        Ok(c) => Arc::new(RwLock::new(c)),
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    };
+    let clients = Clients::new_with_proxy(testing::OVERRIDES.routes.clone(), proxy_config_from(&initial_settings, initial_proxy_pw.clone()));
+    let Some(clients) = or_said(clients) else { return 1 };
+    let initial_clients = Arc::new(RwLock::new(clients));
 
-    let argv = initial_settings.build_aria2_argv(
-        port,
-        &secret,
-        &downloads_dir,
-        initial_proxy_pw.as_deref(),
-        &initial_sched,
-        true,
-    );
-    let cli = match CliArgs::try_parse_from(argv) {
-        Ok(c) => c,
-        Err(e) if !initial_settings.engine.is_empty() => {
-            // Last guard (DL-19): an engine option must never prevent the service from starting.
-            let reason = e.to_string().lines().next().unwrap_or("Refused by the engine").trim().to_string();
-            for k in initial_settings.engine.keys() {
-                tracing::warn!("ignoring engine option '{k}' after CLI parse failure");
-                initial_refused.insert(k.clone(), reason.clone());
-            }
-            initial_settings.engine.clear();
-            let fallback_argv = initial_settings.build_aria2_argv(
-                port,
-                &secret,
-                &downloads_dir,
-                initial_proxy_pw.as_deref(),
-                &initial_sched,
-                false,
-            );
-            match CliArgs::try_parse_from(fallback_argv) {
-                Ok(c) => c,
-                Err(e2) => {
-                    eprintln!("failed to parse internal aria2 arguments: {e2}");
-                    return 1;
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("failed to parse internal aria2 arguments: {e}");
-            return 1;
-        }
-    };
+    let Some(cli) = engine_arguments(&mut initial_settings, &mut initial_refused, port, &secret, &downloads_dir, initial_proxy_pw.as_deref(), &initial_sched) else { return 1 };
 
     let shared_state = Arc::new(RwLock::new(ServiceState {
         restart: Vec::new(),
@@ -483,21 +484,10 @@ async fn run_service(profile: PathBuf) -> i32 {
         proxy_warning: initial_settings.proxy_engine_warning(),
     }));
 
-    let rpc = match RpcClient::new(port, &secret) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
-        }
-    };
+    let Some(rpc) = or_said(RpcClient::new(port, &secret)) else { return 1 };
 
-    let stop_event = match win::StopEvent::create(std::process::id()) {
-        Ok(ev) => Arc::new(ev),
-        Err(e) => {
-            eprintln!("failed to create stop event: {e}");
-            return 1;
-        }
-    };
+    let Some(stop_event) = or_said(win::StopEvent::create(std::process::id()).map_err(|e| format!("failed to create stop event: {e}"))) else { return 1 };
+    let stop_event = Arc::new(stop_event);
 
     let mut startup_settings = initial_settings.clone();
     startup_settings.byparr.enabled = false;
@@ -509,8 +499,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         let _ = shutdown_tx.send(true);
         stop_event.signal();
         engine_handle.abort();
-        let code = engine_handle.await.unwrap_or(1);
-        return if code == 0 { 1 } else { code };
+        return engine_handle.await.unwrap_or(1).max(1);
     }
 
     let failed_baseline: FailedBaseline = Arc::default();
@@ -553,8 +542,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         engine: ENGINE_ID.to_string(),
         started: utc_now_iso8601(),
     };
-    if let Err(e) = write_rpc_json_secure(&rpc_json_path, &rpc_info) {
-        eprintln!("{e}");
+    if or_said(write_rpc_json_secure(&rpc_json_path, &rpc_info)).is_none() {
         let _ = rpc.shutdown().await;
         let _ = engine_handle.await;
         return 1;

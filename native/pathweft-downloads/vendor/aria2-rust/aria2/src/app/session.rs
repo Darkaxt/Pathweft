@@ -83,6 +83,13 @@ impl App {
 
         let mut restored_count = 0;
 
+        // Pathweft DL-20, DL-22: a restored download takes the proxy of this run. Its entry holds the one of its last run, without
+        // the password, and the proxy may have been switched on or off since.
+        let mut proxy = Vec::new();
+        for name in ["all-proxy", "all-proxy-user", "all-proxy-passwd", "no-proxy"] {
+            proxy.push((name, self.get_opt_str(name).await.filter(|value| !value.is_empty())));
+        }
+
         for entry in &entries {
             // Skip completed entries
             if entry.status == "complete" {
@@ -105,6 +112,12 @@ impl App {
             // data/control files even if persisted per-task options disabled
             // continuation or came from an older session without that option.
             restored_options.insert("continue".to_string(), "true".to_string());
+            for (name, value) in &proxy {
+                match value {
+                    Some(value) => restored_options.insert((*name).to_string(), value.clone()),
+                    None => restored_options.remove(*name),
+                };
+            }
             let option_snapshot = Self::session_option_snapshot(&restored_options);
             let opts = Self::map_entry_to_download_options(&restored_options);
 

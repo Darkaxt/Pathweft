@@ -53,11 +53,13 @@ internal sealed class DownloadAddDialog : Window
 {
     readonly DownloadsClient client;
     readonly TextBox linksBox, fileBox, folderBox, passwordBox;
-    readonly TextBox optOutBox, optConnBox, optSpeedBox, optRefererBox, optUaBox, optCookiesBox, optHeadersBox, optSignInUserBox, optChecksumBox;
-    readonly PasswordBox optSignInPassBox;
-    readonly ComboBox optStartCombo;
+    // Set by BuildOptionsPart.
+    TextBox optOutBox, optConnBox, optSpeedBox, optRefererBox, optUaBox, optCookiesBox, optHeadersBox, optSignInUserBox, optChecksumBox;
+    PasswordBox optSignInPassBox;
+    ComboBox optStartCombo;
     readonly StackPanel optionsBody = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
-    readonly Button optionsToggle, addButton, passwordButton;
+    Button optionsToggle;
+    readonly Button addButton, passwordButton;
     readonly ListView list = new() { MaxHeight = 260, BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent };
     readonly TextBlock summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 6) };
     readonly CheckBox all = new() { Content = "All", Margin = new Thickness(0, 0, 0, 6) };
@@ -138,7 +140,44 @@ internal sealed class DownloadAddDialog : Window
         panel.Children.Add(subfolders);
         panel.Children.Add(torBox);
 
-        // DL-26: closed Options section
+        BuildOptionsPart(panel);
+        scroll.Content = panel;
+        outer.Children.Add(scroll);
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 6, 0) };
+        cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        cancel.Click += (_, _) => Close();
+        addButton = new Button { Content = "Add", Tag = "on", IsEnabled = false };
+        addButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        addButton.Click += (_, _) => _ = AddAsync();
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(addButton);
+        Grid.SetRow(buttons, 1);
+        outer.Children.Add(buttons);
+
+        var root = new Grid { Background = MainWindow.Tint(), Children = { outer } };
+        Content = root;
+        AuxiliaryWindows.Prepare(this, root);
+        settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
+        Closed += (_, _) =>
+        {
+            settle.Stop();
+            looking?.Cancel();
+            if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
+        };
+        Loaded += (_, _) =>
+        {
+#if DEBUG
+            if (!HiddenTrialPresentation.SuppressFocus(this))
+#endif
+                linksBox.Focus();
+        };
+    }
+
+    // DL-26: closed Options section
+    void BuildOptionsPart(StackPanel panel)
+    {
         optionsToggle = new Button { Content = "Options ▸", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
         optionsToggle.SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(optionsToggle, "Download options");
@@ -194,38 +233,6 @@ internal sealed class DownloadAddDialog : Window
         optionsBody.Children.Add(startGrid);
 
         panel.Children.Add(optionsBody);
-        scroll.Content = panel;
-        outer.Children.Add(scroll);
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 6, 0) };
-        cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        cancel.Click += (_, _) => Close();
-        addButton = new Button { Content = "Add", Tag = "on", IsEnabled = false };
-        addButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        addButton.Click += (_, _) => _ = AddAsync();
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(addButton);
-        Grid.SetRow(buttons, 1);
-        outer.Children.Add(buttons);
-
-        var root = new Grid { Background = MainWindow.Tint(), Children = { outer } };
-        Content = root;
-        AuxiliaryWindows.Prepare(this, root);
-        settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
-        Closed += (_, _) =>
-        {
-            settle.Stop();
-            looking?.Cancel();
-            if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
-        };
-        Loaded += (_, _) =>
-        {
-#if DEBUG
-            if (!HiddenTrialPresentation.SuppressFocus(this))
-#endif
-                linksBox.Focus();
-        };
     }
 
     TextBox AddOptField(string label, string name, string tip = null, bool multiline = false)
@@ -497,8 +504,10 @@ internal sealed class DownloadAddDialog : Window
             string signPass = optSignInPassBox.Password;
             if (!string.IsNullOrEmpty(signUser) && !string.IsNullOrEmpty(signPass))
             {
-                string host = links.Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : l.Host).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h));
-                if (!string.IsNullOrEmpty(host)) DownloadSignIns.Save(host, signUser, signPass);
+                var hosts = links.Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : l.Host).Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
+                try { if (hosts.Length == 1) DownloadSignIns.Save(hosts[0], signUser, signPass, client); }
+                catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
             }
 
             string start = (optStartCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "now";

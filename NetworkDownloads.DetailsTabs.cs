@@ -364,7 +364,7 @@ internal sealed partial class PerformancePanel
         bool needsRestart = changed.Keys.Any(k => !LiveDownloadOptions.Contains(k));
         bool ok = await DownloadsClientInstance.ChangeOptionWithRestartAsync(detailsOptionsGid, changed, needsRestart);
         if (!ok) { ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not apply options."); return; }
-        foreach (var (k, v) in changed) optLoaded[k] = v;
+        foreach (var (k, v) in changed) optLoaded[k] = k is "max-download-limit" or "max-upload-limit" ? BytesLimitToKbpsText(v) : v; // as the box shows it
         optStatus.Text = "Saved.";
         await RefreshDownloadsAsync();
     }

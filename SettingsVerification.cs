@@ -86,8 +86,8 @@ public partial class MainWindow
             check(settings.CurrentPage == SettingsWindow.SettingsPage.Data && settings.DataCard.IsVisible, "SETTINGS-01: SelectStorage opens Data and reset");
             settings.SelectThermals(); await Settle(settings);
             check(settings.CurrentPage == SettingsWindow.SettingsPage.Thermals && settings.ThermalsCard.IsVisible, "SETTINGS-01: SelectThermals opens Thermals");
-            settings.OpenStartMenuPage(); await Settle(settings);
-            check(settings.CurrentPage == SettingsWindow.SettingsPage.StartMenu && settings.StartMenuCard.IsVisible, "SETTINGS-01: OpenStartMenuPage opens Start menu");
+            settings.ShowPage(SettingsWindow.SettingsPage.StartMenu); await Settle(settings);
+            check(settings.CurrentPage == SettingsWindow.SettingsPage.StartMenu && settings.StartMenuCard.IsVisible, "SETTINGS-01: ShowPage opens Start menu");
 
             // SETTINGS-02: search by label, tooltip, late-built page, and no-match message.
             settings.SettingsSearchBox.Text = "hidden";

@@ -424,6 +424,15 @@ internal sealed partial class DownloadsSettingsView
             addr = "http://" + addr;
             proxyAddressBox.Text = addr;
         }
+        // DL-20: a sign-in inside the address goes to its own places; the settings and the engine's session file never hold it.
+        int start = addr.IndexOf("://", StringComparison.Ordinal) + 3, at = addr.LastIndexOf('@');
+        if (addr.Length > 0 && at >= start)
+        {
+            string[] signIn = addr[start..at].Split(':', 2);
+            proxyAddressBox.Text = addr = addr[..start] + addr[(at + 1)..];
+            if (signIn[0].Length > 0) proxyUserBox.Text = Uri.UnescapeDataString(signIn[0]);
+            if (signIn.Length == 2 && signIn[1].Length > 0) KeepProxyPassword(Uri.UnescapeDataString(signIn[1]));
+        }
         MutateSettings(s => s.Proxy = new()
         {
             Enabled = proxyBox.IsChecked == true,
@@ -438,6 +447,11 @@ internal sealed partial class DownloadsSettingsView
         string pw = proxyPasswordBox.Password;
         proxyPasswordBox.Clear();
         if (string.IsNullOrEmpty(pw)) { proxyPasswordStatus.Text = "Type a password first."; return; }
+        KeepProxyPassword(pw);
+    }
+
+    void KeepProxyPassword(string pw)
+    {
         try { DownloadsSecrets.Save(DownloadsSecrets.ProxyTarget, proxyUserBox.Text, pw); proxyPasswordStatus.Text = "Password saved in Credential Manager."; }
         catch (System.ComponentModel.Win32Exception ex) { proxyPasswordStatus.Text = "Credential Manager refused it: " + ex.Message; }
     }
