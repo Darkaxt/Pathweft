@@ -562,7 +562,7 @@ public partial class MainWindow
                 settings.Show(); settings.SelectCooler(); await Settle(); settings.Body.Visibility = Visibility.Visible; await Settle();
                 check(await Until(() => settings.CoolerInViewForVerification), "THERM-34 Cooler settings on a window that has just opened scrolls Settings, Thermals to the Cooler heading and its switch once the page shows");
                 var rows = settings.ThermalsRowsForVerification.Children;
-                var headings = rows.OfType<TextBlock>().Select(t => t.Text).ToArray();
+                var headings = rows.OfType<TextBlock>().Where(t => t.Visibility == Visibility.Visible).Select(t => t.Text).ToArray(); // the RTSS note is hidden
                 var boxes = rows.OfType<CheckBox>().Select(b => b.Content as string).ToArray();
                 ComboBox Choice(string name) => rows.OfType<Grid>().SelectMany(g => g.Children.OfType<ComboBox>()).FirstOrDefault(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
                 // THERM-43: Cooler hotkeys (off) with its three shortcut boxes, before the cooler.
