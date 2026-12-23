@@ -33,11 +33,11 @@ internal sealed class PowerPlanCard : Border
     readonly ComboBox planBox = MakeCombo("Windows power plan");
     readonly ComboBox boostAc = MakeCombo("Processor boost mode, plugged in");
     readonly ComboBox boostDc = MakeCombo("Processor boost mode, on battery");
-    readonly ComboBox maxAc = MakeCombo("Largest processor state, plugged in");
-    readonly ComboBox maxDc = MakeCombo("Largest processor state, on battery");
+    readonly ComboBox maxAc = MakeCombo("Maximum processor state, plugged in");
+    readonly ComboBox maxDc = MakeCombo("Maximum processor state, on battery");
     readonly ComboBox energyAc = MakeCombo("Energy preference, plugged in");
     readonly ComboBox energyDc = MakeCombo("Energy preference, on battery");
-    readonly Button undoButton = new() { Content = "Undo", Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    readonly Button undoButton = new() { Content = "Undo", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     readonly TextBlock statusText = new() { FontSize = 11, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
     readonly Grid processorGrid = new() { Margin = new(0, 4, 0, 0) };
     readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -248,25 +248,24 @@ internal sealed class PowerPlanCard : Border
 
     void BuildProcessorGrid()
     {
-        processorGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        processorGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        processorGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        processorGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1.4, GridUnitType.Star) });
+        for (int i = 0; i < 2; i++) processorGrid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 168 });
         for (int i = 0; i < 4; i++)
             processorGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
 
         AddCell(new TextBlock { Text = "Plugged in", FontSize = 11, Margin = new(8, 0, 0, 4) }, 0, 1, muted: true);
         AddCell(new TextBlock { Text = "On battery", FontSize = 11, Margin = new(8, 0, 0, 4), Tag = "dc" }, 0, 2, muted: true);
 
-        AddRow(1, "Boost", boostAc, boostDc);
-        AddRow(2, "Largest processor state", maxAc, maxDc);
-        AddRow(3, "Energy preference", energyAc, energyDc);
+        AddRow(1, "Boost", boostAc, boostDc, "How far the processor may go above its base speed");
+        AddRow(2, "Maximum processor state", maxAc, maxDc, "The highest speed allowed, as a share of the full one, for every kind of core");
+        AddRow(3, "Energy preference", energyAc, energyDc, "0% favours speed, 100% favours saving energy");
     }
 
-    void AddRow(int row, string label, ComboBox ac, ComboBox dc)
+    void AddRow(int row, string label, ComboBox ac, ComboBox dc, string tip)
     {
-        AddCell(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 2, 12, 4) }, row, 0);
-        ac.Margin = new(8, 2, 0, 4);
-        dc.Margin = new(8, 2, 0, 4);
+        AddCell(new TextBlock { Text = label, ToolTip = tip, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 2, 4, 4) }, row, 0);
+        ac.Width = dc.Width = double.NaN;
+        ac.Margin = dc.Margin = new(8, 2, 0, 4);
         dc.Tag = "dc";
         AddCell(ac, row, 1);
         AddCell(dc, row, 2);
@@ -284,6 +283,7 @@ internal sealed class PowerPlanCard : Border
     void UpdateBatteryColumnVisibility(bool battery)
     {
         var vis = battery ? Visibility.Visible : Visibility.Collapsed;
+        processorGrid.ColumnDefinitions[2].Width = new GridLength(battery ? 1 : 0, GridUnitType.Star);
         foreach (UIElement child in processorGrid.Children)
             if (child is FrameworkElement fe && Equals(fe.Tag, "dc"))
                 fe.Visibility = vis;

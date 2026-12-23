@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.270 | 2026-12-24 | Power plans, processor and graphics tuning in Performance
+- **Power plan** (Performance → CPU): pick the Windows power plan, and for the active one the processor's boost, maximum state and energy preference, plugged in and on battery. Undo puts back what was there before.
+- **A plan for each power mode** (Settings → Laptop → Power plans, Lenovo laptops): set when the mode is reached, also with Fn+Q. A Custom preset can have its own.
+- **Graphics overclocking** (Performance → GPU, NVIDIA cards, off): core and memory offset and voltage. Try sets them for 30 seconds and they go back by themselves unless you press Keep. After a crash it stays off and says why.
+
 ## 1.1.269 | 2026-12-23 | More file hosts, and CAPTCHAs in Downloads
 - **1Fichier, DataNodes, FileKeeper and MultiUp**: paste their links into Add download as you do for the other hosts. A host's wait counts down on the row, a longer one goes on by itself, and MultiUp gives the mirrors of a file.
 - **CAPTCHAs**: when a host asks for one, it opens in a panel over the Downloads view, like a picture-in-picture preview. Answer it and the download goes on. Several wait in line, and closing it stops that download until Try again.

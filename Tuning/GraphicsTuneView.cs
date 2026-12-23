@@ -80,9 +80,7 @@ internal sealed class GraphicsTuneView : Border
         trialText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         actualText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
 
-        tryButton.SetResourceReference(StyleProperty, "Tab");
-        keepButton.SetResourceReference(StyleProperty, "Tab");
-        undoButton.SetResourceReference(StyleProperty, "Ghost");
+        foreach (var b in new[] { tryButton, keepButton, undoButton }) b.SetResourceReference(StyleProperty, "AuxiliaryAction");
         voltageMode.SetResourceReference(StyleProperty, "PreviewClipCombo");
 
         AutomationProperties.SetName(enableSwitch, "Overclocking");
