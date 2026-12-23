@@ -85,7 +85,7 @@ internal static partial class DownloadsVerification
             c.Response.ContentLength64 = Data.Length - from;
             if (c.Request.HttpMethod == "HEAD") return;
             if (path == "/private/slow.bin")
-                for (; from < Data.Length; from += 32768) { await c.Response.OutputStream.WriteAsync(Data.AsMemory(from, Math.Min(32768, Data.Length - from))); await Task.Delay(400); }
+                for (; from < Data.Length; from += 32768) { await c.Response.OutputStream.WriteAsync(Data.AsMemory(from, Math.Min(32768, Data.Length - from))); await Task.Delay(1200); } // 19 s: the service gives a download 3 s to finish before it stops
             else await c.Response.OutputStream.WriteAsync(Data.AsMemory(from));
         }
 
