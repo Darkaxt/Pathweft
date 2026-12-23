@@ -137,7 +137,8 @@ $receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $publis
 if($LASTEXITCODE -ne 0){throw 'Installer compilation failed.'}
 if($LightBaseManifest){
     $bases=@($LightBaseManifest.Split(';')|Where-Object{$_}|ForEach-Object{if(Test-Path -LiteralPath $_ -PathType Container){Get-ChildItem -LiteralPath $_ -Filter *.json -Recurse|ForEach-Object FullName}else{$_}})
-    & (Join-Path $root 'scripts/New-LightUpdate.ps1') -BaseManifest $bases -PublishRoot $publish -DeliveryRoot $delivery -Scratch (Join-Path $run 'light') -Compiler $Compiler -RequirePreviousRelease | Out-Host}
+    & (Join-Path $root 'scripts/New-LightUpdate.ps1') -BaseManifest $bases -PublishRoot $publish -DeliveryRoot $delivery -Scratch (Join-Path $run 'light') -Compiler $Compiler -RequirePreviousRelease | Out-Host
+    & (Join-Path $root 'scripts/New-LightUpdate.ps1') -BaseManifest $bases -PublishRoot $publish -DeliveryRoot $delivery -Scratch (Join-Path $run 'light-older') -Compiler $Compiler -Older | Out-Host}
 $portableRoot=Join-Path $run 'portable'
 [void][IO.Directory]::CreateDirectory($portableRoot)
 Copy-Item -LiteralPath $publish -Destination (Join-Path $portableRoot 'Pathweft') -Recurse

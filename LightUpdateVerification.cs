@@ -62,7 +62,9 @@ public partial class MainWindow
             Serve("/feed",Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{tag_name="v"+next,body="Notes.",assets=new object[]{
                 new{name=$"Pathweft-{next}-setup.exe",browser_download_url=url+"/setup.exe",size=400_000_000L,digest="sha256:"+new string('a',64)},
                 new{name=$"Pathweft-{next}-update.json",browser_download_url=url+"/info",size=300L,digest="sha256:"+new string('b',64)},
-                new{name=$"Pathweft-{next}-update.exe",browser_download_url=url+"/update.exe",size=(long)package.Length,digest="sha256:"+packageSha.ToLowerInvariant()}}})));
+                new{name=$"Pathweft-{next}-update.exe",browser_download_url=url+"/update.exe",size=(long)package.Length,digest="sha256:"+packageSha.ToLowerInvariant()},
+                new{name=$"Pathweft-{next}-update-older.json",browser_download_url=url+"/info-older",size=300L,digest="sha256:"+new string('b',64)},
+                new{name=$"Pathweft-{next}-update-older.exe",browser_download_url=url+"/older.exe",size=(long)package.Length,digest="sha256:"+packageSha.ToLowerInvariant()}}})));
             Updater.Feed=url+"/feed";
             var release=await Updater.Latest();
             check(release.Light is {} light&&light.InfoUrl==url+"/info"&&light.Url==url+"/update.exe"&&light.Size==package.Length&&light.Sha256.Equals(packageSha,StringComparison.OrdinalIgnoreCase)&&release.Full.FileName==$"Pathweft-{next}-setup.exe","The release feed yields the light package and its description beside the full installer");
@@ -75,6 +77,13 @@ public partial class MainWindow
             Serve("/info",Encoding.UTF8.GetBytes(Bases(("9.9.8",new string('d',64)),(Updater.Current.ToString(),manifestSha),("1.0.1",new string('e',64)))));
             var skipped=await Updater.Choose(release,null,CancellationToken.None);
             check(skipped.Package.Light&&skipped.Reason==null,"LIGHT-05: an installation of any release the light update lists, not only the newest, gets the light package");
+
+            // LIGHT-06: an installation the normal package leaves out gets the one for older releases
+            Serve("/info",Encoding.UTF8.GetBytes(Bases(("9.9.8",manifestSha))));
+            Serve("/info-older",Encoding.UTF8.GetBytes(Bases((Updater.Current.ToString(),manifestSha),("1.0.1",manifestSha)).Replace("-update.exe","-update-older.exe")));
+            var older=await Updater.Choose(release,null,CancellationToken.None);
+            check(older.Package is {Light:true}&&older.Package.FileName==$"Pathweft-{next}-update-older.exe"&&older.Package.Url==url+"/older.exe"&&older.Reason==null,"LIGHT-06: an installation only the older light package lists gets that one: "+older.Package.FileName);
+            Serve("/info-older",Encoding.UTF8.GetBytes(Bases(("9.9.7",manifestSha)).Replace("-update.exe","-update-older.exe")));
 
             async Task Full(string because,Func<Task> arrange,Func<Task> restore=null)
             {

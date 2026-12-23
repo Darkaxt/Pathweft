@@ -3024,6 +3024,7 @@ version = "0.1.0"
 dependencies = [
  "aes 0.9.4",
  "aria2",
+ "aria2-core",
  "aria2-protocol",
  "async-trait",
  "axum",

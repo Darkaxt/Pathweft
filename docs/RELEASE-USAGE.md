@@ -290,7 +290,8 @@ The updater reports downloaded bytes, checksum verification and installation
 phases in matching themed popups. Installation progress remains visible after
 the app exits; closing that popup hides progress without cancelling replacement.
 File percentages measure installer file work, not an estimated overall duration.
-From 1.1.87 each release also publishes a light update, Pathweft-<version>-update.exe,
+From 1.1.87 each release also publishes a light update, Pathweft-<version>-update.exe
+(from 1.1.265 also Pathweft-<version>-update-older.exe for releases further back),
 with only the files changed since the previous release. The updater uses it only
 when the installed version is its base and every installed file is unchanged; it
 checks that before downloading and the light update checks it again before

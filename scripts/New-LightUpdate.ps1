@@ -13,7 +13,11 @@ param(
     [string]$Compiler='D:\Tools\InnoSetup\6.7.4\ISCC.exe',
     [string]$Script=(Join-Path (Split-Path $PSScriptRoot) 'installer/Pathweft.iss'),
     [string[]]$Define=@(),
-    [switch]$RequirePreviousRelease
+    [switch]$RequirePreviousRelease,
+    # LIGHT-06: the package for the releases the normal one leaves out
+    [switch]$Older,
+    # only say which releases it would update and how large the files are
+    [switch]$Plan
 )
 $ErrorActionPreference='Stop'
 function Read-Manifest([string]$path){
@@ -35,6 +39,20 @@ if($RequirePreviousRelease){
     $published=@(git -C $repo tag --list 'v*' 2>$null|ForEach-Object{$_.Substring(1)}|Where-Object{$_ -match '^\d+\.\d+\.\d+$' -and [version]$_ -lt [version]$version}|Sort-Object {[version]$_} -Descending)
     if($published.Count -and !($bases|Where-Object{$_.version -eq $published[0]})){throw "The previous release $($published[0]) has no base manifest; its users would download the full installer instead of the light update."}
 }
+# LIGHT-06: a base brings every file that changed since it. One release with a new LibreOffice or new preview engines made every later
+# package carry them, for as long as an older release was listed. So the normal package updates the newest releases only for as long
+# as that keeps it small; the ones before them, twenty in all, get the package named update-older.
+$bases=@($bases|Select-Object -First 20)
+$union=[Collections.Generic.HashSet[string]]::new();[long]$size=0;[long]$first=0;$recent=0
+foreach($b in $bases){
+    foreach($path in $next.files.Keys){if((!$b.files.ContainsKey($path) -or $b.files[$path].sha256 -ne $next.files[$path].sha256) -and $union.Add($path)){$size+=[long]$next.files[$path].bytes}}
+    if($recent -eq 0){$first=$size}elseif($size -gt [Math]::Max(2*$first,$first+64MB)){break}
+    $recent++
+}
+$bases=@(if($Older){$bases|Select-Object -Skip $recent}else{$bases|Select-Object -First $recent})
+if($Plan){[pscustomobject]@{version=$version;bases=@($bases|ForEach-Object version)};return}
+if($bases.Count -eq 0){return} # every listed release is in the normal package
+$name="Pathweft-$version-update"+$(if($Older){'-older'})
 $base=$bases[0]
 $scratchRoot=[IO.Path]::GetFullPath($Scratch)
 $stage=Join-Path $scratchRoot 'light-files'
@@ -71,12 +89,11 @@ $removal=Join-Path $scratchRoot 'light-removed.iss'
 [IO.File]::WriteAllLines($verify,[string[]](@($changed|ForEach-Object{$next.files[$_].sha256+' '+$_})+($next.sha256+' release-manifest.json')),$utf8)
 [IO.File]::WriteAllLines($removal,[string[]](@('; files Pathweft '+(@($bases|ForEach-Object version) -join ', ')+' had and '+$version+' no longer ships')+@($removed|ForEach-Object{'Type: files; Name: "{app}\'+$_+'"'})),$utf8)
 
-$arguments=@("/DAppVersion=$version","/DPublishRoot=$publish","/DDeliveryRoot=$DeliveryRoot","/DLightBase=$($base.version)","/DLightRoot=$stage","/DLightCheck=$check","/DLightVerify=$verify","/DLightRemoved=$removal")+@($Define|ForEach-Object{"/D$_"})
+$arguments=@("/DAppVersion=$version","/DPublishRoot=$publish","/DDeliveryRoot=$DeliveryRoot","/DLightBase=$($base.version)","/DLightRoot=$stage","/DLightCheck=$check","/DLightVerify=$verify","/DLightRemoved=$removal","/DLightName=$name")+@($Define|ForEach-Object{"/D$_"})
 & $Compiler @arguments $Script /Q
 if($LASTEXITCODE -ne 0){throw 'Light update compilation failed.'}
-$name="Pathweft-$version-update.exe"
-$package=Get-Item -LiteralPath (Join-Path $DeliveryRoot $name)
+$package=Get-Item -LiteralPath (Join-Path $DeliveryRoot "$name.exe")
 # base/baseManifestSha256: the newest base, as updaters before LIGHT-05 read it; bases: every release it updates
-$description=[ordered]@{version=$version;base=$base.version;baseManifestSha256=$base.sha256.ToLowerInvariant();bases=@($bases|ForEach-Object{[ordered]@{version=$_.version;manifestSha256=$_.sha256.ToLowerInvariant()}});installer=$name;bytes=$package.Length;sha256=(Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant();changed=$changed.Count;removed=$removed.Count}
-$description|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $DeliveryRoot "Pathweft-$version-update.json") -Encoding utf8
+$description=[ordered]@{version=$version;base=$base.version;baseManifestSha256=$base.sha256.ToLowerInvariant();bases=@($bases|ForEach-Object{[ordered]@{version=$_.version;manifestSha256=$_.sha256.ToLowerInvariant()}});installer="$name.exe";bytes=$package.Length;sha256=(Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant();changed=$changed.Count;removed=$removed.Count}
+$description|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $DeliveryRoot "$name.json") -Encoding utf8
 [pscustomobject]$description

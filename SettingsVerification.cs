@@ -159,7 +159,6 @@ public partial class MainWindow
                 && fivePages.All(defaults.Contains)
                 && defaults.All(k => fivePages.Contains(k) || SettingsWindow.NotReset.Contains(k)),
                 "SETTINGS-04: the five page reset lists plus PackagesKeys cover every resettable setting once");
-        }
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } pictures)
             {
                 Directory.CreateDirectory(pictures);

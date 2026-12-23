@@ -56,7 +56,7 @@ RestartApplications=no
 OutputDir={#DeliveryRoot}
 #ifdef LightBase
 ; LIGHT-01/LIGHT-05: only the files that changed since {#LightBase} or the earlier releases it updates; build.ps1 supplies the lists.
-OutputBaseFilename=Pathweft-{#AppVersion}-update
+OutputBaseFilename={#LightName}
 #else
 OutputBaseFilename=Pathweft-{#AppVersion}-setup
 #endif

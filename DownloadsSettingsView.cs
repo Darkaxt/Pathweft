@@ -388,7 +388,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
             if (building || combo.SelectedItem is not KeyValuePair<int, string> kv) return;
             if (kv.Key == -1)
             {
-                string typed = PromptDialog.Ask(window, label, "Speed limit in KB/s (0 for no limit):", current > 0 ? current.ToString(CultureInfo.InvariantCulture) : "");
+                string typed = PromptDialog.Ask(window, label, "Speed limit in KB/s (0 for no limit):", current > 0 ? current.ToString(CultureInfo.InvariantCulture) : "", "Set");
                 if (typed != null && int.TryParse(typed.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out int n) && n >= 0)
                 {
                     current = n;
