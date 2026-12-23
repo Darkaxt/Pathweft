@@ -194,8 +194,9 @@ public partial class MainWindow
         byte[] text = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("Read me. ", 400)));
         foreach (string type in new[] { "7z", "zip" })
         {
-            Archive.ListingsForVerification = 0;
-            await Show(Pack("one." + type, ("readme.txt", text), ("notes.md", text), ("orbit.3dsx", SampleGame3ds("Orbit Example"))));
+            string one = Pack("one." + type, ("readme.txt", text), ("notes.md", text), ("orbit.3dsx", SampleGame3ds("Orbit Example")));
+            Archive.ListingsForVerification = 0; // making it lists it too
+            await Show(one);
             check(session.ModuleId == "archive" && GameTexts(body.Content).Contains("Orbit Example") && GameParts<TreeView>((DependencyObject)body.Content).Any(t => t.Items.Count == 3),
                 $"GAME-06: a {type} with one game shows that game above its tree");
             check(Archive.ListingsForVerification == 1, $"GAME-07: for both the archive is listed once ({Archive.ListingsForVerification})");
