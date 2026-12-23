@@ -28,22 +28,12 @@ internal sealed class FolderProfile
 /// on its own as it navigates.
 internal static class FolderProfiles
 {
-    static string FilePath => Path.Combine(Settings.Dir, "folder-profiles.json");
-    static readonly JsonSerializerOptions json = new() { WriteIndented = true };
-    static Dictionary<string, FolderProfile> all;
-    internal static event Action Changed;
-    static Dictionary<string, FolderProfile> All
-    {
-        get
-        {
-            if (all != null) return all;
-            try { all = File.Exists(FilePath) ? JsonSerializer.Deserialize<Dictionary<string, FolderProfile>>(File.ReadAllText(FilePath), json) : null; }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { all = null; }
-            all = new Dictionary<string, FolderProfile>(all ?? new(), StringComparer.OrdinalIgnoreCase);
-            return all;
-        }
-    }
+    static readonly JsonMapStore<FolderProfile> store = new(() => Path.Combine(Settings.Dir, "folder-profiles.json"));
+    internal static event Action Changed { add => store.Changed += value; remove => store.Changed -= value; }
+    static Dictionary<string, FolderProfile> All => store.All;
     internal static int Count => All.Count;
+    internal static string LoadError => store.LoadError;
+    internal static bool HasUnsavedChanges => store.HasUnsavedChanges;
     static string Key(string folder) => folder.Length > 3 ? folder.TrimEnd('\\') : folder;
 
     /// The profile that applies to this folder and the folder it was saved for, or (null, null).
@@ -56,20 +46,10 @@ internal static class FolderProfiles
             if (All.TryGetValue(Key(parent), out var above) && above.Subfolders) return (Key(parent), above);
         return (null, null);
     }
-    internal static void Set(string folder, FolderProfile profile) { All[Key(folder)] = profile; Save(); }
-    internal static bool Remove(string folder) { bool removed = All.Remove(Key(folder)); if (removed) Save(); return removed; }
-    internal static void Save(bool notify = true)
-    {
-        quiet?.Stop();
-        try
-        {
-            Directory.CreateDirectory(Settings.Dir);
-            var temp = FilePath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(All, json)); File.Move(temp, FilePath, true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        if (notify) Changed?.Invoke();
-    }
+    internal static string Set(string folder, FolderProfile profile) { quiet?.Stop(); return store.Set(Key(folder), profile); }
+    internal static bool Remove(string folder) { quiet?.Stop(); return store.Remove(Key(folder)).Removed; }
+    internal static string Save(bool notify = true) { quiet?.Stop(); return store.Save(notify); }
+    internal static void Reload() => store.Reload();
     /// A column width dragged in a profiled folder: written once the drag settles, without reapplying.
     static System.Windows.Threading.DispatcherTimer quiet;
     internal static void SaveSoon()

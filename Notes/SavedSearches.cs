@@ -26,36 +26,16 @@ internal sealed class SavedSearch
 /// saved-searches.json in the data folder. Renaming, editing and removing change only the entry.
 internal static class SavedSearches
 {
-    static string FilePath => Path.Combine(Settings.Dir, "saved-searches.json");
-    static readonly JsonSerializerOptions json = new() { WriteIndented = true };
-    static List<SavedSearch> all;
-    internal static event Action Changed;
-    internal static IReadOnlyList<SavedSearch> All
-    {
-        get
-        {
-            if (all != null) return all;
-            try { all = File.Exists(FilePath) ? JsonSerializer.Deserialize<List<SavedSearch>>(File.ReadAllText(FilePath), json) : null; }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { all = null; }
-            all ??= new(); all.RemoveAll(s => string.IsNullOrWhiteSpace(s.Name) || string.IsNullOrWhiteSpace(s.Query));
-            return all;
-        }
-    }
-    internal static void Put(SavedSearch search, SavedSearch replacing = null)
-    {
-        var list = All.ToList();
-        int at = replacing != null ? list.IndexOf(replacing) : -1;
-        if (at >= 0) list[at] = search; else list.Add(search);
-        Write(list);
-    }
-    internal static void Remove(SavedSearch search) { var list = All.ToList(); if (list.Remove(search)) Write(list); }
-    static void Write(List<SavedSearch> list)
-    {
-        Directory.CreateDirectory(Settings.Dir);
-        var temp = FilePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(list, json)); File.Move(temp, FilePath, true);
-        all = list; Changed?.Invoke();
-    }
+    static readonly JsonStore<SavedSearch> store = new(
+        () => Path.Combine(Settings.Dir, "saved-searches.json"),
+        list => list.Where(s => !string.IsNullOrWhiteSpace(s.Name) && !string.IsNullOrWhiteSpace(s.Query)).ToList());
+    internal static event Action Changed { add => store.Changed += value; remove => store.Changed -= value; }
+    internal static IReadOnlyList<SavedSearch> All => store.All;
+    internal static string LoadError => store.LoadError;
+    internal static bool HasUnsavedChanges => store.HasUnsavedChanges;
+    internal static string Put(SavedSearch search, SavedSearch replacing = null) => store.Put(search, replacing);
+    internal static string Remove(SavedSearch search) => store.Remove(search);
+    internal static void Reload() => store.Reload();
 }
 
 /// Save search… and Edit…: name, query, where, match options.
@@ -115,8 +95,8 @@ public partial class MainWindow
         var request = pane.SearchRequest;
         var start = new SavedSearch { Name = request.Query, Query = request.Query, Folder = request.Scope == 1 ? PaneView.ThisPC : request.Folder, Match = (int)request.Match, Sort = request.Sort, Descending = request.Descending };
         if (SavedSearchDialog.Ask(this, start, "Save search") is not { } saved) return;
-        SavedSearches.Put(saved);
-        Status.Text = $"Saved search “{saved.Name}”";
+        var error = SavedSearches.Put(saved);
+        Status.Text = error ?? $"Saved search “{saved.Name}”";
     }
     internal void OpenSavedSearch(SavedSearch search, bool newTab = false)
     {
@@ -126,7 +106,8 @@ public partial class MainWindow
     }
     void EditSavedSearch(SavedSearch search)
     {
-        if (SavedSearchDialog.Ask(this, search, "Edit saved search") is { } edited) SavedSearches.Put(edited, search);
+        if (SavedSearchDialog.Ask(this, search, "Edit saved search") is { } edited && SavedSearches.Put(edited, search) is { } error)
+            Status.Text = error;
     }
 
     /// The sidebar's Saved searches section.
@@ -144,7 +125,7 @@ public partial class MainWindow
             menu.Items.Add(Item("Open in new tab", "", "Middle click", () => OpenSavedSearch(s, newTab: true)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Edit…", "", "", () => EditSavedSearch(s)));
-            menu.Items.Add(Item("Remove", "", "", () => { SavedSearches.Remove(s); Status.Text = $"Removed saved search “{s.Name}” (no files were touched)"; }));
+            menu.Items.Add(Item("Remove", "", "", () => { Status.Text = SavedSearches.Remove(s) ?? $"Removed saved search “{s.Name}” (no files were touched)"; }));
             button.ContextMenu = menu;
             SavedSearchList.Children.Add(button);
         }

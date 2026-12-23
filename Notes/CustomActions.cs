@@ -89,28 +89,17 @@ internal static class CustomActions
 {
     internal static string FilePath=>Path.Combine(Settings.Dir,"actions.json");
     static readonly JsonSerializerOptions json=new(){WriteIndented=true,PropertyNamingPolicy=JsonNamingPolicy.CamelCase,DefaultIgnoreCondition=JsonIgnoreCondition.Never};
-    static List<CustomAction> actions;static DateTime loadedStamp;
-    internal static string LoadError{get;private set;}
+    static readonly JsonStore<CustomAction> store=new(
+        ()=>FilePath,
+        list=>list.Where(a=>!string.IsNullOrWhiteSpace(a.Name)&&!string.IsNullOrWhiteSpace(a.Executable)).ToList(),
+        json,
+        watchExternal:true);
+    internal static string LoadError=>store.LoadError;
+    internal static bool HasUnsavedChanges=>store.HasUnsavedChanges;
     /// Read again when the file changed (it may be edited by hand, as documented).
-    internal static List<CustomAction> All
-    {
-        get
-        {
-            var stamp=File.Exists(FilePath)?File.GetLastWriteTimeUtc(FilePath):default;
-            if(actions!=null&&stamp==loadedStamp)return actions;
-            loadedStamp=stamp;LoadError=null;
-            try{actions=stamp==default?new():JsonSerializer.Deserialize<List<CustomAction>>(File.ReadAllText(FilePath),json)??new();}
-            catch(Exception ex)when(ex is JsonException or IOException or UnauthorizedAccessException){actions=new();LoadError="actions.json could not be read: "+ex.Message;}
-            actions.RemoveAll(a=>string.IsNullOrWhiteSpace(a.Name)||string.IsNullOrWhiteSpace(a.Executable));
-            return actions;
-        }
-    }
-    internal static void Save(List<CustomAction> list)
-    {
-        Directory.CreateDirectory(Settings.Dir);var temp=FilePath+".tmp";
-        File.WriteAllText(temp,JsonSerializer.Serialize(list,json));File.Move(temp,FilePath,true);
-        actions=list;loadedStamp=File.GetLastWriteTimeUtc(FilePath);
-    }
+    internal static List<CustomAction> All=>store.All.ToList();
+    internal static string Save(List<CustomAction> list)=>store.Replace(list);
+    internal static void Reload()=>store.Reload();
     /// The Actions submenu for this selection, or null when no action applies.
     internal static MenuItem Menu(IReadOnlyList<Entry> selection,string folder,Action<string> report)
     {
