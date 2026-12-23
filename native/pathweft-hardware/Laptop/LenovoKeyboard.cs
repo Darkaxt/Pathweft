@@ -60,6 +60,8 @@ internal sealed partial class LenovoKeyboard : IDisposable
     public string Kind { get; }
     /// The white backlight's highest level.
     public int Levels { get; }
+    /// PC-13: why four-zone control was refused (e.g. multiple matching HID interfaces).
+    public string RefusalReason { get; }
 
     public LenovoKeyboard(LenovoIo io, LenovoCapabilities has)
     {
@@ -75,8 +77,22 @@ internal sealed partial class LenovoKeyboard : IDisposable
             catch (Exception ex) when (LenovoIo.Failed(ex)) { }
             return;
         }
-        device = Open(ZoneReport, 0);
-        if (device != null) { Kind = "zones"; return; }
+        // PC-13: four-zone keyboard is controlled only when exactly one matching interface is present.
+        var firstZone = Open(ZoneReport, 0);
+        if (firstZone != null)
+        {
+            var secondZone = Open(ZoneReport, 1);
+            if (secondZone != null)
+            {
+                firstZone.Dispose();
+                secondZone.Dispose();
+                RefusalReason = "Multiple matching four-zone keyboard interfaces were found; nothing is sent.";
+                return;
+            }
+            device = firstZone;
+            Kind = "zones";
+            return;
+        }
         try
         {
             if (!LenovoFeatures.LightsExcluded(has.Machine)

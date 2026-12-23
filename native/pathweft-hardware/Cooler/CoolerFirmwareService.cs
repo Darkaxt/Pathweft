@@ -110,8 +110,16 @@ internal sealed class CoolerFirmwareService
             currentJob = job;
         }
 
+        // PC-10: bind confirmation to the exact download-mode unit present now, before any download or wait.
+        var confirmedStatus = isp.QueryStatus();
+        if (!confirmedStatus.DevicePresent)
+            throw new InvalidOperationException("No cooler in download mode was found. Hold the button on the cooler, then plug in USB.");
+        if (confirmedStatus.PresentCount > 1)
+            throw new InvalidOperationException("More than one cooler in download mode was found. Disconnect the other device first.");
+        string confirmedInstanceId = confirmedStatus.InstanceId;
+
         string safeName = string.IsNullOrWhiteSpace(localName) ? "local image" : System.IO.Path.GetFileName(localName.Trim());
-        _ = Task.Run(() => RunFlashJobAsync(job, isDebugMode, resolvedEntry, localBytes, safeName));
+        _ = Task.Run(() => RunFlashJobAsync(job, isDebugMode, resolvedEntry, localBytes, safeName, confirmedInstanceId));
         return job.Snapshot();
     }
 
@@ -127,7 +135,7 @@ internal sealed class CoolerFirmwareService
         }
     }
 
-    private async Task RunFlashJobAsync(JobState job, Func<bool> isDebugMode, CoolerFirmwareEntry entry, byte[] localBytes, string localName)
+    private async Task RunFlashJobAsync(JobState job, Func<bool> isDebugMode, CoolerFirmwareEntry entry, byte[] localBytes, string localName, string confirmedInstanceId)
     {
         void Log(string msg) { lock (gate) job.Logs.Add(msg); }
         void Progress(string phase, int done, int total)
@@ -166,10 +174,12 @@ internal sealed class CoolerFirmwareService
                 throw new InvalidOperationException("No cooler in download mode was found. Hold the button on the cooler, then plug in USB.");
             if (drv.PresentCount > 1)
                 throw new InvalidOperationException("More than one cooler in download mode was found. Disconnect the other device first.");
+            if (!string.IsNullOrEmpty(confirmedInstanceId) && !string.Equals(drv.InstanceId, confirmedInstanceId, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The download-mode device changed during firmware preparation; flashing stopped before writing.");
             if (!drv.WinUsbBound)
                 throw new InvalidOperationException("The WinUSB driver is not installed for the download-mode device. Install the driver first.");
 
-            using var transport = isp.Open(drv.InstanceId);
+            using var transport = isp.Open(confirmedInstanceId);
             using var flasher = WchIspFlasher.Open(transport, Log, Progress, eraseDelay, postProgramDelay);
             Log(flasher.InfoString());
             flasher.Flash(raw, verify: true, reset: true);

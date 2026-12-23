@@ -222,14 +222,22 @@ internal sealed class LampControl : IScreenLights, IDisposable
             lastDiscoverStamp = Stopwatch.GetTimestamp();
             listStale = false;
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-            var ordinalByVp = new Dictionary<(ushort, ushort), int>();
+            var countByVp = found.GroupBy(f => (f.VendorId, f.ProductId)).ToDictionary(g => g.Key, g => g.Count());
 
             foreach (var desc in found.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
             {
-                var vp = (desc.VendorId, desc.ProductId);
-                int ord = ordinalByVp.GetValueOrDefault(vp);
-                ordinalByVp[vp] = ord + 1;
-                string key = LampConfig.DeviceKey(desc.VendorId, desc.ProductId, ord);
+                // PC-12: bind lighting opt-in to the unit's own device path/instance, never an ordinal that shifts when another unit is unplugged.
+                string key = $"vid_{desc.VendorId:x4}_pid_{desc.ProductId:x4}_{LampConfig.DeviceId(desc.Path ?? "")}";
+                // Upgrade from pre-PC-12 ordinal key only when exactly one unit of this model is present.
+                if (!config.Devices.ContainsKey(key) && countByVp.GetValueOrDefault((desc.VendorId, desc.ProductId)) == 1)
+                {
+                    string legacyKey = LampConfig.DeviceKey(desc.VendorId, desc.ProductId, 0);
+                    if (config.Devices.TryGetValue(legacyKey, out var legacyEntry))
+                    {
+                        config.Devices[key] = legacyEntry;
+                        config.Devices.Remove(legacyKey);
+                    }
+                }
                 string id = LampConfig.DeviceId(key);
                 seenKeys.Add(key);
                 idToKey[id] = key;

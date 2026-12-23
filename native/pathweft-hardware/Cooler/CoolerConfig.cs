@@ -53,6 +53,20 @@ internal sealed record FnQTarget(string Gear, string Level);
 
 internal sealed class CoolerConfig
 {
+    /// PC-11: private unit identity (device instance / serial); saved only in cooler.json, never logged or sent in status.
+    public string SelectedUnit { get; set; }
+
+    /// PC-11: match a saved unit against present units. Upgrade with no saved unit auto-binds only when one unit is present.
+    public static (string Chosen, bool NeedsChoice, bool Ambiguous) MatchUnit(string savedUnit, IReadOnlyList<string> presentUnits)
+    {
+        if (presentUnits == null || presentUnits.Count == 0) return (null, false, false);
+        if (string.IsNullOrEmpty(savedUnit))
+            return presentUnits.Count == 1 ? (presentUnits[0], false, false) : (null, true, true);
+        foreach (string u in presentUnits)
+            if (string.Equals(u, savedUnit, StringComparison.OrdinalIgnoreCase))
+                return (u, false, false);
+        return (null, true, presentUnits.Count > 1);
+    }
     public static readonly string[] Gears = ["quiet", "standard", "performance", "extreme"];
     public static readonly string[] Levels = ["low", "medium", "high"];
     public static readonly string[] Modes = ["curve", "gear", "fixed"];
