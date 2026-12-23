@@ -31,6 +31,10 @@ internal static partial class CoolerClient
     internal static async Task<CoolerInfo> StatusAsync(CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_status", null, cancel).ConfigureAwait(false) is { } root ? CoolerInfo.Parse(root) : null;
 
+    /// PC-11: bind cooler control to the chosen opaque unit id ("Use this cooler").
+    internal static async Task<CoolerInfo> SelectUnitAsync(string id, CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_unit", new { id }, cancel).ConfigureAwait(false) is { } root ? CoolerInfo.Parse(root) : null;
+
     internal static async Task<CoolerTemperatureTest> TestTemperatureAsync(CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_test_temperature", null, cancel).ConfigureAwait(false) is { } r
             ? new(HardwareClient.Number(r, "temperature"), HardwareClient.Text(r, "source"), HardwareClient.Text(r, "sensor"), HardwareClient.Text(r, "error")) : null;
@@ -219,6 +223,7 @@ internal static partial class CoolerClient
         "wake_deferred" => "Waiting for you after a wake",
         "shutdown" => "Stopped for shutdown",
         "disconnected" => "Disconnected",
+        "choose_unit" => "Choose a cooler",
         "unresponsive" => "BS1 not responding — unplug and replug",
         _ => state ?? "Unknown",
     };
@@ -322,6 +327,13 @@ internal sealed record CoolerInfo(
     internal int? MaxCode => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "max_code") is double d ? (int)d : null;
     internal int? LightTemp => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "light_temp") is double d ? (int)d : null;
     internal bool SampleReady => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("sample_ready", out var s) && s.ValueKind == JsonValueKind.True;
+    /// PC-11: present cooler units and whether the user must choose one before Pathweft sends anything.
+    internal bool UnitChoiceNeeded => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("unit_choice_needed", out var u) && u.ValueKind == JsonValueKind.True;
+    internal int UnitsCount => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "units_count") is double n ? (int)n : 0;
+    internal (string Id, string Model, string Transport)[] Units => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("units", out var list) && list.ValueKind == JsonValueKind.Array
+        ? list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Text(x, "id") != null)
+            .Select(x => (HardwareClient.Text(x, "id"), HardwareClient.Text(x, "model") ?? "Cooler", HardwareClient.Text(x, "transport") ?? "usb")).ToArray()
+        : [];
     /// THERM-31: what the curve follows, in words, and the error when the CPU temperature cannot be read.
     internal string ControlSource => HardwareClient.Text(Raw, "control_source");
     internal string SensorError => HardwareClient.Text(Raw, "sensor_error");

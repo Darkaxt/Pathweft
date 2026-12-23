@@ -94,7 +94,7 @@ internal static class Program
         string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null, string laptopHostFake = null, string lampsFake = null)
     {
         var log = new ServiceLog(directory);
-        Cooler.CoolerOpener open = !console ? Cooler.CoolerDiscovery.OpenReal : coolerFake == null ? null : (allowBle, lastBle) => Cooler.CoolerDiscovery.OpenFake(coolerFake, allowBle, lastBle);
+        Cooler.CoolerOpener open = !console ? Cooler.CoolerDiscovery.OpenReal : coolerFake == null ? null : (allowBle, lastBle, wantedUnit) => Cooler.CoolerDiscovery.OpenFake(coolerFake, allowBle, lastBle, wantedUnit);
         Cooler.ILaptopFirmware laptop = !console ? new Cooler.WmiLaptopFirmware() : laptopFake == null ? null : new Cooler.FakeLaptopFirmware(laptopFake);
         Cooler.IFlydigiHost flydigi = !console ? new Cooler.RegistryFlydigiHost() : flydigiFake == null ? null : new Cooler.FakeFlydigiHost(flydigiFake);
         Func<LaptopFanReader> laptopFans = !console ? () => new LaptopFanReader(new ManagementWmiCall(), log)

@@ -60,6 +60,8 @@ internal sealed partial class LenovoKeyboard : IDisposable
     public string Kind { get; }
     /// The white backlight's highest level.
     public int Levels { get; }
+    /// PC-13: why four-zone control was refused (e.g. multiple matching HID interfaces).
+    public string RefusalReason { get; }
 
     public LenovoKeyboard(LenovoIo io, LenovoCapabilities has)
     {
@@ -75,8 +77,29 @@ internal sealed partial class LenovoKeyboard : IDisposable
             catch (Exception ex) when (LenovoIo.Failed(ex)) { }
             return;
         }
-        device = Open(ZoneReport, 0);
-        if (device != null) { Kind = "zones"; return; }
+        // PC-13: four-zone keyboard is controlled only when exactly one physical device matches.
+        // Two HID collections of the same parent device count as one keyboard.
+        var firstZone = Open(ZoneReport, 0);
+        if (firstZone != null)
+        {
+            bool ambiguous = false;
+            for (int skip = 1; Open(ZoneReport, skip) is { } nextZone; skip++)
+            {
+                bool sameDevice = !string.IsNullOrEmpty(firstZone.ParentId)
+                    && string.Equals(firstZone.ParentId, nextZone.ParentId, StringComparison.OrdinalIgnoreCase);
+                nextZone.Dispose();
+                if (!sameDevice) { ambiguous = true; break; }
+            }
+            if (ambiguous)
+            {
+                firstZone.Dispose();
+                RefusalReason = "Multiple matching four-zone keyboard interfaces were found; nothing is sent.";
+                return;
+            }
+            device = firstZone;
+            Kind = "zones";
+            return;
+        }
         try
         {
             if (!LenovoFeatures.LightsExcluded(has.Machine)
@@ -151,7 +174,7 @@ internal sealed partial class LenovoKeyboard : IDisposable
             "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = logo ? Ask(GetLogo) == 1 : (bool?)null, screen = screenState },
             "zones" => new { kind = Kind, active = zp.Active, presets = zp.Presets, zones = zp.Current },
             "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
-            _ => null,
+            _ => RefusalReason != null ? new { kind = (string)null, note = RefusalReason } : null,
         };
     }
 

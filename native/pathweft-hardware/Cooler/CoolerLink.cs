@@ -25,63 +25,86 @@ internal interface ICoolerLink : IDisposable
 }
 
 /// THERM-53: result of one discovery attempt (BS2/BS3 HID -> BS1 USB HID -> BS1 BLE).
-internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null);
+internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null,
+    CoolerUnit[] Units = null, string OpenedUnitId = null, bool NeedsChoice = false);
 
-/// THERM-53: link opener delegate with manual-override and BLE-allowed flags.
-internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress);
+/// THERM-53: link opener delegate with manual-override, BLE-allowed and wantedUnit (PC-11) flags.
+internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress, string wantedUnit);
 
 /// THERM-30 (THRM system_device.go device info): the HID device's own description. Serial is private to the PC.
 internal sealed record CoolerHidInfo(string Manufacturer, string ProductName, string Serial, string Release);
 
 internal static class HidCoolerLink
 {
-    /// Opens the cooler as the service; when Windows refuses that, opens it as the signed-in console user. THRM's
-    /// Flydigi compatibility setting gives the cooler's HID node a DACL that denies LocalSystem (to keep Flydigi's
-    /// own SYSTEM service off it) and allows the interactive user, so the service impersonates that user to open it.
-    public static ICoolerLink Open()
+    /// PC-11: the coolers that Windows shows as HID devices, USB and Bluetooth, without opening one for control.
+    public static CoolerUnit[] Units()
     {
-        var link = OpenAs(out bool denied);
+        var byUnit = new Dictionary<string, Dictionary<ushort, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in HidPaths())
+        {
+            ushort product = 0;
+            using (var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero))
+            {
+                if (!probe.IsInvalid)
+                {
+                    var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
+                    if (!Native.HidD_GetAttributes(probe, ref attributes) || attributes.VendorId != CoolerProtocol.VendorId) continue;
+                    product = attributes.ProductId;
+                }
+                else if (Refused(path) && CoolerUnit.TryProduct(path, out ushort pid))
+                {
+                    product = pid;
+                }
+                else continue;
+            }
+            string unitId = CoolerUnit.OfPath(path);
+            if (!byUnit.TryGetValue(unitId, out var products)) byUnit[unitId] = products = new();
+            products.TryAdd(product, path);
+        }
+        var units = new List<CoolerUnit>();
+        foreach (var (unitId, products) in byUnit)
+        {
+            foreach (ushort p in CoolerProtocol.Products)
+            {
+                if (!products.TryGetValue(p, out string path)) continue;
+                units.Add(new CoolerUnit(unitId, CoolerProtocol.Model(p), CoolerUnit.BluetoothAddress(path.Replace('#', '\\')) == null ? "usb" : "ble", p, path));
+                break;
+            }
+        }
+        return units.ToArray();
+    }
+
+    /// Opens the chosen cooler as the service; when Windows refuses that, as the signed-in console user. THRM's Flydigi
+    /// compatibility setting gives the cooler's HID node a DACL that denies LocalSystem (to keep Flydigi's own SYSTEM service off
+    /// it) and allows the interactive user, so the service impersonates that user to open it.
+    public static ICoolerLink OpenUnit(CoolerUnit unit)
+    {
+        var link = OpenPath(unit.Product, unit.Path, out bool denied);
         if (link != null || !denied) return link;
-        link = ConsoleUser.Run(() => OpenAs(out _));
+        link = ConsoleUser.Run(() => OpenPath(unit.Product, unit.Path, out _));
         return link ?? throw new UnauthorizedAccessException("Windows refused access to the cooler, also as the signed-in user.");
     }
 
-    /// Enumerates the vendor once, keeps the first interface per product and opens them in THRM's priority order.
-    /// denied: a cooler's interface (VID 37D7 in its path) could not be opened because access was refused.
-    private static ICoolerLink OpenAs(out bool denied)
+    private static ICoolerLink OpenPath(ushort product, string path, out bool denied)
     {
         denied = false;
-        var found = new Dictionary<ushort, string>();
-        foreach (string path in HidPaths())
+        var handle = Native.CreateFile(path, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
+            Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
+        if (handle.IsInvalid) { denied |= Refused(path); handle.Dispose(); return null; }
+        int output = CoolerProtocol.ReportLength, input = 64;
+        if (Native.HidD_GetPreparsedData(handle, out IntPtr data))
         {
-            using var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero);
-            if (probe.IsInvalid) { denied |= Refused(path); continue; }
-            var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
-            if (!Native.HidD_GetAttributes(probe, ref attributes) || attributes.VendorId != CoolerProtocol.VendorId) continue;
-            found.TryAdd(attributes.ProductId, path);
-        }
-        foreach (ushort product in CoolerProtocol.Products)
-        {
-            if (!found.TryGetValue(product, out string path)) continue;
-            var handle = Native.CreateFile(path, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
-                Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
-            if (handle.IsInvalid) { denied |= Refused(path); handle.Dispose(); continue; }
-            int output = CoolerProtocol.ReportLength, input = 64;
-            if (Native.HidD_GetPreparsedData(handle, out IntPtr data))
+            try
             {
-                try
+                if (Native.HidP_GetCaps(data, out var caps) == Native.HidpStatusSuccess)
                 {
-                    if (Native.HidP_GetCaps(data, out var caps) == Native.HidpStatusSuccess)
-                    {
-                        if (caps.OutputReportByteLength > 0) output = caps.OutputReportByteLength;
-                        if (caps.InputReportByteLength > 0) input = caps.InputReportByteLength;
-                    }
+                    if (caps.OutputReportByteLength > 0) output = caps.OutputReportByteLength;
+                    if (caps.InputReportByteLength > 0) input = caps.InputReportByteLength;
                 }
-                finally { Native.HidD_FreePreparsedData(data); }
             }
-            return new Link(product, handle, output, input);
+            finally { Native.HidD_FreePreparsedData(data); }
         }
-        return null;
+        return new Link(product, handle, output, input);
     }
 
     private static bool Refused(string path) =>
@@ -235,17 +258,23 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// THERM-29: <log>.product holds the product ID it reports (hex; the BS2 Pro without it); <log>.button holds a gear 1..4
     /// that the cooler's own button selects at the next status (the file is then removed), leaving realtime control; with
     /// <log>.realtime when it is opened it starts under realtime control at 0 RPM (a cooler Pathweft or THRM left so).
-    public FakeCoolerLink(string log)
+    public FakeCoolerLink(string log, ushort? productOverride = null, string unitId = null)
     {
         this.log = log;
+        this.unitId = unitId;
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         File.AppendAllText(log, "");
         realtime = File.Exists(log + ".realtime");
-        try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
-        catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
+        if (productOverride is ushort po) product = po;
+        else
+        {
+            try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
+            catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
+        }
     }
 
     private readonly ushort product = CoolerProtocol.Bs2Pro;
+    private readonly string unitId;
 
     private bool Unplugged => File.Exists(log + ".unplugged");
     private bool Silent => File.Exists(log + ".silent");
@@ -265,6 +294,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
             File.AppendAllText(log, JsonSerializer.Serialize(new
             {
                 t = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                unit = unitId,
                 cmd = frame.Command.ToString("X2"),
                 payload = Convert.ToHexString(frame.Payload),
                 length = report.Length,
@@ -415,33 +445,61 @@ internal sealed class FakeCoolerLink : ICoolerLink
 /// THERM-53: real discovery order: BS2/BS3 HID -> BS1 USB HID -> BS1 BLE (when allowed and BS1 USB was not unresponsive).
 internal static class CoolerDiscovery
 {
-    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress)
+    /// PC-11: the coolers are listed first and only the chosen one is opened. Without a choice, the only one there is; otherwise
+    /// nothing is opened until the user has chosen.
+    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress, string wantedUnit)
     {
-        var bs23 = HidCoolerLink.Open();
-        if (bs23 != null) return new(bs23);
-
-        var bs1Usb = Bs1HidLink.Open(out bool unresponsive);
-        if (bs1Usb != null) return new(bs1Usb);
-        if (unresponsive) return new(null, Bs1Unresponsive: true);
-
+        CoolerUnit[] units = [.. HidCoolerLink.Units(), .. Bs1HidLink.Units()];
+        var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, units.Select(u => u.UnitId).ToArray());
+        if (units.FirstOrDefault(u => u.UnitId == chosenId) is { } chosen)
+        {
+            if (chosen.Product != Bs1Protocol.ProductId) return new(HidCoolerLink.OpenUnit(chosen), Units: units, OpenedUnitId: chosen.UnitId);
+            var bs1Usb = Bs1HidLink.Open(chosen.UnitId, out bool unresponsive);
+            return new(bs1Usb, Bs1Unresponsive: bs1Usb == null && unresponsive, Units: units, OpenedUnitId: chosen.UnitId);
+        }
+        // Several are there and none was ever chosen, or it may only be found by its advertisement.
+        if (needsChoice && (string.IsNullOrEmpty(wantedUnit) || !allowBle)) return new(null, Units: units, NeedsChoice: true);
         if (!allowBle) return new(null);
         try
         {
-            var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? addr);
-            return new(bs1Ble, BleAddress: addr);
+            var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? found);
+            if (bs1Ble == null || found is not { } address) return new(bs1Ble, BleAddress: found, Units: units, NeedsChoice: needsChoice);
+            var unit = new CoolerUnit(CoolerUnit.OfAddress(address), "BS1", "ble", Bs1Protocol.ProductId);
+            if (string.IsNullOrEmpty(wantedUnit) || unit.UnitId == wantedUnit) return new(bs1Ble, BleAddress: found, Units: [.. units, unit], OpenedUnitId: unit.UnitId);
+            bs1Ble.Dispose();
+            return new(null, Units: [.. units, unit], NeedsChoice: true);
         }
         // A1: also catch AggregateException wrapping BleUnavailableException.
         catch (Exception ex) when (ex is BleUnavailableException || (ex is AggregateException agg && agg.InnerExceptions.Any(e => e is BleUnavailableException)))
         {
-            return new(null, BleUnavailable: true);
+            return needsChoice ? new(null, Units: units, NeedsChoice: true) : new(null, BleUnavailable: true);
         }
     }
 
     /// Fake discovery for `--cooler-fake <log>`: selects BS1 USB (`<log>.bs1-usb`), BS1 BLE (`<log>.bs1-ble`),
-    /// or the existing BS2/BS3 `FakeCoolerLink`.
-    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress)
+    /// `<log>.units` (PC-11 multi-unit), or the existing BS2/BS3 `FakeCoolerLink`.
+    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress, string wantedUnit)
     {
         if (File.Exists(log + ".unplugged")) throw new IOException("Fake cooler: unplugged.");
+        if (File.Exists(log + ".units"))
+        {
+            var units = new List<CoolerUnit>();
+            foreach (string raw in File.ReadAllLines(log + ".units"))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith('#')) continue;
+                string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                ushort prod = Convert.ToUInt16(parts[1], 16);
+                units.Add(new CoolerUnit(parts[0], CoolerProtocol.Model(prod), "usb", prod));
+            }
+            if (units.Count == 0) return new(null);
+            var arr = units.ToArray();
+            var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, arr.Select(u => u.UnitId).ToArray());
+            if (needsChoice || chosenId == null) return new(null, Units: arr, NeedsChoice: true);
+            var chosen = arr.First(u => string.Equals(u.UnitId, chosenId, StringComparison.OrdinalIgnoreCase));
+            return new(new FakeCoolerLink(log, chosen.Product, chosen.UnitId), Units: arr, OpenedUnitId: chosen.UnitId);
+        }
         if (File.Exists(log + ".bs1-usb"))
         {
             if (File.Exists(log + ".bs1-unresponsive")) return new(null, Bs1Unresponsive: true);

@@ -137,6 +137,10 @@ internal sealed class ThermalsHost : IDisposable
         else if (!want && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
     }
 
+    internal bool RtssNotRunning => rtss.NotRunning;
+    internal string RtssStatusText => rtss.StatusText;
+    internal void RefreshRtss() { rtss.RefreshNow(); UpdateRtss(); }
+
     void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,
         !suspended && Cooler is { State: CoolerState.Connected } c ? c.Rpm : null);
 
@@ -303,7 +307,7 @@ internal sealed class ThermalsHost : IDisposable
         Info(snapshot?.LastSpike is { } spike ? $"Last spike: {spike.Time.ToLocalTime():g} · {spike.ReasonText} ({ThermalsMetrics.Temp(spike.Temp)})" : "No spikes recorded");
         var open = OpenStabilityEvents();
         if (open.Length > 0) Info($"{open.Length} new stability event{(open.Length == 1 ? "" : "s")} · {open[0].Title}");
-        if (snapshot is { Stale: false } s && s.Reading.CpuTemp == null) Info("CPU temperature needs the PawnIO driver");
+        if (snapshot is { Stale: false } s && s.Reading.CpuTemp == null && s.MissingCpuTempHint is { } hint) Info(hint);
         if (Status is { } status) Info(status);
         CoolerItems();
         menu.Items.Add(new ToolStripSeparator());

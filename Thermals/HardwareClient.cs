@@ -111,10 +111,13 @@ internal sealed record HardwareSpike(DateTimeOffset Time, string Reason, double?
     internal static HardwareSpike Parse(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object || HardwareClient.Time(e, "t") is not { } t) return null;
+        // PC-18: a spike whose stored temperature is missing or damaged is left out of lists, jumps and charts.
+        if (HardwareClient.Number(e, "before") is not double before || HardwareClient.Number(e, "temp") is not double temp
+            || before is <= 0 or >= 150 || temp is <= 0 or >= 150) return null;
         var top = e.TryGetProperty("top", out var p) && p.ValueKind == JsonValueKind.Array
             ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareProcess(HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "percent") ?? 0)).ToArray()
             : [];
-        return new(t, HardwareClient.Text(e, "reason") ?? "", HardwareClient.Number(e, "before"), HardwareClient.Number(e, "temp"),
+        return new(t, HardwareClient.Text(e, "reason") ?? "", before, temp,
             HardwareClient.Number(e, "cpu_load"), HardwareClient.Number(e, "gpu_temp"), HardwareClient.Number(e, "gpu_load"), top);
     }
     // taskbar-thermals' wording: "jump +12°C" or "high temperature".
@@ -126,6 +129,15 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
 {
     internal bool SensorWarning { get; init; }
     internal string SensorWarningDetail { get; init; }
+    /// PC-17: separate facts; missing field from an older service stays null (unknown).
+    internal bool? SensorReady { get; init; }
+    internal string PawnIoState { get; init; }
+    internal bool? CpuTempNeedsPawnIo { get; init; }
+    internal string MissingCpuTempHint => Reading.CpuTemp != null ? null
+        : CpuTempNeedsPawnIo == true || PawnIoState is "stopped" or "not_installed" ? "CPU temperature needs the PawnIO driver"
+        : SensorReady == false ? "Sensor service is not ready"
+        : "CPU temperature is unavailable";
+
     internal static HardwareSnapshot Parse(JsonElement root)
     {
         var reading = root.TryGetProperty("reading", out var r) ? HardwareReading.Parse(r) : HardwareReading.Empty;
@@ -136,21 +148,40 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
         CoolerSnapshot cooler = root.TryGetProperty("cooler", out var c) && c.ValueKind == JsonValueKind.Object && HardwareClient.Number(c, "current_rpm") is double rpm
             ? new(CoolerState.Connected, (int)rpm, CoolerSnapshot.ModelOf(HardwareClient.Text(c, "model")), FromPathweft: true,
                 HardwareClient.Number(c, "top_rpm") is double top ? (int)top : null) : null;
+        static bool? OptBool(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
         return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler)
         {
             SensorWarning = root.TryGetProperty("sensor_warning", out var warning) && warning.ValueKind == JsonValueKind.True,
             SensorWarningDetail = HardwareClient.Text(root, "sensor_warning_detail"),
+            SensorReady = OptBool(root, "sensor_ready"),
+            PawnIoState = HardwareClient.Text(root, "pawnio_state"),
+            CpuTempNeedsPawnIo = OptBool(root, "cpu_temp_needs_pawnio"),
         };
     }
 }
 
-internal sealed record HardwareHealth(string Version, DateTimeOffset? Started, double? Uptime, long Samples, long Errors, DateTimeOffset? LastSample, string CpuName, string GpuName, bool PawnIo, long DataBytes)
+internal sealed record HardwareHealth(string Version, DateTimeOffset? Started, double? Uptime, long Samples, long Errors, DateTimeOffset? LastSample, string CpuName, string GpuName, bool PawnIo, long DataBytes,
+    bool? HasCpuTemp = null, bool? SensorReady = null, string PawnIoState = null)
 {
-    internal static HardwareHealth Parse(JsonElement root) => new(
-        HardwareClient.Text(root, "version"), HardwareClient.Time(root, "started"), HardwareClient.Number(root, "uptime_s"),
-        (long)(HardwareClient.Number(root, "samples") ?? 0), (long)(HardwareClient.Number(root, "errors") ?? 0), HardwareClient.Time(root, "last_sample"),
-        HardwareClient.Text(root, "cpu_name"), HardwareClient.Text(root, "gpu_name"),
-        root.TryGetProperty("pawnio", out var p) && p.ValueKind == JsonValueKind.True, (long)(HardwareClient.Number(root, "data_bytes") ?? 0));
+    /// PC-17: a temperature that is there is never denied; a missing temperature names PawnIO only when the service says so.
+    internal (string Label, bool IsOk) CpuTempChip()
+    {
+        if (HasCpuTemp == true || (HasCpuTemp == null && PawnIo)) return ("CPU temperature", true);
+        if (PawnIoState is "stopped" or "not_installed") return ("No CPU temperature (needs PawnIO)", false);
+        if (SensorReady == false) return ("Sensor service not ready", false);
+        return ("No CPU temperature", false);
+    }
+
+    internal static HardwareHealth Parse(JsonElement root)
+    {
+        static bool? OptBool(JsonElement e, string name) => e.TryGetProperty(name, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+        return new(
+            HardwareClient.Text(root, "version"), HardwareClient.Time(root, "started"), HardwareClient.Number(root, "uptime_s"),
+            (long)(HardwareClient.Number(root, "samples") ?? 0), (long)(HardwareClient.Number(root, "errors") ?? 0), HardwareClient.Time(root, "last_sample"),
+            HardwareClient.Text(root, "cpu_name"), HardwareClient.Text(root, "gpu_name"),
+            root.TryGetProperty("pawnio", out var p) && p.ValueKind == JsonValueKind.True, (long)(HardwareClient.Number(root, "data_bytes") ?? 0),
+            OptBool(root, "has_cpu_temp"), OptBool(root, "sensor_ready"), HardwareClient.Text(root, "pawnio_state"));
+    }
 }
 
 // THERM-03: one metric's rows over a range: [t_ms, avg, max], oldest first, gaps omitted.

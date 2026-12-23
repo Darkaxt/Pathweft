@@ -2,7 +2,7 @@
 // https://github.com/TIANLI0/THRM at 655646e). Space Station's LocalSystem service keeps sending fan and light commands to the
 // cooler; the setting gives the cooler's HID device nodes a Security value that denies LocalSystem and allows administrators, the
 // interactive user and the console user, so Space Station can no longer open the cooler (its controller features keep working).
-// The service opens the cooler as the console user when Windows refuses it (HidCoolerLink.Open). The value takes effect when the
+// The service opens the cooler as the console user when Windows refuses it (HidCoolerLink.OpenUnit). The value takes effect when the
 // device object is created again (the cooler reconnected or Windows restarted); no device is ever disabled or restarted here.
 using System.ComponentModel;
 using System.Runtime.InteropServices;

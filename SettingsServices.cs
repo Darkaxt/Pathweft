@@ -60,7 +60,8 @@ public partial class SettingsWindow
             return;
         }
         HardwareServiceStatus.Visibility = Visibility.Collapsed;
-        var chips = new List<ServiceChip> { new("Running", accent), new(health.PawnIo ? "CPU temperature" : "No CPU temperature (needs PawnIO)", health.PawnIo ? accent : caution) };
+        var (cpuChip, cpuOk) = health.CpuTempChip();
+        var chips = new List<ServiceChip> { new("Running", accent), new(cpuChip, cpuOk ? accent : caution) };
         if (ProcessMemory("pathweft-hardwared") is { } memory) chips.Add(new(memory, null));
         HardwareServiceChips.ItemsSource = chips;
         var tiles = new List<ServiceTile>();

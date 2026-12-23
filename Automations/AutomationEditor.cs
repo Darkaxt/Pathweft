@@ -162,7 +162,8 @@ internal sealed class AutomationEditor : Window
             var stepKind = step ? AutomationSteps.Of(part.Kind) : null;
             var eventKind = step ? null : AutomationEvents.Of(part.Kind);
             options = stepKind?.Options ?? eventKind?.Options ?? [];
-            title = stepKind?.Name ?? eventKind?.Name ?? $"Unknown ({part.Kind})";
+            bool notOnThisPc = !step && (eventKind == null || !eventKind.Available());
+            title = (stepKind?.Name ?? eventKind?.Name ?? $"Unknown ({part.Kind})") + (notOnThisPc ? " · Not on this PC" : "");
             var head = new DockPanel();
             var icons = new StackPanel { Orientation = Orientation.Horizontal };
             if (step) { icons.Children.Add(up = Icon("", "Move up", () => move(-1))); icons.Children.Add(down = Icon("", "Move down", () => move(1))); }
@@ -253,8 +254,8 @@ internal sealed class AutomationEditor : Window
             var c = Combo(title + ": " + o.Name, 230);
             foreach (var x in choices) c.Items.Add(x);
             c.SelectedItem = c.Items.Cast<Choice>().FirstOrDefault(x => x.Id == now);
-            // One that is no longer there (a deleted preset) stays named until another is chosen.
-            if (c.SelectedItem == null && now.Length > 0 && Part[o.Id] != null) { var gone = new Choice(now, "No longer there"); c.Items.Add(gone); c.SelectedItem = gone; }
+            // PC-16: a saved value not available on this PC stays, marked "Not on this PC".
+            if (c.SelectedItem == null && now.Length > 0 && Part[o.Id] != null) { var gone = new Choice(now, "Not on this PC"); c.Items.Add(gone); c.SelectedItem = gone; }
             read[o.Id] = () => (c.SelectedItem as Choice)?.Id;
             return c;
         }

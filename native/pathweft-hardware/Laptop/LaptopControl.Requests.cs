@@ -206,10 +206,10 @@ internal sealed partial class LaptopControl
         bool keepOn = next.KeepPreset && !config.KeepPreset, windowsOn = next.WindowsMode && (!config.WindowsMode || !next.Windows.SequenceEqual(config.Windows)), ruleOn = next.SourceRule && !config.SourceRule;
         // Turning the rule on does not change the mode by itself: it acts from the next change of the power source. Read before
         // anything is kept, so a firmware that does not answer leaves the settings as they were.
-        if (ruleOn) next.LastSource = Source();
+        if (ruleOn) { string s = Source(); if (s != "unknown") next.LastSource = s; }
         bool wasAuto = Automatic;
         Commit(next);
-        if (!wasAuto) lastAc = host.SystemPower().Ac;
+        if (!wasAuto) lastLine = host.SystemPower().Line;
         if (!config.SourceRule) deferredSource = null;
         if (!config.KeepPreset && !config.WindowsMode) { watch?.Dispose(); watch = null; }
         string holder = Holder();

@@ -13,8 +13,8 @@ internal sealed partial class CoolerControl
     private void Connect(bool manual = false)
     {
         if (open == null) { connectFailure = "This instance opens no cooler."; SetState("no_device"); Schedule(null); return; }
-        string lastFamily;
-        lock (sync) lastFamily = config.LastFamily;
+        string lastFamily, wantedUnit;
+        lock (sync) { lastFamily = config.LastFamily; wantedUnit = config.SelectedUnit; }
         bool allowBle = ShouldAllowBleScan(manual, lastFamily, lastBleScanAt != 0,
             lastBleScanAt == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(lastBleScanAt));
         if (allowBle && !manual && lastFamily == null) lastBleScanAt = Stopwatch.GetTimestamp();
@@ -22,7 +22,7 @@ internal sealed partial class CoolerControl
         CoolerOpenResult result;
         connectFailure = "No cooler was found. Check that it is plugged in.";
         // A1: any exception from open() becomes no_device + retry instead of crashing the service.
-        try { result = open(allowBle, lastBleAddress); }
+        try { result = open(allowBle, lastBleAddress, wantedUnit); }
         catch (Exception ex)
         {
             result = new(null);
@@ -47,6 +47,17 @@ internal sealed partial class CoolerControl
             return;
         }
         var link = result.Link;
+        // PC-11: the opener opened the chosen cooler or none.
+        lock (sync) { presentUnits = result.Units ?? []; unitChoiceNeeded = result.NeedsChoice; }
+        if (result.NeedsChoice)
+        {
+            link?.Dispose();
+            lock (sync) bs1Unresponsive = false;
+            connectFailure = "Choose which cooler to use.";
+            SetState("choose_unit");
+            Schedule(null);
+            return;
+        }
         if (link == null) { lock (sync) bs1Unresponsive = false; SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
         lock (sync) next.SetDebugCapture(config.DebugMode);
@@ -79,6 +90,8 @@ internal sealed partial class CoolerControl
             replayDeferred = !replayNextConnection && config.FollowCoolerButton;
             replayNextConnection = false;
             if (config.LastFamily != fam) { config.LastFamily = fam; saveFamily = true; snapshot = config; }
+            // PC-11: the first cooler that answers is the user's own, also after an update from a version without a choice.
+            if (string.IsNullOrEmpty(config.SelectedUnit) && result.OpenedUnitId != null) { config.SelectedUnit = result.OpenedUnitId; saveFamily = true; snapshot = config; }
         }
         if (saveFamily)
         {

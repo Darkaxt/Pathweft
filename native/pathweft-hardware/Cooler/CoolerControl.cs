@@ -129,12 +129,16 @@ internal sealed partial class CoolerControl : IDisposable
         }
     }
 
+    private CoolerUnit[] presentUnits = [];
+    private bool unitChoiceNeeded;
+
     public object Dispatch(JsonElement request)
     {
         string op = request.GetProperty("op").GetString();
         return op switch
         {
             "cooler_status" => Status(),
+            "cooler_unit" => Run(() => SelectUnit(request)),
             "cooler_test_temperature" => TestTemperature(),
             "cooler_diagnostics" => Diagnostics(),
             "cooler_set" => Run(() => Set(request)),
@@ -198,6 +202,9 @@ internal sealed partial class CoolerControl : IDisposable
                 family = d == null ? null : (d.IsBs1 ? "bs1" : "bs23"),
                 transport = d == null ? null : (d.Transport == CoolerTransport.Ble ? "ble" : "usb"),
                 bs1_unresponsive = bs1Unresponsive,
+                units_count = presentUnits.Length,
+                unit_choice_needed = unitChoiceNeeded,
+                units = presentUnits.Select(u => new { id = u.UnitId, model = u.Model, transport = u.Transport }).ToArray(),
                 current_rpm = s?.CurrentRpm, target_rpm = s?.TargetRpm, realtime = s?.Realtime, gear = s?.Gear > 0 ? CoolerConfig.Gears[s.Gear - 1] : null,
                 control_temp = config.Mode == "curve" && controlTemp > 0 ? controlTemp : (int?)null,
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,

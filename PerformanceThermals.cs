@@ -26,7 +26,7 @@ internal sealed partial class PerformancePanel
     ComponentsView componentsView;
     Button[] thermalsTabs;
     int thermalsTab;
-    bool coolerKnown;
+    bool coolerKnown,coolerRefused;
     StabilityWatcher thermalsStability;
     HardwareSnapshot thermalsSnapshot;
     bool thermalsBusy,thermalsLineLoaded;
@@ -54,7 +54,9 @@ internal sealed partial class PerformancePanel
     internal void ThermalsTabForVerification(int index)=>ShowThermalsTab(index);
     internal int ThermalsTabShownForVerification=>thermalsTab;
     internal bool CoolingTabShownForVerification=>thermalsTabs?[3].Visibility==Visibility.Visible;
-    internal Task CheckCoolingForVerification()=>CheckCooling();
+    internal bool CoolerRefusedForVerification=>coolerRefused;
+    internal void ResetCoolingProbeForVerification(){coolerKnown=false;coolerRefused=false;}
+    internal Task CheckCoolingForVerification(bool force=false)=>CheckCooling(force);
     internal string ThermalsTabLabelForVerification(int index)=>((TextBlock)((StackPanel)thermalsTabs[index].Content).Children[1]).Text;
 #endif
 
@@ -112,7 +114,7 @@ internal sealed partial class PerformancePanel
         bool shown=now!=null;
         if(shown!=cards.Children.Contains(thermalsCard))
         {
-            if(shown)cards.Children.Add(thermalsCard);else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;if(selected==Thermals)Select(-1);}
+            if(shown)cards.Children.Add(thermalsCard);else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;coolerRefused=false;if(selected==Thermals)Select(-1);}
             cards.Columns=shown?6:5;
         }
         if(!shown){Refresh();return;}
@@ -120,19 +122,28 @@ internal sealed partial class PerformancePanel
         // THERM-27: the CPU and the GPU side by side (the owner: several fans, so no single fan speed here); the colour
         // follows the part closer to its limits.
         thermalsValue.Text=now.Stale?"--°C":r.CpuTemp==null?ThermalsMetrics.Temp(r.GpuTemp):ThermalsMetrics.Temp(r.CpuTemp)+" · "+ThermalsMetrics.Temp(r.GpuTemp);
-        thermalsSubtitle.Text=now.Stale?"Reading is stale":r.CpuTemp==null?"GPU · CPU needs PawnIO":"CPU · GPU";
+        // PC-17: name PawnIO only when the service says it is the reason.
+        thermalsSubtitle.Text=now.Stale?"Reading is stale":r.CpuTemp==null?(now.CpuTempNeedsPawnIo==true?"GPU · CPU needs PawnIO":"GPU · CPU unavailable"):"CPU · GPU";
         int level=now.Stale?0:Math.Max(r.CpuTemp is {} c?(c>=settings.CpuHot?2:c>=settings.CpuWarn?1:0):0,r.GpuTemp is {} g?(g>=settings.GpuHot?2:g>=settings.GpuWarn?1:0):0);
         thermalsValue.SetResourceReference(TextBlock.ForegroundProperty,level==2?"RiskHigh":level==1?"TransferWarn":"Palette.E8EEF6");
         var at=now.Time??DateTimeOffset.UtcNow;
         if(thermalsLine.Count==0||thermalsLine.Last().Time<at)thermalsLine.Enqueue((at,now.Stale?null:r.CpuTemp));
         while(thermalsLine.Count>0&&at-thermalsLine.Peek().Time>PerformanceGraph.CardWindow)thermalsLine.Dequeue();
         thermalsGraph.Set(thermalsLine.ToArray(),110);
-        thermalsCard.ToolTip=$"Thermals · CPU {ThermalsMetrics.Temp(r.CpuTemp)} · GPU {ThermalsMetrics.Temp(r.GpuTemp)}"+(now.MaxCpu is {} max?$" · Max CPU {ThermalsMetrics.Temp(max)}":"");
+        // PC-20: stability events tell none, not readable and only a part apart, on the Performance card too.
+        var stabilityState=thermalsView?.StabilityState??StabilityStatus.Loading;
+        string stabilitySuffix=stabilityState==StabilityStatus.Unreadable?" · Stability events: not readable":stabilityState==StabilityStatus.Partial?" · Stability events: only a part":"";
+        thermalsCard.ToolTip=$"Thermals · CPU {ThermalsMetrics.Temp(r.CpuTemp)} · GPU {ThermalsMetrics.Temp(r.GpuTemp)}"+(now.MaxCpu is {} max?$" · Max CPU {ThermalsMetrics.Temp(max)}":"")+stabilitySuffix;
         if(thermalsTabs!=null&&thermalsView!=null)
         {
             int fresh=thermalsView.NewStabilityEvents;
-            ((TextBlock)((StackPanel)thermalsTabs[2].Content).Children[1]).Text=fresh>0?$"Stability events · {fresh} new":"Stability events";
-            if(!coolerKnown&&selected==Thermals)_ = CheckCooling();
+            ((TextBlock)((StackPanel)thermalsTabs[2].Content).Children[1]).Text=stabilityState switch
+            {
+                StabilityStatus.Unreadable=>"Stability events · not readable",
+                StabilityStatus.Partial=>fresh>0?$"Stability events · {fresh} new (only a part)":"Stability events · only a part",
+                _=>fresh>0?$"Stability events · {fresh} new":"Stability events",
+            };
+            if(!coolerKnown&&!coolerRefused&&selected==Thermals)_ = CheckCooling();
         }
         Refresh();
     }
@@ -175,14 +186,17 @@ internal sealed partial class PerformancePanel
     }
 
     /// The Cooling tab shows once the hardware service answers cooler_status (a service from before TH2 does not).
-    async Task CheckCooling()
+    /// PC-21: only "unknown op" (older service) suppresses probing until the service disconnects/restarts or Refresh.
+    async Task CheckCooling(bool force=false)
     {
-        if(coolerKnown||thermalsTabs==null)return;
+        if(force)coolerRefused=false;
+        if(coolerKnown||coolerRefused||thermalsTabs==null)return;
         try
         {
             using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if(await CoolerClient.StatusAsync(cancel.Token)!=null){coolerKnown=true;thermalsTabs[3].Visibility=Visibility.Visible;}
         }
+        catch(InvalidOperationException error)when(error.InnerException==null&&string.Equals(error.Message,"unknown op",StringComparison.OrdinalIgnoreCase)){coolerRefused=true;}
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
     }
 

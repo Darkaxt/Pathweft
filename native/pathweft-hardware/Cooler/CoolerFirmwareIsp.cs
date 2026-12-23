@@ -77,7 +77,7 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
         if (!status.WinUsbBound)
             throw new InvalidOperationException("The WinUSB driver is not bound to the download-mode device.");
 
-        string path = FindDevicePath() ?? throw new InvalidOperationException("Could not open the WinUSB interface for the download-mode device.");
+        string path = FindDevicePath(status.InstanceId);
         nint handle = CreateFileW(path, GenericRead | GenericWrite, FileShareRead | FileShareWrite, 0, OpenExisting, FileAttributeNormal | FileFlagOverlapped, 0);
         if (handle == -1 || handle == 0)
             throw new InvalidOperationException($"Could not open the WinUSB device handle (Win32 error {Marshal.GetLastWin32Error()}).");
@@ -120,8 +120,19 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
         return list;
     }
 
-    private static string FindDevicePath()
+    /// PC-10: verify the opened WinUSB interface path belongs to the confirmed device instance.
+    internal static bool PathMatchesInstance(string devicePath, string instanceId)
     {
+        if (string.IsNullOrWhiteSpace(devicePath) || string.IsNullOrWhiteSpace(instanceId)) return false;
+        string p = devicePath.StartsWith(@"\\?\", StringComparison.Ordinal) ? devicePath[4..] : devicePath;
+        int guidStart = p.IndexOf("#{", StringComparison.Ordinal);
+        if (guidStart > 0) p = p[..guidStart];
+        return string.Equals(p.Replace('#', '\\'), instanceId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FindDevicePath(string expectedInstanceId)
+    {
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var guid in CandidateInterfaceGuids())
         {
             var g = guid;
@@ -142,7 +153,8 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
                         if (SetupDiGetDeviceInterfaceDetailW(hDevInfo, ref ifData, buf, required, out _, 0))
                         {
                             string path = Marshal.PtrToStringUni(buf + 4);
-                            if (!string.IsNullOrEmpty(path)) return path;
+                            if (!string.IsNullOrEmpty(path) && PathMatchesInstance(path, expectedInstanceId))
+                                matches.Add(path);
                         }
                     }
                     finally { Marshal.FreeHGlobal(buf); }
@@ -150,7 +162,11 @@ internal sealed class RealWinUsbIsp : IWinUsbIsp
             }
             finally { SetupDiDestroyDeviceInfoList(hDevInfo); }
         }
-        return null;
+        if (matches.Count == 0)
+            throw new InvalidOperationException("Could not open the WinUSB interface for the confirmed download-mode device.");
+        if (matches.Count > 1)
+            throw new InvalidOperationException("More than one matching WinUSB interface was found; flashing stopped before writing.");
+        return matches.First();
     }
 
     private sealed class RealWinUsbTransport(nint fileHandle, nint winusb) : IWinUsbIspTransport

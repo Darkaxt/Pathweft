@@ -320,7 +320,7 @@ internal sealed class ThermalsView : Grid
     readonly Func<CoolerSnapshot> cooler;
     int measure, tab;
     readonly DockPanel bar = new() { LastChildFill = false };
-    TextBlock spikesHeading;
+    TextBlock spikesHeading, stabilityStatus;
     DockPanel stabilityHead;
     bool busy, historyStale = true;
     (long From, long To)? pinned;
@@ -382,7 +382,12 @@ internal sealed class ThermalsView : Grid
             markSeen.ToolTip = "Events after this moment belong to the current settings";
             markSeen.Click += (_, _) => MarkSeen();
             DockPanel.SetDock(markSeen, Dock.Right); head.Children.Add(markSeen);
-            head.Children.Add(Label("Stability events"));
+            var stTitles = new StackPanel();
+            stTitles.Children.Add(Label("Stability events"));
+            stabilityStatus = new TextBlock { FontSize = 11, Visibility = Visibility.Collapsed };
+            stabilityStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            stTitles.Children.Add(stabilityStatus);
+            head.Children.Add(stTitles);
             SetRow(head, 5); Children.Add(head); stabilityHead = head;
             Table(this.stability, "Stability events", [("Time", "Time", 140), ("Event", "Title", 280), ("Severity", "Severity", 110), ("", "New", 60)]);
             SetRow(this.stability, 6); Children.Add(this.stability);
@@ -410,6 +415,9 @@ internal sealed class ThermalsView : Grid
         for (int i = 0; i < heights.Length; i++) RowDefinitions[i].Height = heights[i];
         spikesDue = true; _ = RefreshAsync();
     }
+
+    /// PC-20: stability log state for the Performance card and tab label.
+    internal StabilityStatus StabilityState => stabilityWatcher?.Status ?? StabilityStatus.Loading;
 
     /// Stability events after the last Mark as seen (for the tab's label).
     internal int NewStabilityEvents
@@ -513,7 +521,7 @@ internal sealed class ThermalsView : Grid
         string Tone(double? t, int hot, string normal) => t is { } v && v >= hot ? "RiskHigh" : normal;
         string V(double? v, string format, string suffix) => v is { } x ? x.ToString(format, CultureInfo.CurrentCulture) + suffix : null;
         if (now.Stale) Add("Reading is stale", "RiskHigh", "The hardware service's last sample is older than 3 seconds");
-        Add("CPU " + ThermalsMetrics.Temp(r.CpuTemp), Tone(r.CpuTemp, settings.CpuHot, "Accent"), r.CpuTemp == null ? "CPU temperature needs the PawnIO driver" : null);
+        Add("CPU " + ThermalsMetrics.Temp(r.CpuTemp), Tone(r.CpuTemp, settings.CpuHot, "Accent"), now.MissingCpuTempHint);
         if (V(r.CpuLoad, "0", "%") is { } load) Add("CPU " + load, "Accent");
         if (V(r.CpuPower, "0", " W") is { } power) Add("CPU " + power, "Accent");
         if (V(r.CpuClock / 1000, "0.00", " GHz") is { } clock) Add("CPU " + clock, "Accent", "Fastest core");
@@ -557,6 +565,19 @@ internal sealed class ThermalsView : Grid
         if (stabilityWatcher == null) return;
         var ack = ThermalsSettings.Read().StabilityAck;
         var events = stabilityWatcher.Since(null);
+        // PC-20: the Stability events tab itself tells none, not readable and only a part apart.
+        if (stabilityStatus != null)
+        {
+            string msg = stabilityWatcher.Status switch
+            {
+                StabilityStatus.Unreadable => "The System log could not be read",
+                StabilityStatus.Partial => "Only a part could be read",
+                StabilityStatus.Ready when events.Length == 0 => "No stability events in the last 7 days",
+                _ => null,
+            };
+            stabilityStatus.Text = msg ?? "";
+            stabilityStatus.Visibility = msg != null ? Visibility.Visible : Visibility.Collapsed;
+        }
         stability.ItemsSource = events.Select(e => new ThermalsStabilityRow
         {
             Time = e.Time.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), Title = e.Title,

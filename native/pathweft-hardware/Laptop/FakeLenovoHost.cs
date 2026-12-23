@@ -137,13 +137,21 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         }
     }
 
-    public ILenovoLights Lights(int length, int skip) => skip == 0 && (int?)Load()["lights"]?["length"] == length ? new Device(this, length) : null;
+    public ILenovoLights Lights(int length, int skip)
+    {
+        var lights = Load()["lights"];
+        if ((int?)lights?["length"] != length) return null;
+        if (lights?["parents"] is JsonArray parents)
+            return skip < parents.Count ? new Device(this, length, (string)parents[skip]) : null;
+        return skip == 0 ? new Device(this, length, (string)lights?["parent"]) : null;
+    }
 
     /// The per-key device answers C4, C5, CA, CC, CD, D1, A5 and a plain state read, keeps written profiles (CB), applies C8/C9.
-    private sealed class Device(FakeLenovoHost owner, int length) : ILenovoLights
+    private sealed class Device(FakeLenovoHost owner, int length, string parentId = null) : ILenovoLights
     {
         private byte[] last;
         public int Length => length;
+        public string ParentId => parentId;
 
         public bool Set(byte[] report)
         {
@@ -285,10 +293,17 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         public void Dispose() { }
     }
 
-    public (bool Ac, bool Saver, bool Battery) SystemPower()
+    public (PowerLine Line, bool Saver, bool Battery) SystemPower()
     {
         var p = Load()["power"];
-        return ((bool?)p?["ac"] ?? true, (bool?)p?["saver"] ?? false, (bool?)p?["battery"] ?? true);
+        var line = p?["line"]?.GetValue<string>() switch
+        {
+            "mains" => PowerLine.Mains,
+            "battery" => PowerLine.Battery,
+            "unknown" => PowerLine.Unknown,
+            _ => (bool?)p?["ac"] is bool ac ? (ac ? PowerLine.Mains : PowerLine.Battery) : PowerLine.Mains,
+        };
+        return (line, (bool?)p?["saver"] ?? false, (bool?)p?["battery"] ?? true);
     }
 
     public void SetWindowsMode(Guid active, Guid adapter, Guid battery) =>

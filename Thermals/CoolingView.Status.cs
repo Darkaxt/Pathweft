@@ -122,6 +122,43 @@ internal sealed partial class CoolingView
         flydigiState.Text = info.Flydigi is { Supported: true } fd ? "Space Station compatibility: " + fd.StateText(info.Config?.FlydigiCompat == true) : "";
         if (info.Config?.Imported is { } at) Setting("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
         if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh", both: true);
+        // PC-11: only when a choice is needed, show one row per unit with "Use this cooler".
+        if (info.UnitChoiceNeeded && info.Units.Length > 0)
+        {
+            var picker = new StackPanel { Margin = new(0, 6, 0, 2) };
+            var heading = new TextBlock
+            {
+                Text = info.Units.Length == 1 ? "This looks like another cooler. Use it?" : "More than one cooler is connected. Choose which one Pathweft controls:",
+                Margin = new(0, 0, 0, 4),
+            };
+            heading.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+            picker.Children.Add(heading);
+            foreach (var u in info.Units)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 2, 0, 2) };
+                var label = new TextBlock { Text = $"{u.Model} ({(u.Transport == "ble" ? "Bluetooth" : "USB")})", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 0) };
+                label.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+                var pick = new Button { Content = "Use this cooler", Padding = new(10, 3, 10, 3) };
+                pick.SetResourceReference(StyleProperty, "AuxiliaryAction");
+                AutomationProperties.SetName(pick, "Use this cooler: " + u.Model);
+                string unitId = u.Id;
+                pick.Click += async (_, _) =>
+                {
+                    pick.IsEnabled = false;
+                    try
+                    {
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        if (await CoolerClient.SelectUnitAsync(unitId, cts.Token) is { } updated) { info = updated; ShowStatus(); Fill(); }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { Add(ex.Message, "RiskHigh", both: true); }
+                    finally { pick.IsEnabled = true; }
+                };
+                row.Children.Add(label);
+                row.Children.Add(pick);
+                picker.Children.Add(row);
+            }
+            chips.Children.Add(picker);
+        }
     }
 
     /// Puts the settings into the controls when they changed in the service (another window, an agent, an import);

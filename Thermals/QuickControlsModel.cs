@@ -88,7 +88,9 @@ internal sealed record QuickControlsSnapshot(
     HardwareReading Reading,
     int? BatteryPercent,
     bool BatteryCharging,
-    LaptopInfo Laptop = null);
+    LaptopInfo Laptop = null,
+    bool RtssNotRunning = false,
+    string RtssStatusText = null);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -140,7 +142,7 @@ internal sealed partial class QuickControlsController
         var reading = ReadingProvider?.Invoke() ?? host?.Reading ?? HardwareReading.Empty;
         var (batPct, batChg) = BatteryProvider?.Invoke() ?? ReadBattery();
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText);
         return Current;
     }
 
@@ -290,8 +292,8 @@ internal sealed partial class QuickControlsController
 
             all.Add(new QuickControlTile(
                 "cooler.rtss", "\uE7F4", "RTSS overlay",
-                s.Thermals.Rtss ? "On" : "Off",
-                Available: true, Active: s.Thermals.Rtss, Unavailable: false, UnavailableReason: null,
+                !s.Thermals.Rtss ? "Off" : s.RtssNotRunning ? (s.RtssStatusText ?? "RTSS is not running") : "On",
+                Available: true, Active: s.Thermals.Rtss && !s.RtssNotRunning, Unavailable: false, UnavailableReason: null,
                 ToggleAsync: _ => { ThermalsSettings.Set("rtss", !s.Thermals.Rtss); return Task.CompletedTask; }));
 
             if (c.Laptop is { Supported: true } laptop)
@@ -331,12 +333,19 @@ internal sealed partial class QuickControlsController
         try
         {
             var status = System.Windows.Forms.SystemInformation.PowerStatus;
-            if (status.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery))
-                return (null, false);
-            int pct = (int)Math.Round(Math.Clamp(status.BatteryLifePercent, 0f, 1f) * 100);
-            bool charging = status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            return (pct, charging);
+            return ReadBatteryFrom(status.BatteryChargeStatus, status.BatteryLifePercent);
         }
         catch { return (null, false); }
+    }
+
+    /// PC-14: charging is shown only when the battery itself reports Charging (not merely AC online).
+    internal static (int? Percent, bool Charging) ReadBatteryFrom(System.Windows.Forms.BatteryChargeStatus chargeStatus, float lifePercent)
+    {
+        if (chargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery)
+            || chargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Unknown))
+            return (null, false);
+        int pct = (int)Math.Round(Math.Clamp(lifePercent, 0f, 1f) * 100);
+        bool charging = chargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.Charging);
+        return (pct, charging);
     }
 }

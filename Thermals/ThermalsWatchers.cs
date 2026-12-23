@@ -8,6 +8,7 @@ using System.Text.Json;
 namespace FileExplorer.Thermals;
 
 internal enum StabilityKind { Whea, UnexpectedShutdown, BugCheck }
+internal enum StabilityStatus { Loading, Ready, Partial, Unreadable }
 
 // THERM-08: one sign of an unstable setting; Serious ones raise an alert, corrected PCIe errors (WHEA 17) are only listed.
 internal sealed record StabilityEvent(long Id, DateTimeOffset Time, StabilityKind Kind, int WheaId, bool Serious)
@@ -35,26 +36,42 @@ internal sealed class StabilityWatcher : IDisposable
     EventLogWatcher watcher;
     internal bool Available { get; private set; } = true;
     internal bool Loaded { get; private set; }
+    /// PC-20: distinguishes none (Ready), not readable (Unreadable) and only a part (Partial).
+    internal StabilityStatus Status { get; private set; } = StabilityStatus.Loading;
     /// Raised on a pool thread for an event written after Start.
     internal event Action<StabilityEvent> Logged;
 
 #if DEBUG
     // Verification: a fixture list instead of the System log (THERM-08 is accepted with fixture events).
     internal static IReadOnlyList<StabilityEvent> FixtureEvents;
+    internal static StabilityStatus? FixtureStatus;
     internal void AddForVerification(StabilityEvent e) { if (Add(e)) Logged?.Invoke(e); }
 #endif
 
     internal void Start(TimeSpan lookback)
     {
 #if DEBUG
-        if (FixtureEvents != null) { foreach (var e in FixtureEvents) Add(e); Loaded = true; return; }
+        if (FixtureEvents != null || FixtureStatus != null)
+        {
+            if (FixtureEvents != null) foreach (var e in FixtureEvents) Add(e);
+            Status = FixtureStatus ?? StabilityStatus.Ready;
+            Available = Status is StabilityStatus.Ready or StabilityStatus.Partial;
+            Loaded = true;
+            return;
+        }
 #endif
+        bool historyOk = false, liveOk = false;
         try
         {
             var history = new EventLogQuery("System", PathType.LogName, $"*[System[({Filter}) and TimeCreated[timediff(@SystemTime) <= {(long)lookback.TotalMilliseconds}]]]");
             using (var reader = new EventLogReader(history))
                 for (var record = reader.ReadEvent(); record != null; record = reader.ReadEvent())
                     using (record) Add(Describe(record));
+            historyOk = true;
+        }
+        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException) { }
+        try
+        {
             watcher = new EventLogWatcher(new EventLogQuery("System", PathType.LogName, $"*[System[{Filter}]]"));
             watcher.EventRecordWritten += (_, e) =>
             {
@@ -64,8 +81,13 @@ internal sealed class StabilityWatcher : IDisposable
                 if (Add(ev)) Logged?.Invoke(ev);
             };
             watcher.Enabled = true;
+            liveOk = true;
         }
-        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException) { Available = false; }
+        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException) { }
+        Status = historyOk && liveOk ? StabilityStatus.Ready
+            : historyOk || liveOk ? StabilityStatus.Partial
+            : StabilityStatus.Unreadable;
+        Available = Status is StabilityStatus.Ready or StabilityStatus.Partial;
         Loaded = true;
     }
 
