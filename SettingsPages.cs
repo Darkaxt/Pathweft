@@ -26,6 +26,7 @@ public partial class SettingsWindow
         Lights,
         Actions,
         Automation,
+        Notices,
         Data,
         About,
     }
@@ -62,6 +63,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.Layout, Group = "General", Title = "Layout", Card = LayoutCard },
             new() { Page = SettingsPage.Windows, Group = "General", Title = "Windows", Card = WindowsCard, OnOpen = RefreshFolderIntegration },
             new() { Page = SettingsPage.StartMenu, Group = "General", Title = "Start menu", Card = StartMenuCard, OnOpen = () => { ShowStartMenuPage(); startMenuBuilt = true; } },
+            new() { Page = SettingsPage.Notices, Group = "General", Title = "Notices", Card = NoticesCard, OnOpen = () => NoticesHost.Content ??= new Notices.NoticesPage() },
             new() { Page = SettingsPage.Browsing, Group = "Files", Title = "Browsing", Card = BrowsingCard },
             new() { Page = SettingsPage.Previews, Group = "Files", Title = "Previews", Card = PreviewsCard },
             new() { Page = SettingsPage.Transfers, Group = "Files", Title = "Transfers", Card = TransfersCard },
@@ -73,7 +75,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.Thermals, Group = "Hardware", Title = "Thermals", Card = ThermalsCard, OnOpen = () => { ShowThermalsPage(); thermalsBuilt = true; if (IsLoaded) _ = RefreshHardwareService(); } },
             new() { Page = SettingsPage.Laptop, Group = "Hardware", Title = "Laptop", Card = LaptopCard, OnOpen = () => LaptopHost.Content ??= new Thermals.LaptopView(), Visible = laptopHere },
             new() { Page = SettingsPage.Lights, Group = "Hardware", Title = "Lights", Card = LightsCard, OnOpen = () => LightsHost.Content ??= new Thermals.LampsView(), Visible = lightsHere },
-            new() { Page = SettingsPage.Actions, Group = "Automation", Title = "Actions", Card = ActionsCard },
+            new() { Page = SettingsPage.Actions, Group = "Automation", Title = "Actions", Card = ActionsCard, OnOpen = () => MacrosHost.Content ??= new Macros.MacrosPage() },
             new() { Page = SettingsPage.Automation, Group = "Automation", Title = "Automation", Card = AutomationCard, OnOpen = () => AutomationPage.Content ??= NewAutomationsPage() },
             new() { Page = SettingsPage.Data, Group = "Pathweft", Title = "Data and reset", Card = DataCard, OnOpen = RefreshStorage },
             new() { Page = SettingsPage.About, Group = "Pathweft", Title = "About", Card = AboutCard },
@@ -126,6 +128,8 @@ public partial class SettingsWindow
         if (!startMenuBuilt) { ShowStartMenuPage(); startMenuBuilt = true; }
         if (!thermalsBuilt) { ShowThermalsPage(); thermalsBuilt = true; }
         if (AutomationPage.Content == null) AutomationPage.Content = NewAutomationsPage();
+        if (MacrosHost.Content == null) MacrosHost.Content = new Macros.MacrosPage();
+        if (NoticesHost.Content == null) NoticesHost.Content = new Notices.NoticesPage();
         EnsureDownloadsView();
         if (PageEntry(SettingsPage.Laptop).Visible && LaptopHost.Content == null) LaptopHost.Content = new Thermals.LaptopView();
         if (PageEntry(SettingsPage.Lights).Visible && LightsHost.Content == null) LightsHost.Content = new Thermals.LampsView();

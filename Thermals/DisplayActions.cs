@@ -42,6 +42,17 @@ internal static class DisplayActions
         return result == 0 ? null : $"Windows refused {rate} Hz (code {result}).";
     }
 
+    /// KEY-01: switches the built-in display to the next fixed refresh rate; returns (newRate, error).
+    internal static (int? Rate, string Error) NextRate()
+    {
+        if (Rates() is not { Rates.Length: >= 2 } r) return (null, "No other refresh rate is available.");
+        int index = Array.IndexOf(r.Rates, r.Now);
+        int next = r.Rates[(index + 1) % r.Rates.Length];
+        string err = SetRate(next);
+        if (err == null) Notices.ScreenNotice.Show("refresh_rate", "Refresh rate", next + " Hz");
+        return (err == null ? next : null, err);
+    }
+
     internal static void TurnOff()
     {
 #if DEBUG

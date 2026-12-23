@@ -190,6 +190,7 @@ namespace FileExplorer
             await AutomationsVerification.CheckStepsAsync(check);
             AutomationsVerification.CheckImport(root, check);
             await AutomationsVerification.CheckRunnerAsync(check);
+            await AutomationsVerification.CheckMacrosAsync(check);
             await VerifyAutomationsPage(root, check);
             await VerifyAutomationsMcp(check);
         }

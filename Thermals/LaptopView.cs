@@ -68,6 +68,7 @@ internal sealed partial class LaptopView : ContentControl
         BuildPreset();
         BuildSource();
         page.Children.Add(groups);
+        BuildSpecialKeys();
         page.Children.Add(about);
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         timer.Tick += (_, _) => _ = RefreshAsync();

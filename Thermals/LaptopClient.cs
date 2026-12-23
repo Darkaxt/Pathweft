@@ -97,6 +97,21 @@ internal static class LaptopClient
         => LaptopAnswer.Parse(await Pipe.RequestAsync("laptop_preset", fields, cancel).ConfigureAwait(false));
     internal static async Task HoldAsync(bool down, CancellationToken cancel)
         => await Pipe.RequestAsync("laptop_hold", new { down }, cancel).ConfigureAwait(false);
+    static bool? keyLightSupported;
+
+    internal static async Task SetKeyLightAsync(string key, bool on, CancellationToken cancel = default)
+    {
+        if (keyLightSupported == false) return;
+        try
+        {
+            var res = await Pipe.RequestAsync("laptop_key_light", new { key, on }, cancel).ConfigureAwait(false);
+            if (res.HasValue && res.Value.TryGetProperty("supported", out var sv))
+                keyLightSupported = sv.ValueKind == JsonValueKind.True;
+            else
+                keyLightSupported = false;
+        }
+        catch (Exception) { } // the service is not there yet: asked again at the next change
+    }
 }
 
 internal sealed record LaptopFeatureInfo(string Id, string State, string[] States, bool Restart);

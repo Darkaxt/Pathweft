@@ -27,6 +27,13 @@ internal sealed partial class LaptopControl
             case "laptop_lights": return Run(() => Lights(r));
             case "laptop_battery": return Run(Battery);
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
+            case "laptop_keys":
+                long after = r.TryGetProperty("after", out var av) && av.ValueKind == JsonValueKind.Number && av.TryGetInt64(out long a) ? a : 0;
+                return specialKeys.Wait(after);
+            case "laptop_key_light":
+                string keyName = r.TryGetProperty("key", out var kn) && kn.ValueKind == JsonValueKind.String ? kn.GetString() : null;
+                bool lightOn = Flag(r, "on") == true;
+                return Run(() => SetKeyLight(keyName, lightOn));
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
             default: throw new RequestException("unknown op");

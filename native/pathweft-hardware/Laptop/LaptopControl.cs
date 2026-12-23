@@ -14,6 +14,7 @@ internal sealed partial class LaptopControl : IDisposable
     private readonly ILenovoHost host;
     private readonly LenovoIo io;
     private readonly ServiceLog log;
+    private readonly SpecialKeys specialKeys;
     private readonly string path;
     private readonly bool polled;
     private readonly Func<int[], bool> fanTable;
@@ -58,6 +59,7 @@ internal sealed partial class LaptopControl : IDisposable
         config = LaptopConfig.Load(path, log);
         if (host == null) return;
         io = new(host);
+        specialKeys = new(host);
         thread = new Thread(Loop) { IsBackground = true, Name = "Laptop control" };
         thread.Start();
     }
@@ -85,6 +87,7 @@ internal sealed partial class LaptopControl : IDisposable
         }
         if (fnHeld) Guard("releasing Fn hold", ReleaseFnHold);
         StopScreenIfRunning();
+        specialKeys?.Dispose();
         watch?.Dispose();
         keyboard?.Dispose();
         host.Dispose();
@@ -111,6 +114,29 @@ internal sealed partial class LaptopControl : IDisposable
         return true;
     }
     private static long After(TimeSpan time) => Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+
+    // KEY-03 (docs/TOOLKIT.md): microphone/speaker key LED via LENOVO_UTILITY_DATA.SetFeature(featuretype)
+    // for ThinkBook, IdeaPad (excluding IdeaPad Gaming; including XiaoXin), Motorola (including Motobook), and YOGA
+    // (donor: Lib/Utils/SpecialKeyLedHelper.cs, Lib/Utils/Compatibility.cs).
+    private static bool SupportsKeyLight(LenovoMachine m)
+    {
+        if (m.Has("IdeaPad Gaming")) return false;
+        return m.Has("ThinkBook") || m.Has("IdeaPad") || m.Has("XiaoXin") || m.Has("Motorola") || m.Has("Motobook") || m.Has("YOGA");
+    }
+
+    private object SetKeyLight(string key, bool on)
+    {
+        if (key is not ("microphone" or "speakers")) throw new RequestException("unknown key");
+        var machine = io.Do("machine info", h => h.Machine());
+        if (!SupportsKeyLight(machine)) return new { ok = true, supported = false };
+        int featureType = key == "microphone" ? (on ? 1 : 2) : (on ? 4 : 5);
+        try
+        {
+            io.Do("key light", h => { h.Call("LENOVO_UTILITY_DATA", "SetFeature", null, ("featuretype", (uint)featureType)); return true; });
+            return new { ok = true, supported = true };
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { return new { ok = true, supported = false }; }
+    }
 
     /// LN-01: once per service run, tried again later when the firmware did not answer in time.
     private void Detect()

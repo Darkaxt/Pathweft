@@ -33,6 +33,14 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     internal static void Start() { if (Current == null) { Current = new OsdHost(); Current.Begin(); } }
     internal static void Stop() { Current?.Dispose(); Current = null; }
 
+    /// Shows or hides the display from any Pathweft process ("Run now" in Settings, the command line); false without a helper.
+    internal static bool Request(bool show)
+    {
+        if (Current is { } here) { if (show) here.ShowOverlay(); else here.HideOverlay(); return true; }
+        if (!EventWaitHandle.TryOpenExisting(Agent.RequestEventName(show ? "OsdShow" : "OsdHide"), out var signal)) return false;
+        using (signal) return signal.Set();
+    }
+
     /// Whether this shortcut can still be registered. Asked by the Settings window, which runs in another process than the
     /// host; the host holds only the shortcut that is saved, so ask before saving a new one.
     internal static bool ShortcutFree(string text)
@@ -52,6 +60,7 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private OsdConfig config = new();
     private OsdWindow window;
     private IntPtr powerNotify;
+    private readonly List<(EventWaitHandle Signal, RegisteredWaitHandle Wait)> requests = [];
     private bool hotkeyRegistered;
     private bool displayOn = true;
     private bool gameRunning;
@@ -85,7 +94,15 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         fahrenheit = ThermalsSettings.Read().Fahrenheit;
         osdWatcher = OsdSettings.Watch(Apply);
         thermalsWatcher = new ThermalsSettingsWatcher(() => fahrenheit = ThermalsSettings.Read().Fahrenheit);
+        Listen("OsdShow", ShowOverlay);
+        Listen("OsdHide", HideOverlay);
         Apply();
+    }
+
+    private void Listen(string request, Action act)
+    {
+        var signal = new EventWaitHandle(false, EventResetMode.AutoReset, Agent.RequestEventName(request));
+        requests.Add((signal, ThreadPool.RegisterWaitForSingleObject(signal, (_, _) => act(), null, -1, false)));
     }
 
     internal void ShowOverlay() => dispatcher.BeginInvoke(() => { manualOverride = true; SyncVisibility(); });
@@ -274,6 +291,7 @@ internal sealed class OsdHost : NativeWindow, IDisposable
         poll.Stop();
         stop.Cancel();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        foreach (var (signal, wait) in requests) { wait.Unregister(null); signal.Dispose(); }
         osdWatcher?.Dispose();
         thermalsWatcher?.Dispose();
         gameSource?.Dispose();
