@@ -246,13 +246,15 @@ internal sealed partial class PerformancePanel
         table.SelectedItem=row;Space();check(!row.Pinned,"Space unpins the selected process");
         var mismatch=await Task.Run(()=>PerformanceProcessMetadataReader.Read([(identity.Pid,identity.Started+TimeSpan.TicksPerSecond)],CancellationToken.None));
         check(mismatch.Count==0,"Metadata cannot be attached to a mismatched process creation identity");
-        table.SelectedItem=row;table.ScrollIntoView(row);
+        // Unpinned, the row goes with the first live sample that lacks it: it is put back before each look.
+        void Back(){RefreshProcessRows([identity,other]);row=processRows[(identity.Pid,identity.Started)];table.SelectedItem=row;table.ScrollIntoView(row);}
+        Back();
         await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
         var container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
         // The live sampler can move the unpinned row out of view between the scroll and this lookup.
         for(int i=0;i<20&&container==null;i++)
         {
-            table.ScrollIntoView(row);await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
+            Back();await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
             container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
         }
         check(container!=null,"Pinned process has a rendered row for the mouse action");
