@@ -215,7 +215,7 @@ public partial class MainWindow
         menu.Items.Add(Item("Operation history…", "", "", ShowOperationHistory)); // OPUS-05
         menu.IsOpen = true;
     }
-    /// The history menu and Settings > Privacy: recent folders and closed tabs only (BROWSE-02).
+    /// The history menu and Settings > Tags and history: recent folders and closed tabs only (BROWSE-02).
     internal void ClearHistory() { Settings.RecentFolders.Clear(); closedTabs.Clear(); Settings.Save(); }
 
     /// The folder a path is in, short enough for a menu: past 40 characters, "C:\…\Projects\Site".

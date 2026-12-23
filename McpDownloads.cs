@@ -88,7 +88,7 @@ internal static partial class McpTools
     static object DownloadsOff() => new
     {
         enabled = false,
-        status = "Downloads is off in Pathweft (Settings > Services > Downloads)."
+        status = "Downloads is off in Pathweft (Settings > Downloads)."
     };
 
     static async Task<object> DownloadsList(CancellationToken cancel)

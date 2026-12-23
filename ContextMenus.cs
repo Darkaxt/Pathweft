@@ -11,7 +11,7 @@ using Clipboard = System.Windows.Forms.Clipboard;
 
 namespace FileExplorer;
 
-// Right-click: Pathweft' own menu, or the real Windows one (Settings → Files → Context menu).
+// Right-click: Pathweft' own menu, or the real Windows one (Settings → Browsing → Right-click menu).
 public partial class MainWindow
 {
 #if DEBUG
@@ -107,7 +107,7 @@ public partial class MainWindow
             return;
         }
         var sel = p.Selected;
-        // Settings → Files → Context menu picks the right-click menu; Ctrl+right-click opens the other one (archives
+        // Settings → Browsing → Right-click menu picks the right-click menu; Ctrl+right-click opens the other one (archives
         // and This PC above have only one)
         if ((Settings.NativeMenu ^ ctrl) && ShellMenu.CanShowItems(sel.Select(entry=>entry.Path).ToArray()))
         {

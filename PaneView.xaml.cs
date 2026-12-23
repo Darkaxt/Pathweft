@@ -317,7 +317,7 @@ public sealed class ExplorerOrder : IComparer<string>
     public int Compare(string a, string b) => StrCmpLogicalW(a ?? "", b ?? "");
 }
 
-// Folders first, ".." always on top, then by the chosen column. With Settings → Files → "Sort shortcuts to folders
+// Folders first, ".." always on top, then by the chosen column. With Settings → Browsing → "Sort shortcuts to folders
 // with the folders", a shortcut that opens a folder counts as one (its target is read once per row, then kept).
 class EntrySort(string key, bool desc) : IComparer
 {

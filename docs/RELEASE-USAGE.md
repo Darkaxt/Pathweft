@@ -161,7 +161,7 @@ Setup retains its protection and user file associations remain unchanged.
 Ordinary file-open failures appear in the affected row's Message column, with
 full details in its tooltip. Successful retry clears the error and hides the
 column when empty. Archive working-copy launch failures follow the same rule.
-Folder routing is unchecked during installation. Settings > Windows integration
+Folder routing is unchecked during installation. Settings > Windows
 owns folder routing, its restoration action, independent Win+E, and taskbar
 search. Navigation within an existing Explorer window stays in Explorer.
 Folder routes in that section can be enabled, disabled, added or removed, then
@@ -204,7 +204,7 @@ or results arrive, retaining widths. This PC uses populated drive columns.
 Search uses the Pathweft index service (`services\file_index\pathweft-indexd.exe`, registered where it is installed). Setup
 installs or updates it silently; uninstalling Pathweft removes it and keeps its
 folder-root settings. It indexes the NTFS drives through their change journals and
-any folder roots added in Settings > Services > Pathweft index, where
+any folder roots added in Settings > File index, where
 Install, Update and Remove remain available as repair. When the service is not
 running, searches say so and folder sizes are measured on disk. Pathweft does not
 use Everything; an Everything installation of your own keeps running untouched.
@@ -267,7 +267,7 @@ to the shared transfer queue. It does not unpack the selection before starting
 the drag. External Windows consumers can request extracted CF_HDROP content on
 demand through the synchronous OLE data interface.
 
-Internal preview modules are selected in Settings > Files. The interactive F3D
+Internal preview modules are selected in Settings > Previews. The interactive F3D
 viewer is opt-in; no standalone QuickLook/F3D application is needed. Drag rotates,
 right/middle-drag pans and the wheel zooms. Arrows rotate, +/- zoom, Home resets,
 and F fits the model. Animated scenes expose clip/playback/timeline controls.
@@ -284,7 +284,7 @@ and run the newer installer over the same directory. Automatic update waits for
 the actual requesting process to exit. Nothing is force-killed by image name.
 Uninstall restores registrations still owned by this installation and preserves
 settings/history and other applications' registrations. If restoration fails,
-resolve it in Settings > Windows integration before removing the executable.
+resolve it in Settings > Windows before removing the executable.
 
 The updater reports downloaded bytes, checksum verification and installation
 phases in matching themed popups. Installation progress remains visible after
@@ -341,7 +341,7 @@ includes pinned media sources and build recipes; MPV/ contains original notices.
 
 HTML previews display static HTML/CSS and local images/fonts, including resources
 inside archives. JavaScript, online content and downloads are disabled. Switch
-off HTML under Settings > Files > Preview modules to see source text instead.
+off HTML under Settings > Previews to see source text instead.
 The existing Microsoft Edge WebView2 Runtime is required.
 
 3D GLB/glTF timelines automatically trim held endings when stored curves can be

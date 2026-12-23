@@ -52,7 +52,7 @@ internal static class RemoteSessions
             catch{fs?.Dispose();throw;}
         }
     }
-    /// What Settings > Privacy and Remove forget: passwords typed this run.
+    /// What Settings > Tags and history and Remove forget: passwords typed this run.
     internal static void Forget(string id)=>typed.TryRemove(id,out _);
     internal static void Remember(string id,string secret)=>typed[id]=secret;
 

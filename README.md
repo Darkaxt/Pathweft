@@ -92,7 +92,7 @@ review window and nothing changes until you press Apply. See
 ## Settings
 
 Settings > Appearance offers Original or Native, following Windows light/dark
-and accent or explicit choices. Settings > Windows integration owns opt-in
+and accent or explicit choices. Settings > Windows owns opt-in
 folder routing and Win+E. New features that change behaviour ship turned off.
 
 Folder routing covers normal Shell verbs and shortcuts. Explicit Explorer

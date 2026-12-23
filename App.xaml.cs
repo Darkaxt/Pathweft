@@ -340,7 +340,7 @@ public partial class App : Application
         // Single instance: a second launch (folder double-click, Win+E) hands its path to the
         // running window, which opens it as a new tab, then exits.
         instance = new Mutex(true, Program.PipeName, out bool first);
-        bool hidden = e.Args.Contains("--tray"); // started at sign-in (Settings → Windows integration)
+        bool hidden = e.Args.Contains("--tray"); // started at sign-in (Settings → Windows)
         if (!first && hidden) { Shutdown(); return; } // already running: nothing to start
         if (!first)
         {
@@ -375,7 +375,7 @@ public partial class App : Application
         string folderUpgradeIssue=null;
         try{WindowsIntegration.UpgradeOwnedRegistration();}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
-        {folderUpgradeIssue="Folder integration could not be updated. Review Settings > Windows integration.";}
+        {folderUpgradeIssue="Folder integration could not be updated. Review Settings > Windows.";}
         Appearance.Initialize();
         updateRetirement=Task.Run(()=>UpdateDownloads.RetireAsync(updateRetirementCancellation.Token));
 #if DEBUG
@@ -660,7 +660,7 @@ public partial class App : Application
             FileExplorer.MainWindow.SaveShortcut(folderLnk, dst, dst);
             Check(FileExplorer.MainWindow.ShortcutFolder(folderLnk) == dst && FileExplorer.MainWindow.ShortcutFolder(lnk) == null
                 && FileExplorer.MainWindow.ShortcutFolder(dst) == null && new Entry { Name = "dst.lnk", Path = folderLnk }.FolderTarget == dst, "shortcut to a folder");
-            // Settings → Files → "Sort shortcuts to folders with the folders": off, the shortcut sorts with the files
+            // Settings → Browsing → "Sort shortcuts to folders with the folders": off, the shortcut sorts with the files
             string Sorted(bool shortcutsWithFolders)
             {
                 Settings.ShortcutsWithFolders = shortcutsWithFolders;

@@ -159,7 +159,7 @@ structured errors, and paths must be absolute local or UNC.
     service's first row nothing was recorded. Loopback is not recorded at
     this tier.
   - Nothing is blocked, allowed or changed; the tools only read.
-- Control D (MCP-10, S189), from the log Pathweft collects (Settings > Services >
+- Control D (MCP-10, S189), from the log Pathweft collects (Settings >
   Control D) and, for rules, Control D itself with the token saved in Pathweft:
   - get_controld_status: on or off, `token_saved` (the token is never given),
     `write_token_needed`, the endpoints and the main one, kept days, the last

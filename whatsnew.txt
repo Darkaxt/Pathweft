@@ -1,6 +1,16 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.265 | 2026-12-23 | Settings in order, and a full downloader
+- **Settings** has groups now: General, Files, Internet, Hardware, Automation and Pathweft. Every feature has its own page and its switch is on it; the Services page is gone. **Search settings** at the top (Ctrl+F) finds any setting and takes you to it.
+- **Downloads** has its own page with everything the engine can do: tries and timeouts, ports, peers, trackers, encryption, free seeding limits, a proxy, sign-ins for sites, a speed schedule and folders by type. **Advanced** lists every other option with its description and default.
+- **Details**: select a download to see its files, peers, trackers, servers, speed and options, and to change them while it runs.
+- **Torrents**: choose the files before or during the download, also for magnet links.
+- **Queue**: move waiting downloads up and down, start one next, or add it paused. Pause, resume and remove work on several at once.
+- **Add → Options**: file name, connections, headers, cookies, sign-in and checksum.
+- **Unpack when finished** (off): archives, also in parts, are unpacked into a folder of their own.
+- Passwords are kept only in Windows Credential Manager; the engine's own list of unfinished downloads no longer holds any.
+
 ## 1.1.264 | 2026-12-23 | Keyboard lights, and a supported LibreOffice
 - **Keyboard lights** (Settings, Laptop, Keyboard, **Edit effects**): on a Lenovo laptop with a per-key keyboard, choose keys on a drawing of your keyboard and give them effects, colours, speed and direction, in each of the six profiles. The drawing shows the live colours. Import and Export use Lenovo Legion Toolkit's profile files.
 - **Screen colours**: an effect that carries the colours of your screen onto the keys, also while Pathweft's window is closed.
@@ -298,63 +308,3 @@
 
 ## 1.1.212 | 2026-12-13 | Your own builds are recognised by their version
 - **Windows apps**: an app whose installed version carries a custom build tag, such as 1.15.1-ba.42, is now treated as your fork: its update is added to My forks with a note saying so and never offered or installed. Normal beta, rc and build numbers don't count.
-
-## 1.1.211 | 2026-12-12 | Archive passwords: a wrong one is rejected
-- **Archives**: a wrong password no longer opens an archive as an empty folder. Pathweft says it didn't work and asks again, also for an archive inside a password-protected archive, where it now asks for the right one.
-- **Archives**: if you cancel the password, the pane shows Password needed with an Enter password button, not "This folder is empty". A wrong password given for extracting or previewing is forgotten, so the next try asks again.
-
-## 1.1.210 | 2026-12-12 | Fewer false gaps in the graphs
-- **System analysis**: the graph no longer shows dark stripes for pauses of a few seconds in the live samples; a gap now means nothing was recorded for more than 15 seconds (or one plotted step on long ranges), the same rule as saved history. Events lists the same gaps.
-- **System analysis**: GPU process rows no longer repeat the graphics adapter's ID in Details, and with a single adapter the picker is gone: its name is in the heading.
-
-## 1.1.209 | 2026-12-12 | System analysis in real units, less clutter
-- **System analysis**: the table's Average and Peak are in real units: MB and GB for a process's memory, percent for CPU and GPU, per second for a drive, a handle count for handle growth.
-- **System analysis**: columns that no row fills (Signal, Started, Handles, Parent, Details) are hidden, and the time and name columns are named for what they hold: Peak at and Process, Observed for a moment, Time and Event in Events.
-- **System analysis**: the note after the chips is an info icon with a tooltip, and the graph's how-to line moved into the graph's tooltip.
-- **System analysis**: the spike threshold in Events reads Spikes over … % (B/s on a drive) instead of looking like a search box. In Right now, End process appears once a process is pinned, and the columns button ends the bar.
-
-## 1.1.208 | 2026-12-12 | System analysis works like the Network view
-- **System analysis**: the bar above the graph matches the Network view: the process filter on the left, Graph, Events and App in the middle, the range, one Export menu and settings on the right. The three export buttons and the Summary view are gone.
-- **System analysis**: every range now follows the present instead of being a frozen capture. Drag the overview strip's handles or press Previous to look back; the graph holds still until you press Now. Rolling hour is gone.
-- **System analysis**: the table lists the processes over the whole window with their average, peak and when they peaked, and the bar above it gives the window's average and peak. Right now shows the live per-second list with pin and end process.
-- **System analysis**: Events gathers spikes, handle and RAM growth, Windows changes and insights in one list. App picks one of the window's apps, or the one typed in the process filter.
-- **Maintenance**: boot diagnostics moved to Startup as Boot times: a bar per recent Windows start and what slowed it.
-
-## 1.1.207 | 2026-12-12 | What caused a CPU spike, and top apps in the traffic graph
-- **System analysis**: a click on a numbered marker opens a card instead of changing the table. For a CPU spike it shows as bars the processes that used the CPU in that same second, plus other processes, drivers and interrupts and what was not attributed; with Record app activity on, also the programs that ended around then. Show in table keeps the old table view.
-- **System analysis**: Pathweft now measures every process each second, so a spike names what caused it. Spikes recorded before this version show the nearest app snapshot and say so.
-- **System analysis**: the range list gains Last 30 minutes, Last 3 hours and Last 8 hours.
-- **Traffic Monitor**: hovering the graph lists the top apps of that slice with their download and upload.
-
-## 1.1.206 | 2026-12-11 | Folder preview no longer freezes on huge folders
-- **Preview**: previewing a folder with tens of thousands of items no longer freezes Pathweft. Each level lists its first 500 items, folders first, and a +N more chip; open the folder to see them all.
-
-## 1.1.205 | 2026-12-11 | Chips instead of sentences: queue, Traffic Monitor, Protect
-- **Windows apps**: the operation queue's header shows coloured count chips over a bar split into done, failed, skipped and running; each card shows its manager, action, versions and current step as chips.
-- **Windows apps**: an update waiting for a running app shows a pulsing dot and the apps as chips, with Close and update and Update later. Partial results show one amber chip per source instead of a long sentence.
-- **Traffic Monitor**: under the graph a row of chips shows the resolution, recording gaps (click for the list), Recorded since and the zoomed period, which you can click to return to the whole range.
-- **Protect**: the result of a click shows as the app and a coloured result chip with a short note, and the Rules report legend shows blocking rules as a red chip.
-- **Startup**: the Startup folder's desktop.ini is no longer listed, and a shortcut to a Store app that is no longer installed shows Target missing.
-- **Preview** and **Settings**: a slow preview shows a timer chip and the step it waits for; the network database's size on disk and daily growth are tiles.
-
-## 1.1.204 | 2026-12-11 | Startup clean-up, Windows Update modes
-- **Startup**: Clean all cleans every leftover startup switch at once, and cleaned ones leave the list; Restore cleaned brings them back.
-- **Startup**: shortcuts, Run entries, scheduled tasks and services whose program was deleted now show Target missing in red, with the missing file. Clean all disables them too, and Restore puts each back.
-- **Startup**: the Details column is now Location, showing where each entry lives, and Open location shows it: a file in Pathweft, a registry value in Registry Editor, a task in Task Scheduler.
-- **Windows Update**: Automatic updates can install on a schedule you pick; Update facilitators can be disabled so Windows stops installing and restarting by itself; the Windows Update servers can be blocked. A pill beside the options shows the current mode and opens Policies.
-- **Windows Update**: progress, results, failures and the folder installs show as chips, bars and fields instead of sentences.
-- **Cleanup**: Windows Update downloads and the Delivery Optimization cache are new rows, and the Windows Update page offers Free update downloads after a search.
-
-## 1.1.203 | 2026-12-10 | Previews: a responsive window while long files open
-- **Preview**: a long Markdown file or an ebook chapter with many pictures was read and prepared on the window's own thread, so Pathweft stopped responding for a moment while it opened. That work now happens in the background and the window stays responsive; the next ebook part opens the same way.
-- **Preview from archives**: moving on from a file inside an archive before it was unpacked for the preview now stops the unpacking, and the unpacked copy is deleted in the background.
-- **3D preview**: each frame of a model is copied once instead of twice.
-
-## 1.1.202 | 2026-12-10 | Previews: no waiting behind background work
-- **Preview**: a preview could take a few seconds to start while Pathweft was busy with other work in the background, because it waited in the same queue. Each preview now works on threads of its own and starts at once.
-
-## 1.1.201 | 2026-12-10 | Activity: command lines of short runs
-- **Record app activity**: a program that ran for about a second could be recorded without its command line, about once in fifty runs. Its command line is kept now.
-
-## 1.1.200 | 2026-12-10 | Network monitor: short stops recorded
-- **Network monitor**: when the network service stopped for a few seconds, for example while Pathweft updated, the graphs could show no break for it. Such a stop is left blank from the moment recording stopped until it started again.
