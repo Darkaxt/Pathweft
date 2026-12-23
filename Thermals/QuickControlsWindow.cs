@@ -550,14 +550,12 @@ internal sealed class QuickControlsWindow : Window
         finally { busy = false; }
     }
 
-    void CommitBrightness()
+    async void CommitBrightness()
     {
         int value = (int)Math.Round(brightnessSlider.Value);
-        string error = Automations.AutomationDisplay.SetBrightness(value);
-        if (!string.IsNullOrWhiteSpace(error))
-        {
-            statusText.Text = error;
-            statusText.Visibility = Visibility.Visible;
-        }
+        string error = await Task.Run(() => Automations.AutomationDisplay.SetBrightness(value));
+        if (string.IsNullOrWhiteSpace(error)) return;
+        statusText.Text = error;
+        statusText.Visibility = Visibility.Visible;
     }
 }

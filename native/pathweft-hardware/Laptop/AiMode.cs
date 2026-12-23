@@ -23,8 +23,8 @@ internal sealed class AiMode(LenovoIo io)
     private bool setByUs;
 
     internal bool Enabled => enabled;
-    internal bool HasActiveLease => leaseDue != 0 && Stopwatch.GetTimestamp() < leaseDue;
-    internal long LeaseDue => leaseDue;
+    /// Something to watch or undo: a game was reported, or a sub-mode of ours is set.
+    internal bool Active => leaseDue != 0 || setByUs;
 
     // Matches Compatibility.GetSupportsAIModeAsync(): true when GetIntelligentSubMode answers, false when unavailable.
     internal bool IsSupported()
@@ -80,7 +80,6 @@ internal sealed class AiMode(LenovoIo io)
                 setByUs = true;
                 return (true, target, "active");
             }
-            if (target > 0 && current == target) setByUs = true;
             return (true, current, "active");
         }
         else
@@ -96,21 +95,21 @@ internal sealed class AiMode(LenovoIo io)
         }
     }
 
+    /// The mode, the power source or the lease may have changed: set or undo what follows. Nothing is read when there is nothing to do.
     internal void Reconcile(string powerMode, string powerSource)
     {
-        if (!IsSupported()) return;
+        if (!Active || !IsSupported()) return;
         Apply(null, null, powerMode, powerSource, updateGame: false);
     }
 
-    internal void ExpireLeaseIfDue(string powerMode, string powerSource)
+    /// At the start: with the switch on, a sub-mode still set is from before a restart of the service, so it is undone like our own.
+    internal void Start(bool on)
     {
-        if (leaseDue != 0 && Stopwatch.GetTimestamp() >= leaseDue)
-        {
-            currentGame = null;
-            leaseDue = 0;
-            Reconcile(powerMode, powerSource);
-        }
+        enabled = on;
+        if (on && IsSupported() && io.ZoneGet("GetIntelligentSubMode") != 0) setByUs = true;
     }
+
+    internal bool LeaseEnded => leaseDue != 0 && Stopwatch.GetTimestamp() >= leaseDue;
 
     internal void Stop()
     {
@@ -143,6 +142,7 @@ internal sealed class AiMode(LenovoIo io)
     {
         if (opList != null) return;
         opList = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        firstSubMode = 0;
         try
         {
             var rows = io.Do("LENOVO_INTELLIGENT_OP_LIST", h => h.Rows("LENOVO_INTELLIGENT_OP_LIST", "processname", "mode"));
@@ -155,6 +155,6 @@ internal sealed class AiMode(LenovoIo io)
                 if (!string.IsNullOrWhiteSpace(name)) opList[name.Trim()] = mode;
             }
         }
-        catch { }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { opList = null; } // read again at the next game
     }
 }

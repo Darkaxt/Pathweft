@@ -39,6 +39,7 @@ internal static class QuickControlsConfig
         "cooler.auto", "cooler.mode", "cooler.smart", "cooler.lights", "cooler.rtss", "cooler.laptop",
         "pathweft.readout", "pathweft.alerts", "pathweft.controld", "pathweft.protect",
         "laptop.mode", "laptop.preset", "laptop.charging", "laptop.graphics", "laptop.overdrive", "laptop.keyboard", "laptop.fn_lock", "laptop.win_key", "laptop.touchpad",
+        "sound.microphone", "sound.speakers",
         "display.rate", "display.off",
     ];
 
@@ -90,7 +91,11 @@ internal sealed record QuickControlsSnapshot(
     bool BatteryCharging,
     LaptopInfo Laptop = null,
     bool RtssNotRunning = false,
-    string RtssStatusText = null);
+    string RtssStatusText = null,
+    bool HasMicrophone = false,
+    bool MicrophoneMuted = false,
+    bool HasSpeakers = false,
+    bool SpeakersMuted = false);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -141,8 +146,16 @@ internal sealed partial class QuickControlsController
         bool controlDAvailable = hasControlDToken || Settings.ControlD;
         var reading = ReadingProvider?.Invoke() ?? host?.Reading ?? HardwareReading.Empty;
         var (batPct, batChg) = BatteryProvider?.Invoke() ?? ReadBattery();
+        var (hasMic, micMuted, hasSpk, spkMuted) = await Task.Run(() =>
+        {
+            bool hm = Automations.AutomationSound.HasMicrophone();
+            bool mm = hm && Automations.AutomationSound.IsMicrophoneMuted() == true;
+            bool hs = Automations.AutomationSound.HasSpeakers();
+            bool sm = hs && Automations.AutomationSound.IsSpeakersMuted() == true;
+            return (hm, mm, hs, sm);
+        }, cancel).ConfigureAwait(false);
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted);
         return Current;
     }
 
@@ -201,6 +214,7 @@ internal sealed partial class QuickControlsController
         }
 
         if (s != null) AddLaptopTiles(all, s);
+        if (s != null) AddSoundTiles(all, s);
         AddAutomationTiles(all);
 
         // Order according to layout.Order, appending any new tiles in their natural order.
@@ -213,6 +227,36 @@ internal sealed partial class QuickControlsController
             if (byId.Remove(t.Id, out _) && (includeHidden || !layout.Hidden.Contains(t.Id)))
                 ordered.Add(t);
         return ordered.ToArray();
+    }
+
+    // KEY-03: Microphone and speakers tiles on any PC, using snapshot state read off the UI thread.
+    // The microphone on-screen notice is shown by the Core Audio mute callback, never duplicated here.
+    private void AddSoundTiles(List<QuickControlTile> all, QuickControlsSnapshot s)
+    {
+        if (s.HasMicrophone)
+        {
+            all.Add(new QuickControlTile(
+                "sound.microphone", s.MicrophoneMuted ? "\uE74F" : "\uE720", "Microphone",
+                s.MicrophoneMuted ? "Muted" : "On",
+                Available: true, Active: !s.MicrophoneMuted, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ =>
+                {
+                    LastError = Automations.AutomationSound.SetMicrophoneMuted(!s.MicrophoneMuted);
+                    return Task.CompletedTask;
+                }));
+        }
+        if (s.HasSpeakers)
+        {
+            all.Add(new QuickControlTile(
+                "sound.speakers", s.SpeakersMuted ? "\uE74F" : "\uE767", "Speakers",
+                s.SpeakersMuted ? "Muted" : "On",
+                Available: true, Active: !s.SpeakersMuted, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ =>
+                {
+                    LastError = Automations.AutomationSound.SetSpeakersMuted(!s.SpeakersMuted);
+                    return Task.CompletedTask;
+                }));
+        }
     }
 
     // The cooler's tiles (QUICK-01), split from BuildTiles (audit issue 215).

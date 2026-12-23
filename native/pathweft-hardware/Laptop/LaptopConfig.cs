@@ -81,7 +81,7 @@ internal sealed class LaptopConfig
     /// Detect() re-normalizes with the detected platform's exact minimum.
     public static LaptopConfig Load(string path, ServiceLog log)
     {
-        int[] initialMin = [0, 0, 0, 0, 0, 0, 0, 1, 3, 5];
+        int[] initialMin = Cooler.LaptopFollow.OlderMinimum;
         try { return (File.Exists(path) ? JsonSerializer.Deserialize<LaptopConfig>(File.ReadAllText(path), Protocol.Json) ?? new() : new()).Normalize(initialMin); }
         catch (JsonException)
         {

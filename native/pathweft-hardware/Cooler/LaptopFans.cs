@@ -102,7 +102,7 @@ internal sealed class WmiLaptopFirmware : ILaptopFirmware
         input["SensorID"] = (byte)1;
         using var output = method.InvokeMethod("Fan_Get_Table", input, null);
         int[] table = output?["FanTable"] is Array a ? a.Cast<object>().Select(Convert.ToInt32).ToArray() : null;
-        return LaptopFollow.Valid(table) ? table[..10] : null;
+        return LaptopFollow.Valid(table, LaptopFollow.OlderMinimum) ? table[..10] : null;
     }
 
     public void SetTable(int[] levels)
@@ -138,7 +138,7 @@ internal sealed class FakeLaptopFirmware(string file) : ILaptopFirmware
     public int[] Table()
     {
         int[] table = State()["table"]?.AsArray().Select(x => (int)x).ToArray();
-        return LaptopFollow.Valid(table) ? table : null;
+        return LaptopFollow.Valid(table, LaptopFollow.OlderMinimum) ? table : null;
     }
 
     public void SetTable(int[] levels)
@@ -200,7 +200,7 @@ internal sealed class LaptopFollow : IDisposable
         {
             if (savedPath == null || !File.Exists(savedPath)) return null;
             int[] table = JsonSerializer.Deserialize<int[]>(File.ReadAllText(savedPath));
-            return Valid(table) ? table[..10] : null;
+            return Valid(table, OlderMinimum) ? table[..10] : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
@@ -284,6 +284,10 @@ internal sealed class LaptopFollow : IDisposable
 
     internal static int[] TableFor(int level) => Minimum.Select(m => Math.Max(m, level)).ToArray();
 
+    /// MODE-02: the lowest table of the older laptops (Lenovo Legion Toolkit's LegacyLegion), whose fans may stop at the cool points. A table
+    /// read from a firmware or kept from it may have it; what a preset may use is checked against its own platform before.
+    internal static readonly int[] OlderMinimum = [0, 0, 0, 0, 0, 0, 0, 1, 3, 5];
+
     internal static bool Valid(int[] table) => Valid(table, Minimum);
 
     internal static bool Valid(int[] table, int[] minimum)
@@ -304,7 +308,7 @@ internal sealed class LaptopFollow : IDisposable
     /// then the ten levels as little-endian uint16, 64 bytes.
     internal static byte[] Encode(int[] levels)
     {
-        if (!Valid(levels)) throw new ArgumentException("a fan table is ten levels 1..10 above the firmware's minimum");
+        if (!Valid(levels, OlderMinimum)) throw new ArgumentException("a fan table is ten levels up to 10, above the firmware's minimum");
         var frame = new byte[64];
         frame[0] = 1;
         frame[2] = 10;

@@ -94,7 +94,7 @@ internal sealed class ReadoutForm : Form
         if (!Visible && !IsHandleCreated) { if (ThermalsHost.LaunchesForVerificationOff) base.Show(); return; }
         light = ReadoutNative.LightTheme();
         var r = host.Reading; var cooler = host.Cooler;
-        string text = $"CPU  {ThermalsMetrics.Temp(r.CpuTemp)}  {ThermalsMetrics.Percent(r.CpuLoad)}\nGPU  {ThermalsMetrics.Temp(r.GpuTemp)}  {ThermalsMetrics.Percent(r.GpuLoad)}\n{cooler.Name}  {cooler.Detail}";
+        string text = $"CPU  {ThermalsMetrics.Temp(r.CpuTemp, host.Settings.Fahrenheit)}  {ThermalsMetrics.Percent(r.CpuLoad)}\nGPU  {ThermalsMetrics.Temp(r.GpuTemp, host.Settings.Fahrenheit)}  {ThermalsMetrics.Percent(r.GpuLoad)}\n{cooler.Name}  {cooler.Detail}";
         if (host.Status is { } status) text += "\n" + status;
         if (tip.GetToolTip(this) != text) tip.SetToolTip(this, text);
         AccessibleDescription = text;
@@ -279,7 +279,7 @@ internal sealed class ReadoutForm : Form
             var metric = line.Fields[c];
             using var brush = new SolidBrush(ValueColor(host.Settings, metric, reading, light) ?? text);
             var rect = new RectangleF(block.ColumnRights[c] - block.ColumnWidths[c] - Px(4f), top, block.ColumnWidths[c] + Px(4f), rowH);
-            g.DrawString(metric.Format(reading, cooler), valueFont, brush, rect, RightFormat);
+            g.DrawString(metric.Format(reading, cooler, settings.Fahrenheit), valueFont, brush, rect, RightFormat);
         }
     }
 

@@ -164,26 +164,29 @@ internal static class DisplayActions
     /// MODE-03: cycles to the next allowed refresh rate (skipping left-out rates); called by Fn+R and Quick controls.
     internal static (string Error, string Chosen) NextRate()
     {
+        var (error, chosen) = SwitchToNext();
+        if (error == null) Notices.ScreenNotice.Show("refresh_rate", "Refresh rate", chosen);
+        return (error, chosen);
+    }
+
+    static (string Error, string Chosen) SwitchToNext()
+    {
         var info = Rates();
         if (info == null) return ("The built-in display was not found.", null);
         var (excluded, skipDynamic) = LoadExcludedRates();
         var choices = info.Value.Rates.Where(r => !excluded.Contains(r)).Select(r => (Dynamic: false, Rate: r)).ToList();
         if (DynamicRateSupported() && !skipDynamic)
             choices.Add((Dynamic: true, Rate: 0));
-        if (choices.Count == 0) return ("No refresh rates are available.", null);
-
         bool nowDynamic = IsDynamicRateActive();
+        if (choices.Count == 0) return ("No refresh rates are available.", null);
+        if (choices.Count == 1 && (nowDynamic ? choices[0].Dynamic : choices[0].Rate == info.Value.Now)) return ("No other refresh rate is available.", null);
+
         int currentIdx = nowDynamic
             ? choices.FindIndex(c => c.Dynamic)
             : choices.FindIndex(c => !c.Dynamic && c.Rate == info.Value.Now);
         var next = choices[(currentIdx + 1) % choices.Count];
         if (next.Dynamic)
             return (SetDynamicRate(true), "Dynamic");
-        if (nowDynamic)
-        {
-            string clearErr = SetFixedRateFromDynamic(next.Rate);
-            return (clearErr, clearErr == null ? $"{next.Rate} Hz" : null);
-        }
         string err = SetRate(next.Rate);
         return (err, err == null ? $"{next.Rate} Hz" : null);
     }
@@ -195,7 +198,7 @@ internal static class DisplayActions
         if (CallsForVerification != null)
         {
             DynamicActiveForVerification = false;
-            return SetRate(rate);
+            return ApplyRate(rate);
         }
 #endif
         if (QueryBuiltInPath(out var paths, out var modes, out int idx) && idx >= 0)
@@ -204,12 +207,12 @@ internal static class DisplayActions
             paths[idx].RefreshNumerator = (uint)rate;
             paths[idx].RefreshDenominator = 1;
             const uint flags = SdcApply | SdcUseSuppliedDisplayConfig | SdcSaveToDatabase | SdcAllowChanges | SdcVirtualModeAware | SdcVirtualRefreshRateAware;
-            if (SetDisplayConfig((uint)paths.Length, paths, (uint)(modes.Length / 64), modes, flags) == 0)
+            if (SetDisplayConfig((uint)paths.Length, paths, (uint)(modes.Length / 64), modes, flags) == 0 && !IsDynamicRateActive() && Rates() is { } now && now.Now == rate)
                 return null;
         }
         string offErr = SetDynamicRate(false);
         if (offErr != null) return offErr;
-        return SetRate(rate);
+        return ApplyRate(rate);
     }
 
     /// The built-in display's rate now and the rates Windows lists for its current resolution; null without a built-in display.
@@ -226,7 +229,9 @@ internal static class DisplayActions
     }
 
     /// Null when done, else why not. Kept for the next sign-in, as Windows' own setting does.
-    internal static string SetRate(int rate)
+    internal static string SetRate(int rate) => IsDynamicRateActive() ? SetFixedRateFromDynamic(rate) : ApplyRate(rate);
+
+    static string ApplyRate(int rate)
     {
 #if DEBUG
         if (CallsForVerification != null) { CallsForVerification.Add("rate " + rate); if (RatesForVerification is { } r) RatesForVerification = (rate, r.Rates); return null; }

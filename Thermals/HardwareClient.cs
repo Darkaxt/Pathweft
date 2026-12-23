@@ -55,6 +55,15 @@ internal static class HardwareClient
     internal static async Task<HardwareDrives> DrivesAsync(CancellationToken cancel)
         => await Shared.RequestAsync("drives", null, cancel).ConfigureAwait(false) is { } root ? HardwareDrives.Parse(root) : null;
 
+    /// OSD-03: real-time ETW frame-rate session in the hardware service.
+    internal static Task<JsonElement?> FramesStartAsync(int pid, CancellationToken cancel)
+        => Shared.RequestAsync("frames_start", new { pid }, cancel);
+    internal static async Task<(bool Active, double? Fps, double? Low, double? Ms)?> FramesAsync(CancellationToken cancel)
+        => await Shared.RequestAsync("frames", null, cancel).ConfigureAwait(false) is { } r
+            ? (r.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True, Number(r, "fps"), Number(r, "low"), Number(r, "ms")) : null;
+    internal static Task<JsonElement?> FramesStopAsync(CancellationToken cancel)
+        => Shared.RequestAsync("frames_stop", null, cancel);
+
     // History metrics (THERMALS.md): the service keeps these four tiers deep. THERM-33: the fan speeds in RPM.
     internal static readonly string[] HistoryMetrics = ["cpu_temp", "cpu_load", "cpu_power", "gpu_temp", "gpu_load", "gpu_power", "gpu_mem_temp", "cooler_rpm", "cpu_fan_rpm", "gpu_fan_rpm"];
     internal static readonly TimeSpan HistoryKept = TimeSpan.FromDays(400);
@@ -73,6 +82,8 @@ internal sealed record HardwareFan(string Name, double? Rpm, double? Max = null)
 /// Bus is "usb" for a drive Windows reports as connected over USB (THERM-23). Temp is null only for a drive that
 /// reports no temperature (a USB bridge that passes only the drive's thresholds); other parts without one are dropped.
 internal sealed record HardwarePart(string Kind, string Name, double? Temp, string Bus = null);
+/// OSD-02: a graphics card reported by the hardware service.
+internal sealed record HardwareGpuCard(string Key, string Name);
 
 // THERM-02: one sample; null means unreadable, never 0.
 internal sealed record HardwareReading(
@@ -82,6 +93,16 @@ internal sealed record HardwareReading(
 {
     internal static readonly HardwareReading Empty = new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, []);
     internal HardwarePart[] Parts { get; init; } = [];
+    internal double? CpuPClock { get; init; }
+    internal double? CpuEClock { get; init; }
+    internal double? GpuClock { get; init; }
+    internal double? GpuMemUsed { get; init; }
+    internal double? GpuMemTotal { get; init; }
+    internal double? GpuMemLoad { get; init; }
+    internal double? RamTemp { get; init; }
+    internal double? BoardTemp { get; init; }
+    internal string Gpu { get; init; }
+    internal HardwareGpuCard[] Gpus { get; init; } = [];
     internal double? RamLoad => RamUsed is { } used && RamTotal is { } total && total > 0 ? used * 100 / total : null;
 
     internal static HardwareReading Parse(JsonElement r)
@@ -91,6 +112,9 @@ internal sealed record HardwareReading(
         var fans = r.TryGetProperty("fans", out var f) && f.ValueKind == JsonValueKind.Array
             ? f.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareFan(HardwareClient.Text(x, "name") ?? "Fan", HardwareClient.Number(x, "rpm"), HardwareClient.Number(x, "max"))).ToArray()
             : [];
+        var gpus = r.TryGetProperty("gpus", out var g) && g.ValueKind == JsonValueKind.Array
+            ? g.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareGpuCard(HardwareClient.Text(x, "key") ?? "", HardwareClient.Text(x, "name") ?? "")).ToArray()
+            : [];
         return new(N("cpu_temp"), N("cpu_load"), N("cpu_power"), N("cpu_clock"), N("soc_voltage"), N("core_voltage"),
             N("gpu_temp"), N("gpu_hotspot"), N("gpu_load"), N("gpu_power"), N("gpu_mem_clock"), N("gpu_mem_temp"),
             N("ram_used"), N("ram_total"), N("net_down"), N("net_up"), N("disk_read"), N("disk_write"), fans)
@@ -99,6 +123,10 @@ internal sealed record HardwareReading(
                 ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && (HardwareClient.Number(x, "temp") is not null || HardwareClient.Text(x, "kind") == "storage"))
                     .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp"), HardwareClient.Text(x, "bus"))).ToArray()
                 : [],
+            CpuPClock = N("cpu_p_clock"), CpuEClock = N("cpu_e_clock"),
+            GpuClock = N("gpu_clock"), GpuMemUsed = N("gpu_mem_used"), GpuMemTotal = N("gpu_mem_total"), GpuMemLoad = N("gpu_mem_load"),
+            RamTemp = N("ram_temp"), BoardTemp = N("board_temp"),
+            Gpu = HardwareClient.Text(r, "gpu"), Gpus = gpus,
         };
     }
 }

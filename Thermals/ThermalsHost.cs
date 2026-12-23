@@ -269,7 +269,7 @@ internal sealed class ThermalsHost : IDisposable
     {
         if (tray == null) return;
         var r = Reading;
-        string text = Status is { } status ? "Pathweft thermals\n" + status : $"Pathweft thermals\nCPU {ThermalsMetrics.Temp(r.CpuTemp)}  {ThermalsMetrics.Percent(r.CpuLoad)}\nGPU {ThermalsMetrics.Temp(r.GpuTemp)}  {ThermalsMetrics.Percent(r.GpuLoad)}";
+        string text = Status is { } status ? "Pathweft thermals\n" + status : $"Pathweft thermals\nCPU {ThermalsMetrics.Temp(r.CpuTemp, settings.Fahrenheit)}  {ThermalsMetrics.Percent(r.CpuLoad)}\nGPU {ThermalsMetrics.Temp(r.GpuTemp, settings.Fahrenheit)}  {ThermalsMetrics.Percent(r.GpuLoad)}";
         tray.Text = text.Length > 127 ? text[..127] : text;
     }
 
@@ -328,9 +328,9 @@ internal sealed class ThermalsHost : IDisposable
     {
         menu.Items.Clear();
         Info(snapshot is { MaxCpu: not null } or { MaxGpu: not null }
-            ? $"Maximum: CPU {ThermalsMetrics.Temp(snapshot.MaxCpu)} · GPU {ThermalsMetrics.Temp(snapshot.MaxGpu)}" + (snapshot.MaxSince is { } since ? $" since {since.ToLocalTime():t}" : "")
+            ? $"Maximum: CPU {ThermalsMetrics.Temp(snapshot.MaxCpu, settings.Fahrenheit)} · GPU {ThermalsMetrics.Temp(snapshot.MaxGpu, settings.Fahrenheit)}" + (snapshot.MaxSince is { } since ? $" since {since.ToLocalTime():t}" : "")
             : "Maximum: --");
-        Info(snapshot?.LastSpike is { } spike ? $"Last spike: {spike.Time.ToLocalTime():g} · {spike.ReasonText} ({ThermalsMetrics.Temp(spike.Temp)})" : "No spikes recorded");
+        Info(snapshot?.LastSpike is { } spike ? $"Last spike: {spike.Time.ToLocalTime():g} · {spike.ReasonText} ({ThermalsMetrics.Temp(spike.Temp, settings.Fahrenheit)})" : "No spikes recorded");
         var open = OpenStabilityEvents();
         if (open.Length > 0) Info($"{open.Length} new stability event{(open.Length == 1 ? "" : "s")} · {open[0].Title}");
         if (snapshot is { Stale: false } s && s.Reading.CpuTemp == null && s.MissingCpuTempHint is { } hint) Info(hint);

@@ -24,6 +24,7 @@ internal sealed class GraphicsCardView : Border
     bool busy;
     bool refreshing;
     bool activePage;
+    GraphicsProcessInfo[] shown = [];
 
 #if DEBUG
     internal Func<string, string, string, string, int> PromptForVerification;
@@ -175,7 +176,8 @@ internal sealed class GraphicsCardView : Border
         closeProgramsButton.IsEnabled = !busy;
         restartCardButton.IsEnabled = !busy;
 
-        if (!HasOpenPreferenceDropDown())
+        // Only when the list changed: a rebuild takes the keyboard focus from it.
+        if (!lastStatus.Processes.SequenceEqual(shown) && !HasOpenPreferenceDropDown())
             RebuildProcessList();
     }
 
@@ -195,6 +197,7 @@ internal sealed class GraphicsCardView : Border
     void RebuildProcessList()
     {
         processList.Children.Clear();
+        shown = [.. lastStatus.Processes];
         if (lastStatus.Processes.Length == 0) return;
 
         foreach (var proc in lastStatus.Processes)
@@ -218,6 +221,8 @@ internal sealed class GraphicsCardView : Border
                 if (preferences.Set(proc.ExecutablePath, pref))
                 {
                     committedIndex = chosen;
+                    if (shown.Count(p => p.ExecutablePath.Equals(proc.ExecutablePath, StringComparison.OrdinalIgnoreCase)) == 1) // else the next look shows it in each row
+                        shown = [.. shown.Select(p => p.ExecutablePath.Equals(proc.ExecutablePath, StringComparison.OrdinalIgnoreCase) ? p with { Preference = pref } : p)];
                 }
                 else
                 {

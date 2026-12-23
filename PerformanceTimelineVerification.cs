@@ -73,6 +73,7 @@ public partial class MainWindow
         check(PerformanceInvestigation.Moment(query with{Metric="ram"},start.AddSeconds(20),source:path).Apps.Single().Average==1024,"RAM investigation returns recorded working sets");
         check(PerformanceInvestigation.Moment(query with{Metric="disk"},start.AddSeconds(20),source:path).Apps.Length==0,"Drive history never claims recorded per-process I/O attribution");
         VerifyMemoryGrowth(root,check);
+        VerifyPerformanceCards238(check);
         var range=PerformanceHistory.Query(query with{Tool="get_top_processes",From=start.AddSeconds(1250),To=start.AddSeconds(1350)},source:path);
         check(range.Rows.Length==1&&range.Rows[0].Name=="observed-second","Selected-range app queries exclude observations outside the interval");
         performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);UpdateLayout();

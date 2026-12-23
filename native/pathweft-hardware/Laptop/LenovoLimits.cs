@@ -165,15 +165,17 @@ internal sealed class LenovoLimits(LenovoIo io, LenovoCapabilities has)
         return result;
     }
 
+    private string[] defaultModes;
+    /// Read once: the firmware's tables do not change while the service runs.
     public string[] AvailableDefaultModes() =>
-        new[] { "quiet", "balance", "performance" }.Where(m => DefaultsForMode(m).Count > 0).ToArray();
+        defaultModes ??= new[] { "quiet", "balance", "performance" }.Where(m => DefaultsForMode(m).Count > 0).ToArray();
 
     /// MODE-02: platform minimum fan table for Custom presets (GodModeController.cs:1054, Compatibility.cs:481).
     /// LegacyLegion (Preset == "methods"): [0, 0, 0, 0, 0, 0, 0, 1, 3, 5]; all other platforms: [1, 1, 1, 1, 1, 1, 1, 1, 3, 5].
     public static int[] PlatformFanMinimum(LenovoCapabilities has) =>
         has?.Preset == "methods"
-            ? [0, 0, 0, 0, 0, 0, 0, 1, 3, 5]
-            : [1, 1, 1, 1, 1, 1, 1, 1, 3, 5];
+            ? Cooler.LaptopFollow.OlderMinimum
+            : Cooler.LaptopFollow.Minimum;
 
     public bool? FullSpeed() => Try<bool?>(() => has.Preset == "values" && has.Has(FullSpeedId) ? io.Feature(FullSpeedId) != 0 : io.Read("LENOVO_FAN_METHOD", "Fan_Get_FullSpeed", "Status") != 0, null);
     public void FullSpeed(bool on)

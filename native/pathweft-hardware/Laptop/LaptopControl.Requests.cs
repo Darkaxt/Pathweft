@@ -36,6 +36,13 @@ internal sealed partial class LaptopControl
             case "laptop_battery": return Run(Battery);
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
             case "laptop_ai": return Run(() => HandleAiMode(Flag(r, "on"), Text(r, "game"), r.TryGetProperty("game", out _)));
+            case "laptop_keys":
+                long after = r.TryGetProperty("after", out var av) && av.ValueKind == JsonValueKind.Number && av.TryGetInt64(out long a) ? a : 0;
+                return specialKeys.Wait(after);
+            case "laptop_key_light":
+                string keyName = r.TryGetProperty("key", out var kn) && kn.ValueKind == JsonValueKind.String ? kn.GetString() : null;
+                bool lightOn = Flag(r, "on") == true;
+                return Run(() => SetKeyLight(keyName, lightOn));
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
             default: throw new RequestException("unknown op");
@@ -266,7 +273,7 @@ internal sealed partial class LaptopControl
         if (r.TryGetProperty("windows", out var windows) && windows.ValueKind == JsonValueKind.Object)
             foreach (var p in windows.EnumerateObject())
                 if (p.Value.ValueKind == JsonValueKind.String && LaptopConfig.WindowsChoices.Contains(p.Value.GetString()) && next.Windows.ContainsKey(p.Name)) next.Windows[p.Name] = p.Value.GetString();
-        next.Normalize();
+        next.Normalize(LenovoLimits.PlatformFanMinimum(has));
         bool keepOn = next.KeepPreset && !config.KeepPreset, windowsOn = next.WindowsMode && (!config.WindowsMode || !next.Windows.SequenceEqual(config.Windows)), ruleOn = next.SourceRule && !config.SourceRule;
         // Turning the rule on does not change the mode by itself: it acts from the next change of the power source. Read before
         // anything is kept, so a firmware that does not answer leaves the settings as they were.

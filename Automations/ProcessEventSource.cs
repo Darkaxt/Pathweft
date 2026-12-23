@@ -46,8 +46,7 @@ internal sealed class ProcessEventSource : IAutomationSource
     HashSet<string> knownGameNames = new(StringComparer.OrdinalIgnoreCase);
 
     GameStateTracker gameTracker = new();
-    string lastAiGame;
-    long lastAiLeaseTick;
+    string gameName;
     readonly Dictionary<int, string> runningPrograms = [];
     readonly Dictionary<int, Process> exitedHooks = [];
 
@@ -216,23 +215,8 @@ internal sealed class ProcessEventSource : IAutomationSource
         }
     }
 
-    // MODE-01: report running game to the hardware service for AI mode and renew the 60 s lease every 20 s.
-    void SyncAiGame(string gameName)
-    {
-        long tick = Environment.TickCount64;
-        bool changed = !string.Equals(gameName, lastAiGame, StringComparison.OrdinalIgnoreCase);
-        bool renew = gameName != null && tick - lastAiLeaseTick >= 20_000;
-        if (!changed && !renew) return;
-        lastAiGame = gameName;
-        lastAiLeaseTick = tick;
-        _ = NotifyAiModeAsync(gameName);
-    }
-
-    static async Task NotifyAiModeAsync(string gameName)
-    {
-        try { await Thermals.LaptopClient.AiModeAsync(null, gameName, CancellationToken.None).ConfigureAwait(false); }
-        catch { }
-    }
+    /// MODE-01: the name of a game that runs now, or null.
+    internal string RunningGame { get { lock (sync) return gameTracker.IsRunning ? gameName : null; } }
 
     void PollTick()
     {
@@ -284,11 +268,10 @@ internal sealed class ProcessEventSource : IAutomationSource
                 .Where(s => IsGame(s, knownGamePaths, knownGameNames, includedGames, excludedGames))
                 .Select(s => s.Pid)
                 .ToList();
+            if (gamePids.Count > 0) gameName = live[gamePids[0]].Name;
             if (initial)
             {
                 gameTracker.Seed(gamePids);
-                string firstGame = gamePids.Count > 0 && live.TryGetValue(gamePids[0], out var firstSnap) ? firstSnap.Name : null;
-                SyncAiGame(firstGame);
             }
             else
             {
@@ -297,8 +280,6 @@ internal sealed class ProcessEventSource : IAutomationSource
                     string ev = gameTracker.OnStarted(pid, now);
                     if (ev != null) Emit(ev);
                 }
-                string activeGame = gamePids.Count > 0 && live.TryGetValue(gamePids[0], out var activeSnap) ? activeSnap.Name : null;
-                SyncAiGame(activeGame);
                 bool anyStopped = false;
                 foreach (int pid in gameTracker.ActivePids.Where(id => !live.ContainsKey(id)).ToArray())
                 {
@@ -469,6 +450,8 @@ internal sealed class ProcessEventSource : IAutomationSource
             if (active && wantGames && raise != null) ScanProcesses(initial: false);
         }
     }
+
+    internal static bool IsForegroundFullScreen() => ForegroundFullScreenPid() != 0;
 
     static int ForegroundFullScreenPid()
     {

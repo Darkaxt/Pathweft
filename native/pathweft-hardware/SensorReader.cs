@@ -24,16 +24,24 @@ internal sealed record Reading
     public float? CpuLoad { get; init; }
     public float? CpuPower { get; init; }
     public float? CpuClock { get; init; }
+    public float? CpuPClock { get; init; }
+    public float? CpuEClock { get; init; }
     public float? SocVoltage { get; init; }
     public float? CoreVoltage { get; init; }
     public float? GpuTemp { get; init; }
     public float? GpuHotspot { get; init; }
     public float? GpuLoad { get; init; }
     public float? GpuPower { get; init; }
+    public float? GpuClock { get; init; }
     public float? GpuMemClock { get; init; }
     public float? GpuMemTemp { get; init; }
+    public float? GpuMemUsed { get; init; }
+    public float? GpuMemTotal { get; init; }
+    public float? GpuMemLoad { get; init; }
     public ulong? RamUsed { get; init; }
     public ulong? RamTotal { get; init; }
+    public float? RamTemp { get; init; }
+    public float? BoardTemp { get; init; }
     public float? NetDown { get; init; }
     public float? NetUp { get; init; }
     public float? DiskRead { get; init; }
@@ -264,17 +272,29 @@ internal sealed class SensorReader : IDisposable
         bool haveRam = GlobalMemoryStatusEx(ref mem);
         var (down, up) = ReadNetwork();
         var boardSensors = boards.SelectMany(h => h.Sensors).ToArray();
+        var parts = Parts(temps, boardSensors);
         float? Voltage(Func<string, bool> match) => boardSensors.Concat(Sensors(cpu))
             .Where(s => s.SensorType == SensorType.Voltage && match(s.Name))
             .Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue);
+        var cpuClocks = Sensors(cpu).Where(s => s.SensorType == SensorType.Clock).ToArray();
+        float? pClock = cpuClocks.Where(s => s.Name.Contains("P-Core", StringComparison.OrdinalIgnoreCase) || s.Name.Contains("Performance", StringComparison.OrdinalIgnoreCase))
+            .Select(s => Clean(s.Value)).Max();
+        float? eClock = cpuClocks.Where(s => s.Name.Contains("E-Core", StringComparison.OrdinalIgnoreCase) || s.Name.Contains("Efficiency", StringComparison.OrdinalIgnoreCase))
+            .Select(s => Clean(s.Value)).Max();
+        float? gpuMemUsed = Find(card, SensorType.SmallData, "GPU Memory Used") ?? Find(card, SensorType.Data, "GPU Memory Used");
+        float? gpuMemTotal = Find(card, SensorType.SmallData, "GPU Memory Total") ?? Find(card, SensorType.Data, "GPU Memory Total");
+        float? gpuMemLoad = Find(card, SensorType.Load, "GPU Memory") ?? (gpuMemUsed is float u && gpuMemTotal is float t && t > 0 ? u * 100f / t : null);
+        float? ramTemp = parts.Where(p => p.Kind == "memory" && p.Temp.HasValue).Select(p => p.Temp).Max();
+        float? boardTemp = parts.Where(p => p.Kind == "board" && p.Temp.HasValue).Select(p => p.Temp).FirstOrDefault();
         return new()
         {
             // An in-process bridge response is stamped only when this read completes (THRM TempBridge response time).
             TemperatureTime = DateTimeOffset.UtcNow,
             CpuTemp = cpuTemp?.Value, CpuLoad = load,
             CpuPower = Find(cpu, SensorType.Power, "CPU Package", "Package"),
-            CpuClock = Sensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && !s.Name.Contains('('))
+            CpuClock = cpuClocks.Where(s => s.Name.StartsWith("Core #") && !s.Name.Contains('('))
                 .Select(s => Clean(s.Value)).Max(),
+            CpuPClock = pClock, CpuEClock = eClock,
             SocVoltage = Voltage(n => n.Contains("SoC", StringComparison.OrdinalIgnoreCase)),
             CoreVoltage = Voltage(n => n is "Vcore" or "CPU Core" or "CPU VCore" or "CPU Core (SVI2 TFN)" or "CPU Core (SVI3 TFN)"),
             GpuTemp = gpuTemp?.Temp, GpuTempKey = gpuTemp?.Key,
@@ -283,13 +303,16 @@ internal sealed class SensorReader : IDisposable
             GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
                 Sensors(card).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue))
                 is float watts && watts <= maxGpuPower ? watts : null,
+            GpuClock = Find(card, SensorType.Clock, "GPU Core"),
             GpuMemClock = Find(card, SensorType.Clock, "GPU Memory"),
             GpuMemTemp = Find(card, SensorType.Temperature, "GPU Memory Junction"),
+            GpuMemUsed = gpuMemUsed, GpuMemTotal = gpuMemTotal, GpuMemLoad = gpuMemLoad,
             RamTotal = haveRam ? mem.TotalPhys : null, RamUsed = haveRam ? mem.TotalPhys - mem.AvailPhys : null,
+            RamTemp = ramTemp, BoardTemp = boardTemp,
             NetDown = down, NetUp = up, DiskRead = Next(diskRead), DiskWrite = Next(diskWrite),
             Fans = boardSensors.Where(s => s.SensorType == SensorType.Fan && Clean(s.Value) > 0)
                 .Select(s => new Fan(s.Name, s.Value.Value)).ToArray(),
-            Parts = Parts(temps, boardSensors),
+            Parts = parts,
             CpuSensors = cpuSensors.ToArray(), GpuSensors = gpuSensors.ToArray(), Gpus = cards,
             Gpu = selected >= 0 ? cards[selected].Key : null,
         };

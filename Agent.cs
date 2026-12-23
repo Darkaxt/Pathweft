@@ -15,6 +15,8 @@ public static class Agent
     const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run",RunValue="Pathweft Agent";
     public const string StateKey=@"Software\Darkaxt\Pathweft";
     static string Scope=>WindowsIdentity.GetCurrent().User.Value+TrialSuffix;
+    /// Another process of this user and profile asks the helper for something (Overlay/OsdHost.cs).
+    internal static string RequestEventName(string request)=>"Local\\Pathweft-"+request+"-"+Scope;
     static string StopEventName=>"Local\\Pathweft-AgentStop-"+Scope;
     static string ReadyEventName=>"Local\\Pathweft-AgentReady-"+Scope;
     static string MutexName=>"Local\\Pathweft-Agent-"+Scope;
@@ -42,6 +44,7 @@ public static class Agent
     static LowLevelKeyboardProc callback;
     static Thread hookThread;
     static uint hookThreadId;
+    static readonly object hookSync = new();
     static bool swallowUp;
 
     static Process OwnedProcess()
@@ -77,7 +80,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true}||Automations.AutomationHost.Wanted;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true} or {GameBalance:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -180,6 +183,33 @@ public static class Agent
         run?.DeleteValue(RunValue,false);
     }
 
+    /// KEY-02, KEY-04: installs the low-level keyboard hook on its own message-loop thread if not yet installed.
+    internal static bool EnsureKeyboardHook(bool withStartMenuMouse = false)
+    {
+        lock(hookSync)
+        {
+            if(hookThread!=null)return hook!=IntPtr.Zero;
+            bool mouse=false;
+            using var installed=new ManualResetEventSlim();
+            hookThread=new Thread(()=>
+            {
+                hookThreadId=GetCurrentThreadId();
+                callback=Hook;
+                hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
+                if(hook!=IntPtr.Zero&&withStartMenuMouse)mouse=StartMenu.StartMenuHost.HookMouse();
+                installed.Set();
+                if(hook==IntPtr.Zero)return;
+                while(GetMessage(out _,IntPtr.Zero,0,0)>0){ } // the hooks are called from inside this wait
+                StartMenu.StartMenuHost.UnhookMouse();UnhookWindowsHookEx(hook);
+            }){IsBackground=true,Name="Pathweft hooks"};
+            hookThread.Start();
+            installed.Wait();
+            if(hook==IntPtr.Zero)hookThread=null; // tried again when it is next needed
+            if(withStartMenuMouse&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+            return hook!=IntPtr.Zero;
+        }
+    }
+
     public static int Run(System.Windows.Application app)
     {
         Settings.Load();
@@ -189,10 +219,12 @@ public static class Agent
         stop=new EventWaitHandle(false,EventResetMode.AutoReset,StopEventName);
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEventName);
         var thermals=Thermals.ThermalsSettings.Read();
-        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0;
+        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
         Thermals.LaptopFnHold.Use(thermals.FnHold);
         Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
         Graphics.KeepAwakeHost.Use(thermals); // GPU-03
+        Thermals.GameBalance.Use(thermals.GameBalance); // MODE-01
+        Automations.BrightnessSync.Use(thermals.SyncBrightness); // MODE-04
         if(startMenu)
         {
             // the menu follows Pathweft's colours (the whole palette, as the main window has it, and its changes);
@@ -200,29 +232,8 @@ public static class Agent
             Appearance.Initialize();
             StartMenu.StartMenuHost.Start();
         }
-        // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them. Windows holds
-        // every key press and mouse move of the whole desktop until a low-level hook returns, so on the menu's UI thread
-        // each moment it spent building rows or icons froze the owner's mouse in every program.
-        bool mouse=false;
-        if(keys)
-        using(var installed=new ManualResetEventSlim())
-        {
-            hookThread=new Thread(()=>
-            {
-                hookThreadId=GetCurrentThreadId();
-                callback=Hook;
-                hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
-                if(hook!=IntPtr.Zero&&startMenu)mouse=StartMenu.StartMenuHost.HookMouse();
-                installed.Set();
-                if(hook==IntPtr.Zero)return;
-                while(GetMessage(out _,IntPtr.Zero,0,0)>0){ } // the hooks are called from inside this wait
-                StartMenu.StartMenuHost.UnhookMouse();UnhookWindowsHookEx(hook);
-            }){IsBackground=true,Name="Pathweft hooks"};
-            hookThread.Start();
-            installed.Wait();
-        }
-        if(keys&&hook==IntPtr.Zero){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
-        if(startMenu&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+        // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them.
+        if(keys&&!EnsureKeyboardHook(startMenu)){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
         // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
         if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
         var accentWatcher = new Thermals.ThermalsSettingsWatcher(() =>
@@ -236,23 +247,41 @@ public static class Agent
             Thermals.LaptopFnHold.Use(latest.FnHold); // LN-13
             Thermals.LightScreen.Use(latest.LightScreen);
             Graphics.KeepAwakeHost.Use(latest); // GPU-03
+            Thermals.GameBalance.Use(latest.GameBalance);
+            Automations.BrightnessSync.Use(latest.SyncBrightness);
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
+        Overlay.OsdHost.Start(); // OSD-01: idle until enabled or shown by automation
         Automations.AutomationHost.Start(); // AUTO-04
+        Thermals.SpecialKeys.Start(); // KEY-01
+        Macros.MacroPlayer.Start(); // KEY-02
+        Notices.ScreenNotice.Start(); // KEY-04
+        var soundMuteWatch = Automations.AutomationSound.WatchMuteChanges((key, muted) => // KEY-03, KEY-04
+        {
+            _ = Thermals.LaptopClient.SetKeyLightAsync(key, muted);
+            if (key == "microphone") Notices.ScreenNotice.Show("microphone", "Microphone", muted ? "Muted" : "Unmuted");
+        });
         Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
         app.Exit+=(_,_)=>
         {
             ready.Reset();
+            // KEY-02: release any held macro keys before unhooking the keyboard hook.
+            Macros.MacroPlayer.Stop();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            soundMuteWatch.Dispose();
+            Notices.ScreenNotice.Stop();
+            Thermals.SpecialKeys.Stop();
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.LightScreen.Use(false);
             Graphics.KeepAwakeHost.Stop();
-            Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            Thermals.GameBalance.Use(false);
+            Automations.BrightnessSync.Use(false);
+            Thermals.ThermalsHost.Stop();Overlay.OsdHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };
@@ -265,10 +294,16 @@ public static class Agent
     internal static bool Matches(bool windows,bool control,bool alt,bool shift)=>windows&&!control&&!alt&&!shift;
     static IntPtr Hook(int code,IntPtr message,IntPtr data)
     {
-        if(code>=0 && Thermals.LaptopFnHold.Current is { } fnHold)
+        if(code>=0)
         {
             bool down=message==(IntPtr)0x100||message==(IntPtr)0x104,up=message==(IntPtr)0x101||message==(IntPtr)0x105;
-            if(down||up)fnHold.OnKey(Marshal.ReadInt32(data),down);
+            if(down||up)
+            {
+                int vk=Marshal.ReadInt32(data),flags=Marshal.ReadInt32(data,8);
+                if(Thermals.LaptopFnHold.Current is { } fnHold)fnHold.OnKey(vk,down);
+                if(Macros.MacroPlayer.OnHookKey(vk,flags,down))return (IntPtr)1;
+                Notices.ScreenNotice.OnLockKey(vk,down);
+            }
         }
         if(code>=0&&Settings.OwnStartMenu)
         {

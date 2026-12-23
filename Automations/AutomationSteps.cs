@@ -196,7 +196,54 @@ internal static class AutomationSteps
             () => true,
             p => $"Run automation {AutomationName(p["automation"])}",
             false, RunOtherAutomationAsync),
+
+        new("osd.show", "Pathweft", "Show on-screen display",
+            [],
+            () => true,
+            _ => "Show on-screen display",
+            false, (_, _, _) => RunOsdAsync(true)),
+
+        new("osd.hide", "Pathweft", "Hide on-screen display",
+            [],
+            () => true,
+            _ => "Hide on-screen display",
+            false, (_, _, _) => RunOsdAsync(false)),
+
+        new("macro.play", "Pathweft", "Play a macro",
+            [new("digit", "Numpad key", AutomationInput.Choice, () => Enumerable.Range(0, 10).Select(i => (i.ToString(), $"Numpad {i}")).ToArray(), "0")],
+            () => true,
+            p => $"Play macro Numpad {p.Number("digit", 0)}",
+            false, RunMacroAsync),
     ];
+
+    static Task<string> RunOsdAsync(bool show)
+    {
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add(show ? "osd.show" : "osd.hide");
+            return Task.FromResult<string>(null);
+        }
+#endif
+        return Task.FromResult(Overlay.OsdHost.Request(show) ? null : "The on-screen display belongs to Pathweft's helper, which is not running. Turn on Settings, Thermals, On-screen display.");
+    }
+
+    static async Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
+    {
+        int digit = Math.Clamp(part.Number("digit", 0), 0, 9);
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add($"macro.play {digit}");
+            return null;
+        }
+#endif
+        var data = Macros.MacroStore.Read();
+        var seq = Macros.MacroStore.ForDigit(data, digit);
+        if (seq.Steps.Length == 0) return $"No macro is recorded for Numpad {digit}.";
+        await Macros.MacroPlayer.PlayAsync(seq, cancel).ConfigureAwait(false);
+        return null;
+    }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()
     {

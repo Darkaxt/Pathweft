@@ -2,7 +2,6 @@
 // NVAPI constants and layouts from NvAPIWrapper (e6758b9a) and NVIDIA nvapi.h / nvapi_lite_common.h.
 using System.Diagnostics;
 using System.IO;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -160,13 +159,10 @@ internal sealed class NvapiGraphicsCardReader : IGraphicsCardReader
         if (coproc == NvapiNative.CoprocQueryState.Unknown)
             return new GraphicsCardStatus(GraphicsCardState.Unknown, "Unknown", null, pnpId, [], true, hybridMode);
 
-        if (!NvapiNative.TryGetCurrentPState(gpu, out uint pstate, out bool notPowered))
-        {
-            if (notPowered)
-                return new GraphicsCardStatus(GraphicsCardState.Off, "Off", false, pnpId, [], true, hybridMode);
-        }
+        bool known = NvapiNative.TryGetCurrentPState(gpu, out uint pstate, out bool notPowered);
+        if (notPowered) return new GraphicsCardStatus(GraphicsCardState.Off, "Off", false, pnpId, [], true, hybridMode);
+        string pstateText = known ? $"P{pstate}" : "";
 
-        string pstateText = notPowered ? "Off" : $"P{pstate}";
         bool? displayConnected = NvapiNative.IsDisplayConnected(gpu);
         var activeApps = NvapiNative.QueryActiveApps(gpu);
         var processes = new List<GraphicsProcessInfo>();
@@ -178,16 +174,16 @@ internal sealed class NvapiGraphicsCardReader : IGraphicsCardReader
             string name = Path.GetFileName(rawName ?? "");
             if (ExcludedProcesses.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
             var (exePath, startTimeUtc) = TryGetProcessIdentity(pid);
-            exePath ??= rawName ?? "";
-            string displayName = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(exePath) : name;
-            bool isProtected = pid == selfPid || IsUnderSystemRoot(exePath, sysRoot);
-            processes.Add(new GraphicsProcessInfo(pid, displayName, exePath, preferences.Get(exePath), startTimeUtc, isProtected));
+            string displayName = string.IsNullOrWhiteSpace(name) ? Path.GetFileName(exePath ?? "") : name;
+            // A program Windows says nothing about (another user's, a protected one) is shown but never closed; so are Windows' and Pathweft's own.
+            bool isProtected = pid == selfPid || exePath == null || startTimeUtc == null || IsUnderSystemRoot(exePath, sysRoot) || IsUnderSystemRoot(exePath, AppContext.BaseDirectory);
+            processes.Add(new GraphicsProcessInfo(pid, displayName, exePath ?? "", preferences.Get(exePath), startTimeUtc, isProtected));
         }
 
         GraphicsCardState state;
         if (displayConnected == null)
             state = GraphicsCardState.Unknown;
-        else if (!hybridMode || displayConnected == true)
+        else if (displayConnected == true)
             state = GraphicsCardState.DisplayConnected;
         else if (processes.Count > 0)
             state = GraphicsCardState.Active;
@@ -209,16 +205,15 @@ internal sealed class NvapiGraphicsCardReader : IGraphicsCardReader
         pnpDeviceId = null;
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT PNPDeviceID, ConfigManagerErrorCode, Status FROM Win32_VideoController");
-            using var results = searcher.Get();
+            var cards = MaintenanceSecurity.Wmi.Query(@"root\cimv2", "SELECT PNPDeviceID, ConfigManagerErrorCode, Status FROM Win32_VideoController");
             bool foundInactive = false;
-            foreach (ManagementObject obj in results)
+            foreach (object card in cards.Items)
             {
-                string pnp = obj["PNPDeviceID"]?.ToString();
+                string pnp = cards.Get(card, "PNPDeviceID")?.ToString();
                 if (string.IsNullOrEmpty(pnp) || !pnp.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase))
                     continue;
-                uint err = obj["ConfigManagerErrorCode"] != null ? Convert.ToUInt32(obj["ConfigManagerErrorCode"]) : 0;
-                string status = obj["Status"]?.ToString();
+                uint err = cards.Get(card, "ConfigManagerErrorCode") is { } code and not DBNull ? Convert.ToUInt32(code) : 0;
+                string status = cards.Get(card, "Status")?.ToString();
                 if (err != 0 || !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
                 {
                     foundInactive = true;
@@ -257,7 +252,9 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
         !string.IsNullOrWhiteSpace(deviceId) && deviceId.Length <= 200 && SafeNvidiaDeviceId.IsMatch(deviceId);
 
     internal static bool MatchesStartTime(DateTime? expectedUtc, DateTime? actualUtc) =>
-        expectedUtc == null || (actualUtc != null && Math.Abs((actualUtc.Value - expectedUtc.Value).TotalMilliseconds) < 500);
+        expectedUtc != null && actualUtc != null && Math.Abs((actualUtc.Value - expectedUtc.Value).TotalMilliseconds) < 500;
+
+    const string Unsure = "Windows does not say when this program started, so it was left open.";
 
     public async Task<(bool Closed, string Error)> CloseProcessPolitelyAsync(int pid, string name, DateTime? startTimeUtc, CancellationToken cancel)
     {
@@ -271,6 +268,7 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
         {
             DateTime? actualStart = null;
             try { actualStart = target.StartTime.ToUniversalTime(); } catch { }
+            if (startTimeUtc == null || actualStart == null) return (false, Unsure);
             if (!MatchesStartTime(startTimeUtc, actualStart))
                 return (true, null); // PID was reused; original process already exited.
 
@@ -308,6 +306,7 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
             using var p = Process.GetProcessById(pid);
             DateTime? actualStart = null;
             try { actualStart = p.StartTime.ToUniversalTime(); } catch { }
+            if (startTimeUtc == null || actualStart == null) return (false, Unsure);
             if (!MatchesStartTime(startTimeUtc, actualStart))
                 return (true, null); // PID was reused; original process already exited.
             p.Kill(entireProcessTree: false);
@@ -324,11 +323,12 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
             return (false, "The graphics card device id could not be verified.");
         try
         {
-            using var worker = new MaintenanceClient();
+            await using var worker = new MaintenanceClient();
             var reply = await worker.Start(new("restart-gpu", deviceId, null, null), true);
             if (!reply.Ok)
                 return (false, string.IsNullOrWhiteSpace(reply.Message) ? "The graphics card could not be restarted." : reply.Message);
-            return (true, string.IsNullOrWhiteSpace(reply.Message) ? "Graphics card restarted." : reply.Message);
+            var result = System.Text.Json.JsonSerializer.Deserialize<RestartResult>(reply.Message);
+            return result == null ? (false, "No result was returned.") : (result.Ok, result.Message);
         }
         catch (Exception ex)
         {
@@ -336,7 +336,15 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
         }
     }
 
-    internal static (bool Ok, string Message) ExecuteRestartElevated(string deviceId, CancellationToken cancel)
+    /// What the administrator session answers (a tuple's names do not survive JSON).
+    internal sealed record RestartResult(bool Ok, string Message);
+    internal static RestartResult RestartHere(string deviceId, CancellationToken cancel)
+    {
+        var (ok, message) = ExecuteRestartElevated(deviceId, cancel);
+        return new(ok, message);
+    }
+
+    static (bool Ok, string Message) ExecuteRestartElevated(string deviceId, CancellationToken cancel)
     {
         if (!IsValidNvidiaDeviceId(deviceId))
             return (false, "Invalid NVIDIA device id.");
@@ -383,11 +391,10 @@ internal sealed class SystemGraphicsCardActions : IGraphicsCardActions
     {
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT PNPDeviceID FROM Win32_VideoController");
-            using var results = searcher.Get();
-            foreach (ManagementObject obj in results)
+            var cards = MaintenanceSecurity.Wmi.Query(@"root\cimv2", "SELECT PNPDeviceID FROM Win32_VideoController");
+            foreach (object card in cards.Items)
             {
-                string pnp = obj["PNPDeviceID"]?.ToString();
+                string pnp = cards.Get(card, "PNPDeviceID")?.ToString();
                 if (string.Equals(pnp, deviceId, StringComparison.OrdinalIgnoreCase))
                     return true;
             }

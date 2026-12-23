@@ -36,7 +36,8 @@ internal interface IKeepAwakeDriver : IDisposable
     void StopHold();
     bool IsDeviceUsable();
     bool ApplyPinMode(KeepAwakePinMode mode);
-    void ResetAutomaticState();
+    /// False when the driver refused; it is tried again then.
+    bool ResetAutomaticState();
 }
 
 // Holds the laptop's NVIDIA dGPU awake by creating and retaining an ID3D11Device + ID3D11DeviceContext
@@ -48,13 +49,12 @@ internal sealed class KeepAwake : IDisposable
     readonly IKeepAwakeDriver driver;
     readonly string pinMarkerPath;
     readonly object gate = new();
-    readonly System.Threading.Timer healthTimer;
     KeepAwakeSettings settings = KeepAwakeSettings.Off;
     bool onMainsPower = true;
     bool integratedOnly;
     bool suspended;
     bool holding;
-    bool pinnedByUs;
+    bool pinnedByUs, pinLost;
     KeepAwakePinMode appliedPin = KeepAwakePinMode.None;
     bool disposed;
 
@@ -66,7 +66,6 @@ internal sealed class KeepAwake : IDisposable
     {
         this.driver = driver ?? new D3D11KeepAwakeDriver();
         this.pinMarkerPath = pinMarkerPath ?? Path.Combine(Settings.Dir, "keepawake.pinned");
-        healthTimer = new System.Threading.Timer(_ => CheckDeviceHealth(), null, Timeout.Infinite, Timeout.Infinite);
         RecoverPreviousCrashPin();
     }
 
@@ -74,11 +73,7 @@ internal sealed class KeepAwake : IDisposable
     {
         try
         {
-            if (File.Exists(pinMarkerPath))
-            {
-                driver.ResetAutomaticState();
-                File.Delete(pinMarkerPath);
-            }
+            if (File.Exists(pinMarkerPath) && driver.ResetAutomaticState()) File.Delete(pinMarkerPath);
         }
         catch { }
     }
@@ -125,50 +120,35 @@ internal sealed class KeepAwake : IDisposable
         }
     }
 
+    /// Each minute: a device that Windows lost (a driver update, the card restarted) is made again, and whatever failed before is tried again.
     internal void CheckDeviceHealth()
     {
         lock (gate)
         {
-            if (disposed || !holding) return;
-            if (!driver.IsDeviceUsable())
+            if (disposed) return;
+            if (holding && !driver.IsDeviceUsable())
             {
                 driver.StopHold();
-                holding = driver.StartHold();
-                if (holding && settings.PinMode != KeepAwakePinMode.None)
-                    ApplyPinLocked(settings.PinMode);
+                holding = false;
+                pinLost = true;
             }
+            ReconcileLocked();
         }
     }
 
     void ReconcileLocked()
     {
         bool shouldHold = settings.Enabled && !suspended && !integratedOnly && (onMainsPower || settings.AlsoOnBattery);
-        if (shouldHold)
+        if (shouldHold && !holding) holding = driver.StartHold();
+        if (shouldHold && holding && settings.PinMode != KeepAwakePinMode.None)
         {
-            if (!holding)
-            {
-                holding = driver.StartHold();
-                if (holding) healthTimer.Change(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
-            }
-            if (holding)
-            {
-                if (settings.PinMode == KeepAwakePinMode.None)
-                {
-                    UnpinIfNeededLocked();
-                }
-                else if (!pinnedByUs || appliedPin != settings.PinMode)
-                {
-                    ApplyPinLocked(settings.PinMode);
-                }
-            }
+            if (!pinnedByUs || pinLost || appliedPin != settings.PinMode) ApplyPinLocked(settings.PinMode);
+            return;
         }
-        else if (holding)
-        {
-            healthTimer.Change(Timeout.Infinite, Timeout.Infinite);
-            UnpinIfNeededLocked();
-            driver.StopHold();
-            holding = false;
-        }
+        if (!shouldHold || settings.PinMode == KeepAwakePinMode.None) UnpinIfNeededLocked();
+        if (shouldHold || !holding) return;
+        driver.StopHold();
+        holding = false;
     }
 
     void ApplyPinLocked(KeepAwakePinMode mode)
@@ -182,9 +162,10 @@ internal sealed class KeepAwake : IDisposable
         if (driver.ApplyPinMode(mode))
         {
             pinnedByUs = true;
+            pinLost = false;
             appliedPin = mode;
         }
-        else
+        else if (!pinnedByUs)
         {
             try { if (File.Exists(pinMarkerPath)) File.Delete(pinMarkerPath); } catch { }
         }
@@ -193,8 +174,8 @@ internal sealed class KeepAwake : IDisposable
     void UnpinIfNeededLocked()
     {
         if (!pinnedByUs) return;
-        driver.ResetAutomaticState();
-        pinnedByUs = false;
+        if (!driver.ResetAutomaticState()) return; // tried again at the next check; the mark stays for the next start
+        pinnedByUs = pinLost = false;
         appliedPin = KeepAwakePinMode.None;
         try { if (File.Exists(pinMarkerPath)) File.Delete(pinMarkerPath); } catch { }
     }
@@ -205,7 +186,6 @@ internal sealed class KeepAwake : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            healthTimer.Dispose();
             UnpinIfNeededLocked();
             if (holding)
             {
@@ -217,82 +197,88 @@ internal sealed class KeepAwake : IDisposable
     }
 }
 
-// Helper-side host for KeepAwake (wired into Agent.cs).
+// Helper-side host for KeepAwake (wired into Agent.cs). Everything that touches the card or the firmware runs on one worker at a time,
+// never on the helper's window thread.
 internal static class KeepAwakeHost
 {
     static readonly object Gate = new();
-    static KeepAwake current;
-    static bool subscribed;
+    static KeepAwake current; // only on the worker
+    static bool subscribed, wanted, recovered, integrated;
+    static System.Threading.Timer minute;
+    static Task tail = Task.CompletedTask;
 
-    internal static KeepAwake Current { get { lock (Gate) return current; } }
+    static string Marker => Path.Combine(Settings.Dir, "keepawake.pinned");
+    static bool OnMains => System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
 
-    internal static void Use(ThermalsSettings.Values values, IKeepAwakeDriver driver = null)
+    static Task Post(Func<Task> work)
+    {
+        lock (Gate)
+            return tail = tail.ContinueWith(async _ =>
+            {
+                try { await work().ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or ExternalException) { }
+            }, TaskScheduler.Default).Unwrap();
+    }
+
+    internal static void Use(ThermalsSettings.Values values)
     {
         var cfg = KeepAwakeSettings.From(values);
         lock (Gate)
         {
-            if (!cfg.Enabled)
-            {
-                StopLocked();
-                return;
-            }
-            current ??= new KeepAwake(driver);
-            if (!subscribed)
-            {
-                SystemEvents.PowerModeChanged += OnPowerModeChanged;
-                subscribed = true;
-            }
-            bool mains = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            current.Update(cfg, mains, isIntegratedOnly: false);
+            // A performance state left by a helper that was ended goes back at the first start, also with the switch off.
+            if (!cfg.Enabled && !wanted && (recovered || !File.Exists(Marker))) { recovered = true; return; }
+            recovered = true;
+            wanted = cfg.Enabled;
+            if (wanted && !subscribed) { SystemEvents.PowerModeChanged += OnPowerModeChanged; subscribed = true; }
+            else if (!wanted && subscribed) { SystemEvents.PowerModeChanged -= OnPowerModeChanged; subscribed = false; }
+            if (wanted) minute ??= new System.Threading.Timer(_ => _ = Post(CheckAsync), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+            else { minute?.Dispose(); minute = null; }
         }
-        _ = RefreshIntegratedModeAsync();
+        _ = Post(async () =>
+        {
+            current ??= new KeepAwake();
+            if (!cfg.Enabled) { current.Dispose(); current = null; return; }
+            await ReadModeAsync().ConfigureAwait(false);
+            current.Update(cfg, OnMains, integrated);
+        });
     }
 
+    /// The helper ends: the card's own power management returns first (at most three seconds).
     internal static void Stop()
     {
-        lock (Gate) StopLocked();
-    }
-
-    static void StopLocked()
-    {
-        if (subscribed)
+        lock (Gate)
         {
-            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-            subscribed = false;
+            if (subscribed) { SystemEvents.PowerModeChanged -= OnPowerModeChanged; subscribed = false; }
+            minute?.Dispose(); minute = null;
+            wanted = false;
         }
-        current?.Dispose();
-        current = null;
+        Post(() => { current?.Dispose(); current = null; return Task.CompletedTask; }).Wait(TimeSpan.FromSeconds(3));
     }
 
     static void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
-        var inst = Current;
-        if (inst == null) return;
-        if (e.Mode == PowerModes.Suspend)
-            inst.SetSuspended(true);
-        else if (e.Mode == PowerModes.Resume)
+        switch (e.Mode)
         {
-            inst.SetSuspended(false);
-            bool mains = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            inst.SetPowerSource(mains);
-            _ = RefreshIntegratedModeAsync();
-        }
-        else if (e.Mode == PowerModes.StatusChange)
-        {
-            bool mains = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            inst.SetPowerSource(mains);
+            // Before Windows sleeps, so it is waited for shortly.
+            case PowerModes.Suspend: Post(() => { current?.SetSuspended(true); return Task.CompletedTask; }).Wait(TimeSpan.FromSeconds(1)); break;
+            case PowerModes.Resume: _ = Post(async () => { await ReadModeAsync().ConfigureAwait(false); current?.SetIntegratedOnly(integrated); current?.SetPowerSource(OnMains); current?.SetSuspended(false); }); break;
+            case PowerModes.StatusChange: _ = Post(() => { current?.SetPowerSource(OnMains); return Task.CompletedTask; }); break;
         }
     }
 
-    static async Task RefreshIntegratedModeAsync()
+    static async Task CheckAsync()
     {
-        try
-        {
-            var info = await LaptopClient.StatusAsync(CancellationToken.None).ConfigureAwait(false);
-            bool integrated = info?.Feature("graphics")?.State == "integrated";
-            Current?.SetIntegratedOnly(integrated);
-        }
-        catch { }
+        await ReadModeAsync().ConfigureAwait(false);
+        current?.SetIntegratedOnly(integrated);
+        current?.CheckDeviceHealth();
+    }
+
+    /// Integrated only must be able to turn the card off, so nothing is held then. Without an answer the last known mode stays.
+    static async Task ReadModeAsync()
+    {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try { if ((await LaptopClient.StatusAsync(cancel.Token).ConfigureAwait(false))?.Feature("graphics")?.State is { } state) integrated = state == "integrated"; }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException) { }
     }
 }
 
@@ -430,10 +416,11 @@ internal sealed unsafe class D3D11KeepAwakeDriver : IKeepAwakeDriver
         return NvapiNative.SetPStateLock(gpu, target);
     }
 
-    public void ResetAutomaticState()
+    /// A card that is not there keeps no pin.
+    public bool ResetAutomaticState()
     {
         IntPtr gpu = NvapiNative.GetLaptopGpu();
-        if (gpu != IntPtr.Zero) NvapiNative.ResetDynamicPerformanceStates(gpu);
+        return gpu == IntPtr.Zero || NvapiNative.ResetDynamicPerformanceStates(gpu);
     }
 
     public void Dispose() => StopHold();

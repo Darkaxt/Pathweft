@@ -54,8 +54,10 @@ public partial class MainWindow
     {
         VerifyThermalsLearning40(check);
         VerifyRtss48(check);
+        VerifyOsd238(check);
         await VerifyBattery237Async(check);
         await VerifyAboutAndHwinfo237Async(check);
+        await VerifyKeysAndNotices238Async(check);
         await VerifyGraphics238Async(check);
         await VerifyModes238Async(check);
         await VerifyFirmware54Async(check);
@@ -129,10 +131,11 @@ public partial class MainWindow
         // THERM-36, THERM-37: no drives until the drive checks write some.
         File.WriteAllText(DrivesFake(root), "[]");
         ThermalsHost.DrivesEvery = TimeSpan.FromSeconds(1);
+        string framesFake = Path.Combine(root, "frames-fake.txt");
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root), "--drives-fake", DrivesFake(root), "--laptop-host-fake", LaptopHostFake(root) }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root), "--drives-fake", DrivesFake(root), "--laptop-host-fake", LaptopHostFake(root), "--frames-fake", framesFake }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -658,6 +661,7 @@ public partial class MainWindow
             // THERM-36, THERM-37: the drive watch's parsers and baseline, then the console service's watch on the fake drives.
             VerifyDriveData(check);
             await VerifyDriveWatch(root, ThermalsHost.Current, (done, ms) => UntilAsync(done, ms), check);
+            await VerifyFramesService238Async(framesFake, check);
 
             ThermalsHost.Stop();
             check(ThermalsHost.Current == null, "THERM-05 the helper's thermals end with it");

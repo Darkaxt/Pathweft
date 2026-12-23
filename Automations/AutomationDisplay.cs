@@ -54,6 +54,7 @@ internal static class AutomationDisplay
             return null;
         }
 #endif
+        if (Thermals.DisplayActions.IsDynamicRateActive()) return Thermals.DisplayActions.SetRate(rate);
         if (TargetDisplay() is not { } d || Mode(d.Device, Current) is not { } mode) return "No active display was found.";
         if (mode.Frequency == rate) return null;
         mode.Frequency = rate;

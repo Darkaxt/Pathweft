@@ -65,12 +65,12 @@ public partial class MainWindow
     sealed class FakeKeepAwakeDriver : IKeepAwakeDriver
     {
         internal readonly List<string> Calls = [];
-        internal bool Usable = true;
-        public bool StartHold() { Calls.Add("start"); return true; }
+        internal bool Usable = true, Starts = true;
+        public bool StartHold() { Calls.Add("start"); return Starts; }
         public void StopHold() => Calls.Add("stop");
         public bool IsDeviceUsable() => Usable;
         public bool ApplyPinMode(KeepAwakePinMode mode) { Calls.Add("pin:" + mode); return true; }
-        public void ResetAutomaticState() => Calls.Add("reset");
+        public bool ResetAutomaticState() { Calls.Add("reset"); return true; }
         public void Dispose() => Calls.Add("dispose");
     }
 
@@ -117,6 +117,8 @@ public partial class MainWindow
         reader.Next = new GraphicsCardStatus(GraphicsCardState.Unknown, "P0", null, @"PCI\VEN_10DE&DEV_28A0",
             [new(42, "sample.exe", @"C:\Games\sample.exe", GpuPreference.HighPerformance)], true, true);
         await view.RefreshAsync();
+        check(!SystemGraphicsCardActions.MatchesStartTime(null, DateTime.UtcNow) && !SystemGraphicsCardActions.MatchesStartTime(DateTime.UtcNow, null),
+            "GPU-02 a program whose start time Windows does not say is never taken for the listed one");
         check(!view.CloseButtonVisibleForVerification && !view.RestartButtonVisibleForVerification,
             "GPU-02 failed display query (unknown) hides Close programs and Restart card");
 
@@ -175,6 +177,15 @@ public partial class MainWindow
         var driver = new FakeKeepAwakeDriver();
         try
         {
+            var weak = new FakeKeepAwakeDriver { Starts = false };
+            using (var later = new KeepAwake(weak, marker + ".2"))
+            {
+                later.Update(new KeepAwakeSettings(true, false, KeepAwakePinMode.None), isOnMainsPower: true);
+                bool before = later.IsHolding;
+                weak.Starts = true;
+                later.CheckDeviceHealth();
+                check(!before && later.IsHolding, "GPU-03 a hold that failed at first is tried again at the next check");
+            }
             using (var keepAwake = new KeepAwake(driver, marker))
             {
                 check(!File.Exists(marker) && driver.Calls.Contains("reset"),

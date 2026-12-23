@@ -15,7 +15,8 @@ internal static class ThermalsSettings
     internal const string FnHoldKey = "fnhold", LightScreenKey = "lightscreen", KeyLayoutKey = "keylayout", BoostFloorKey = "boostfloor", BoostTargetKey = "boosttarget", BoostWhiteKey = "boostwhite", BoostBrightKey = "boostbright";
     internal const string HwinfoKey = "hwinfo", BatterySinceStartKey = "batterysincestart", WarrantyStartKey = "warrantystart", WarrantyEndKey = "warrantyend";
     internal const string KeepAwakeKey = "keepawake", KeepAwakeBatteryKey = "keepawakebattery", KeepAwakePinKey = "keepawakepin";
-    internal const string ExcludedRatesKey = "excludedrates", SyncBrightnessKey = "syncbrightness";
+    internal const string ExcludedRatesKey = "excludedrates", SyncBrightnessKey = "syncbrightness", GameBalanceKey = "gamebalance";
+    internal const string TempUnitKey = "tempunit";
 
     internal static readonly string[] DefaultMetrics = ["cpu.temp", "cpu.load", "gpu.temp", "gpu.load", "cooler.speed"];
 
@@ -38,9 +39,13 @@ internal static class ThermalsSettings
         string KeyLayout = "",
         // LN-23..LN-25: battery on-battery-since switch, cached warranty dates (never the serial number), HWiNFO sensors.
         bool BatterySinceStart = false, string WarrantyStart = "", string WarrantyEnd = "", bool Hwinfo = false,
+        // OSD-02: display temperature unit ("c" or "f"; changes display only).
+        bool Fahrenheit = false,
         // GPU-03, MODE-03, MODE-04: keep dGPU awake, left-out refresh rates, brightness sync across power plans.
         bool KeepAwake = false, bool KeepAwakeBattery = false, string KeepAwakePin = "",
-        string ExcludedRates = "", bool SyncBrightness = false)
+        string ExcludedRates = "", bool SyncBrightness = false,
+        // MODE-01: the helper reports the running game to the service (a copy of the service's own switch).
+        bool GameBalance = false)
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -80,11 +85,13 @@ internal static class ThermalsSettings
             map.TryGetValue(WarrantyStartKey, out var ws) ? ws : "",
             map.TryGetValue(WarrantyEndKey, out var we) ? we : "",
             Bool(HwinfoKey, false),
+            map.TryGetValue(TempUnitKey, out var tu) && tu.Equals("f", StringComparison.OrdinalIgnoreCase),
             Bool(KeepAwakeKey, false),
             Bool(KeepAwakeBatteryKey, false),
             map.TryGetValue(KeepAwakePinKey, out var pin) && pin is "lowest" or "highest" ? pin : "",
             map.TryGetValue(ExcludedRatesKey, out var exRates) ? exRates : "",
-            Bool(SyncBrightnessKey, false));
+            Bool(SyncBrightnessKey, false),
+            Bool(GameBalanceKey, false));
         // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
         string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }
