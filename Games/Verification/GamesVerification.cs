@@ -234,6 +234,7 @@ public partial class MainWindow
         check(GamePictures.ReadsForVerification == reads, "GAME-08: shown again, the files are not read again");
         Left.SetView(PaneView.ViewMode.IconsL);
         check(await Until(() => Row("comet.iso").Thumb is BitmapSource { PixelHeight: >= 32 } b && b.PixelWidth == b.PixelHeight * 3 && Pixel(b, 10, 10) is var p && p[1] > 200 && p[0] < 60 && p[2] < 60), "GAME-08: in large tiles a GameCube disc shows its banner");
+        check(await Until(() => Row("comet.iso").IsReadOnly && Row("other.iso").IsReadOnly) && ReferenceEquals(Row("comet.iso").DisplayThumb, Row("comet.iso").Thumb) && !ReferenceEquals(Row("other.iso").DisplayThumb, Row("other.iso").Thumb), "GAME-08: in its own colors, although a disc image cannot be changed; the icon of a type is gray then");
         check(await Until(() => Row("orbit.3dsx").Thumb is BitmapSource { PixelWidth: > 48 } b && b.PixelWidth % 48 == 0), "GAME-08: and a 3DS file its icon, larger");
         LaptopPicture(this, (int)ActualWidth, (int)ActualHeight, "game-tiles");
         Left.SetView(PaneView.ViewMode.Details);

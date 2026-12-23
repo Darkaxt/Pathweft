@@ -1326,6 +1326,43 @@
         }
       },
       "selected_files": {}
+    },
+    {
+      "id": "ZstdSharp.Port",
+      "version": "0.8.6",
+      "package_sha512": "iP4jVLQoQmUjMU88g1WObiNr6YKZGvh4aOXn3yOJsHqZsflwRsxZPcIBvNXgjXO3vQKSLctXGLTpcBPLnWPS8A==",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/oleg-st/ZstdSharp.git",
+        "branch": "refs/heads/master",
+        "commit": "f475a7d4746d305094fbb09563cb0fcb167bec18"
+      },
+      "license": {
+        "type": "expression",
+        "text": "MIT"
+      },
+      "project_url": "https://github.com/oleg-st/ZstdSharp",
+      "targets": {
+        "net10.0-windows10.0.19041.0": {
+          "compile": {
+            "lib/net9.0/ZstdSharp.dll": {}
+          },
+          "runtime": {
+            "lib/net9.0/ZstdSharp.dll": {}
+          }
+        },
+        "net10.0-windows10.0.19041.0/win-x64": {
+          "compile": {
+            "lib/net9.0/ZstdSharp.dll": {}
+          },
+          "runtime": {
+            "lib/net9.0/ZstdSharp.dll": {}
+          }
+        }
+      },
+      "selected_files": {
+        "lib/net9.0/ZstdSharp.dll": "213733a14b58ec1e0e19be2831fecf0299e8c6391b25413828b78e615106b669"
+      }
     }
   ]
 }

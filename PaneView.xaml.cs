@@ -137,8 +137,8 @@ public partial class Entry : INotifyPropertyChanged
     ImageSource thumb;
     public ImageSource Thumb { get => thumb; set { thumb = value; grayThumb = null; Changed(nameof(Thumb)); Changed(nameof(DisplayThumb)); Changed(nameof(NoThumb)); } }
     ImageSource grayThumb, graySmallIcon;
-    public ImageSource DisplayThumb => IsReadOnly ? grayThumb ??= ReadOnlyIcons.Gray(thumb) : thumb;
-    public ImageSource DisplaySmallIcon => IsReadOnly ? graySmallIcon ??= ReadOnlyIcons.Gray(smallIcon) : smallIcon;
+    public ImageSource DisplayThumb => IsReadOnly && !Games.GamePictures.Own(thumb) ? grayThumb ??= ReadOnlyIcons.Gray(thumb) : thumb; // a game's picture keeps its colors: the badge says the rest
+    public ImageSource DisplaySmallIcon => IsReadOnly && !Games.GamePictures.Own(smallIcon) ? graySmallIcon ??= ReadOnlyIcons.Gray(smallIcon) : smallIcon;
     string readOnlyReason = "";
     public string ReadOnlyReason
     {

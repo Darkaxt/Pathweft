@@ -73,7 +73,12 @@ internal static class GamePictures
         }
         // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
         catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+        if (picture != null) own.AddOrUpdate(picture, known);
         if (known.Count >= MostKnown) known.Clear();
         return known[key] = picture;
     }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> own = [];
+    /// A picture out of a game file, not the icon of a type.
+    internal static bool Own(ImageSource image) => image != null && own.TryGetValue(image, out _);
 }
