@@ -41,6 +41,16 @@ internal sealed class PowerPlanCard : Border
     readonly Button undoButton = new() { Content = "Undo", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     readonly TextBlock statusText = new() { FontSize = 11, Margin = new(0, 6, 0, 0), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
     readonly Grid processorGrid = new() { Margin = new(0, 4, 0, 0) };
+    // The process list stays in sight until the values are asked for; they stay open until Pathweft closes.
+    static bool opened;
+    readonly StackPanel processorRows = new() { Margin = new(0, 4, 0, 0) };
+    readonly Button moreButton = new() { Margin = new(0, 0, 8, 0) };
+    void ShowProcessor()
+    {
+        processorRows.Visibility = opened ? Visibility.Visible : Visibility.Collapsed;
+        moreButton.Content = opened ? "Hide processor settings" : "Processor settings";
+    }
+
     readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(5) };
 
     Guid? activePlanId;
@@ -53,6 +63,7 @@ internal sealed class PowerPlanCard : Border
     internal bool UndoVisibleForVerification => undoButton.Visibility == Visibility.Visible;
     internal ComboBox PlanBoxForVerification => planBox;
     internal ComboBox MaxAcForVerification => maxAc;
+    internal void OpenForVerification(bool open) { opened = open; ShowProcessor(); }
     internal Task UndoForVerification() => UndoAsync();
 #endif
 
@@ -91,11 +102,14 @@ internal sealed class PowerPlanCard : Border
         undoButton.Click += async (_, _) => await UndoAsync();
 
         var root = new StackPanel();
-        root.Children.Add(MakeChoiceRow("Power plan", planBox));
-        root.Children.Add(new TextBlock { Text = "Processor", FontWeight = FontWeights.SemiBold, Margin = new(0, 8, 0, 4) });
+        root.Children.Add(MakeChoiceRow("Power plan", planBox, moreButton));
         BuildProcessorGrid();
-        root.Children.Add(processorGrid);
-        root.Children.Add(undoButton);
+        processorRows.Children.Add(processorGrid);
+        processorRows.Children.Add(undoButton);
+        root.Children.Add(processorRows);
+        moreButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        moreButton.Click += (_, _) => { opened = !opened; ShowProcessor(); };
+        ShowProcessor();
         root.Children.Add(statusText);
         Child = root;
 
@@ -308,13 +322,16 @@ internal sealed class PowerPlanCard : Border
         return c;
     }
 
-    static Grid MakeChoiceRow(string label, FrameworkElement control)
+    static Grid MakeChoiceRow(string label, FrameworkElement control, FrameworkElement beside)
     {
         var row = new Grid { Margin = new(0, 2, 0, 4) };
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
-        Grid.SetColumn(control, 1);
+        Grid.SetColumn(beside, 1);
+        row.Children.Add(beside);
+        Grid.SetColumn(control, 2);
         row.Children.Add(control);
         return row;
     }

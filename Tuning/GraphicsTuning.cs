@@ -240,9 +240,9 @@ internal sealed unsafe class NvidiaTuner : IGraphicsTuner
             return false;
         }
         bool ok = Apply(GraphicsTune.Zero);
-        bool freed = SetVoltageLock(gpu, 0, false);
+        SetVoltageLock(gpu, 0, false);
         Current = ReadCurrent(gpu);
-        return ok && freed;
+        return ok && Current.VoltageFixedMv == 0; // a card that knows no such lock refuses to free it
     }
 
     static bool TryGetReadyGpu(out IntPtr gpu, out GraphicsTunerState state)
@@ -455,13 +455,14 @@ internal sealed unsafe class NvidiaTuner : IGraphicsTuner
         return NvapiTuning.SetClockBoostLock(gpu, ref lockInfo) == NvapiTuning.NvapiOk;
     }
 
-    static GraphicsTune ReadCurrent(IntPtr gpu)
+    /// After Ranges.
+    GraphicsTune ReadCurrent(IntPtr gpu)
     {
         int core = 0, memory = 0, voltageLock = 0, voltageCap = 0;
         var (graphicsRange, memoryRange) = GetCurveRanges(gpu);
         if (graphicsRange is { } gr && TryReadCurvePoints(gpu, out var points, out int ver) && TryReadCurveDeltas(gpu, ver, out var deltas))
         {
-            core = GraphicsCurveMath.ReadSettableDeltaMhz(deltas, gr) ?? 0;
+            core = (GraphicsCurveMath.ReadSettableDeltaMhz(deltas, gr) ?? 0) / GraphicsCurveMath.ComputeClockMultiplier(ver, gr.MaxKhz, (Ranges.CoreMhz?.Max ?? 0) * 1000);
             if (memoryRange is { } mr)
                 memory = GraphicsCurveMath.ReadSettableDeltaMhz(deltas, mr) ?? 0;
             voltageCap = GraphicsCurveMath.ReadVoltageCapMv(points, deltas, gr);

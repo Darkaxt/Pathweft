@@ -54,6 +54,8 @@ public partial class MainWindow
             var box = card.PlanBoxForVerification; var max = card.MaxAcForVerification;
             bool filled = await Soon(() => box.Items.Count == 2 && max.SelectedItem != null);
             check(filled && plans.ActivateCalls == 0 && plans.Values.SequenceEqual(before) && !card.UndoVisibleForVerification, "TUNE-01, TUNE-03 the card shows the plans and Windows' own values and writes nothing by itself");
+            LoosePicture(card, 760, "tuning-plans-closed");
+            card.OpenForVerification(true);
             LoosePicture(card, 760, "tuning-plans"); LoosePicture(card, 420, "tuning-plans-narrow");
             box.SelectedIndex = 1;
             bool active = await Soon(() => plans.ActiveId == FastPlan);
@@ -71,7 +73,7 @@ public partial class MainWindow
             plans.RefuseValues = true; max.SelectedIndex = 10;
             check(await Soon(() => card.StatusTextForVerification.Contains("refused")), "TUNE-03 a refused value is said");
         }
-        finally { card.SetActive(false); }
+        finally { card.OpenForVerification(false); card.SetActive(false); }
     }
 
     async Task VerifyGraphicsTune240(Action<bool, string> check)
