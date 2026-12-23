@@ -187,7 +187,7 @@ public partial class MainWindow
         string stopped;
         using (File.Open(Path.Combine(to, "notices.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
             stopped = Refusal(() => SettingsBackup.Apply(to, new() { ["settings.txt"] = "theme=blue", ["notices.json"] = "{}" }));
-        check(stopped?.StartsWith("Nothing was changed", StringComparison.Ordinal) == true && File.ReadAllText(Path.Combine(to, "settings.txt")) == held && File.ReadAllText(Path.Combine(to, "notices.json")) == "{\"on\":true}", "MOVE-03 when one file cannot be written, all are put back: " + stopped);
+        check(stopped?.StartsWith("Nothing was changed", StringComparison.Ordinal) == true && File.ReadAllText(Path.Combine(to, "settings.txt")) == held && File.ReadAllText(Path.Combine(to, "notices.json")) == "{\"on\":true}" && !Directory.EnumerateFiles(to, "*.restore").Any(), "MOVE-03 when one file cannot be written, all are put back: " + stopped);
 
         string Broken(string text) { string path = Path.Combine(root, "broken.json"); File.WriteAllText(path, text); return Refusal(() => SettingsBackup.Read(path)); }
         string whole = File.ReadAllText(file);
@@ -241,7 +241,7 @@ public partial class MainWindow
         AutomationStore.Write(new(true, []));
         SpecialKeyStore.Write(new(true, [new(SpecialKeys.FnN, "none", null)]));
         MacroStore.Write(new(true, [new(5, [new(MacroEventKind.KeyDown, 0, 70)])]));
-        NoticeSettings.Write(new());
+        NoticeSettings.Write(new(Kinds: new() { ["special_keys"] = false })); // the toolkit's file does not name it, so it stays off
         OsdSettings.Update(c => new());
         AutomationImport.FolderForVerification = folder;
         try

@@ -163,6 +163,8 @@ public partial class MainWindow
             {
                 Directory.CreateDirectory(pictures);
                 Notices.NoticeSettings.Write(new Notices.NoticeData(On: true));
+                Macros.MacroStore.Write(new(true, [new(0, [new(Macros.MacroEventKind.KeyDown, 0, 0x41), new(Macros.MacroEventKind.KeyUp, 50, 0x41)])]));
+                settings.MacrosHost.Content = null;
                 settings.NoticesHost.Content = null; // built anew with the switch on
                 Overlay.OsdSettings.Update(c => c with { Enabled = true });
                 foreach (var page in settings.PageEntries)
@@ -180,6 +182,7 @@ public partial class MainWindow
                 await S1Verification.Snapshot(settings, pictures, "settings-search");
                 settings.SettingsSearchBox.Text = "";
                 Notices.NoticeSettings.Write(new Notices.NoticeData());
+                Macros.MacroStore.Write(new(false, []));
                 Overlay.OsdSettings.Update(c => c with { Enabled = false });
             }
         }
