@@ -271,7 +271,6 @@ public partial class SettingsWindow
         {
             var rect = new Rect(new Point(-3, -2), new Size(AdornedElement.RenderSize.Width + 6, AdornedElement.RenderSize.Height + 4));
             var pen = new Pen(stroke, 2);
-            pen.Freeze();
             dc.DrawRoundedRectangle(null, pen, rect, 5, 5);
         }
     }
