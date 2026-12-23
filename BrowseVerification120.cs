@@ -7,6 +7,16 @@ public partial class MainWindow
 {
     // S120: CORE-44 (the shown folder moved, deleted or renamed outside Pathweft) and CORE-45 (type-to-find
     // extends one name prefix by the keys' own timestamps).
+    static System.Windows.Controls.TextBox RenameField(System.Windows.DependencyObject from)
+    {
+        for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(from);i++)
+        {
+            var child=System.Windows.Media.VisualTreeHelper.GetChild(from,i);
+            if(child is System.Windows.Controls.TextBox{IsVisible:true,Tag:Entry{Renaming:true}} box)return box;
+            if(RenameField(child) is { } inner)return inner;
+        }
+        return null;
+    }
     internal async Task VerifyBrowse120(string root,Action<bool,string> check)
     {
         SetSinglePane(true);SetActive(Left);
@@ -46,6 +56,27 @@ public partial class MainWindow
         Directory.Delete(deleted,true);
         bool gone=await Until(()=>string.Equals(Left.Dir.TrimEnd('\\'),parent,StringComparison.OrdinalIgnoreCase)&&!Left.Items.Any(e=>e.Name=="deleted"));
         check(gone,"CORE-44: a shown folder deleted outside Pathweft is noticed and the pane shows its parent");
+
+        // BROWSE-18: the right-click menu of a text field takes the focus without ending the edit.
+        static void RightPress(System.Windows.Controls.TextBox box)=>box.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Right){RoutedEvent=UIElement.PreviewMouseRightButtonDownEvent});
+        static void FocusTo(System.Windows.Controls.TextBox box,System.Windows.IInputElement to)=>box.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,0,box,to){RoutedEvent=System.Windows.Input.Keyboard.LostKeyboardFocusEvent});
+        Left.EditPath();var address=Left.FilterBox;RightPress(address);
+        var fieldMenu=address.ContextMenu;
+        check(fieldMenu?.Items.OfType<System.Windows.Controls.MenuItem>().Select(i=>i.Header as string).SequenceEqual(["Cut","Copy","Paste","Select all"])==true
+            &&fieldMenu.GetType()==typeof(System.Windows.Controls.ContextMenu),"BROWSE-18: a text field's right-click menu is Pathweft's own, with Cut, Copy, Paste and Select all");
+        FocusTo(address,fieldMenu);
+        check(address.IsVisible&&address.Text.TrimEnd('\\')==Left.Dir.TrimEnd('\\')&&address.SelectedText==address.Text,"BROWSE-18: opening that menu keeps the address box open with its text selected");
+        Left.List.Focus();fieldMenu.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.ContextMenu.ClosedEvent));
+        check(await Until(()=>!address.IsVisible,3000),"BROWSE-18: the address box closes when the focus is elsewhere after the menu");
+        string kept=Directory.CreateDirectory(Path.Combine(root,"browse-120 rename")).FullName;File.WriteAllText(Path.Combine(kept,"before.txt"),"x");
+        await S1Verification.Navigate(Left,kept);
+        var renaming=Left.Items.Single(e=>e.Name=="before.txt");Left.List.SelectedItem=renaming;Left.BeginRename();
+        System.Windows.Controls.TextBox renameField=null;
+        await Until(()=>(renameField=RenameField(Left.List))!=null,3000);
+        RightPress(renameField);FocusTo(renameField,renameField.ContextMenu);
+        check(renaming.Renaming,"BROWSE-18: opening that menu does not end renaming a file");
+        FocusTo(renameField,Left.List);
+        check(!renaming.Renaming,"BROWSE-18: leaving the name for the list still ends the rename");
 
         // CORE-45: type-to-find.
         string names=Directory.CreateDirectory(Path.Combine(root,"browse-120 names")).FullName;

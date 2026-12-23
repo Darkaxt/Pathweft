@@ -6,6 +6,7 @@
 - **Battery**: a card of its own in Performance on any laptop, with charge, watts in or out, time left, health, cycles and since when you have been on battery. On Lenovo laptops also its temperature and its manufacture and first use dates.
 - **About this laptop** (Settings → Laptop): model, machine type, BIOS, the serial number behind **Show**, and **Check warranty**, which asks before it sends the serial number to Lenovo.
 - **Sensors for HWiNFO** (Settings → Thermals, off): fan speeds and the battery's temperature as sensors in HWiNFO64.
+- **Right click while typing**: the address bar and a file's new name stay open when you right-click to cut, copy or paste, and that menu now looks like Pathweft's others.
 - **Slow drives, the rest**: renaming, new folders and files, grouping into a folder, Undo, Compress, renaming several files and the text editor wait for a slow or sleeping drive in the background. The window stays usable.
 
 ## 1.1.266 | 2026-12-23 | Safer with your files, your devices and other PCs

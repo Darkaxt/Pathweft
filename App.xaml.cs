@@ -254,6 +254,7 @@ public partial class App : Application
     {
         if (e.Args.Contains("--selftest")) { Shutdown(SelfTest()); return; }
         MenuIcons.Register(); // MENU-12: every Pathweft menu command has an icon
+        TextMenu.Register(); // BROWSE-18
         // MCP-11: the MCP server's review windows run on an App of their own (McpReview.Ui), whose dispatcher still raises
         // Startup; that App hosts only the review windows, never the main window, indexing or the Control D collector.
         if (e.Args.Contains("--performance-mcp") || McpReview.IsReviewThread) { base.OnStartup(e); return; }

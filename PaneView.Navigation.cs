@@ -524,7 +524,11 @@ public partial class PaneView : UserControl
         }
         e.Handled = true;
     }
-    void PathBox_Lost(object s, KeyboardFocusChangedEventArgs e) => EndEditPath();
+    void PathBox_Lost(object s, KeyboardFocusChangedEventArgs e)
+    {
+        if (TextMenu.Took(s, e, EndEditPath)) Suggest.IsOpen = false; // BROWSE-18: its own Cut, Copy, Paste menu
+        else EndEditPath();
+    }
 
     void Back_Click(object s, RoutedEventArgs e) { FocusKeepingRow(); Back(); }
     void Fwd_Click(object s, RoutedEventArgs e) { FocusKeepingRow(); Forward(); }

@@ -33,6 +33,7 @@ internal static class MenuIcons
         ["Run with PowerShell"] = "\uE768",
         ["Run as administrator"] = "\uE7EF",
         ["Edit"] = "\uE70F",
+        ["Select all"] = "\uE8B3",
         ["Edit…"] = "\uE70F",
         ["Edit with Notepad++"] = "\uE70F",
         ["Compare in editor"] = "\uE89A",

@@ -1634,7 +1634,11 @@ public partial class PaneView : UserControl
 
     // Clicking away keeps the new name, as Explorer does. The keyboard stays where it went (the other pane,
     // the sidebar): it is not pulled back to the list.
-    void Rename_Done(object s, KeyboardFocusChangedEventArgs e) => Finish((TextBox)s, commit: true, refocus: false);
+    void Rename_Done(object s, KeyboardFocusChangedEventArgs e)
+    {
+        void Done() => Finish((TextBox)s, commit: true, refocus: false);
+        if (!TextMenu.Took(s, e, Done)) Done();
+    }
 
     void Finish(TextBox box, bool commit, bool refocus = true)
     {
