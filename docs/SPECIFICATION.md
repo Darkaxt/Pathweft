@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.227 - 2026-12-23. Owner: Darkaxt.
+Version 1.228 - 2026-12-23. Owner: Darkaxt.
+
+### The rest of Lenovo Legion Toolkit (S238)
+
+Spec 1.228 adds KEY-01 to KEY-04, OSD-01 to OSD-04, GPU-01 to GPU-05, MODE-01 to MODE-04, MOVE-01 to MOVE-05 and TK-01 in [TOOLKIT.md](TOOLKIT.md): special keys, macros, notices, the on-screen display, the graphics card, presets, refresh rate and brightness, Lenovo's own programs, import, backup and command line.
 
 ### Pathweft on other PCs (S241)
 
