@@ -12,7 +12,7 @@ static class Program
     internal static string Executable=>Path.Combine(AppContext.BaseDirectory,"Pathweft.exe");
     /// The folder of a portable copy: the exe's own, when a portable.txt sits beside it (the portable zip has one).
     /// Before PipeName, which reads it: static fields start in the order they are written.
-    internal static readonly string PortableDir = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? AppContext.BaseDirectory.TrimEnd('\\') : null;
+    internal static readonly string PortableDir = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? StartupStorage.NormalizePortableDir(AppContext.BaseDirectory) : null;
 
     // a test copy (PATHWEFT_PROFILE) gets a single instance per profile folder, so two test copies don't hand off to each
     // other. Read from the environment here, not from Settings, whose types would load WPF.
@@ -354,22 +354,9 @@ public partial class App : Application
         {
             listening = Listen();
         }
-        Settings.Load(); // before any window: the panes read column widths while being built
+        // PC-06, PC-07: profile resolution, settings load and bulk storage setup share one retryable handler.
+        if (!StartupStorage.Initialize(hidden)) { Shutdown(1); return; }
         ShellIdentity.Apply(); // stable process/shortcut identity, before creating any HWND
-        if(Settings.Profile==null)
-        {
-            // This app and its children own their runtime scratch on the data drive.
-            // Explicit verification profiles keep their caller's isolated scratch.
-            string runtimeTemp;
-            try{runtimeTemp=Directory.CreateDirectory(Path.Combine(DataFolder.Bulk,"Temp")).FullName;}
-            catch(Exception error)when(error is IOException or UnauthorizedAccessException)
-            {
-                // A chosen data drive that is missing (an unplugged external disk): say so instead of crashing.
-                if(!hidden)MessageBox.Show(error.Message+"\n\nReconnect the drive, or edit data-root.txt in "+Settings.Dir+".","Pathweft",MessageBoxButton.OK,MessageBoxImage.Error);
-                Shutdown(1);return;
-            }
-            Environment.SetEnvironmentVariable("TEMP",runtimeTemp);Environment.SetEnvironmentVariable("TMP",runtimeTemp);
-        }
         // LAUNCH-01: an installed copy started by the earlier Run value moves to the logon task.
         _ = Task.Run(()=>{try{StartupTasks.MigrateRunValue();}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or System.Security.SecurityException){}});
         string folderUpgradeIssue=null;

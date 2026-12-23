@@ -15,8 +15,9 @@ public static class Settings
     // .NET may load this class before that line runs. Every path below the data folder is derived at call time too.
     public static string Dir => dir ??= Profile ?? Portable ?? DataFolder.Current;
     /// A portable copy keeps everything in Data beside the exe, so the folder can travel on a stick (Rico, 1.0.61).
-    public static readonly string Portable = Program.PortableDir is { } d ? Path.Combine(d, "Data") : null;
+    public static readonly string Portable = Program.PortableDir is { } d ? StartupStorage.ResolvePortableDataDir(d) : null;
     static string dir;
+    internal static void ResetCachedDir() => dir = null;
     internal static string FilePath => Path.Combine(Dir, "settings.txt");
 
     public static int Backdrop = 3;          // 1 solid, 2 mica, 3 acrylic
@@ -128,7 +129,7 @@ public static class Settings
 
     public static void Load()
     {
-        if (File.Exists(FilePath)) Apply(File.ReadAllLines(FilePath));
+        if (File.Exists(FilePath)) Apply(StartupStorage.ReadSettingsLines(FilePath));
     }
 
     /// Settings → Reset to defaults: these keys back to how Pathweft comes. Not saved here.
@@ -372,35 +373,34 @@ static class DataFolder
 {
     internal static readonly string New = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pathweft");
     internal static string LocationFile => Path.Combine(New, "location.txt");
-    internal static string Current => File.Exists(LocationFile) ? Path.GetFullPath(File.ReadAllText(LocationFile).Trim()) : New;
+    internal static string Current => StartupStorage.ReadLocationPointer(LocationFile, New);
     // Small settings stay in Roaming. Bulk/cache data must never silently spill
     // onto the system volume. Explicit test/portable profiles remain self-contained.
-    static readonly Lazy<string> bulk = new(() => ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null));
-    internal static string Bulk => bulk.Value;
-    internal static string ResolveBulk(string settings, bool isolated)
+    static string bulk;
+    internal static void ResetCachedBulk() => bulk = null;
+    internal static string Bulk => bulk ??= ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null);
+    internal static string ResolveAndProvision(Func<string> chooseFolder)
+        => bulk ??= ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null, chooseFolder);
+    internal static string ResolveBulk(string settings, bool isolated, Func<string> chooseFolder = null)
     {
         if (isolated) return Path.Combine(settings, "Runtime");
-        string choice = Path.Combine(settings, "data-root.txt");
-        if (!File.Exists(choice))
+        string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+        string legacy = Path.Combine(@"D:\AppData\Pathweft", sid);
+        var drives = DriveInfo.GetDrives().Select(d =>
         {
-            // First start (CORE-17, 2026-11-12): the first local data drive, or the user's local
-            // application data only when the PC has no drive besides Windows'. Recorded, so a
-            // drive added or removed later never silently moves the data elsewhere.
-            string legacy = Path.Combine(@"D:\AppData\Pathweft", System.Security.Principal.WindowsIdentity.GetCurrent().User.Value);
-            string chosen = Directory.Exists(legacy) ? legacy // installs before this rule already keep their data here
-                : DefaultBulk(Path.GetPathRoot(Environment.SystemDirectory), DriveInfo.GetDrives());
-            try { Directory.CreateDirectory(settings); File.WriteAllText(choice, chosen); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            return chosen;
-        }
-        string root = File.ReadAllText(choice).Trim();
-        if (!Path.IsPathFullyQualified(root)) throw new IOException("Pathweft's data-root.txt must name an absolute folder on a data drive.");
-        root = Path.GetFullPath(root);
-        if (Path.GetPathRoot(root).Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase)
-            && !root.TrimEnd('\\').Equals(SystemFallback, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Pathweft bulk storage must use a data drive, not the Windows system drive. Set data-root.txt in the settings folder.");
-        if (!Directory.Exists(Path.GetPathRoot(root))) throw new IOException("Pathweft's data drive is unavailable: " + Path.GetPathRoot(root));
-        return root;
+            try { return new DataDriveCandidate(d.Name, d.DriveType, d.IsReady); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { return new DataDriveCandidate(d.Name, DriveType.Unknown, false); }
+        });
+        return StartupStorage.SelectAndProvisionBulk(
+            settings,
+            Path.GetPathRoot(Environment.SystemDirectory),
+            SystemFallback,
+            sid,
+            drives,
+            StartupStorage.TryProvisionTemp,
+            chooseFolder,
+            legacy);
     }
     // Only for a PC whose sole local drive is the Windows drive.
     internal static string SystemFallback => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pathweft");
