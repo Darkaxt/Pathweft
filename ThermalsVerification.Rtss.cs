@@ -19,22 +19,22 @@ public partial class MainWindow
         view.Write(0, 0x52545353u); view.Write(4, 0x00020014u);
         view.Write(20, size); view.Write(24, start); view.Write(28, count);
         Put(start + 256, "Reserved"); Put(start + size + 256, "Foreign"); Put(start + 2 * size + 256, "Pathweft");
-        writer.Update(1000, enabled, 0);
+        writer.Update(RtssPublisher.BackoffMs - 1, enabled, 0);
         check(view.ReadInt32(32) == 0, "THERM-48 absence is quiet and a newly created mapping waits out backoff");
-        int when = 2000;
+        int when = RtssPublisher.BackoffMs;
         foreach (var (offset, bad, good) in new[] { (0, 0, 0x52545353), (4, 0x00010000, 0x00020014), (4, 0x00030000, 0x00020014), (4, -1, 0x00020014), (20, 511, size), (28, 99, count) })
         {
             view.Write(offset, bad);
             writer.Update(when, enabled, 0);
-            when += 2000;
+            when += RtssPublisher.BackoffMs;
             view.Write(offset, good);
         }
         check(view.ReadInt32(32) == 0 && Text(start + 2 * size + 256) == "Pathweft", "THERM-48 audit 186: invalid signature, unsupported major versions, entry size and array bounds leave slots unchanged");
         view.Write(36, 5);
         writer.Update(when, enabled, 0);
-        check(view.ReadInt32(36) == 5 && view.ReadInt32(32) == 0, "THERM-48 busy RTSS mapping is left alone");
+        check(view.ReadInt32(36) == 5 && view.ReadInt32(32) == 0 && writer.State != RtssPublisher.RtssState.Busy, "THERM-48 busy RTSS mapping is left alone");
         view.Write(36, 4);
-        when += 2000;
+        when += RtssPublisher.BusyMs; // a moment later, not after the long wait
         writer.Update(when, enabled, 0);
         const string zero = "<C><S>Cooler Fan: 0 RPM";
         check(Text(last) == zero && Text(last + 512) == zero && Text(last + 266752) == zero && Text(last + 256) == "Pathweft"

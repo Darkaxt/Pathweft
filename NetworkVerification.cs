@@ -42,6 +42,7 @@ public partial class MainWindow
             settings.ShowPage(SettingsWindow.SettingsPage.Index);await settle();
             check(settings.IndexChips.IsVisible&&!settings.HardwareServiceChips.IsVisible,"SETTINGS-03 File index shows the index service alone");
             settings.ShowPage(SettingsWindow.SettingsPage.Network);await settle();
+            for(int i=0;i<50&&settings.NetworkServiceStatus.IsVisible;i++){await Task.Delay(100);await settle();} // the page reads its status when it opens
             string text=settings.ServicesTextForVerification();
             check(text.Contains("Network monitor: Running · Recording")&&text.Contains($"Capture: {123456:N0} events recorded · 0 events lost · 40 ms longest delivery lag (slowest event 850 µs)")
                 &&text.Contains("Writing · last write")&&text.Contains($"{4321:N0} rows written since the service started · 12 rows waiting · 0 write errors")

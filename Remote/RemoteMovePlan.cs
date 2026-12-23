@@ -260,6 +260,7 @@ internal static class RemoteMoveEngine
         var existing = ctx.DestRemote
             ? ctx.DestFs.List(ctx.DestAt.Path, ctx.Token).GetAwaiter().GetResult().Select(i => i.Name).ToHashSet(StringComparer.Ordinal)
             : tops.Where(t => Path.Exists(Path.Combine(ctx.Destination, t))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (ctx.DestRemote) ctx.RemoteExistingCache[ctx.DestAt.Path] = existing; // listed once, not again for each file
         var clashes = tops.Where(existing.Contains).ToList();
         return clashes.Count == 0 ? false : ctx.ResolveClashes(clashes, ctx.DestRemote);
     }
@@ -323,7 +324,7 @@ internal static class RemoteMoveEngine
             item.Modified = info.LastWriteTimeUtc;
         }
         ctx.DestFs.Upload(local, target, replace, progress, ctx.Token).GetAwaiter().GetResult();
-        ctx.RemoteExistingCache.Remove(RemotePath.Parent(target));
+        if (ctx.RemoteExistingCache.TryGetValue(RemotePath.Parent(target), out var there)) there.Add(RemotePath.Name(target));
         ctx.UploadedToVerify.Add((item, target));
     }
 

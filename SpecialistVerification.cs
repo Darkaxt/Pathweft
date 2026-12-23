@@ -23,6 +23,14 @@ namespace FileExplorer;
 
 public partial class MainWindow
 {
+    // One run names every failed check: a failure is noted and the rest goes on; an exception ends only its own part.
+    static async Task EveryPart(Action<bool,string> check,params Func<Action<bool,string>,Task>[] parts)
+    {
+        var failed=new List<string>();
+        void Collect(bool passed,string criterion){try{check(passed,criterion);}catch(InvalidOperationException){failed.Add(criterion);}}
+        foreach(var part in parts)try{await part(Collect);}catch(Exception error){failed.Add(error.ToString());}
+        if(failed.Count>0)throw new InvalidOperationException(failed.Count+" failed: "+string.Join(" | ",failed));
+    }
     internal async Task VerifySpecialists13(string root, Action<bool,string> check)
     {
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="light-update"){await VerifyLightUpdate59(root,check);await VerifyUpdateOutcome68(root,check);VerifyStartSearchUsage132(check);VerifyStartRunAsAdmin184(check);VerifyStartItemMenu(check);VerifyStartPins151(check);return;}
@@ -49,12 +57,12 @@ public partial class MainWindow
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WarmSampler178();await VerifyTimeline29(root,check);await VerifyMarkers178(root,check);await VerifyRedesign179(root,check);await VerifyRedesign180(root,check);await VerifyRedesign181(root,check);return;
         }
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await VerifyNetwork106(root,check);return;}
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="thermals"){await VerifyThermals194(root,check);return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await EveryPart(check,c=>VerifyNetwork106(root,c));return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="thermals"){await EveryPart(check,c=>VerifyThermals194(root,c));return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="lights"){await VerifyLights236(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="automations"){await VerifyAutomations232(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="settings"){await VerifySettingsAsync(this,check);return;}
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="other-pcs"){await CheckFilesPcsAsync(root,check);await CheckDevicesPcsAsync(root,check);await CheckSystemPcsAsync(root,check);return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="other-pcs"){await EveryPart(check,c=>CheckFilesPcsAsync(root,c),c=>CheckDevicesPcsAsync(root,c),c=>CheckSystemPcsAsync(root,c));return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance"){await VerifyPerformance18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-ui"){await VerifyPerformancePresentation18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-native"){await VerifyPerformanceNative18(root,check);return;}

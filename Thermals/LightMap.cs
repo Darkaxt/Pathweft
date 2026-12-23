@@ -133,8 +133,10 @@ internal sealed class LightMap : FrameworkElement
 
         if (outline)
         {
-            double round = Math.Min(28, Math.Min(spanW, spanH) * scale * 0.25);
-            dc.DrawRoundedRectangle(null, borderPen, new Rect(Pad / 2, Pad / 2, spanW * scale + Pad, spanH * scale + Pad), round, round);
+            double round = Math.Min(14, Math.Min(spanW, spanH) * scale * 0.25);
+            dc.PushOpacity(0.6);
+            dc.DrawRoundedRectangle(null, new Pen(TryFindResource("Muted") as Brush ?? plainBorder, 1), new Rect(Pad / 2, Pad / 2, spanW * scale + Pad, spanH * scale + Pad), round, round);
+            dc.Pop();
         }
         for (int i = 0; i < spots.Count; i++)
         {

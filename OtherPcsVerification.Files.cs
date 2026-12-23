@@ -13,16 +13,8 @@ public partial class MainWindow
 {
     async Task CheckFilesPcsAsync(string root, Action<bool, string> check)
     {
-        await Task.CompletedTask;
-        CheckPc01(root, check);
-        CheckPc02(root, check);
-        CheckPc03(root, check);
-        CheckPc04(root, check);
-        CheckPc05(root, check);
-        CheckPc06(root, check);
-        CheckPc07(root, check);
-        CheckPc08(check);
-        CheckPc09(root, check);
+        static Func<Action<bool, string>, Task> Part(Action<Action<bool, string>> run) => c => { run(c); return Task.CompletedTask; };
+        await EveryPart(check, Part(c => CheckPc01(root, c)), Part(c => CheckPc02(root, c)), Part(c => CheckPc03(root, c)), Part(c => CheckPc04(root, c)), Part(c => CheckPc05(root, c)), Part(c => CheckPc06(root, c)), Part(c => CheckPc07(root, c)), Part(c => CheckPc08(c)), Part(c => CheckPc09(root, c)));
     }
 
     // PC-01: remote move verifies each file, keeps skipped, case siblings, unreadable, unlistable and arrived-since members.

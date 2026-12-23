@@ -9,7 +9,7 @@ internal sealed class RtssPublisher : IDisposable
 {
     const string Mapping = "RTSSSharedMemoryV2";
     const int MaxSize = 64 * 1024 * 1024;
-    internal const int BackoffMs = 30_000;
+    internal const int BackoffMs = 30_000, BusyMs = 1000;
     static readonly byte[] Owner = "Pathweft\0"u8.ToArray();
     string mapping = Mapping;
     long next, lastWrite;
@@ -17,7 +17,7 @@ internal sealed class RtssPublisher : IDisposable
     bool releasePending = true;
     long retryClearAt;
     int clearAttempts;
-    internal enum RtssState { Off, Running, NotRunning, Rejected }
+    internal enum RtssState { Off, Running, NotRunning, Rejected, Busy }
     internal RtssState State { get; private set; }
     internal bool NotRunning => State is RtssState.NotRunning or RtssState.Rejected;
     internal string StatusText => State switch
@@ -53,6 +53,7 @@ internal sealed class RtssPublisher : IDisposable
         if (text == published && now - lastWrite < 5000) return;
         var outcome = Access(text);
         if (outcome == RtssState.Running) { State = RtssState.Running; releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
+        else if (outcome == RtssState.Busy) next = now + BusyMs; // it is drawing: soon again, and nothing is said
         else { State = outcome; next = now + BackoffMs; }
     }
 
@@ -88,13 +89,13 @@ internal sealed class RtssPublisher : IDisposable
             using var file = MemoryMappedFile.OpenExisting(mapping, MemoryMappedFileRights.ReadWrite);
             using var view = file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.ReadWrite);
             if (view.Capacity is < 40 or > MaxSize) return text == null ? RtssState.Running : RtssState.Rejected;
-            return AccessView(view, text) ? RtssState.Running : RtssState.Rejected;
+            return AccessView(view, text);
         }
         catch (FileNotFoundException) { return text == null ? RtssState.Running : RtssState.NotRunning; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return RtssState.Rejected; }
     }
 
-    static unsafe bool AccessView(MemoryMappedViewAccessor view, string text)
+    static unsafe RtssState AccessView(MemoryMappedViewAccessor view, string text)
     {
         byte* ptr = null;
         view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
@@ -105,7 +106,7 @@ internal sealed class RtssPublisher : IDisposable
             uint version = view.ReadUInt32(4);
             int size = view.ReadInt32(20), start = view.ReadInt32(24), count = view.ReadInt32(28);
             if (view.ReadUInt32(0) != 0x52545353 || version >> 16 != 2 || size < 512 || start < 40 || count <= 1
-                || start + (long)size * count > bytes.Length) return text == null;
+                || start + (long)size * count > bytes.Length) return text == null ? RtssState.Running : RtssState.Rejected;
 
             ref int flags = ref *(int*)(ptr + 36);
             bool lockNeeded = version >= 0x0002000e;
@@ -116,7 +117,7 @@ internal sealed class RtssPublisher : IDisposable
                 {
                     int seen = Volatile.Read(ref flags);
                     if ((seen & 1) == 0 && Interlocked.CompareExchange(ref flags, seen | 1, seen) == seen) break;
-                    if (--attempts == 0) return false;
+                    if (--attempts == 0) return RtssState.Busy;
                     Thread.Sleep(1);
                 }
             }
@@ -143,7 +144,7 @@ internal sealed class RtssPublisher : IDisposable
                     changed = true;
                 }
                 if (changed) Interlocked.Increment(ref *(int*)(ptr + 32));
-                return text == null || selected >= 0;
+                return text == null || selected >= 0 ? RtssState.Running : RtssState.Rejected;
             }
             finally { if (lockNeeded) Interlocked.And(ref flags, ~1); }
         }
