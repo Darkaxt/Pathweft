@@ -71,7 +71,7 @@ internal sealed class SensorReader : IDisposable
     private string displaySignature;
     // Drives answer SMART queries: read their temperatures every 30 s, not every sample.
     private static readonly TimeSpan StorageEvery = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan DisplayCheckEvery = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan DisplayCheckEvery = TimeSpan.FromSeconds(30);
 
     /// THERM-31 (THRM bridge InitializeHardwareMonitor): with readGpu off the graphics cards are not opened at all, so the
     /// library never polls a laptop's sleeping card.

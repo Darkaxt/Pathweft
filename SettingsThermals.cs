@@ -229,6 +229,10 @@ public partial class SettingsWindow
     {
         var toggle = ThermalsHelperCheck("RTSS on-screen display", "rtss", v.Rtss,
             "Show the cooler fan speed in RivaTuner Statistics Server");
+        // PC-19: show RTSS status note under the switch (hidden when null) and check again at once on toggle.
+        var rtssNote = new TextBlock { FontSize = 11, Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed };
+        rtssNote.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        ThermalsRows.Children.Add(rtssNote);
         var rows = new StackPanel();
         var coordinates = new StackPanel();
         ThermalsChoice("RTSS refresh rate", "rtssinterval", v.RtssInterval,
@@ -250,10 +254,16 @@ public partial class SettingsWindow
         ThermalsRows.Children.Add(rows);
         ShowCoordinates(v.RtssCustom);
         ShowRows();
-        toggle.Checked += (_, _) => ShowRows();
-        toggle.Unchecked += (_, _) => ShowRows();
+        toggle.Checked += (_, _) => { Thermals.ThermalsHost.Current?.RefreshRtss(); ShowRows(); };
+        toggle.Unchecked += (_, _) => { Thermals.ThermalsHost.Current?.RefreshRtss(); ShowRows(); };
 
-        void ShowRows() => rows.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        void ShowRows()
+        {
+            rows.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            string note = toggle.IsChecked == true ? Thermals.ThermalsHost.Current?.RtssStatusText : null;
+            rtssNote.Text = note ?? "";
+            rtssNote.Visibility = note != null ? Visibility.Visible : Visibility.Collapsed;
+        }
         void ShowCoordinates(bool custom) => coordinates.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
         TextBox Axis(string label, string key, int value)
         {

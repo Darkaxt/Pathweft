@@ -26,6 +26,7 @@ internal sealed partial class CoolerControl
         }
         try { next.Save(path); }
         catch (IOException ex) { throw new CoolerException("Could not save the chosen cooler: " + ex.Message); }
+        if (device != null) Release(handBack: true);
         Connect(manual: true);
         return Status();
     }

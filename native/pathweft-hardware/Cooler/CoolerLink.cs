@@ -39,14 +39,123 @@ internal sealed record CoolerUnit(string UnitId, string Model, string Transport,
 internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null,
     CoolerUnit[] Units = null, string OpenedUnitId = null);
 
-/// THERM-53: link opener delegate with manual-override and BLE-allowed flags.
-internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress);
+/// THERM-53: link opener delegate with manual-override, BLE-allowed and wantedUnit (PC-11) flags.
+internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress, string wantedUnit);
 
 /// THERM-30 (THRM system_device.go device info): the HID device's own description. Serial is private to the PC.
 internal sealed record CoolerHidInfo(string Manufacturer, string ProductName, string Serial, string Release);
 
 internal static class HidCoolerLink
 {
+    /// PC-11: list present USB cooler units without opening them for control.
+    /// Groups HID interfaces of one physical device by its USB\VID_37D7 parent devnode instance ID (hashed).
+    public static CoolerUnit[] Units()
+    {
+        var byUnit = new Dictionary<string, Dictionary<ushort, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in HidPaths())
+        {
+            ushort product = 0;
+            using (var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero))
+            {
+                if (!probe.IsInvalid)
+                {
+                    var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
+                    if (!Native.HidD_GetAttributes(probe, ref attributes) || attributes.VendorId != CoolerProtocol.VendorId) continue;
+                    product = attributes.ProductId;
+                }
+                else if (Refused(path) && TryParsePid(path, out ushort pid))
+                {
+                    product = pid;
+                }
+                else continue;
+            }
+            string usbInstance = UsbParentInstance(path);
+            string unitId = CoolerUnit.HashIdentity(usbInstance);
+            if (!byUnit.TryGetValue(unitId, out var products)) byUnit[unitId] = products = new();
+            products.TryAdd(product, path);
+        }
+        var units = new List<CoolerUnit>();
+        foreach (var (unitId, products) in byUnit)
+        {
+            foreach (ushort p in CoolerProtocol.Products)
+            {
+                if (!products.TryGetValue(p, out string path)) continue;
+                units.Add(new CoolerUnit(unitId, CoolerProtocol.Model(p), "usb", p, path));
+                break;
+            }
+        }
+        return units.ToArray();
+    }
+
+    /// PC-11: open only the chosen unit's interface (impersonating console user if refused).
+    public static ICoolerLink OpenUnit(CoolerUnit unit)
+    {
+        var link = OpenPath(unit.Product, unit.Path, out bool denied);
+        if (link != null || !denied) return link;
+        link = ConsoleUser.Run(() => OpenPath(unit.Product, unit.Path, out _));
+        return link ?? throw new UnauthorizedAccessException("Windows refused access to the cooler, also as the signed-in user.");
+    }
+
+    private static ICoolerLink OpenPath(ushort product, string path, out bool denied)
+    {
+        denied = false;
+        var handle = Native.CreateFile(path, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
+            Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
+        if (handle.IsInvalid) { denied |= Refused(path); handle.Dispose(); return null; }
+        int output = CoolerProtocol.ReportLength, input = 64;
+        if (Native.HidD_GetPreparsedData(handle, out IntPtr data))
+        {
+            try
+            {
+                if (Native.HidP_GetCaps(data, out var caps) == Native.HidpStatusSuccess)
+                {
+                    if (caps.OutputReportByteLength > 0) output = caps.OutputReportByteLength;
+                    if (caps.InputReportByteLength > 0) input = caps.InputReportByteLength;
+                }
+            }
+            finally { Native.HidD_FreePreparsedData(data); }
+        }
+        return new Link(product, handle, output, input);
+    }
+
+    private static bool TryParsePid(string path, out ushort pid)
+    {
+        pid = 0;
+        int idx = path.IndexOf("pid_", StringComparison.OrdinalIgnoreCase);
+        return idx >= 0 && idx + 8 <= path.Length && ushort.TryParse(path.AsSpan(idx + 4, 4), System.Globalization.NumberStyles.HexNumber, null, out pid);
+    }
+
+    private static string UsbParentInstance(string hidPath)
+    {
+        string p = hidPath.StartsWith(@"\\?\", StringComparison.Ordinal) ? hidPath[4..] : hidPath;
+        int guid = p.IndexOf("#{", StringComparison.Ordinal);
+        if (guid > 0) p = p[..guid];
+        string instance = p.Replace('#', '\\');
+        if (CM_Locate_DevNodeW(out uint devInst, instance, 0) == 0)
+        {
+            uint cur = devInst;
+            for (int depth = 0; depth < 8; depth++)
+            {
+                if (CM_Get_Parent(out uint parent, cur, 0) != 0) break;
+                cur = parent;
+                var buf = new char[256];
+                if (CM_Get_Device_IDW(cur, buf, buf.Length, 0) == 0)
+                {
+                    string id = new string(buf).TrimEnd('\0');
+                    if (id.StartsWith(@"USB\VID_37D7", StringComparison.OrdinalIgnoreCase)) return id;
+                }
+            }
+        }
+        return instance;
+    }
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint CM_Locate_DevNodeW(out uint devInst, string deviceId, uint flags);
+    [DllImport("cfgmgr32.dll")]
+    private static extern uint CM_Get_Parent(out uint parent, uint devInst, uint flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint CM_Get_Device_IDW(uint devInst, [Out] char[] buffer, int bufferLen, uint flags);
+
     /// Opens the cooler as the service; when Windows refuses that, opens it as the signed-in console user. THRM's
     /// Flydigi compatibility setting gives the cooler's HID node a DACL that denies LocalSystem (to keep Flydigi's
     /// own SYSTEM service off it) and allows the interactive user, so the service impersonates that user to open it.
@@ -247,17 +356,23 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// THERM-29: <log>.product holds the product ID it reports (hex; the BS2 Pro without it); <log>.button holds a gear 1..4
     /// that the cooler's own button selects at the next status (the file is then removed), leaving realtime control; with
     /// <log>.realtime when it is opened it starts under realtime control at 0 RPM (a cooler Pathweft or THRM left so).
-    public FakeCoolerLink(string log)
+    public FakeCoolerLink(string log, ushort? productOverride = null, string unitId = null)
     {
         this.log = log;
+        this.unitId = unitId;
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         File.AppendAllText(log, "");
         realtime = File.Exists(log + ".realtime");
-        try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
-        catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
+        if (productOverride is ushort po) product = po;
+        else
+        {
+            try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
+            catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
+        }
     }
 
     private readonly ushort product = CoolerProtocol.Bs2Pro;
+    private readonly string unitId;
 
     private bool Unplugged => File.Exists(log + ".unplugged");
     private bool Silent => File.Exists(log + ".silent");
@@ -277,6 +392,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
             File.AppendAllText(log, JsonSerializer.Serialize(new
             {
                 t = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                unit = unitId,
                 cmd = frame.Command.ToString("X2"),
                 payload = Convert.ToHexString(frame.Payload),
                 length = report.Length,
@@ -427,10 +543,18 @@ internal sealed class FakeCoolerLink : ICoolerLink
 /// THERM-53: real discovery order: BS2/BS3 HID -> BS1 USB HID -> BS1 BLE (when allowed and BS1 USB was not unresponsive).
 internal static class CoolerDiscovery
 {
-    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress)
+    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress, string wantedUnit)
     {
-        var bs23 = HidCoolerLink.Open();
-        if (bs23 != null) return new(bs23);
+        // PC-11: list USB units without opening for control; open only the chosen unit.
+        var usbUnits = HidCoolerLink.Units();
+        if (usbUnits.Length > 0)
+        {
+            var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, usbUnits.Select(u => u.UnitId).ToArray());
+            if (needsChoice || chosenId == null) return new(null, Units: usbUnits);
+            var chosen = usbUnits.First(u => string.Equals(u.UnitId, chosenId, StringComparison.OrdinalIgnoreCase));
+            var link = HidCoolerLink.OpenUnit(chosen);
+            return new(link, Units: usbUnits, OpenedUnitId: chosen.UnitId);
+        }
 
         var bs1Usb = Bs1HidLink.Open(out bool unresponsive);
         if (bs1Usb != null) return new(bs1Usb);
@@ -440,7 +564,14 @@ internal static class CoolerDiscovery
         try
         {
             var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? addr);
-            return new(bs1Ble, BleAddress: addr);
+            string bleUnitId = addr is ulong a ? CoolerUnit.HashIdentity($"ble:{a:X12}") : null;
+            CoolerUnit[] bleUnits = bleUnitId != null ? [new CoolerUnit(bleUnitId, "BS1", "ble", Bs1Protocol.ProductId, BleAddress: addr)] : null;
+            if (bleUnits != null)
+            {
+                var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, [bleUnitId]);
+                if (needsChoice || chosenId == null) { bs1Ble?.Dispose(); return new(null, BleAddress: addr, Units: bleUnits); }
+            }
+            return new(bs1Ble, BleAddress: addr, Units: bleUnits, OpenedUnitId: bleUnitId);
         }
         // A1: also catch AggregateException wrapping BleUnavailableException.
         catch (Exception ex) when (ex is BleUnavailableException || (ex is AggregateException agg && agg.InnerExceptions.Any(e => e is BleUnavailableException)))
@@ -450,10 +581,29 @@ internal static class CoolerDiscovery
     }
 
     /// Fake discovery for `--cooler-fake <log>`: selects BS1 USB (`<log>.bs1-usb`), BS1 BLE (`<log>.bs1-ble`),
-    /// or the existing BS2/BS3 `FakeCoolerLink`.
-    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress)
+    /// `<log>.units` (PC-11 multi-unit), or the existing BS2/BS3 `FakeCoolerLink`.
+    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress, string wantedUnit)
     {
         if (File.Exists(log + ".unplugged")) throw new IOException("Fake cooler: unplugged.");
+        if (File.Exists(log + ".units"))
+        {
+            var units = new List<CoolerUnit>();
+            foreach (string raw in File.ReadAllLines(log + ".units"))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith('#')) continue;
+                string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                ushort prod = Convert.ToUInt16(parts[1], 16);
+                units.Add(new CoolerUnit(parts[0], CoolerProtocol.Model(prod), "usb", prod));
+            }
+            if (units.Count == 0) return new(null);
+            var arr = units.ToArray();
+            var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, arr.Select(u => u.UnitId).ToArray());
+            if (needsChoice || chosenId == null) return new(null, Units: arr);
+            var chosen = arr.First(u => string.Equals(u.UnitId, chosenId, StringComparison.OrdinalIgnoreCase));
+            return new(new FakeCoolerLink(log, chosen.Product, chosen.UnitId), Units: arr, OpenedUnitId: chosen.UnitId);
+        }
         if (File.Exists(log + ".bs1-usb"))
         {
             if (File.Exists(log + ".bs1-unresponsive")) return new(null, Bs1Unresponsive: true);

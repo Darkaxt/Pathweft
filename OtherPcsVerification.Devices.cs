@@ -1,6 +1,9 @@
 #if DEBUG
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Pipes;
+using System.Text;
 using System.Text.Json;
 using System.Windows.Forms;
 using FileExplorer.Automations;
@@ -190,6 +193,137 @@ public partial class MainWindow
             bool narrowNo = ReadoutForm.FitsTaskbar(new Rectangle(0, 1032, 180, 48), monitor, strip, 96);
             check(bottomOk && !sideNo && !hiddenBottomNo && !hiddenSideNo && !narrowNo,
                 "PC-22: taskbar readout fits normal bottom bar and stays away on side, hidden or too-narrow bars");
+        }
+
+        // PC-21: a fake pipe answering "unknown op" for cooler_status is probed once, then once more after Refresh.
+        {
+            string pipeName = "Pathweft-PC21-" + Guid.NewGuid().ToString("N");
+            int coolerRequests = 0;
+            using var stopPipe = new CancellationTokenSource();
+            var server = Task.Run(async () =>
+            {
+                while (!stopPipe.IsCancellationRequested)
+                {
+                    try
+                    {
+                        using var srv = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                        await srv.WaitForConnectionAsync(stopPipe.Token);
+                        using var reader = new StreamReader(srv, Encoding.UTF8, false, 4096, leaveOpen: true);
+                        using var writer = new StreamWriter(srv, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
+                        while (await reader.ReadLineAsync(stopPipe.Token) is string line)
+                        {
+                            using var req = JsonDocument.Parse(line);
+                            string op = req.RootElement.TryGetProperty("op", out var o) ? o.GetString() : "";
+                            if (op == "cooler_status") Interlocked.Increment(ref coolerRequests);
+                            await writer.WriteLineAsync("""{"ok":false,"error":"unknown op"}""");
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (IOException) { }
+                }
+            });
+            try
+            {
+                var client = new NetworkClient(pipeName, "pc21-fake");
+                bool refused = false;
+                async Task Probe(bool force)
+                {
+                    if (force) refused = false;
+                    if (refused) return;
+                    try { await client.RequestAsync("cooler_status", null, CancellationToken.None); }
+                    catch (InvalidOperationException ex) when (ex.InnerException == null && string.Equals(ex.Message, "unknown op", StringComparison.OrdinalIgnoreCase)) { refused = true; }
+                }
+                await Probe(false);
+                await Probe(false);
+                await Probe(false);
+                int beforeRefresh = Volatile.Read(ref coolerRequests);
+                await Probe(true);
+                int afterRefresh = Volatile.Read(ref coolerRequests);
+                check(refused && beforeRefresh == 1 && afterRefresh == 2,
+                    "PC-21: unknown op suppresses repeated cooler_status probes until Refresh");
+            }
+            finally { stopPipe.Cancel(); try { await server; } catch { } }
+        }
+
+        // PC-11: real hardware service process with --cooler-fake and <log>.units.
+        {
+            string exe = Path.Combine(AppContext.BaseDirectory, "pathweft-hardwared.exe");
+            if (File.Exists(exe))
+            {
+                string dir = Path.Combine(root, "pc11");
+                Directory.CreateDirectory(dir);
+                string data = Path.Combine(dir, "data");
+                Directory.CreateDirectory(data);
+                string fixture = Path.Combine(dir, "fixture.jsonl");
+                File.WriteAllText(fixture, """{"cpu_temp":55,"gpu_temp":50}""" + "\n");
+                string coolerLog = Path.Combine(dir, "cooler.log");
+                string unitsFile = coolerLog + ".units";
+                string pipeName = "Pathweft-PC11-" + Guid.NewGuid().ToString("N");
+                File.WriteAllText(unitsFile, "unit-a 1002\n");
+
+                var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var a in new[] { "run", "--console", "--pipe", pipeName, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog })
+                    start.ArgumentList.Add(a);
+                using var proc = Process.Start(start);
+                if (proc != null)
+                {
+                    proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                    var client = new NetworkClient(pipeName, "pc11-service");
+                    async Task<CoolerInfo> Status()
+                    {
+                        using var c = new CancellationTokenSource(3000);
+                        try { return await client.RequestAsync("cooler_status", null, c.Token) is { } r ? CoolerInfo.Parse(r) : null; }
+                        catch { return null; }
+                    }
+                    try
+                    {
+                        CoolerInfo st = null;
+                        for (int i = 0; i < 40 && (st = await Status()) == null; i++) await Task.Delay(150);
+                        using (var c = new CancellationTokenSource(3000))
+                            await client.RequestAsync("cooler_set", new { enabled = true }, c.Token);
+                        for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
+                        string cfgText = File.Exists(Path.Combine(data, "cooler.json")) ? File.ReadAllText(Path.Combine(data, "cooler.json")) : "";
+                        check(st?.State == "connected" && !st.UnitChoiceNeeded && cfgText.Contains("unit-a", StringComparison.OrdinalIgnoreCase),
+                            "PC-11a: one unit without saved identity auto-binds and saves SelectedUnit without asking");
+
+                        // (b) A out, only B in -> choose_unit, nothing sent to B
+                        File.WriteAllText(unitsFile, "unit-b 1002\n");
+                        File.WriteAllText(coolerLog, "");
+                        using (var c = new CancellationTokenSource(3000))
+                            await client.RequestAsync("cooler_set", new { connection = "disconnect" }, c.Token);
+                        using (var c = new CancellationTokenSource(3000))
+                            await client.RequestAsync("cooler_set", new { connection = "connect" }, c.Token);
+                        for (int i = 0; i < 20 && ((st = await Status())?.State != "choose_unit"); i++) await Task.Delay(150);
+                        string logB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
+                        check(st?.State == "choose_unit" && st.UnitChoiceNeeded && !logB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
+                            "PC-11b: A out and only B present enters choose_unit and sends no report to B");
+
+                        // (c) A and B present with B first -> only A gets reports
+                        File.WriteAllText(unitsFile, "unit-b 1002\nunit-a 1002\n");
+                        File.WriteAllText(coolerLog, "");
+                        using (var c = new CancellationTokenSource(3000))
+                            await client.RequestAsync("cooler_set", new { connection = "connect" }, c.Token);
+                        for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
+                        string logAB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
+                        check(st?.State == "connected" && logAB.Contains("unit-a", StringComparison.OrdinalIgnoreCase) && !logAB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
+                            "PC-11c: with B first and A second, only chosen unit A receives reports");
+
+                        // (d) cooler_unit selects B -> B receives reports
+                        File.WriteAllText(coolerLog, "");
+                        using (var c = new CancellationTokenSource(3000))
+                            await client.RequestAsync("cooler_unit", new { id = "unit-b" }, c.Token);
+                        for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
+                        string logSelB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
+                        check(st?.State == "connected" && logSelB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
+                            "PC-11d: cooler_unit switches control to B");
+                    }
+                    finally
+                    {
+                        try { proc.StandardInput.Close(); } catch { }
+                        if (!proc.WaitForExit(5000)) try { proc.Kill(true); } catch { }
+                    }
+                }
+            }
         }
 
         await Task.CompletedTask;

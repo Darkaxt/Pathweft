@@ -13,8 +13,8 @@ internal sealed partial class CoolerControl
     private void Connect(bool manual = false)
     {
         if (open == null) { connectFailure = "This instance opens no cooler."; SetState("no_device"); Schedule(null); return; }
-        string lastFamily;
-        lock (sync) lastFamily = config.LastFamily;
+        string lastFamily, wantedUnit;
+        lock (sync) { lastFamily = config.LastFamily; wantedUnit = config.SelectedUnit; }
         bool allowBle = ShouldAllowBleScan(manual, lastFamily, lastBleScanAt != 0,
             lastBleScanAt == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(lastBleScanAt));
         if (allowBle && !manual && lastFamily == null) lastBleScanAt = Stopwatch.GetTimestamp();
@@ -22,7 +22,7 @@ internal sealed partial class CoolerControl
         CoolerOpenResult result;
         connectFailure = "No cooler was found. Check that it is plugged in.";
         // A1: any exception from open() becomes no_device + retry instead of crashing the service.
-        try { result = open(allowBle, lastBleAddress); }
+        try { result = open(allowBle, lastBleAddress, wantedUnit); }
         catch (Exception ex)
         {
             result = new(null);
@@ -47,24 +47,21 @@ internal sealed partial class CoolerControl
             return;
         }
         var link = result.Link;
-        // PC-11: bind control to the chosen unit; never send to an unmatched or ambiguous unit.
+        // PC-11: opener already applied MatchUnit; Units without Link means the user must choose.
         if (result.Units is { Length: > 0 } units)
         {
-            string savedUnit;
-            lock (sync) { presentUnits = units; savedUnit = config.SelectedUnit; }
-            var (chosen, needsChoice, _) = CoolerConfig.MatchUnit(savedUnit, units.Select(u => u.UnitId).ToArray());
-            if (needsChoice || (chosen != null && result.OpenedUnitId != null && !string.Equals(result.OpenedUnitId, chosen, StringComparison.OrdinalIgnoreCase)))
+            lock (sync) presentUnits = units;
+            if (link == null)
             {
-                link?.Dispose();
                 lock (sync) { unitChoiceNeeded = true; bs1Unresponsive = false; }
                 SetState("choose_unit");
                 Schedule(null);
                 return;
             }
-            if (chosen != null && string.IsNullOrEmpty(savedUnit))
+            if (string.IsNullOrEmpty(wantedUnit) && result.OpenedUnitId != null)
             {
                 CoolerConfig bound;
-                lock (sync) { config.SelectedUnit = chosen; unitChoiceNeeded = false; bound = config; }
+                lock (sync) { config.SelectedUnit = result.OpenedUnitId; unitChoiceNeeded = false; bound = config; }
                 try { bound.Save(path); }
                 catch (IOException ex) { log.Write("Cooler: saving selected unit failed: " + ex.Message); }
             }
