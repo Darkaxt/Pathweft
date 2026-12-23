@@ -1,6 +1,7 @@
 #if DEBUG
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using FileExplorer.Automations;
 using FileExplorer.Overlay;
 using FileExplorer.Thermals;
@@ -45,6 +46,14 @@ public partial class MainWindow
             win.UpdateReading(HardwareReading.Empty, null, OsdFrameSample.Empty, fahrenheit: false);
             check(win.RowVisualCountForVerification == 3 && win.RenderedTextsForVerification.Length == 3 && win.RenderedTextsForVerification.All(t => t.Contains("--")),
                 "OSD-01 all values missing renders placeholders and reuses row visuals");
+
+            var busy = HardwareReading.Empty with { CpuTemp = 71, GpuTemp = 64 };
+            foreach (string style in new[] { "bar", "panel" })
+            {
+                win.ApplyConfig(new OsdConfig { Locked = true, Style = style, Items = ["fps", "fps.low", "fps.ms", "cpu.temp", "gpu.temp"] });
+                win.UpdateReading(busy, null, new OsdFrameSample(118, 87, 8.5), fahrenheit: false);
+                LoosePicture((FrameworkElement)win.Content, style == "bar" ? 640 : 220, "osd-" + style);
+            }
 
             // Second display at physical pixels (1920, 0, 2560x1440) e.g. 150% DPI scale.
             var (cx, cy) = OsdWindow.ClampPixelsForVerification(4600, 1500, 300, 60, 1920, 0, 2560, 1440);

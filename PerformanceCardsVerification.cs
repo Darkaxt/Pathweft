@@ -7,6 +7,8 @@ public partial class MainWindow
     {
         string savedOrder = Settings.PerformanceCardOrder;
         string savedHidden = Settings.PerformanceCardHidden;
+        // A laptop shows the Battery card (and a PC with the service the Thermals card) from the start.
+        bool thermals = performance.IsCardAvailable("thermals"), battery = performance.IsCardAvailable("battery");
         try
         {
             performance.ResetCardsForVerification();
@@ -48,8 +50,8 @@ public partial class MainWindow
                 "OSD-04 a card added by a later version appears right after its default predecessor");
 
             performance.ResetCardsForVerification();
-            performance.SetCardAvailableForVerification("thermals", false);
-            performance.SetCardAvailableForVerification("battery", false);
+            performance.SetCardAvailableForVerification("thermals", thermals);
+            performance.SetCardAvailableForVerification("battery", battery);
             check(performance.VisibleCardIdsForVerification.SequenceEqual(initial),
                 "OSD-04 Reset restores default card order and visibility");
         }

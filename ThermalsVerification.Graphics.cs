@@ -139,6 +139,8 @@ public partial class MainWindow
         await view.RefreshAsync();
         check(view.CloseButtonVisibleForVerification && view.RestartButtonVisibleForVerification,
             "GPU-02 hybrid mode without display shows Close programs and Restart card");
+        LoosePicture(view, 620, "graphics-card");
+        LoosePicture(view, 340, "graphics-card-narrow");
 
         actions.CloseSucceeds = false;
         int prompts = 0;

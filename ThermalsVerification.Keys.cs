@@ -82,22 +82,6 @@ public partial class MainWindow
             var recovered = SpecialKeyStore.Read(out string damaged);
             check(!recovered.On && recovered.Keys.Length == 0 && damaged != null && File.Exists(damaged), "KEY-01 damaged specialkeys.json is backed up");
             SpecialKeyStore.Write(new(false, []));
-
-            // Real pipe path check if fake hardware service pipe is running in this scenario
-            string fakePipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE");
-            if (!string.IsNullOrEmpty(fakePipe))
-            {
-                using var client = new NetworkClient(fakePipe, "hardware service");
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                var rNeg = await client.RequestAsync("laptop_keys", new { after = -1L }, cts.Token);
-                var rHigh = await client.RequestAsync("laptop_keys", new { after = 999999L }, cts.Token);
-                check(rNeg.HasValue && rNeg.Value.TryGetProperty("seq", out _) && rHigh.HasValue && rHigh.Value.TryGetProperty("seq", out _),
-                    "KEY-01 laptop_keys answers immediately for after < 0 and after > seq");
-                bool unknownRefused = false;
-                try { var bad = await client.RequestAsync("laptop_unknown_op_238", new { }, cts.Token); unknownRefused = !bad.HasValue; }
-                catch (Exception) { unknownRefused = true; }
-                check(unknownRefused, "KEY-01 fake service refuses unknown laptop request");
-            }
         }
         finally
         {
@@ -181,6 +165,7 @@ public partial class MainWindow
                 int ex = ScreenNotice.GetWindowLong(hwnd, -20);
                 int required = ScreenNotice.WsExNoActivate | ScreenNotice.WsExTransparent | ScreenNotice.WsExToolWindow;
                 check((ex & required) == required && !win.IsActive, $"KEY-04 real notice window has click-through non-activating styles (0x{ex:X}) and never activates");
+                LaptopPicture((FrameworkElement)win.Content, (int)Math.Ceiling(win.ActualWidth), (int)Math.Ceiling(win.ActualHeight), "notice");
             }
             finally { win.Close(); }
 

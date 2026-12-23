@@ -488,7 +488,7 @@ public partial class MainWindow
             var view = settings.LaptopViewForVerification;
             check(listed && filled && view.ControlForVerification("charging") is { IsVisible: true } && view.ActualWidth > 0 && settings.CategoryScroll.ScrollableHeight > 0,
                 $"LN-08 Settings lists Laptop on a laptop with the controls and shows them in its own page: listed {listed}, filled {filled}");
-            CaptureNetwork("settings-laptop", settings.Root);
+            CaptureNetwork("settings-laptop", settings.Root); WholePagePicture(settings, "settings-laptop-whole");
         }
         finally { settings.Close(); }
     }

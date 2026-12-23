@@ -49,7 +49,7 @@ internal static partial class AutomationsVerification
             Limits: [], Fans: [], FanTable: null, FanMinimum: [], FullSpeed: false, PresetsSupported: true,
             Keyboard: new("keys", 5, 1, null, 0, 0, null), PrecisionTouchpad: true,
             Config: new(false, true, false, "balance", "quiet", false, [], "p1", presets),
-            PresetState: "applied", PresetFailed: [], Error: null);
+            PresetState: "applied", PresetFailed: [], Error: null, AiSupported: true);
         AutomationSteps.LaptopResultForVerification = (fields, _) =>
         {
             string s = fields?.ToString() ?? "";
@@ -82,7 +82,7 @@ internal static partial class AutomationsVerification
         File.WriteAllText(lightFile, "[{\"Type\":\"Always\",\"Speed\":\"None\",\"Colors\":[{\"R\":1,\"G\":2,\"B\":3}],\"Keys\":[1,2],\"ColorMode\":\"ColorList\"}]");
         try
         {
-            int expectedKinds = 25 + LaptopClient.Switches.Length;
+            int expectedKinds = 29 + LaptopClient.Switches.Length;
             check(AutomationSteps.Kinds.Length == expectedKinds, $"Expected {expectedKinds} step kinds, got {AutomationSteps.Kinds.Length}.");
             check(AutomationSteps.Of("laptop.mode") != null && AutomationSteps.Of("unknown.step") == null, "Of() lookup works.");
             check(AutomationSteps.Of("laptop.switch.graphics")?.Disturbs == true, "Graphics switch is marked Disturbs.");
@@ -118,6 +118,9 @@ internal static partial class AutomationsVerification
                 ("program.close", new() { ["program"] = "demo" }, "program.close demo", new() { ["program"] = "notrunning" }),
                 ("notice", new() { ["text"] = "Hello" }, "notice Hello", new() { ["text"] = "" }),
                 ("wait", new() { ["seconds"] = "3" }, "wait 3", new() { ["seconds"] = "0" }),
+                ("osd.show", new(), "osd.show", null),
+                ("osd.hide", new(), "osd.hide", null),
+                ("macro.play", new() { ["digit"] = "3" }, "macro.play 3", null),
                 ("automation.run", new() { ["automation"] = "other-1" }, "automation.run other-1", new() { ["automation"] = "missing" }),
             };
 

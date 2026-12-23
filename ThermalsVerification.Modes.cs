@@ -137,6 +137,28 @@ public partial class MainWindow
         }
 
         // Point 20: newer laptop refuses zeros in fan table; legacy laptop keeps zeros at points 0-6 and refuses 0 at point 9.
+        // KEY-01: a key pressed while a request waits answers it; a number from before a restart of the service is answered at once.
+        using (var keys = new LaptopTrial(root, exe, "keys238", LaptopFixture()))
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var present = await keys.Ask("laptop_keys", new { after = -1L });
+            clock.Restart();
+            var later = await keys.Ask("laptop_keys", new { after = 999999L });
+            check(present.GetProperty("supported").GetBoolean() && later.GetProperty("keys").GetArrayLength() == 0 && clock.ElapsedMilliseconds < 3000,
+                "KEY-01 laptop_keys answers at once for after < 0 and after > seq");
+            long seq = present.GetProperty("seq").GetInt64();
+            var waiting = keys.Ask("laptop_keys", new { after = seq });
+            await Task.Delay(300);
+            bool waited = !waiting.IsCompleted;
+            await keys.Change(s => s["keys"] = new JsonArray(FileExplorer.Thermals.SpecialKeys.FnF9));
+            var pressed = await waiting;
+            check(waited && pressed.GetProperty("seq").GetInt64() == seq + 1 && pressed.GetProperty("keys").EnumerateArray().Select(k => k.GetProperty("key").GetInt32()).SequenceEqual([FileExplorer.Thermals.SpecialKeys.FnF9]),
+                "KEY-01 a pressed key answers the waiting request with its number: " + pressed);
+            bool refused = false;
+            try { await keys.Ask("laptop_unknown_op_238"); } catch (InvalidOperationException) { refused = true; }
+            check(refused, "KEY-01 the service refuses an unknown laptop request");
+        }
+
         using (var newer = new LaptopTrial(root, exe, "fanmin-new", LaptopFixture()))
         {
             var badNew = await newer.Preset(new { action = "save", preset = new { name = "ZeroNew", fan_table = new[] { 0, 0, 0, 0, 0, 0, 0, 1, 3, 5 } } });

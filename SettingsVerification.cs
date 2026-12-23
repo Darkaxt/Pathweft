@@ -22,7 +22,7 @@ public partial class MainWindow
             // SETTINGS-01: groups and pages in order, no Services page.
             string[] expectedOrder =
             [
-                "General:Appearance", "General:Layout", "General:Windows", "General:Start menu",
+                "General:Appearance", "General:Layout", "General:Windows", "General:Start menu", "General:Notices",
                 "Files:Browsing", "Files:Previews", "Files:Transfers", "Files:File index", "Files:Tags and history",
                 "Internet:Downloads", "Internet:Network monitor", "Internet:Control D",
                 "Hardware:Thermals", "Hardware:Laptop", "Hardware:Lights",
@@ -169,6 +169,7 @@ public partial class MainWindow
                     await Task.Delay(300); // pages that read their service first
                     await Settle(settings);
                     await S1Verification.Snapshot(settings, pictures, "settings-" + page.Page);
+                    MainWindow.WholePagePicture(settings, "settings-whole-" + page.Page);
                 }
                 settings.ShowPage(SettingsWindow.SettingsPage.Appearance);
                 settings.SettingsSearchBox.Text = "color";

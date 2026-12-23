@@ -21,6 +21,7 @@ Until 1.1.264 the window was one flat list of 15 pages in the order they were bu
 | | Layout | Sizes: text size, row height, sidebar, tabs, path bar, file list. Panes: one pane, close the second pane with its last tab. Summary cards. |
 | | Windows | Folders (open folders in Pathweft, folder routes), Keyboard (Win+E), Startup and window (notification area, start with Windows, administrator access), Activity (record app activity) |
 | | Start menu | The switch, its state, and the Start menu's settings |
+| | Notices | Which notices Pathweft shows, where and for how long (TOOLKIT.md) |
 | Files | Browsing | Lists (hidden files, shortcuts to folders, smooth scrolling, autoscroll), Tooltips, New files (templates), Hash columns, Right-click menu |
 | | Previews | Built-in editor, preview modules, archive working copies |
 | | Transfers | Verify, several at once, sound on permanent delete |
