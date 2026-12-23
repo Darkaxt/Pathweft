@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.Windows;
 using System.Windows.Threading;
 
 namespace FileExplorer;

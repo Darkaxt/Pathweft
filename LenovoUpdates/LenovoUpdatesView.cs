@@ -16,7 +16,7 @@ internal sealed class LenovoUpdatesView : Grid
 
     readonly Button[] tabButtons = new Button[Tabs.Length];
     readonly TextBlock[] tabCounts = new TextBlock[Tabs.Length];
-    readonly ComboBox catalogCombo = new() { MinWidth = 175, Margin = new(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    readonly ComboBox catalogCombo = new() { MinWidth = 145, Margin = new(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly Button searchAgain = new() { Content = "Search again", MinHeight = 30, Margin = new(8, 0, 0, 0) };
     readonly TextBox searchBox = new() { MinWidth = 160, Height = 30, Margin = new(8, 0, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
     readonly ComboBox sortCombo = new() { MinWidth = 110, Margin = new(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
