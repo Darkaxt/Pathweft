@@ -20,21 +20,22 @@ internal static class Bs1BleLink
 
     /// Scans for a BS1 over BLE and admits it only after FFF0/FFF1/FFF2 discovery, CCCD Notify subscription, and
     /// a checksum-valid BS1 EF status frame. Throws BleUnavailableException if Bluetooth is unavailable in this session.
-    public static ICoolerLink Open(ulong? lastAddress, out ulong? connectedAddress, CancellationToken cancel = default)
+    /// With `accept` (PC-11) nothing but an accepted address is connected to; `address` then names another cooler that was seen.
+    public static ICoolerLink Open(ulong? lastAddress, Func<ulong, bool> accept, out ulong? address, CancellationToken cancel = default)
     {
-        connectedAddress = null;
-        BleCandidate? found;
-        try { found = Scan(lastAddress, cancel); }
+        address = null;
+        BleCandidate? found, other;
+        try { found = Scan(lastAddress, accept, out other, cancel); }
         catch (Exception ex) when (IsBluetoothUnavailable(ex))
         {
             throw new BleUnavailableException("Bluetooth unavailable", ex);
         }
-        if (found is not { } candidate) return null;
+        if (found is not { } candidate) { address = other?.Address; return null; }
 
         try
         {
             var link = ConnectAndAdmit(candidate, cancel);
-            if (link != null) connectedAddress = candidate.Address;
+            if (link != null) address = candidate.Address;
             return link;
         }
         catch (Exception ex) when (IsBluetoothUnavailable(ex))
@@ -45,9 +46,10 @@ internal static class Bs1BleLink
 
     private static bool IsBluetoothUnavailable(Exception ex) => Bs1Logic.IsBluetoothUnavailable(ex);
 
-    private static BleCandidate? Scan(ulong? lastAddress, CancellationToken cancel)
+    private static BleCandidate? Scan(ulong? lastAddress, Func<ulong, bool> accept, out BleCandidate? other, CancellationToken cancel)
     {
-        var selector = new Bs1BleSelector(lastAddress);
+        other = null;
+        var selector = new Bs1BleSelector(lastAddress, accept);
         var found = new TaskCompletionSource<BleCandidate?>(TaskCreationOptions.RunContinuationsAsynchronously);
         long start = Stopwatch.GetTimestamp();
         var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
@@ -76,6 +78,7 @@ internal static class Bs1BleLink
             using var reg = cancel.Register(() => found.TrySetResult(null));
             if (found.Task.Wait(Bs1BleSelector.ScanTimeout))
                 return found.Task.GetAwaiter().GetResult();
+            other = selector.Other;
             return selector.AtDeadline();
         }
         finally

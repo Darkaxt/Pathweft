@@ -20,7 +20,7 @@ internal sealed partial class CoolerControl
             if (presentUnits.Length > 0 && !presentUnits.Any(u => string.Equals(u.UnitId, id, StringComparison.OrdinalIgnoreCase)))
                 throw new CoolerException("That cooler is not connected.");
             next = config.Clone();
-            next.SelectedUnit = id;
+            next.Confirm(id, presentUnits.Select(u => u.UnitId));
             config = next;
             unitChoiceNeeded = false;
         }

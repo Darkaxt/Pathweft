@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using VbFs = Microsoft.VisualBasic.FileIO.FileSystem;
 
 namespace FileExplorer;
 
@@ -19,9 +18,6 @@ public partial class MainWindow
         var job = Ferry.SubmitRemote(sources, dest, move, description, j => RunRemoteTransfer(j));
         TrackSubmittedJob(job);
     }
-
-    sealed class Bytes(Action<long> report) : IProgress<long> { public void Report(long value) => report(value); }
-    sealed record Planned(string Source, string Relative, bool IsDir, long Size, string Top);
 
     void RunRemoteTransfer(Job job)
     {
@@ -86,7 +82,6 @@ public partial class MainWindow
                 },
                 onFileProgress: (item, done) =>
                 {
-                    job.WaitUntilResumed();
                     job.Current = item.Relative.Split('/')[^1];
                     job.CurrentSize = item.Size;
                     job.CurrentDone = done;
@@ -97,12 +92,13 @@ public partial class MainWindow
                 {
                     if (!item.IsDir)
                     {
-                        fileStartBytes += item.Size;
+                        fileStartBytes += Math.Max(0, item.Size); // -1: the server does not tell
                         Interlocked.Exchange(ref job.DoneBytes, fileStartBytes);
                         job.DoneFiles++;
                     }
                     job.Refresh();
-                });
+                },
+                waitWhilePaused: job.WaitUntilResumed);
 
             job.CopiedFiles = outcome.CopiedFiles;
             job.SkippedFiles = outcome.SkippedFiles;

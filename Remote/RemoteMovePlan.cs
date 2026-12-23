@@ -44,6 +44,7 @@ internal static class RemoteMoveEngine
         internal Action<Member, long> OnFileProgress { get; init; }
         internal Action<Member> OnFileDone { get; init; }
         internal Action<int, long> OnPlanReady { get; init; }
+        internal Action WaitWhilePaused { get; init; }
         internal required Action<string> DeleteLocalFile { get; init; }
         internal required Action<string> DeleteLocalEmptyDir { get; init; }
         internal RunResult Result { get; } = new();
@@ -62,7 +63,8 @@ internal static class RemoteMoveEngine
         Action<Member> onFileDone = null,
         Action<int, long> onPlanReady = null,
         Action<string> deleteLocalFile = null,
-        Action<string> deleteLocalEmptyDir = null)
+        Action<string> deleteLocalEmptyDir = null,
+        Action waitWhilePaused = null)
     {
         bool destRemote = RemoteAddress.TryParse(destination, out var destAt);
         var ctx = new Context
@@ -79,6 +81,7 @@ internal static class RemoteMoveEngine
             OnFileProgress = onFileProgress,
             OnFileDone = onFileDone,
             OnPlanReady = onPlanReady,
+            WaitWhilePaused = waitWhilePaused,
             DeleteLocalFile = deleteLocalFile ?? (p => Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
                 p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin)),
             DeleteLocalEmptyDir = deleteLocalEmptyDir ?? (p => Directory.Delete(p, recursive: false)),
@@ -261,13 +264,17 @@ internal static class RemoteMoveEngine
         return clashes.Count == 0 ? false : ctx.ResolveClashes(clashes, ctx.DestRemote);
     }
 
+    /// Reports on the thread that transfers, in order: while the job is paused, the transfer itself waits.
+    sealed class Bytes(Action<long> report) : IProgress<long> { public void Report(long value) => report(value); }
+
     static void TransferAll(Context ctx, bool replace)
     {
         foreach (var item in ctx.Result.Members)
         {
             ctx.Token.ThrowIfCancellationRequested();
             if (item.State != MemberState.Pending) continue;
-            var progress = new Progress<long>(done => ctx.OnFileProgress?.Invoke(item, done));
+            ctx.WaitWhilePaused?.Invoke();
+            var progress = new Bytes(done => { ctx.WaitWhilePaused?.Invoke(); ctx.OnFileProgress?.Invoke(item, done); });
             try
             {
                 if (ctx.DestRemote) TransferToRemote(ctx, item, replace, progress);
@@ -306,7 +313,7 @@ internal static class RemoteMoveEngine
         string local = item.Source;
         if (RemoteAddress.TryParse(item.Source, out var from))
         {
-            local = RemoteTempCopies.Fetch(ctx.GetClient(from), new RemoteItem(RemotePath.Name(from.Path), from.Path, false, item.Size, item.Modified), null, ctx.Token).GetAwaiter().GetResult();
+            local = RemoteTempCopies.Fetch(ctx.GetClient(from), new RemoteItem(RemotePath.Name(from.Path), from.Path, false, item.Size, item.Modified), new Bytes(_ => ctx.WaitWhilePaused?.Invoke()), ctx.Token).GetAwaiter().GetResult();
         }
         else
         {
@@ -323,6 +330,7 @@ internal static class RemoteMoveEngine
     // PC-01: verify all uploaded files with one List per target folder (never N listings for N files).
     static void VerifyRemoteUploads(Context ctx)
     {
+        var merged = MergedByServer(ctx);
         foreach (var folderGroup in ctx.UploadedToVerify.GroupBy(u => RemotePath.Parent(u.RemoteTarget), StringComparer.Ordinal))
         {
             ctx.Token.ThrowIfCancellationRequested();
@@ -336,7 +344,7 @@ internal static class RemoteMoveEngine
             }
             catch (Exception ex) when (IsTransferError(ex))
             {
-                foreach (var (item, _) in folderGroup)
+                foreach (var (item, _) in folderGroup.Where(u => !merged.Contains(u.Item)))
                 {
                     item.State = MemberState.Failed;
                     item.Reason = ex.Message;
@@ -345,7 +353,7 @@ internal static class RemoteMoveEngine
                 continue;
             }
 
-            foreach (var (item, target) in folderGroup)
+            foreach (var (item, target) in folderGroup.Where(u => !merged.Contains(u.Item)))
             {
                 string name = RemotePath.Name(target);
                 if (!listing.TryGetValue(name, out var arrived))
@@ -382,6 +390,41 @@ internal static class RemoteMoveEngine
         }
     }
 
+    // Names that differ only in case arrive one over the other on a server that ignores case. Such siblings count only when the
+    // server lists every one of them, folders included, exactly as it was sent; otherwise their sources stay.
+    static HashSet<Member> MergedByServer(Context ctx)
+    {
+        var merged = new HashSet<Member>();
+        var names = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        bool Listed(string target)
+        {
+            for (string path = target; path.Length > ctx.DestAt.Path.Length && path != "/"; path = RemotePath.Parent(path))
+            {
+                string parent = RemotePath.Parent(path);
+                if (!names.TryGetValue(parent, out var there))
+                {
+                    try { there = ctx.DestFs.List(parent, ctx.Token).GetAwaiter().GetResult().Select(i => i.Name).ToHashSet(StringComparer.Ordinal); }
+                    catch (Exception ex) when (IsTransferError(ex)) { there = []; }
+                    names[parent] = there;
+                }
+                if (!there.Contains(RemotePath.Name(path))) return false;
+            }
+            return true;
+        }
+        foreach (var siblings in ctx.UploadedToVerify.GroupBy(u => u.RemoteTarget, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            if (siblings.All(u => Listed(u.RemoteTarget))) continue;
+            foreach (var (item, _) in siblings)
+            {
+                merged.Add(item);
+                item.State = MemberState.Failed;
+                item.Reason = "the server does not tell names apart by case";
+                ctx.Result.Errors.Add($"{item.Relative}: {item.Reason}, so this and another file share one place there");
+            }
+        }
+        return merged;
+    }
+
     static void TransferToLocal(Context ctx, Member item, bool replace, IProgress<long> progress)
     {
         string target = Path.Combine(ctx.Destination, item.Relative.Replace('/', '\\'));
@@ -400,9 +443,22 @@ internal static class RemoteMoveEngine
         }
         Directory.CreateDirectory(Path.GetDirectoryName(target));
         RemoteAddress.TryParse(item.Source, out var from);
-        ctx.GetClient(from).Download(from.Path, target, progress, ctx.Token).GetAwaiter().GetResult();
-        if (!File.Exists(target))
-            throw new IOException("Downloaded file is missing.");
+        // A file that is replaced goes only when the new one is here whole.
+        string arriving = File.Exists(target) ? target + ".pathweft-new" : target;
+        try
+        {
+            ctx.GetClient(from).Download(from.Path, arriving, progress, ctx.Token).GetAwaiter().GetResult();
+            if (!File.Exists(arriving))
+                throw new IOException("Downloaded file is missing.");
+            if (item.Size >= 0 && new FileInfo(arriving).Length != item.Size)
+                throw new IOException("Downloaded file size does not match source.");
+            if (arriving != target) File.Move(arriving, target, overwrite: true);
+        }
+        catch when (arriving != target)
+        {
+            try { File.Delete(arriving); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
         if (item.Size < 0)
         {
             ctx.Result.CopiedFiles++;
@@ -415,8 +471,6 @@ internal static class RemoteMoveEngine
             else item.State = MemberState.Moved;
             return;
         }
-        if (new FileInfo(target).Length != item.Size)
-            throw new IOException("Downloaded file size does not match source.");
         item.State = MemberState.Moved;
         ctx.Result.CopiedFiles++;
     }

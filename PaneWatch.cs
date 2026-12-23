@@ -69,7 +69,7 @@ public partial class PaneView
             owner.EnableRaisingEvents = true;
             return (owner,WatchFolderEntry(owner));
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { owner?.Dispose(); return default; }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ObjectDisposedException) { owner?.Dispose(); return default; }
     }
 
     // CORE-44 (owner on 1.1.152: "the items were moved/deleted and the app didn't realize it"): a watch inside a

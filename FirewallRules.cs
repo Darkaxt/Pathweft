@@ -29,7 +29,7 @@ internal sealed class FirewallState
     public int? EnabledProfiles{get;init;}=FirewallRule.All;
     /// <summary>PC-25: name of another active firewall program when Windows Firewall is off.</summary>
     public string ManagedBy{get;init;}
-    /// <summary>PC-25: true when Group Policy overrides local modification; firewall still enforces.</summary>
+    /// <summary>PC-25: true when a Group Policy controls the profile: rules of this PC do not take effect, the policy's do.</summary>
     public bool GroupPolicyManaged{get;init;}
     /// <summary>Profiles whose default action blocks incoming or outgoing traffic.</summary>
     public int DefaultBlockIn{get;init;}=FirewallRule.All;
@@ -38,7 +38,7 @@ internal sealed class FirewallState
     public int DefaultInKnown{get;init;}=FirewallRule.All;
     public int DefaultOutKnown{get;init;}=FirewallRule.All;
     public string Error{get;init;}
-    public string EnforcementNotice=>FirewallEnforcement.Notice(CurrentProfiles,EnabledProfiles,ManagedBy);
+    public string EnforcementNotice=>FirewallEnforcement.Notice(CurrentProfiles,EnabledProfiles,ManagedBy,GroupPolicyManaged);
     public bool EnforcementInactive=>FirewallEnforcement.Inactive(CurrentProfiles,EnabledProfiles,ManagedBy);
     /// <summary>Reads the rules; the network scenario substitutes fixed rules.</summary>
     internal static Func<FirewallState> Source=Read;
@@ -104,10 +104,11 @@ internal sealed class FirewallState
                 try{if((int)p.DefaultOutboundAction[bit]==0)blockOut|=bit;outKnown|=bit;}
                 catch(Exception error)when(error is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
             }
+            FirewallEnforcement.ApplyPolicy(FirewallEnforcement.ReadPolicy,ref enabled,ref blockIn,ref inKnown,ref blockOut,ref outKnown);
             enabledProfiles=enabled;
             try
             {
-                // NET_FW_MODIFY_STATE_GP_OVERRIDE (1): Group Policy manages rules, firewall still enforces.
+                // NET_FW_MODIFY_STATE_GP_OVERRIDE (1): changing or adding a rule here does not take effect.
                 groupPolicy=(int)p.LocalPolicyModifyState==1;
             }
             catch(Exception error)when(error is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
@@ -127,11 +128,11 @@ internal sealed class FirewallState
         }
         catch(Exception error)when(error is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or TypeLoadException or UnauthorizedAccessException)
         {
-            return new FirewallState{Rules=[..rules],CurrentProfiles=current,EnabledProfiles=null,Error="Windows Firewall rules could not be read: "+error.Message};
+            return new FirewallState{Rules=[..rules],CurrentProfiles=current,EnabledProfiles=null,DefaultBlockIn=blockIn,DefaultBlockOut=blockOut,DefaultInKnown=inKnown,DefaultOutKnown=outKnown,Error="Windows Firewall rules could not be read: "+error.Message};
         }
         finally{if(policy!=null&&Marshal.IsComObject(policy))Marshal.FinalReleaseComObject(policy);}
-        // PC-25: if Windows Firewall is not enabled on all current profiles, check Security Center for a third-party firewall.
-        if(enabledProfiles is {} ep&&(ep&current)!=current)
+        // PC-25: if Windows Firewall is enabled on none of the current profiles, check Security Center for a third-party firewall.
+        if(enabledProfiles is {} ep&&(ep&current)==0)
             managedBy=FirewallEnforcement.ReadThirdPartyFirewall();
         // Group Policy rules: locked, Pathweft cannot change them.
         try
@@ -190,8 +191,8 @@ internal sealed class FirewallState
         if(EnforcementInactive)return false;
         string key=ProgramKey(program);
         int known=dir=="in"?DefaultInKnown:DefaultOutKnown;
-        int mask=(dir=="in"?DefaultBlockIn:DefaultBlockOut)&CurrentProfiles&known;
-        return key.Length>0&&mask!=0&&!Rules.Any(r=>r.Enabled&&!r.Block&&r.Dir==dir&&(r.Key==key||r.Key.Length==0&&r.AnyScope&&!r.AppScoped)&&(r.ProfileMask&mask)!=0);
+        int mask=(dir=="in"?DefaultBlockIn:DefaultBlockOut)&CurrentProfiles&known&(EnabledProfiles??FirewallRule.All);
+        return key.Length>0&&mask!=0&&!Rules.Any(r=>r.Enabled&&!r.Block&&(!GroupPolicyManaged||r.Locked)&&r.Dir==dir&&(r.Key==key||r.Key.Length==0&&r.AnyScope&&!r.AppScoped)&&(r.ProfileMask&mask)!=0);
     }
 
     public static string GroupOf(FirewallRule rule)

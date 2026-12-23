@@ -136,7 +136,7 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
                 if (layout == null) continue;
                 var attrs = new HidNative.HidAttributes { Size = Marshal.SizeOf<HidNative.HidAttributes>() };
                 if (!HidNative.HidD_GetAttributes(handle, ref attrs)) continue;
-                string name = HidNative.GetProductString(handle) ?? $"Light device ({attrs.VendorId:X4}:{attrs.ProductId:X4})";
+                string name = ProductName(HidNative.GetProductString(handle), path) ?? $"Light device ({attrs.VendorId:X4}:{attrs.ProductId:X4})";
                 if (!HidLampProtocol.ReadAttributes(handle, data, layout, out var arrayAttrs)) continue;
                 if (!HidLampProtocol.ReadLamps(handle, data, layout, arrayAttrs.LampCount, out var lamps)) continue;
                 var desc = new LampDeviceDescriptor(path, attrs.VendorId, attrs.ProductId, name, arrayAttrs, lamps);
@@ -151,6 +151,11 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
 
         return found;
     }
+
+    /// LN-18: a light device that a program offers through Windows' virtual HID driver carries that driver's name; the device
+    /// above it, the mouse or keyboard itself, has reported its own.
+    internal static string ProductName(string reported, string path, Func<string, string> above = null) =>
+        reported != null && !reported.Contains("VHF", StringComparison.Ordinal) ? reported : (above ?? HidNative.ReportedNameAbove)(path);
 
     public ILampArrayDevice Open(LampDeviceDescriptor descriptor)
     {
@@ -643,6 +648,31 @@ internal static class HidNative
         if (!HidD_GetProductString(device, buf, buf.Length)) return null;
         string s = System.Text.Encoding.Unicode.GetString(buf).TrimEnd('\0').Trim();
         return s.Length > 0 ? s : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct PropertyKey { public Guid Set; public uint Id; }
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern uint CM_Locate_DevNodeW(out uint node, string id, uint flags);
+    [DllImport("cfgmgr32.dll")] private static extern uint CM_Get_Parent(out uint parent, uint node, uint flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern uint CM_Get_DevNode_PropertyW(uint node, ref PropertyKey key, out uint type, [Out] char[] buffer, ref uint bytes, uint flags);
+
+    /// The nearest name a device above this interface has reported over its bus (DEVPKEY_Device_BusReportedDeviceDesc), or null.
+    public static string ReportedNameAbove(string path)
+    {
+        string id = path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+        int guid = id.LastIndexOf("#{", StringComparison.Ordinal);
+        if (guid > 0) id = id[..guid];
+        if (CM_Locate_DevNodeW(out uint node, id.Replace('#', '\\'), 0) != 0) return null;
+        for (int depth = 0; depth < 6 && CM_Get_Parent(out uint parent, node, 0) == 0; depth++)
+        {
+            node = parent;
+            var key = new PropertyKey { Set = new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), Id = 4 };
+            var buffer = new char[256];
+            uint bytes = (uint)buffer.Length * 2;
+            if (CM_Get_DevNode_PropertyW(node, ref key, out _, buffer, ref bytes, 0) != 0) continue;
+            string name = new string(buffer).Split('\0')[0].Trim();
+            if (name.Length > 0) return name;
+        }
+        return null;
     }
 
     public static bool TryGetCaps(IntPtr preparsed, out HidCaps caps)

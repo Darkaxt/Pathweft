@@ -24,6 +24,7 @@ internal sealed class LightMap : FrameworkElement
     IReadOnlyList<LightSpot> spots = [];
     double minX, minY, spanW = 1, spanH = 1;
     int focused = -1;
+    bool outline;
     bool dragging;
     Point dragStart, dragNow;
     bool dragAdditive;
@@ -39,7 +40,8 @@ internal sealed class LightMap : FrameworkElement
         AutomationProperties.SetName(this, "Light map");
     }
 
-    internal void SetSpots(IReadOnlyList<LightSpot> next)
+    /// `device`: the device's own rectangle, drawn as its outline when it holds all the lights.
+    internal void SetSpots(IReadOnlyList<LightSpot> next, Rect device = default)
     {
         spots = next ?? [];
         if (spots.Count > 0)
@@ -48,12 +50,18 @@ internal sealed class LightMap : FrameworkElement
             minY = spots.Min(s => s.Y);
             double maxX = spots.Max(s => s.X + s.Width);
             double maxY = spots.Max(s => s.Y + s.Height);
+            outline = device.Width > 0 && device.Height > 0 && spots.All(s => device.Contains(new Point(s.X + s.Width / 2, s.Y + s.Height / 2)));
+            if (outline)
+            {
+                (minX, minY) = (Math.Min(minX, device.X), Math.Min(minY, device.Y));
+                (maxX, maxY) = (Math.Max(maxX, device.Right), Math.Max(maxY, device.Bottom));
+            }
             spanW = Math.Max(1, maxX - minX);
             spanH = Math.Max(1, maxY - minY);
         }
         else
         {
-            (minX, minY, spanW, spanH) = (0, 0, 1, 1);
+            (minX, minY, spanW, spanH, outline) = (0, 0, 1, 1, false);
         }
         var valid = spots.Select(s => s.Id).ToHashSet();
         bool changed = selected.RemoveWhere(id => !valid.Contains(id)) > 0;
@@ -123,6 +131,11 @@ internal sealed class LightMap : FrameworkElement
 
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
 
+        if (outline)
+        {
+            double round = Math.Min(28, Math.Min(spanW, spanH) * scale * 0.25);
+            dc.DrawRoundedRectangle(null, borderPen, new Rect(Pad / 2, Pad / 2, spanW * scale + Pad, spanH * scale + Pad), round, round);
+        }
         for (int i = 0; i < spots.Count; i++)
         {
             var s = spots[i];

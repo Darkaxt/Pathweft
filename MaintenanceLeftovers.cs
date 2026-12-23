@@ -451,8 +451,9 @@ internal static class MaintenanceLeftovers
         }+"\r\n";
         static string Escape(string text)=>text.Replace("\\","\\\\").Replace("\"","\\\"");
     }
-    internal static string Serialize(InstalledApp app,IEnumerable<string> items)=>JsonSerializer.Serialize(new Request(app,items.ToArray()));
-    internal sealed record Request(InstalledApp App,string[] Items);
+    internal static string Serialize(InstalledApp app,IEnumerable<string> items,bool permanent=false)=>JsonSerializer.Serialize(new Request(app,items.ToArray(),permanent));
+    /// Permanent: the user confirmed that these are deleted for good (PC-03).
+    internal sealed record Request(InstalledApp App,string[] Items,bool Permanent=false);
     [DllImport("kernel32.dll",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool QueryFullProcessImageName(IntPtr process,int flags,StringBuilder name,ref int size);
     [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);

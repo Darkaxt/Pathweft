@@ -58,6 +58,12 @@ internal sealed class LampsView : ContentControl
         public CheckBox EnableBox;
         public StackPanel Body;
         public LightMap Map;
+        public TextBlock Chosen;
+        public void ShowChosen()
+        {
+            int all = MapInfo?.Lamps.Length ?? 0, some = Map.Selected.Count;
+            Chosen.Text = all == 0 ? "" : some == 0 ? "No lights chosen: click one, or drag over several" : $"{some} of {all} lights chosen for the next effect";
+        }
         public StackPanel EffectsList;
         public LampMapInfo MapInfo;
         public LampEffectsInfo EffectsInfo;
@@ -273,6 +279,9 @@ internal sealed class LampsView : ContentControl
         selBar.Children.Add(ActionButton("Import", $"Import lighting file for {d.Name}", () => _ = ImportAsync(d.Id)));
         selBar.Children.Add(ActionButton("Export", $"Export lighting file for {d.Name}", () => Export(d.Id)));
         body.Children.Add(selBar);
+        var chosen = new TextBlock { FontSize = 11, Margin = new(0, -4, 0, 8) };
+        chosen.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        body.Children.Add(chosen);
 
         var effectsList = new StackPanel();
         AutomationProperties.SetName(effectsList, $"{d.Name} effects");
@@ -280,7 +289,9 @@ internal sealed class LampsView : ContentControl
 
         root.Children.Add(body);
         AutomationProperties.SetName(root, d.Name);
-        return new() { Id = d.Id, Root = root, StatusChips = statusChips, EnableBox = enable, Body = body, Map = map, EffectsList = effectsList };
+        var section = new DeviceSection { Id = d.Id, Root = root, StatusChips = statusChips, EnableBox = enable, Body = body, Map = map, Chosen = chosen, EffectsList = effectsList };
+        map.SelectionChanged += section.ShowChosen;
+        return section;
     }
 
     async Task LoadDeviceDetailsAsync(string id, CancellationToken cancel)
@@ -296,7 +307,8 @@ internal sealed class LampsView : ContentControl
         if (map != null)
         {
             sec.MapInfo = map;
-            sec.Map.SetSpots(BuildSpots(map.Lamps));
+            sec.Map.SetSpots(BuildSpots(map.Lamps), new Rect(0, 0, map.Width, map.Height));
+            sec.ShowChosen();
         }
         if (eff != null)
         {
@@ -305,25 +317,18 @@ internal sealed class LampsView : ContentControl
         }
     }
 
-    /// Sizes each spot from the distance to its nearest neighbour (4..18 mm) and centers it on its position.
-    static List<LightSpot> BuildSpots(LampPointInfo[] lamps)
+    /// LN-18: every light at one size, from the two nearest ones (4..18 mm), centred on its position.
+    internal static List<LightSpot> BuildSpots(LampPointInfo[] lamps)
     {
-        var spots = new List<LightSpot>(lamps.Length);
+        double nearest = double.MaxValue;
         for (int i = 0; i < lamps.Length; i++)
-        {
-            double nearest = double.MaxValue;
-            for (int j = 0; j < lamps.Length; j++)
+            for (int j = i + 1; j < lamps.Length; j++)
             {
-                if (i == j) continue;
-                double dx = lamps[i].X - lamps[j].X;
-                double dy = lamps[i].Y - lamps[j].Y;
-                double dist = Math.Sqrt(dx * dx + dy * dy);
+                double dx = lamps[i].X - lamps[j].X, dy = lamps[i].Y - lamps[j].Y, dist = Math.Sqrt(dx * dx + dy * dy);
                 if (dist > 0.1 && dist < nearest) nearest = dist;
             }
-            double size = nearest < double.MaxValue ? Math.Clamp(nearest * 0.85, 4, 18) : 12;
-            spots.Add(new LightSpot(lamps[i].N, lamps[i].X - size / 2.0, lamps[i].Y - size / 2.0, size, size, KeyLabel(lamps[i].Key)));
-        }
-        return spots;
+        double size = nearest < double.MaxValue ? Math.Clamp(nearest * 0.85, 4, 18) : 12;
+        return lamps.Select(l => new LightSpot(l.N, l.X - size / 2, l.Y - size / 2, size, size, KeyLabel(l.Key))).ToList();
     }
 
     /// HID Keyboard/Keypad usage code (Page 0x07) to short key label.

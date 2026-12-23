@@ -87,9 +87,24 @@ public partial class MainWindow
                 DefaultBlockIn = FirewallRule.All,
                 DefaultInKnown = FirewallRule.All,
             };
-            string gpPill = FirewallEnforcement.PillText([(1L, true)], [], [], false, gpState.EnforcementInactive);
-            check(gpState.EnforcementNotice == null && !gpState.EnforcementInactive && gpState.DefaultBlocks(@"C:\app.exe", "in") && gpPill == "Blocked",
-                "PC-25: Group Policy keeps firewall active, DefaultBlocks=true, pill='Blocked'");
+            var policyRule = new FirewallRule("Policy block", "", @"C:\app.exe", "out", Block: true, Enabled: true, Profiles: FirewallRule.All, Locked: true);
+            var localRule = policyRule with { Locked = false };
+            string Pill((long, bool)[] own, FirewallRule[] foreign, bool byDefault = false) => FirewallEnforcement.PillText(own, foreign, [], byDefault, false, policyOnly: true);
+            check(gpState.EnforcementNotice == "Windows Firewall is managed by Group Policy" && !gpState.EnforcementInactive && gpState.DefaultBlocks(@"C:\app.exe", "in")
+                && Pill([(1L, true)], []) == "Block rule" && Pill([], [localRule]) == "Block rule" && Pill([(1L, true)], [policyRule]) == "Blocked" && Pill([], [], byDefault: true) == "Blocked"
+                && !FirewallEnforcement.InForce(true, [localRule], false, false, true) && FirewallEnforcement.InForce(true, [policyRule], false, false, true),
+                "PC-25: under Group Policy a rule of this PC reads 'Block rule', the policy's own rule and default 'Blocked'");
+            var allowedHere = new FirewallState { CurrentProfiles = FirewallRule.Private, GroupPolicyManaged = true, Rules = [localRule with { Dir = "in", Block = false }] };
+            check(allowedHere.DefaultBlocks(@"C:\app.exe", "in"), "PC-25: an allow rule of this PC does not lift the policy's default");
+
+            int enabled = FirewallRule.All, blockIn = FirewallRule.All, inKnown = 0, blockOut = 0, outKnown = 0;
+            FirewallEnforcement.ApplyPolicy((profile, name) => (profile, name) switch { ("PublicProfile", "EnableFirewall") => 0, ("StandardProfile", "DefaultInboundAction") => 0, _ => null },
+                ref enabled, ref blockIn, ref inKnown, ref blockOut, ref outKnown);
+            check(enabled == (FirewallRule.Domain | FirewallRule.Private) && blockIn == (FirewallRule.Domain | FirewallRule.Public) && inKnown == FirewallRule.Private,
+                "PC-25: a profile that a policy switches off or opens is read as the policy says");
+            var half = new FirewallState { CurrentProfiles = FirewallRule.Private | FirewallRule.Public, EnabledProfiles = FirewallRule.Private };
+            check(half.EnforcementNotice == "Windows Firewall is off on Public networks" && !half.EnforcementInactive,
+                $"PC-25: with the firewall on for one of two networks it still enforces: '{half.EnforcementNotice}'");
 
             var unknownState = new FirewallState { CurrentProfiles = FirewallRule.Private, EnabledProfiles = null };
             string unknownPill = FirewallEnforcement.PillText([(1L, true)], [], [], false, unknownState.EnforcementInactive);
@@ -188,6 +203,14 @@ public partial class MainWindow
                 "Normal App     Vendor.Normal  1.0      2.0        winget",
                 "1 upgrades available.",
             ];
+            string[] explicitThenPins =
+            [
+                "The following packages have an upgrade available, but require explicit targeting for upgrade:",
+                "Name           Id             Version  Available  Source",
+                "--------------------------------------------------------",
+                "Pinned App     Vendor.Pinned  1.0      2.0        winget",
+                "1 package(s) have pins that prevent upgrade.",
+            ];
             string[] bareNormal =
             [
                 "Name           Id             Version  Available  Source",
@@ -203,6 +226,8 @@ public partial class MainWindow
                 "Third App      Vendor.Third   1.0      2.0        winget",
                 "3 upgrades available.",
             ];
+            var pinRows = WinGetAdapter.ParseUpdates(explicitThenPins);
+            check(pinRows.Length == 1 && pinRows[0].ExplicitOnlyReason.Length > 0, "PC-29: an explicit-only table stays held when the count of pinned packages after it equals its rows");
             var enRows = WinGetAdapter.ParseUpdates(en);
             var frRows = WinGetAdapter.ParseUpdates(fr);
             var frOnlyRows = WinGetAdapter.ParseUpdates(frOnlyExplicit);

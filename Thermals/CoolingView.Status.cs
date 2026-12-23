@@ -128,7 +128,7 @@ internal sealed partial class CoolingView
             var picker = new StackPanel { Margin = new(0, 6, 0, 2) };
             var heading = new TextBlock
             {
-                Text = info.Units.Length == 1 ? "This looks like another cooler. Use it?" : "More than one cooler is connected. Choose which one Pathweft controls:",
+                Text = info.Units.Length == 1 ? "Pathweft has not used this cooler, or this connection of it, before. Use it?" : "More than one cooler is connected. Choose which one Pathweft controls:",
                 Margin = new(0, 0, 0, 4),
             };
             heading.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");

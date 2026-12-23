@@ -75,6 +75,8 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
     internal string LoadError { get; private set; }
     public bool HasUnsavedChanges => pending.Count > 0;
     internal bool IsBaselineKnown => baselineKnown;
+    /// A held change is being applied over what the file holds: it adds to it, and must not clear it.
+    internal bool Merging { get; private set; } = true;
 
     internal JsonDocumentStore(
         Func<string> path,
@@ -118,26 +120,27 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         LoadError = null;
         try
         {
-            if (!File.Exists(file)) return FinishEmpty();
+            if (!File.Exists(file)) return FinishMissing(file);
             var parsed = JsonSerializer.Deserialize<TDoc>(File.ReadAllText(file), options) ?? createEmpty();
             baselineKnown = true;
             loadedStamp = File.GetLastWriteTimeUtc(file);
             var merged = clean(parsed);
             if (pending.Count > 0)
             {
-                foreach (var op in pending) op(merged);
+                Reapply(merged);
                 doc = clean(merged);
                 FlushLoaded();
             }
-            else doc = merged;
+            else { doc = merged; Merging = false; }
             return true;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return FinishEmpty(); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return FinishMissing(file); }
         catch (JsonException ex)
         {
             if (TryBackupDamaged(file) is { } backupName)
             {
                 FinishEmpty();
+                if (loadedStamp == default) loadedStamp = File.GetLastWriteTimeUtc(file); // looked at: not damaged anew at every access
                 LoadError = $"{Path.GetFileName(file)} was damaged and kept aside as {backupName}: {ex.Message}";
                 return true;
             }
@@ -155,12 +158,29 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         }
     }
 
+    // No file is an empty list only where a file could be: a drive or share that has not answered yet says "not found" as well.
+    bool FinishMissing(string file)
+    {
+        if (Directory.Exists(Path.GetDirectoryName(file)) || Directory.Exists(Path.GetPathRoot(Path.GetFullPath(file)))) return FinishEmpty();
+        baselineKnown = false;
+        LoadError = $"{Path.GetFileName(file)} cannot be reached";
+        doc ??= createEmpty();
+        return false;
+    }
+
+    void Reapply(TDoc target)
+    {
+        Merging = true;
+        foreach (var op in pending) op(target);
+        Merging = false;
+    }
+
     bool FinishEmpty()
     {
         baselineKnown = true;
         loadedStamp = default;
         var empty = createEmpty();
-        foreach (var op in pending) op(empty);
+        Reapply(empty);
         doc = clean(empty);
         if (pending.Count > 0) FlushLoaded();
         return true;
@@ -179,6 +199,7 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         if (!baselineKnown)
         {
             doc ??= createEmpty();
+            Merging = true;
             op(doc);
             doc = clean(doc);
             pending.Add(op);
@@ -188,21 +209,10 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         }
         var next = clone(doc ?? createEmpty());
         op(next);
-        next = clean(next);
-        return Write(next, notify);
-    }
-
-    internal string Write(TDoc next, bool notify = true)
-    {
-        if (!baselineKnown && !TryLoadBaseline())
-        {
-            doc = next;
-            if (notify) Changed?.Invoke();
-            return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
-        }
-        string error = WriteFile(next);
+        doc = clean(next);
+        string error = WriteFile(doc);
         if (error == null) { pending.Clear(); JsonStoreRegistry.Untrack(this); }
-        doc = next;
+        else { pending.Add(op); JsonStoreRegistry.Track(this); } // written by the timer, or at exit
         if (notify) Changed?.Invoke();
         return error;
     }
@@ -232,6 +242,9 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         if (!baselineKnown && !TryLoadBaseline())
             return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
         if (pending.Count == 0) { JsonStoreRegistry.Untrack(this); return null; }
+        // changed by another window meanwhile: the held changes go over its version
+        if (watchExternal && File.Exists(FilePath) && File.GetLastWriteTimeUtc(FilePath) != loadedStamp && !TryLoadBaseline()) return LoadError;
+        if (pending.Count == 0) { Changed?.Invoke(); return null; }
         string error = FlushLoaded();
         Changed?.Invoke();
         return error;
@@ -239,7 +252,7 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
 
     internal void Reload()
     {
-        doc = null; baselineKnown = false; pending.Clear(); LoadError = null; loadedStamp = default;
+        doc = null; baselineKnown = false; Merging = true; pending.Clear(); LoadError = null; loadedStamp = default;
         JsonStoreRegistry.Untrack(this);
         Changed?.Invoke();
     }
@@ -295,7 +308,7 @@ internal sealed class JsonStore<T> where T : class
         var copy = list.ToList();
         return core.Mutate(target =>
         {
-            if (core.IsBaselineKnown && !core.HasUnsavedChanges) { target.Clear(); target.AddRange(copy); }
+            if (!core.Merging) { target.Clear(); target.AddRange(copy); }
             else { foreach (var item in copy) if (!target.Contains(item)) target.Add(item); }
         });
     }
@@ -329,7 +342,12 @@ internal sealed class JsonMapStore<T> where T : class
         if (!All.ContainsKey(key)) return (false, null);
         return (true, core.Mutate(map => map.Remove(key), notify));
     }
-    internal string Save(bool notify = true) => core.Write(All, notify);
+    /// The profiles as they are now, after changes made in place.
+    internal string Save(bool notify = true)
+    {
+        var mine = new Dictionary<string, T>(All, StringComparer.OrdinalIgnoreCase);
+        return core.Mutate(map => { if (!core.Merging) map.Clear(); foreach (var (key, value) in mine) map[key] = value; }, notify);
+    }
     internal string TryFlush() => core.TryFlush();
     internal void Reload() => core.Reload();
 }

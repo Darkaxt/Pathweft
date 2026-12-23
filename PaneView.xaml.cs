@@ -1651,10 +1651,11 @@ public partial class PaneView : UserControl
 #if DEBUG
     internal Action<System.Diagnostics.ProcessStartInfo> ExternalOpenForVerification;
 #endif
-    string opening; // the file whose drive has not answered yet: a second double-click waits with the first
+    readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase); // files whose drive has not answered yet: a second double-click waits with the first
     public async void OpenSelected()
     {
-        if (List.SelectedItem is not Entry e || opening == e.Path) return;
+        if (List.SelectedItem is not Entry e || opening.Contains(e.Path)) return;
+        string shown = Dir;
         e.Message="";
         if (indexedSearch && !e.IsUp)
         {
@@ -1673,7 +1674,7 @@ public partial class PaneView : UserControl
         else if (RemoteAddress.IsRemote(e.Path)) { if (e.IsDir) Navigate(e.Path); else OpenRemote(e); } // BROWSE-09
         else if (ArchiveRoot != null) { if (e.IsDir || Archive.IsArchiveName(e.Name)) Navigate(e.Path); else OpenArchived?.Invoke(e); }
         else if (!e.IsDir && Archive.IsArchiveName(e.Path)) Navigate(e.Path); // a ZIP or TAR opens like a folder
-        else if (await Answered(e, e.ReadFolderTarget) is { } folder) Navigate(folder); // a shortcut to a folder opens here, as in Explorer
+        else if (await Answered(e, e.ReadFolderTarget) is { } folder) { if (Dir == shown) Navigate(folder); } // a shortcut to a folder opens here, as in Explorer; not when the pane went elsewhere meanwhile
         // a script is run, like Explorer does; editing it is F4 / Edit in the menu
         else if (!e.IsDir && Window.GetWindow(this) is MainWindow main && main.OpenImageDetached(this, e)) { } // PREVIEW-43: a picture opens in the preview's window
         else if (Settings.InternalEditor && EditorWindow.Takes(e.Path) && EditorWindow.OwnsArchiveCopy(e.Path)) EditorWindow.Open(e.Path); // open already, perhaps with unsaved edits
@@ -1710,9 +1711,9 @@ public partial class PaneView : UserControl
         var work = BrowsedPath.Soon(ask);
         if (work.IsCompleted) return await work;
         const string waiting = "Opening…";
-        opening = e.Path; e.Message = waiting;
+        opening.Add(e.Path); e.Message = waiting;
         try { return await work; }
-        finally { if (opening == e.Path) opening = null; if (e.Message == waiting) e.Message = ""; }
+        finally { opening.Remove(e.Path); if (e.Message == waiting) e.Message = ""; }
     }
 
     /// Settings → Text size per area: the tabs, the path bar and the list, each on top of the window's own size.

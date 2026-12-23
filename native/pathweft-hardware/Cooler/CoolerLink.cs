@@ -28,8 +28,8 @@ internal interface ICoolerLink : IDisposable
 internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null,
     CoolerUnit[] Units = null, string OpenedUnitId = null, bool NeedsChoice = false);
 
-/// THERM-53: link opener delegate with manual-override, BLE-allowed and wantedUnit (PC-11) flags.
-internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress, string wantedUnit);
+/// THERM-53: link opener delegate with manual-override, BLE-allowed and the confirmed units (PC-11).
+internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress, IReadOnlyList<string> confirmed);
 
 /// THERM-30 (THRM system_device.go device info): the HID device's own description. Serial is private to the PC.
 internal sealed record CoolerHidInfo(string Manufacturer, string ProductName, string Serial, string Release);
@@ -447,10 +447,10 @@ internal static class CoolerDiscovery
 {
     /// PC-11: the coolers are listed first and only the chosen one is opened. Without a choice, the only one there is; otherwise
     /// nothing is opened until the user has chosen.
-    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress, string wantedUnit)
+    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress, IReadOnlyList<string> confirmed)
     {
         CoolerUnit[] units = [.. HidCoolerLink.Units(), .. Bs1HidLink.Units()];
-        var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, units.Select(u => u.UnitId).ToArray());
+        var (chosenId, needsChoice) = CoolerConfig.MatchUnit(confirmed, units.Select(u => u.UnitId).ToArray());
         if (units.FirstOrDefault(u => u.UnitId == chosenId) is { } chosen)
         {
             if (chosen.Product != Bs1Protocol.ProductId) return new(HidCoolerLink.OpenUnit(chosen), Units: units, OpenedUnitId: chosen.UnitId);
@@ -458,16 +458,16 @@ internal static class CoolerDiscovery
             return new(bs1Usb, Bs1Unresponsive: bs1Usb == null && unresponsive, Units: units, OpenedUnitId: chosen.UnitId);
         }
         // Several are there and none was ever chosen, or it may only be found by its advertisement.
-        if (needsChoice && (string.IsNullOrEmpty(wantedUnit) || !allowBle)) return new(null, Units: units, NeedsChoice: true);
+        if (needsChoice && (confirmed.Count == 0 || !allowBle)) return new(null, Units: units, NeedsChoice: true);
         if (!allowBle) return new(null);
         try
         {
-            var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? found);
-            if (bs1Ble == null || found is not { } address) return new(bs1Ble, BleAddress: found, Units: units, NeedsChoice: needsChoice);
+            Func<ulong, bool> mine = confirmed.Count == 0 ? null : a => confirmed.Contains(CoolerUnit.OfAddress(a), StringComparer.OrdinalIgnoreCase);
+            var bs1Ble = Bs1BleLink.Open(lastBleAddress, mine, out ulong? found);
+            if (found is not { } address) return new(null, Units: units, NeedsChoice: needsChoice);
             var unit = new CoolerUnit(CoolerUnit.OfAddress(address), "BS1", "ble", Bs1Protocol.ProductId);
-            if (string.IsNullOrEmpty(wantedUnit) || unit.UnitId == wantedUnit) return new(bs1Ble, BleAddress: found, Units: [.. units, unit], OpenedUnitId: unit.UnitId);
-            bs1Ble.Dispose();
-            return new(null, Units: [.. units, unit], NeedsChoice: true);
+            if (bs1Ble != null) return new(bs1Ble, BleAddress: found, Units: [.. units, unit], OpenedUnitId: unit.UnitId);
+            return new(null, Units: [.. units, unit], NeedsChoice: true); // another cooler, seen but not connected to
         }
         // A1: also catch AggregateException wrapping BleUnavailableException.
         catch (Exception ex) when (ex is BleUnavailableException || (ex is AggregateException agg && agg.InnerExceptions.Any(e => e is BleUnavailableException)))
@@ -478,7 +478,7 @@ internal static class CoolerDiscovery
 
     /// Fake discovery for `--cooler-fake <log>`: selects BS1 USB (`<log>.bs1-usb`), BS1 BLE (`<log>.bs1-ble`),
     /// `<log>.units` (PC-11 multi-unit), or the existing BS2/BS3 `FakeCoolerLink`.
-    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress, string wantedUnit)
+    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress, IReadOnlyList<string> confirmed)
     {
         if (File.Exists(log + ".unplugged")) throw new IOException("Fake cooler: unplugged.");
         if (File.Exists(log + ".units"))
@@ -495,7 +495,7 @@ internal static class CoolerDiscovery
             }
             if (units.Count == 0) return new(null);
             var arr = units.ToArray();
-            var (chosenId, needsChoice, _) = CoolerConfig.MatchUnit(wantedUnit, arr.Select(u => u.UnitId).ToArray());
+            var (chosenId, needsChoice) = CoolerConfig.MatchUnit(confirmed, arr.Select(u => u.UnitId).ToArray());
             if (needsChoice || chosenId == null) return new(null, Units: arr, NeedsChoice: true);
             var chosen = arr.First(u => string.Equals(u.UnitId, chosenId, StringComparison.OrdinalIgnoreCase));
             return new(new FakeCoolerLink(log, chosen.Product, chosen.UnitId), Units: arr, OpenedUnitId: chosen.UnitId);

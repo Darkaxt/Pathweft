@@ -55,6 +55,23 @@ public partial class MainWindow
             check(opened.Count == 1, $"CORE-50: two double-clicks while waiting open it once ({opened.Count})");
             BrowsedPath.SlowForVerification = null;
 
+            // A folder shortcut answered late does not pull a pane back that went elsewhere meanwhile.
+            string target = Directory.CreateDirectory(Path.Combine(place, "target")).FullName, link = Path.Combine(slow, "to-target.lnk");
+            SaveShortcut(link, target, target);
+            Left.Refresh(force: true);
+            if (await Until(() => Left.Items.Any(e => e.Name == "to-target.lnk")))
+            {
+                Left.List.SelectedItem = Left.Items.Single(e => e.Name == "to-target.lnk");
+                BrowsedPath.SlowForVerification = () => Thread.Sleep(900);
+                Left.OpenSelected();
+                BrowsedPath.SlowForVerification = null;
+                Left.Navigate(start);
+                await Task.Delay(1600);
+                check(Left.Dir == start, "CORE-50: a folder shortcut that answers late leaves a pane alone that has moved on");
+                await S1Verification.Navigate(Left, slow);
+            }
+            else check(false, "CORE-50: the shortcut fixture is listed");
+
             // A folder that went missing on a drive that was slow to say so: its parent is shown, as before.
             string gone = Path.Combine(slow, "gone", "deeper");
             BrowsedPath.SlowForVerification = () => Thread.Sleep(700);

@@ -13,6 +13,7 @@
 - **Package updates**: WinGet packages that want to be updated by hand stay out of the automatic updates in every language.
 - **Google Drive no longer holds the window**: opening folders and files, the right-click menu and shortcuts wait for a slow drive in the background. Nothing on Google Drive is downloaded for hash columns, text search or duplicates unless you ask.
 - **Ctrl+C in a zip** only copies. Files are unpacked when you paste.
+- **Lights**: a device shows its real name, its lights at one size inside its outline, and how many you have chosen.
 - **Hangs leave a trace**: when the window stops answering for two seconds, Pathweft notes in hangs.log (settings folder) what it was doing. No file names in it.
 - **Start**: a storage drive that wakes slowly, a locked or damaged settings file no longer end Pathweft; you can retry or start with default settings.
 

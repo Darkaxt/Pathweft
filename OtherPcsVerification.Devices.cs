@@ -256,6 +256,25 @@ public partial class MainWindow
                 "PC-11: a Bluetooth cooler is told apart by its address, and its product is read from both kinds of path");
         }
 
+        // PC-11: with a chosen Bluetooth cooler, another one that advertises first is only noted.
+        {
+            var mine = new Pathweft.Hardware.Cooler.Bs1BleSelector(null, a => a == 7);
+            var kind = Windows.Devices.Bluetooth.BluetoothAddressType.Public;
+            check(mine.Evaluate(1, kind, "Flydigi BS1", true, TimeSpan.Zero) == null && mine.Evaluate(2, kind, "", true, TimeSpan.FromSeconds(9)) == null
+                && mine.Other?.Address == 1 && mine.AtDeadline() == null && mine.Evaluate(7, kind, "", true, TimeSpan.Zero)?.Address == 7,
+                "PC-11: only the chosen Bluetooth address is ever connected to");
+        }
+
+        // LN-18: the Lights map's names and sizes.
+        {
+            check(Pathweft.Hardware.Lamps.RealLampArrayDiscovery.ProductName("HID VHF Driver", "x", _ => "Fake Mouse") == "Fake Mouse"
+                && Pathweft.Hardware.Lamps.RealLampArrayDiscovery.ProductName("Fake Keyboard", "x", _ => "wrong") == "Fake Keyboard"
+                && Pathweft.Hardware.Lamps.RealLampArrayDiscovery.ProductName("HID VHF Driver", "x", _ => null) == null,
+                "LN-18: a light device behind Windows' virtual driver takes the name of the device above it");
+            var spots = Thermals.LampsView.BuildSpots([new(0, 0, 0, 0), new(1, 6, 0, 0), new(2, 60, 30, 0)]);
+            check(spots.Select(p => (p.Width, p.Height)).Distinct().Count() == 1 && spots[0].X + spots[0].Width < spots[1].X, "LN-18: all lights have one size and do not overlap");
+        }
+
         // PC-11: real hardware service process with --cooler-fake and <log>.units.
         {
             string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE");
@@ -296,7 +315,7 @@ public partial class MainWindow
                         for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
                         string cfgText = File.Exists(Path.Combine(data, "cooler.json")) ? File.ReadAllText(Path.Combine(data, "cooler.json")) : "";
                         check(st?.State == "connected" && !st.UnitChoiceNeeded && cfgText.Contains("unit-a", StringComparison.OrdinalIgnoreCase),
-                            "PC-11a: one unit without saved identity auto-binds and saves SelectedUnit without asking");
+                            "PC-11a: one unit without saved identity auto-binds and saves it without asking");
 
                         // (b) A out, only B in -> choose_unit, nothing sent to B
                         File.WriteAllText(unitsFile, "unit-b 1002\n");
@@ -328,6 +347,24 @@ public partial class MainWindow
                         string logSelB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
                         check(st?.State == "connected" && logSelB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
                             "PC-11d: cooler_unit switches control to B");
+
+                        // (e) B again by another identity (cable or Bluetooth): asked once, then neither asks; A stays out
+                        async Task<CoolerInfo> With(string unit, string state)
+                        {
+                            File.WriteAllText(unitsFile, unit + " 1002\n");
+                            foreach (string to in new[] { "disconnect", "connect" })
+                                using (var c = new CancellationTokenSource(3000)) await client.RequestAsync("cooler_set", new { connection = to }, c.Token);
+                            CoolerInfo now = null;
+                            for (int i = 0; i < 30 && ((now = await Status())?.State != state); i++) await Task.Delay(150);
+                            return now;
+                        }
+                        bool asked = (await With("unit-b2", "choose_unit"))?.State == "choose_unit";
+                        using (var c = new CancellationTokenSource(3000)) await client.RequestAsync("cooler_unit", new { id = "unit-b2" }, c.Token);
+                        for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
+                        bool second = st?.State == "connected";
+                        bool first = (await With("unit-b", "connected"))?.State == "connected", again = (await With("unit-b2", "connected"))?.State == "connected";
+                        bool other = (await With("unit-a", "choose_unit"))?.State == "choose_unit";
+                        check(asked && second && first && again && other, $"PC-11e: both identities of the chosen cooler connect without a question, the other cooler does not ({asked}, {second}, {first}, {again}, {other})");
                     }
                     finally
                     {

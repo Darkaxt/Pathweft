@@ -53,19 +53,26 @@ internal sealed record FnQTarget(string Gear, string Level);
 
 internal sealed class CoolerConfig
 {
-    /// PC-11: private unit identity (device instance / serial); saved only in cooler.json, never logged or sent in status.
-    public string SelectedUnit { get; set; }
+    /// PC-11: the identities confirmed as the user's cooler, the latest first; only in cooler.json, never logged. One cooler has
+    /// several: its Bluetooth address, and over USB its serial number or, without one, the port.
+    public List<string> SelectedUnits { get; set; } = [];
 
-    /// PC-11: match a saved unit against present units. Upgrade with no saved unit auto-binds only when one unit is present.
-    public static (string Chosen, bool NeedsChoice, bool Ambiguous) MatchUnit(string savedUnit, IReadOnlyList<string> presentUnits)
+    /// PC-11: the unit to open. With nothing confirmed yet, the only one present; an unconfirmed one is never opened.
+    public static (string Chosen, bool NeedsChoice) MatchUnit(IReadOnlyList<string> confirmed, IReadOnlyList<string> present)
     {
-        if (presentUnits == null || presentUnits.Count == 0) return (null, false, false);
-        if (string.IsNullOrEmpty(savedUnit))
-            return presentUnits.Count == 1 ? (presentUnits[0], false, false) : (null, true, true);
-        foreach (string u in presentUnits)
-            if (string.Equals(u, savedUnit, StringComparison.OrdinalIgnoreCase))
-                return (u, false, false);
-        return (null, true, presentUnits.Count > 1);
+        if (present.Count == 0) return (null, false);
+        if (confirmed.Count == 0) return present.Count == 1 ? (present[0], false) : (null, true);
+        foreach (string known in confirmed)
+            if (present.FirstOrDefault(u => string.Equals(u, known, StringComparison.OrdinalIgnoreCase)) is { } unit) return (unit, false);
+        return (null, true);
+    }
+
+    /// The user's cooler goes by this identity too. Another one present at the same moment is not it any more.
+    public void Confirm(string unit, IEnumerable<string> present)
+    {
+        SelectedUnits.RemoveAll(u => present.Contains(u, StringComparer.OrdinalIgnoreCase) || string.Equals(u, unit, StringComparison.OrdinalIgnoreCase));
+        SelectedUnits.Insert(0, unit);
+        if (SelectedUnits.Count > 16) SelectedUnits.RemoveRange(16, SelectedUnits.Count - 16);
     }
     public static readonly string[] Gears = ["quiet", "standard", "performance", "extreme"];
     public static readonly string[] Levels = ["low", "medium", "high"];
@@ -172,6 +179,7 @@ internal sealed class CoolerConfig
 
     public void Normalize()
     {
+        SelectedUnits = SelectedUnits?.Where(u => !string.IsNullOrWhiteSpace(u)).ToList() ?? [];
         FnQ ??= new();
         FnQ.Normalize();
         Profiles = Profiles?.Where(p => p != null && p.Points != null).ToList() ?? [];

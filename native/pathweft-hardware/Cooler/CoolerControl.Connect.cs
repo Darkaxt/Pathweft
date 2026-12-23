@@ -13,8 +13,9 @@ internal sealed partial class CoolerControl
     private void Connect(bool manual = false)
     {
         if (open == null) { connectFailure = "This instance opens no cooler."; SetState("no_device"); Schedule(null); return; }
-        string lastFamily, wantedUnit;
-        lock (sync) { lastFamily = config.LastFamily; wantedUnit = config.SelectedUnit; }
+        string lastFamily;
+        string[] confirmed;
+        lock (sync) { lastFamily = config.LastFamily; confirmed = [.. config.SelectedUnits]; }
         bool allowBle = ShouldAllowBleScan(manual, lastFamily, lastBleScanAt != 0,
             lastBleScanAt == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(lastBleScanAt));
         if (allowBle && !manual && lastFamily == null) lastBleScanAt = Stopwatch.GetTimestamp();
@@ -22,7 +23,7 @@ internal sealed partial class CoolerControl
         CoolerOpenResult result;
         connectFailure = "No cooler was found. Check that it is plugged in.";
         // A1: any exception from open() becomes no_device + retry instead of crashing the service.
-        try { result = open(allowBle, lastBleAddress, wantedUnit); }
+        try { result = open(allowBle, lastBleAddress, confirmed); }
         catch (Exception ex)
         {
             result = new(null);
@@ -91,7 +92,7 @@ internal sealed partial class CoolerControl
             replayNextConnection = false;
             if (config.LastFamily != fam) { config.LastFamily = fam; saveFamily = true; snapshot = config; }
             // PC-11: the first cooler that answers is the user's own, also after an update from a version without a choice.
-            if (string.IsNullOrEmpty(config.SelectedUnit) && result.OpenedUnitId != null) { config.SelectedUnit = result.OpenedUnitId; saveFamily = true; snapshot = config; }
+            if (config.SelectedUnits.Count == 0 && result.OpenedUnitId != null) { config.Confirm(result.OpenedUnitId, []); saveFamily = true; snapshot = config; }
         }
         if (saveFamily)
         {

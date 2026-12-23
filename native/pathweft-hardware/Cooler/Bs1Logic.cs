@@ -14,15 +14,23 @@ internal readonly record struct BleCandidate(ulong Address, BluetoothAddressType
 /// - Non-empty name without "BS1" -> never match by FFF0 service UUID alone.
 /// - Unnamed FFF0 candidate matching lastAddress -> accept immediately.
 /// - Otherwise remember first unnamed FFF0 candidate; accept unnamed after 3 s from scan start, or first remembered at 10 s deadline.
-internal sealed class Bs1BleSelector(ulong? lastAddress)
+/// PC-11: with `accept`, only an address it accepts is ever a candidate; the first other cooler is only remembered (Other).
+internal sealed class Bs1BleSelector(ulong? lastAddress, Func<ulong, bool> accept = null)
 {
     public static readonly TimeSpan ScanTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan UnnamedAcceptDelay = TimeSpan.FromSeconds(3);
 
     private BleCandidate? firstUnnamed;
+    public BleCandidate? Other { get; private set; }
 
     public BleCandidate? Evaluate(ulong address, BluetoothAddressType addressType, string name, bool hasFff0, TimeSpan elapsed)
     {
+        if (accept != null)
+        {
+            if (accept(address)) return hasFff0 || name?.Contains("BS1", StringComparison.Ordinal) == true ? new BleCandidate(address, addressType, name) : null;
+            if (name?.Contains("BS1", StringComparison.Ordinal) == true) Other ??= new BleCandidate(address, addressType, name);
+            return null;
+        }
         if (!string.IsNullOrEmpty(name))
         {
             return name.Contains("BS1", StringComparison.Ordinal)

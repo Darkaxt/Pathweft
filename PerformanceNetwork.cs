@@ -373,7 +373,7 @@ internal sealed partial class PerformancePanel
         int review=networkDigest.Count(i=>i.Reason!=null&&digestState?.Quiet(i.App.Target,now)!=true);
         protectCardValue.Text=protectLoaded?(protectOn?"On":"Off"):"—";
         if(protectLoaded)protectCardValue.SetResourceReference(TextBlock.ForegroundProperty,protectOn?"NetworkAllowed":"RiskHigh");else protectCardValue.ClearValue(TextBlock.ForegroundProperty);
-        protectCardText.Text=protectLoaded?$"{blocked:N0} of {protectRows.Length:N0} app{(protectRows.Length==1?"":"s")} blocked":"Waiting for the network service";
+        protectCardText.Text=protectLoaded?$"{blocked:N0} of {protectRows.Length:N0} app{(protectRows.Length==1?"":"s")} {(protectRows.Any(x=>x.FirewallInactive||x.PolicyOnly)?"with block rules":"blocked")}":"Waiting for the network service";
         ShowProtectWidgetBar(protectRows.Length-blocked,blocked,fresh,review);
         string text=$"Protect {protectCardValue.Text} · {protectCardText.Text} · {fresh:N0} new this week";
         AutomationProperties.SetName(protectCard,text);protectCard.ToolTip=text+(review>0?$", {review:N0} to review":"")+"\nPathweft's firewall table: block or allow each app's incoming and outgoing traffic.";

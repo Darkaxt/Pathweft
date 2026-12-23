@@ -286,7 +286,7 @@ internal static class MaintenanceWorker
         if(request.Action=="remove-leftovers")
         {
             var data=JsonSerializer.Deserialize<MaintenanceLeftovers.Request>(request.Id)??throw new InvalidDataException("Missing leftovers request");
-            return JsonSerializer.Serialize(await Task.Run(()=>MaintenanceLeftovers.Remove(data.App,data.Items,true,request.Journal,cancel),cancel));
+            return JsonSerializer.Serialize(await Task.Run(()=>MaintenanceLeftovers.Remove(data.App,data.Items,true,request.Journal,cancel,data.Permanent),cancel));
         }
         if(request.Action=="restore-leftovers"){await MaintenanceLeftovers.Restore(request.Journal,cancel);return "Registry backup restored.";}
         // Desktop programs and Chocolatey packages uninstall from the approved session, so their uninstallers

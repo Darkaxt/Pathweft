@@ -201,9 +201,9 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
     // UpdateFlow.cpp SelectLatestApplicableUpdate), normal upgrades are printed in the first table followed
     // by the localized UpgradesAvailable count line ("{0} upgrades available.", with ASCII digits in every
     // locale). Explicit-only/pinned upgrades are printed in a separate table with no count line after it
-    // and a notice line before its header. Proof: table 0 is eligible iff the next non-empty line after it
-    // holds a number equal to its row count, or (when no line follows with any number) no text line stands
-    // before its header. Everything else is held.
+    // and a notice line before its header; the count of pinned packages may follow it. Proof: table 0 is eligible
+    // iff no text line stands before its header (other than a source's failure) and the next non-empty line after it,
+    // where that has a number, holds its row count. Everything else is held.
     internal static PackageEntry[] ParseUpdates(IEnumerable<string> lines)
     {
         List<PackageEntry> list = [];
@@ -214,9 +214,8 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             if (layout.ColumnCount < 4) { tableIndex++; continue; }
             var numbers = ExtractNumbers(table.FollowingLine);
             bool eligible = tableIndex == 0
-                && (numbers.Count > 0
-                    ? numbers.Contains(table.Rows.Count) || (table.SkippedRows > 0 && numbers.Contains(table.Rows.Count + table.SkippedRows))
-                    : string.IsNullOrWhiteSpace(table.PrecedingLine));
+                && (string.IsNullOrWhiteSpace(table.PrecedingLine) || DetectSourceFailure([table.PrecedingLine], null) != null)
+                && (numbers.Count == 0 || numbers.Contains(table.Rows.Count) || (table.SkippedRows > 0 && numbers.Contains(table.Rows.Count + table.SkippedRows)));
             string heldReason = eligible
                 ? ""
                 : "WinGet requires explicit targeting for this upgrade (held from automatic updates)";

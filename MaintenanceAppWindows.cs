@@ -276,23 +276,22 @@ internal sealed class LeftoversWindow : Window
                 foreach(var p in permanent.Where(x=>!x.Administrator))details.Add(p.Display+": skipped (would be deleted for good)");
             }
         }
-        var machine=normal.Where(x=>x.Administrator).Select(x=>x.Identity).ToArray();
-        if(machine.Length>0)
+        async Task Machine(string[] machine,bool forGood)
         {
+            if(machine.Length==0)return;
             await using var client=new MaintenanceClient();
-            var reply=await client.Start(new("remove-leftovers",MaintenanceLeftovers.Serialize(app,machine),backupFolder,null),true);
-            if(!reply.Ok){skipped+=machine.Length;details.Add(reply.Message);}
-            else
-            {
-                var result=JsonSerializer.Deserialize<LeftoverOutcome>(reply.Message)??throw new InvalidDataException("Invalid leftovers result");
-                removed+=result.Removed;skipped+=result.Skipped;if(result.Backup!=null)backups.Add(result.Backup);if(result.Details.Length>0)details.Add(result.Details);
-            }
+            var reply=await client.Start(new("remove-leftovers",MaintenanceLeftovers.Serialize(app,machine,forGood),backupFolder,null),true);
+            if(!reply.Ok){skipped+=machine.Length;details.Add(reply.Message);return;}
+            var result=JsonSerializer.Deserialize<LeftoverOutcome>(reply.Message)??throw new InvalidDataException("Invalid leftovers result");
+            removed+=result.Removed;skipped+=result.Skipped;if(result.Backup!=null)backups.Add(result.Backup);if(result.Details.Length>0)details.Add(result.Details);
         }
+        await Machine(normal.Where(x=>x.Administrator).Select(x=>x.Identity).ToArray(),false);
         var machinePermanent=permanent.Where(x=>x.Administrator).ToArray();
-        if(machinePermanent.Length>0)
+        if(allowPermanent)await Machine(machinePermanent.Select(x=>x.Identity).ToArray(),true);
+        else
         {
             skipped+=machinePermanent.Length;
-            foreach(var p in machinePermanent)details.Add(p.Display+": Not removed: it cannot go to the Recycle Bin. Delete it in Explorer if you are sure.");
+            foreach(var p in machinePermanent)details.Add(p.Display+": skipped (would be deleted for good)");
         }
         foreach(var item in items.Where(x=>x.Selected))item.Selected=false;list.Items.Refresh();
         ShowOutcome(removed,skipped,details.SelectMany(d=>d.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)).ToArray());

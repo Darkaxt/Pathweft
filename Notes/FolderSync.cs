@@ -139,6 +139,40 @@ internal static class FolderSync
     }
     static string Describe(Item i) => i == null ? "—" : i.ReadError != null ? "Not readable" : i.IsDir ? "Folder" : $"{DrivePresentation.Size(i.Size)}  ·  {i.Modified:g}";
 
+    // PC-02: infer case ambiguity from the two listings themselves (never query filesystem case sensitivity).
+    // A name with case-only siblings on either side matches exact names and marks leftovers as "Not compared";
+    // all other names match ignoring case, as before (keeping FAT/exFAT/shares regression-free).
+    static List<(string Name, Item Left, Item Right, bool AmbiguousLeftover)> Pair(Dictionary<string, Item> a, Dictionary<string, Item> b)
+    {
+        var leftGroups = a.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var rightGroups = b.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        var pairs = new List<(string Name, Item Left, Item Right, bool AmbiguousLeftover)>();
+        foreach (var groupKey in leftGroups.Keys.Union(rightGroups.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(n => n, ExplorerOrder.Instance))
+        {
+            leftGroups.TryGetValue(groupKey, out var lg);
+            rightGroups.TryGetValue(groupKey, out var rg);
+            lg ??= []; rg ??= [];
+            if (lg.Count <= 1 && rg.Count <= 1)
+            {
+                Item x = lg.Count == 1 ? a[lg[0]] : null;
+                Item y = rg.Count == 1 ? b[rg[0]] : null;
+                string display = lg.Count == 1 ? lg[0] : rg[0];
+                pairs.Add((display, x, y, false));
+            }
+            else
+            {
+                foreach (var exactName in lg.Union(rg, StringComparer.Ordinal).OrderBy(n => n, ExplorerOrder.Instance))
+                {
+                    a.TryGetValue(exactName, out var x);
+                    b.TryGetValue(exactName, out var y);
+                    pairs.Add((exactName, x, y, x == null || y == null));
+                }
+            }
+        }
+        return pairs;
+    }
+
     internal static List<SyncRow> Compare(string left, string right, bool deep, bool byContent, IProgress<string> progress, CancellationToken cancel)
     {
         var rows = new List<SyncRow>();
@@ -167,37 +201,7 @@ internal static class FolderSync
                 return;
             }
 
-            // PC-02: infer case ambiguity from the two listings themselves (never query filesystem case sensitivity).
-            // A name with case-only siblings on either side matches exact names and marks leftovers as "Not compared";
-            // all other names match ignoring case, as before (keeping FAT/exFAT/shares regression-free).
-            var leftGroups = a.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-            var rightGroups = b.Keys.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-
-            var pairs = new List<(string Name, Item Left, Item Right, bool AmbiguousLeftover)>();
-            foreach (var groupKey in leftGroups.Keys.Union(rightGroups.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(n => n, ExplorerOrder.Instance))
-            {
-                leftGroups.TryGetValue(groupKey, out var lg);
-                rightGroups.TryGetValue(groupKey, out var rg);
-                lg ??= []; rg ??= [];
-                if (lg.Count <= 1 && rg.Count <= 1)
-                {
-                    Item x = lg.Count == 1 ? a[lg[0]] : null;
-                    Item y = rg.Count == 1 ? b[rg[0]] : null;
-                    string display = lg.Count == 1 ? lg[0] : rg[0];
-                    pairs.Add((display, x, y, false));
-                }
-                else
-                {
-                    foreach (var exactName in lg.Union(rg, StringComparer.Ordinal).OrderBy(n => n, ExplorerOrder.Instance))
-                    {
-                        a.TryGetValue(exactName, out var x);
-                        b.TryGetValue(exactName, out var y);
-                        pairs.Add((exactName, x, y, x == null || y == null));
-                    }
-                }
-            }
-
-            foreach (var (name, x, y, ambiguousLeftover) in pairs)
+            foreach (var (name, x, y, ambiguousLeftover) in Pair(a, b))
             {
                 cancel.ThrowIfCancellationRequested();
                 string rel = relative.Length == 0 ? name : relative + "\\" + name;

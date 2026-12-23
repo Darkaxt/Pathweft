@@ -135,6 +135,35 @@ public partial class MainWindow
         {
             FolderCaseSensitivity.OverrideForTests = prevOverride;
         }
+        CheckPc01Servers(work, check);
+    }
+
+    // PC-01: a server that ignores case, a replaced file whose download breaks, and Pause.
+    static void CheckPc01Servers(string work, Action<bool, string> check)
+    {
+        var from = new FakeRemoteFs("pc01-case-src", "127.0.0.1");
+        foreach (string file in new[] { "/src/Case.txt", "/src/case.txt", "/src/Box/x.txt", "/src/box/x.txt", "/src/single.txt" }) from.AddFile(file, file[^9..]);
+        foreach (string dir in new[] { "/src", "/src/Box", "/src/box" }) from.AddDir(dir);
+        var to = new FakeRemoteFs("pc01-case-dst", "127.0.0.2", ignoresCase: true);
+        to.AddDir("/dst");
+        var threads = new List<int>();
+        bool paused = false;
+        var moved = RemoteMoveEngine.Execute([from.Connection.Address("/src")], to.Connection.Address("/dst"), isMove: true, at => at.Host == "127.0.0.1" ? from : to,
+            (_, _) => true, CancellationToken.None, onFileProgress: (_, _) => threads.Add(Environment.CurrentManagedThreadId), waitWhilePaused: () => paused = true);
+        check(from.Has("/src/Case.txt") && from.Has("/src/case.txt") && from.Has("/src/Box/x.txt") && from.Has("/src/box/x.txt") && !from.Has("/src/single.txt")
+              && moved.Errors.Count(e => e.Contains("apart by case", StringComparison.Ordinal)) == 4,
+            "PC-01: on a server that ignores case, files whose names or folders differ only in case keep their sources; others move");
+        check(paused && threads.Count == 5 && threads.All(t => t == Environment.CurrentManagedThreadId),
+            "PC-01: progress is reported on the transferring thread before Execute returns, so Pause holds the transfer");
+
+        string keep = Path.Combine(work, "keep");
+        Directory.CreateDirectory(keep);
+        File.WriteAllText(Path.Combine(keep, "doc.txt"), "the old one");
+        var broken = new FakeRemoteFs("pc01-short");
+        broken.AddFile("/doc.txt", "new", shortDownload: true);
+        RemoteMoveEngine.Execute([broken.Connection.Address("/doc.txt")], keep, isMove: true, _ => broken, (_, _) => true, CancellationToken.None);
+        check(File.ReadAllText(Path.Combine(keep, "doc.txt")) == "the old one" && broken.Has("/doc.txt") && Directory.GetFiles(keep).Length == 1,
+            "PC-01: a replacement that arrives short leaves the file that was there, and its source");
     }
 
     // PC-02: compare/sync keeps case siblings apart in case-sensitive folders and marks unreadable folders Not compared.
@@ -269,6 +298,41 @@ public partial class MainWindow
         check(File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("first damaged")
               && File.Exists(badFile + ".bad2"),
             "PC-04: damaged files are kept aside under .bad then .bad2 without losing the oldest");
+        string watchedFile = Path.Combine(work, "watched.json");
+        File.WriteAllText(watchedFile, "{damaged");
+        var watching = new JsonStore<string>(() => watchedFile, watchExternal: true);
+        for (int i = 0; i < 4; i++) _ = watching.All;
+        check(File.Exists(watchedFile + ".bad") && !File.Exists(watchedFile + ".bad2"), "PC-04: a damaged file is kept aside once, not at every look");
+
+        // A write that fails is written later; what it removed stays removed.
+        string later = Path.Combine(work, "later.json");
+        File.WriteAllText(later, "[\"one\",\"two\"]");
+        var failing = new JsonStore<string>(() => later);
+        _ = failing.All;
+        Directory.CreateDirectory(later + ".tmp"); // the temporary file cannot be written
+        string said = failing.Replace(["two", "three"]);
+        failing.TryFlush();
+        bool held = failing.HasUnsavedChanges && File.ReadAllText(later).Contains("one", StringComparison.Ordinal);
+        Directory.Delete(later + ".tmp");
+        JsonStoreRegistry.FlushAll();
+        string text = File.ReadAllText(later);
+        check(said != null && held && !failing.HasUnsavedChanges && text.Contains("three", StringComparison.Ordinal) && !text.Contains("one", StringComparison.Ordinal),
+            "PC-04: a failed write is kept and written later, removals included");
+
+        // A drive that has not answered yet is not an empty list.
+        string absent = Enumerable.Range('D', 23).Select(c => (char)c + @":\").FirstOrDefault(p => !Directory.Exists(p));
+        if (absent != null)
+        {
+            string place = Path.Combine(absent, "profile", "list.json");
+            var away = new JsonStore<string>(() => place);
+            string answer = away.Put("new");
+            string back = Path.Combine(work, "back.json");
+            File.WriteAllText(back, "[\"earlier\"]");
+            place = back;
+            JsonStoreRegistry.FlushAll();
+            check(answer?.Contains("Not saved yet", StringComparison.Ordinal) == true && away.All.Contains("earlier") && away.All.Contains("new") && File.ReadAllText(back).Contains("earlier", StringComparison.Ordinal),
+                "PC-04: a list on a drive that is not there yet is unknown, not empty, and keeps its entries when the drive comes");
+        }
     }
 
     // PC-05: case siblings in a case-sensitive folder keep separate notes; reading, changing and clearing one leaves the other intact.
@@ -427,20 +491,27 @@ public partial class MainWindow
     // Minimal in-memory IRemoteFileSystem fake for PC-01.
     sealed class FakeRemoteFs : IRemoteFileSystem
     {
-        readonly Dictionary<string, (bool IsDir, string Content, bool FailDownload, bool FailList, bool UnknownSize, string MutateOnDownload, DateTime Modified)> items = new(StringComparer.Ordinal);
+        readonly Dictionary<string, (bool IsDir, string Content, bool FailDownload, bool FailList, bool UnknownSize, string MutateOnDownload, DateTime Modified)> items;
         readonly Dictionary<string, int> listCounts = new(StringComparer.Ordinal);
         readonly Dictionary<string, RemoteItem> secondListInject = new(StringComparer.Ordinal);
         public RemoteConnection Connection { get; }
         internal bool AnyRecursiveDelete { get; private set; }
+        string cutShort;
 
-        internal FakeRemoteFs(string id = "pc01-fake", string host = "127.0.0.1")
-            => Connection = new() { Id = id, Kind = "sftp", Host = host, Port = 22, User = "test" };
+        internal FakeRemoteFs(string id = "pc01-fake", string host = "127.0.0.1", bool ignoresCase = false)
+        {
+            items = new(ignoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            Connection = new() { Id = id, Kind = "sftp", Host = host, Port = 22, User = "test" };
+        }
 
         internal int ListCount(string path) => listCounts.GetValueOrDefault(RemotePath.Normalize(path));
 
         internal void AddDir(string path, bool failList = false) => items[path] = (true, null, false, failList, false, null, DateTime.UtcNow);
-        internal void AddFile(string path, string content, bool failDownload = false, bool unknownSize = false, string mutateOnDownload = null)
-            => items[path] = (false, content, failDownload, false, unknownSize, mutateOnDownload, DateTime.UtcNow);
+        internal void AddFile(string path, string content, bool failDownload = false, bool unknownSize = false, string mutateOnDownload = null, bool shortDownload = false)
+        {
+            items[path] = (false, content, failDownload, false, unknownSize, mutateOnDownload, DateTime.UtcNow);
+            if (shortDownload) cutShort = path;
+        }
         internal void InjectOnSecondList(string dir, RemoteItem item) => secondListInject[dir] = item;
         internal bool Has(string path) => items.ContainsKey(path);
 
@@ -469,7 +540,7 @@ public partial class MainWindow
         {
             string norm = RemotePath.Normalize(remotePath);
             if (!items.TryGetValue(norm, out var entry) || entry.FailDownload) throw new IOException("Cannot read remote file");
-            File.WriteAllText(localFile, entry.Content);
+            File.WriteAllText(localFile, norm == cutShort ? entry.Content[..1] : entry.Content);
             progress?.Report(entry.Content.Length);
             if (entry.MutateOnDownload != null)
                 items[norm] = (false, entry.MutateOnDownload, false, false, entry.UnknownSize, null, entry.Modified.AddSeconds(5));
