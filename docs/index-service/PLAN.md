@@ -38,7 +38,7 @@ is recorded in SPEC.md.
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
 | IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
-| IS13 | BLOCKED (external: the owner's install of Pathweft 1.1.221, released 2026-12-14 with 2be7ee9 (tag v1.1.221 = 6f6790b), pathweft-indexd.exe sha256 AF0E779A...; then the read-only installed `status` check) | – | – | IS13 record below |
+| IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -775,5 +775,18 @@ process trees verified exited. The new `pwindex status` against the
 installed 1.1.216 service (read-only) parses its status and prints 0 for the
 new field, as documented for older services.
 
-Remaining for IS13: Pathweft's release of this commit, the owner's install,
-then the read-only `status` check that the new field is reported per store.
+Released in Pathweft 1.1.221 (tag v1.1.221 = 6f6790b, merge f5b8018).
+
+Installed check (2026-12-23, read-only): the installed pathweft-indexd.exe is
+sha256 3C5508BF..., the build retained by Pathweft for 1.1.263, whose release
+v1.1.264 contains 2be7ee9. After 11,085 s up, `pwindex status` prints the
+field for every store: C: up to 0.5 MB, D: up to 0.2 MB, the others 0.0 MB.
+Verdict: PASS.
+
+That build also has d6f7dc9 (unreadable-file list pruning and measurement
+tests), committed on codex/s8-native-delivery and not on index-service:
+bring it into index-service before the next change here.
+
+From 2026-12-23 (owner's delegation standard): work here ends at a verified
+commit on index-service reported to the Pathweft thread, which audits,
+merges and releases it.
