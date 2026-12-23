@@ -64,6 +64,7 @@ public partial class MainWindow
         grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => _ = ShowGrabbedAsync(client)), null, -1, false);
         Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); };
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
+        DownloadUnpack.StartShared(client, this);
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)
