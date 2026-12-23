@@ -1058,9 +1058,10 @@ internal sealed partial class PerformancePanel
             if(token.IsCancellationRequested)return;
             var scopes=hosts.Value.TryGetProperty("scopes",out var sc)?sc:default;
             NetworkTraffic Scope(string name)=>scopes.ValueKind==JsonValueKind.Object&&scopes.TryGetProperty(name,out var v)?NetworkTraffic.Of(v):new(0,0);
-            foreach(var name in new[]{"internet","lan","tailscale"})networkScopes[name]=Scope(name);
+            foreach(var name in new[]{"internet","lan","tailscale","shared"})networkScopes[name]=Scope(name);
             string Pair(NetworkTraffic x)=>$"↓ {MainWindow.Fmt(x.In)} ↑ {MainWindow.Fmt(x.Out)}";
             var split=$"Internet {Pair(Scope("internet"))} · LAN {Pair(Scope("lan"))} · Tailscale {Pair(Scope("tailscale"))}";
+            if(networkScopes.TryGetValue("shared",out var shared)&&shared.Total>0)split+=$" · Shared or VPN address {Pair(shared)}";
             if(networkScopes.TryGetValue("local",out var local)&&local.Total>0&&!NetworkLive)split+=$" · Local {Pair(local)}";
             networkSplit=split;
             if(networkMapShown)
@@ -1170,11 +1171,17 @@ internal sealed partial class PerformancePanel
         string gauge=$"{gaugeCaption.Text}: download {gaugeDown.Text}, {gaugeDownRate.Text} now; upload {gaugeUp.Text}, {gaugeUpRate.Text} now; total {gaugeTotal.Text}";
         AutomationProperties.SetName(networkSummary,gauge);networkSummary.ToolTip=gauge+"\n"+networkSplit+"\nLoopback and Tailscale tunnel overhead are not counted.";
         // The scope rows change only with a load or the range, not with the 2-second polls.
-        string scopes=range+"|"+string.Join("|",new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?$"{s.In},{s.Out}":"-"));
+        // PC-27: show "Shared or VPN address" for 100.64.0.0/10 when not on a Tailscale adapter.
+        bool hasShared=networkScopes.TryGetValue("shared",out var sharedScope)&&sharedScope.Total>0;
+        bool hasTailscale=networkScopes.TryGetValue("tailscale",out var tailscaleScope)&&tailscaleScope.Total>0;
+        var scopeDefs=new List<(string Key,string Label)>{("internet","WAN"),("lan","LAN")};
+        if(hasTailscale||!hasShared)scopeDefs.Add(("tailscale","Tailscale"));
+        if(hasShared)scopeDefs.Add(("shared","Shared or VPN address"));
+        string scopes=range+"|"+string.Join("|",scopeDefs.Select(d=>networkScopes.TryGetValue(d.Key,out var s)?$"{d.Key}:{s.In},{s.Out}":$"{d.Key}:-"));
         if(scopes==shownScopes&&networkScopeRows.Children.Count>0)return;
         shownScopes=scopes;networkScopeRows.Children.Clear();
-        long largest=Math.Max(1,new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?s.Total:0).Max());
-        foreach(var (key,label) in new[]{("internet","WAN"),("lan","LAN"),("tailscale","Tailscale")})
+        long largest=Math.Max(1,scopeDefs.Select(d=>networkScopes.TryGetValue(d.Key,out var s)?s.Total:0).Max());
+        foreach(var (key,label) in scopeDefs)
         {
             var s=networkScopes.TryGetValue(key,out var x)?x:new(0,0);
             // NET-31: one line per scope, as in the reference: label, figure, then the bar to their right.

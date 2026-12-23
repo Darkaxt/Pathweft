@@ -88,7 +88,8 @@ internal sealed record PackageEntry(
     bool IsTruncatedId = false,
     string AttachedAppId = "",
     InstalledApp DesktopApp = null,
-    string Description = ""
+    string Description = "",
+    string ExplicitOnlyReason = ""
 )
 {
     internal string Key => $"{Manager}:{Id.ToLowerInvariant()}";

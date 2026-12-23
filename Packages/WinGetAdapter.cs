@@ -197,27 +197,30 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
     internal static PackageEntry[] WithoutUnknown(PackageEntry[] entries, bool include) =>
         include ? entries : entries.Where(e => !PackageVersionComparer.IsUnknown(e.Version)).ToArray();
 
+    // PC-29: in microsoft/winget-cli (src/AppInstallerCLICore/Workflows/ShowFlow.cpp ReportListResult and
+    // UpdateFlow.cpp SelectLatestApplicableUpdate), normal upgrades are printed in the first table followed
+    // by the localized UpgradesAvailable count line ("{0} upgrades available.", with ASCII digits in every
+    // locale). Explicit-only/pinned upgrades are printed in a separate table with no count line after it
+    // and a notice line before its header. Proof: table 0 is eligible iff the next non-empty line after it
+    // holds a number equal to its row count, or (when no line follows with any number) no text line stands
+    // before its header. Everything else is held.
     internal static PackageEntry[] ParseUpdates(IEnumerable<string> lines)
     {
         List<PackageEntry> list = [];
-        bool explicitOnlySection = false;
-        var filtered = new List<string>();
-        foreach (string raw in lines)
-        {
-            string line = WinGetTableLayout.CleanLine(raw);
-            if (line.Contains("have pins", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("require explicit targeting", StringComparison.OrdinalIgnoreCase))
-            {
-                explicitOnlySection = true;
-                continue;
-            }
-            if (!explicitOnlySection) filtered.Add(line);
-        }
-
-        foreach (var table in WinGetTableLayout.ReadTables(filtered))
+        int tableIndex = 0;
+        foreach (var table in WinGetTableLayout.ReadTables(lines))
         {
             var layout = table.Layout;
-            if (layout.ColumnCount < 4) continue;
+            if (layout.ColumnCount < 4) { tableIndex++; continue; }
+            var numbers = ExtractNumbers(table.FollowingLine);
+            bool eligible = tableIndex == 0
+                && (numbers.Count > 0
+                    ? numbers.Contains(table.Rows.Count) || (table.SkippedRows > 0 && numbers.Contains(table.Rows.Count + table.SkippedRows))
+                    : string.IsNullOrWhiteSpace(table.PrecedingLine));
+            string heldReason = eligible
+                ? ""
+                : "WinGet requires explicit targeting for this upgrade (held from automatic updates)";
+            tableIndex++;
             foreach (string row in table.Rows)
             {
                 if (!layout.IsRowReaching(row, WinGetTableLayout.AvailableColumn)) continue;
@@ -229,10 +232,28 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
                     : layout.GetCell(row, WinGetTableLayout.AvailableColumn, layout.ColumnCount);
                 string source = layout.HasSourceColumn ? layout.GetCell(row, layout.LastColumn) : "winget";
                 if (id.Length == 0 || newVersion.Length == 0) continue;
-                list.Add(new(PackageManagerId.WinGet, id, name.Length > 0 ? name : id, version, NewVersion: newVersion, Source: source.Length > 0 ? source : "winget", IsTruncatedId: id.EndsWith('…')));
+                list.Add(new(PackageManagerId.WinGet, id, name.Length > 0 ? name : id, version, NewVersion: newVersion, Source: source.Length > 0 ? source : "winget", IsTruncatedId: id.EndsWith('…'), ExplicitOnlyReason: heldReason));
             }
         }
         return [.. list];
+    }
+
+    static List<int> ExtractNumbers(string text)
+    {
+        var result = new List<int>();
+        if (string.IsNullOrEmpty(text)) return result;
+        int i = 0;
+        while (i < text.Length)
+        {
+            if (text[i] is >= '0' and <= '9')
+            {
+                int start = i;
+                while (i < text.Length && text[i] is >= '0' and <= '9') i++;
+                if (int.TryParse(text[start..i], out int n)) result.Add(n);
+            }
+            else i++;
+        }
+        return result;
     }
 
     public async Task<PackageDetails> GetDetailsAsync(IPackageProcessRunner runner, PackageManagerStatus status, PackageEntry entry, CancellationToken cancel)

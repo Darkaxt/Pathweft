@@ -63,9 +63,27 @@ internal sealed class ChocolateyAdapter : IPackageManagerAdapter
         return new(Id, entries, res.TimedOut || !ok, res.TimedOut ? "Chocolatey search timed out." : !ok ? $"Chocolatey search exited with {res.ExitCode}." : "");
     }
 
+    // PC-28: Chocolatey 1.x requires --local-only for local packages; 2.x removed it and lists local packages by default.
+    internal static int? ParseMajorVersion(string version)
+    {
+        if (string.IsNullOrWhiteSpace(version)) return null;
+        string token = version.Trim().Split(['.', '-', ' '], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return int.TryParse(token, out int major) && major >= 0 ? major : null;
+    }
+
+    internal static string[] InstalledArgs(string version) => ParseMajorVersion(version) switch
+    {
+        int major when major >= 2 => ["list", "--limit-output"],
+        int major when major is 0 or 1 => ["list", "--local-only", "--limit-output"],
+        _ => null,
+    };
+
     public async Task<PackageListResult> ListInstalledAsync(IPackageProcessRunner runner, PackageManagerStatus status, CancellationToken cancel)
     {
-        var res = await runner.RunAsync(new(Id, "installed", status.ExecutablePath, ["list", "--limit-output"], OutputEncoding: Encoding.Default, Timeout: ListTimeout), cancel).ConfigureAwait(false);
+        string[] args = InstalledArgs(status.Version);
+        if (args == null)
+            return new(Id, [], Incomplete: true, Warning: $"Unsupported Chocolatey version '{status.Version}'; cannot determine local-only listing arguments.");
+        var res = await runner.RunAsync(new(Id, "installed", status.ExecutablePath, args, OutputEncoding: Encoding.Default, Timeout: ListTimeout), cancel).ConfigureAwait(false);
         var entries = ParseInstalled(res.Output ?? "");
         bool ok = res.ExitCode is 0 or 2;
         return new(Id, entries, res.TimedOut || !ok, res.TimedOut ? "Chocolatey list timed out." : !ok ? $"Chocolatey list exited with {res.ExitCode}." : "");

@@ -24,6 +24,8 @@ internal sealed record PerformanceSample(DateTimeOffset Time,double? Cpu,GpuRead
     // Sum over every process, and deferred-procedure plus interrupt time (drivers), as percent of the whole PC.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public double? CpuProcesses {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public double? CpuDrivers {get;init;}
+    // PC-23: true when >1 processor group exists but only the primary group could be read.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]public bool CpuSingleGroupOnly {get;init;}
 }
 // Short JSON names: every saved sample carries up to five of these.
 internal sealed record CpuShare([property:System.Text.Json.Serialization.JsonPropertyName("n")]string Name,[property:System.Text.Json.Serialization.JsonPropertyName("p")]int Pid,[property:System.Text.Json.Serialization.JsonPropertyName("u")]double Usage);
@@ -123,8 +125,10 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     readonly IntPtr query;
     readonly IntPtr engines,memory,reads,writes,idle,latency;
     Dictionary<string,double> lastEngines=new();
-    readonly Dictionary<string,(string Name,long Capacity)> adapters=GpuAdapters.Read();
-    ulong previousIdle,previousKernel,previousUser;
+    readonly GpuAdapterCache adapterCache=new();
+    DateTimeOffset lastAdapterCheck=DateTimeOffset.UtcNow;
+    static readonly TimeSpan AdapterCheckCadence=TimeSpan.FromSeconds(10);
+    readonly CpuGroupSampler cpuGroups=new();
     DateTimeOffset previousTime;
     static readonly Regex gpuId=new(@"luid_(0x[0-9a-f]+)_(0x[0-9a-f]+)_phys_(\d+)",RegexOptions.Compiled|RegexOptions.IgnoreCase);
     internal WindowsPerformanceCounters()
@@ -144,32 +148,21 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     {
         var now=DateTimeOffset.UtcNow;
         bool continuous=previousTime!=default&&now-previousTime<TimeSpan.FromSeconds(5);
-        double? cpu=null;ulong window=0;
-        if(GetSystemTimes(out ulong i,out ulong k,out ulong u))
-        {
-            if(continuous&&k>=previousKernel&&u>=previousUser&&i>=previousIdle)
-            {
-                var total=(k-previousKernel)+(u-previousUser);
-                if(total>0){cpu=Math.Clamp(100d*(1-(double)(i-previousIdle)/total),0,100);window=total;}
-            }
-            previousIdle=i;previousKernel=k;previousUser=u;
-        }
+        // PC-23: aggregate processor times across all active processor groups.
+        var cpuReading=cpuGroups.Read(continuous);
+        double? cpu=cpuReading.Cpu;ulong window=cpuReading.Window;
         // MONITOR-33: the processes' share of this same window, read right after the total.
-        var (cpuApps,cpuProcesses,cpuDrivers)=cpuTracker.Read(window);
+        var (cpuApps,cpuProcesses)=cpuTracker.Read(window);
         previousTime=now;
+        // PC-24: check IDXGIFactory1.IsCurrent() periodically; re-enumerate only when topology changed.
+        if(now-lastAdapterCheck>=AdapterCheckCadence)
+        {
+            adapterCache.RefreshIfChanged();
+            lastAdapterCheck=now;
+        }
         uint status=query==IntPtr.Zero?0xC0000BBD:PdhCollectQueryData(query);
         var gpuValues=lastEngines=Values(engines);var mem=Values(memory);
-        // Counter instances may outlive a removed/software adapter. DXGI is the
-        // actual hardware inventory; never promote a stale LUID to a GPU name.
-        var names=gpuValues.Keys.Concat(mem.Keys).Select(Id).Where(x=>x!=null&&(adapters.Count==0||adapters.ContainsKey(x))).Distinct().ToArray();
-        var gpus=names.Select(id=>
-        {
-            var busy=gpuValues.Where(x=>Id(x.Key)==id).GroupBy(x=>x.Key[(x.Key.IndexOf("_eng_",StringComparison.Ordinal)+5)..])
-                .Select(group=>group.Sum(x=>x.Value)).ToArray();
-            var identity=adapters.GetValueOrDefault(id,("GPU adapter unavailable",0));
-            return new GpuReading(id,identity.Name,continuous&&busy.Length>0?Math.Clamp(busy.Max(),0,100):null,
-                mem.Where(x=>Id(x.Key)==id).Select(x=>(long?)x.Value).FirstOrDefault(),identity.Capacity);
-        }).ToArray();
+        var gpus=GpuInventory.BuildReadings(adapterCache.Current,gpuValues,mem,continuous);
         var r=Values(reads);var w=Values(writes);var quiet=Values(idle);var delays=Values(latency);
         var disks=r.Keys.Concat(w.Keys).Distinct().Where(x=>x!="_Total").Select(id=>new DiskReading(id,
             continuous&&r.TryGetValue(id,out var rv)?rv:null,continuous&&w.TryGetValue(id,out var wv)?wv:null,
@@ -184,10 +177,10 @@ internal sealed class WindowsPerformanceCounters : IDisposable
             long page=(long)kernel.PageSize.ToUInt64();
             ram=ram with{KernelPaged=(long)kernel.KernelPaged.ToUInt64()*page,KernelNonpaged=(long)kernel.KernelNonpaged.ToUInt64()*page,Handles=kernel.HandleCount};
         }
-        var sample=new PerformanceSample(now,cpu,gpus,disks,status==0?null:$"Windows counters unavailable (0x{status:X8})",ram);
-        return cpu==null||cpuApps==null?sample:sample with{CpuApps=cpuApps,CpuProcesses=Math.Round(Math.Min(cpuProcesses,cpu.Value),1),CpuDrivers=cpuDrivers is {} d?Math.Round(d,1):null};
+        var sample=new PerformanceSample(now,cpu,gpus,disks,status==0?null:$"Windows counters unavailable (0x{status:X8})",ram){CpuSingleGroupOnly=cpuReading.SingleGroupOnly};
+        return cpu==null||cpuApps==null?sample:sample with{CpuApps=cpuApps,CpuProcesses=Math.Round(Math.Min(cpuProcesses,cpu.Value),1),CpuDrivers=cpuReading.Drivers is {} d?Math.Round(d,1):null};
     }
-    static string Id(string instance){var match=gpuId.Match(instance);return match.Success?match.Value.ToLowerInvariant():null;}
+    internal static string Id(string instance){var match=gpuId.Match(instance);return match.Success?match.Value.ToLowerInvariant():null;}
     internal ProcessMetric[] GpuProcesses()
     {
         // MONITOR-23: one Toolhelp snapshot per read, taken only when a GPU process exists.
@@ -280,7 +273,144 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="CreateFileW",SetLastError=true)]static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)]static extern bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inputLength,byte[] output,uint outputLength,out uint returned,IntPtr overlapped);
     readonly CpuTracker cpuTracker=new();
-    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);cpuTracker.Dispose();}
+    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);cpuTracker.Dispose();cpuGroups.Dispose();adapterCache.Dispose();}
+}
+
+// PC-23: group-aware CPU time aggregation across all active processor groups.
+internal readonly record struct ProcessorGroupTimes(ulong Idle,ulong Kernel,ulong User,ulong Drivers);
+internal readonly record struct CpuGroupReading(double? Cpu,ulong Window,double? Drivers,bool SingleGroupOnly);
+
+internal sealed class CpuGroupSampler : IDisposable
+{
+    readonly Func<int> getGroupCount;
+    readonly Func<ushort,ProcessorGroupTimes?> readGroup;
+    readonly Func<(ulong Idle,ulong Kernel,ulong User)?> readPrimaryGroup;
+    IntPtr buffer;int size;
+    bool hasPrevious;ulong prevIdle,prevKernel,prevUser,prevDrivers;
+    bool prevSingleGroup;
+
+    internal CpuGroupSampler()
+    {
+        getGroupCount=()=>Math.Max(1,(int)GetActiveProcessorGroupCount());
+        readGroup=ReadNativeGroup;
+        readPrimaryGroup=()=>GetSystemTimes(out ulong i,out ulong k,out ulong u)?(i,k,u):null;
+    }
+    internal CpuGroupSampler(Func<int> getGroupCount,Func<ushort,ProcessorGroupTimes?> readGroup,Func<(ulong Idle,ulong Kernel,ulong User)?> readPrimaryGroup=null)
+    {
+        this.getGroupCount=getGroupCount;
+        this.readGroup=readGroup;
+        this.readPrimaryGroup=readPrimaryGroup;
+    }
+
+    internal CpuGroupReading Read(bool continuous)
+    {
+        int groups=Math.Max(1,getGroupCount());
+        ulong idle=0,kernel=0,user=0,drivers=0;
+        bool allOk=true;
+        for(ushort g=0;g<groups;g++)
+        {
+            var part=readGroup(g);
+            if(part is not {} p){allOk=false;break;}
+            idle+=p.Idle;kernel+=p.Kernel;user+=p.User;drivers+=p.Drivers;
+        }
+        bool singleGroupOnly=false;
+        bool hasDrivers=allOk;
+        if(!allOk)
+        {
+            var fallback=readPrimaryGroup?.Invoke();
+            if(fallback is not {} fb){hasPrevious=false;return new(null,0,null,groups>1);}
+            idle=fb.Idle;kernel=fb.Kernel;user=fb.User;drivers=0;
+            singleGroupOnly=groups>1;
+        }
+        double? cpu=null;ulong window=0;double? driverShare=null;
+        if(continuous&&hasPrevious&&prevSingleGroup==singleGroupOnly&&kernel>=prevKernel&&user>=prevUser&&idle>=prevIdle)
+        {
+            ulong total=(kernel-prevKernel)+(user-prevUser);
+            if(total>0)
+            {
+                cpu=Math.Clamp(100d*(1-(double)(idle-prevIdle)/total),0,100);
+                // PC-23: only expose the window for per-process shares when it covers all groups.
+                if(!singleGroupOnly)
+                {
+                    window=total;
+                    if(hasDrivers&&drivers>=prevDrivers)driverShare=Math.Min(100,100d*(drivers-prevDrivers)/total);
+                }
+            }
+        }
+        hasPrevious=true;prevIdle=idle;prevKernel=kernel;prevUser=user;prevDrivers=drivers;prevSingleGroup=singleGroupOnly;
+        return new(cpu,window,driverShare,singleGroupOnly);
+    }
+
+    ProcessorGroupTimes? ReadNativeGroup(ushort group)
+    {
+        while(true)
+        {
+            if(size==0)size=Math.Max(48*64,48);
+            if(buffer==IntPtr.Zero)buffer=Marshal.AllocHGlobal(size);
+            ushort g=group;
+            int status=NtQuerySystemInformationEx(8,ref g,sizeof(ushort),buffer,size,out int needed);
+            if(status==0)
+            {
+                ulong idle=0,kernel=0,user=0,drivers=0;
+                for(int n=0;n+48<=needed;n+=48)
+                {
+                    idle+=(ulong)Marshal.ReadInt64(buffer,n);
+                    kernel+=(ulong)Marshal.ReadInt64(buffer,n+8);
+                    user+=(ulong)Marshal.ReadInt64(buffer,n+16);
+                    drivers+=(ulong)Marshal.ReadInt64(buffer,n+24)+(ulong)Marshal.ReadInt64(buffer,n+32);
+                }
+                return new(idle,kernel,user,drivers);
+            }
+            if(status!=unchecked((int)0xC0000004)||size>=4<<20)return null;
+            Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;size=Math.Max(size*2,needed+48*8);
+        }
+    }
+
+    public void Dispose(){if(buffer!=IntPtr.Zero){Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;}}
+    [DllImport("kernel32.dll")]static extern ushort GetActiveProcessorGroupCount();
+    [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetSystemTimes(out ulong idle,out ulong kernel,out ulong user);
+    [DllImport("ntdll.dll")]static extern int NtQuerySystemInformationEx(int kind,ref ushort input,int inputLength,IntPtr buffer,int length,out int needed);
+}
+
+// PC-24: build GPU readings from counter instances whose adapter is in the current DXGI
+// inventory (preserving counter order) so removed adapters' lingering counters retire.
+internal static class GpuInventory
+{
+    internal static GpuReading[] BuildReadings(
+        IReadOnlyDictionary<string,(string Name,long Capacity)> adapters,
+        IReadOnlyDictionary<string,double> gpuValues,
+        IReadOnlyDictionary<string,double> mem,
+        bool continuous)
+    {
+        var names=gpuValues.Keys.Concat(mem.Keys).Select(WindowsPerformanceCounters.Id)
+            .Where(x=>x!=null&&(adapters.Count==0||adapters.ContainsKey(x))).Distinct().ToArray();
+        return names.Select(id=>
+        {
+            var busy=gpuValues.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id)
+                .GroupBy(x=>x.Key[(x.Key.IndexOf("_eng_",StringComparison.Ordinal)+5)..])
+                .Select(group=>group.Sum(x=>x.Value)).ToArray();
+            var identity=adapters.TryGetValue(id,out var info)?info:("GPU adapter unavailable",0L);
+            return new GpuReading(id,identity.Name,continuous&&busy.Length>0?Math.Clamp(busy.Max(),0,100):null,
+                mem.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id).Select(x=>(long?)x.Value).FirstOrDefault(),identity.Capacity);
+        }).ToArray();
+    }
+}
+
+// PC-24: keeps one IDXGIFactory1 and checks IsCurrent() before re-enumerating adapters,
+// avoiding unnecessary DXGI enumeration that could wake a sleeping laptop GPU.
+internal sealed class GpuAdapterCache : IDisposable
+{
+    IntPtr factory;
+    Dictionary<string,(string Name,long Capacity)> current;
+    internal IReadOnlyDictionary<string,(string Name,long Capacity)> Current=>current;
+    internal GpuAdapterCache(){current=GpuAdapters.Read(out factory);}
+    internal void RefreshIfChanged()
+    {
+        if(factory!=IntPtr.Zero&&GpuAdapters.IsCurrent(factory))return;
+        if(factory!=IntPtr.Zero){Marshal.Release(factory);factory=IntPtr.Zero;}
+        current=GpuAdapters.Read(out factory);
+    }
+    public void Dispose(){if(factory!=IntPtr.Zero){Marshal.Release(factory);factory=IntPtr.Zero;}}
 }
 
 // MONITOR-33: every process's CPU time over the same one-second window as the total, from one
@@ -289,14 +419,13 @@ internal sealed class WindowsPerformanceCounters : IDisposable
 internal sealed class CpuTracker : IDisposable
 {
     internal const int Kept=5;internal const double Least=1;
-    IntPtr buffer;int size=1<<20;IntPtr processors;int processorBytes;
+    IntPtr buffer;int size=1<<20;
     Dictionary<(int Pid,long Created),(long Time,string Name)> previous=new();
-    long previousDrivers=-1;
     // window: kernel+user time of all processors since the last read (100 ns units); 0 when there is no window.
-    internal (CpuShare[] Top,double Processes,double? Drivers) Read(ulong window)
+    internal (CpuShare[] Top,double Processes) Read(ulong window)
     {
         int length=Query();
-        if(length==0){previous.Clear();previousDrivers=-1;return (null,0,null);}
+        if(length==0){previous.Clear();return (null,0);}
         var next=new Dictionary<(int,long),(long,string)>(previous.Count+16);var shares=new List<CpuShare>();double sum=0;
         for(int offset=0;;)
         {
@@ -316,9 +445,7 @@ internal sealed class CpuTracker : IDisposable
             int step=Marshal.ReadInt32(entry);if(step==0||offset+step>=length)break;offset+=step;
         }
         previous=next;
-        long drivers=Drivers();double? driverShare=window>0&&previousDrivers>=0&&drivers>=previousDrivers?Math.Min(100,100d*(drivers-previousDrivers)/window):null;
-        previousDrivers=drivers;
-        return window==0?(null,0,null):(shares.OrderByDescending(x=>x.Usage).Take(Kept).ToArray(),Math.Min(100,sum),driverShare);
+        return window==0?(null,0):(shares.OrderByDescending(x=>x.Usage).Take(Kept).ToArray(),Math.Min(100,sum));
     }
     int Query()
     {
@@ -330,14 +457,6 @@ internal sealed class CpuTracker : IDisposable
             if(status!=unchecked((int)0xC0000004)||size>=64<<20)return 0;
             Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;size=Math.Max(size*2,needed+(256<<10));
         }
-    }
-    // SystemProcessorPerformanceInformation: per processor idle, kernel, user, DPC and interrupt time (48 bytes each).
-    long Drivers()
-    {
-        if(processors==IntPtr.Zero){processorBytes=Math.Max(1,Environment.ProcessorCount)*48;processors=Marshal.AllocHGlobal(processorBytes);}
-        if(NtQuerySystemInformation(8,processors,processorBytes,out int returned)!=0)return -1;
-        long total=0;for(int n=0;n+48<=returned;n+=48)total+=Marshal.ReadInt64(processors,n+24)+Marshal.ReadInt64(processors,n+32);
-        return total;
     }
     static string Image(IntPtr entry)
     {
@@ -351,7 +470,6 @@ internal sealed class CpuTracker : IDisposable
     public void Dispose()
     {
         if(buffer!=IntPtr.Zero){Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;}
-        if(processors!=IntPtr.Zero){Marshal.FreeHGlobal(processors);processors=IntPtr.Zero;}
     }
 }
 
@@ -400,27 +518,37 @@ internal static class GpuAdapters
     }
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int Enumerate(IntPtr self,uint index,out IntPtr adapter);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int Describe(IntPtr self,out Description description);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int IsCurrentFn(IntPtr self);
     [DllImport("dxgi.dll")]static extern int CreateDXGIFactory1(ref Guid id,out IntPtr factory);
+    internal static bool IsCurrent(IntPtr factory)
+    {
+        if(factory==IntPtr.Zero)return false;
+        // IDXGIFactory1::IsCurrent is vtable slot 13.
+        var fn=Marshal.GetDelegateForFunctionPointer<IsCurrentFn>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),13*IntPtr.Size));
+        return fn(factory)!=0;
+    }
     internal static Dictionary<string,(string Name,long Capacity)> Read()
+    {
+        var result=Read(out var factory);
+        if(factory!=IntPtr.Zero)Marshal.Release(factory);
+        return result;
+    }
+    internal static Dictionary<string,(string Name,long Capacity)> Read(out IntPtr factory)
     {
         var result=new Dictionary<string,(string,long)>();
         var iid=new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-        if(CreateDXGIFactory1(ref iid,out var factory)<0)return result;
-        try
+        if(CreateDXGIFactory1(ref iid,out factory)<0){factory=IntPtr.Zero;return result;}
+        var enumerate=Marshal.GetDelegateForFunctionPointer<Enumerate>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),12*IntPtr.Size));
+        for(uint i=0;enumerate(factory,i,out var adapter)==0;i++)
         {
-            var enumerate=Marshal.GetDelegateForFunctionPointer<Enumerate>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),12*IntPtr.Size));
-            for(uint i=0;enumerate(factory,i,out var adapter)==0;i++)
+            try
             {
-                try
-                {
-                    var describe=Marshal.GetDelegateForFunctionPointer<Describe>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter),10*IntPtr.Size));
-                    if(describe(adapter,out var desc)==0&&(desc.Flags&2)==0)
-                        result[$"luid_0x{desc.High:x8}_0x{desc.Low:x8}_phys_0"]=(desc.Name,(long)desc.Video.ToUInt64());
-                }
-                finally{Marshal.Release(adapter);}
+                var describe=Marshal.GetDelegateForFunctionPointer<Describe>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter),10*IntPtr.Size));
+                if(describe(adapter,out var desc)==0&&(desc.Flags&2)==0)
+                    result[$"luid_0x{desc.High:x8}_0x{desc.Low:x8}_phys_0"]=(desc.Name,(long)desc.Video.ToUInt64());
             }
+            finally{Marshal.Release(adapter);}
         }
-        finally{Marshal.Release(factory);}
         return result;
     }
 }
