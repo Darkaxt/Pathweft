@@ -62,7 +62,9 @@ internal static partial class DownloadsVerification
         await captcha.SettleAsync("AB12");
         check(await WaitUntilAsync(() => Task.FromResult(Whole()), TimeSpan.FromSeconds(20)) && (await client.CaptchasAsync()).Length == 0, "HOST-04/HOST-05 once answered, the download goes on and arrives whole");
 
+        pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures;
         await CaptchaLineAsync(pictures, check);
+        if (Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_CAPTCHA_LIVE") == "1") await CaptchaLiveAsync(pictures, check);
         CaptchaPages(check);
         File.Delete(Path.Combine(folder, "fixture.js")); File.Delete(Path.Combine(folder, "broken.js"));
         check(await WaitUntilAsync(async () => (await client.HostsAsync()).All(h => h.Origin != "folder"), TimeSpan.FromSeconds(15)), "HOST-02 a host file taken away is gone from the list");
@@ -105,6 +107,29 @@ internal static partial class DownloadsVerification
                 $"HOST-05 several CAPTCHAs wait in line in one panel: {first} {fetched} {next} {kept} {gone} {finished} {string.Join("; ", calls)}");
         }
         finally { window.Close(); }
+    }
+
+    /// By hand only, because it goes online: the providers' own published test keys, whose boxes are made for this and guard nothing.
+    static async Task CaptchaLiveAsync(string pictures, Action<bool, string> check)
+    {
+        foreach (var (kind, key) in new[] { ("turnstile", "1x00000000000000000000AA"), ("hcaptcha", "10000000-ffff-ffff-ffff-000000000001"), ("recaptcha2", "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI") })
+        {
+            string answer = null, problem = null;
+            using var page = new CaptchaPage(new("c", "j", "Fixture host", "f", kind, key, "https://captcha-fixture.example/f/1", null, false, null), t => answer = t, w => problem = w);
+            var window = new System.Windows.Window { Width = 446, Height = 640, Content = page.View };
+            HiddenTrialPresentation.Prepare(window);
+            window.Show();
+            try
+            {
+                _ = page.OpenAsync();
+                string boxes = "0";
+                bool there = await WaitUntilAsync(async () => problem != null || page.View.CoreWebView2 != null && (boxes = await page.View.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('iframe,input[name$=response],textarea[name$=response]').length")) is not ("0" or "null") && (kind != "turnstile" || answer != null), TimeSpan.FromSeconds(25));
+                await Task.Delay(1500); // for the picture only
+                if (page.View.CoreWebView2 is { } core) { using var file = File.Create(Path.Combine(pictures, $"captcha-{kind}.png")); await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, file); }
+                check(there && problem == null && (kind != "turnstile" || answer?.Length > 0), $"HOST-05 live test box of {kind}: parts {boxes}, answered {answer != null}, {problem}");
+            }
+            finally { window.Close(); }
+        }
     }
 
     static void CaptchaPages(Action<bool, string> check)
