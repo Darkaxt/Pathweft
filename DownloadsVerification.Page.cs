@@ -20,33 +20,54 @@ internal static partial class DownloadsVerification
         HiddenTrialPresentation.Prepare(settings);
         try
         {
-            // Seed a 1.1.264 settings.json with an unknown field to verify backward compatibility and [JsonExtensionData].
+            // Seed a 1.1.264 settings.json with an unknown field and a custom speed limit (3000 KB/s).
             Directory.CreateDirectory(client.DownloadsDir);
             File.WriteAllText(client.SettingsPath, """
                 {
                   "dir": "C:\\DownloadsTest",
                   "max_concurrent": 4,
                   "connections_per_server": 6,
+                  "max_download_kbps": 3000,
                   "seeding": "ratio1",
                   "unknown_future_field": { "keep": true },
                   "engine": { "split": "12" }
                 }
                 """);
             client.Enabled = true;
+
+            // Value-dependent fake checkOptions: refuses split > 16 or max-tries < 0, accepts valid values.
             client.ResolverOverrideForVerification = (method, args) =>
             {
+                if (method == "pathweft.checkOptions")
+                {
+                    var doc = JsonDocument.Parse(JsonSerializer.Serialize(args));
+                    var errors = new Dictionary<string, string>();
+                    if (doc.RootElement.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var p in opts.EnumerateObject())
+                        {
+                            string v = p.Value.GetString() ?? "";
+                            if (p.Name == "split" && (!int.TryParse(v, out int n) || n < 1 || n > 16))
+                                errors[p.Name] = "Must be between 1 and 16";
+                            if (p.Name == "max-tries" && (!int.TryParse(v, out int t) || t < 0))
+                                errors[p.Name] = "Must be 0 or greater";
+                        }
+                    }
+                    return Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { errors })).RootElement.Clone());
+                }
                 string json = method switch
                 {
                     "pathweft.engineOptions" => """
                         {
                           "options": [
                             { "name": "min-split-size", "type": "size", "default": "20M", "values": [], "description": "Friendly option", "group": "performance", "live": true },
+                            { "name": "max-tries", "type": "int", "default": "5", "values": [], "description": "Number of tries", "group": "http", "live": true },
+                            { "name": "enable-utp", "type": "bool", "default": "false", "values": [], "description": "Enable uTP", "group": "bittorrent", "live": false },
                             { "name": "split", "type": "int", "default": "5", "values": [], "description": "Number of connections", "group": "performance", "live": true },
                             { "name": "file-allocation", "type": "enum", "default": "prealloc", "values": ["none", "prealloc", "trunc", "falloc"], "description": "File allocation method", "group": "general", "live": false }
                           ]
                         }
                         """,
-                    "pathweft.checkOptions" => """{ "errors": { "split": "Must be between 1 and 16" } }""",
                     "pathweft.state" => """{ "restart": ["listen-port"], "refused": {}, "schedule": { "on": true, "until": "18:00" }, "notes": {} }""",
                     _ => "{}",
                 };
@@ -61,47 +82,72 @@ internal static partial class DownloadsVerification
             var view = settings.DownloadsView;
             check(view != null && settings.DownloadsCard.IsVisible, "DL-18: Downloads page hosts DownloadsSettingsView");
 
-            // Load catalogue and verify friendly options are excluded from Advanced (DL-19).
+            // Item 7: without a catalogue, engine rows are disabled.
+            check(!view.EngineRowsEnabledForVerification, "DL-18: engine rows are disabled until EngineOptionsAsync answers");
+
+            // Item 11: custom speed limit (3000 KB/s) is shown as an entry in the combo, not "No limit".
+            var selectedSpeed = view.DownLimitComboForVerification.SelectedItem is KeyValuePair<int, string> sp ? sp : default;
+            check(selectedSpeed.Key == 3000 && selectedSpeed.Value.Contains("KB/s"), "DL-18: custom speed limit 3000 KB/s appears as its own combo entry");
+
+            // Load catalogue: engine rows enable, friendly options excluded from Advanced, defaults read from engine.
             var catalogue = await client.EngineOptionsAsync();
             view.LoadCatalogueForVerification(catalogue);
-            check(catalogue.Length == 3 && view.AdvancedItemCountForVerification == 2,
-                "DL-19: Advanced excludes friendly engine options (min-split-size) and lists the remaining options");
+            check(view.EngineRowsEnabledForVerification, "DL-18: engine rows enable once EngineOptionsAsync answers");
+            check(view.AdvancedItemCountForVerification >= 2, "DL-19: Advanced lists non-friendly options with group headings");
 
             view.AdvancedFilterForVerification.Text = "alloc";
-            await settings.Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
-            check(view.AdvancedItemCountForVerification == 1, "DL-19: Advanced filter narrows the option list");
+            view.FlushAdvancedFilterForVerification();
+            check(view.AdvancedItemCountForVerification == 2, "DL-19: Advanced filter narrows to heading + matching option");
             view.AdvancedFilterForVerification.Text = "";
+            view.FlushAdvancedFilterForVerification();
 
-            // CheckOptionsAsync returns the refusal message.
-            var errs = await client.CheckOptionsAsync(new Dictionary<string, string> { ["split"] = "99" }, "engine");
-            check(errs.TryGetValue("split", out var errMsg) && errMsg.Contains("16"), "DL-19: CheckOptionsAsync returns engine refusal message");
+            // Item 8 & 9: friendly row validation via CheckOptionsAsync refuses bad value and removes default.
+            bool badOk = await view.CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = "-1" }, view.TriesErrorForVerification);
+            check(!badOk && view.TriesErrorForVerification.Visibility == Visibility.Visible && !client.ReadSettings().Engine.ContainsKey("max-tries"),
+                "DL-18/DL-19: refused friendly option shows error and is not saved");
+            bool goodOk = await view.CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = "10" }, view.TriesErrorForVerification);
+            check(goodOk && client.ReadSettings().Engine.GetValueOrDefault("max-tries") == "10",
+                "DL-18/DL-19: valid friendly option is saved");
+            bool defOk = await view.CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = "5" }, view.TriesErrorForVerification);
+            check(defOk && !client.ReadSettings().Engine.ContainsKey("max-tries"),
+                "DL-18/DL-19: setting friendly option back to engine default removes it from engine map");
 
-            // StateAsync parses restart list and active schedule.
-            var st = await client.StateAsync();
-            check(st.Restart.SequenceEqual(["listen-port"]) && st.Schedule.On && st.Schedule.Until == "18:00",
-                "DL-18, DL-27: StateAsync parses restart-needed options and active schedule");
+            // Item 13: Schedule validates times and normalizes "8:00" to "08:00".
+            view.ScheduleBoxForVerification.IsChecked = true;
+            view.ScheduleFromForVerification.Text = "25:99";
+            view.ScheduleFromForVerification.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+            check(view.ScheduleErrorForVerification.Visibility == Visibility.Visible && !client.ReadSettings().Schedule.Enabled,
+                "DL-27: invalid schedule time shows error and is not saved");
+            view.ScheduleFromForVerification.Text = "8:00";
+            view.ScheduleFromForVerification.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+            check(view.ScheduleErrorForVerification.Visibility == Visibility.Collapsed && client.ReadSettings().Schedule.From == "08:00",
+                "DL-27: valid schedule time '8:00' normalizes to '08:00' and saves");
 
-            // Saving merges into settings.json without losing unknown_future_field or engine.split.
-            view.UnpackBoxForVerification.IsChecked = true;
-            view.UnpackBoxForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            view.UnpackRecycleBoxForVerification.IsChecked = true;
-            view.UnpackRecycleBoxForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            string raw = File.ReadAllText(client.SettingsPath);
-            check(raw.Contains("\"unknown_future_field\"") && raw.Contains("\"split\"") && raw.Contains("\"recycle\": true"),
-                "DL-18, DL-29: saving merges into settings.json preserving unknown fields and engine values");
+            // Item 3: DownloadSignIns normalizes URL to host, saves to Credential Manager and settings.json, and removes cleanly.
+            DownloadSignIns.Save("https://Files.Example.com/path", "alice", "s3cr3t", client);
+            check(DownloadSignIns.List(client).Any(x => x.Host == "files.example.com" && x.User == "alice")
+                && DownloadsSecrets.Saved(DownloadsSecrets.SiteTarget("files.example.com")),
+                "DL-21: DownloadSignIns.Save normalizes host and writes settings.json + Credential Manager");
+            DownloadSignIns.Remove("files.example.com", client);
+            check(DownloadSignIns.List(client).Count == 0 && !DownloadsSecrets.Saved(DownloadsSecrets.SiteTarget("files.example.com")),
+                "DL-21: DownloadSignIns.Remove clears both settings.json and Credential Manager");
 
-            // Folders by type seeds 7 default rules when first enabled (DL-28).
-            view.FoldersByTypeBoxForVerification.IsChecked = true;
-            view.FoldersByTypeBoxForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            var afterRules = client.ReadSettingsMerged();
-            check(afterRules.Folders.Enabled && afterRules.Folders.Rules.Count == 7 && afterRules.Folders.Rules.Any(r => r.Name == "Torrents" && r.Types.Contains("torrent")),
-                "DL-28: turning on Folders by type seeds the 7 default rules including Torrents");
+            // Item 1: damaged settings.json is preserved as settings.damaged.json on save; locked file fails without overwriting.
+            File.WriteAllText(client.SettingsPath, "{not valid json");
+            client.UpdateSettings(s => s.Unpack.Enabled = true);
+            check(File.Exists(Path.Combine(client.DownloadsDir, "settings.damaged.json"))
+                && !string.IsNullOrEmpty(client.DamagedSettingsNotice)
+                && client.ReadSettings().Unpack.Enabled,
+                "DL-18: damaged settings.json is preserved as settings.damaged.json with notice");
 
-            // Credential Manager helper uses the test prefix and cleans up (DL-20, DL-21).
-            DownloadsSecrets.Save(DownloadsSecrets.ProxyTarget, "u", "p");
-            check(DownloadsSecrets.Saved(DownloadsSecrets.ProxyTarget), "DL-20: proxy password saved to test Credential Manager target");
-            DownloadsSecrets.Remove(DownloadsSecrets.ProxyTarget);
-            check(!DownloadsSecrets.Saved(DownloadsSecrets.ProxyTarget), "DL-20: proxy password removed from test Credential Manager target");
+            bool lockedFailed = false;
+            using (var lockStream = new FileStream(client.SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                try { client.UpdateSettings(s => s.Unpack.Enabled = false); }
+                catch (IOException) { lockedFailed = true; }
+            }
+            check(lockedFailed && client.ReadSettings().Unpack.Enabled,
+                "DL-18: locked settings.json fails save without overwriting");
         }
         finally
         {

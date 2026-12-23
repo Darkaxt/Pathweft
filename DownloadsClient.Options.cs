@@ -31,6 +31,8 @@ internal sealed partial class DownloadsClient
         return await CallLinksAsync(method, args, false, cancel);
     }
 
+    internal string DamagedSettingsNotice { get; private set; }
+
     internal DownloadsSettings ReadSettingsMerged()
     {
         try
@@ -47,10 +49,29 @@ internal sealed partial class DownloadsClient
         return fresh;
     }
 
-    /// Reads the current settings.json from disk, applies mutate, and writes atomically so unknown fields and engine options survive.
+    /// Reads the current settings.json strictly, applies mutate, and writes atomically.
+    /// IOException/UnauthorizedAccessException fail without overwriting; JsonException preserves the damaged file as settings.damaged.json.
     internal DownloadsSettings UpdateSettings(Action<DownloadsSettings> mutate)
     {
-        var current = ReadSettingsMerged();
+        DownloadsSettings current = null;
+        DamagedSettingsNotice = null;
+        if (File.Exists(SettingsPath))
+        {
+            string raw = File.ReadAllText(SettingsPath); // throws IOException / UnauthorizedAccessException on locked/unreadable file
+            try
+            {
+                current = JsonSerializer.Deserialize<DownloadsSettings>(raw, JsonOpts);
+            }
+            catch (JsonException)
+            {
+                string damagedPath = Path.Combine(DownloadsDir, "settings.damaged.json");
+                File.Copy(SettingsPath, damagedPath, overwrite: true);
+                DamagedSettingsNotice = "The previous settings file was damaged and kept as settings.damaged.json.";
+                current = null;
+            }
+        }
+        current ??= new DownloadsSettings();
+        current.Normalize();
         mutate(current);
         current.Normalize();
         Directory.CreateDirectory(DownloadsDir);

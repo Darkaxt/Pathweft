@@ -1,36 +1,64 @@
-using System.ComponentModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace FileExplorer;
 
-// DL-19: Advanced section — every non-friendly engine option, filtered, virtualized, validated via CheckOptionsAsync.
+// DL-19: Advanced section — every non-friendly engine option, grouped with headings, 200 ms filter debounce, virtualized, validated via CommitEngineOptionsAsync.
 internal sealed partial class DownloadsSettingsView
 {
-    Expander advancedExpander;
+    Button advancedHeaderBtn;
+    TextBlock advancedChevron;
+    StackPanel advancedBody;
     TextBox advancedFilterBox;
     ListView advancedList;
+    DispatcherTimer advancedFilterTimer;
+    bool advancedOpen;
 
     void BuildAdvancedSection()
     {
-        advancedExpander = new Expander
-        {
-            Header = new TextBlock { Text = "Advanced", FontWeight = FontWeights.SemiBold },
-            IsExpanded = false,
-            Margin = new Thickness(0, 14, 0, 4),
-        };
-        AutomationProperties.SetName(advancedExpander, "Advanced engine options");
+        advancedFilterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        advancedFilterTimer.Tick += (_, _) => { advancedFilterTimer.Stop(); RebuildAdvancedList(); };
+        Unloaded += (_, _) => advancedFilterTimer.Stop();
 
-        var content = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var headerPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        advancedChevron = new TextBlock
+        {
+            Text = "\uE76C",
+            FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        headerPanel.Children.Add(advancedChevron);
+        headerPanel.Children.Add(new TextBlock { Text = "Advanced", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+
+        advancedHeaderBtn = new Button
+        {
+            Content = headerPanel,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(4, 4, 8, 4),
+            Margin = new Thickness(-4, 14, 0, 4),
+        };
+        advancedHeaderBtn.SetResourceReference(StyleProperty, "Ghost");
+        AutomationProperties.SetName(advancedHeaderBtn, "Advanced engine options");
+        advancedHeaderBtn.Click += (_, _) =>
+        {
+            advancedOpen = !advancedOpen;
+            advancedChevron.Text = advancedOpen ? "\uE70D" : "\uE76C";
+            advancedBody.Visibility = advancedOpen ? Visibility.Visible : Visibility.Collapsed;
+            if (advancedOpen) RebuildAdvancedList();
+        };
+        optionsPanel.Children.Add(advancedHeaderBtn);
+
+        advancedBody = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         advancedFilterBox = new TextBox { Tag = "Filter engine options", Margin = new Thickness(0, 0, 0, 6) };
         advancedFilterBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(advancedFilterBox, "Filter engine options");
-        advancedFilterBox.TextChanged += (_, _) => RebuildAdvancedList();
-        content.Children.Add(advancedFilterBox);
+        advancedFilterBox.TextChanged += (_, _) => { advancedFilterTimer.Stop(); advancedFilterTimer.Start(); };
+        advancedBody.Children.Add(advancedFilterBox);
 
         advancedList = new ListView
         {
@@ -43,15 +71,21 @@ internal sealed partial class DownloadsSettingsView
         VirtualizingPanel.SetVirtualizationMode(advancedList, VirtualizationMode.Recycling);
         ScrollViewer.SetHorizontalScrollBarVisibility(advancedList, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(advancedList, "Engine options");
-        content.Children.Add(advancedList);
+        advancedBody.Children.Add(advancedList);
+        engineRows.Add(advancedBody);
 
-        advancedExpander.Content = content;
-        optionsPanel.Children.Add(advancedExpander);
+        optionsPanel.Children.Add(advancedBody);
     }
 
     internal void LoadCatalogueForVerification(EngineOption[] options)
     {
-        engineCatalogue = options ?? [];
+        SetCatalogue(options);
+        LoadEngineFieldsFromDisk();
+    }
+
+    internal void FlushAdvancedFilterForVerification()
+    {
+        advancedFilterTimer.Stop();
         RebuildAdvancedList();
     }
 
@@ -59,8 +93,8 @@ internal sealed partial class DownloadsSettingsView
     {
         if (advancedList == null) return;
         string filter = advancedFilterBox?.Text?.Trim() ?? "";
-        var saved = Client.ReadSettingsMerged().Engine;
-        var items = engineCatalogue
+        var saved = Client.ReadSettings().Engine;
+        var filtered = engineCatalogue
             .Where(o => !FriendlyEngineOptions.Contains(o.Name))
             .Where(o => filter.Length == 0
                 || o.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -69,14 +103,39 @@ internal sealed partial class DownloadsSettingsView
             .OrderByDescending(o => saved.ContainsKey(o.Name))
             .ThenBy(o => GroupOrder(o.Group))
             .ThenBy(o => o.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(o => BuildAdvancedRow(o, saved.TryGetValue(o.Name, out var v) ? v : o.Default, saved.ContainsKey(o.Name)))
             .ToList();
+
+        var items = new List<UIElement>();
+        string lastHeading = null;
+        foreach (var o in filtered)
+        {
+            bool changed = saved.ContainsKey(o.Name);
+            string heading = changed ? "Changed" : GroupLabel(o.Group);
+            if (heading != lastHeading)
+            {
+                lastHeading = heading;
+                var h = new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, items.Count == 0 ? 0 : 10, 0, 4) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+                items.Add(h);
+            }
+            items.Add(BuildAdvancedRow(o, saved.TryGetValue(o.Name, out var v) ? v : o.Default, changed));
+        }
         advancedList.ItemsSource = items;
     }
 
     static int GroupOrder(string group) => group switch
     {
         "general" => 0, "http" => 1, "bittorrent" => 2, "metalink" => 3, "performance" => 4, _ => 5,
+    };
+
+    static string GroupLabel(string group) => group switch
+    {
+        "general" => "General",
+        "http" => "HTTP and FTP",
+        "bittorrent" => "BitTorrent",
+        "metalink" => "Metalink",
+        "performance" => "Performance",
+        _ => "Other",
     };
 
     Border BuildAdvancedRow(EngineOption option, string currentValue, bool isChanged)
@@ -97,68 +156,73 @@ internal sealed partial class DownloadsSettingsView
         var errorText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
         errorText.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
 
+        var reset = new Button { Content = "Reset", Margin = new Thickness(6, 0, 0, 0), Visibility = isChanged ? Visibility.Visible : Visibility.Collapsed };
+        reset.SetResourceReference(StyleProperty, "Tab");
+        Grid.SetColumn(reset, 2);
+        top.Children.Add(reset);
+
+        string shownValue = currentValue ?? "";
+        bool noDefault = string.IsNullOrEmpty(option.Default);
+
         async Task CommitAsync(string next)
         {
-            errorText.Visibility = Visibility.Collapsed;
-            try
-            {
-                var errs = await Client.CheckOptionsAsync(new Dictionary<string, string> { [option.Name] = next }, "engine");
-                if (errs.TryGetValue(option.Name, out var msg) && !string.IsNullOrEmpty(msg))
-                {
-                    errorText.Text = msg;
-                    errorText.Visibility = Visibility.Visible;
-                    return;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-            MutateSettings(s =>
-            {
-                if (string.Equals(next, option.Default, StringComparison.Ordinal)) s.Engine.Remove(option.Name);
-                else s.Engine[option.Name] = next;
-            });
-            RebuildAdvancedList();
+            bool ok = await CommitEngineOptionsAsync(new Dictionary<string, string> { [option.Name] = next }, errorText);
+            if (!ok) return;
+            shownValue = next;
+            bool nowChanged = next.Length > 0 && !string.Equals(next, option.Default ?? "", StringComparison.Ordinal);
+            nameText.FontWeight = nowChanged ? FontWeights.SemiBold : FontWeights.Normal;
+            reset.Visibility = nowChanged ? Visibility.Visible : Visibility.Collapsed;
         }
 
         FrameworkElement editor;
         if (option.Type == "bool")
         {
-            var cb = new CheckBox { IsChecked = string.Equals(currentValue, "true", StringComparison.OrdinalIgnoreCase), VerticalAlignment = VerticalAlignment.Center };
+            var cb = new CheckBox { IsChecked = string.Equals(shownValue, "true", StringComparison.OrdinalIgnoreCase), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(cb, option.Name);
             cb.Click += (_, _) => _ = CommitAsync(cb.IsChecked == true ? "true" : "false");
+            reset.Click += (_, _) =>
+            {
+                cb.IsChecked = string.Equals(option.Default, "true", StringComparison.OrdinalIgnoreCase);
+                _ = CommitAsync(option.Default ?? "");
+            };
             editor = cb;
         }
         else if (option.Type == "enum" && option.Values.Length > 0)
         {
-            var combo = new ComboBox { ItemsSource = option.Values, SelectedItem = option.Values.FirstOrDefault(v => string.Equals(v, currentValue, StringComparison.OrdinalIgnoreCase)) ?? option.Values[0] };
+            var combo = new ComboBox { DisplayMemberPath = "Value" };
             combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
             AutomationProperties.SetName(combo, option.Name);
-            combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is string s) _ = CommitAsync(s); };
+            if (noDefault) combo.Items.Add(new KeyValuePair<string, string>("", "Default"));
+            foreach (var v in option.Values) combo.Items.Add(new KeyValuePair<string, string>(v, v));
+            SelectKey(combo, shownValue);
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedItem is KeyValuePair<string, string> kv && kv.Key != shownValue)
+                    _ = CommitAsync(kv.Key);
+            };
+            reset.Click += (_, _) =>
+            {
+                SelectKey(combo, option.Default ?? "");
+                _ = CommitAsync(option.Default ?? "");
+            };
             editor = combo;
         }
         else
         {
-            var tb = new TextBox { Text = currentValue, VerticalContentAlignment = VerticalAlignment.Center };
+            var tb = new TextBox { Text = shownValue, VerticalContentAlignment = VerticalAlignment.Center, Tag = noDefault ? "Default" : option.Default };
             tb.SetResourceReference(StyleProperty, "AuxiliaryText");
             AutomationProperties.SetName(tb, option.Name);
-            tb.LostFocus += (_, _) => { if (tb.Text.Trim() != currentValue) _ = CommitAsync(tb.Text.Trim()); };
-            tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = CommitAsync(tb.Text.Trim()); } };
+            tb.LostFocus += (_, _) => { if (tb.Text.Trim() != shownValue) _ = CommitAsync(tb.Text.Trim()); };
+            tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; if (tb.Text.Trim() != shownValue) _ = CommitAsync(tb.Text.Trim()); } };
+            reset.Click += (_, _) =>
+            {
+                tb.Text = option.Default ?? "";
+                _ = CommitAsync(option.Default ?? "");
+            };
             editor = tb;
         }
         Grid.SetColumn(editor, 1);
         top.Children.Add(editor);
-
-        if (isChanged)
-        {
-            var reset = new Button { Content = "Reset", Margin = new Thickness(6, 0, 0, 0) };
-            reset.SetResourceReference(StyleProperty, "Tab");
-            reset.Click += (_, _) =>
-            {
-                MutateSettings(s => s.Engine.Remove(option.Name));
-                RebuildAdvancedList();
-            };
-            Grid.SetColumn(reset, 2);
-            top.Children.Add(reset);
-        }
 
         stack.Children.Add(top);
         if (!string.IsNullOrWhiteSpace(option.Description))

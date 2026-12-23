@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace FileExplorer;
 
@@ -14,7 +15,11 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     bool building;
     string problem;
     EngineOption[] engineCatalogue = [];
+    Dictionary<string, EngineOption> engineByName = new(StringComparer.Ordinal);
     DownloadsState lastState;
+    readonly DispatcherTimer statePollTimer;
+    readonly List<UIElement> engineRows = [];
+    TextBlock engineUnavailableNotice;
 
     // DL-18, DL-19: single table of engine option names owned by friendly rows; Advanced excludes these.
     internal static readonly HashSet<string> FriendlyEngineOptions = new(StringComparer.Ordinal)
@@ -24,9 +29,9 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         "min-split-size", "max-tries", "retry-wait", "timeout", "lowest-speed-limit",
         "remote-time", "allow-overwrite", "auto-file-renaming",
         "max-download-limit", "max-upload-limit",
-        "bt-max-peers", "max-upload-limit-bt", "bt-max-open-files", "listen-port", "dht-listen-port",
+        "bt-max-peers", "bt-max-upload-slots", "listen-port", "dht-listen-port",
         "enable-dht", "enable-dht6", "enable-peer-exchange", "bt-enable-lpd", "enable-utp",
-        "bt-tracker", "bt-min-crypto-level", "bt-require-crypto", "pause-metadata",
+        "enable-public-trackers", "bt-tracker", "bt-require-crypto", "bt-force-encryption", "pause-metadata",
         "user-agent", "all-proxy", "no-proxy",
     };
 
@@ -54,10 +59,12 @@ internal sealed partial class DownloadsSettingsView : StackPanel
 
     static readonly (string Text, string Value)[] EncryptionChoices =
     [
-        ("Allowed", "allowed"), ("Preferred", "preferred"), ("Required", "required"),
+        ("Allowed", "allowed"), ("Required", "required"), ("Full encryption", "full"),
     ];
 
     DownloadsClient Client => window.ServicesDownloads;
+    bool HasCatalogue => engineCatalogue.Length > 0;
+    string EngineDefault(string name) => engineByName.TryGetValue(name, out var o) ? (o.Default ?? "") : "";
 
     readonly CheckBox enableBox;
     readonly Button refreshButton, restartButton;
@@ -67,6 +74,9 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     internal DownloadsSettingsView(SettingsWindow window)
     {
         this.window = window;
+        statePollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        statePollTimer.Tick += async (_, _) => { statePollTimer.Stop(); await RefreshStateAsync(); };
+        Unloaded += (_, _) => statePollTimer.Stop();
 
         var header = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
         refreshButton = new Button { Content = "Refresh", Margin = new Thickness(6, 0, 0, 0) };
@@ -115,12 +125,19 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     internal async Task RefreshAsync()
     {
         LoadFromDisk();
+        await RefreshStateAsync(loadCatalogue: true);
+    }
+
+    /// Reads service state (and optionally engine option catalogue) without overwriting fields being edited.
+    internal async Task RefreshStateAsync(bool loadCatalogue = false)
+    {
         bool on = Client.Enabled;
         var chips = new List<SettingsWindow.ServiceChip>();
         restartButton.Visibility = Visibility.Collapsed;
         if (!on)
         {
             chips.Add(new("Off", Tone("Muted")));
+            SetCatalogue([]);
         }
         else
         {
@@ -143,22 +160,48 @@ internal sealed partial class DownloadsSettingsView : StackPanel
                     foreach (var kv in lastState.Refused)
                         chips.Add(new($"{kv.Key}: {kv.Value}", Tone("RiskHigh")));
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-                try
+                catch (Exception ex) when (ex is IOException or InvalidOperationException)
                 {
-                    engineCatalogue = await Client.EngineOptionsAsync();
-                    RebuildAdvancedList();
+                    chips.Add(new("Service did not answer: " + ex.Message, Tone("RiskHigh")));
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-                if (Client.ReadSettingsMerged().ClickNLoad.Enabled)
+                if (loadCatalogue || !HasCatalogue)
+                {
+                    try
+                    {
+                        var opts = await Client.EngineOptionsAsync();
+                        SetCatalogue(opts);
+                        LoadEngineFieldsFromDisk();
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException)
+                    {
+                        chips.Add(new("Could not read engine options: " + ex.Message, Tone("RiskHigh")));
+                    }
+                }
+                if (Client.ReadSettings().ClickNLoad.Enabled)
                 {
                     await Client.ListAllPagedAsync(allowRestart: false);
                     if (Client.ClickNLoadProblem is { } busy) chips.Add(new(busy, Tone("RiskHigh")));
                 }
             }
+            else
+            {
+                SetCatalogue([]);
+            }
         }
+        if (!string.IsNullOrEmpty(Client.DamagedSettingsNotice)) chips.Add(new(Client.DamagedSettingsNotice, Tone("RiskCaution")));
         if (!string.IsNullOrEmpty(problem)) chips.Add(new(problem, Tone("RiskHigh")));
         stateChips.ItemsSource = chips;
+    }
+
+    void SetCatalogue(EngineOption[] options)
+    {
+        engineCatalogue = options ?? [];
+        engineByName = engineCatalogue.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        bool available = HasCatalogue;
+        foreach (var row in engineRows) row.IsEnabled = available;
+        if (engineUnavailableNotice != null)
+            engineUnavailableNotice.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+        RebuildAdvancedList();
     }
 
     async void Enable_Click(object sender, RoutedEventArgs e)
@@ -189,20 +232,80 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         finally { restartButton.IsEnabled = true; }
     }
 
-    void MutateSettings(Action<DownloadsSettings> mutate)
+    bool MutateSettings(Action<DownloadsSettings> mutate)
     {
-        if (building) return;
+        if (building) return false;
         string before = problem;
         try
         {
             Client.UpdateSettings(mutate);
             if (problem?.StartsWith("Settings not saved", StringComparison.Ordinal) == true) problem = null;
+            statePollTimer.Stop();
+            statePollTimer.Start();
+            if (problem != before || !string.IsNullOrEmpty(Client.DamagedSettingsNotice)) _ = RefreshStateAsync();
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             problem = "Settings not saved: " + ex.Message;
+            _ = RefreshStateAsync();
+            return false;
         }
-        if (problem != before) _ = RefreshAsync();
+    }
+
+    /// Unified commit path for both friendly engine rows and Advanced (DL-18, DL-19):
+    /// skips unchanged values, validates via CheckOptionsAsync, refuses on error or unreachable service, removes entries equal to engine default.
+    internal async Task<bool> CommitEngineOptionsAsync(IReadOnlyDictionary<string, string> changes, TextBlock errorTarget = null)
+    {
+        if (building) return false;
+        if (errorTarget != null) { errorTarget.Text = ""; errorTarget.Visibility = Visibility.Collapsed; }
+        var current = Client.ReadSettings().Engine;
+        var toCheck = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool anyChange = false;
+        foreach (var (name, raw) in changes)
+        {
+            string val = raw?.Trim() ?? "";
+            string def = EngineDefault(name);
+            string existing = current.TryGetValue(name, out var e) ? e : def;
+            if (string.Equals(val, existing, StringComparison.Ordinal)) continue;
+            anyChange = true;
+            if (!string.Equals(val, def, StringComparison.Ordinal) && val.Length > 0)
+                toCheck[name] = val;
+        }
+        if (!anyChange) return true;
+
+        if (toCheck.Count > 0)
+        {
+            try
+            {
+                var errs = await Client.CheckOptionsAsync(toCheck, "engine");
+                if (errs.Count > 0)
+                {
+                    string msg = string.Join("; ", errs.Values.Where(v => !string.IsNullOrEmpty(v)));
+                    if (errorTarget != null) { errorTarget.Text = msg; errorTarget.Visibility = Visibility.Visible; }
+                    else { problem = msg; _ = RefreshStateAsync(); }
+                    return false;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                string msg = "Could not check option with the service: " + ex.Message;
+                if (errorTarget != null) { errorTarget.Text = msg; errorTarget.Visibility = Visibility.Visible; }
+                else { problem = msg; _ = RefreshStateAsync(); }
+                return false;
+            }
+        }
+
+        return MutateSettings(s =>
+        {
+            foreach (var (name, raw) in changes)
+            {
+                string val = raw?.Trim() ?? "";
+                string def = EngineDefault(name);
+                if (val.Length == 0 || string.Equals(val, def, StringComparison.Ordinal)) s.Engine.Remove(name);
+                else s.Engine[name] = val;
+            }
+        });
     }
 
     Brush Tone(string key) => TryFindResource(key) as Brush;
@@ -224,7 +327,15 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         return b;
     }
 
-    Grid LabeledRow(string label, FrameworkElement field, double fieldWidth = 180, bool restart = false, StackPanel parent = null)
+    TextBlock MakeErrorLine(StackPanel parent = null)
+    {
+        var tb = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 4) };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
+        (parent ?? optionsPanel).Children.Add(tb);
+        return tb;
+    }
+
+    Grid LabeledRow(string label, FrameworkElement field, double fieldWidth = 180, bool restart = false, StackPanel parent = null, bool engineBacked = false)
     {
         var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -236,6 +347,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         Grid.SetColumn(field, 1);
         row.Children.Add(field);
         (parent ?? optionsPanel).Children.Add(row);
+        if (engineBacked) engineRows.Add(row);
         return row;
     }
 
@@ -259,13 +371,69 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         return combo;
     }
 
-    TextBox MakeTextBox(string name, string placeholder, Action onCommit, string tip = null)
+    /// Speed picker with standard choices, dynamic custom value entry ("3,000 KB/s"), and "Other…" prompt.
+    ComboBox MakeSpeedCombo(string label, Action<int> onChanged, StackPanel parent = null, bool engineBacked = false)
+    {
+        int current = 0;
+        var combo = new ComboBox { DisplayMemberPath = "Value" };
+        combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        AutomationProperties.SetName(combo, label);
+        foreach (var (text, value) in SpeedLimitChoices) combo.Items.Add(new KeyValuePair<int, string>(value, text));
+        combo.Items.Add(new KeyValuePair<int, string>(-1, "Other…"));
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (building || combo.SelectedItem is not KeyValuePair<int, string> kv) return;
+            if (kv.Key == -1)
+            {
+                string typed = PromptDialog.Ask(window, label, "Speed limit in KB/s (0 for no limit):", current > 0 ? current.ToString(CultureInfo.InvariantCulture) : "");
+                if (typed != null && int.TryParse(typed.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out int n) && n >= 0)
+                {
+                    current = n;
+                    SelectSpeed(combo, n);
+                    onChanged(n);
+                }
+                else
+                {
+                    SelectSpeed(combo, current);
+                }
+                return;
+            }
+            if (kv.Key != current) { current = kv.Key; onChanged(kv.Key); }
+        };
+        combo.Tag = new Action<int>(v => current = v);
+        LabeledRow(label, combo, 160, parent: parent, engineBacked: engineBacked);
+        return combo;
+    }
+
+    void SelectSpeed(ComboBox combo, int kbps)
+    {
+        bool was = building;
+        building = true;
+        try
+        {
+            if (combo.Tag is Action<int> setCurrent) setCurrent(kbps);
+            var match = combo.Items.Cast<KeyValuePair<int, string>>().FirstOrDefault(x => x.Key == kbps);
+            if (!string.IsNullOrEmpty(match.Value)) { combo.SelectedItem = match; return; }
+            if (kbps > 0)
+            {
+                var custom = new KeyValuePair<int, string>(kbps, $"{kbps.ToString("N0", CultureInfo.CurrentCulture)} KB/s");
+                int otherIdx = combo.Items.Count - 1;
+                combo.Items.Insert(Math.Max(0, otherIdx), custom);
+                combo.SelectedItem = custom;
+                return;
+            }
+            combo.SelectedIndex = 0;
+        }
+        finally { building = was; }
+    }
+
+    TextBox MakeTextBox(string name, string placeholder, Action<TextBox> onCommit, string tip = null)
     {
         var box = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, Tag = placeholder, ToolTip = tip };
         box.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(box, name);
-        box.LostFocus += (_, _) => { if (!building) onCommit(); };
-        box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; if (!building) onCommit(); } };
+        box.LostFocus += (_, _) => { if (!building) onCommit(box); };
+        box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; if (!building) onCommit(box); } };
         return box;
     }
 
@@ -279,16 +447,6 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     static T SelectedKey<T>(ComboBox combo, T fallback) =>
         combo.SelectedItem is KeyValuePair<T, string> kv ? kv.Key : fallback;
 
-    static string FormatKbps(int kbps) => kbps <= 0 ? "0" : kbps.ToString(CultureInfo.InvariantCulture);
-
-    static int ParseKbps(string text, int fallback = 0)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return 0;
-        text = text.Trim();
-        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) return Math.Max(0, n);
-        return fallback;
-    }
-
 #if DEBUG
     internal CheckBox EnableBoxForVerification => enableBox;
     internal StackPanel OptionsPanelForVerification => optionsPanel;
@@ -298,9 +456,15 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     internal CheckBox UnpackRecycleBoxForVerification => unpackRecycleBox;
     internal CheckBox FoldersByTypeBoxForVerification => foldersByTypeBox;
     internal CheckBox ScheduleBoxForVerification => scheduleBox;
+    internal TextBox ScheduleFromForVerification => scheduleFromBox;
+    internal TextBlock ScheduleErrorForVerification => scheduleErrorText;
+    internal ComboBox DownLimitComboForVerification => downLimitCombo;
     internal CheckBox ProxyBoxForVerification => proxyBox;
     internal CheckBox AgentBoxForVerification => agentBox;
     internal TextBox AdvancedFilterForVerification => advancedFilterBox;
     internal int AdvancedItemCountForVerification => advancedList.Items.Count;
+    internal bool EngineRowsEnabledForVerification => engineRows.All(r => r.IsEnabled);
+    internal TextBlock TriesErrorForVerification => triesErrorText;
+    internal TextBox TriesBoxForVerification => triesBox;
 #endif
 }

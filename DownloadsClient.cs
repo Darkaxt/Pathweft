@@ -80,34 +80,7 @@ internal sealed partial class DownloadsClient
         }
     }
 
-    internal DownloadsSettings ReadSettings()
-    {
-        try
-        {
-            if (File.Exists(SettingsPath))
-            {
-                var s = JsonSerializer.Deserialize<DownloadsSettings>(File.ReadAllText(SettingsPath), JsonOpts);
-                if (s != null)
-                {
-                    s.Dir = string.IsNullOrWhiteSpace(s.Dir) ? DownloadsSettings.DefaultDir() : s.Dir;
-                    s.MaxConcurrent = Math.Clamp(s.MaxConcurrent, 1, 16);
-                    s.ConnectionsPerServer = Math.Clamp(s.ConnectionsPerServer, 1, 16);
-                    s.MaxDownloadKbps = Math.Max(0, s.MaxDownloadKbps);
-                    s.MaxUploadKbps = Math.Max(0, s.MaxUploadKbps);
-                    if (s.Seeding is not ("none" or "ratio1" or "hour1")) s.Seeding = "none";
-                    s.Byparr ??= new();
-                    if (string.IsNullOrWhiteSpace(s.Byparr.Url)) s.Byparr.Url = "http://localhost:8191";
-                    s.Agent ??= new();
-                    s.TorBox ??= new();
-                    if (s.TorBox.Use is not ("both" or "torrents" or "hosters")) s.TorBox.Use = "both";
-                    s.ClickNLoad ??= new();
-                    return s;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        return new DownloadsSettings();
-    }
+    internal DownloadsSettings ReadSettings() => ReadSettingsMerged();
 
     internal void WriteSettings(DownloadsSettings settings)
     {

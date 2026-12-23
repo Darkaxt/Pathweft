@@ -143,3 +143,53 @@ internal static class DownloadsSecrets
 
     internal static void Remove(string target) => RemoteCredentials.Delete(target);
 }
+
+/// DL-21: shared site sign-in storage used by both the Downloads settings page and the Add box.
+internal static class DownloadSignIns
+{
+    internal static string NormalizeHost(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return "";
+        string raw = input.Trim();
+        if (raw.Contains("://", StringComparison.Ordinal) && Uri.TryCreate(raw, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host))
+            return uri.Host.ToLowerInvariant();
+        bool wildcard = raw.StartsWith("*.", StringComparison.Ordinal);
+        string body = wildcard ? raw[2..] : raw;
+        int slash = body.IndexOfAny(['/', '?', '#']);
+        if (slash >= 0) body = body[..slash];
+        int colon = body.IndexOf(':');
+        if (colon >= 0) body = body[..colon];
+        body = body.Trim().ToLowerInvariant();
+        if (body.Length == 0) return "";
+        return wildcard ? "*." + body : body;
+    }
+
+    internal static List<DownloadsSiteSignIn> List(DownloadsClient client = null) =>
+        (client ?? DownloadsClient.Shared).ReadSettings().Sites
+            .Select(s => new DownloadsSiteSignIn { Host = s.Host, User = s.User })
+            .ToList();
+
+    internal static void Save(string host, string user, string password, DownloadsClient client = null)
+    {
+        string normalized = NormalizeHost(host);
+        if (normalized.Length == 0) throw new ArgumentException("Enter a host name.", nameof(host));
+        string trimmedUser = (user ?? "").Trim();
+        if (trimmedUser.Length == 0) throw new ArgumentException("Enter a user name.", nameof(user));
+        DownloadsSecrets.Save(DownloadsSecrets.SiteTarget(normalized), trimmedUser, password ?? "");
+        (client ?? DownloadsClient.Shared).UpdateSettings(s =>
+        {
+            s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
+            s.Sites.Add(new DownloadsSiteSignIn { Host = normalized, User = trimmedUser });
+        });
+    }
+
+    internal static void Remove(string host, DownloadsClient client = null)
+    {
+        string normalized = NormalizeHost(host);
+        if (normalized.Length == 0) return;
+        try { DownloadsSecrets.Remove(DownloadsSecrets.SiteTarget(normalized)); }
+        catch (System.ComponentModel.Win32Exception) { }
+        (client ?? DownloadsClient.Shared).UpdateSettings(s =>
+            s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
+    }
+}
