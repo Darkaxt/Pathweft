@@ -128,10 +128,10 @@ public partial class MainWindow
         // THERM-36, THERM-37: no drives until the drive checks write some.
         File.WriteAllText(DrivesFake(root), "[]");
         ThermalsHost.DrivesEvery = TimeSpan.FromSeconds(1);
+        string framesFake = Path.Combine(root, "frames-fake.txt");
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            string framesFake = Path.Combine(root, "frames-fake.txt");
             foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root), "--drives-fake", DrivesFake(root), "--laptop-host-fake", LaptopHostFake(root), "--frames-fake", framesFake }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };

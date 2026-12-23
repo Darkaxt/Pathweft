@@ -69,6 +69,7 @@ public partial class MainWindow
 
             OsdSettings.Write(new OsdConfig { Enabled = true, OnlyInGames = true });
             host.ApplyForVerification();
+            host.SetGameRunningForVerification(false); // a game may really run on this PC
             check(!host.ShouldShowForVerification, "OSD-01 OnlyInGames hides overlay when no game is running");
             host.SetGameRunningForVerification(true);
             check(host.ShouldShowForVerification, "OSD-01 OnlyInGames shows overlay when a game is running");

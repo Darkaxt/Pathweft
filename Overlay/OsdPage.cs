@@ -206,12 +206,6 @@ internal static class OsdPage
             ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace clears it.",
         };
         AutomationProperties.SetName(shortcutBox, "Show or hide shortcut");
-        void RefreshShortcutNote()
-        {
-            bool conflict = !string.IsNullOrWhiteSpace(shortcutBox.Text) && OsdHost.ShortcutConflict;
-            shortcutNote.Text = conflict ? $"{shortcutBox.Text} is taken by another program; pick another shortcut." : "";
-            shortcutNote.Visibility = conflict ? Visibility.Visible : Visibility.Collapsed;
-        }
         shortcutBox.PreviewKeyDown += (_, e) =>
         {
             e.Handled = true;
@@ -222,14 +216,16 @@ internal static class OsdPage
                     Keyboard.Modifiers.HasFlag(ModifierKeys.Alt), Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
                     Keyboard.Modifiers.HasFlag(ModifierKeys.Windows), (System.Windows.Forms.Keys)KeyInterop.VirtualKeyFromKey(key));
             if (text == null || text == shortcutBox.Text) return;
+            bool free = text.Length == 0 || OsdHost.ShortcutFree(text);
+            shortcutNote.Text = free ? "" : $"{text} is already in use; pick another shortcut.";
+            shortcutNote.Visibility = free ? Visibility.Collapsed : Visibility.Visible;
+            if (!free) return;
             shortcutBox.Text = text;
             Update(c => c with { Shortcut = text });
-            RefreshShortcutNote();
         };
         Grid.SetColumn(shortcutBox, 1);
         shortcutRow.Children.Add(shortcutBox);
         options.Children.Add(shortcutRow);
-        RefreshShortcutNote();
         options.Children.Add(shortcutNote);
 
         // Colours (ColourPickerDialog) and warm/hot limits

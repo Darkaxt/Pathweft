@@ -32,7 +32,16 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     internal static OsdHost Current { get; private set; }
     internal static void Start() { if (Current == null) { Current = new OsdHost(); Current.Begin(); } }
     internal static void Stop() { Current?.Dispose(); Current = null; }
-    internal static bool ShortcutConflict => Current?.shortcutConflict == true;
+
+    /// Whether this shortcut can still be registered. Asked by the Settings window, which runs in another process than the
+    /// host; the host holds only the shortcut that is saved, so ask before saving a new one.
+    internal static bool ShortcutFree(string text)
+    {
+        if (!ThermalsHost.LaunchesForVerificationOff || CoolerHotkeys.Parse(text) is not { } key) return true;
+        if (!RegisterHotKey(IntPtr.Zero, HotkeyId, key.Modifiers | 0x4000, key.Key)) return false;
+        UnregisterHotKey(IntPtr.Zero, HotkeyId);
+        return true;
+    }
 
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer poll;
@@ -44,7 +53,6 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private OsdWindow window;
     private IntPtr powerNotify;
     private bool hotkeyRegistered;
-    private bool shortcutConflict;
     private bool displayOn = true;
     private bool gameRunning;
     private bool fahrenheit;
@@ -106,13 +114,9 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private void BindHotkey()
     {
         if (hotkeyRegistered) { UnregisterHotKey(Handle, HotkeyId); hotkeyRegistered = false; }
-        shortcutConflict = false;
         if (string.IsNullOrWhiteSpace(config.Shortcut)) return;
         if (CoolerHotkeys.Parse(config.Shortcut) is { } key)
-        {
             hotkeyRegistered = RegisterHotKey(Handle, HotkeyId, key.Modifiers | 0x4000, key.Key);
-            shortcutConflict = !hotkeyRegistered;
-        }
     }
 
     private void SyncGameSource()

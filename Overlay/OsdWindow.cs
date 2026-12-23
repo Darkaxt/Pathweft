@@ -221,7 +221,9 @@ internal sealed class OsdWindow : Window
         {
             var screens = Forms.Screen.AllScreens;
             if (screens.Length == 0) return;
-            var screen = screens.FirstOrDefault(s => s.DeviceName.Equals(currentDisplay, StringComparison.OrdinalIgnoreCase))
+            // The display it was put on, also after that display was away for a while.
+            string wanted = string.IsNullOrWhiteSpace(config.LastDisplay) ? currentDisplay : config.LastDisplay;
+            var screen = screens.FirstOrDefault(s => s.DeviceName.Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 ?? Forms.Screen.PrimaryScreen ?? screens[0];
             currentDisplay = screen.DeviceName;
             var wa = screen.WorkingArea;
