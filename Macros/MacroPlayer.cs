@@ -35,6 +35,7 @@ internal static class MacroPlayer
     internal static Action<string> SendForVerification;
     internal static (int Left, int Top, int Width, int Height)? VirtualDesktopForVerification;
     internal static void ReloadForVerification() => Reload();
+    internal static MacroData CachedForVerification => cached;
     internal static void SetRecordingForVerification(bool on) => recordingActive = on;
 #endif
 
@@ -146,7 +147,8 @@ internal static class MacroPlayer
             toPlay = seq;
             swallowedDigitVk = vk;
         }
-        ThreadPool.QueueUserWorkItem(_ => _ = PlayAsync(toPlay));
+        // It counts as playing before the next key arrives; the sending itself runs on a pool thread.
+        _ = PlayAsync(toPlay);
         return true;
     }
 

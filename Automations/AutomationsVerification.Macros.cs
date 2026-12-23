@@ -45,7 +45,7 @@ internal static partial class AutomationsVerification
             try
             {
                 MacroStore.Write(new MacroData(true, [slowSeq, otherSeq]));
-                await Task.Delay(250); // allow FileSystemWatcher to reload without calling Reload()
+                await Until(() => MacroPlayer.CachedForVerification is { On: true, Sequences.Length: 2 }); // the FileSystemWatcher's reload
 
                 // Injected key ignored by hook
                 check(!MacroPlayer.OnHookKey(0x61, 0x10, down: true), "KEY-02 hook ignores injected key");
@@ -55,17 +55,17 @@ internal static partial class AutomationsVerification
                 bool downSwallowed = MacroPlayer.OnHookKey(0x61, 0, down: true);
                 bool repeatSwallowed = MacroPlayer.OnHookKey(0x61, 0, down: true);
                 bool upSwallowed = MacroPlayer.OnHookKey(0x61, 0, down: false);
-                await Task.Delay(80);
+                await Until(() => { lock (sent) return sent.Count == 1; });
                 bool stillPlaying = MacroPlayer.IsPlaying;
                 // Second macro digit while BreakOnKey is false: swallowed and ignored
                 bool secondSwallowed = MacroPlayer.OnHookKey(0x62, 0, down: true);
                 MacroPlayer.OnHookKey(0x62, 0, down: false);
                 check(downSwallowed && repeatSwallowed && upSwallowed && stillPlaying && secondSwallowed,
-                    "KEY-02 OnHookKey swallows down/repeat/up without repeat-stopping and swallows second macro digit");
+                    "KEY-02 OnHookKey swallows down/repeat/up without repeat-stopping and swallows second macro digit: " + string.Join("/", downSwallowed, repeatSwallowed, upSwallowed, stillPlaying, secondSwallowed));
 
                 // Session lock while playing stops macro and releases held key
                 MacroPlayer.HandleSessionSwitch(SessionSwitchReason.SessionLock);
-                await Task.Delay(120);
+                await Until(() => { lock (sent) return sent.Any(s => s.StartsWith("key up vk=0x41")); });
                 lock (sent)
                 {
                     check(!MacroPlayer.IsPlaying && sent.Any(s => s.StartsWith("key down vk=0x41")) && sent.Any(s => s.StartsWith("key up vk=0x41")),
@@ -91,7 +91,7 @@ internal static partial class AutomationsVerification
             bool refused = false;
             MacroInput.RefusedForVerification = () => refused;
             var blocked = MacroPlayer.PlayAsync(new(3, [new(MacroEventKind.KeyDown, 0, Key: 0x41), new(MacroEventKind.KeyDown, 400, Key: 0x42), new(MacroEventKind.KeyUp, 0, Key: 0x41)]));
-            await Task.Delay(100);
+            await Until(() => { lock (sent) return sent.Count == 1; });
             refused = true;
             await Task.Delay(700);
             bool kept, held = !blocked.IsCompleted;
@@ -111,10 +111,10 @@ internal static partial class AutomationsVerification
                 bool played = await MacroRequests.PlayAsync(2, CancellationToken.None) == null;
                 lock (sent) check(played && sent.Any(s => s.Contains("hwheel delta=120")), "KEY-02 the helper plays the macro and the step ends with it");
                 lock (sent) sent.Clear();
-                using var ending = new CancellationTokenSource(300);
+                using var ending = new CancellationTokenSource(1000);
                 bool ended = false;
                 try { await MacroRequests.PlayAsync(1, ending.Token); } catch (OperationCanceledException) { ended = true; }
-                await Task.Delay(200);
+                await Until(() => { lock (sent) return sent.Any(s => s.StartsWith("key up vk=0x41")); });
                 lock (sent) check(ended && !MacroPlayer.IsPlaying && sent.Any(s => s.StartsWith("key up vk=0x41")), "KEY-02 a stopped run stops the macro in the helper and releases its key");
                 MacroStore.Write(new MacroData(false, [slowSeq, otherSeq]));
                 check(await MacroRequests.PlayAsync(2, CancellationToken.None) is { } off && off.Contains("Macros are off"), "KEY-02 no macro plays while the Macros switch is off");

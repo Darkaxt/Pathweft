@@ -90,6 +90,8 @@ internal sealed partial class LaptopView
     {
         var store = SpecialKeyStore.Read();
         specialKeysOn.IsChecked = store.On;
+        if (!store.On) discoverCancel?.Cancel();
+        specialKeysList.Visibility = addSpecialKeyBtn.Visibility = store.On ? Visibility.Visible : Visibility.Collapsed;
         _ = Task.Run(SpecialKeys.IsLenovoHotkeysRunning).ContinueWith(t =>
             Dispatcher.BeginInvoke(() => specialKeysHotkeysNote.Visibility = t.Status == TaskStatus.RanToCompletion && t.Result ? Visibility.Visible : Visibility.Collapsed));
 
@@ -131,7 +133,7 @@ internal sealed partial class LaptopView
 
             var label = new TextBlock { Text = SpecialKeys.KeyName(binding.Key), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
             var singleCombo = Combo("Single press for " + SpecialKeys.KeyName(binding.Key));
-            singleCombo.Width = 160;
+            singleCombo.Width = 225;
             singleCombo.Margin = new(0, 0, 6, 0);
             Fill(singleCombo, singleChoices, singleSel);
             singleCombo.SelectionChanged += (_, _) =>
@@ -140,7 +142,7 @@ internal sealed partial class LaptopView
             };
 
             var doubleCombo = Combo("Double press for " + SpecialKeys.KeyName(binding.Key));
-            doubleCombo.Width = 140;
+            doubleCombo.Width = 130;
             doubleCombo.Margin = new(0, 0, 6, 0);
             Fill(doubleCombo, doubleChoices, doubleSel);
             doubleCombo.SelectionChanged += (_, _) =>

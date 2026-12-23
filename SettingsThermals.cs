@@ -113,7 +113,7 @@ public partial class SettingsWindow
         ThermalsHeading("On-screen display");
         ThermalsRows.Children.Add(Overlay.OsdPage.Build());
 
-        ThermalsHeading("Colors");
+        ThermalsHeading("Temperature colours");
         var temps = Enumerable.Range(40, 71).Select(n => (n + " °C", n)).ToArray();
         ThermalsChoice("CPU warm from", "cpuwarn", v.CpuWarn, temps);
         ThermalsChoice("CPU hot from", "cpuhot", v.CpuHot, temps);

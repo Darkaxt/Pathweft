@@ -477,6 +477,7 @@ public partial class MainWindow
     /// LN-08: the page is a category of Settings, listed because the service found a laptop; Thermals has no Laptop tab.
     async Task VerifyLaptopSettings(Action<bool, string> check)
     {
+        SpecialKeyStore.Write(new(true, []));
         var settings = new SettingsWindow(this); HiddenTrialPresentation.Prepare(settings);
         try
         {
@@ -489,6 +490,7 @@ public partial class MainWindow
             check(listed && filled && view.ControlForVerification("charging") is { IsVisible: true } && view.ActualWidth > 0 && settings.CategoryScroll.ScrollableHeight > 0,
                 $"LN-08 Settings lists Laptop on a laptop with the controls and shows them in its own page: listed {listed}, filled {filled}");
             CaptureNetwork("settings-laptop", settings.Root); WholePagePicture(settings, "settings-laptop-whole");
+            SpecialKeyStore.Write(new(false, []));
         }
         finally { settings.Close(); }
     }

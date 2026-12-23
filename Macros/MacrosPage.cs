@@ -30,6 +30,7 @@ internal sealed class MacrosPage : ContentControl
     readonly TextBlock statusText = new() { Margin = new(0, 4, 0, 4) };
     readonly ListView stepsView = new() { Height = 220, Margin = new(0, 6, 0, 0) };
     readonly MacroRecorder recorder = new();
+    readonly StackPanel options = new();
     bool filling;
     int recordingDigit;
     // The Stop button on the screen in pixels, for the recorder's thread, which must never wait for this one.
@@ -47,6 +48,8 @@ internal sealed class MacrosPage : ContentControl
         clearBtn.SetResourceReference(StyleProperty, "Tab");
         deleteStepBtn.SetResourceReference(StyleProperty, "Tab");
         setWaitBtn.SetResourceReference(StyleProperty, "Tab");
+        waitBox.Styled(narrow: true);
+        AutomationProperties.SetName(waitBox, "Wait before the selected step in milliseconds");
         AutomationProperties.SetName(enabledBox, "Enable numpad macros");
         AutomationProperties.SetName(digitCombo, "Numpad digit");
         AutomationProperties.SetName(repeatCombo, "Repeat count");
@@ -70,6 +73,7 @@ internal sealed class MacrosPage : ContentControl
             bool on = enabledBox.IsChecked == true;
             var data = MacroStore.Read();
             MacroStore.Write(data with { On = on });
+            ShowOptions(on);
             if (on && !Agent.IsReady)
                 _ = Agent.ApplyAsync(Environment.ProcessPath);
         };
@@ -134,20 +138,28 @@ internal sealed class MacrosPage : ContentControl
 
         var root = new StackPanel();
         root.Children.Add(enabledBox);
-        root.Children.Add(numLockHint);
-        root.Children.Add(ChoiceRow("Numpad key", digitCombo));
-        root.Children.Add(ChoiceRow("Repeat", repeatCombo));
-        root.Children.Add(ignoreDelaysBox);
-        root.Children.Add(breakOnKeyBox);
-        root.Children.Add(recordClicksBox);
-        root.Children.Add(recordMoveBox);
-        root.Children.Add(buttons);
-        root.Children.Add(statusText);
-        root.Children.Add(stepsView);
+        root.Children.Add(options);
+        options.Children.Add(numLockHint);
+        options.Children.Add(ChoiceRow("Numpad key", digitCombo));
+        options.Children.Add(ChoiceRow("Repeat", repeatCombo));
+        options.Children.Add(ignoreDelaysBox);
+        options.Children.Add(breakOnKeyBox);
+        options.Children.Add(recordClicksBox);
+        options.Children.Add(recordMoveBox);
+        options.Children.Add(buttons);
+        options.Children.Add(statusText);
+        options.Children.Add(stepsView);
         Content = root;
 
         Unloaded += (_, _) => recorder.Stop();
         LoadSelected();
+    }
+
+    /// Everything else follows the switch.
+    void ShowOptions(bool on)
+    {
+        if (!on) recorder.Stop();
+        options.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
     }
 
     static Grid ChoiceRow(string label, FrameworkElement control)
@@ -185,6 +197,7 @@ internal sealed class MacrosPage : ContentControl
         filling = true;
         var data = MacroStore.Read();
         enabledBox.IsChecked = data.On;
+        ShowOptions(data.On);
         var seq = MacroStore.ForDigit(data, SelectedDigit);
         repeatCombo.SelectedItem = Math.Clamp(seq.Repeat, 1, 10);
         ignoreDelaysBox.IsChecked = seq.IgnoreDelays;

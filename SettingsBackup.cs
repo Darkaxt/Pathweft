@@ -106,19 +106,24 @@ internal static class SettingsBackup
             foreach (var (name, text) in files)
             {
                 string path = Path.Combine(folder, name), partial = path + ".restore";
-                written.Add(name);
                 File.WriteAllText(partial, OwnOf(name) is { } own ? Merge(File.Exists(path) ? File.ReadAllLines(path) : [], text, own) : text);
                 File.Move(partial, path, overwrite: true);
+                written.Add(name);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (string name in written)
+            // Only the files already changed are put back: the one that could not be written is still as it was.
+            bool allBack = true;
+            foreach (string name in files.Keys)
             {
                 string path = Path.Combine(folder, name), kept = Path.Combine(earlier, name);
-                try { File.Delete(path + ".restore"); if (File.Exists(kept)) File.Copy(kept, path, overwrite: true); else File.Delete(path); }
-                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { throw new IOException($"{ex.Message} The earlier settings are in {earlier}.", ex); }
+                try { File.Delete(path + ".restore"); } catch (Exception left) when (left is IOException or UnauthorizedAccessException) { }
+                if (!written.Contains(name)) continue;
+                try { if (File.Exists(kept)) File.Copy(kept, path, overwrite: true); else File.Delete(path); }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { allBack = false; }
             }
+            if (!allBack) throw new IOException($"{ex.Message} The earlier settings are in {earlier}.", ex);
             throw new IOException("Nothing was changed: " + ex.Message, ex);
         }
         return earlier;
