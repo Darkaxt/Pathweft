@@ -1,0 +1,523 @@
+// Shared XFileSharingPro helper. After JDownloader's XFileSharingProBasic.java (https://jdownloader.org).
+
+const FUID_PATTERNS = [
+  /^\/(?:d|e|file)\/([a-z0-9]{12})(?:\/|$)/i,
+  /^\/embed-([a-z0-9]{12})(?:\.html)?$/i,
+  /^\/([a-z0-9]{12})(?:\/|$)/i,
+  /^\/d\/([A-Za-z0-9]+)(?:\/|$)/,
+];
+
+const OFFLINE_PATTERNS = [
+  /^\s*No such file\s*$/i,
+  />\s*(?:[*-]\s*)?File Not Found\s*</i,
+  />\s*(?:[*-]\s*)?File Deleted\s*</i,
+  />\s*(?:[*-]\s*)?The file was (?:removed|deleted) by/i,
+  />[^<>:"]*Reason for deletion:?/i,
+  />\s*(?:[*-]\s*)?File has been removed due to copyright issues\s*</i,
+  />\s*(?:[*-]\s*)?The file expired/i,
+  />\s*(?:[*-]\s*)?Sorry, we can't find the page you're looking for/i,
+  />\s*(?:[*-]\s*)?File could not be found due to expiration or removal by the file owner/i,
+  />\s*(?:[*-]\s*)?The file of the above link no longer exists/i,
+  />\s*(?:[*-]\s*)?video you are looking for is not found/i,
+  />\s*(?:[*-]\s*)?The file you were looking for doesn't exist/i,
+  />\s*(?:[*-]\s*)?File is not? longer available as it/i,
+  /^File was deleted$/i,
+];
+
+const PREMIUM_TEXTS = [
+  "The file you requested reached max downloads",
+  "This file reached max downloads",
+  "Available Only for Premium Members",
+  "File is available only for Premium users",
+  "Please Buy Premium To download",
+  "This file is not available for free download",
+  "Only Premium user can download this file",
+  "This video is available for Premium Users only",
+  "This file is available for Premium Users only",
+];
+
+function escapeRegex(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function fuid(url) {
+  const path = typeof url === "string" ? (pw.url(url)?.path ?? "") : (url?.path ?? "");
+  for (const re of FUID_PATTERNS) {
+    const m = path.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function takes(url) {
+  return fuid(url) !== null;
+}
+
+function isOffline(res) {
+  if (!res) return false;
+  if (res.gone) return true;
+  const html = res.text ?? "";
+  return OFFLINE_PATTERNS.some(re => re.test(html));
+}
+
+function scanGenericFileSize(html) {
+  let clean = String(html ?? "");
+  clean = clean.replace(/<title[^>]*>[^<]*<\/title>/gi, "REMOVED_TITLE");
+  clean = clean.replace(/<meta[^>]*>[^<]*<\/meta>/gi, "REMOVED_META");
+  clean = clean.replace(/<meta[^>]*>/gi, "REMOVED_META");
+  const bytesMatch = clean.match(/(?:>\s*|\(\s*|"\s*|\[\s*|\s+)([0-9.]+(?:\s+|&nbsp;)?bytes(?![a-z/]|ps|\s*(?:Storage|Disk|Space|traffic)))/i);
+  if (bytesMatch) return bytesMatch[1];
+  const unitMatch = clean.match(/(?:>\s*|\(\s*|"\s*|\[\s*|\s+)([0-9.]+(?:\s+|&nbsp;)?(?:TB|GB|MB|KB)(?![a-z/]|ps|\s*(?:Storage|Disk|Space|traffic)))/i);
+  return unitMatch ? unitMatch[1] : null;
+}
+
+function scanInfo(html, url, id) {
+  const text = String(html ?? "");
+  const quotedId = id ? escapeRegex(id) : null;
+  let filename = text.match(/name="fname"[^>]*value="([^"]+)"/i)?.[1] ?? null;
+  if (!filename) {
+    filename = text.match(/class\s*=\s*"dfilename"[^>]*>\s*(?:<div>)?\s*([^<>"]*?)<\//i)?.[1] ?? null;
+  }
+  if (!filename) {
+    filename = text.match(/<div[^>]*id\s*=\s*"dfilename"[^>]*>\s*(?:<div>)?\s*([^<>"]*?)<\//i)?.[1] ?? null;
+  }
+
+  let filesizeStr = null;
+  const textareas = [...text.matchAll(/<textarea[^>]*>([\s\S]*?)<\/textarea>/gi)].map(m => m[1]);
+  if (textareas.length) {
+    const names = new Map();
+    const addName = n => { if (n) names.set(n, (names.get(n) ?? 0) + 1); };
+    const urlRe = quotedId ? new RegExp(`(?:^|=\\s*")https?://[^/]+/${quotedId}/([^/?]+?)(?:\\.html)?(?:\\s*$|"\\s+)`, "i") : null;
+    for (const ta of textareas) {
+      if (urlRe) {
+        const m = ta.match(urlRe);
+        if (m) addName(m[1]);
+      }
+      const thumb = ta.match(/\[URL=[^\]]+\]\[IMG\][^\[]+\[\/IMG\](.*?)\[\/URL\]/i)?.[1];
+      if (thumb) addName(thumb);
+      if (!filesizeStr) {
+        filesizeStr = ta.match(/([\d.]+\s*(?:B|KB|MB|GB|TB))(?:\[\/URL\]|<\/a>)/i)?.[1] ?? null;
+      }
+    }
+    if (!filename && names.size) {
+      filename = [...names.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    }
+  }
+
+  if (!filename && quotedId) {
+    filename = text.match(new RegExp(`You have requested[\\s\\S]*?https?://(?:www\\.)?[^/]+/${quotedId}/([^<>"]+)<`, "i"))?.[1] ?? null;
+  }
+  if (!filename) {
+    filename = text.match(/<h2>\s*Download File\s*(?:<(?:span|b)[^>]*>)?\s*(.+?)\s*<\/(?:span|b|h2)>/i)?.[1] ?? null;
+  }
+  if (!filename) {
+    filename = text.match(/Filename:?\s*(?:<[^>]+>\s*)+([^<>"]+)/i)?.[1] ?? null;
+  }
+  if (!filename || !filesizeStr) {
+    const table = text.match(/<h\d+>\s*Download\s*File\s*<\/h\d+>\s*<table[^>]*>([\s\S]*?)<\/table>/i)?.[1];
+    if (table) {
+      if (!filename) filename = table.match(/<td>\s*<font[^>]*>\s*(.*?)\s*<\/font>/i)?.[1] ?? null;
+      if (!filesizeStr) filesizeStr = table.match(/>\s*Size\s*:\s*([0-9.]+\s*(?:TB|GB|MB|KB|B))/i)?.[1] ?? null;
+    }
+  }
+  if (!filename) {
+    filename = text.match(/<h4 [^>]*>\s*Download\s*([^<]*?)\s*<\/h\d+>/i)?.[1] ?? null;
+  }
+  if (!filename && url?.parts?.length >= 2 && id && url.parts[0].toLowerCase() === id.toLowerCase()) {
+    filename = url.parts[1].replace(/\.html$/i, "");
+  }
+
+  if (!filesizeStr) {
+    filesizeStr = text.match(/\((\d+\s*bytes)\)/i)?.[1] ?? null;
+  }
+  if (!filesizeStr) {
+    filesizeStr = text.match(/id\s*=\s*"fsize[^"]*"\s*>\s*([0-9.]+\s*[MBTGK]+)\s*</i)?.[1] ?? null;
+  }
+  if (!filesizeStr) {
+    filesizeStr = text.match(/class\s*=\s*"statd"\s*>\s*size\s*<\/span>\s*<span>\s*([0-9.]+\s*[MBTGK]+)\s*</i)?.[1] ?? null;
+  }
+  if (!filesizeStr) {
+    let forSize = text;
+    if (filename) {
+      forSize = forSize.replace(new RegExp(escapeRegex(filename), "g"), "REMOVED_FILENAME");
+      forSize = forSize.replace(new RegExp(escapeRegex(pw.unescape(filename)), "g"), "REMOVED_FILENAME");
+    }
+    filesizeStr = scanGenericFileSize(forSize);
+  }
+
+  const cleanName = filename ? pw.unescape(filename).trim() : null;
+  const parsedSize = filesizeStr ? pw.size(pw.unescape(filesizeStr)) : null;
+  return { name: cleanName || null, size: parsedSize };
+}
+
+function regexWaittime(html) {
+  const text = String(html ?? "");
+  return (
+    text.match(/id=(?:"|')countdown_str(?:"|')[^>]*>[^<>]*<span id=[^>]*>\s*(\d+)\s*<\/span>/i)?.[1] ??
+    text.match(/class="seconds"[^>]*>\s*(\d+)\s*<\/span>/i)?.[1] ??
+    text.match(/class="seconds"[^>]*>\s*(\d+)\s*</i)?.[1] ??
+    text.match(/id="seconds"[^>]*>\s*(\d+)\s*</i)?.[1] ??
+    null
+  );
+}
+
+function fieldValue(form, name) {
+  return form.fields.find(f => f[0] === name)?.[1] ?? null;
+}
+
+function setField(form, name, value) {
+  const idx = form.fields.findIndex(f => f[0] === name);
+  if (idx >= 0) form.fields[idx][1] = value;
+  else form.fields.push([name, value]);
+}
+
+function removeField(form, name) {
+  form.fields = form.fields.filter(f => f[0] !== name);
+}
+
+function findFormDownload1(html) {
+  const form = pw.forms(html).find(f => fieldValue(f, "op") === "download1");
+  if (!form) return null;
+  removeField(form, "method_premium");
+  const mf = fieldValue(form, "method_free");
+  if (!mf) {
+    const val = form.html.match(/"method_free"\s+value="([^<>"]+)"/i)?.[1] ?? "Free Download";
+    setField(form, "method_free", pw.unescape(val));
+  }
+  return form;
+}
+
+function findFormDownload2(html) {
+  const all = pw.forms(html);
+  let form = all.find(f => /method_/i.test(f.html) && (fieldValue(f, "op") ?? "").includes("download"));
+  if (!form) form = all.find(f => f.name === "F1");
+  if (!form) form = all.find(f => fieldValue(f, "op") === "download2");
+  if (!form) return null;
+  const adblock = fieldValue(form, "adblock_detected");
+  if (adblock === "") setField(form, "adblock_detected", "0");
+  return form;
+}
+
+function isPasswordProtected(html, form) {
+  if (/<br>\s*<b>\s*Passwor[dt]\s*:?\s*<\/b>\s*(?:<input|<\/div)/i.test(html ?? "")) return true;
+  if (form && fieldValue(form, "password") !== null) return true;
+  return false;
+}
+
+async function handleCaptcha(html, form, pageUrl) {
+  if (!form) return false;
+  const scope = form.html ?? "";
+  const full = String(html ?? "");
+
+  // Cloudflare Turnstile
+  if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(scope)) {
+    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
+    if (!siteKey) throw pw.error("Turnstile CAPTCHA site key not found");
+    const token = await pw.captcha({ kind: "turnstile", siteKey, page: pageUrl });
+    setField(form, "cf-turnstile-response", token);
+    return true;
+  }
+
+  // hCaptcha
+  if (/h-captcha|hcaptcha\.com/i.test(scope)) {
+    const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
+    if (!siteKey) throw pw.error("hCaptcha site key not found");
+    const token = await pw.captcha({ kind: "hcaptcha", siteKey, page: pageUrl });
+    setField(form, "h-captcha-response", token);
+    setField(form, "g-recaptcha-response", token);
+    return true;
+  }
+
+  // reCAPTCHA v2
+  const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
+  if (/g-recaptcha/i.test(scope) || siteKey) {
+    const key = siteKey ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];
+    if (!key) throw pw.error("reCAPTCHA site key not found");
+    const token = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: pageUrl });
+    setField(form, "g-recaptcha-response", token);
+    return true;
+  }
+
+  // Plaintext positioned HTML digits CAPTCHA (digits stand in the page as positioned spans)
+  if (/;background:#ccc;text-align/i.test(scope) || /;background:#ccc;text-align/i.test(full)) {
+    const letters = [...full.matchAll(/<span style=.position:absolute;padding-left:(\d+)px;padding-top:\d+px;.>(&#\d+;)<\/span>/gi)];
+    if (!letters.length) throw pw.error("Could not read text CAPTCHA");
+    letters.sort((a, b) => Number(a[1]) - Number(b[1]));
+    const code = letters.map(m => pw.unescape(m[2])).join("");
+    setField(form, "code", code);
+    return true;
+  }
+
+  // Standard image CAPTCHA
+  if (/\/captchas\//i.test(scope) || /\/captchas\//i.test(full)) {
+    const raw =
+      scope.match(/https?:\/\/[^"'\s<>]+\/captchas\/[^"'\s<>]+/i)?.[0] ??
+      full.match(/https?:\/\/[^"'\s<>]+\/captchas\/[^"'\s<>]+/i)?.[0] ??
+      full.match(/(\/captchas\/[a-z0-9]+\.(?:jpe?g|png|gif))/i)?.[1];
+    if (!raw) throw pw.error("CAPTCHA image address not found");
+    const image = pw.url(raw, pageUrl)?.href ?? raw;
+    const code = await pw.captcha({ kind: "image", image, page: pageUrl });
+    setField(form, "code", code);
+    return true;
+  }
+
+  if (/api\.recaptcha\.net|google\.com\/recaptcha\/api\//i.test(full)) {
+    throw pw.error("Website uses unsupported reCAPTCHA v1");
+  }
+
+  return false;
+}
+
+function getDllink(html, currentUrl, domains) {
+  const text = String(html ?? "");
+  const hostPart = domains.length ? `(?:[a-z0-9.-]+\\.)?(?:${domains.map(escapeRegex).join("|")})` : "[a-z0-9.-]+";
+  const patterns = [
+    new RegExp(`"(https?://(?:\\d{1,3}(?:\\.\\d{1,3}){3}|${hostPart})(?::\\d+)?/(?:files|d|cgi-bin/dl\\.cgi|dl)/(?:\\d+/)?[a-z0-9]+/[^<>"/]*)"`, "i"),
+    new RegExp(`(https?://(?:\\d{1,3}(?:\\.\\d{1,3}){3}|${hostPart})(?::\\d+)?/(?:files|d|cgi-bin/dl\\.cgi|dl)/(?:\\d+/)?[a-z0-9]+/[^<>"/']*)'\\s*\\)\\s*;`, "i"),
+    new RegExp(`(https?://(?:\\d{1,3}(?:\\.\\d{1,3}){3}|${hostPart})(?::\\d+)?/(?:files|d|cgi-bin/dl\\.cgi|dl)/(?:\\d+/)?[a-z0-9]+/[^<>"'/]*)`, "i"),
+    /href="(https?:\/\/[^"]+)"[^>]*>\s*(?:<i[^>]*>[^>]*\/i>)?\s*Direct Download Link/i,
+    /href="(https?:\/\/[^"]+)"[^>]*>\s*(?:<i[^>]*>[^>]*\/i>)?\s*Lancer le téléchargement/i,
+    /href="(https?:\/\/[^"]+)"[^>]*>\s*<i[^>]*class\s*=\s*"[^"]*fa-download[^"]*"/i,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[1] && m[1] !== currentUrl) {
+      return pw.unescape(m[1]);
+    }
+  }
+  return null;
+}
+
+function getPremiumOnlyMessage(html) {
+  const text = String(html ?? "");
+  for (const phrase of PREMIUM_TEXTS) {
+    const m = text.match(new RegExp(`>(\\s*${escapeRegex(phrase)}[^<]*)`, "i"));
+    if (m) return pw.unescape(m[1]).trim();
+  }
+  const m1 = text.match(/>((?:\s*Sorry\s*,)?\s*This file (?:can|only can|can only) be downloaded by[^<]+)/i);
+  if (m1) return pw.unescape(m1[1]).trim();
+  const m2 = text.match(/>\s*(You can download files up to \d+ [^<]*)/i);
+  if (m2) return pw.unescape(m2[1]).trim();
+  return null;
+}
+
+function isPremiumOnly(res) {
+  const url = res?.url ?? "";
+  if (/\/\?op=login&redirect=|\/login\?redirect=/i.test(url)) return true;
+  return getPremiumOnlyMessage(res?.text ?? "") !== null;
+}
+
+function checkErrors(res, isPremiumFn) {
+  const html = res?.text ?? "";
+  if (/>\s*Wrong password/i.test(html)) throw pw.password();
+  if (/>\s*Wrong captcha/i.test(html)) throw pw.error("Wrong CAPTCHA");
+  if (/>\s*Skipped countdown\s*</i.test(html)) throw pw.error("Countdown was skipped");
+
+  let waitText = html.match(/((?:You have reached the download[- ]limit|You have to wait)[^<>]+)/i)?.[1] ?? null;
+  if (!waitText) {
+    waitText = html.match(/Download limit reached\.\s*Please wait\s*(.*?)\s*before your next download/i)?.[1] ?? null;
+  }
+  if (waitText) {
+    const days = Number(waitText.match(/(\d+)\s*days?/i)?.[1] ?? 0);
+    const hours = Number(waitText.match(/(\d+)\s*hours?/i)?.[1] ?? 0);
+    const minutes = Number(waitText.match(/(\d+)\s*minutes?/i)?.[1] ?? 0);
+    const seconds = Number(waitText.match(/(\d+)\s*seconds?/i)?.[1] ?? 0);
+    const total = days || hours || minutes || seconds ? days * 86400 + hours * 3600 + minutes * 60 + seconds + 1 : 3600;
+    throw pw.retry(total, pw.unescape(waitText).trim());
+  }
+
+  const maxLimit = html.match(/>\s*(You have reached the maximum limit \d+ files in \d+ hours)/i)?.[1];
+  if (maxLimit) throw pw.retry(900, pw.unescape(maxLimit).trim());
+
+  if (/You're using all download slots for IP/i.test(html)) {
+    throw pw.retry(300, "Too many simultaneous downloads");
+  }
+  if (/Error happened when generating Download Link/i.test(html)) {
+    throw pw.retry(600, "Error happened when generating download link");
+  }
+
+  const premMsg = getPremiumOnlyMessage(html);
+  if (premMsg) throw pw.error(premMsg);
+  if (isPremiumFn(res)) throw pw.error("This file is only available for premium users");
+
+  if (/>\s*Expired download session/i.test(html)) {
+    throw pw.retry(60, "Expired download session");
+  }
+  if (res.status === 500 || />\s*This server is in maintenance mode/i.test(html) || />\s*Technical Maintenance\s*</i.test(html)) {
+    throw pw.retry(1800, "Server is under maintenance");
+  }
+  if (isOffline(res)) throw pw.gone();
+
+  if (/>\s*Downloads disabled for this file/i.test(html)) throw pw.error("Downloads disabled for this file");
+  if (/>\s*Downloads are disabled for your country/i.test(html)) throw pw.error("Downloads are disabled for your country");
+  if (/>\s*File was locked by administrator/i.test(html)) throw pw.error("File was locked by administrator");
+  if (/>\s*Couldn't generate direct link/i.test(html)) throw pw.retry(60, "Could not generate direct link");
+}
+
+function isDirectDownloadResponse(res) {
+  const cd = res.headers?.["content-disposition"] ?? "";
+  if (/attachment/i.test(cd)) return true;
+  const ct = (res.headers?.["content-type"] ?? "").toLowerCase();
+  if (ct && !ct.includes("text/html") && !ct.includes("application/xhtml") && !ct.includes("application/json") && !ct.includes("text/plain")) {
+    return true;
+  }
+  return false;
+}
+
+function filenameFromDisposition(res) {
+  const cd = res.headers?.["content-disposition"] ?? "";
+  const m = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
+}
+
+function create(opts) {
+  const domains = opts.domains ?? [];
+  const hostHeaders = url => (opts.headers ? opts.headers(url) : {});
+  const doScanInfo = (html, url, id) => {
+    const base = scanInfo(html, url, id);
+    return opts.scanInfo ? opts.scanInfo(html, url, id, base) : base;
+  };
+  const doRegexWaittime = html => (opts.regexWaittime ? opts.regexWaittime(html, regexWaittime) : regexWaittime(html));
+  const doFindForm1 = html => (opts.findFormDownload1 ? opts.findFormDownload1(html, findFormDownload1) : findFormDownload1(html));
+  const doFindForm2 = (html, url, id) => (opts.findFormDownload2 ? opts.findFormDownload2(html, url, id, findFormDownload2) : findFormDownload2(html));
+  const doHandleCaptcha = (html, form, pageUrl) => (opts.handleCaptcha ? opts.handleCaptcha(html, form, pageUrl, handleCaptcha) : handleCaptcha(html, form, pageUrl));
+  const doGetDllink = (html, currentUrl) => (opts.getDllink ? opts.getDllink(html, currentUrl, h => getDllink(h, currentUrl, domains)) : getDllink(html, currentUrl, domains));
+  const doIsPremiumOnly = res => (opts.isPremiumOnly ? opts.isPremiumOnly(res, isPremiumOnly) : isPremiumOnly(res));
+  const doCheckErrors = res => (opts.checkErrors ? opts.checkErrors(res, r => checkErrors(r, doIsPremiumOnly)) : checkErrors(res, doIsPremiumOnly));
+
+  async function submitForm(form, currentUrl, extraHeaders) {
+    const action = form.action ? (pw.url(form.action, currentUrl)?.href ?? currentUrl) : currentUrl;
+    const headers = Object.assign({ Referer: currentUrl }, extraHeaders);
+    if (form.method === "GET") {
+      return pw.get(action, { headers });
+    }
+    return pw.post(action, form.fields, { headers });
+  }
+
+  return {
+    id: opts.id,
+    name: opts.name,
+    version: opts.version ?? 1,
+    domains,
+    takes: opts.takes ?? takes,
+
+    async list(url) {
+      const id = fuid(url);
+      if (!id) throw pw.gone();
+      const res = await pw.get(url.href, { headers: hostHeaders(url) });
+      if (isDirectDownloadResponse(res)) {
+        const name = filenameFromDisposition(res) ?? (url.parts.length >= 2 ? url.parts[1] : null);
+        const len = res.headers?.["content-length"];
+        const size = len && /^\d+$/.test(len) ? Number(len) : null;
+        return { package: null, files: [{ page: url.href, name, size, folder: [], gone: false }], folders: [], links: [] };
+      }
+      if (isOffline(res)) {
+        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
+      }
+      const info = doScanInfo(res.text, url, id);
+      return {
+        package: null,
+        files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }],
+        folders: [],
+        links: [],
+      };
+    },
+
+    async direct(url, password) {
+      const id = fuid(url);
+      if (!id) throw pw.gone();
+      const baseHeaders = hostHeaders(url);
+      let res = await pw.get(url.href, { headers: baseHeaders });
+
+      if (isDirectDownloadResponse(res)) {
+        return {
+          url: res.url,
+          headers: Object.assign({ Referer: url.href }, baseHeaders),
+          connections: opts.connections ?? 1,
+          name: filenameFromDisposition(res),
+        };
+      }
+
+      if (isOffline(res)) throw pw.gone();
+      const info = doScanInfo(res.text, url, id);
+
+      let dllink = doGetDllink(res.text, res.url);
+      if (dllink) {
+        return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+      }
+
+      doCheckErrors(res);
+
+      const form1 = doFindForm1(res.text);
+      if (form1) {
+        const wait1 = Number(doRegexWaittime(res.text) ?? 0);
+        if (wait1 > 0) await pw.wait(wait1, `${opts.name}: ${wait1} s`);
+        res = await submitForm(form1, res.url, baseHeaders);
+        if (isDirectDownloadResponse(res)) {
+          return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+        }
+        doCheckErrors(res);
+        dllink = doGetDllink(res.text, res.url);
+        if (dllink) {
+          return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+        }
+      }
+
+      let form2 = doFindForm2(res.text, res.url, id);
+      if (form2) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const waitStr = doRegexWaittime(res.text);
+          const waitSeconds = waitStr ? Number(waitStr) : 0;
+          const t0 = Date.now();
+
+          if (isPasswordProtected(res.text, form2)) {
+            if (!password) throw pw.password();
+            setField(form2, "password", password);
+          }
+
+          await doHandleCaptcha(res.text, form2, res.url);
+
+          if (waitSeconds > 0) {
+            const elapsed = Math.floor((Date.now() - t0) / 1000);
+            const remaining = waitSeconds - elapsed;
+            if (remaining > 0) await pw.wait(remaining, `${opts.name}: ${remaining} s`);
+          }
+
+          res = await submitForm(form2, res.url, baseHeaders);
+          if (isDirectDownloadResponse(res)) {
+            return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+          }
+          doCheckErrors(res);
+          dllink = doGetDllink(res.text, res.url);
+          if (dllink) {
+            return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+          }
+          form2 = doFindForm2(res.text, res.url, id);
+          if (!form2) break;
+        }
+      }
+
+      doCheckErrors(res);
+      throw pw.error(`${opts.name} did not give a download link`);
+    },
+  };
+}
+
+return {
+  create,
+  fuid,
+  takes,
+  isOffline,
+  scanInfo,
+  regexWaittime,
+  findFormDownload1,
+  findFormDownload2,
+  handleCaptcha,
+  getDllink,
+  isPremiumOnly,
+  checkErrors,
+  fieldValue,
+  setField,
+  removeField,
+};
