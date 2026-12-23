@@ -147,8 +147,7 @@ internal static class ContentExtractors
         if (starts.Count == 0 || terms is not { Count: > 0 }) return starts;
         try
         {
-            const FileAttributes cloud = FileAttributes.Offline | (FileAttributes)0x40000 | (FileAttributes)0x400000; // RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
-            if ((File.GetAttributes(path) & cloud) != 0) return starts;
+            if (CloudVolumes.OnlineOnly(path, File.GetAttributes(path))) return starts;
             var found = new List<int>();
             using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             int number = 0, last = starts[^1] + ChunkLines - 1, next = 0; int? hit = null;

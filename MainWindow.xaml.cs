@@ -551,13 +551,23 @@ public partial class MainWindow : Window
         BuildQuickAccess();
     }
 
+    // CORE-50: which pins are gone is asked on a worker (a pinned folder can lie on a drive that is slow to answer).
+    HashSet<string> missingPins = new(StringComparer.OrdinalIgnoreCase);
+    async void CheckPins()
+    {
+        var pins = pinned.ToList();
+        var gone = await BrowsedPath.Soon(() => pins.Where(p => !PaneView.IsRemote(p) && !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (gone.SetEquals(missingPins)) return;
+        missingPins = gone;
+        BuildQuickAccess();
+    }
     void BuildQuickAccess()
     {
         QuickAccess.Children.Clear();
         foreach (var path in pinned)
         {
             var name = Path.GetFileName(path.TrimEnd('\\'));
-            var b = SideButton(PaneView.IsRemote(path) || Directory.Exists(path) ? "\uE718" : "\uE7BA", name == "" ? path : name, path); // pin / warning if gone
+            var b = SideButton(missingPins.Contains(path) ? "\uE7BA" : "\uE718", name == "" ? path : name, path); // pin / warning if gone
             void Move(int by) { int i = pinned.IndexOf(path); if (i + by >= 0 && i + by < pinned.Count) { pinned.RemoveAt(i); pinned.Insert(i + by, path); SaveQuickAccess(); } }
             (string, Action)[] own = { ("Move &up", () => Move(-1)), ("Move &down", () => Move(1)), ("&Remove from Quick access", () => { pinned.Remove(path); SaveQuickAccess(); }) };
             var menu = new ContextMenu();
@@ -568,7 +578,7 @@ public partial class MainWindow : Window
             // Settings → Right-click menu → Windows: Windows' menu for the folder, with these three on top (Rico, 1.0.53)
             b.PreviewMouseRightButtonUp += (_, e) =>
             {
-                if (!Settings.NativeMenu || !(PaneView.IsRemote(path) || Directory.Exists(path))) return;
+                if (!Settings.NativeMenu || missingPins.Contains(path)) return;
                 e.Handled = true;
                 ShellMenu.Show(this, Path.GetDirectoryName(path.TrimEnd('\\')) ?? path, new[] { path }, rename: false, top: own);
             };
@@ -584,6 +594,7 @@ public partial class MainWindow : Window
             QuickAccess.Children.Add(b);
         }
         QuickHint.Visibility = pinned.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CheckPins();
     }
 
     void SaveQuickAccess()
@@ -1503,7 +1514,7 @@ public partial class MainWindow : Window
         active.Navigate(active.Dir, created, record: false);
     }
 
-    void EditSelected()
+    async void EditSelected()
     {
         if (active.ArchiveRoot != null)
         {
@@ -1512,7 +1523,7 @@ public partial class MainWindow : Window
             else if (files.Count > 1) ArchiveEdit(active, files);
             return;
         }
-        foreach (var e in active.Selected.Where(x => !x.IsDir && !x.IsUp).Take(10)) EditorWindow.Open(e.Path);
+        foreach (var e in active.Selected.Where(x => !x.IsDir && !x.IsUp).Take(10).ToList()) await EditorWindow.OpenAsync(e.Path);
     }
 
     void Rename()

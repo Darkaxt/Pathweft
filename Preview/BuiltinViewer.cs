@@ -57,7 +57,7 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
                 if (!entry.IsDir) content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
                 else content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.ReadDirectory(path, context.Token, PaneView.ShowHidden), context.Token), context);
                 break;
-            case "font": content = Font(path); break;
+            case "font": await ReadBytes(path, 16L << 20, context.Token); content = Font(path); break; // read before the window's thread needs it (CORE-50)
             case "media": media=new MpvViewer(owner);Ready=media.View(path,context);await Ready;return;
             default: throw new NotSupportedException("Unknown built-in preview module.");
         }
@@ -136,7 +136,6 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
     }
     static UIElement Font(string path)
     {
-        if (new FileInfo(path).Length > 16L << 20) throw new NotSupportedException("Font exceeds the 16-MiB preview limit.");
         var family = Fonts.GetFontFamilies(new Uri(path)).FirstOrDefault() ?? throw new FileFormatException("Not a readable font.");
         var sample = new StackPanel { Margin = new(24) };
         sample.Children.Add(Message(string.Join(", ", family.FamilyNames.Values)));

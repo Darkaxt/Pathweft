@@ -174,7 +174,7 @@ public partial class MainWindow
             m.Items.Add(Item("Open with…", "", "", () => OpenWith(first.Path)));
         if (one && !dir)
         {
-            if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) && File.Exists(first.Path))
+            if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase))
             {
                 m.Items.Add(Item("Run with PowerShell", "", "", () => RunScript(first.Path, false)));
                 m.Items.Add(Item("Run as administrator", "", "", () => RunScript(first.Path, true)));
@@ -185,7 +185,7 @@ public partial class MainWindow
             m.Items.Add(Item("Open file location", "", "", () => { p.Navigate(Path.GetDirectoryName(first.Path), first.Name); p.FocusList(); }));
         // CONTENT-05: a content hit in a text file opens in the editor at each matching line.
         if (p.InSearch && one && !dir && first.Matches is { Count: > 0 } matches && EditorWindow.IsText(first.Path))
-            foreach (int line in Search.ContentExtractors.ExactLines(first.Path, matches.Select(Search.ContentExtractors.Line).OfType<int>(), first.MatchTerms).Take(5))
+            foreach (int line in BrowsedPath.Ask(() => Search.ContentExtractors.ExactLines(first.Path, matches.Select(Search.ContentExtractors.Line).OfType<int>(), first.MatchTerms), []).Take(5))
                 m.Items.Add(Item($"Open at line {line}", "", "", () => EditorWindow.OpenAt(first.Path, line)));
         if (sel.Any(x => !x.IsDir)) m.Items.Add(Item("Edit", "", "F4", EditSelected));
         if (sel.Count == 2 && sel.All(x => !x.IsDir)) m.Items.Add(Item("Compare in editor", "", "", () => EditorWindow.Compare(sel[0].Path, sel[1].Path)));
@@ -324,7 +324,7 @@ public partial class MainWindow
         {
             // MENU-13 (#11): filled when it opens. Until then it holds one disabled row so WPF shows it as a submenu;
             // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does, and asks again the next time it opens.
-            mi.Items.Add(new MenuItem { Header = "(Empty)", IsEnabled = false });
+            mi.Items.Add(new MenuItem { Header = n.Waiting ?? "(Empty)", IsEnabled = false });
             bool filled = false;
             mi.SubmenuOpened += (_, e) =>
             {
@@ -482,8 +482,8 @@ public partial class MainWindow
     MenuItem SendTo(string header, string glyph, PaneView p, List<Entry> sel, bool move)
     {
         var sub = Item(header, glyph, "", () => { });
-        foreach (var dest in Settings.RecentDestinations.Where(d => !d.Equals(p.Dir, StringComparison.OrdinalIgnoreCase)
-                                                                   && (PaneView.IsRemote(d) || Directory.Exists(d))))
+        var recent = Settings.RecentDestinations.Where(d => !d.Equals(p.Dir, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var dest in BrowsedPath.Ask(() => recent.Where(d => PaneView.IsRemote(d) || Directory.Exists(d)).ToList(), recent)) // CORE-50: unanswered, all are offered
         {
             var target = dest;
             var mi = Item(Path.GetFileName(dest.TrimEnd('\\')) is { Length: > 0 } n ? n : dest, "", "", () => SubmitShaped(p, sel, target, move));
@@ -556,7 +556,7 @@ public partial class MainWindow
 #if DEBUG
         if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return true;}
 #endif
-        if (paths.Count == 1 && LinkDescription(paths[0]) is { Length: > 0 } link)
+        if (paths.Count == 1 && BrowsedPath.Ask(() => LinkDescription(paths[0]), "") is { Length: > 0 } link)
         {
             string target = Links.Target(paths[0]);
             switch (LinkPropertiesDialog.Show(owner, paths[0], link, target))

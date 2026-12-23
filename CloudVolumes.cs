@@ -22,6 +22,21 @@ internal static class CloudVolumes
         catch(System.Security.SecurityException){return new(StringComparer.OrdinalIgnoreCase);}
         catch(UnauthorizedAccessException){return new(StringComparer.OrdinalIgnoreCase);}
     }
+    /// CORE-51: a file that reading would download. Other sync apps mark such files; Google Drive's own drive marks none, so
+    /// everything on it counts as online: nothing there is read unasked.
+    internal static bool OnlineOnly(string path,FileAttributes attributes)=>HashCache.IsPlaceholder(attributes)||OnGoogleDrive(path);
+    internal static bool OnGoogleDrive(string path)
+    {
+        if(string.IsNullOrEmpty(path)||path.StartsWith(@"\\"))return false;
+        var known=googleDrives;
+        if(known.Roots==null||Environment.TickCount64-known.At>10_000)googleDrives=known=new(Environment.TickCount64,GoogleRoots()); // a registry value
+        return known.Roots.Count>0&&known.Roots.Contains(Path.GetPathRoot(path)??"");
+    }
+    sealed record Drives(long At,HashSet<string> Roots);
+    static volatile Drives googleDrives=new(0,null);
+#if DEBUG
+    internal static void GoogleDrivesForVerification(params string[] roots)=>googleDrives=roots==null?new(0,null):new(long.MaxValue/2,new(roots,StringComparer.OrdinalIgnoreCase));
+#endif
     internal static HashSet<string> GoogleRoots()=>new(GoogleMounts().Keys,StringComparer.OrdinalIgnoreCase);
     internal static HashSet<string> ReadGoogleRoots(byte[] data)=>new(ReadGoogleMounts(data).Keys,StringComparer.OrdinalIgnoreCase);
     internal static Dictionary<string,string> ReadGoogleMounts(byte[] data)

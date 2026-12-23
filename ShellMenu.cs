@@ -10,7 +10,7 @@ namespace FileExplorer;
 // 7-Zip, Send to, Open with, ...). IShellFolder.GetUIObjectOf → IContextMenu → TrackPopupMenuEx.
 // Owner-drawn submenus (Send to, Open with) only fill in if their messages are forwarded to
 // IContextMenu2/3, hence the window hook while the menu is open.
-public static class ShellMenu
+public static partial class ShellMenu
 {
     // GetUIObjectOf consumes child PIDLs relative to one IShellFolder. Search
     // results from unrelated parents cannot be combined through this API.
@@ -93,7 +93,7 @@ public static class ShellMenu
 
             var verb = Verb(ctx, (uint)(cmd - FirstId));
             if (verb is "rename") return verb; // needs an in-place editor, which is ours
-            Invoke(owner, ctx, cmd - (int)FirstId, folder, items, pt);
+            Invoke(Host.Of(owner), ctx, cmd - (int)FirstId, folder, items, pt);
             return null;
         }
         catch (COMException) { return null; } // a broken shell extension shouldn't take the app down
@@ -110,13 +110,13 @@ public static class ShellMenu
 #endif
 
     /// Runs the command `offset` of a menu the shell (or one extension) filled, for these items, as Explorer does.
-    static void Invoke(Window owner, IContextMenu ctx, int offset, string folder, IReadOnlyList<string> items, POINT pt)
+    static void Invoke(Host owner, IContextMenu ctx, int offset, string folder, IReadOnlyList<string> items, POINT pt)
     {
         var info = new CMINVOKECOMMANDINFOEX
         {
             cbSize = Marshal.SizeOf<CMINVOKECOMMANDINFOEX>(),
             fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
-            hwnd = new WindowInteropHelper(owner).Handle,
+            hwnd = owner.Window,
             lpVerb = (IntPtr)offset,
             lpVerbW = (IntPtr)offset,
             lpDirectoryW = folder,
@@ -133,7 +133,7 @@ public static class ShellMenu
         AllowSetForegroundWindow(ASFW_ANY);
         var before = items.Count > 0 ? Titles() : null;
         ctx.InvokeCommand(ref info);
-        if (before != null) BringForward(owner, items, before);
+        if (before != null) owner.Ui.InvokeAsync(() => BringForward(owner, items, before));
     }
 
 #if DEBUG
@@ -171,7 +171,7 @@ public static class ShellMenu
     /// A command of an extension: Text null is a separator; Run null with Children is a submenu. MENU-13 (#11): a
     /// submenu the shell had not filled yet when the menu was built (Send to, a packaged app's commands on a cold
     /// start) has no Children and a Fill, which asks the shell again when the submenu opens, as Explorer does.
-    public sealed record Node(string Text, string Gesture, ImageSource Icon, IReadOnlyList<Node> Children, Action Run, Func<IReadOnlyList<Node>> Fill = null);
+    public sealed record Node(string Text, string Gesture, ImageSource Icon, IReadOnlyList<Node> Children, Action Run, Func<IReadOnlyList<Node>> Fill = null, string Waiting = null);
 
     /// What each extension added for the selection, by name ("openwith", "7-zip", "winrar", "drive", "tresorit"); an extension that is
     /// not installed, failed, or had nothing for these items is absent. Holds the extensions until disposed, which the menu
@@ -195,7 +195,8 @@ public static class ShellMenu
             finally { if (--busy == 0 && disposed) Free(); }
         }
 
-        public void Dispose() { if (disposed) return; disposed = true; if (busy == 0) Free(); }
+        internal Action Closing; // CORE-50: the thread that really holds them
+        public void Dispose() { if (disposed) return; disposed = true; Closing?.Invoke(); if (busy == 0) Free(); }
 
         void Free()
         {
@@ -214,8 +215,8 @@ public static class ShellMenu
     // its "Legacy context menu" option is on.
     static readonly Guid WinRarCommand = new("B41DB860-64E4-11D2-9906-E49FADC173CA");
 
-    /// `items` (all in one folder), or none for the background menu of `folder`.
-    public static Extensions LoadExtensions(Window owner, IReadOnlyList<string> items, string folder = null)
+    /// LoadExtensions (ShellMenuApart.cs) on this thread.
+    static Extensions Load(Host owner, IReadOnlyList<string> items, string folder)
     {
         var found = new Extensions();
 #if DEBUG
@@ -233,7 +234,7 @@ public static class ShellMenu
         var probe = background ? folder : items[0];
         bool tresorit = CloudVolumes.OnTresorit(probe);
         if (!tresorit && PaneView.IsRemote(probe)) return found;
-        var hwnd = new WindowInteropHelper(owner).Handle;
+        var hwnd = owner.Window;
         if (!background) folder = Path.GetDirectoryName(items[0]);
         bool files = items.Any(File.Exists), dirs = items.Any(Directory.Exists);
         System.Runtime.InteropServices.ComTypes.IDataObject data = null;
@@ -284,7 +285,7 @@ public static class ShellMenu
         var menu = CreatePopupMenu();
         found.Menus.Add(menu);
         uint flags = CMF_NORMAL | CMF_EXPLORE;
-        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) flags |= CMF_EXTENDEDVERBS;
+        if (owner.Extended) flags |= CMF_EXTENDEDVERBS;
         try
         {
             if (ctx.QueryContextMenu(menu, 0, FirstId, LastId, flags) < 0) return found;
@@ -334,7 +335,7 @@ public static class ShellMenu
     }
 
     /// One extension, as Explorer calls it: Initialize, then QueryContextMenu into a menu of its own.
-    static List<Node> LoadHandler(Window owner, Guid clsid, IntPtr pidlFolder, System.Runtime.InteropServices.ComTypes.IDataObject data, string folder, IReadOnlyList<string> items, Extensions found)
+    static List<Node> LoadHandler(Host owner, Guid clsid, IntPtr pidlFolder, System.Runtime.InteropServices.ComTypes.IDataObject data, string folder, IReadOnlyList<string> items, Extensions found)
     {
         var iid = typeof(IContextMenu).GUID;
         if (CoCreateInstance(ref clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, ref iid, out var obj) != 0) return null;
@@ -344,7 +345,7 @@ public static class ShellMenu
         var menu = CreatePopupMenu();
         found.Menus.Add(menu);
         uint flags = CMF_NORMAL | CMF_EXPLORE;
-        if (System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift)) flags |= CMF_EXTENDEDVERBS;
+        if (owner.Extended) flags |= CMF_EXTENDEDVERBS;
         if (ctx.QueryContextMenu(menu, 0, FirstId, LastId, flags) < 0) return null;
         return Nodes(owner, ctx, menu, folder, items, found);
     }
@@ -403,7 +404,7 @@ public static class ShellMenu
     }
 
     /// A menu an extension filled, as nodes; its submenus are filled first (Open with fills its list only then).
-    static List<Node> Nodes(Window owner, IContextMenu ctx, IntPtr menu, string folder, IReadOnlyList<string> items, Extensions found)
+    static List<Node> Nodes(Host owner, IContextMenu ctx, IntPtr menu, string folder, IReadOnlyList<string> items, Extensions found)
     {
         var nodes = new List<Node>();
         int count = GetMenuItemCount(menu);
@@ -462,7 +463,7 @@ public static class ShellMenu
     static bool Bitmap(IntPtr h) => (long)h is not (0 or -1 or (>= 1 and <= 11));
 
     /// An IExplorerCommand (Windows 11's menu) and its subcommands as nodes, or null when it can't be created.
-    static List<Node> Explorer(Window owner, IReadOnlyList<string> items, Guid clsid, Extensions found)
+    static List<Node> Explorer(Host owner, IReadOnlyList<string> items, Guid clsid, Extensions found)
     {
         using (var registered = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid:B}\InProcServer32"))
             if (registered == null) return null;
@@ -480,7 +481,7 @@ public static class ShellMenu
         return Command(owner, (IExplorerCommand)obj, array, items, found) is { Text: not null } node ? new List<Node> { node } : null;
     }
 
-    static Node Command(Window owner, IExplorerCommand cmd, IShellItemArray array, IReadOnlyList<string> items, Extensions found)
+    static Node Command(Host owner, IExplorerCommand cmd, IShellItemArray array, IReadOnlyList<string> items, Extensions found)
     {
         if (cmd.GetFlags(out var flags) != 0) flags = 0;
         if ((flags & ECF_ISSEPARATOR) != 0) return new Node(null, null, null, null, null);
@@ -507,7 +508,7 @@ public static class ShellMenu
             AllowSetForegroundWindow(ASFW_ANY); // as Invoke: the program it starts may come forward
             var before = Titles();
             cmd.Invoke(array, IntPtr.Zero);
-            BringForward(owner, items, before);
+            owner.Ui.InvokeAsync(() => BringForward(owner, items, before));
         }));
     }
 
@@ -572,15 +573,15 @@ public static class ShellMenu
     /// hasn't moved on), Pathweft does it for the app: a window of another process that flashes, or whose title has
     /// just changed to name one of these files, is restored and brought forward. Pathweft, in front, is allowed to.
     /// 1.0.42 only watched titles, and a Notepad that already showed the file, or named it a moment later, slipped by.
-    static void BringForward(Window owner, IReadOnlyList<string> items, Dictionary<IntPtr, string> before)
+    static void BringForward(Host owner, IReadOnlyList<string> items, Dictionary<IntPtr, string> before)
     {
         var names = items.Select(Path.GetFileName).Where(n => n != "").ToList();
         long until = Environment.TickCount64 + 3000;
         var front = GetForegroundWindow();
-        var hwnd = new WindowInteropHelper(owner).Handle;
+        var hwnd = owner.Window;
         var source = HwndSource.FromHwnd(hwnd);
         uint shellMsg = RegisterWindowMessage("SHELLHOOK");
-        var poll = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+        var poll = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, owner.Ui) { Interval = TimeSpan.FromMilliseconds(100) };
         HwndSourceHook flash = null;
         bool done = false;
         void Stop()

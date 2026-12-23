@@ -56,7 +56,7 @@ public partial class PaneView : UserControl
         DirectoryInfo di;
         try
         {
-            di = new DirectoryInfo(RecoverMissingFolder(dir));
+            di = new DirectoryInfo(BrowsedPath.Ask(() => RecoverMissingFolder(dir), dir)); // CORE-50: a drive that does not answer now is repaired after the read
             // Availability/access failures are reported by the background read.
             // Commit tab/header identity first, even for an unavailable drive.
         }
@@ -71,7 +71,7 @@ public partial class PaneView : UserControl
         ListingLoading(v,!refresh||foregroundLoading);
         accessReading?.Cancel();accessReading?.Dispose();var access=accessReading=new();var accessToken=access.Token;bool administrator=AdministratorSession.BrowsingFor(di.FullName);
         // Observe before reading or sizing: an installation can finish during either operation.
-        if(watcher?.Path!=di.FullName)Watch();
+        if(watched!=di.FullName)Watch();
 
         // Show the folder as we last saw it, immediately; the read below replaces it a moment later.
         // Without this, every tab switch waits on the disk — measured at 1.2 s for a cold folder.
@@ -96,11 +96,13 @@ public partial class PaneView : UserControl
             long stamp;List<Entry> list;Exception error;int concealed;
             try{stamp = Stamp(di.FullName);(list,error,concealed)=await ReadFolderAsync(di,hidden,administrator,accessToken);}
             finally{Interlocked.Decrement(ref listingReads);}
+            string repaired = error is DirectoryNotFoundException ? RecoverMissingFolder(di.FullName) : di.FullName;
 
             Dispatcher.BeginInvoke(() =>
             {
                 if (v != navVersion||access.IsCancellationRequested) return; // the user has already moved on
                 ListingLoaded(v);
+                if (repaired != di.FullName) { Navigate(repaired, null, record: false); return; }
                 if (error != null)
                 {
                     Listed=false;
@@ -133,7 +135,7 @@ public partial class PaneView : UserControl
                     StartPasses();
                 }
                 if (pendingSelect != null) ApplyPendingSelect();
-                if (watcher?.Path != di.FullName) Watch();
+                if (watched != di.FullName) Watch();
                 Listed = true;
                 UpdateFooter();
                 StatsChanged?.Invoke();
@@ -171,7 +173,7 @@ public partial class PaneView : UserControl
     {
         int v = GoTo(server, record);
         ListingLoading(v,true);
-        watcher?.Dispose(); watcher = null;
+        StopFolderWatch();
         sizing?.Cancel();
         Task.Run(() =>
         {
@@ -209,9 +211,20 @@ public partial class PaneView : UserControl
         {
             string inner = at.Length == path.Length ? "" : path[(at.Length + 1)..].Replace('\\', '/');
             if (Archive.NestedCopy(at) is { } copy) return (copy, inner); // an archive inside an archive, once opened
-            if (Archive.IsArchiveName(at) && File.Exists(at)) return (at, inner);
+            if (Archive.IsArchiveName(at) && ArchiveThere(at)) return (at, inner);
         }
         return null;
+    }
+
+    // CORE-50: asked at every change of the view shown; a drive that does not answer leaves it an archive.
+    sealed record Confirmed(string Path, long At);
+    static volatile Confirmed confirmed = new("", 0);
+    static bool ArchiveThere(string path)
+    {
+        if (confirmed is var last && last.Path == path && Environment.TickCount64 - last.At < 1000) return true;
+        bool there = BrowsedPath.Ask(() => File.Exists(path), true);
+        if (there) confirmed = new(path, Environment.TickCount64);
+        return there;
     }
 
     /// This PC and the inside of an archive: shown like folders, but nothing can be copied, moved or created "in" them.
@@ -222,7 +235,7 @@ public partial class PaneView : UserControl
         int v = GoTo(dir, record);
         ListingLoading(v,true);
         ArchiveRoot = at;
-        watcher?.Dispose(); watcher = null;
+        StopFolderWatch();
         sizing?.Cancel();
         string shown = dir.TrimEnd('\\'), virtualArchive = at.Inner.Length == 0 ? shown : shown[..^(at.Inner.Length + 1)];
         var reading = at;
@@ -264,7 +277,7 @@ public partial class PaneView : UserControl
     {
         int v = GoTo(ThisPC, record);
         ListingLoading(v,true);
-        watcher?.Dispose(); watcher = null;
+        StopFolderWatch();
         sizing?.Cancel();
         driveListingWork=Task.Run(() => MainWindow.ReadDrives()).ContinueWith(t => Dispatcher.InvokeAsync(() =>
         {

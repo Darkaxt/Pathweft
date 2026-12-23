@@ -342,10 +342,22 @@ public partial class MainWindow
         var found = new List<string>();
         if (e.Data.GetData("PathweftFolder") is string tab && !PaneView.IsVirtual(tab)) found.Add(tab);
         if (ArchiveDragData.Files(e.Data) is string[] files)
-            foreach (var f in files.Take(50))
-                if (Directory.Exists(f)) found.Add(f);
-                else if (f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && ShortcutTarget(f) is { } t && t != f && Directory.Exists(t)) found.Add(t);
+            found.AddRange(DraggedFolders(files));
         return found.Where(f => !pinned.Contains(f, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Asked at every move of a drag: the disk is asked once for the same files (CORE-50).
+    (string Files, List<string> Folders) dragged;
+    List<string> DraggedFolders(string[] files)
+    {
+        string key = string.Join("|", files.Take(50));
+        if (dragged.Files == key) return dragged.Folders;
+        dragged = (key, []);
+        List<string> Read() => files.Take(50).Select(f => Directory.Exists(f) ? f
+            : f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && ShortcutTarget(f) is { } t && t != f && Directory.Exists(t) ? t : null).Where(f => f != null).ToList();
+        var folders = BrowsedPath.Ask(Read, [], late: answer => { if (dragged.Files == key) dragged = (key, answer); });
+        if (folders.Count > 0) dragged = (key, folders);
+        return folders;
     }
 
     void Sidebar_Drop(object s, DragEventArgs e)

@@ -113,10 +113,26 @@ public partial class MainWindow
         else if (message == WM_RENDERFORMAT && (int)wParam == 15) { handled = true; RenderArchiveFiles(); }
         return IntPtr.Zero;
     }
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] static extern IntPtr ClipboardFrontWindow();
+#if DEBUG
+    internal static bool? PathweftInFrontForVerification;
+#endif
+    static bool PathweftInFront()
+    {
+#if DEBUG
+        if (PathweftInFrontForVerification is { } said) return said;
+#endif
+        ClipboardWindowProcess(ClipboardFrontWindow(), out uint process);
+        return process == Environment.ProcessId;
+    }
     // Runs with the clipboard opened by the asking app, which waits in GetClipboardData while the
     // Transfers job runs, as it waits for Explorer's own extraction from a ZIP.
     void RenderArchiveFiles()
     {
+        // ARCHIVE-16 (owner 2026-12-23, the transfer dialog after Ctrl+C in a zip): a program that watches the clipboard (a sync
+        // tool, a clipboard manager) reads every new copy at once. While Pathweft is in front nobody is pasting elsewhere, and its
+        // own panes paste from the archive itself, so such a request gets nothing; the files stay offered for the real paste.
+        if (PathweftInFront()) return;
         if (renderingArchiveFiles || pendingArchiveExport is not { } export || export.Sequence != GetClipboardSequenceNumber()) return;
         renderingArchiveFiles = true;
         try

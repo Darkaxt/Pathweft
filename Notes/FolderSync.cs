@@ -283,7 +283,7 @@ internal static class FolderSync
 
         string Hash(Item item)
         {
-            if (HashCache.IsPlaceholder(item.Attributes)) return null; // an online-only file is not downloaded to compare it
+            if (CloudVolumes.OnlineOnly(item.Path, item.Attributes)) return null; // an online-only file is not downloaded to compare it
             progress?.Report("Reading " + item.Path + "…");
             var key = HashCache.Identify(item.Path);
             if (key is { } k && HashCache.Get(k).TryGetValue("XXH3-64", out var known)) return known;

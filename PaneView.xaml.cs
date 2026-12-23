@@ -64,9 +64,25 @@ public partial class Entry : INotifyPropertyChanged
     }
     // A folder, or a shortcut to one: where a middle-click opens and a drop on the row lands. The shortcut is
     // read once, the first time it is asked (a drag asks on every move).
-    string shortcutFolder;
-    public string FolderTarget => IsDir ? Path : !Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || RemoteAddress.IsRemote(Path) ? null
-        : (shortcutFolder ??= MainWindow.ShortcutFolder(Path) ?? "") is { Length: > 0 } t ? t : null;
+    // CORE-50: a drive that does not answer now counts it as a file until it does; opening it waits (ReadFolderTarget).
+    string shortcutFolder; bool shortcutAsked;
+    public string FolderTarget
+    {
+        get
+        {
+            if (IsDir) return Path;
+            if (!Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || RemoteAddress.IsRemote(Path)) return null;
+            if (shortcutFolder == null && !shortcutAsked) { shortcutAsked = true; BrowsedPath.Ask(ReadFolderTarget, null); }
+            return shortcutFolder is { Length: > 0 } target ? target : null;
+        }
+    }
+    /// The same, however long the drive takes: for a worker.
+    internal string ReadFolderTarget()
+    {
+        if (IsDir) return Path;
+        if (!Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || RemoteAddress.IsRemote(Path)) return null;
+        return (shortcutFolder ??= MainWindow.ShortcutFolder(Path) ?? "") is { Length: > 0 } target ? target : null;
+    }
     public string Location { get; init; } = ""; // search results: the folder it was found in, relative to where the search started
     // CONTENT-05: a content search hit's match locations as stored (raw JSON), and how they read.
     internal IReadOnlyList<string> Matches { get; init; }
@@ -464,7 +480,6 @@ public partial class PaneView : UserControl
     string sortKey = "Name"; bool sortDesc;
     CancellationTokenSource sizing;
     Task sizingWork=Task.CompletedTask;
-    FileSystemWatcher watcher, folderWatcher; // folderWatcher: the shown folder's own entry in its parent (CORE-44)
     DispatcherOperation folderRefresh;
 
     public PaneView()
@@ -750,6 +765,7 @@ public partial class PaneView : UserControl
                 bool isDir = fsi is DirectoryInfo;
                 var e = new Entry { Name = fsi.Name, Path = fsi.FullName, IsDir = isDir, Modified = fsi.LastWriteTime, Created = fsi.CreationTime, Accessed = fsi.LastAccessTime, IsCut = CutPaths.Contains(fsi.FullName), Attributes = fsi.Attributes, ReadOnlyReason = ReadOnlyIcons.AttributeReason(isDir, fsi.Attributes), RestrictionChecked = isDir || !Archive.IsArchiveName(fsi.FullName) }; // archives still need the icon thread's archive check
                 e.Size = isDir ? SizeCache.Peek(fsi.FullName, fsi.LastWriteTimeUtc) : ((FileInfo)fsi).Length; // never waits for the cache
+                if (Settings.ShortcutsWithFolders) e.ReadFolderTarget(); // read here, on the worker, not while the list is sorted
                 list.Add(e);
             }
         }
@@ -1171,8 +1187,7 @@ public partial class PaneView : UserControl
         public bool MatchesContent(FileInfo f)
         {
             if (Content == null) return true;
-            const FileAttributes InCloud = FileAttributes.Offline | (FileAttributes)0x40000 | (FileAttributes)0x400000;
-            if (f.Length > 64_000_000 || (f.Attributes & InCloud) != 0) return false;
+            if (f.Length > 64_000_000 || CloudVolumes.OnlineOnly(f.FullName, f.Attributes)) return false;
             try { return File.ReadAllText(f.FullName).Contains(Content, StringComparison.OrdinalIgnoreCase); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         }
@@ -1429,77 +1444,6 @@ public partial class PaneView : UserControl
         renameTimer.Stop();zoomTimer?.Stop();overlayTimer?.Stop();
     }
 
-    void StopFolderWatch()
-    {
-        folderRefresh?.Abort();folderRefresh=null;settleTimer?.Stop();
-        var previous = watcher;
-        watcher = null;
-        previous?.Dispose();
-        folderWatcher?.Dispose();folderWatcher=null;
-    }
-
-    void Watch()
-    {
-        StopFolderWatch();
-        try
-        {
-            var owner = watcher = new FileSystemWatcher(Dir) { IncludeSubdirectories=true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes };
-            void Changed(object sender, FileSystemEventArgs args)
-            {
-                if(watcher!=owner)return;
-                // A view containing Pathweft's cache must not start another
-                // sizing pass because that pass committed its own measurements.
-                if(SizeCache.OwnPersistence(args.FullPath))return;
-                // CORE-46 (#40): these run on a thread-pool thread, where an exception ends Pathweft.
-                try
-                {
-                    SizeCache.Invalidate(args.FullPath,args.ChangeType==WatcherChangeTypes.Deleted||args is RenamedEventArgs);
-                    if(args is RenamedEventArgs renamed)SizeCache.Invalidate(renamed.OldFullPath,true);
-                }
-                catch(Exception ex){StartupClock.Note("folder watcher: "+ex.GetType().Name+": "+ex.Message);}
-            }
-            owner.Created += Changed; owner.Deleted += Changed; owner.Changed += Changed;owner.Renamed+=Changed;
-            // Overflow loses the identity of changed descendants. Invalidate this observed
-            // subtree, then re-read it; keeping previous totals would assert false precision.
-            // A watch on a folder that is deleted ends with an error; re-read so a missing folder shows its parent.
-            owner.Error+=(_,_)=>
-            {
-                if(watcher!=owner)return;
-                try{SizeCache.Invalidate(owner.Path,true);}catch(Exception ex){StartupClock.Note("folder watcher: "+ex.GetType().Name+": "+ex.Message);}
-                Dispatcher.BeginInvoke(()=>{if(watcher==owner&&!Directory.Exists(Dir))FolderGone(owner,null);});
-            };
-            owner.EnableRaisingEvents = true;
-            WatchFolderEntry(owner);
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { watcher = null; } // some drives can't be watched; manual refresh still works
-    }
-
-    // CORE-44 (owner on 1.1.152: "the items were moved/deleted and the app didn't realize it"): a watch inside a
-    // folder follows the folder when it is moved (to the Recycle Bin, too) and reports nothing, so the shown
-    // folder's own name is watched in its parent. Moved away or deleted, the pane shows the nearest folder that
-    // still exists (Navigate repairs a missing path); renamed in place, the pane follows the new name.
-    void WatchFolderEntry(FileSystemWatcher owner)
-    {
-        string shown=owner.Path.TrimEnd('\\'),parent=Path.GetDirectoryName(shown);
-        if(string.IsNullOrEmpty(parent))return; // a drive root has no entry to lose
-        try
-        {
-            var entry=folderWatcher=new FileSystemWatcher(parent){IncludeSubdirectories=false,NotifyFilter=NotifyFilters.DirectoryName};
-            bool Shown(string path)=>string.Equals(path?.TrimEnd('\\'),shown,StringComparison.OrdinalIgnoreCase);
-            entry.Deleted+=(_,args)=>{if(Shown(args.FullPath))Dispatcher.BeginInvoke(()=>FolderGone(owner,null));};
-            entry.Renamed+=(_,args)=>{if(Shown(args.OldFullPath))Dispatcher.BeginInvoke(()=>FolderGone(owner,args.FullPath));};
-            entry.EnableRaisingEvents=true;
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { folderWatcher=null; }
-    }
-
-    void FolderGone(FileSystemWatcher owner,string renamedTo)
-    {
-        if(watcher!=owner||searchQuery!=null||SpaceAnalyzing)return;
-        if(renamedTo!=null&&Directory.Exists(renamedTo))Navigate(renamedTo,null,record:false);
-        else Refresh();
-    }
-
     internal static TimeSpan LiveRefresh=TimeSpan.FromSeconds(5),IndexCatchUp=TimeSpan.FromMilliseconds(600);
     int listingReads; // folder reads of this pane still running (CORE-43)
     readonly Dictionary<string,long> changedSizes=new(StringComparer.OrdinalIgnoreCase); // changed path ("" unknown) -> tick of the change
@@ -1707,9 +1651,10 @@ public partial class PaneView : UserControl
 #if DEBUG
     internal Action<System.Diagnostics.ProcessStartInfo> ExternalOpenForVerification;
 #endif
+    string opening; // the file whose drive has not answered yet: a second double-click waits with the first
     public async void OpenSelected()
     {
-        if (List.SelectedItem is not Entry e) return;
+        if (List.SelectedItem is not Entry e || opening == e.Path) return;
         e.Message="";
         if (indexedSearch && !e.IsUp)
         {
@@ -1728,10 +1673,12 @@ public partial class PaneView : UserControl
         else if (RemoteAddress.IsRemote(e.Path)) { if (e.IsDir) Navigate(e.Path); else OpenRemote(e); } // BROWSE-09
         else if (ArchiveRoot != null) { if (e.IsDir || Archive.IsArchiveName(e.Name)) Navigate(e.Path); else OpenArchived?.Invoke(e); }
         else if (!e.IsDir && Archive.IsArchiveName(e.Path)) Navigate(e.Path); // a ZIP or TAR opens like a folder
-        else if (e.FolderTarget is { } folder) Navigate(folder); // a shortcut to a folder opens here, as in Explorer
+        else if (await Answered(e, e.ReadFolderTarget) is { } folder) Navigate(folder); // a shortcut to a folder opens here, as in Explorer
         // a script is run, like Explorer does; editing it is F4 / Edit in the menu
         else if (!e.IsDir && Window.GetWindow(this) is MainWindow main && main.OpenImageDetached(this, e)) { } // PREVIEW-43: a picture opens in the preview's window
-        else if (Settings.InternalEditor && !MainWindow.Runnable.Contains(Path.GetExtension(e.Path)) && EditorWindow.TryOpen(e.Path)) { }
+        else if (Settings.InternalEditor && EditorWindow.Takes(e.Path) && EditorWindow.OwnsArchiveCopy(e.Path)) EditorWindow.Open(e.Path); // open already, perhaps with unsaved edits
+        else if (Settings.InternalEditor && !MainWindow.Runnable.Contains(Path.GetExtension(e.Path)) && EditorWindow.Takes(e.Path)
+            && await Answered(e, () => EditorWindow.ReadFile(e.Path).Read) is { } read) EditorWindow.OpenRead(e.Path, read);
         else
         {
             // A shortcut whose target is gone gets Windows' own answer, as from Explorer: it looks for the target, then
@@ -1750,11 +1697,22 @@ public partial class PaneView : UserControl
                 if (ExternalOpenForVerification != null) ExternalOpenForVerification(start);
                 else
 #endif
-                System.Diagnostics.Process.Start(start);
+                await Answered(e, () => System.Diagnostics.Process.Start(start));
             }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { } // ERROR_CANCELLED: answered in Windows' dialog
             catch (System.ComponentModel.Win32Exception ex) { e.Message="Could not open: "+ex.Message; }
         }
+    }
+
+    /// CORE-50: an answer about a file being opened. Past the first moment the row says so and the window goes on.
+    async Task<T> Answered<T>(Entry e, Func<T> ask)
+    {
+        var work = BrowsedPath.Soon(ask);
+        if (work.IsCompleted) return await work;
+        const string waiting = "Opening…";
+        opening = e.Path; e.Message = waiting;
+        try { return await work; }
+        finally { if (opening == e.Path) opening = null; if (e.Message == waiting) e.Message = ""; }
     }
 
     /// Settings → Text size per area: the tabs, the path bar and the list, each on top of the window's own size.

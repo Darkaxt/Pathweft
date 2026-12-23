@@ -21,7 +21,13 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
         internal byte[] Png {get{var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(Bitmap));using var stream=new MemoryStream();encoder.Save(stream);return stream.ToArray();}}
     }
     static readonly object pluginLock = new();
-    static readonly Lazy<HashSet<string>> extensions = new(LoadReaders);
+    // What the packaged engine reads (vendor/F3D; the other-pcs check compares it with the engine's own answer). Asking the
+    // engine itself loaded its 185 MB of libraries at the first click on any file, on the window's thread for a double-click.
+    static readonly HashSet<string> extensions = new((".210 .3ds .3mf .abc .amf .bin .bmp .bpf .brep .cdf .csd .dae .dcm .drc .dxf .e .ex2 .exo .exr .fbx .fcstd .g .glb .gltf " +
+        ".gml .hdr .ifc .iges .igs .jpeg .jpg .las .laz .mdl .mha .mhd .nc .ncdf .nhdr .nrrd .obj .off .p21 .pcd .pic .ply .png .pts .ptx .qi .sbet .slpk .splat .spz .step .stl " +
+        ".stp .stpnc .tga .tif .tiff .usd .usda .usdc .usdz .vdb .vrml .vti .vtk .vtkhdf .vtm .vtp .vtr .vts .vtu .webp .wrl .x .xbf").Split(' '), StringComparer.OrdinalIgnoreCase);
+    static bool pluginsLoaded;
+    static void LoadPlugins() { if (!pluginsLoaded) { F3dNative.f3d_engine_autoload_plugins(); pluginsLoaded = true; } } // under pluginLock
     BlockingCollection<Request> requests;
     Thread worker;
     ContextObject context;
@@ -51,13 +57,13 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
 #endif
 
     // PREVIEW-BLEND: .blend files are converted to GLB by the bundled converter first.
-    internal static bool Supports(string input) => extensions.Value.Contains(Path.GetExtension(input))||(BlendConverter.IsBlend(input)&&BlendConverter.Available);
-    internal static string[] SupportedExtensions => extensions.Value.Concat(BlendConverter.Available?new[]{".blend"}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
-    static HashSet<string> LoadReaders()
+    internal static bool Supports(string input) => extensions.Contains(Path.GetExtension(input))||(BlendConverter.IsBlend(input)&&BlendConverter.Available);
+    internal static string[] SupportedExtensions => extensions.Concat(BlendConverter.Available?new[]{".blend"}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+    internal static HashSet<string> ExtensionsOfEngine() // the check
     {
         lock (pluginLock)
         {
-            F3dNative.f3d_engine_autoload_plugins();
+            LoadPlugins();
             var readers = F3dNative.f3d_engine_get_readers_info(out int count);
             var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -285,6 +291,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                     {
                     if (engine == IntPtr.Zero)
                     {
+                        LoadPlugins();
                         engine = F3dNative.f3d_engine_create(1);
                         if (engine == IntPtr.Zero) throw new InvalidOperationException("F3D could not create an offscreen renderer.");
                         string cache = Path.Combine(DataFolder.Cache, "preview-f3d-cache"); Directory.CreateDirectory(cache);

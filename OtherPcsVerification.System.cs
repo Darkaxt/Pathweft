@@ -238,7 +238,7 @@ public partial class MainWindow
                 "CORE-49: a window that does not answer is recorded with its last steps and its end: " + string.Join(" / ", hangs.TakeLast(2)));
         }
 
-        await Task.CompletedTask;
+        await CheckBrowsingWaitsAsync(root, check);
     }
 }
 #endif

@@ -59,10 +59,10 @@ public partial class MainWindow
     }
 
     // A row's icon, when the row is made (it comes into sight): the shell's icon for that file or folder.
-    void BinIcon_Loaded(object s, RoutedEventArgs e)
+    async void BinIcon_Loaded(object s, RoutedEventArgs e)
     {
-        if (s is Border { DataContext: BinItem item, Child: null } b)
-            b.Child = ShellIcon(item.Path, Directory.Exists(item.Path) ? "" : "", 16, new(0));
+        if (s is Border { DataContext: BinItem item, Child: null } b && await Task.Run(() => Directory.Exists(item.Path)) is var folder && b.Child == null)
+            b.Child = ShellIcon(item.Path, folder ? "" : "", 16, new(0));
     }
 
     void BinRemove_Click(object s, RoutedEventArgs e)

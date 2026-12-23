@@ -106,13 +106,26 @@ public sealed class EditorWindow : Window
     /// <summary>Automatic open: let the Windows association handle files this editor cannot read.</summary>
     public static bool TryOpen(string path)
     {
-        if (!IsText(path) || OpensInViewer(path)) return false;
+        if (!Takes(path)) return false;
         path = Path.GetFullPath(path);
         // Keep an existing document, including unsaved edits, rather than re-reading it.
         if (OwnsArchiveCopy(path)) { Open(path); return true; }
         if (Read(path, quiet: true) is not { } read) return false;
         OpenPrepared(path, read);
         return true;
+    }
+
+    /// CORE-50: whether a double-click opens this file here; asks no disk.
+    internal static bool Takes(string path) => IsText(path) && !OpensInViewer(path);
+    /// A file read before, on a worker. An open document keeps its unsaved edits.
+    internal static void OpenRead(string path, (string Text, string Encoding) read) => OpenPrepared(Path.GetFullPath(path), read);
+    /// Edit (F4): the file is read on a worker, then shown; one that can't be read says why.
+    internal static async Task OpenAsync(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (OwnsArchiveCopy(path)) { Open(path); return; }
+        var (read, refused) = await BrowsedPath.Soon(() => ReadFile(path));
+        if (read is { } ready) OpenPrepared(path, ready); else Refuse(refused);
     }
 
     static void OpenPrepared(string path, (string Text, string Encoding)? prepared = null)
@@ -261,21 +274,21 @@ public sealed class EditorWindow : Window
 
     internal static (string Text, string Encoding)? Read(string path, bool quiet) // internal for the ACCESS-10 check
     {
+        var (read, refused) = ReadFile(path);
+        if (read == null && !quiet) Refuse(refused);
+        return read;
+    }
+    static void Refuse(string message) => PromptDialog.Choose(instance is { IsVisible: true } ? instance : Application.Current.MainWindow, "The editor can't open this file", message, "OK");
+
+    /// The text, or why there is none. Shows nothing, so it runs on any thread.
+    internal static ((string Text, string Encoding)? Read, string Refused) ReadFile(string path)
+    {
         try
         {
-            if (new FileInfo(path).Length > MaxBytes) return Refuse($"{Path.GetFileName(path)} is over 20 MB, too big for the editor.");
-            return Decode(ReadBytes(path)) is { } decoded ? decoded : Refuse($"{Path.GetFileName(path)} isn't a text file.");
+            if (new FileInfo(path).Length > MaxBytes) return (null, $"{Path.GetFileName(path)} is over 20 MB, too big for the editor.");
+            return Decode(ReadBytes(path)) is { } decoded ? (decoded, null) : (null, $"{Path.GetFileName(path)} isn't a text file.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return Refuse(ex.Message);
-        }
-
-        (string, string)? Refuse(string message)
-        {
-            if (!quiet) PromptDialog.Choose(instance is { IsVisible: true } ? instance : Application.Current.MainWindow, "The editor can't open this file", message, "OK");
-            return null;
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, ex.Message); }
     }
 
     static DateTime Stamp(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;

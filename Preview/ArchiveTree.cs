@@ -212,14 +212,14 @@ internal static class ArchiveTree
             }
             else ShellMenu.Show(owner, folder, Array.Empty<string>(), rename: false, at: at);
         }
-        void Open(TreeViewItem row)
+        async void Open(TreeViewItem row)
         {
             if (row?.Tag is not Node { Directory: false } node) return;
             var start = new ProcessStartInfo(node.Path) { UseShellExecute = true, WorkingDirectory = System.IO.Path.GetDirectoryName(node.Path) ?? "" };
 #if DEBUG
             if (OpenForVerification != null) { OpenForVerification(start); return; }
 #endif
-            try { Process.Start(start); }
+            try { await BrowsedPath.Soon(() => Process.Start(start)); }
             catch (Win32Exception error) when (error.NativeErrorCode == 1223) { } // cancelled in Windows' own dialog
             catch (Win32Exception error) { MessageBox.Show(Window.GetWindow(tree), "Could not open: " + error.Message, "Pathweft", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }

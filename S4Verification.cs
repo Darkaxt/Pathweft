@@ -129,6 +129,7 @@ public partial class MainWindow
         var observations = new List<object>(); var clock = Stopwatch.StartNew(); int result = 1;
         bool clipboardChanged = false, clipboardFinished = false, originalClipboardRestored = false;
         uint restoredClipboardSequence = 0;
+        PathweftInFrontForVerification = false; // ARCHIVE-16: the consumer of this trial pastes while no window is in front
         EventWaitHandle consumerReady = null, consumerRelease = null; Process consumer = null;
         void Check(bool pass, string criterion)
         {
