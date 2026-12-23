@@ -25,6 +25,7 @@ internal sealed class DownloadsSettings
     [JsonPropertyName("schedule")] public DownloadsScheduleSettings Schedule { get; set; } = new();
     [JsonPropertyName("folders")] public DownloadsFoldersSettings Folders { get; set; } = new();
     [JsonPropertyName("unpack")] public DownloadsUnpackSettings Unpack { get; set; } = new();
+    [JsonPropertyName("hosts")] public DownloadsHostsSettings Hosts { get; set; } = new();
     [JsonExtensionData] public Dictionary<string, JsonElement> Extra { get; set; }
 
     // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
@@ -72,6 +73,7 @@ internal sealed class DownloadsSettings
         Folders ??= new();
         Folders.Rules ??= [];
         Unpack ??= new();
+        Hosts ??= new();
     }
 }
 
@@ -116,6 +118,11 @@ internal sealed class DownloadsFolderRule
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("types")] public List<string> Types { get; set; } = [];
     [JsonPropertyName("dir")] public string Dir { get; set; } = "";
+}
+
+internal sealed class DownloadsHostsSettings
+{
+    [JsonPropertyName("dailyUpdate")] public bool DailyUpdate { get; set; }
 }
 
 internal sealed class DownloadsUnpackSettings

@@ -684,6 +684,7 @@ internal sealed partial class DownloadsSettingsView
             byparrBox.IsChecked = s.Byparr.Enabled;
             byparrUrlBox.Text = s.Byparr.Url;
             linksPanel.Show(s);
+            hostsDailyBox.IsChecked = s.Hosts.DailyUpdate;
             RebuildSitesList();
 
             unpackBox.IsChecked = s.Unpack.Enabled;
@@ -771,6 +772,7 @@ internal sealed partial class DownloadsSettingsView
             Dir = agentDirBox.Text?.Trim() is { Length: > 0 } ad && !ad.Equals(DownloadsAgent.EffectiveDir(new() { Dir = s.Dir }), StringComparison.OrdinalIgnoreCase) ? ad : "",
         };
         linksPanel.Write(s);
+        s.Hosts.DailyUpdate = hostsDailyBox.IsChecked == true;
     });
 
     static string FormatEngineSpeed(string kbpsText)

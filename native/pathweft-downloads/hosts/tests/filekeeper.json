@@ -1,0 +1,186 @@
+[
+  {
+    "name": "takes filekeeper.net and filekeeper.io file URLs",
+    "call": "takes",
+    "url": "https://filekeeper.io/abc123def456/archive.zip.html",
+    "result": true
+  },
+  {
+    "name": "rejects non-file URL",
+    "call": "takes",
+    "url": "https://filekeeper.net/pricing",
+    "result": false
+  },
+  {
+    "name": "list name and size using link attribute override",
+    "call": "list",
+    "url": "https://filekeeper.net/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/abc123def456",
+        "status": 200,
+        "text": "<div link=\"https://filekeeper.net/abc123def456/sample-pack.zip\"></div><span id=\"fsize\">12.5 MB</span>"
+      }
+    ],
+    "result": {
+      "package": null,
+      "files": [
+        {
+          "page": "https://filekeeper.net/abc123def456",
+          "name": "sample-pack.zip",
+          "size": 13107200,
+          "folder": [],
+          "gone": false
+        }
+      ],
+      "folders": [],
+      "links": []
+    }
+  },
+  {
+    "name": "list gone file",
+    "call": "list",
+    "url": "https://filekeeper.net/deadbeef0001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/deadbeef0001",
+        "status": 200,
+        "text": "<div class=\"err\">File Not Found</div>"
+      }
+    ],
+    "result": {
+      "package": null,
+      "files": [
+        {
+          "page": "https://filekeeper.net/deadbeef0001",
+          "name": null,
+          "size": null,
+          "folder": [],
+          "gone": true
+        }
+      ],
+      "folders": [],
+      "links": []
+    }
+  },
+  {
+    "name": "direct full path with data-countdown wait and reCAPTCHA v2",
+    "call": "direct",
+    "url": "https://filekeeper.net/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/abc123def456",
+        "status": 200,
+        "text": "<div link=\"https://filekeeper.net/abc123def456/sample-pack.zip\"></div><form method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download1\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><input type=\"submit\" name=\"method_free\" value=\"Free Download\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.net/abc123def456",
+        "form": { "op": "download1", "id": "abc123def456", "method_free": "Free Download" },
+        "status": 200,
+        "text": "<div data-countdown=\"15\" data-code=\"abc123def456\"></div><div class=\"g-recaptcha\" data-sitekey=\"FK_SITE_KEY\"></div><script>$.post('', {'op': 'download2'});</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.net/abc123def456",
+        "form": {
+          "op": "download2",
+          "id": "abc123def456",
+          "method_free": "Free download",
+          "down_direct": "1",
+          "g-recaptcha-response": "FK_TOKEN"
+        },
+        "status": 200,
+        "text": "<a href=\"https://dl1.filekeeper.net/d/tok123/sample-pack.zip\">Direct Download Link</a>"
+      }
+    ],
+    "captcha": "FK_TOKEN",
+    "waits": [15],
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "FK_SITE_KEY" }],
+    "result": {
+      "url": "https://dl1.filekeeper.net/d/tok123/sample-pack.zip",
+      "name": "sample-pack.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct path without CAPTCHA",
+    "call": "direct",
+    "url": "https://filekeeper.io/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.io/abc123def456",
+        "status": 200,
+        "text": "<form name=\"F1\" method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download2\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><input type=\"hidden\" name=\"rand\" value=\"r99\"><input type=\"hidden\" name=\"method_free\" value=\"Free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.io/abc123def456",
+        "form": { "op": "download2", "id": "abc123def456", "rand": "r99" },
+        "status": 200,
+        "text": "<a href=\"https://dl2.filekeeper.io/files/1/tok99/file.bin\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [],
+    "captchas": [],
+    "result": {
+      "url": "https://dl2.filekeeper.io/files/1/tok99/file.bin",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct premium-only file",
+    "call": "direct",
+    "url": "https://filekeeper.net/prem00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/prem00000001",
+        "status": 200,
+        "text": "<div class=\"err\">This file is available for Premium Users only</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "This file is available for Premium Users only"
+    }
+  },
+  {
+    "name": "direct download limit with wait",
+    "call": "direct",
+    "url": "https://filekeeper.net/limt00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/limt00000001",
+        "status": 200,
+        "text": "<div class=\"err\">You have to wait 5 minutes, 30 seconds till next download</div>"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 331
+    }
+  },
+  {
+    "name": "direct page that no longer matches",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<html><body><h1>Unexpected layout</h1></body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper did not give a download link"
+    }
+  }
+]

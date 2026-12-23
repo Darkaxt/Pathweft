@@ -51,6 +51,7 @@ internal static class NoticeSettings
         ("refresh_rate", "Refresh rate"),
         ("automations", "Automations"),
         ("special_keys", "Special keys"),
+        ("downloads", "Downloads"),
     ];
 
     static readonly JsonSerializerOptions Format = new()

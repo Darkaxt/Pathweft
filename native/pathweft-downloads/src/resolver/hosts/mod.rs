@@ -3,6 +3,7 @@
 
 use super::web::Web;
 use async_trait::async_trait;
+use std::sync::Arc;
 use url::Url;
 
 /// Why a host gave nothing.
@@ -12,6 +13,8 @@ pub enum Refusal {
     Gone,
     /// The share has a password: none was given, or this one is wrong.
     Password,
+    /// Try again after this many seconds (HOST-04).
+    Retry(u32, String),
     /// The host asks for something Pathweft does not do (an account, a CAPTCHA, a check of the browser), or it failed; the text is
     /// shown as it is, so it is a short sentence without an address.
     Other(String),
@@ -33,6 +36,7 @@ impl std::fmt::Display for Refusal {
         f.write_str(match self {
             Self::Gone => "The file is no longer there",
             Self::Password => "The share needs its password",
+            Self::Retry(_, s) => s,
             Self::Other(s) => s,
         })
     }
@@ -59,6 +63,8 @@ pub struct Listing {
     pub files: Vec<HostFile>,
     /// Subfolders to open next: address and name.
     pub folders: Vec<(String, String)>,
+    /// Addresses on other hosts (e.g. mirror sites), resolved like pasted links.
+    pub links: Vec<String>,
 }
 
 impl Listing {
@@ -78,6 +84,24 @@ pub struct Direct {
     pub name: Option<String>,
 }
 
+/// A CAPTCHA prompt requested by a host script during `direct` (HOST-05).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CaptchaSpec {
+    pub kind: String,
+    pub site_key: Option<String>,
+    pub page: Option<String>,
+    pub action: Option<String>,
+    pub invisible: bool,
+    pub image: Option<String>,
+}
+
+/// Interactive hooks for `direct`: countdown waits and user-answered CAPTCHAs (HOST-04, HOST-05).
+#[async_trait]
+pub trait DirectHooks: Send + Sync {
+    async fn wait(&self, host_name: &str, seconds: u32, why: Option<&str>) -> Result<(), Refusal>;
+    async fn captcha(&self, host_id: &str, host_name: &str, spec: CaptchaSpec, web: &dyn Web) -> Result<String, Refusal>;
+}
+
 #[async_trait]
 pub trait Host: Send + Sync {
     /// Short and stable, as stored with a download: "mediafire".
@@ -90,6 +114,21 @@ pub trait Host: Send + Sync {
     async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal>;
     /// The direct link of one HostFile.page.
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal>;
+    /// `direct` may make the user wait or answer a CAPTCHA.
+    fn may_ask(&self) -> bool {
+        false
+    }
+    /// The direct link of one HostFile.page with wait/CAPTCHA hooks.
+    async fn direct_with(
+        &self,
+        web: &dyn Web,
+        page: &Url,
+        password: Option<&str>,
+        hooks: Option<Arc<dyn DirectHooks>>,
+    ) -> Result<Direct, Refusal> {
+        let _ = hooks;
+        self.direct(web, page, password).await
+    }
 }
 
 /// `host` is `domain` or a subdomain of it.

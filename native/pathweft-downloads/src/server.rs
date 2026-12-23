@@ -175,6 +175,24 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            "pathweft.captchas" => Ok(self.links.captchas()),
+            "pathweft.captchaAnswer" => {
+                let id = text("id").ok_or("Missing CAPTCHA id")?;
+                let answer = p["answer"].as_str().unwrap_or("").to_string();
+                Ok(json!({ "accepted": self.links.captcha_answer(&id, answer) }))
+            }
+            "pathweft.captchaCancel" => {
+                let id = text("id").ok_or("Missing CAPTCHA id")?;
+                Ok(json!({ "cancelled": self.links.captcha_cancel(&id) }))
+            }
+            "pathweft.hosts" => Ok(json!(crate::resolver::ext::registry().list_info())),
+            "pathweft.updateHosts" => {
+                let web = self.links.web();
+                let base = crate::resolver::ext::update::HOSTS_UPDATE_BASE;
+                let summary = crate::resolver::ext::update::update_hosts(&web, self.links.data_dir(), base).await?;
+                crate::resolver::ext::registry().reload();
+                Ok(json!({ "updated": summary.updated, "total": summary.total }))
+            }
             // Each is handed out once.
             "pathweft.pending" => {
                 let taken: Vec<_> = std::mem::take(&mut *self.waiting());
