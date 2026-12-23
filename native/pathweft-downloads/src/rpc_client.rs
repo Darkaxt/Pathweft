@@ -209,6 +209,11 @@ impl RpcClient {
             .await?;
         Ok(())
     }
+
+    pub async fn change_position(&self, gid: &str, pos: i64, how: &str) -> Result<Value, String> {
+        self.call("aria2.changePosition", vec![json!(gid), json!(pos), json!(how)])
+            .await
+    }
 }
 
 /// How a call failed: refused by the engine (nothing happened) or unknown (the reply was lost).

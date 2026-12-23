@@ -5,10 +5,13 @@
 
 #![windows_subsystem = "windows"]
 
+mod folders;
 mod links;
 mod modules;
+mod options;
 mod resolver;
 mod rpc_client;
+mod schedule;
 mod server;
 mod settings;
 mod testing;
@@ -18,12 +21,16 @@ mod win;
 use aria2::app::App;
 use aria2::app::cli::CliArgs;
 use modules::byparr::ByparrModule;
+use modules::site_auth::SiteAuthModule;
 use links::Links;
 use modules::{DownloadModule, FailedBaseline, ModuleRunner, OwnedGids};
 use rand::Rng;
+use resolver::web::{Clients, ProxyConfig};
 use rpc_client::RpcClient;
 use serde::{Deserialize, Serialize};
+use server::ServiceState;
 use settings::Settings;
+use std::collections::{BTreeMap, HashSet};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -196,18 +203,49 @@ async fn take_failed_baseline(rpc: &RpcClient, failed_baseline: &FailedBaseline)
 /// Byparr turned On (#229): the failures present now go into the baseline BEFORE the On setting
 /// is published to the modules; if they cannot be read, Byparr stays Off for the modules until a
 /// later tick reads them (the other settings still apply). Startup follows the same rule.
+fn read_proxy_password(settings: &Settings) -> Option<String> {
+    if !settings.proxy.enabled || settings.proxy.address.trim().is_empty() {
+        return None;
+    }
+    win::read_credential(&testing::OVERRIDES.proxy_credential)
+}
+
+fn proxy_config_from(settings: &Settings, password: Option<String>) -> Option<ProxyConfig> {
+    if !settings.proxy.enabled || settings.proxy.address.trim().is_empty() {
+        return None;
+    }
+    Some(ProxyConfig {
+        address: settings.proxy.address.trim().to_string(),
+        user: settings.proxy.user.trim().to_string(),
+        password,
+        bypass: settings.proxy.bypass.clone(),
+    })
+}
+
 fn spawn_settings_reconciler(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
+    shared_clients: Arc<RwLock<Clients>>,
+    shared_state: Arc<RwLock<ServiceState>>,
     failed_baseline: FailedBaseline,
     downloads_dir: PathBuf,
     initial_applied: Settings,
+    initial_sched: schedule::ScheduleState,
+    initial_proxy_pw: Option<String>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     let settings_path = downloads_dir.join("settings.json");
     tokio::spawn(async move {
+        let startup_engine: BTreeMap<String, String> = initial_applied.engine.clone();
+        let mut prev_engine_keys: HashSet<String> = initial_applied.engine.keys().cloned().collect();
         let mut byparr_on = initial_applied.byparr.enabled;
-        let mut engine_applied = initial_applied.to_global_options();
+        let mut last_proxy_cfg = proxy_config_from(&initial_applied, initial_proxy_pw.clone());
+        let (mut engine_applied, _) = initial_applied.to_global_options(
+            initial_proxy_pw.as_deref(),
+            &initial_sched,
+            &startup_engine,
+            &prev_engine_keys,
+        );
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -224,7 +262,22 @@ fn spawn_settings_reconciler(
                         let _ = rpc.shutdown().await;
                         continue;
                     }
-                    let current = Settings::load_or_default(&settings_path);
+                    let (current, refused) = Settings::load_or_default_with_refused(&settings_path);
+                    let sched = schedule::evaluate(&current.schedule, win::local_time());
+                    let proxy_pw = read_proxy_password(&current);
+                    let proxy_cfg = proxy_config_from(&current, proxy_pw.clone());
+                    if proxy_cfg != last_proxy_cfg {
+                        match Clients::new_with_proxy(testing::OVERRIDES.routes.clone(), proxy_cfg.clone()) {
+                            Ok(new_clients) => {
+                                if let Ok(mut guard) = shared_clients.write() {
+                                    *guard = new_clients;
+                                }
+                                last_proxy_cfg = proxy_cfg;
+                            }
+                            Err(e) => tracing::warn!("proxy client rebuild failed: {e}"),
+                        }
+                    }
+
                     let mut effective = current.clone();
                     if current.byparr.enabled
                         && !byparr_on
@@ -238,13 +291,29 @@ fn spawn_settings_reconciler(
                             *guard = effective;
                         }
                     }
-                    let opts = current.to_global_options();
+
+                    let (opts, restart) = current.to_global_options(
+                        proxy_pw.as_deref(),
+                        &sched,
+                        &startup_engine,
+                        &prev_engine_keys,
+                    );
+                    if let Ok(mut st) = shared_state.write() {
+                        st.restart = restart;
+                        st.refused = refused;
+                        st.schedule_on = sched.on;
+                        st.schedule_until = sched.until.clone();
+                        st.proxy_warning = current.proxy_engine_warning();
+                    }
                     if opts == engine_applied {
                         continue;
                     }
                     let _ = std::fs::create_dir_all(&current.dir);
                     match rpc.change_global_option(&opts).await {
-                        Ok(_) => engine_applied = opts,
+                        Ok(_) => {
+                            engine_applied = opts;
+                            prev_engine_keys = current.engine.keys().cloned().collect();
+                        }
                         Err(e) => {
                             // The engine may have taken it anyway: forget what it last accepted,
                             // so the next tick applies the current options again (#228).
@@ -270,6 +339,7 @@ fn spawn_module_runner(
     if let Ok(byparr) = ByparrModule::new() {
         mods.push(Box::new(byparr));
     }
+    mods.push(Box::new(SiteAuthModule::new()));
     let runner = ModuleRunner::new(downloads_dir, mods);
     tokio::spawn(async move {
         runner.run(rpc, shared_settings, failed_baseline, owned, shutdown_rx).await;
@@ -304,16 +374,17 @@ fn spawn_stop_listener(stop_event: Arc<win::StopEvent>, rpc: RpcClient, shutdown
 /// Pathweft's own part beside the engine: resolved links, the calls on the second port (its number is returned) and Click'n'Load.
 async fn start_links(
     rpc: &RpcClient,
+    clients: Arc<RwLock<Clients>>,
     settings: &Arc<RwLock<Settings>>,
+    state: Arc<RwLock<ServiceState>>,
     downloads_dir: &Path,
     profile: &Path,
     secret: &str,
     owned: &OwnedGids,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
-    let clients = resolver::web::Clients::new(testing::OVERRIDES.routes.clone())?;
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
-    let api = server::Api::new(secret, Arc::clone(&links), win::derive_grab_event_name(profile));
+    let api = server::Api::new(secret, Arc::clone(&links), state, win::derive_grab_event_name(profile));
     let (port, server) = server::serve(Arc::clone(&api), shutdown_rx.clone()).await?;
     let click = tokio::spawn(server::click_n_load_port(api, Arc::clone(settings), shutdown_rx.clone()));
     Ok((port, vec![tokio::spawn(links.run(shutdown_rx.clone())), click, server]))
@@ -346,10 +417,35 @@ async fn run_service(profile: PathBuf) -> i32 {
     let settings_path = downloads_dir.join("settings.json");
     let rpc_json_path = downloads_dir.join("rpc.json");
 
-    let initial_settings = Settings::load_or_default(&settings_path);
+    let (initial_settings, initial_refused) = Settings::load_or_default_with_refused(&settings_path);
     let _ = std::fs::create_dir_all(&initial_settings.dir);
+    let initial_sched = schedule::evaluate(&initial_settings.schedule, win::local_time());
+    let initial_proxy_pw = read_proxy_password(&initial_settings);
+    let initial_clients = match Clients::new_with_proxy(
+        testing::OVERRIDES.routes.clone(),
+        proxy_config_from(&initial_settings, initial_proxy_pw.clone()),
+    ) {
+        Ok(c) => Arc::new(RwLock::new(c)),
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let shared_state = Arc::new(RwLock::new(ServiceState {
+        restart: Vec::new(),
+        refused: initial_refused,
+        schedule_on: initial_sched.on,
+        schedule_until: initial_sched.until.clone(),
+        proxy_warning: initial_settings.proxy_engine_warning(),
+    }));
 
-    let argv = initial_settings.build_aria2_argv(port, &secret, &downloads_dir);
+    let argv = initial_settings.build_aria2_argv(
+        port,
+        &secret,
+        &downloads_dir,
+        initial_proxy_pw.as_deref(),
+        &initial_sched,
+    );
     let cli = match CliArgs::try_parse_from(argv) {
         Ok(c) => c,
         Err(e) => {
@@ -398,7 +494,19 @@ async fn run_service(profile: PathBuf) -> i32 {
 
     // The state of links.rs is read before Byparr's first look, so it leaves those downloads alone.
     let owned = OwnedGids::default();
-    let (resolver, own_tasks) = match start_links(&rpc, &shared_settings, &downloads_dir, &profile, &secret, &owned, &shutdown_rx).await {
+    let (resolver, own_tasks) = match start_links(
+        &rpc,
+        Arc::clone(&initial_clients),
+        &shared_settings,
+        Arc::clone(&shared_state),
+        &downloads_dir,
+        &profile,
+        &secret,
+        &owned,
+        &shutdown_rx,
+    )
+    .await
+    {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{e}");
@@ -435,9 +543,13 @@ async fn run_service(profile: PathBuf) -> i32 {
     let watcher_handle = spawn_settings_reconciler(
         rpc.clone(),
         Arc::clone(&shared_settings),
+        initial_clients,
+        shared_state,
         Arc::clone(&failed_baseline),
         downloads_dir.clone(),
         startup_settings,
+        initial_sched,
+        initial_proxy_pw,
         shutdown_rx.clone(),
     );
     let module_handle = spawn_module_runner(

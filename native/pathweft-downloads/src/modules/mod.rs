@@ -1,6 +1,7 @@
 //! Service-side download module interface and runner (DL-07).
 
 pub mod byparr;
+pub mod site_auth;
 
 use crate::rpc_client::RpcClient;
 use crate::settings::Settings;

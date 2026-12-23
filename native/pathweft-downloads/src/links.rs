@@ -96,6 +96,9 @@ struct Job {
     progress: f64,
     #[serde(skip)]
     speed: u64,
+    /// Selected 1-based file indices for a TorBox torrent job (DL-24).
+    #[serde(default)]
+    selected_files: Vec<usize>,
     /// Never written: after a restart the share asks for it again.
     #[serde(skip)]
     password: Option<String>,
@@ -124,7 +127,7 @@ struct Store {
 
 pub struct Links {
     rpc: RpcClient,
-    clients: Clients,
+    clients: Arc<RwLock<Clients>>,
     settings: Arc<RwLock<Settings>>,
     dir: PathBuf,
     owned: OwnedGids,
@@ -150,6 +153,12 @@ pub struct Plan {
     pub subfolders: bool,
     pub torbox: bool,
     pub plain: bool,
+    /// Per-download engine options validated with scope "download" (DL-26).
+    pub options: Map<String, Value>,
+    /// Selected 1-based file indices per link id (DL-24).
+    pub files: std::collections::HashMap<usize, Vec<usize>>,
+    /// "now", "next" or "paused" (DL-25, DL-26).
+    pub start: String,
 }
 
 #[derive(Debug, Default)]
@@ -161,7 +170,7 @@ pub struct Added {
 }
 
 impl Links {
-    pub fn new(rpc: RpcClient, clients: Clients, settings: Arc<RwLock<Settings>>, downloads_dir: &Path, owned: OwnedGids) -> Arc<Self> {
+    pub fn new(rpc: RpcClient, clients: Arc<RwLock<Clients>>, settings: Arc<RwLock<Settings>>, downloads_dir: &Path, owned: OwnedGids) -> Arc<Self> {
         let file = downloads_dir.join("links.json");
         let store = match std::fs::read(&file) {
             Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
@@ -205,9 +214,13 @@ impl Links {
         }
     }
 
+    fn clients(&self) -> Clients {
+        self.clients.read().map(|c| c.clone()).unwrap_or_else(|e| e.into_inner().clone())
+    }
+
     pub fn web(&self) -> RealWeb {
         let s = self.settings();
-        RealWeb::new(self.clients.clone(), s.byparr.enabled.then_some(s.byparr.url))
+        RealWeb::new(self.clients(), s.byparr.enabled.then_some(s.byparr.url))
     }
 
     /// The TorBox account, when it is on and has a key. Its own web: never through Byparr, which would see the key.
@@ -217,7 +230,33 @@ impl Links {
 
     pub fn torbox_account(&self) -> Option<TorBox> {
         let key = crate::win::read_credential(&OVERRIDES.credential).filter(|k| !k.trim().is_empty())?;
-        Some(TorBox::new(Arc::new(RealWeb::new(self.clients.clone(), None)), key))
+        Some(TorBox::new(Arc::new(RealWeb::new(self.clients(), None)), key))
+    }
+
+    /// DL-24: paused magnet child torrents waiting for file selection when `pause-metadata` is on.
+    pub async fn paused_metadata_notes(&self) -> BTreeMap<String, String> {
+        let mut notes = BTreeMap::new();
+        let pause_meta = self
+            .settings()
+            .engine
+            .get("pause-metadata")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        if !pause_meta {
+            return notes;
+        }
+        let Ok(waiting) = self.rpc.tell_waiting_all().await else {
+            return notes;
+        };
+        for item in waiting {
+            if item["status"] == "paused"
+                && item.get("followedFrom").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+            {
+                if let Some(gid) = item.get("gid").and_then(Value::as_str) {
+                    notes.insert(gid.to_string(), "Choose files".to_string());
+                }
+            }
+        }
+        notes
     }
 
     /// What TorBox can take now; its host list is asked for every six hours.
@@ -255,23 +294,34 @@ impl Links {
 
     pub async fn add(&self, links: Vec<(usize, Option<Found>)>, plan: Plan) -> Added {
         let settings = self.settings();
-        let base = plan.dir.clone().unwrap_or_else(|| PathBuf::from(&settings.dir));
         let mut out = Added::default();
         let mut taken: HashSet<String> = self.store().jobs.iter().map(|j| path_key(&j.dir, &j.name)).collect();
         let mut jobs = Vec::new();
+        let single_link = links.len() == 1;
         for (index, found) in links {
             let Some(f) = found else {
                 out.errors.push((index, "This link is no longer in the list".into(), false));
                 continue;
             };
-            let mut dir = base.clone();
+            let known = f.name.as_deref().map(text::safe_name);
+            let is_torrent_or_magnet = matches!(f.kind, Kind::Magnet | Kind::Torrent(_));
+            // DL-28: empty dir uses the download folder with folders-by-type rules.
+            let mut dir = match &plan.dir {
+                Some(explicit) => explicit.clone(),
+                None => crate::folders::resolve_dir(
+                    Path::new(&settings.dir),
+                    &settings.folders,
+                    known.as_deref(),
+                    is_torrent_or_magnet,
+                ),
+            };
             if let Some(p) = f.package.as_deref().filter(|_| plan.subfolders) {
                 dir.push(text::safe_name(p));
             }
             dir.extend(f.folder.iter().map(|p| text::safe_name(p)));
             let through_torbox = plan.torbox && f.torbox || f.kind == Kind::TorBoxOnly;
             let mut name = |wanted: &str| unique(&mut taken, &dir, wanted);
-            let known = f.name.as_deref().map(text::safe_name);
+            let selected_files = plan.files.get(&index).cloned().unwrap_or_default();
             let work = match (&f.kind, through_torbox) {
                 (Kind::Magnet, true) => Work::Magnet { link: f.url.clone() },
                 (Kind::Torrent(bytes), true) => {
@@ -286,25 +336,34 @@ impl Links {
                 (Kind::Host(host), false) => Work::File { source: Source::Host { host: host.to_string(), page: f.url.clone() } },
                 _ => {
                     let mut o = options(&dir, plan.plain);
+                    if plan.start == "paused" {
+                        o.insert("pause".into(), json!("true"));
+                    }
+                    if !selected_files.is_empty() {
+                        let sel = selected_files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+                        o.insert("select-file".into(), json!(sel));
+                    }
+                    let mut resolver_headers = Vec::new();
+                    if matches!(f.kind, Kind::Direct) {
+                        if let Some(n) = known.as_deref().filter(|_| f.state == State::Online) {
+                            o.insert("out".into(), json!(name(n)));
+                        }
+                        resolver_headers.extend(f.referer.as_ref().map(|r| format!("Referer: {r}")));
+                        resolver_headers.extend(f.cookie.as_ref().map(|c| format!("Cookie: {c}")));
+                    }
+                    merge_plan_options(&mut o, &plan.options, resolver_headers, single_link);
                     let added = match &f.kind {
                         Kind::Torrent(b) | Kind::Metalink(b) => self.rpc.add_file(matches!(f.kind, Kind::Metalink(_)), base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                         Kind::Magnet => self.rpc.add_uri(&[f.url.clone()], &o).await,
-                        _ => {
-                            // A checked file gets its name; an unchecked link is left to the engine, as before.
-                            if let Some(n) = known.as_deref().filter(|_| f.state == State::Online) {
-                                o.insert("out".into(), json!(name(n)));
-                            }
-                            let mut headers = Vec::new();
-                            headers.extend(f.referer.as_ref().map(|r| format!("Referer: {r}")));
-                            headers.extend(f.cookie.as_ref().map(|c| format!("Cookie: {c}")));
-                            if !headers.is_empty() {
-                                o.insert("header".into(), json!(headers));
-                            }
-                            self.rpc.add_uri(&[f.url.clone()], &o).await
-                        }
+                        _ => self.rpc.add_uri(&[f.url.clone()], &o).await,
                     };
                     match added {
-                        Ok(gid) => out.gids.push(gid),
+                        Ok(gid) => {
+                            if plan.start == "next" {
+                                let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
+                            }
+                            out.gids.push(gid);
+                        }
                         Err(CallError::Rejected(e)) => out.errors.push((index, plain_error(&e), false)),
                         Err(CallError::Uncertain(_)) => out.errors.push((index, "The engine's answer was lost; look at the list before adding it again".into(), true)),
                     }
@@ -315,7 +374,7 @@ impl Links {
             let unnamed = known.is_none() || f.state != State::Online;
             let shown = known.unwrap_or_else(|| "download".into());
             let shown = if matches!(work, Work::File { .. }) { name(&shown) } else { shown };
-            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: false, cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, password: f.password.clone() });
+            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_files, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).
@@ -784,7 +843,7 @@ impl Links {
     fn split(&self, job: &Job, section: Section, e: &Entry) {
         let mut s = self.store();
         let mut taken: HashSet<String> = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-        let files: Vec<Job> = e.files.iter().map(|f| {
+        let files: Vec<Job> = e.files.iter().enumerate().filter(|(idx, _)| job.selected_files.is_empty() || job.selected_files.contains(&(idx + 1))).map(|(_, f)| {
             let mut dir = job.dir.clone();
             if e.files.len() > 1 {
                 dir.extend(f.folder.iter().map(|p| text::safe_name(p)));
@@ -793,7 +852,7 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, dir, unnamed: false, plain: job.plain, step: Step::Waiting,
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, password: None,
+                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_files: Vec::new(), password: None,
             }
         }).collect();
         if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -818,6 +877,42 @@ fn options(dir: &Path, plain: bool) -> Map<String, Value> {
         o.insert("follow-metalink".into(), json!("false"));
     }
     o
+}
+
+/// Merge per-download options from `addResolved` into `target`, preserving resolver headers (DL-26).
+fn merge_plan_options(
+    target: &mut Map<String, Value>,
+    extra: &Map<String, Value>,
+    mut resolver_headers: Vec<String>,
+    single_link: bool,
+) {
+    for (k, v) in extra {
+        if k == "out" && !single_link {
+            continue;
+        }
+        if k == "header" {
+            match v {
+                Value::String(s) => {
+                    for line in s.lines().filter(|l| !l.trim().is_empty()) {
+                        resolver_headers.push(line.to_string());
+                    }
+                }
+                Value::Array(arr) => {
+                    for item in arr {
+                        if let Some(s) = item.as_str().filter(|l| !l.trim().is_empty()) {
+                            resolver_headers.push(s.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        target.insert(k.clone(), v.clone());
+    }
+    if !resolver_headers.is_empty() {
+        target.insert("header".into(), json!(resolver_headers));
+    }
 }
 
 fn key_of(path: &str) -> String {
@@ -865,7 +960,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_files: Vec::new(), password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]) }).unwrap();
         assert!(!text.contains("secret"));

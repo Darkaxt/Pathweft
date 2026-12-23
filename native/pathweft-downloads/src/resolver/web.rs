@@ -234,6 +234,15 @@ impl reqwest::dns::Resolve for PublicOnly {
     }
 }
 
+/// Proxy configuration for resolver and TorBox HTTP clients (DL-20).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProxyConfig {
+    pub address: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub bypass: Vec<String>,
+}
+
 /// The connections every resolve shares.
 #[derive(Clone)]
 pub struct Clients {
@@ -246,12 +255,51 @@ pub struct Clients {
 
 impl Clients {
     pub fn new(routes: HashMap<String, String>) -> Result<Self, String> {
-        let base = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(REQUEST_TIMEOUT).read_timeout(REQUEST_TIMEOUT);
+        Self::new_with_proxy(routes, None)
+    }
+
+    pub fn new_with_proxy(
+        routes: HashMap<String, String>,
+        proxy: Option<ProxyConfig>,
+    ) -> Result<Self, String> {
+        let reqwest_proxy = match proxy {
+            Some(cfg) if !cfg.address.trim().is_empty() => {
+                let mut p = reqwest::Proxy::all(cfg.address.trim())
+                    .map_err(|e| format!("invalid proxy address: {e}"))?;
+                if !cfg.user.trim().is_empty() {
+                    p = p.basic_auth(cfg.user.trim(), cfg.password.as_deref().unwrap_or(""));
+                }
+                let mut no_proxy_list = vec!["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()];
+                for host in &cfg.bypass {
+                    let h = host.trim();
+                    if !h.is_empty() {
+                        no_proxy_list.push(h.to_string());
+                    }
+                }
+                if let Some(np) = reqwest::NoProxy::from_string(&no_proxy_list.join(",")) {
+                    p = p.no_proxy(Some(np));
+                }
+                Some(p)
+            }
+            _ => None,
+        };
+        let base = || {
+            let mut b = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(REQUEST_TIMEOUT)
+                .read_timeout(REQUEST_TIMEOUT);
+            if let Some(p) = reqwest_proxy.clone() {
+                b = b.proxy(p);
+            } else {
+                b = b.no_proxy();
+            }
+            b
+        };
         let fail = |e: reqwest::Error| format!("failed to build the resolver's HTTP client: {e}");
         Ok(Self {
             any: base().build().map_err(fail)?,
             public: base().dns_resolver(Arc::new(PublicOnly)).build().map_err(fail)?,
-            byparr: reqwest::Client::builder().timeout(Duration::from_secs(70)).build().map_err(fail)?,
+            byparr: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(70)).build().map_err(fail)?,
             routes: Arc::new(routes),
         })
     }
