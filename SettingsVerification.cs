@@ -64,7 +64,7 @@ public partial class MainWindow
                 "NetworkServiceRefresh", "NetworkServiceOpen", "NetworkServiceActionStatus",
                 "HardwareServiceStatus", "HardwareServiceChips", "HardwareServiceTiles",
                 "ControlDBox", "ControlDToken", "ControlDSave", "ControlDRemove", "ControlDCheck", "ControlDChips", "ControlDEndpointBox", "ControlDDaysBox",
-                "ThermalsCard", "ThermalsRows", "LaptopCard", "LaptopHost", "LightsCard", "LightsHost",
+                "ThermalsCard", "ThermalsRows", "LaptopCard", "LaptopHost", "LightsCard", "LightsHost", "AmbientHost",
                 "ActionsCard", "ActionRows", "AddAction", "OpenActionsJson", "ActionsStatus", "AutomationCard", "AutomationPage",
                 "HistoryStatus", "ClearHistory", "OperationsStatus", "ClearOperations", "NotesStatus", "StaleNotes", "PruneNotes",
                 "DataLocation", "SettingsLocation", "ChangeDataLocation", "StorageStatus", "ResetAll",

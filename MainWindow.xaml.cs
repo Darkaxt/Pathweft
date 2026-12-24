@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         ApplyPanes();
         ApplyStats();
         Activated += (_, _) => PaneView.WindowActivatedAt = Environment.TickCount64; // that click doesn't rename
+        SetUpLights();
         // restore size/position only if it's still on a connected screen
         if (Settings.WindowBounds is { } wb && new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
                 SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight).IntersectsWith(wb))

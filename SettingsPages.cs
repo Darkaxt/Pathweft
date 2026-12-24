@@ -80,7 +80,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.ControlD, Group = "Internet", Title = "Control D", Card = ControlDCard, OnOpen = ShowControlD },
             new() { Page = SettingsPage.Thermals, Group = "Hardware", Title = "Thermals", Card = ThermalsCard, OnOpen = () => { ShowThermalsPage(); thermalsBuilt = true; if (IsLoaded) _ = RefreshHardwareService(); } },
             new() { Page = SettingsPage.Laptop, Group = "Hardware", Title = "Laptop", Card = LaptopCard, OnOpen = () => LaptopHost.Content ??= new Thermals.LaptopView(), Visible = laptopHere },
-            new() { Page = SettingsPage.Lights, Group = "Hardware", Title = "Lights", Card = LightsCard, OnOpen = () => LightsHost.Content ??= new Thermals.LampsView(), Visible = lightsHere },
+            new() { Page = SettingsPage.Lights, Group = "Hardware", Title = "Lights", Card = LightsCard, OnOpen = BuildLightsPage, Visible = lightsHere || ambientHere },
             new() { Page = SettingsPage.Actions, Group = "Automation", Title = "Actions", Card = ActionsCard, OnOpen = () => MacrosHost.Content ??= new Macros.MacrosPage() },
             new() { Page = SettingsPage.Automation, Group = "Automation", Title = "Automation", Card = AutomationCard, OnOpen = () => AutomationPage.Content ??= NewAutomationsPage() },
             new() { Page = SettingsPage.Data, Group = "Pathweft", Title = "Data and reset", Card = DataCard, OnOpen = () => { BackupHost.Content ??= new SettingsBackupPage(main); RefreshStorage(); } },
@@ -142,7 +142,7 @@ public partial class SettingsWindow
         BackupHost.Content ??= new SettingsBackupPage(main);
         EnsureDownloadsView();
         if (PageEntry(SettingsPage.Laptop).Visible && LaptopHost.Content == null) LaptopHost.Content = new Thermals.LaptopView();
-        if (PageEntry(SettingsPage.Lights).Visible && LightsHost.Content == null) LightsHost.Content = new Thermals.LampsView();
+        if (PageEntry(SettingsPage.Lights).Visible) BuildLightsPage();
     }
 
     internal DownloadsClient ServicesDownloads = DownloadsClient.Shared;

@@ -646,6 +646,7 @@
           <StackPanel>
             <TextBlock Text="Lights" Style="{StaticResource H}"/>
             <ContentControl x:Name="LightsHost" Focusable="False" Margin="0,4,0,0"/>
+            <ContentControl x:Name="AmbientHost" Focusable="False"/>
           </StackPanel>
         </Border>
 

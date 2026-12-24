@@ -28,6 +28,7 @@ public partial class MainWindow
         await Part("screen reader", () => VerifyLightScreenAsync(Collect));
         await Part("keyboard window", () => VerifyKeyboardLightsUiAsync(root, Collect));
         await Part("lamps", () => VerifyLampsAsync(root, exe, Collect));
+        await Part("light program", () => VerifyAmbientAsync(root, Collect));
         DisplayActions.CallsForVerification = null;
         if (failed.Count > 0) throw new InvalidOperationException(failed.Count + " failed: " + string.Join(" | ", failed));
     }

@@ -19,7 +19,7 @@ internal static class ExplorerIcons
         ("NewFolder","newfolder.svg","\uE8F4"),("NewFile",null,"\uEA1A"),
         ("Delete","windows.ribbondelete.svg","\uE74D"),("Terminal",null,"\uE756"),
         ("AnalyzeSpace",null,"\uE9F5"),("IndexContents",null,"\uE721"),
-        ("Maintenance",null,"\uEA99"),
+        ("Maintenance",null,"\uEA99"),("Lights",null,"\uEA80"),("LightsOff",null,"\uEA80"),
         ("Hidden","windows.showhiddenfiles.svg","\uE890"),("Panes",null,"\uE89F"),
         // These historical filenames are opposite to their visible roles.
         ("Preview","windows.readingpane.svg","\uE90D"),("DetailsPane","windows.previewpane.svg","\uE9F9"),
@@ -56,6 +56,7 @@ internal static class ExplorerIcons
                     "Terminal"=>Terminal(),
                     "Delete"=>DeleteDetail(image),
                     "AnalyzeSpace"=>SmallerCog(),
+                    "Lights"=>GlyphDetail("\uEA80",new RectangleGeometry(new Rect(0,0,16,11))),
                     "IndexContents"=>PageSearch(),
                     "Maintenance"=>GlyphDetail("\uEA99",Geometry.Parse("M4,6.5 L9.5,12").GetWidenedPathGeometry(new Pen(Brushes.Black,1.4))),
                     _=>image

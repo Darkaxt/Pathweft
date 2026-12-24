@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.278 | 2026-12-25 | A light bulb for your ambient lights
+- **A light bulb in the toolbar** while OpenRGB with the Ambient plugin runs: coloured while the lights follow the screen, plain while they are off.
+- **Its panel** has a slider for all lights and one for each light, and switches for Lights, Warm screen and Keep awake, with off until sunrise or for a time.
+- **Settings → Lights** has the light program's settings: colour strength, smoothing, how a light picks its colour, levels at night, day and night colour temperature, sunrise and sunset, and keeping the PC awake.
+- The light map, levels for single fullscreen programs and shortcuts are still in the light program's own window. Nothing there is changed by using Pathweft.
+
 ## 1.1.277 | 2026-12-25 | Transfers that survive a restart
 - **Interrupted copies and moves come back.** If Pathweft, Windows or a crash ends a transfer, the next start shows it as a card with Continue and Dismiss. Continue copies only what had not arrived.
 - **Try again on a failed transfer**, for example after a drive was unplugged: only the missing files are copied.

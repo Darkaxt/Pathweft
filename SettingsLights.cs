@@ -5,23 +5,40 @@ using FileExplorer.Thermals;
 namespace FileExplorer;
 
 // LN-16 (docs/LENOVO.md): Settings, Lights. The page (Thermals/LampsView.cs) is listed only when a Dynamic Lighting
-// (HID LampArray) device is found.
+// (HID LampArray) device is found, or while the light program runs (AMB-06, Ambient/AmbientSettings.cs).
 public partial class SettingsWindow
 {
-    static bool lightsHere;
+    static bool lightsHere, ambientHere;
 #if DEBUG
     internal LampsView LampsViewForVerification => LightsHost.Content as LampsView;
     internal bool LightsListedForVerification => PageEntry(SettingsPage.Lights).Visible;
     internal void SelectLightsForVerification() => ShowPage(SettingsPage.Lights);
     internal Task LightsOfferForVerification { get; private set; }
-    internal static void ResetLightsCacheForVerification() => lightsHere = false;
+    internal static void ResetLightsCacheForVerification() => lightsHere = ambientHere = false;
+    internal Ambient.AmbientSettings AmbientForVerification => AmbientHost.Content as Ambient.AmbientSettings;
 #endif
+
+    internal void SelectLights() => ShowPage(SettingsPage.Lights);
+
+    void BuildLightsPage()
+    {
+        LightsHost.Content ??= new LampsView();
+        AmbientHost.Content ??= new Ambient.AmbientSettings();
+        ShowLightsParts();
+    }
+
+    /// Each part only where it applies; the Dynamic Lighting part also while neither has answered yet.
+    void ShowLightsParts()
+    {
+        LightsHost.Visibility = lightsHere || !ambientHere ? Visibility.Visible : Visibility.Collapsed;
+        SetPageVisible(SettingsPage.Lights, lightsHere || ambientHere || CurrentPage == SettingsPage.Lights);
+    }
 
     Task OfferLights()
     {
-        SetPageVisible(SettingsPage.Lights, lightsHere || CurrentPage == SettingsPage.Lights);
+        ShowLightsParts();
         bool testCopy = Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"));
-        var asked = testCopy ? Task.CompletedTask : AskLights();
+        var asked = Task.WhenAll(testCopy ? Task.CompletedTask : AskLights(), AskAmbient());
 #if DEBUG
         LightsOfferForVerification = asked;
 #endif
@@ -35,8 +52,15 @@ public partial class SettingsWindow
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             if (await LampsClient.StatusAsync(cancel.Token) is not { } s) return;
             lightsHere = s.Devices.Length > 0;
-            SetPageVisible(SettingsPage.Lights, lightsHere || CurrentPage == SettingsPage.Lights);
+            ShowLightsParts();
         }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
+    }
+
+    async Task AskAmbient()
+    {
+        try { ambientHere = await Ambient.AmbientClient.Shared.StateAsync() != null; }
+        catch (InvalidOperationException) { ambientHere = true; } // it runs, and the page says what is wrong
+        ShowLightsParts();
     }
 }
