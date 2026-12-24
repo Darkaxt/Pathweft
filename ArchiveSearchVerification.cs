@@ -45,11 +45,9 @@ public partial class MainWindow
                     case "content_status": return new() { ["ok"] = true, ["content"] = new JsonObject { ["scopes"] = new JsonArray(), ["store_bytes"] = 0, ["waiting"] = 0 } };
                     case "content_next": return new() { ["ok"] = true, ["files"] = new JsonArray() };
                     case "content_state": return new() { ["ok"] = true, ["files"] = new JsonArray() };
-                    case "archive_scope_add":
+                    case "archive_scope_pause":
                         if (RefuseScope != null) return No(RefuseScope);
-                        Scopes[(string)request["path"]] = false; return Ok();
-                    case "archive_scope_remove": Scopes.Remove((string)request["path"]); return Ok();
-                    case "archive_scope_pause": Scopes[(string)request["path"]] = (bool)request["paused"]; return Ok();
+                        Scopes[(string)request["path"]] = (bool)request["paused"]; return Ok();
                     case "archive_status": return Status();
                     case "archive_next":
                         var next = Scopes.Count == 0 ? null : Archives.FirstOrDefault(a => !a.Done && a.Lease == null);
@@ -146,7 +144,7 @@ public partial class MainWindow
         }
     }
 
-    // ARCS-03, ARCS-04, ARCS-08: Settings, and the real worker process reading what the switch queued.
+    // ARCS-03, ARCS-04, ARCS-08: Settings, and the real worker process reading what the service queued.
     async Task VerifyArchiveSettings(string root, string drive, FakeArchiveService service, Action<bool, string> check)
     {
         await ContentIndexing.Check();
@@ -161,17 +159,12 @@ public partial class MainWindow
 
             lock (service.Gate) service.Protocol = 3;
             await ContentIndexing.Check(); await settings.RefreshIndex();
-            check(settings.ArchivePanel.Visibility == Visibility.Visible && settings.ArchiveRowsForVerification.SequenceEqual([drive + " | off"]) && Left.MatchArchives.Visibility == Visibility.Collapsed && ContentIndexing.WorkerForVerification == null,
-                "ARCS-04: a local drive has a switch that is off, a network share has none, and nothing is read: " + string.Join(" || ", settings.ArchiveRowsForVerification));
-            await settings.AddArchiveFolder(@"\\server\share\folder");
-            check(service.Scopes.Count == 0 && settings.IndexActionStatus.Text.Contains("not on network shares"), "ARCS-04: a folder on a share is refused in words: " + settings.IndexActionStatus.Text);
-            lock (service.Gate) service.RefuseScope = "the store could not be opened";
-            await settings.SetArchives(drive, true);
-            check(settings.IndexActionStatus.Text == "the store could not be opened" && settings.ArchiveSwitchForVerification(drive).IsChecked == false, "ARCS-04: a switch the service refuses says why and goes back: " + settings.IndexActionStatus.Text);
-            lock (service.Gate) service.RefuseScope = null;
-
-            var control = settings.ArchiveSwitchForVerification(drive);
-            control.IsChecked = true; control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            check(settings.ArchivePanel.Visibility == Visibility.Collapsed && settings.ArchiveRowsForVerification.Length == 0 && Left.MatchArchives.Visibility == Visibility.Collapsed && ContentIndexing.WorkerForVerification == null,
+                "ARCS-04: with no local drive in the index nothing is shown and nothing is read: " + string.Join(" || ", settings.ArchiveRowsForVerification));
+            lock (service.Gate) service.Scopes[drive] = false; // the service follows its name index
+            await ContentIndexing.Check(); await settings.RefreshIndex();
+            var pause = settings.ArchivePauseForVerification(drive);
+            check(settings.ArchivePanel.Visibility == Visibility.Visible && settings.ArchiveRowsForVerification.Length == 1 && pause != null, "ARCS-04: every drive the service follows has a row, with nothing to switch on: " + string.Join(" || ", settings.ArchiveRowsForVerification));
             var process = await ArchiveUntil(() => ContentIndexing.WorkerForVerification != null, 10) ? ContentIndexing.WorkerForVerification : null;
             bool exited = process != null && await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(60_000)) != null && process.HasExited;
             var by = service.Archives.ToDictionary(a => Path.GetFileName(a.Path));
@@ -185,17 +178,22 @@ public partial class MainWindow
             await settings.RefreshIndex();
             string row = settings.ArchiveRowsForVerification.Single();
             var chips = ((IEnumerable<SettingsWindow.ServiceChip>)settings.ArchiveChips.ItemsSource).Select(c => c.Text).ToArray();
-            check(row.Contains("| on | 4 of 5 archives read") && row.Contains("254 files inside") && row.EndsWith("Pause") && chips.SequenceEqual(["1 with hidden names", "1 could not be read"]) && ReferenceEquals(settings.ArchiveSwitchForVerification(drive), control),
+            check(row.Contains(" | 4 of 5 archives read") && row.Contains("254 files inside") && row.EndsWith("Pause") && chips.SequenceEqual(["1 with hidden names", "1 could not be read"]) && ReferenceEquals(settings.ArchivePauseForVerification(drive), pause),
                 "ARCS-04: the row shows the progress and what could not be read: " + row + " / " + string.Join(", ", chips));
             settings.ArchivePanel.BringIntoView(); settings.UpdateLayout();
             await S1Verification.Snapshot(settings, root, "archives-settings");
+            lock (service.Gate) service.RefuseScope = "the store could not be opened";
+            pause.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await ArchiveUntil(() => settings.IndexActionStatus.Text == "the store could not be opened", 10);
+            check(settings.IndexActionStatus.Text == "the store could not be opened" && settings.ArchiveRowsForVerification.Single().EndsWith("Pause"), "ARCS-04: a pause the service refuses says why: " + settings.IndexActionStatus.Text);
+            lock (service.Gate) service.RefuseScope = null;
             settings.ArchivePauseForVerification(drive).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             await ArchiveUntil(() => settings.ArchiveRowsForVerification.Single().Contains("Paused") && settings.IndexActionStatus.Text.StartsWith("Paused"), 10);
             check(service.Scopes[drive] && settings.ArchiveRowsForVerification.Single().EndsWith("Resume"), "ARCS-04: Pause stops the reading and offers Resume: " + settings.ArchiveRowsForVerification.Single());
-            check(Left.MatchArchives.Visibility == Visibility.Visible, "ARCS-05: the search box offers archives once a drive is switched on");
-            await settings.SetArchives(drive, false);
-            check(service.Scopes.Count == 0 && settings.ArchiveRowsForVerification.SequenceEqual([drive + " | off"]) && File.Exists(Path.Combine(root, "many.zip")), "ARCS-04: turned off, the lists go and the archives stay");
-            await settings.SetArchives(drive, true); // for the searches that follow
+            check(Left.MatchArchives.Visibility == Visibility.Visible, "ARCS-05: the search box offers archives once a drive's archives are followed");
+            settings.ArchivePauseForVerification(drive).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await ArchiveUntil(() => settings.ArchiveRowsForVerification.Single().EndsWith("Pause"), 10);
+            check(!service.Scopes[drive], "ARCS-04: Resume reads on");
         }
         finally { settings.Close(); }
     }

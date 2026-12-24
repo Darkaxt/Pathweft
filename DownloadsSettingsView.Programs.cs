@@ -37,10 +37,33 @@ internal sealed partial class DownloadsSettingsView
                 var d = new OpenFolderDialog { Title = $"A folder {p.Name} may download into without asking" };
                 if (d.ShowDialog(window) == true && !string.IsNullOrWhiteSpace(d.FolderName)) list.SetFolders(p.Id, all => all.Contains(d.FolderName, StringComparer.OrdinalIgnoreCase) ? all : [.. all, d.FolderName]);
             });
-            add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Margin = new Thickness(22, 2, 0, 6);
-            programsPanel.Children.Add(add);
+            var pattern = Small("Add pattern…", $"Add a folder pattern {p.Name} may use", () => AddPattern(list, p));
+            pattern.Margin = new Thickness(6, 0, 0, 0);
+            programsPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 2, 0, 6), Children = { add, pattern } });
         }
+    }
+
+    /// PROG-12: asked again, with what is wrong, until it can be used or the question is closed.
+    void AddPattern(AllowedPrograms list, AllowedProgram p)
+    {
+        string text = (p.Folders ?? []).FirstOrDefault() ?? "", wrong = null;
+        while (true)
+        {
+            text = AskPattern(p.Name, wrong, text);
+            if (text == null) return;
+            (string kept, wrong) = FolderPattern.Read(text);
+            if (wrong != null) continue;
+            list.SetFolders(p.Id, all => all.Contains(kept, StringComparer.OrdinalIgnoreCase) ? all : [.. all, kept]);
+            return;
+        }
+    }
+
+    string AskPattern(string program, string wrong, string text)
+    {
+#if DEBUG
+        if (AskPatternForVerification != null) return AskPatternForVerification(wrong);
+#endif
+        return PromptDialog.Ask(window, "Folder pattern", (wrong == null ? "" : wrong + "\n\n") + $"{program} may download without asking into every folder this matches, and into the folders inside them. * stands for any part of one folder's name, for example D:\\Staging\\Job-*.", text, "Add");
     }
 
     DockPanel ProgramRow(string text, string action, string name, Action does)
@@ -69,6 +92,7 @@ internal sealed partial class DownloadsSettingsView
     }
 
 #if DEBUG
+    internal Func<string, string> AskPatternForVerification;
     internal string[] ProgramsForVerification => [.. programsPanel.Children.OfType<DockPanel>().Select(r => r.Children.OfType<TextBlock>().First().Text)];
     internal void PressForVerification(string name) => programsPanel.Children.OfType<Panel>().SelectMany(r => r.Children.OfType<Button>()).First(b => AutomationProperties.GetName(b) == name)
         .RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

@@ -8,7 +8,7 @@ namespace FileExplorer;
 /// A program the owner lets add downloads without a review, into these folders only (docs/DOWNLOADS-PROGRAMS.md, PROG-09).
 internal sealed record AllowedProgram(string Id, string Name, string Exe, string KeyHash, string[] Folders, DateTime Allowed)
 {
-    internal bool Covers(string folder) => (Folders ?? []).Any(f => DownloadsAgent.IsInsideAgentFolder(folder, f, out _));
+    internal bool Covers(string folder) => (Folders ?? []).Any(f => f?.Contains('*') == true ? FolderPattern.Covers(f, folder) : DownloadsAgent.IsInsideAgentFolder(folder, f, out _));
 }
 
 /// The list, read at every request, so a change in Settings holds at once. A file that cannot be read allows nobody.
@@ -51,7 +51,7 @@ internal sealed class AllowedPrograms(string file)
 
     static bool ForOneJob(string name) => name.StartsWith('.') || Guid.TryParse(name, out _) || name.Length >= 12 && name.All(char.IsAsciiHexDigit) && name.Any(char.IsAsciiDigit);
 
-    static bool Broad(string folder)
+    internal static bool Broad(string folder)
     {
         var special = new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData,
             Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.Startup, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments }.Select(Environment.GetFolderPath).Append(Path.GetTempPath());

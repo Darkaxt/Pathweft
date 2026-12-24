@@ -2,7 +2,7 @@ using System.IO;
 
 namespace FileExplorer.Search;
 
-// ARCS-03/04/08, Pathweft's side: which drives and folders have their archives listed, and when the worker is started
+// ARCS-03/04/08, Pathweft's side: which drives and folders have their archives listed (the service decides: every one of the name index on a local drive or Google Drive), and when the worker is started
 // for them. ContentIndexing owns the worker and asks here once a minute.
 internal static class ArchiveIndexing
 {
@@ -45,13 +45,6 @@ internal static class ArchiveIndexing
         if (!same) ContentIndexing.RaiseChanged();
     }
 
-    /// Turned on, the service queues the archives there; turned off, it removes their lists. The archives are never touched.
-    internal static async Task Set(string root, bool on)
-    {
-        if (on) await Service.ArchiveScopeAddAsync(root, CancellationToken.None).ConfigureAwait(false);
-        else await Service.ArchiveScopeRemoveAsync(root, CancellationToken.None).ConfigureAwait(false);
-        await Refresh(on).ConfigureAwait(false);
-    }
     internal static async Task Pause(string root, bool paused)
     {
         await Service.ArchiveScopePauseAsync(root, paused, CancellationToken.None).ConfigureAwait(false);

@@ -482,7 +482,6 @@
               <ItemsControl x:Name="ArchiveTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,6,-8,0" AutomationProperties.Name="Archive list figures"/>
               <ItemsControl x:Name="ArchiveChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,4" AutomationProperties.Name="Archives not read in full"/>
               <StackPanel x:Name="ArchiveRows"/>
-              <Button x:Name="ArchiveScopeAdd" Content="Add folder…" HorizontalAlignment="Left" Style="{StaticResource Tab}" Click="ArchiveScopeAdd_Click"/>
             </StackPanel>
           </StackPanel>
         </Border>

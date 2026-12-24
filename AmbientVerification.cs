@@ -21,7 +21,7 @@ public partial class MainWindow
         {
             await VerifyAmbientFinding(root, check);
             await VerifyAmbientBulb(check);
-            await VerifyAmbientPanel(check);
+            await VerifyAmbientPage(check);
             await VerifyAmbientSettings(check);
         }
         finally
@@ -116,14 +116,16 @@ public partial class MainWindow
 
     static MenuItem AmbientItem(ItemsControl menu, string text) => menu.Items.OfType<MenuItem>().First(i => (string)i.Header == text);
 
-    async Task VerifyAmbientPanel(Action<bool, string> check)
+    async Task VerifyAmbientPage(Action<bool, string> check)
     {
         var fake = new FakeLightProgram();
         AmbientClient.UseForVerification(() => fake.Endpoint);
-        int opened = 0;
-        var panel = new AmbientPanel(() => AmbientClient.Shared, () => opened++);
-        HiddenTrialPresentation.Prepare(panel);
-        panel.Chrome.WorkForVerification = new(0, 0, 1920, 1032);
+        await LookForLightsForVerification();
+        int windows = Application.Current.Windows.Count;
+        if (Mode != SpecialMode.None) await ToggleMode(Mode);
+        await ToggleMode(SpecialMode.Lights); await ToggleMode(SpecialMode.Lights); // made, then closed again
+        var panel = LightsPageForVerification;
+        void Picture(string name) => LaptopPicture(panel, (int)Math.Ceiling(panel.ActualWidth), (int)Math.Ceiling(panel.ActualHeight), name);
         async Task Settled() { await AmbientUntil(() => panel.QuietForVerification); await panel.RefreshAsync(); await Dispatcher.InvokeAsync(panel.UpdateLayout, DispatcherPriority.ApplicationIdle); }
         void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         async Task<string> Choose(ItemsControl menu, params string[] path)
@@ -136,17 +138,20 @@ public partial class MainWindow
         }
         try
         {
+            await Settled();
             int before = fake.Snapshots;
             await Task.Delay(1300);
-            check(fake.Snapshots == before, "AMB-09 a closed panel asks nothing");
-            var known = await AmbientClient.Shared.StateAsync();
-            panel.ShowAt(new(900, 1000, 28, 28), known);
-            check(panel.ControlsShownForVerification && panel.RowForVerification("l1") != null && panel.MessageForVerification == null, "AMB-02 the panel opens with the state the bulb knows");
-            check(await AmbientUntil(() => fake.Snapshots >= before + 3), "AMB-09 an open panel asks about once a second");
+            check(fake.Snapshots == before && !panel.IsVisible && PaneArea.IsVisible, "AMB-09 a closed page asks nothing");
+            await ToggleMode(SpecialMode.Performance);
+            Click(LightsCommand); await paneModeWork;
+            check(panel.ControlsShownForVerification && panel.RowForVerification("l1") != null && panel.MessageForVerification == null, "AMB-02 the page opens with the state the bulb knows");
+            check(panel.IsVisible && !PaneArea.IsVisible && !PerformanceMode && Equals(LightsCommand.Tag, "on") && LightsCommand.IsEnabled && (string)LightsCommand.ToolTip == "Back to files" && !TerminalCommand.IsEnabled && !NetworkCommand.IsEnabled
+                && AutomationProperties.GetName(HistoryButton) == "Back to files" && Application.Current.Windows.Count == windows && Window.GetWindow(panel) == this, "AMB-02 the bulb opens a page of the main window in place of the files, as the buttons beside it do, and no window of its own");
+            check(await AmbientUntil(() => fake.Snapshots >= before + 3), "AMB-09 an open page asks about once a second");
             await Settled();
             var (all, desk, keys) = (panel.RowForVerification(null), panel.RowForVerification("l1"), panel.RowForVerification("l3"));
             check(all.Slider.Value == 80 && desk.Value.Text == "90" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2").Root.Visibility == Visibility.Collapsed, "AMB-03 one slider for all lights and one for each connected light, with its level");
-            LaptopPicture((FrameworkElement)panel.Content, (int)panel.ActualWidth, (int)Math.Ceiling(panel.ActualHeight), "ambient-panel", panel.Chrome.Skin.Tint);
+            Picture("ambient-page");
 
             fake.Take(); fake.AnswerDelay = 120;
             for (int v = 90; v >= 10; v -= 2) { desk.Slider.Value = v; if (v % 20 == 0) { _ = panel.RefreshAsync(); await Task.Delay(30); } }
@@ -163,7 +168,7 @@ public partial class MainWindow
             all.Slider.Value = 64; await Settled();
             check(fake.Take().Single() == """{"command":"intensity","target":"master","value":64}""", "AMB-03 the first slider sets all lights");
             fake.Refuse = "device is busy"; keys.Slider.Value = 5; await Settled();
-            check(keys.Slider.Value == 70 && panel.MessageForVerification == "Device is busy.", $"AMB-05 after a refusal the panel says why and shows the true level: {keys.Slider.Value}, {panel.MessageForVerification}");
+            check(keys.Slider.Value == 70 && panel.MessageForVerification == "Device is busy.", $"AMB-05 after a refusal the page says why and shows the true level: {keys.Slider.Value}, {panel.MessageForVerification}");
 
             string pause = await Choose(panel.LightsMenu(), "Turn off for a time", "For 30 minutes");
             check(pause == """{"command":"screen","action":"pause","target":"lighting","mode":"duration","minutes":30}""" && panel.SwitchesForVerification[0].State.Text.StartsWith("Off until ", StringComparison.Ordinal) && panel.MessageForVerification == null,
@@ -185,25 +190,28 @@ public partial class MainWindow
 
             // Review focus: twenty lights, then none.
             fake.SetLights(20); await Settled();
-            double tall = panel.ActualHeight * VisualTreeHelper.GetDpi(panel).DpiScaleY;
-            check(panel.RowForVerification("l20") != null && tall < 1032 && panel.Chrome.PlacedForVerification.Y >= 0, $"AMB-03 twenty lights scroll inside the panel: {tall:0} px tall");
-            LaptopPicture((FrameworkElement)panel.Content, (int)panel.ActualWidth, (int)Math.Ceiling(panel.ActualHeight), "ambient-panel-20", panel.Chrome.Skin.Tint);
+            var last = panel.RowForVerification("l20");
+            last?.Slider.BringIntoView(); await Settled();
+            double edge = last == null ? double.MaxValue : last.Slider.TransformToAncestor(panel).Transform(new Point(last.Slider.ActualWidth, last.Slider.ActualHeight)) is var p && p.X <= panel.ActualWidth ? p.Y : double.MaxValue;
+            check(edge <= panel.ActualHeight, $"AMB-03 with twenty lights the page scrolls to the last one: {edge:0} of {panel.ActualHeight:0}");
+            Picture("ambient-page-20");
             fake.SetLights(0); await Settled();
             check(panel.RowForVerification("l1") == null && panel.RowForVerification(null) != null && panel.ControlsShownForVerification, "AMB-03 no light connected leaves the slider for all and the switches");
 
-            // Review focus: the light program restarts while the panel is open.
+            // Review focus: the light program restarts while the page is open.
             fake.Dispose(); fake = new FakeLightProgram(); await Settled();
-            check(panel.RowForVerification("l3") is { } again && again.Slider.Value == 70 && panel.MessageForVerification == null, "AMB-05 after a restart of the light program the panel goes on with its new pipe");
+            check(panel.RowForVerification("l3") is { } again && again.Slider.Value == 70 && panel.MessageForVerification == null, "AMB-05 after a restart of the light program the page goes on with its new pipe");
             fake.Dispose(); await Settled();
-            check(!panel.ControlsShownForVerification && panel.MessageForVerification == "The light program is not running.", "AMB-05 when the light program ends the panel says so and offers nothing to change");
-            LaptopPicture((FrameworkElement)panel.Content, (int)panel.ActualWidth, (int)Math.Ceiling(panel.ActualHeight), "ambient-panel-gone", panel.Chrome.Skin.Tint);
-            Click(panel.PinForVerification);
-            check(panel.PinnedForVerification && AutomationProperties.GetName(panel.PinForVerification) == "Let the lights panel close", "AMB-05 the panel can be pinned");
-            panel.Hide();
+            check(!panel.ControlsShownForVerification && panel.MessageForVerification == "The light program is not running.", "AMB-05 when the light program ends the page says so and offers nothing to change");
+            Picture("ambient-page-gone");
+            bool waits = LightsCommand.IsVisible;
+            Click(HistoryButton); await paneModeWork;
+            check(waits && !panel.IsVisible && PaneArea.IsVisible && Mode == SpecialMode.None && TerminalCommand.IsEnabled && LightsLitForVerification == null && AutomationProperties.GetName(HistoryButton) == "History",
+                "AMB-05 Back to files leads back, and the bulb goes with the light program only then");
             int asked = fake.Snapshots; await Task.Delay(1300);
-            check(opened == 0 && fake.Snapshots == asked, "AMB-09 a hidden panel asks nothing");
+            check(fake.Snapshots == asked, "AMB-09 a page left again asks nothing");
         }
-        finally { panel.Close(); fake.Dispose(); }
+        finally { if (Mode == SpecialMode.Lights) await ToggleMode(SpecialMode.Lights); fake.Dispose(); }
     }
 
     async Task VerifyAmbientSettings(Action<bool, string> check)

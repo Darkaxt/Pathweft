@@ -92,6 +92,22 @@ internal static partial class DownloadsVerification
             var narrow = new AllowedPrograms(Path.Combine(profile, "allowed-narrow.json"));
             var (one, _) = narrow.Allow(null, "Example", "x.exe", job);
             check(narrow.Allow(one, "Example", "x.exe", jobs).Program.Folders.SequenceEqual([jobs]), "PROG-09 a wider folder takes the place of those inside it");
+            // --- PROG-12: folder patterns ---
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string[] wrong = [@"Job-*", @"D:\*", @"D:\a*", @"D:\Staging", @"D:\Staging\Job-?*", @"D:\Staging\..\Job-*", windows + @"\*", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\*", @"\\?\D:\Job-*", ""];
+            var taken = wrong.Where(t => FolderPattern.Read(t) is not { Pattern: null, Problem.Length: > 0 }).ToArray();
+            check(taken.Length == 0 && FolderPattern.Read(" \"D:/Staging/Job-*\\\" ").Pattern == @"D:\Staging\Job-*" && FolderPattern.Read(@"D:\Job-*").Pattern != null, "PROG-12 a pattern that is too wide or no folder is refused in words: " + string.Join(" | ", taken));
+            string any = Path.Combine(profile, "programs-j*"), far = Path.Combine(profile, "programs-far"), link = Path.Combine(profile, "programs-jlink");
+            Directory.CreateDirectory(far);
+            using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{far}\"") { CreateNoWindow = true, UseShellExecute = false })) made!.WaitForExit(10_000);
+            bool linked = Directory.Exists(link);
+            check(FolderPattern.Covers(any, jobs) && FolderPattern.Covers(any, job) && FolderPattern.Covers(any.ToUpperInvariant(), Path.Combine(profile, "programs-jnew", "x")) && FolderPattern.Covers(Path.Combine(jobs, "*", ".work"), job)
+                && !FolderPattern.Covers(any, far) && !FolderPattern.Covers(any, profile) && !FolderPattern.Covers(any, jobs + @"\..\programs-far") && !FolderPattern.Covers(Path.Combine(profile, "*", "x"), jobs) && linked && !FolderPattern.Covers(any, link) && !FolderPattern.Covers(any, link + @"\x"),
+                $"PROG-12 a pattern covers the folders it matches and what is inside them, not their neighbours, and neither .. nor a link leads out (link made: {linked})");
+            if (linked) Directory.Delete(link);
+            list.SetFolders(list.List()[0].Id, _ => [any]);
+            var jobThree = await Ask(Submit("job-3", [web.At("/programs/two.bin")], jobKey, folder: Path.Combine(profile, "programs-jnext", "0a1b", "y")));
+            check(jobThree.Exit == 0 && reviews == jobAsked, "PROG-12 a job in a new folder the pattern matches is added without a review: " + jobThree.Say.ToJsonString());
             list.Remove(list.List()[0].Id);
 
             // --- PROG-09, PROG-10: allowed ---
@@ -232,6 +248,16 @@ internal static partial class DownloadsVerification
         if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-programs");
         view.PressForVerification(@"Example may no longer use C:\DownloadsTest\Example");
         var noFolder = view.ProgramsForVerification;
+        const string pattern = @"C:\DownloadsTest\Job-*";
+        string said = null;
+        int turn = 0;
+        view.AskPatternForVerification = wrong => { said ??= wrong; return ++turn switch { 1 => @"C:\*", 2 => pattern, _ => null }; };
+        view.PressForVerification("Add a folder pattern Example may use");
+        view.PressForVerification("Add a folder pattern Example may use");
+        check(turn == 3 && said?.StartsWith("It would open too much", StringComparison.Ordinal) == true && view.ProgramsForVerification.SequenceEqual(["Example", pattern]) && list.List()[0].Folders.SequenceEqual([pattern]),
+            "PROG-12 a pattern typed in Settings is asked for again while it is too wide, and then listed; a closed question changes nothing: " + said);
+        view.AskPatternForVerification = null;
+        if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-pattern");
         view.PressForVerification("Remove Example from the allowed programs");
         check(hidden && shown.SequenceEqual(["Example", @"C:\DownloadsTest\Example"]) && noFolder.SequenceEqual(["Example"]) && view.ProgramsForVerification.Length == 0 && list.List().Length == 0,
             "PROG-09 Settings lists the allowed programs with their folders only while there is one, and Remove takes both away: " + string.Join("; ", shown));

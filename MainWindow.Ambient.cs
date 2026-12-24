@@ -6,17 +6,18 @@ using FileExplorer.Ambient;
 
 namespace FileExplorer;
 
-// AMB-02 (docs/AMBIENT.md): the light bulb in the toolbar, there only while the light program runs.
+// AMB-02 (docs/AMBIENT.md): the light bulb in the toolbar, there only while the light program runs, and its page (a special mode, PerformanceWindow.cs).
 public partial class MainWindow
 {
     const long LightsLookEvery = 15_000;
-    AmbientPanel lightsPanel;
+    AmbientPage lightsPage;
     long lightsLooked;
-    bool lightsLooking, lightsLit;
+    bool lightsLooking, lightsLit, lightsVisible;
+    string lightsTip = "Lights";
     AmbientState lightsState;
 
 #if DEBUG
-    internal AmbientPanel LightsPanelForVerification => lightsPanel;
+    internal AmbientPage LightsPageForVerification => lightsPage;
     internal Task LookForLightsForVerification() => LookForLightsAsync(true);
     internal bool? LightsLitForVerification => LightsCommand.Visibility == Visibility.Visible ? lightsLit : null;
 #endif
@@ -24,7 +25,6 @@ public partial class MainWindow
     void SetUpLights()
     {
         Activated += (_, _) => _ = LookForLightsAsync(false);
-        Closed += (_, _) => lightsPanel?.Close();
     }
 
     async Task LookForLightsAsync(bool now)
@@ -39,27 +39,45 @@ public partial class MainWindow
     void ShowLightBulb(AmbientState state)
     {
         lightsState = state;
-        LightsCommand.Visibility = state == null ? Visibility.Collapsed : Visibility.Visible;
+        LightsCommand.Visibility = state == null && !lightsVisible ? Visibility.Collapsed : Visibility.Visible; // while its page is open the bulb leads back
         if (state == null) return;
         lightsLit = state.Lit;
         LightsImage.SetResourceReference(Image.SourceProperty, state.Lit ? "CommandIcon.Lights" : "CommandIcon.LightsOff");
-        string tip = state.Lit ? "Lights: on" : state.Screen.Lights.Active ? "Lights: " + char.ToLowerInvariant(state.LightsSay[0]) + state.LightsSay[1..] : "Lights: off";
+        lightsTip = state.Lit ? "Lights: on" : state.Screen.Lights.Active ? "Lights: " + char.ToLowerInvariant(state.LightsSay[0]) + state.LightsSay[1..] : "Lights: off";
+        ShowLightsTip();
+    }
+
+    void ShowLightsTip()
+    {
+        string tip = lightsVisible ? "Back to files" : lightsTip;
         LightsCommand.ToolTip = tip;
         AutomationProperties.SetName(LightsCommand, tip);
     }
 
-    void Lights_Click(object sender, RoutedEventArgs e)
+    async void Lights_Click(object sender, RoutedEventArgs e) => await ModeClick(SpecialMode.Lights);
+
+    void OpenLights()
     {
-        if (lightsPanel is { IsVisible: true }) { lightsPanel.Hide(); return; }
-        // The click that closed the panel by taking the focus must not open it again.
-        if (lightsPanel != null && Environment.TickCount64 - lightsPanel.HiddenAt < 300) return;
-        if (lightsPanel == null)
+        if (lightsPage == null)
         {
-            lightsPanel = new AmbientPanel(() => AmbientClient.Shared, () => { OpenSettings(); settingsWindow?.SelectLights(); });
-            lightsPanel.Seen += ShowLightBulb;
+            lightsPage = new AmbientPage(() => AmbientClient.Shared, () => { OpenSettings(); settingsWindow?.SelectLights(); });
+            lightsPage.Seen += ShowLightBulb;
+            var area = (Grid)StatsRow.Parent;
+            Grid.SetRow(lightsPage, 0);
+            area.Children.Add(lightsPage);
+            void Inset() => lightsPage.CaptionInset = CaptionButtons.ActualWidth + 8;
+            CaptionButtons.SizeChanged += (_, _) => Inset();
+            Inset();
         }
-        var from = LightsCommand.PointToScreen(new Point());
-        var to = LightsCommand.PointToScreen(new Point(LightsCommand.ActualWidth, LightsCommand.ActualHeight));
-        lightsPanel.ShowAt(new((int)from.X, (int)from.Y, Math.Max(1, (int)(to.X - from.X)), Math.Max(1, (int)(to.Y - from.Y))), lightsState);
+        lightsVisible = true;
+        lightsPage.Open(lightsState);
+    }
+
+    void CloseLights()
+    {
+        lightsVisible = false;
+        ShowLightBulb(lightsState);
+        ArrangeStats(); // the files are back before they take the keyboard
+        active?.FocusList();
     }
 }

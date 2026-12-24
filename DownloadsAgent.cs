@@ -41,11 +41,7 @@ internal static class DownloadsAgent
             return true;
         }
 
-        if (HasTrailingDotOrSpaceSegment(candidateFolder)) return false;
-        string candFull = DownloadsClient.FullOrNull(candidateFolder);
-        // Windows takes a \\?\ or \\.\ path as given, dot segments included, so it is never treated as inside.
-        if (candFull == null || candFull.StartsWith(@"\\?\", StringComparison.Ordinal) || candFull.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
-        string candReal = ResolveRealDirectory(candFull);
+        string candReal = RealCandidate(candidateFolder, out string candFull);
         if (candReal == null) return false;
 
         bool inside = candReal.Equals(agentReal, StringComparison.OrdinalIgnoreCase)
@@ -53,6 +49,17 @@ internal static class DownloadsAgent
         if (!inside) return false;
         targetDir = candFull;
         return true;
+    }
+
+    /// The real path of a folder a program names, or null when the name itself is not to be trusted.
+    internal static string RealCandidate(string candidateFolder, out string full)
+    {
+        full = null;
+        if (HasTrailingDotOrSpaceSegment(candidateFolder)) return null;
+        full = DownloadsClient.FullOrNull(candidateFolder);
+        // Windows takes a \\?\ or \\.\ path as given, dot segments included, so it is never treated as inside.
+        if (full == null || full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal)) return null;
+        return ResolveRealDirectory(full);
     }
 
     static bool HasTrailingDotOrSpaceSegment(string rawPath)

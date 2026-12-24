@@ -1,4 +1,4 @@
-// AMB-03 to AMB-05 (docs/AMBIENT.md): the light bulb's panel, after OpenRGB-Ambient's intensity mixer (OfficeLightController.h) and tray menu.
+// AMB-02 to AMB-05 (docs/AMBIENT.md): the light bulb's page in the main window, after OpenRGB-Ambient's intensity mixer (OfficeLightController.h) and tray menu.
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -6,11 +6,10 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using FileExplorer.Thermals;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientPanel : Window
+internal sealed class AmbientPage : Border
 {
     const string AllLights = "\0all"; // no light has this id
     internal static readonly int[] PauseMinutes = [1, 5, 15, 30, 60, 180, 360, 720, 1440];
@@ -35,20 +34,18 @@ internal sealed class AmbientPanel : Window
     readonly Dictionary<string, LevelRow> rows = [];
     readonly Dictionary<string, int> pending = [];
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly StackPanel lights = new(), switches = new() { Margin = new(20, 8, 12, 8) };
-    readonly ScrollViewer lightsScroll;
-    readonly StackPanel body = new();
-    readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(20, 4, 20, 12), Visibility = Visibility.Collapsed };
-    readonly Button pin;
-    bool pinned;
+    readonly StackPanel lights = new(), switches = new();
+    readonly WrapPanel body = new();
+    readonly DockPanel head = new() { MinHeight = 34 };
+    readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
     string sending, refused, unreachable;
     bool filling, reading;
     int busy, changes; // changes: a state asked for before a change must not be shown after it
 
-    internal FlyoutChrome Chrome { get; }
     internal AmbientState State { get; private set; }
-    internal long HiddenAt { get; private set; }
+    /// Room for the window's own buttons, which lie over the page's upper right corner.
+    internal double CaptionInset { set => head.Margin = new(0, 0, Math.Max(0, value), 8); }
     /// Told every state read, null when the light program is gone.
     internal event Action<AmbientState> Seen;
 
@@ -57,70 +54,72 @@ internal sealed class AmbientPanel : Window
     internal SwitchRow[] SwitchesForVerification => [lightsSwitch, screenSwitch, awakeSwitch];
     internal string MessageForVerification => message.Visibility == Visibility.Visible ? message.Text : null;
     internal bool ControlsShownForVerification => body.Visibility == Visibility.Visible;
-    internal Button PinForVerification => pin;
-    internal bool PinnedForVerification => pinned;
     internal bool QuietForVerification => busy == 0 && sending == null && pending.Count == 0;
 #endif
 
-    internal AmbientPanel(Func<AmbientClient> client, Action openSettings)
+    internal AmbientPage(Func<AmbientClient> client, Action openSettings)
     {
         this.client = client;
-        Chrome = new FlyoutChrome(this);
-        Width = 380;
-        SizeToContent = SizeToContent.Height;
-        Title = "Pathweft lights";
+        SetResourceReference(StyleProperty, "StatCard");
+        Padding = new(16, 12, 16, 14);
+        Visibility = Visibility.Collapsed;
+        AutomationProperties.SetName(this, "Lights");
 
-        var head = new DockPanel { Margin = new(20, 10, 10, 0) };
-        pin = IconButton("\uE718", "Keep the lights panel open", "Keep open");
-        pin.Click += (_, _) => Pin(!pinned);
-        DockPanel.SetDock(pin, Dock.Right);
-        head.Children.Add(pin);
-        var settings = IconButton("\uE713", "Open the Lights settings", "Settings, Lights");
-        settings.Click += (_, _) => { if (!pinned) Hide(); openSettings(); };
+        var settings = new Button { Content = "Settings", VerticalAlignment = VerticalAlignment.Center };
+        settings.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(settings, "Open the Lights settings");
+        settings.Click += (_, _) => openSettings();
         DockPanel.SetDock(settings, Dock.Right);
         head.Children.Add(settings);
-        head.Children.Add(Words("Lights", 15));
+        var title = Words("Lights", 18);
+        title.FontWeight = FontWeights.SemiBold;
+        head.Children.Add(title);
 
         var all = NewRow(AllLights, "All lights");
-        all.Root.Margin = new(12, 6, 20, 6);
-        lightsScroll = new ScrollViewer { Content = lights, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         lightsSwitch = NewSwitch("Lights", LightsMenu);
         screenSwitch = NewSwitch("Warm screen", ScreenMenu);
         awakeSwitch = NewSwitch("Keep awake", AwakeMenu);
-        foreach (var part in new UIElement[] { all.Root, Line(lightsScroll), Line(switches) }) body.Children.Add(part);
+        var levels = Card("Brightness", all.Root, lights);
+        var states = Card("On and off", switches);
+        body.Children.Add(levels); body.Children.Add(states);
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        Content = new StackPanel { Children = { head, body, message } };
+        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        // two cards side by side where there is room, one under the other in a narrow window
+        scroll.SizeChanged += (_, e) =>
+        {
+            double room = Math.Max(0, e.NewSize.Width - 14);
+            bool two = room >= 760;
+            levels.Width = states.Width = Math.Min(640, two ? (room - 12) / 2 : room);
+            levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
+        };
+        DockPanel.SetDock(head, Dock.Top);
+        Child = new DockPanel { Children = { head, scroll } };
 
-        poll.Tick += (_, _) => _ = RefreshAsync();
-        Deactivated += (_, _) => { if (IsVisible && !pinned) Hide(); };
+        poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { poll.Start(); _ = RefreshAsync(); }
-            else { poll.Stop(); HiddenAt = Environment.TickCount64; }
+            else poll.Stop();
         };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Hide(); e.Handled = true; } };
     }
 
-    /// known: the last state read, shown until the panel has asked itself.
-    internal void ShowAt(System.Drawing.Rectangle at, AmbientState known)
+    /// known: the last state read, shown until the page has asked itself.
+    internal void Open(AmbientState known)
     {
         refused = unreachable = null;
         State = known;
         ShowState();
-        double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
-        double room = System.Windows.Forms.Screen.FromRectangle(at).WorkingArea.Height / scale;
-        lightsScroll.MaxHeight = Math.Max(120, Math.Min(480, room - 330));
-        Chrome.Show(at);
     }
 
-    void Pin(bool on)
+    static Border Card(string heading, params UIElement[] parts)
     {
-        pinned = on;
-        var icon = (TextBlock)pin.Content;
-        icon.Text = on ? "\uE77A" : "\uE718";
-        icon.SetResourceReference(TextBlock.ForegroundProperty, on ? "Accent" : "Palette.E8EEF6");
-        pin.ToolTip = on ? "Close with the next click elsewhere" : "Keep open";
-        AutomationProperties.SetName(pin, on ? "Let the lights panel close" : "Keep the lights panel open");
+        var words = new TextBlock { Text = heading };
+        words.SetResourceReference(StyleProperty, "AuxiliaryHeading");
+        var stack = new StackPanel { Children = { words } };
+        foreach (var part in parts) stack.Children.Add(part);
+        var card = new Border { Child = stack, VerticalAlignment = VerticalAlignment.Top };
+        card.SetResourceReference(StyleProperty, "AuxiliaryCard");
+        return card;
     }
 
     static TextBlock Icon(string glyph, double size)
@@ -146,18 +145,11 @@ internal sealed class AmbientPanel : Window
         return button;
     }
 
-    static Border Line(UIElement child)
-    {
-        var line = new Border { BorderThickness = new(0, 1, 0, 0), Child = child };
-        line.SetResourceReference(Border.BorderBrushProperty, "Flyout.Line");
-        return line;
-    }
-
     LevelRow NewRow(string id, string name)
     {
         var row = new LevelRow
         {
-            Root = new Grid { Margin = new(12, 4, 20, 4) }, Name = Words(name, 12), Value = Words("", 12), Mute = IconButton("\uEA80", "", null),
+            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12), Value = Words("", 12), Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
         };
         foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), new GridLength(40) }) row.Root.ColumnDefinitions.Add(new() { Width = width });
@@ -355,7 +347,6 @@ internal sealed class AmbientPanel : Window
                 row.Root.Visibility = light.Online ? Visibility.Visible : Visibility.Collapsed;
                 SetLevel(light.Id, light.Level);
             }
-            ((UIElement)lightsScroll.Parent).Visibility = State.Levels.Lights.Any(l => l.Online) ? Visibility.Visible : Visibility.Collapsed;
             lightsSwitch.State.Text = State.LightsSay;
             screenSwitch.State.Text = State.Screen.Say;
             awakeSwitch.State.Text = State.Awake.Say;

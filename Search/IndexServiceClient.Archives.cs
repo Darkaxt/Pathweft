@@ -15,8 +15,6 @@ internal sealed record ArchivedHit(long Id, string Path, string Stored, long? In
 // ARCS-01..08: archive contents, protocol 3 (docs/index-service/PROTOCOL.md "Version 3").
 internal sealed partial class IndexServiceClient
 {
-    internal Task ArchiveScopeAddAsync(string path, CancellationToken token) => Command(new { op = "archive_scope_add", path }, token);
-    internal Task ArchiveScopeRemoveAsync(string path, CancellationToken token) => Command(new { op = "archive_scope_remove", path }, token);
     internal Task ArchiveScopePauseAsync(string path, bool paused, CancellationToken token) => Command(new { op = "archive_scope_pause", path, paused }, token);
 
     /// Null when the service is absent.

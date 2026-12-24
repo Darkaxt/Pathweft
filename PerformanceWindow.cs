@@ -21,12 +21,13 @@ public partial class MainWindow
     // stay; a card opens its view in the main pane and Back returns to the files with the cards kept;
     // the button again leads back to the folder statistics. While only the cards show, the
     // toolbar works as in plain browsing (another mode's button switches modes); while a mode's view
-    // replaces the files, every other toolbar command is disabled (ShowAnalysis).
-    internal enum SpecialMode{None,Performance,Network,Maintenance}
-    static readonly SpecialMode[] SpecialModes={SpecialMode.Performance,SpecialMode.Network,SpecialMode.Maintenance};
-    SpecialMode Mode=>maintenanceVisible?SpecialMode.Maintenance:active==null?SpecialMode.None
+    // replaces the files, every other toolbar command is disabled (ShowAnalysis). Lights has no cards:
+    // its button opens the page at once, and the button or Back to files leads back.
+    internal enum SpecialMode{None,Performance,Network,Maintenance,Lights}
+    static readonly SpecialMode[] SpecialModes={SpecialMode.Performance,SpecialMode.Network,SpecialMode.Maintenance,SpecialMode.Lights};
+    SpecialMode Mode=>maintenanceVisible?SpecialMode.Maintenance:lightsVisible?SpecialMode.Lights:active==null?SpecialMode.None
         :performanceModes.GetValueOrDefault(active)?SpecialMode.Performance:networkModes.GetValueOrDefault(active)?SpecialMode.Network:SpecialMode.None;
-    Button ModeCommand(SpecialMode mode)=>mode switch{SpecialMode.Performance=>PerformanceCommand,SpecialMode.Network=>NetworkCommand,SpecialMode.Maintenance=>MaintenanceCommand,_=>null};
+    Button ModeCommand(SpecialMode mode)=>mode switch{SpecialMode.Performance=>PerformanceCommand,SpecialMode.Network=>NetworkCommand,SpecialMode.Maintenance=>MaintenanceCommand,SpecialMode.Lights=>LightsCommand,_=>null};
     static string ModeLabel(SpecialMode mode)=>mode switch{SpecialMode.Performance=>"Show performance",SpecialMode.Network=>"Show network",_=>"Show maintenance"};
     void InitializePerformance()
     {
@@ -84,9 +85,11 @@ public partial class MainWindow
         {
         var from=Mode;bool opening=mode==SpecialMode.Maintenance&&from!=mode;
         if(from==SpecialMode.Maintenance)work=CloseMaintenance();
+        if(from==SpecialMode.Lights)CloseLights();
         if(active!=null){performanceModes[active]=false;networkModes[active]=false;}
         performance.Select(-1);
         if(opening){EnsureMaintenance();maintenanceVisible=true;}
+        else if(mode==SpecialMode.Lights){if(from!=mode)OpenLights();}
         else if(mode!=from&&active!=null)(mode==SpecialMode.Performance?performanceModes:networkModes)[active]=true;
         RefreshPerformance();ArrangeStats();
         if(opening)work=OpenMaintenance();
@@ -103,12 +106,13 @@ public partial class MainWindow
         Motion.SetShown(performance,!maintenanceVisible&&(PerformanceMode||NetworkMode)&&IsVisible&&WindowState!=WindowState.Minimized);
         ShowAnalysis();
     }
-    bool AnalysisVisible=>maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&(PerformanceMode||NetworkMode);
+    bool AnalysisVisible=>lightsVisible||maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&(PerformanceMode||NetworkMode);
     void ShowAnalysis()
     {
         UpdateHistoryButton();
         if(performance==null)return;
-        bool show=AnalysisVisible&&!maintenanceVisible;
+        bool show=AnalysisVisible&&!maintenanceVisible&&!lightsVisible;
+        if(lightsPage!=null)lightsPage.Visibility=lightsVisible?Visibility.Visible:Visibility.Collapsed;
         performance.Analysis.Visibility=show?Visibility.Visible:Visibility.Collapsed;
         PaneArea.Visibility=AnalysisVisible?Visibility.Collapsed:Visibility.Visible;
         HiddenToggle.Visibility=Visibility.Visible;
@@ -123,6 +127,7 @@ public partial class MainWindow
         {
             var button=ModeCommand(mode);bool on=Mode==mode;
             button.Tag=on?"on":null;AutomationProperties.SetItemStatus(button,on?"On":"Off");
+            if(mode==SpecialMode.Lights){ShowLightsTip();continue;}
             string label=on?"Show folder statistics":ModeLabel(mode);button.ToolTip=label;AutomationProperties.SetName(button,label);
         }
         UpdateSpaceCommandState();
@@ -144,6 +149,7 @@ public partial class MainWindow
     // Back to files keeps the mode's cards: Maintenance collapses its category, the analyses deselect.
     void BackToFiles()
     {
+        if(lightsVisible){_=ModeClick(SpecialMode.Lights);return;}
         if(maintenanceVisible&&maintenance?.Expanded==true)maintenance.GoBack();
         // Audit issue 116: Select(-1) puts the keyboard back on the card when it was in the panel; the files take it.
         else{performance?.Select(-1);active?.FocusList();}

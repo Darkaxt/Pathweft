@@ -24,11 +24,12 @@ lists archives after the files waiting for content. It takes one archive at a ti
 for two seconds, sends batches the service accepts, and stops when nothing is due. Pathweft starts it when the number
 waiting changes, and at most every ten minutes while it does not.
 
-**ARCS-04 Settings.** Settings → File index → Files inside archives: a switch for every local drive and for Google
-Drive, off at first, and Add folder… for a single folder. Network shares, network drives and Tresorit have none. While a
-switch is on: progress, what could not be read, an error in words, Pause and Resume. Turning it off removes the lists.
+**ARCS-04 Settings.** Settings → File index → Files inside archives: a card for every local drive and folder
+of the file index, Google Drive included, with progress, what could not be read, an error in words, Pause and Resume.
+There is nothing to switch on: archives follow the file index (owner, 2026-12-24: "the archives are just paths following
+the same general logic"). Network shares, network drives and Tresorit are left out.
 
-**ARCS-05 Search.** The search box gets one more option once a drive or folder is switched on: files only (as before),
+**ARCS-05 Search.** The search box gets one more option once the archives of a drive are followed: files only (as before),
 also inside archives, only inside archives. Saved searches keep it. `crc32:` and `blake2sp:` search inside archives
 by themselves. A result names the archive in its folder, and shows size and time like any file. A result whose archive
 is gone from the disk is left out, like any other.
