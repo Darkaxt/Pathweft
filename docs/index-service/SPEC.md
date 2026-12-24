@@ -86,6 +86,12 @@ that finds a change resets the folder to 15 minutes; a subfolder whose entry
 changed is checked at once (owner, 2026-11-18: "make it learn how often a branch
 is updated and refresh that path ... by a minimum of 15 minutes and a maximun of 6
 hours").
+An open file that grows produces no notification on
+Google Drive (measured 2026-12-24), so a folder where a file was added or changed
+size, or where a scan finds a file modified in the last 10 minutes, is also
+listed again after 5 seconds, then at doubling gaps: at most 30 seconds while its
+files change size, and let go after four looks without growth. At most 256
+folders per root are followed this way; only their listings are read.
 After a service restart the first scan still runs from scratch (owner, 2026-11-18:
 "lets assume that challenge, delayed update for cloud services after a restart.
 As long as we can monitor updates while running").
@@ -93,7 +99,9 @@ As long as we can monitor updates while running").
 return its entries, and queries stay responsive while it scans. While running,
 files created, modified, renamed and deleted below a folder root, and a folder
 created with content, are reflected in queries within seconds without a rescan.
-A change that produces no notification is picked up by the folder's scheduled
+A file that grows without notifications is at most a minute behind while it grows
+(if the listing shows its size), and its folder is not listed again this way once
+it is quiet. Any other change that produces no notification is picked up by the folder's scheduled
 check: within 15 minutes for a folder that changed recently, within 6 hours at
 most.
 

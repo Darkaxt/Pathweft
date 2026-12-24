@@ -19,6 +19,7 @@ is recorded in SPEC.md.
 | IS11 memory reclaim | Owner direction 2026-12-13: reuse dead NTFS record slots, compact names sooner and trim the compacted arena, report the memory breakdown in `status` | IDX-10 (bounded while running) | Unit tests and release build through the gate; installed service breakdown and log after Pathweft's release |
 | IS12 QA remainder | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"): every Gemini QA finding not fixed in IS11, each verified against the code first | IDX-02..08, IDX-10, IDX-15..19 | Unit tests and release build through the gate; installed service after Pathweft's release |
 | IS13 name garbage in status | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"); found by the IS11 part-2 check: names freed from the shared part are not observable | IDX-10 (bounded while running, observable) | Unit tests and release build through the gate; installed `status` after Pathweft's release |
+| IS14 growing files | Pathweft thread request 2026-12-24: a followed folder's size stays behind while a file in it grows | IDX-03 (growing files) | Unit tests and release build through the gate; private console instance on a folder with growing files; installed service after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -38,7 +39,8 @@ is recorded in SPEC.md.
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
 | IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
-| IS13 | BLOCKED (external: Pathweft's release of this commit and the owner's install; then the read-only installed `status` check) | – | – | IS13 record below |
+| IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
+| IS14 | ACTIVE: verified before release, awaiting the Pathweft audit and release | Installed check after the release | – | IS14 record below |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -775,5 +777,66 @@ process trees verified exited. The new `pwindex status` against the
 installed 1.1.216 service (read-only) parses its status and prints 0 for the
 new field, as documented for older services.
 
-Remaining for IS13: Pathweft's release of this commit, the owner's install,
-then the read-only `status` check that the new field is reported per store.
+Released in Pathweft 1.1.221 (tag v1.1.221 = 6f6790b, merge f5b8018).
+
+Installed check (2026-12-23, read-only): the installed pathweft-indexd.exe is
+sha256 3C5508BF..., the build retained by Pathweft for 1.1.263, whose release
+v1.1.264 contains 2be7ee9. After 11,085 s up, `pwindex status` prints the
+field for every store: C: up to 0.5 MB, D: up to 0.2 MB, the others 0.0 MB.
+Verdict: PASS.
+
+That build also has d6f7dc9 (unreadable-file list pruning and measurement
+tests), committed on codex/s8-native-delivery and not on index-service:
+bring it into index-service before the next change here.
+
+From 2026-12-23 (owner's delegation standard): work here ends at a verified
+commit on index-service reported to the Pathweft thread, which audits,
+merges and releases it.
+
+## IS14 record (2026-12-24): growing files in followed folders
+
+Cause, measured read-only on the owner's Google Drive (same notification
+filter as the service, folder listings alongside): in 150 s, 11 open files
+changed size in every listing (75 each) and produced no notification at all.
+The index was 100 to 150 MB behind on each. New small files did notify. The
+service listed such a folder again only when something else in it notified or
+its scheduled check came (15 minutes or more).
+
+Source: `relist` reports folders where a file was added or changed size;
+`sched::Growing` has them listed again after 5 s, at gaps doubling to 30 s
+while files change size, and lets them go after four looks without growth
+(at most 256 folders per root, 64 per pass). A scan seeds it with folders
+holding a file modified in the last 10 minutes. d6f7dc9 came in with the
+merge of origin/main.
+
+Ruling: four quiet looks (75 s after an added file, 3.5 minutes after growth)
+instead of two equal listings - a paused transfer resumes without a
+notification - costs two short listings per changed folder.
+
+Review Focus: a transfer paused longer than the quiet looks (falls back to
+the 15-minute check); a bulk copy of many folders (cap; real growth takes the
+place of merely new files); a share whose server reports an open file's size
+only on close (the listing cannot show it); constant changes elsewhere on the
+root (growing folders are listed before the notifications are applied).
+
+Not covered, found on the way: on NTFS volumes (USN journal) an open growing
+file also keeps its old size until it is closed, in the index and in the
+Windows folder listing alike (measured on D: with an owned file: 0 bytes for
+30 s, exact 2 s after closing). Reported to the Pathweft thread.
+
+Gate (ticket 53259ebb, renewed from 40ba5ff7): attempts 1 (unit tests) and 2
+(release build) passed; the end-to-end run then showed the first look after a
+scan coming at 30 s instead of 5 s, because a folder counted once per recent
+file. Corrected with a test: attempt 4 unit tests (63 library, 49 service, 3
+ignored) and attempt 3 release build passed; process trees verified exited.
+
+End to end (release build, private console instance following only a folder
+with 4 growing files on the same drive, 60 s): looks 5, 10, 20 and 30 s
+apart, at most 17 s behind; the installed service was 560 to 645 MB behind on
+that folder. The earlier build, over 100 s with 30 s gaps, was at most 25 s
+behind.
+
+Not observed: one of those large files being closed. All 11 were still
+growing after 15 minutes. That the size is exact within 30 s of the last
+growth rests on the unit test. Growth on T: and the network share was not
+measured.
