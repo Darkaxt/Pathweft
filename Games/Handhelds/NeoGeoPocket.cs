@@ -25,7 +25,7 @@ internal sealed class NeoGeoPocket : IGameFormat
 
         return new GameInfo(console, title)
             .With("Product code", productCode)
-            .With("Version", $"v{ver}")
+            .With("Version", GameText.Revision(ver))
             .With("Publisher", isSnk ? "SNK" : null);
     }
 }

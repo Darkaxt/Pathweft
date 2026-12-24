@@ -222,19 +222,26 @@ public partial class PaneView : UserControl
     // CORE-54: until when a drive is not asked again: while a question is unanswered, and for a second after a slow answer. A selection
     // of a hundred archives on a cloud drive would otherwise hold the window a hundred times.
     static readonly ConcurrentDictionary<string, long> notAsked = new(StringComparer.OrdinalIgnoreCase);
+    // Folders with an archive's name, as last answered: they stay folders while their drive is not asked.
+    static readonly ConcurrentDictionary<string, bool> namedLikeOne = new(StringComparer.OrdinalIgnoreCase);
     static bool ArchiveThere(string path)
     {
         if (confirmed is var last && last.Path == path && Environment.TickCount64 - last.At < 1000) return true;
         if (Dispatcher.FromThread(Thread.CurrentThread) == null) return File.Exists(path); // a worker waits for the real answer
         string drive = System.IO.Path.GetPathRoot(path) ?? "";
-        if (notAsked.TryGetValue(drive, out long until) && Environment.TickCount64 < until) return true;
+        if (notAsked.TryGetValue(drive, out long until) && Environment.TickCount64 < until) return !namedLikeOne.ContainsKey(path);
         notAsked[drive] = long.MaxValue;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         bool there = BrowsedPath.Ask(() =>
         {
-            try { return File.Exists(path); }
+            try
+            {
+                bool file = File.Exists(path);
+                if (file) namedLikeOne.TryRemove(path, out _); else namedLikeOne[path] = true;
+                return file;
+            }
             finally { notAsked[drive] = clock.ElapsedMilliseconds > 5 ? Environment.TickCount64 + 1000 : 0; }
-        }, true);
+        }, !namedLikeOne.ContainsKey(path));
         if (there) confirmed = new(path, Environment.TickCount64);
         return there;
     }

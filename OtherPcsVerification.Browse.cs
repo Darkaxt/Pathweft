@@ -203,8 +203,15 @@ public partial class MainWindow
             clock.Restart();
             inside = Left.Items.Count(e => PaneView.ArchiveOf(e.Path) != null);
             check(clock.ElapsedMilliseconds < 1200 && inside == 150, $"CORE-54: with 60 ms for each answer it waits {clock.ElapsedMilliseconds} ms");
+            string named = Directory.CreateDirectory(Path.Combine(many, "a folder.zip")).FullName;
+            await Task.Delay(1100);
+            bool first = PaneView.IsVirtual(named), again = PaneView.IsVirtual(named);
+            BrowsedPath.SlowForVerification = () => Thread.Sleep(700);
+            await Task.Delay(1100);
+            bool late = PaneView.IsVirtual(named);
+            check(!first && !again && !late, $"CORE-54: a folder named like an archive stays a folder while its drive is not asked again ({first}, {again}, {late})");
             BrowsedPath.SlowForVerification = null;
-            await Task.Delay(900);
+            await Task.Delay(1900);
 
             // Whether an archive can be changed is found by reading it: on a cloud drive that is left until it is opened.
             var row = Left.Items.First(e => !e.IsDir);

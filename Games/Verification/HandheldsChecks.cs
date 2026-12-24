@@ -251,6 +251,7 @@ internal static class HandheldsChecks
         check(info is { Console: "Neo Geo Pocket Color", Title: "TEST GAME" }, "NGPC good");
         check(Row(info, "Product code") == "1234", "NGPC code");
         check(Row(info, "Publisher") == "SNK", "NGPC publisher");
+        check(Row(info, "Version") == "Revision 1", "NGPC version");
         check(fmt.Read(new MemBytes(buf[..16]), "cut.ngc") is null, "NGPC truncated");
         check(fmt.Read(new MemBytes(new byte[0x100]), "fake.ngp") is null, "NGP wrong type");
     }
