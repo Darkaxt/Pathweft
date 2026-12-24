@@ -299,7 +299,7 @@ sealed class HeaderWindow(ArchiveSource source, int size)
             source.Check();
             if (count > buffer.Length) buffer = new byte[count];
             filled = 0; start = at;
-            filled = source.ReadAt(at, buffer);
+            filled = source.ReadAt(at, buffer.AsSpan(0, Math.Max(count, size))); // one long header must not make every later read as long
             if (filled < count) throw new ArchiveDamagedException("The archive ends in the middle of its list.");
         }
         return buffer.AsSpan((int)(at - start), count);
