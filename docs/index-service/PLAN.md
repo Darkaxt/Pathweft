@@ -177,6 +177,11 @@ Gate (ticket a4e6245d, renewed from dce58844): attempt 1 failed to compile
 wrong expectations in the new tests; attempt 5 unit tests (63 library, 66
 service, 3 ignored) and attempt 6 release build passed.
 
+Split afterwards for the audit's size limits, by moving code only: `archives.rs`
+into the store, `archives/entries.rs` and `archives/memory.rs`; `query.rs` gave
+up `query/archives.rs` and `query/dates.rs`. The unit tests ran again; the end to
+end run below is from before the split.
+
 End to end (release build, private console instance over 1.55 million files,
 reference lister, a million entries of real zip files):
 - 150 random zips (21,515 entries) compared with Python's zipfile by stored path,

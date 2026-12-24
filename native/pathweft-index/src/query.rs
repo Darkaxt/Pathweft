@@ -6,12 +6,20 @@
 //! never waits for a whole query.
 
 use crate::magic;
-use crate::protocol::{ArchiveMode, ArchiveSum, Hit, QueryRequest, SortKey, MAX_COUNT, MAX_OFFSET};
+use crate::protocol::{ArchiveMode, Hit, QueryRequest, SortKey, MAX_COUNT, MAX_OFFSET};
 use crate::store::{Rec, Store, ATTR_DIRECTORY};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, RwLock};
+
+mod archives;
+mod dates;
+
+use archives::{archive_page, resolve_archives, uses_sums};
+pub use archives::{entry, ArchiveDetail, ArchiveDetails, ArchiveInfo, ArchiveView, ARCHIVE_SLOT};
+use dates::{local_midnight, local_today, parse_date};
+pub use dates::{civil_from_days, days_from_civil, local_to_utc};
 
 pub const CHUNK: usize = 65_536;
 
@@ -44,57 +52,6 @@ pub trait Content: Sync {
     fn matching(&self, expr: &str) -> Result<Vec<String>, String>;
     /// Up to `limit` stored locations of `path`'s chunks matching any of `exprs`.
     fn locations(&self, path: &str, exprs: &[String], limit: u32) -> Vec<serde_json::Value>;
-}
-
-/// Slot number of the archive store, which is no volume or folder root.
-pub const ARCHIVE_SLOT: usize = u32::MAX as usize;
-
-/// How an archive entry uses its record (SPEC IDX-24): `sec` is the archive's
-/// position in `ArchiveView::list`, `ctime` holds the entry's number in the
-/// listing (low half) and its CRC32 (high half), and these bits are in `attrs`.
-pub mod entry {
-    pub const ENCRYPTED: u32 = 1 << 16;
-    pub const LINK: u32 = 1 << 17;
-    pub const UNSAFE: u32 = 1 << 18;
-    pub const DUPLICATE: u32 = 1 << 19;
-    /// The stored time had no zone; `mtime` is converted from local time.
-    pub const LOCAL: u32 = 1 << 20;
-    pub const CRC: u32 = 1 << 21;
-    /// A folder the archive does not list itself.
-    pub const IMPLIED: u32 = 1 << 22;
-    pub const FLAGS: [(u32, &str); 4] = [(ENCRYPTED, "encrypted"), (LINK, "link"), (UNSAFE, "unsafe"), (DUPLICATE, "duplicate")];
-}
-
-#[derive(Debug, Clone)]
-pub struct ArchiveInfo {
-    pub id: i64,
-    pub path: String,
-    /// The archive's own record, parent of its top entries; never a hit.
-    pub rec: u32,
-}
-
-/// What an archive stores for one entry.
-#[derive(Debug, Clone, Default)]
-pub struct ArchiveDetail {
-    pub path: String,
-    pub stored: String,
-    pub sum: Option<ArchiveSum>,
-}
-
-pub trait ArchiveDetails: Sync {
-    /// Details of entries given as (archive id, entry number).
-    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>>;
-    /// Entries with this BLAKE2sp checksum, as (archive id, entry number).
-    fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String>;
-}
-
-/// The archive store as one caller sees it.
-pub struct ArchiveView<'a> {
-    pub store: StoreRef,
-    pub list: &'a [Option<ArchiveInfo>],
-    /// Per position in `list`: whether the caller may read the archive.
-    pub allowed: Vec<bool>,
-    pub details: &'a dyn ArchiveDetails,
 }
 
 /// A security ID the caller's access has not been evaluated for yet, with a
@@ -588,184 +545,6 @@ pub fn compile(req: &QueryRequest) -> Result<Node, String> {
     Ok(node)
 }
 
-// ---------------------------------------------------------------- dates
-
-/// Days since 1970-01-01 of a proleptic Gregorian date.
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
-}
-
-/// The local days `lo..hi` that one date word covers.
-fn date_period(w: &str, today: i64) -> Option<(i64, i64)> {
-    let (y, m, _) = civil_from_days(today);
-    let monday = today - (today + 3).rem_euclid(7); // 1970-01-01 was a Thursday
-    let month = |y: i64, m: i64| {
-        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-        (days_from_civil(y, m, 1), days_from_civil(ny, nm, 1))
-    };
-    Some(match w {
-        "today" => (today, today + 1),
-        "yesterday" => (today - 1, today),
-        "thisweek" => (monday, monday + 7),
-        "lastweek" => (monday - 7, monday),
-        "thismonth" => month(y, m),
-        "lastmonth" => if m == 1 { month(y - 1, 12) } else { month(y, m - 1) },
-        "thisyear" => (days_from_civil(y, 1, 1), days_from_civil(y + 1, 1, 1)),
-        "lastyear" => (days_from_civil(y - 1, 1, 1), days_from_civil(y, 1, 1)),
-        _ => {
-            let parts: Vec<&str> = w.split(['-', '/']).collect();
-            let num = |s: &str, len: std::ops::RangeInclusive<usize>| (len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<i64>().ok()).flatten();
-            match parts.as_slice() {
-                [ys] => {
-                    let y = num(ys, 4..=4)?;
-                    (days_from_civil(y, 1, 1), days_from_civil(y + 1, 1, 1))
-                }
-                [ys, ms] => {
-                    let (y, m) = (num(ys, 4..=4)?, num(ms, 1..=2)?);
-                    if !(1..=12).contains(&m) {
-                        return None;
-                    }
-                    month(y, m)
-                }
-                [ys, ms, ds] => {
-                    let (y, m, d) = (num(ys, 4..=4)?, num(ms, 1..=2)?, num(ds, 1..=2)?);
-                    let day = days_from_civil(y, m, d);
-                    if !(1..=12).contains(&m) || civil_from_days(day) != (y, m, d) {
-                        return None;
-                    }
-                    (day, day + 1)
-                }
-                _ => return None,
-            }
-        }
-    })
-}
-
-/// Parses a `dm:`/`dc:` argument into local days `lo..hi` (`i64::MIN`/`MAX`
-/// for open ends): a date word, `a..b`, or `>`, `>=`, `<`, `<=`, `=` a date.
-fn parse_date(arg: &str, today: i64) -> Result<(i64, i64), String> {
-    let bad = || {
-        format!(
-            "Unsupported date '{arg}'. Use dm:today, yesterday, thisweek, lastweek, thismonth, lastmonth, thisyear, lastyear, \
-             YYYY, YYYY-MM or YYYY-MM-DD, a range a..b, or >, >=, <, <= a date."
-        )
-    };
-    let a = arg.trim().to_ascii_lowercase();
-    let period = |w: &str| date_period(w.trim(), today).ok_or_else(bad);
-    if let Some((x, y)) = a.split_once("..") {
-        let (lo, _) = period(x)?;
-        let (_, hi) = period(y)?;
-        return Ok((lo, hi));
-    }
-    for (op, rest) in [(">=", a.strip_prefix(">=")), ("<=", a.strip_prefix("<=")), (">", a.strip_prefix('>')), ("<", a.strip_prefix('<')), ("=", a.strip_prefix('='))] {
-        if let Some(r) = rest {
-            let (lo, hi) = period(r)?;
-            return Ok(match op {
-                ">=" => (lo, i64::MAX),
-                ">" => (hi, i64::MAX),
-                "<=" => (i64::MIN, hi),
-                "<" => (i64::MIN, lo),
-                _ => (lo, hi),
-            });
-        }
-    }
-    period(&a)
-}
-
-/// UTC FILETIME of local midnight starting `day`; open ends map to 1 (so an
-/// unknown time, 0, never matches) and `u64::MAX`.
-fn local_midnight(day: i64) -> u64 {
-    if day == i64::MIN {
-        return 1;
-    }
-    if day == i64::MAX {
-        return u64::MAX;
-    }
-    local_midnight_impl(day)
-}
-
-#[cfg(windows)]
-fn local_midnight_impl(day: i64) -> u64 {
-    use crate::ffi::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime, FILETIME, SYSTEMTIME};
-    let (y, m, d) = civil_from_days(day);
-    let y = y.clamp(1601, 30_000);
-    let local = SYSTEMTIME { year: y as u16, month: m as u16, day: d as u16, ..Default::default() };
-    let mut utc = SYSTEMTIME::default();
-    let mut ft = FILETIME::default();
-    unsafe {
-        if TzSpecificLocalTimeToSystemTime(std::ptr::null(), &local, &mut utc) == 0 || SystemTimeToFileTime(&utc, &mut ft) == 0 {
-            return utc_midnight(day);
-        }
-    }
-    ft.value()
-}
-
-#[cfg(not(windows))]
-fn local_midnight_impl(day: i64) -> u64 {
-    utc_midnight(day)
-}
-
-/// A wall-clock time without a zone, given as a FILETIME, as UTC by this
-/// PC's rules for that date. Unchanged if Windows cannot convert it.
-#[cfg(windows)]
-pub fn local_to_utc(local: u64) -> u64 {
-    use crate::ffi::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime, FILETIME, SYSTEMTIME};
-    const DAY: u64 = 86_400 * 10_000_000;
-    if local == 0 {
-        return 0;
-    }
-    let (y, m, d) = civil_from_days((local / DAY) as i64 - 134_774);
-    if !(1602..=30_000).contains(&y) {
-        return local;
-    }
-    let s = local % DAY / 10_000_000;
-    let st = SYSTEMTIME { year: y as u16, month: m as u16, day: d as u16, hour: (s / 3600) as u16, minute: (s / 60 % 60) as u16, second: (s % 60) as u16, ..Default::default() };
-    let (mut utc, mut ft) = (SYSTEMTIME::default(), FILETIME::default());
-    if unsafe { TzSpecificLocalTimeToSystemTime(std::ptr::null(), &st, &mut utc) == 0 || SystemTimeToFileTime(&utc, &mut ft) == 0 } {
-        return local;
-    }
-    ft.value() + local % 10_000_000
-}
-
-#[cfg(not(windows))]
-pub fn local_to_utc(local: u64) -> u64 {
-    local
-}
-
-fn utc_midnight(day: i64) -> u64 {
-    ((day + 134_774).max(0) as u64) * 86_400 * 10_000_000 // 1601-01-01 is day -134774
-}
-
-#[cfg(windows)]
-fn local_today() -> i64 {
-    let mut st = crate::ffi::SYSTEMTIME::default();
-    unsafe { crate::ffi::GetLocalTime(&mut st) };
-    days_from_civil(st.year as i64, st.month as i64, st.day as i64)
-}
-
-#[cfg(not(windows))]
-fn local_today() -> i64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 86_400) as i64
-}
-
 // ---------------------------------------------------------------- matching
 
 #[inline]
@@ -1171,84 +950,6 @@ fn resolve_parents(node: &mut Node, stores: &[StoreRef]) {
     let found = resolve_paths(stores, &paths, true);
     let map: HashMap<String, Option<(usize, u32)>> = paths.iter().map(|p| fold_path(p)).zip(found).collect();
     put(node, &map);
-}
-
-fn uses_sums(n: &Node) -> bool {
-    match n {
-        Node::And(v) | Node::Or(v) => v.iter().any(uses_sums),
-        Node::Not(x) => uses_sums(x),
-        Node::Crc(_) | Node::Blake(_) => true,
-        _ => false,
-    }
-}
-
-/// Resolves a query for the archive store: folder paths may lie above an
-/// archive, name it, or lie inside it, and terms about what a file holds or
-/// when it was created never match an entry.
-fn resolve_archives(node: &mut Node, v: &ArchiveView) -> Result<(), String> {
-    match node {
-        Node::And(items) | Node::Or(items) => return items.iter_mut().try_for_each(|x| resolve_archives(x, v)),
-        Node::Not(x) => return resolve_archives(x, v),
-        _ => {}
-    }
-    let resolved = match &*node {
-        Node::Content(_) | Node::Magic(_) | Node::Mismatch | Node::Date { created: true, .. } => Node::Never,
-        Node::Blake(value) => {
-            let at: HashMap<i64, u32> = v.list.iter().enumerate().filter_map(|(i, a)| Some((a.as_ref()?.id, i as u32))).collect();
-            Node::Entries(v.details.blake2sp(value)?.into_iter().filter_map(|(id, i)| Some((*at.get(&id)?, i))).collect())
-        }
-        Node::Parent(p) => {
-            let (_, own, inside) = archives_at(v, p, true);
-            let parents: Vec<Node> = own.into_iter().chain(inside).map(|rec| Node::Children { slot: ARCHIVE_SLOT, rec }).collect();
-            if parents.is_empty() { Node::Never } else { Node::Or(parents) }
-        }
-        Node::Text(t) => match path_term(t) {
-            Some((p, true)) => {
-                let (below, own, inside) = archives_at(v, &p, true);
-                let mut any: Vec<Node> = own.into_iter().chain(inside).map(|rec| Node::Subtree { slot: ARCHIVE_SLOT, rec }).collect();
-                if !below.is_empty() {
-                    any.push(Node::InArchives(below));
-                }
-                if any.is_empty() { Node::Never } else { Node::Or(any) }
-            }
-            Some((p, false)) => Node::InSet(archives_at(v, &p, false).2.into_iter().map(|r| (ARCHIVE_SLOT, r)).collect()),
-            None => return Ok(()),
-        },
-        _ => return Ok(()),
-    };
-    *node = resolved;
-    Ok(())
-}
-
-/// Archives below folder `path` (positions in the list), the record of the
-/// archive that is `path`, and the entries at `path` inside an archive.
-fn archives_at(v: &ArchiveView, path: &str, dirs_only: bool) -> (HashSet<u32>, Option<u32>, Vec<u32>) {
-    let target = fold_path(path);
-    let (mut below, mut own, mut holder) = (HashSet::new(), None, None);
-    for (i, a) in v.list.iter().enumerate() {
-        let Some(a) = a else { continue };
-        let p = fold_path(&a.path);
-        let under = |p: &str, dir: &str| p.len() > dir.len() && p.starts_with(dir) && p.as_bytes()[dir.len()] == b'\\';
-        if p == target {
-            own = Some(a.rec);
-        } else if under(&p, &target) {
-            below.insert(i as u32);
-        } else if under(&target, &p) {
-            holder = Some((i as u32, a.rec));
-        }
-    }
-    let mut inside = Vec::new();
-    if let Some((i, rec)) = holder {
-        let st = v.store.store.read().unwrap();
-        let mut full = String::new();
-        for (r, x) in st.recs.iter().enumerate() {
-            let r = r as u32;
-            if x.live() && x.sec == i && r != rec && r != st.root && (x.is_dir() || !dirs_only) && st.full_path(r, &mut full) && fold_path(&full) == target {
-                inside.push(r);
-            }
-        }
-    }
-    (below, own, inside)
 }
 
 /// `X:\...`
@@ -1801,52 +1502,6 @@ fn build_page(
         }
     }
     (hits, unknown)
-}
-
-/// Fills in the hits of `page` that are archive entries.
-fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &mut [Option<Hit>]) {
-    let mut wanted: Vec<(usize, (i64, u32))> = Vec::new();
-    {
-        let st = v.store.store.read().unwrap();
-        let mut path = String::new();
-        for (i, t) in page.iter().enumerate().filter(|(_, t)| t.slot as usize == ARCHIVE_SLOT) {
-            let Some(rec) = st.get(t.r) else { continue };
-            let Some(Some(a)) = v.list.get(rec.sec as usize) else { continue };
-            let mut c = Cand { st: &st, slot: ARCHIVE_SLOT, r: t.r, rec, name: st.name(t.r), path: None };
-            if !eval(node, &mut c) || !st.full_path(t.r, &mut path) {
-                continue;
-            }
-            let flags: Vec<&str> = entry::FLAGS.iter().filter(|(bit, _)| rec.attrs & bit != 0).map(|(_, name)| *name).collect();
-            let mut about = serde_json::json!({"id": a.id, "path": a.path, "zone": if rec.attrs & entry::LOCAL != 0 { "local" } else { "utc" }, "flags": flags});
-            if rec.attrs & entry::IMPLIED == 0 {
-                about["index"] = (rec.ctime as u32).into();
-                wanted.push((i, (a.id, rec.ctime as u32)));
-            }
-            hits[i] = Some(Hit {
-                visible: true,
-                path: path.clone(),
-                folder: rec.is_dir(),
-                size: rec.size as i64,
-                modified: rec.mtime,
-                created: 0,
-                attributes: rec.attrs & ATTR_DIRECTORY,
-                locations: None,
-                archive: Some(about),
-            });
-        }
-    }
-    let keys: Vec<(i64, u32)> = wanted.iter().map(|w| w.1).collect();
-    for ((i, _), d) in wanted.into_iter().zip(v.details.details(&keys)) {
-        let (Some(Hit { path, archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
-        // Only when it still is the same entry: a new listing may have been
-        // committed since the search.
-        if about["path"].as_str().is_some_and(|a| path.len() == a.len() + 1 + d.path.len() && path.ends_with(&d.path)) {
-            about["stored"] = d.stored.into();
-            if let Some(s) = d.sum {
-                about["sum"] = serde_json::json!({"algo": s.algo, "value": s.value});
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- folder sizes

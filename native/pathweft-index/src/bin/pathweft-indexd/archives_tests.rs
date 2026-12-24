@@ -1,6 +1,7 @@
 use super::*;
 use pathweft_index::protocol::{ArchiveMode, Hit, QueryRequest, SortKey};
-use pathweft_index::query::query_with;
+use pathweft_index::query::{self, query_with, Access, Outcome, StoreRef};
+use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 
 const T0: u64 = 134_000_000_000_000_000;
 const SLOT: usize = 3;
