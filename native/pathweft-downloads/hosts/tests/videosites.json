@@ -1,0 +1,3808 @@
+[
+  {
+    "name": "default takes",
+    "call": "takes",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "default ordinary page not taken",
+    "call": "takes",
+    "url": "https://kvs-demo.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "default list",
+    "call": "list",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video - kvs-demo.com\"><script>video_url_text: '720p', video_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_720p.mp4', video_alt_url_text: '1080p', video_alt_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_1080p.mp4'</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sample Video.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "default direct best quality",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video - kvs-demo.com\"><script>video_url_text: '720p', video_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_720p.mp4', video_alt_url_text: '1080p', video_alt_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_1080p.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.kvs-demo.com/get_file/1/abc/12345_1080p.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "default gone",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<div>Sorry, this video was deleted per copyright owner request</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "default private",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<div>This video is a private video uploaded by user1</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "This video is a private video uploaded by"
+    }
+  },
+  {
+    "name": "default unknown",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<html><body>Unexpected page</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "kvs-demo.com did not give a download link"
+    }
+  },
+  {
+    "name": "default start page redirect",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "finalUrl": "https://kvs-demo.com/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video - kvs-demo.com\"><script>video_url_text: '720p', video_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_720p.mp4', video_alt_url_text: '1080p', video_alt_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345_1080p.mp4'</script>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "kvs-demo.com did not answer as expected"
+    }
+  },
+  {
+    "name": "default hls only",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<script>video_url: 'https://cdn.kvs-demo.com/hls/12345/master.m3u8'</script>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "kvs-demo.com only streams this file"
+    }
+  },
+  {
+    "name": "default json video_url",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>{\"video_url\":\"https:\\/\\/cdn.kvs-demo.com\\/get_file\\/1\\/12345.mp4\"}</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.kvs-demo.com/get_file/1/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "coded function/0/ direct",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>license_code: '$1234567890123456', video_url: 'function/0/https://cdn.kvs-demo.com/get_file/1/0123456789abcdef0123456789abcdef0000/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.kvs-demo.com/get_file/1/d1bcb81d6530e77e8ca439f94562a0f20000/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xfreehd.com HD direct",
+    "call": "direct",
+    "url": "https://xfreehd.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xfreehd.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><source src=\"https://cdn.xfreehd.com/sd.mp4\" title=\"SD\" type=\"video/mp4\" /><source src=\"https://cdn.xfreehd.com/hd.mp4\" title=\"HD\" type=\"video/mp4\" />"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xfreehd.com/hd.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pervclips.com download=1 direct",
+    "call": "direct",
+    "url": "https://pervclips.com/tube/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pervclips.com/tube/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><a href=\"https://cdn.pervclips.com/12345.mp4?download=1\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pervclips.com/12345.mp4?download=1",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "milffox.com alt HD direct",
+    "call": "direct",
+    "url": "https://milffox.com/porn-movies/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://milffox.com/porn-movies/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_alt_url: 'https://cdn.milffox.com/hd.mp4', video_alt_url_hd: '1'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.milffox.com/hd.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xbabe.com source data-fluid-hd direct",
+    "call": "direct",
+    "url": "https://xbabe.com/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xbabe.com/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><source src=\"https://cdn.xbabe.com/hd.mp4\" type=\"video/mp4\" data-fluid-hd>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xbabe.com/hd.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "anyporn.com takes",
+    "call": "takes",
+    "url": "https://anyporn.com/12345/",
+    "result": true
+  },
+  {
+    "name": "anyporn.com direct",
+    "call": "direct",
+    "url": "https://anyporn.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anyporn.com/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.anyporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.anyporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "anysex.com takes",
+    "call": "takes",
+    "url": "https://anysex.com/video/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "anysex.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://anysex.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "anysex.com direct",
+    "call": "direct",
+    "url": "https://anysex.com/video/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anysex.com/video/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.anysex.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.anysex.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "boundhub.com takes",
+    "call": "takes",
+    "url": "https://boundhub.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "boundhub.com direct",
+    "call": "direct",
+    "url": "https://boundhub.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://boundhub.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.boundhub.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.boundhub.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bravoporn.com takes",
+    "call": "takes",
+    "url": "https://bravoporn.com/videos/12345/",
+    "result": true
+  },
+  {
+    "name": "bravoporn.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://bravoporn.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "bravoporn.com direct",
+    "call": "direct",
+    "url": "https://bravoporn.com/videos/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bravoporn.com/videos/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.bravoporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bravoporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "crazyporn.xxx takes",
+    "call": "takes",
+    "url": "https://crazyporn.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "crazyporn.xxx direct",
+    "call": "direct",
+    "url": "https://crazyporn.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://crazyporn.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.crazyporn.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.crazyporn.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "crockotube.com takes",
+    "call": "takes",
+    "url": "https://crockotube.com/watch/sample-video",
+    "result": true
+  },
+  {
+    "name": "crockotube.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://crockotube.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "crockotube.com direct",
+    "call": "direct",
+    "url": "https://crockotube.com/watch/sample-video",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://crockotube.com/watch/sample-video",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.crockotube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.crockotube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "eachporn.com takes",
+    "call": "takes",
+    "url": "https://eachporn.com/video/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "eachporn.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://eachporn.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "eachporn.com direct",
+    "call": "direct",
+    "url": "https://eachporn.com/video/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://eachporn.com/video/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.eachporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.eachporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "ebalka.nl takes",
+    "call": "takes",
+    "url": "https://ebalka.nl/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "ebalka.nl ordinary page not taken",
+    "call": "takes",
+    "url": "https://ebalka.nl/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "ebalka.nl direct",
+    "call": "direct",
+    "url": "https://ebalka.nl/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ebalka.nl/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.ebalka.nl/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.ebalka.nl/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fapality.com takes",
+    "call": "takes",
+    "url": "https://fapality.com/12345/",
+    "result": true
+  },
+  {
+    "name": "fapality.com direct",
+    "call": "direct",
+    "url": "https://fapality.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fapality.com/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fapality.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fapality.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "frprn.com takes",
+    "call": "takes",
+    "url": "https://frprn.com/videos/12345/",
+    "result": true
+  },
+  {
+    "name": "frprn.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://frprn.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "frprn.com direct",
+    "call": "direct",
+    "url": "https://frprn.com/videos/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://frprn.com/videos/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.frprn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.frprn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sincity.is takes",
+    "call": "takes",
+    "url": "https://sincity.is/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "sincity.is direct",
+    "call": "direct",
+    "url": "https://sincity.is/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sincity.is/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sincity.is/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sincity.is/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hdtube.porn takes",
+    "call": "takes",
+    "url": "https://hdtube.porn/videos/sample-video/",
+    "result": true
+  },
+  {
+    "name": "hdtube.porn ordinary page not taken",
+    "call": "takes",
+    "url": "https://hdtube.porn/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "hdtube.porn direct",
+    "call": "direct",
+    "url": "https://hdtube.porn/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hdtube.porn/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hdtube.porn/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.hdtube.porn/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "japan-whores.com takes",
+    "call": "takes",
+    "url": "https://japan-whores.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "japan-whores.com direct",
+    "call": "direct",
+    "url": "https://japan-whores.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://japan-whores.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.japan-whores.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.japan-whores.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "javbangers.com takes",
+    "call": "takes",
+    "url": "https://javbangers.com/video/12345/sample-video",
+    "result": true
+  },
+  {
+    "name": "javbangers.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://javbangers.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "javbangers.com direct",
+    "call": "direct",
+    "url": "https://javbangers.com/video/12345/sample-video",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://javbangers.com/video/12345/sample-video",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.javbangers.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.javbangers.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "babestube.com takes",
+    "call": "takes",
+    "url": "https://babestube.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "babestube.com direct",
+    "call": "direct",
+    "url": "https://babestube.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://babestube.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.babestube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.babestube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "homo.xxx takes",
+    "call": "takes",
+    "url": "https://homo.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "homo.xxx direct",
+    "call": "direct",
+    "url": "https://homo.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://homo.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.homo.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.homo.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "thepornbang.com takes",
+    "call": "takes",
+    "url": "https://thepornbang.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "thepornbang.com direct",
+    "call": "direct",
+    "url": "https://thepornbang.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://thepornbang.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.thepornbang.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.thepornbang.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porngrey.net takes",
+    "call": "takes",
+    "url": "https://porngrey.net/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porngrey.net direct",
+    "call": "direct",
+    "url": "https://porngrey.net/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porngrey.net/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porngrey.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porngrey.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fapnado.xxx takes",
+    "call": "takes",
+    "url": "https://fapnado.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fapnado.xxx direct",
+    "call": "direct",
+    "url": "https://fapnado.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fapnado.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fapnado.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fapnado.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hclips.com takes",
+    "call": "takes",
+    "url": "https://hclips.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "hclips.com direct",
+    "call": "direct",
+    "url": "https://hclips.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hclips.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hclips.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.hclips.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sleazyneasy.com takes",
+    "call": "takes",
+    "url": "https://sleazyneasy.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "sleazyneasy.com direct",
+    "call": "direct",
+    "url": "https://sleazyneasy.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sleazyneasy.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sleazyneasy.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sleazyneasy.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornwhite.com takes",
+    "call": "takes",
+    "url": "https://pornwhite.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornwhite.com direct",
+    "call": "direct",
+    "url": "https://pornwhite.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornwhite.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornwhite.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornwhite.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hotmovs.com takes",
+    "call": "takes",
+    "url": "https://hotmovs.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "hotmovs.com direct",
+    "call": "direct",
+    "url": "https://hotmovs.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hotmovs.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hotmovs.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.hotmovs.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porndr.com takes",
+    "call": "takes",
+    "url": "https://porndr.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porndr.com direct",
+    "call": "direct",
+    "url": "https://porndr.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porndr.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porndr.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porndr.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "momvids.com takes",
+    "call": "takes",
+    "url": "https://momvids.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "momvids.com direct",
+    "call": "direct",
+    "url": "https://momvids.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://momvids.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.momvids.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.momvids.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "wankoz.com takes",
+    "call": "takes",
+    "url": "https://wankoz.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "wankoz.com direct",
+    "call": "direct",
+    "url": "https://wankoz.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wankoz.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.wankoz.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.wankoz.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "zbporn.com takes",
+    "call": "takes",
+    "url": "https://zbporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "zbporn.com direct",
+    "call": "direct",
+    "url": "https://zbporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zbporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.zbporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.zbporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xozilla.com takes",
+    "call": "takes",
+    "url": "https://xozilla.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xozilla.com direct",
+    "call": "direct",
+    "url": "https://xozilla.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xozilla.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xozilla.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xozilla.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fetishshrine.com takes",
+    "call": "takes",
+    "url": "https://fetishshrine.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fetishshrine.com direct",
+    "call": "direct",
+    "url": "https://fetishshrine.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fetishshrine.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fetishshrine.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fetishshrine.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sheshaft.com takes",
+    "call": "takes",
+    "url": "https://sheshaft.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "sheshaft.com direct",
+    "call": "direct",
+    "url": "https://sheshaft.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sheshaft.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sheshaft.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sheshaft.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "yeswegays.com takes",
+    "call": "takes",
+    "url": "https://yeswegays.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "yeswegays.com direct",
+    "call": "direct",
+    "url": "https://yeswegays.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://yeswegays.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.yeswegays.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.yeswegays.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "analdin.com takes",
+    "call": "takes",
+    "url": "https://analdin.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "analdin.com direct",
+    "call": "direct",
+    "url": "https://analdin.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://analdin.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.analdin.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.analdin.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vikiporn.com takes",
+    "call": "takes",
+    "url": "https://vikiporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "vikiporn.com direct",
+    "call": "direct",
+    "url": "https://vikiporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vikiporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.vikiporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.vikiporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "katestube.com takes",
+    "call": "takes",
+    "url": "https://katestube.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "katestube.com direct",
+    "call": "direct",
+    "url": "https://katestube.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://katestube.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.katestube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.katestube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "onlygayvideo.com takes",
+    "call": "takes",
+    "url": "https://onlygayvideo.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "onlygayvideo.com direct",
+    "call": "direct",
+    "url": "https://onlygayvideo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://onlygayvideo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.onlygayvideo.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.onlygayvideo.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mylust.com takes",
+    "call": "takes",
+    "url": "https://mylust.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "mylust.com direct",
+    "call": "direct",
+    "url": "https://mylust.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mylust.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.mylust.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.mylust.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "yourporngod.com takes",
+    "call": "takes",
+    "url": "https://yourporngod.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "yourporngod.com direct",
+    "call": "direct",
+    "url": "https://yourporngod.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://yourporngod.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.yourporngod.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.yourporngod.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "everydayporn.co takes",
+    "call": "takes",
+    "url": "https://everydayporn.co/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "everydayporn.co direct",
+    "call": "direct",
+    "url": "https://everydayporn.co/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://everydayporn.co/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.everydayporn.co/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.everydayporn.co/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vr.pornhat.com takes",
+    "call": "takes",
+    "url": "https://vr.pornhat.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "vr.pornhat.com direct",
+    "call": "direct",
+    "url": "https://vr.pornhat.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vr.pornhat.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.vr.pornhat.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.vr.pornhat.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xxxymovies.com takes",
+    "call": "takes",
+    "url": "https://xxxymovies.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xxxymovies.com direct",
+    "call": "direct",
+    "url": "https://xxxymovies.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xxxymovies.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xxxymovies.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xxxymovies.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "needgayporn.com takes",
+    "call": "takes",
+    "url": "https://needgayporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "needgayporn.com direct",
+    "call": "direct",
+    "url": "https://needgayporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://needgayporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.needgayporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.needgayporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornicom.com takes",
+    "call": "takes",
+    "url": "https://pornicom.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornicom.com direct",
+    "call": "direct",
+    "url": "https://pornicom.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornicom.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornicom.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornicom.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "deviants.com takes",
+    "call": "takes",
+    "url": "https://deviants.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "deviants.com direct",
+    "call": "direct",
+    "url": "https://deviants.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://deviants.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.deviants.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.deviants.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "faapy.com takes",
+    "call": "takes",
+    "url": "https://faapy.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "faapy.com direct",
+    "call": "direct",
+    "url": "https://faapy.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://faapy.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.faapy.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.faapy.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "nudez.com takes",
+    "call": "takes",
+    "url": "https://nudez.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "nudez.com direct",
+    "call": "direct",
+    "url": "https://nudez.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://nudez.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.nudez.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.nudez.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornomovies.com takes",
+    "call": "takes",
+    "url": "https://pornomovies.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornomovies.com direct",
+    "call": "direct",
+    "url": "https://pornomovies.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornomovies.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornomovies.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornomovies.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "3movs.com takes",
+    "call": "takes",
+    "url": "https://3movs.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "3movs.com direct",
+    "call": "direct",
+    "url": "https://3movs.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://3movs.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.3movs.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.3movs.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gaysearch.com takes",
+    "call": "takes",
+    "url": "https://gaysearch.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "gaysearch.com direct",
+    "call": "direct",
+    "url": "https://gaysearch.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gaysearch.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.gaysearch.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.gaysearch.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "punishbang.com takes",
+    "call": "takes",
+    "url": "https://punishbang.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "punishbang.com direct",
+    "call": "direct",
+    "url": "https://punishbang.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://punishbang.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.punishbang.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.punishbang.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornfd.com takes",
+    "call": "takes",
+    "url": "https://pornfd.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornfd.com direct",
+    "call": "direct",
+    "url": "https://pornfd.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornfd.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornfd.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornfd.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "footstockings.com takes",
+    "call": "takes",
+    "url": "https://footstockings.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "footstockings.com direct",
+    "call": "direct",
+    "url": "https://footstockings.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://footstockings.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.footstockings.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.footstockings.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "wild-pornstars.com takes",
+    "call": "takes",
+    "url": "https://wild-pornstars.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "wild-pornstars.com direct",
+    "call": "direct",
+    "url": "https://wild-pornstars.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wild-pornstars.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.wild-pornstars.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.wild-pornstars.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "4kporn.xxx takes",
+    "call": "takes",
+    "url": "https://4kporn.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "4kporn.xxx direct",
+    "call": "direct",
+    "url": "https://4kporn.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://4kporn.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.4kporn.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.4kporn.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bigwank.com takes",
+    "call": "takes",
+    "url": "https://bigwank.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "bigwank.com direct",
+    "call": "direct",
+    "url": "https://bigwank.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bigwank.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.bigwank.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bigwank.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xxxshake.com takes",
+    "call": "takes",
+    "url": "https://xxxshake.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xxxshake.com direct",
+    "call": "direct",
+    "url": "https://xxxshake.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xxxshake.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xxxshake.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xxxshake.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xgroovy.com takes",
+    "call": "takes",
+    "url": "https://xgroovy.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xgroovy.com direct",
+    "call": "direct",
+    "url": "https://xgroovy.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xgroovy.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xgroovy.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xgroovy.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "heavyfetish.com takes",
+    "call": "takes",
+    "url": "https://heavyfetish.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "heavyfetish.com direct",
+    "call": "direct",
+    "url": "https://heavyfetish.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://heavyfetish.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.heavyfetish.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.heavyfetish.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fapcat.com takes",
+    "call": "takes",
+    "url": "https://fapcat.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fapcat.com direct",
+    "call": "direct",
+    "url": "https://fapcat.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fapcat.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fapcat.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fapcat.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hoes.tube takes",
+    "call": "takes",
+    "url": "https://hoes.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "hoes.tube direct",
+    "call": "direct",
+    "url": "https://hoes.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hoes.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hoes.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.hoes.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "maturetubehere.com takes",
+    "call": "takes",
+    "url": "https://maturetubehere.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "maturetubehere.com direct",
+    "call": "direct",
+    "url": "https://maturetubehere.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://maturetubehere.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.maturetubehere.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.maturetubehere.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "homemade.xxx takes",
+    "call": "takes",
+    "url": "https://homemade.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "homemade.xxx direct",
+    "call": "direct",
+    "url": "https://homemade.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://homemade.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.homemade.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.homemade.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xhand.com takes",
+    "call": "takes",
+    "url": "https://xhand.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xhand.com direct",
+    "call": "direct",
+    "url": "https://xhand.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xhand.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xhand.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xhand.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornditt.com takes",
+    "call": "takes",
+    "url": "https://pornditt.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornditt.com direct",
+    "call": "direct",
+    "url": "https://pornditt.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornditt.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornditt.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornditt.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "donkparty.com takes",
+    "call": "takes",
+    "url": "https://donkparty.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "donkparty.com direct",
+    "call": "direct",
+    "url": "https://donkparty.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://donkparty.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.donkparty.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.donkparty.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "femefun.com takes",
+    "call": "takes",
+    "url": "https://femefun.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "femefun.com direct",
+    "call": "direct",
+    "url": "https://femefun.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://femefun.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.femefun.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.femefun.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pervertium.com takes",
+    "call": "takes",
+    "url": "https://pervertium.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pervertium.com direct",
+    "call": "direct",
+    "url": "https://pervertium.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pervertium.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pervertium.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pervertium.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "havefunporn.com takes",
+    "call": "takes",
+    "url": "https://havefunporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "havefunporn.com direct",
+    "call": "direct",
+    "url": "https://havefunporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://havefunporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.havefunporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.havefunporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bdsmx.tube takes",
+    "call": "takes",
+    "url": "https://bdsmx.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "bdsmx.tube direct",
+    "call": "direct",
+    "url": "https://bdsmx.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bdsmx.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.bdsmx.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bdsmx.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "shemale6.com takes",
+    "call": "takes",
+    "url": "https://shemale6.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "shemale6.com direct",
+    "call": "direct",
+    "url": "https://shemale6.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://shemale6.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.shemale6.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.shemale6.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "urgayporn.com takes",
+    "call": "takes",
+    "url": "https://urgayporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "urgayporn.com direct",
+    "call": "direct",
+    "url": "https://urgayporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://urgayporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.urgayporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.urgayporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gotgayporn.com takes",
+    "call": "takes",
+    "url": "https://gotgayporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "gotgayporn.com direct",
+    "call": "direct",
+    "url": "https://gotgayporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gotgayporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.gotgayporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.gotgayporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "ah-me.com takes",
+    "call": "takes",
+    "url": "https://ah-me.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "ah-me.com direct",
+    "call": "direct",
+    "url": "https://ah-me.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ah-me.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.ah-me.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.ah-me.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mrgay.com takes",
+    "call": "takes",
+    "url": "https://mrgay.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "mrgay.com direct",
+    "call": "direct",
+    "url": "https://mrgay.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mrgay.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.mrgay.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.mrgay.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornwex.tv takes",
+    "call": "takes",
+    "url": "https://pornwex.tv/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornwex.tv direct",
+    "call": "direct",
+    "url": "https://pornwex.tv/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornwex.tv/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornwex.tv/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornwex.tv/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "x-tg.tube takes",
+    "call": "takes",
+    "url": "https://x-tg.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "x-tg.tube direct",
+    "call": "direct",
+    "url": "https://x-tg.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://x-tg.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.x-tg.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.x-tg.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "x-fetish.tube takes",
+    "call": "takes",
+    "url": "https://x-fetish.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "x-fetish.tube direct",
+    "call": "direct",
+    "url": "https://x-fetish.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://x-fetish.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.x-fetish.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.x-fetish.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gayporntube.com takes",
+    "call": "takes",
+    "url": "https://gayporntube.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "gayporntube.com direct",
+    "call": "direct",
+    "url": "https://gayporntube.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gayporntube.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.gayporntube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.gayporntube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xhand.net takes",
+    "call": "takes",
+    "url": "https://xhand.net/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xhand.net direct",
+    "call": "direct",
+    "url": "https://xhand.net/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xhand.net/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xhand.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xhand.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "megatube.xxx takes",
+    "call": "takes",
+    "url": "https://megatube.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "megatube.xxx direct",
+    "call": "direct",
+    "url": "https://megatube.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://megatube.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.megatube.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.megatube.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "cluset.com takes",
+    "call": "takes",
+    "url": "https://cluset.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "cluset.com direct",
+    "call": "direct",
+    "url": "https://cluset.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cluset.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.cluset.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.cluset.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bootyexpo.net takes",
+    "call": "takes",
+    "url": "https://bootyexpo.net/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "bootyexpo.net direct",
+    "call": "direct",
+    "url": "https://bootyexpo.net/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bootyexpo.net/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.bootyexpo.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bootyexpo.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xxbrits.com takes",
+    "call": "takes",
+    "url": "https://xxbrits.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xxbrits.com direct",
+    "call": "direct",
+    "url": "https://xxbrits.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xxbrits.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xxbrits.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xxbrits.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porndd.com takes",
+    "call": "takes",
+    "url": "https://porndd.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porndd.com direct",
+    "call": "direct",
+    "url": "https://porndd.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porndd.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porndd.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porndd.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "x-video.tube takes",
+    "call": "takes",
+    "url": "https://x-video.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "x-video.tube direct",
+    "call": "direct",
+    "url": "https://x-video.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://x-video.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.x-video.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.x-video.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "lesbian8.com takes",
+    "call": "takes",
+    "url": "https://lesbian8.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "lesbian8.com direct",
+    "call": "direct",
+    "url": "https://lesbian8.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://lesbian8.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.lesbian8.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.lesbian8.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "justporn.com takes",
+    "call": "takes",
+    "url": "https://justporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "justporn.com direct",
+    "call": "direct",
+    "url": "https://justporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://justporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.justporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.justporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "w4nkr.com takes",
+    "call": "takes",
+    "url": "https://w4nkr.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "w4nkr.com direct",
+    "call": "direct",
+    "url": "https://w4nkr.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://w4nkr.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.w4nkr.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.w4nkr.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fullpornxxx.net takes",
+    "call": "takes",
+    "url": "https://fullpornxxx.net/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fullpornxxx.net direct",
+    "call": "direct",
+    "url": "https://fullpornxxx.net/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fullpornxxx.net/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fullpornxxx.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fullpornxxx.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fullhd.xxx takes",
+    "call": "takes",
+    "url": "https://fullhd.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fullhd.xxx direct",
+    "call": "direct",
+    "url": "https://fullhd.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fullhd.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fullhd.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fullhd.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fapbox.com takes",
+    "call": "takes",
+    "url": "https://fapbox.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fapbox.com direct",
+    "call": "direct",
+    "url": "https://fapbox.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fapbox.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fapbox.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fapbox.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "nakedtube.com takes",
+    "call": "takes",
+    "url": "https://nakedtube.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "nakedtube.com direct",
+    "call": "direct",
+    "url": "https://nakedtube.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://nakedtube.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.nakedtube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.nakedtube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "txxx.porn takes",
+    "call": "takes",
+    "url": "https://txxx.porn/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "txxx.porn direct",
+    "call": "direct",
+    "url": "https://txxx.porn/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://txxx.porn/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.txxx.porn/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.txxx.porn/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xmegadrive.com takes",
+    "call": "takes",
+    "url": "https://xmegadrive.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xmegadrive.com direct",
+    "call": "direct",
+    "url": "https://xmegadrive.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xmegadrive.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xmegadrive.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xmegadrive.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "alphaporno.com takes",
+    "call": "takes",
+    "url": "https://alphaporno.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "alphaporno.com direct",
+    "call": "direct",
+    "url": "https://alphaporno.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://alphaporno.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.alphaporno.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.alphaporno.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hellporno.com takes",
+    "call": "takes",
+    "url": "https://hellporno.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "hellporno.com direct",
+    "call": "direct",
+    "url": "https://hellporno.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hellporno.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hellporno.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.hellporno.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bravotube.net takes",
+    "call": "takes",
+    "url": "https://bravotube.net/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "bravotube.net direct",
+    "call": "direct",
+    "url": "https://bravotube.net/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bravotube.net/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.bravotube.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bravotube.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "shameless.com takes",
+    "call": "takes",
+    "url": "https://shameless.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "shameless.com direct",
+    "call": "direct",
+    "url": "https://shameless.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://shameless.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.shameless.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.shameless.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "femdomtb.com takes",
+    "call": "takes",
+    "url": "https://femdomtb.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "femdomtb.com direct",
+    "call": "direct",
+    "url": "https://femdomtb.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://femdomtb.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.femdomtb.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.femdomtb.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "wowxxx.to takes",
+    "call": "takes",
+    "url": "https://wowxxx.to/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "wowxxx.to direct",
+    "call": "direct",
+    "url": "https://wowxxx.to/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wowxxx.to/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.wowxxx.to/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.wowxxx.to/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "neporn.com takes",
+    "call": "takes",
+    "url": "https://neporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "neporn.com direct",
+    "call": "direct",
+    "url": "https://neporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://neporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.neporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.neporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "ooxxx.com takes",
+    "call": "takes",
+    "url": "https://ooxxx.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "ooxxx.com direct",
+    "call": "direct",
+    "url": "https://ooxxx.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ooxxx.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.ooxxx.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.ooxxx.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porndos.com takes",
+    "call": "takes",
+    "url": "https://porndos.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porndos.com direct",
+    "call": "direct",
+    "url": "https://porndos.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porndos.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porndos.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porndos.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "free4kporn.com takes",
+    "call": "takes",
+    "url": "https://free4kporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "free4kporn.com direct",
+    "call": "direct",
+    "url": "https://free4kporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://free4kporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.free4kporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.free4kporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "freepornvideos.xxx takes",
+    "call": "takes",
+    "url": "https://freepornvideos.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "freepornvideos.xxx direct",
+    "call": "direct",
+    "url": "https://freepornvideos.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://freepornvideos.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.freepornvideos.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.freepornvideos.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "alotporn.com takes",
+    "call": "takes",
+    "url": "https://alotporn.com/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "alotporn.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://alotporn.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "alotporn.com direct",
+    "call": "direct",
+    "url": "https://alotporn.com/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://alotporn.com/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.alotporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.alotporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pisshamster.com takes",
+    "call": "takes",
+    "url": "https://pisshamster.com/12345-sample-video/",
+    "result": true
+  },
+  {
+    "name": "pisshamster.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://pisshamster.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "pisshamster.com direct",
+    "call": "direct",
+    "url": "https://pisshamster.com/12345-sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pisshamster.com/12345-sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pisshamster.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pisshamster.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "nudeyoga.net takes",
+    "call": "takes",
+    "url": "https://nudeyoga.net/sample-video/",
+    "result": true
+  },
+  {
+    "name": "nudeyoga.net direct",
+    "call": "direct",
+    "url": "https://nudeyoga.net/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://nudeyoga.net/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.nudeyoga.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.nudeyoga.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "theclassicporn.com takes",
+    "call": "takes",
+    "url": "https://theclassicporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "theclassicporn.com direct",
+    "call": "direct",
+    "url": "https://theclassicporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://theclassicporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.theclassicporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.theclassicporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "watchporn.to takes",
+    "call": "takes",
+    "url": "https://watchporn.to/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "watchporn.to direct",
+    "call": "direct",
+    "url": "https://watchporn.to/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://watchporn.to/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.watchporn.to/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.watchporn.to/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fapnow.xxx takes",
+    "call": "takes",
+    "url": "https://fapnow.xxx/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "fapnow.xxx direct",
+    "call": "direct",
+    "url": "https://fapnow.xxx/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fapnow.xxx/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.fapnow.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fapnow.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "love4porn.com takes",
+    "call": "takes",
+    "url": "https://love4porn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "love4porn.com direct",
+    "call": "direct",
+    "url": "https://love4porn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://love4porn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.love4porn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.love4porn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mypornhere.com takes",
+    "call": "takes",
+    "url": "https://mypornhere.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "mypornhere.com direct",
+    "call": "direct",
+    "url": "https://mypornhere.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mypornhere.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.mypornhere.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.mypornhere.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porntn.com takes",
+    "call": "takes",
+    "url": "https://porntn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porntn.com direct",
+    "call": "direct",
+    "url": "https://porntn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porntn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porntn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porntn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "shooshtime.com takes",
+    "call": "takes",
+    "url": "https://shooshtime.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "shooshtime.com direct",
+    "call": "direct",
+    "url": "https://shooshtime.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://shooshtime.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.shooshtime.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.shooshtime.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "milffox.com takes",
+    "call": "takes",
+    "url": "https://milffox.com/porn-movies/sample-video/",
+    "result": true
+  },
+  {
+    "name": "milffox.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://milffox.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "milffox.com direct",
+    "call": "direct",
+    "url": "https://milffox.com/porn-movies/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://milffox.com/porn-movies/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.milffox.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.milffox.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "ok.xxx takes",
+    "call": "takes",
+    "url": "https://ok.xxx/video/12345/",
+    "result": true
+  },
+  {
+    "name": "ok.xxx ordinary page not taken",
+    "call": "takes",
+    "url": "https://ok.xxx/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "ok.xxx direct",
+    "call": "direct",
+    "url": "https://ok.xxx/video/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ok.xxx/video/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.ok.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.ok.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "perfectgirls.xxx takes",
+    "call": "takes",
+    "url": "https://perfectgirls.xxx/video/12345/",
+    "result": true
+  },
+  {
+    "name": "perfectgirls.xxx ordinary page not taken",
+    "call": "takes",
+    "url": "https://perfectgirls.xxx/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "perfectgirls.xxx direct",
+    "call": "direct",
+    "url": "https://perfectgirls.xxx/video/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://perfectgirls.xxx/video/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.perfectgirls.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.perfectgirls.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pervclips.com takes",
+    "call": "takes",
+    "url": "https://pervclips.com/tube/videos/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pervclips.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://pervclips.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "pervclips.com direct",
+    "call": "direct",
+    "url": "https://pervclips.com/tube/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pervclips.com/tube/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pervclips.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pervclips.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porn00.org takes",
+    "call": "takes",
+    "url": "https://porn00.org/videos/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porn00.org direct",
+    "call": "direct",
+    "url": "https://porn00.org/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porn00.org/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porn00.org/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porn00.org/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornalin.com takes",
+    "call": "takes",
+    "url": "https://pornalin.com/videos/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornalin.com direct",
+    "call": "direct",
+    "url": "https://pornalin.com/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornalin.com/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornalin.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornalin.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornbimbo.com takes",
+    "call": "takes",
+    "url": "https://pornbimbo.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornbimbo.com direct",
+    "call": "direct",
+    "url": "https://pornbimbo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornbimbo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornbimbo.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornbimbo.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porngem.com takes",
+    "call": "takes",
+    "url": "https://porngem.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porngem.com direct",
+    "call": "direct",
+    "url": "https://porngem.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porngem.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porngem.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porngem.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porngo.com takes",
+    "call": "takes",
+    "url": "https://porngo.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porngo.com direct",
+    "call": "direct",
+    "url": "https://porngo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porngo.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porngo.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porngo.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornhat.com takes",
+    "call": "takes",
+    "url": "https://pornhat.com/video/sample-video/",
+    "result": true
+  },
+  {
+    "name": "pornhat.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://pornhat.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "pornhat.com direct",
+    "call": "direct",
+    "url": "https://pornhat.com/video/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornhat.com/video/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornhat.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornhat.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porntrex.com takes",
+    "call": "takes",
+    "url": "https://porntrex.com/video/12345/sample-video",
+    "result": true
+  },
+  {
+    "name": "porntrex.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://porntrex.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "porntrex.com direct",
+    "call": "direct",
+    "url": "https://porntrex.com/video/12345/sample-video",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porntrex.com/video/12345/sample-video",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porntrex.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porntrex.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "porntry.com takes",
+    "call": "takes",
+    "url": "https://porntry.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "porntry.com direct",
+    "call": "direct",
+    "url": "https://porntry.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://porntry.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.porntry.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.porntry.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sex3.com takes",
+    "call": "takes",
+    "url": "https://sex3.com/12345/",
+    "result": true
+  },
+  {
+    "name": "sex3.com direct",
+    "call": "direct",
+    "url": "https://sex3.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sex3.com/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sex3.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sex3.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sexalarab.com takes",
+    "call": "takes",
+    "url": "https://sexalarab.com/sample-video/",
+    "result": true
+  },
+  {
+    "name": "sexalarab.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://sexalarab.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "sexalarab.com direct",
+    "call": "direct",
+    "url": "https://sexalarab.com/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sexalarab.com/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sexalarab.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sexalarab.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sexvid.xxx takes",
+    "call": "takes",
+    "url": "https://sexvid.xxx/sample-video.html",
+    "result": true
+  },
+  {
+    "name": "sexvid.xxx ordinary page not taken",
+    "call": "takes",
+    "url": "https://sexvid.xxx/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "sexvid.xxx direct",
+    "call": "direct",
+    "url": "https://sexvid.xxx/sample-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sexvid.xxx/sample-video.html",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sexvid.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sexvid.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pornid.xxx takes",
+    "call": "takes",
+    "url": "https://pornid.xxx/sample-video.html",
+    "result": true
+  },
+  {
+    "name": "pornid.xxx ordinary page not taken",
+    "call": "takes",
+    "url": "https://pornid.xxx/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "pornid.xxx direct",
+    "call": "direct",
+    "url": "https://pornid.xxx/sample-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pornid.xxx/sample-video.html",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.pornid.xxx/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.pornid.xxx/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sunporno.com takes",
+    "call": "takes",
+    "url": "https://sunporno.com/v/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "sunporno.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://sunporno.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "sunporno.com direct",
+    "call": "direct",
+    "url": "https://sunporno.com/v/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sunporno.com/v/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.sunporno.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.sunporno.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "theyarehuge.com takes",
+    "call": "takes",
+    "url": "https://theyarehuge.com/v/sample-video/",
+    "result": true
+  },
+  {
+    "name": "theyarehuge.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://theyarehuge.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "theyarehuge.com direct",
+    "call": "direct",
+    "url": "https://theyarehuge.com/v/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://theyarehuge.com/v/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.theyarehuge.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.theyarehuge.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tktube.com takes",
+    "call": "takes",
+    "url": "https://tktube.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "tktube.com direct",
+    "call": "direct",
+    "url": "https://tktube.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://tktube.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.tktube.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.tktube.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tubewolf.com takes",
+    "call": "takes",
+    "url": "https://tubewolf.com/movies/sample-video/",
+    "result": true
+  },
+  {
+    "name": "tubewolf.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://tubewolf.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "tubewolf.com direct",
+    "call": "direct",
+    "url": "https://tubewolf.com/movies/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://tubewolf.com/movies/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.tubewolf.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.tubewolf.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "uiporn.com takes",
+    "call": "takes",
+    "url": "https://uiporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "uiporn.com direct",
+    "call": "direct",
+    "url": "https://uiporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uiporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.uiporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.uiporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "veryfreeporn.com takes",
+    "call": "takes",
+    "url": "https://veryfreeporn.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "veryfreeporn.com direct",
+    "call": "direct",
+    "url": "https://veryfreeporn.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://veryfreeporn.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.veryfreeporn.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.veryfreeporn.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vjav.com takes",
+    "call": "takes",
+    "url": "https://vjav.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "vjav.com direct",
+    "call": "direct",
+    "url": "https://vjav.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vjav.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.vjav.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.vjav.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xbabe.com takes",
+    "call": "takes",
+    "url": "https://xbabe.com/videos/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xbabe.com direct",
+    "call": "direct",
+    "url": "https://xbabe.com/videos/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xbabe.com/videos/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xbabe.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xbabe.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xcafe.com takes",
+    "call": "takes",
+    "url": "https://xcafe.com/12345/",
+    "result": true
+  },
+  {
+    "name": "xcafe.com direct",
+    "call": "direct",
+    "url": "https://xcafe.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xcafe.com/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xcafe.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xcafe.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xcum.com takes",
+    "call": "takes",
+    "url": "https://xcum.com/v/12345/",
+    "result": true
+  },
+  {
+    "name": "xcum.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://xcum.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "xcum.com direct",
+    "call": "direct",
+    "url": "https://xcum.com/v/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xcum.com/v/12345/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xcum.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xcum.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xerotica.com takes",
+    "call": "takes",
+    "url": "https://xerotica.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xerotica.com direct",
+    "call": "direct",
+    "url": "https://xerotica.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xerotica.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xerotica.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xerotica.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xfreehd.com takes",
+    "call": "takes",
+    "url": "https://xfreehd.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xfreehd.com direct",
+    "call": "direct",
+    "url": "https://xfreehd.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xfreehd.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xfreehd.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xfreehd.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xtits.com takes",
+    "call": "takes",
+    "url": "https://xtits.com/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "xtits.com direct",
+    "call": "direct",
+    "url": "https://xtits.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xtits.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.xtits.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.xtits.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "x-x-x.tube takes",
+    "call": "takes",
+    "url": "https://x-x-x.tube/videos/12345/sample-video/",
+    "result": true
+  },
+  {
+    "name": "x-x-x.tube direct",
+    "call": "direct",
+    "url": "https://x-x-x.tube/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://x-x-x.tube/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.x-x-x.tube/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.x-x-x.tube/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "yogaporn.net takes",
+    "call": "takes",
+    "url": "https://yogaporn.net/sample-video/",
+    "result": true
+  },
+  {
+    "name": "yogaporn.net direct",
+    "call": "direct",
+    "url": "https://yogaporn.net/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://yogaporn.net/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.yogaporn.net/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.yogaporn.net/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "yourlust.com takes",
+    "call": "takes",
+    "url": "https://yourlust.com/videos/sample-video.html",
+    "result": true
+  },
+  {
+    "name": "yourlust.com ordinary page not taken",
+    "call": "takes",
+    "url": "https://yourlust.com/categories/featured/",
+    "result": false
+  },
+  {
+    "name": "yourlust.com direct",
+    "call": "direct",
+    "url": "https://yourlust.com/videos/sample-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://yourlust.com/videos/sample-video.html",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.yourlust.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.yourlust.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "homo.xxx number alone",
+    "call": "takes",
+    "url": "https://homo.xxx/videos/12345/",
+    "result": true
+  },
+  {
+    "name": "sexalarab.com sign-in page not taken",
+    "call": "takes",
+    "url": "https://sexalarab.com/login-required/",
+    "result": false
+  },
+  {
+    "name": "sexalarab.com player page",
+    "call": "takes",
+    "url": "https://sexalarab.com/embed/12345/",
+    "result": true
+  },
+  {
+    "name": "a removed video that leads to another one",
+    "call": "direct",
+    "url": "https://theyarehuge.com/v/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://theyarehuge.com/v/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.theyarehuge.com/get_file/1/abc/9.mp4'</script>",
+        "finalUrl": "https://theyarehuge.com/v/another-video/"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "theyarehuge.com did not answer as expected"
+    }
+  },
+  {
+    "name": "the video's page only frames the site's player",
+    "call": "direct",
+    "url": "https://cluset.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cluset.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><iframe width=\"1\" src=\"https://cluset.com/embed/12345\"></iframe>"
+      },
+      {
+        "method": "GET",
+        "url": "https://cluset.com/embed/12345",
+        "text": "<script>video_url: 'https://cdn.cluset.com/get_file/1/abc/12345.mp4'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.cluset.com/get_file/1/abc/12345.mp4",
+      "name": "Sample Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "another site's player is not followed",
+    "call": "direct",
+    "url": "https://cluset.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cluset.com/videos/12345/sample-video/",
+        "text": "<meta property=\"og:title\" content=\"Sample Video\"><iframe src=\"https://other.example/embed/1\"></iframe>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "cluset.com did not give a download link"
+    }
+  }
+]
