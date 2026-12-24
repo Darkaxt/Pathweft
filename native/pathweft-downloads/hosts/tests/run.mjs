@@ -29,10 +29,12 @@ function size(text) {
   return m ? Math.round(Number(m[1].replace(",", ".")) * 1024 ** " kmgt".indexOf((m[2] || " ").toLowerCase())) : null;
 }
 
+// What Node has and the app's engine (QuickJS) has not: a script that uses one of these fails here too.
+const MISSING = ["atob", "btoa", "URL", "URLSearchParams", "TextEncoder", "TextDecoder", "Buffer", "crypto", "fetch", "process", "console", "setTimeout", "setInterval", "queueMicrotask", "structuredClone", "Intl", "performance", "require"];
 function load(file, pw) {
   let made = null;
-  const use = name => { if (!/^[a-z0-9-]+$/.test(name)) throw new Error("bad library name"); return new Function("pw", "use", readFileSync(join(root, "lib", name + ".js"), "utf8"))(pw, use); };
-  new Function("host", "use", "pw", readFileSync(join(root, file), "utf8"))(h => { made = h; }, use, pw);
+  const use = name => { if (!/^[a-z0-9-]+$/.test(name)) throw new Error("bad library name"); return new Function("pw", "use", ...MISSING, readFileSync(join(root, "lib", name + ".js"), "utf8"))(pw, use); };
+  new Function("host", "use", "pw", ...MISSING, readFileSync(join(root, file), "utf8"))(h => { made = h; }, use, pw);
   if (!made?.id || !made.name || !Number.isInteger(made.version) || !made.domains?.length || typeof made.list !== "function") throw new Error("host() needs id, name, version, domains and list");
   if (made.id + ".js" !== file) throw new Error(`id ${made.id} in ${file}`);
   return made;

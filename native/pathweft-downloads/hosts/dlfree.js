@@ -39,7 +39,7 @@ host({
     if (!loc) throw pw.error("dl.free.fr did not give a download link");
     if (/overload/i.test(loc)) throw pw.retry(3600, "Server overloaded");
     const headers = { Referer: res.url };
-    if (password) headers.Authorization = "Basic " + btoa(":" + password);
+    if (password) headers.Authorization = "Basic " + use("base64").encode(":" + password);
     return { url: loc, headers, connections: 1, name };
   },
 });

@@ -1,5 +1,5 @@
 // Windfiles. After JDownloader's hoster/WindfilesCom.java (https://jdownloader.org).
-const c = use("filehosts1-common");
+const c = use("filehosts1-common"), base64 = use("base64");
 
 function fid(url) {
   return (url?.path ?? "").match(/^\/share\/([a-z0-9]{14})$/i)?.[1] ??
@@ -9,13 +9,8 @@ function fid(url) {
 function isGone(res) { return />\s*分享不存在|>\s*Share does not exist/i.test(res.text); }
 
 function decodeName(str) {
-  if (!str) return null;
-  try {
-    const raw = atob(str);
-    let out = "";
-    for (let i = 0; i < raw.length; i++) out += String.fromCharCode(raw.charCodeAt(i) - 3);
-    return out;
-  } catch { return str; }
+  const raw = str ? base64.decode(str) : null;
+  return raw === null ? str || null : [...raw].map(ch => String.fromCharCode(ch.charCodeAt(0) - 3)).join("");
 }
 
 function parseInfo(html) {

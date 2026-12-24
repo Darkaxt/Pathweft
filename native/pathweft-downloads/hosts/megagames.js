@@ -55,7 +55,7 @@ host({
     let req = post.text.match(/req="([^<>"']+)"/)?.[1];
     if (!hostB64 || !req) throw pw.error("MegaGames did not give a download link");
     if (!/%[0-9a-f]{2}/i.test(req)) req = encodeURIComponent(req);
-    const dllink = atob(hostB64) + req;
+    const dllink = (use("base64").decode(hostB64) ?? "") + req;
     if (!/^https?:\/\//i.test(dllink)) throw pw.error("MegaGames did not give a download link");
     return { url: dllink, headers: { Referer: post.url }, connections: 1, name };
   },

@@ -276,7 +276,8 @@ return {
       const fNew = pw.forms(res.text).find(f => f.action && /fpa\//.test(f.action));
       if (fNew) {
         const u = fNew.fields.find(([k]) => k === "url")?.[1];
-        if (u) return { url: atob(u), headers: { Referer: res.url }, connections: 1, name };
+        const plain = u ? use("base64").decode(u) : null;
+        if (plain) return { url: plain, headers: { Referer: res.url }, connections: 1, name };
       }
       const form = pw.forms(res.text)[0];
       if (!form) throw pw.error(name ? "girlshare.ro did not give a download link" : "girlshare.ro did not answer as expected");
