@@ -1,0 +1,93 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+    "text": "<html><head><meta property=\"og:title\" content=\"Download Sample Tool\" /></head><body>Size: 12.5 MB 00000000000000000000000000000000000000000000000000</body></html>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Tool",
+     "size": 13107200,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+    "text": "<html><head><meta property=\"og:title\" content=\"Download Sample Tool\" /></head><body><script>var spjs_prog_id=12345; var sp_xaja_root=\"https://www.softpedia.com/\";</script></body></html>"
+   },
+   {
+    "method": "POST",
+    "url": "https://www.softpedia.com/_xaja/dlinfo.php",
+    "text": "<a onclick=\"open('https://www.softpedia.com/dyn-postdownload.php/abc123/12345/0/1')\">US</a>"
+   },
+   {
+    "method": "GET",
+    "url": "https://www.softpedia.com/dyn-postdownload.php/abc123/12345/0/1",
+    "text": "<meta http-equiv=\"refresh\" content=\"3; url=https://download.softpedia.com/dl/abc/def/12345/sample.exe\">"
+   }
+  ],
+  "result": {
+   "url": "https://download.softpedia.com/dl/abc/def/12345/sample.exe",
+   "name": "Sample Tool",
+   "connections": 1
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://www.softpedia.com/get/System/Missing.shtml",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.softpedia.com/get/System/Missing.shtml",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.softpedia.com/get/System/Sample-Tool.shtml",
+    "text": "<html><body>Other content that is longer than one hundred characters so it is not treated as an IP block response.</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "softpedia.com did not answer as expected"
+  }
+ },
+ {
+  "name": "an ordinary page is not a file: get/System/index2.shtml",
+  "call": "takes",
+  "url": "https://www.softpedia.com/get/System/index2.shtml",
+  "result": false
+ }
+]

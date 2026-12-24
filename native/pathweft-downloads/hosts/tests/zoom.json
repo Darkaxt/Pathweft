@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://us02web.zoom.us/rec/share/abc123_def", "result": true },
+  { "name": "list", "call": "list", "url": "https://us02web.zoom.us/rec/share/abc123_def",
+    "web": [
+      { "method": "GET", "url": "https://us02web.zoom.us/rec/share/abc123_def", "text": "<script>fileId: 'fid123'</script>" },
+      { "method": "GET", "url": "https://us02web.zoom.us/nws/recording/1.0/play/info/fid123?canPlayFromShare=true&from=share_recording_detail&continueMode=true&componentName=rec-play&originRequestUrl=https%3A%2F%2Fus02web.zoom.us%2Frec%2Fshare%2Fabc123_def", "text": "{\"status\":true,\"result\":{\"meet\":{\"topic\":\"Team Sync\"},\"recording\":{\"displayFileName\":\"Part1\",\"fileSizeInMB\":\"25 MB\"},\"viewMp4Url\":\"https://cdn.zoom.us/rec/video.mp4\"}}" }
+    ],
+    "result": { "files": [{ "name": "Team Sync - Part1.mp4", "size": 26214400, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://us02web.zoom.us/rec/share/abc123_def",
+    "web": [
+      { "method": "GET", "url": "https://us02web.zoom.us/rec/share/abc123_def", "text": "<script>fileId: 'fid123'</script>" },
+      { "method": "GET", "url": "https://us02web.zoom.us/nws/recording/1.0/play/info/fid123?canPlayFromShare=true&from=share_recording_detail&continueMode=true&componentName=rec-play&originRequestUrl=https%3A%2F%2Fus02web.zoom.us%2Frec%2Fshare%2Fabc123_def", "text": "{\"status\":true,\"result\":{\"meet\":{\"topic\":\"Team Sync\"},\"recording\":{\"displayFileName\":\"Part1\",\"fileSizeInMB\":\"25 MB\"},\"viewMp4Url\":\"https://cdn.zoom.us/rec/video.mp4\"}}" }
+    ],
+    "result": { "url": "https://cdn.zoom.us/rec/video.mp4", "name": "Team Sync - Part1.mp4", "connections": 4 } },
+  { "name": "gone", "call": "direct", "url": "https://us02web.zoom.us/rec/share/missing1",
+    "web": [{ "method": "GET", "url": "https://us02web.zoom.us/rec/share/missing1", "text": "<div class=\"error-message\">This recording does not exist.</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://us02web.zoom.us/rec/share/abc123_def",
+    "web": [{ "method": "GET", "url": "https://us02web.zoom.us/rec/share/abc123_def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "zoom.us did not answer as expected" } }
+]

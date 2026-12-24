@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.romulation.org/rom/NDS/sample-game", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.romulation.org/rom/NDS/sample-game",
+    "web": [{ "method": "GET", "url": "https://www.romulation.org/rom/NDS/sample-game", "text": "Full Name</strong></td><td>Sample Game.7z</td>Filesize</strong></td><td>32 MB</td>" }],
+    "result": { "files": [{ "name": "Sample Game.7z", "size": 33554432, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.romulation.org/rom/NDS/sample-game",
+    "web": [
+      { "method": "GET", "url": "https://www.romulation.org/rom/NDS/sample-game", "text": "Full Name</strong></td><td>Sample Game.7z</td><a href=\"/roms/newdownload/NDS/sample-game\"><span class=\"fas fa-download icon-download\"></span></a>" },
+      { "method": "GET", "url": "https://www.romulation.org/roms/newdownload/NDS/sample-game", "text": "<a href=\"https://dl.romulation.org/files/NDS/sample-game.7z\">Download</a>" }
+    ],
+    "result": { "url": "https://dl.romulation.org/files/NDS/sample-game.7z", "name": "Sample Game.7z", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.romulation.org/rom/NDS/missing",
+    "web": [{ "method": "GET", "url": "https://www.romulation.org/rom/NDS/missing", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.romulation.org/rom/NDS/sample-game",
+    "web": [{ "method": "GET", "url": "https://www.romulation.org/rom/NDS/sample-game", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "romulation.org did not answer as expected" } }
+]

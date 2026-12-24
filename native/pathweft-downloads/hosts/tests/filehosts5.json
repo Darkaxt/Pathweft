@@ -1,0 +1,1868 @@
+[
+ {
+  "name": "apkmirror.com takes",
+  "call": "takes",
+  "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+  "result": true
+ },
+ {
+  "name": "apkmirror.com list",
+  "call": "list",
+  "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+    "text": "(1,048,576 bytes)"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "org_app_app-1_app-1.apk",
+     "size": 1048576,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "apkmirror.com direct",
+  "call": "direct",
+  "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+    "text": "<a href=\"/apk/org/app/app-1/app-1-apk-download/download/?key=abcdef123\">dl</a>"
+   },
+   {
+    "method": "GET",
+    "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/download/?key=abcdef123",
+    "text": "<a href=\"/wp-content/themes/APKMirror/download.php?id=999\">here</a>"
+   }
+  ],
+  "result": {
+   "url": "https://www.apkmirror.com/wp-content/themes/APKMirror/download.php?id=999",
+   "name": "org_app_app-1_app-1.apk",
+   "connections": 4
+  },
+  "waits": [
+   2
+  ]
+ },
+ {
+  "name": "apkmirror.com gone",
+  "call": "direct",
+  "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "apkmirror.com unknown",
+  "call": "direct",
+  "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.apkmirror.com/apk/org/app/app-1/app-1-apk-download/",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "apkmirror.com did not answer as expected"
+  }
+ },
+ {
+  "name": "cnet.com takes",
+  "call": "takes",
+  "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+  "result": true
+ },
+ {
+  "name": "cnet.com list",
+  "call": "list",
+  "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+    "text": "<html><body>OK</body></html>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample App - 3000 2094_4",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "cnet.com direct",
+  "call": "direct",
+  "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+    "text": "<a href=\"https://download.cnet.com/internalDownload?id=123\">dl</a>"
+   },
+   {
+    "method": "GET",
+    "url": "https://download.cnet.com/internalDownload?id=123",
+    "text": "<a href=\"https://files.cnet.com/download-launch?token=xyz\">go</a>"
+   }
+  ],
+  "result": {
+   "url": "https://files.cnet.com/download-launch?token=xyz",
+   "connections": 4
+  }
+ },
+ {
+  "name": "cnet.com gone",
+  "call": "direct",
+  "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+    "text": ">Whoops! You broke the Internet!<"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "cnet.com unknown",
+  "call": "direct",
+  "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.cnet.com/Sample-App/3000-2094_4-12345.html",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "cnet.com did not answer as expected"
+  }
+ },
+ {
+  "name": "coolrom.com takes",
+  "call": "takes",
+  "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+  "result": true
+ },
+ {
+  "name": "coolrom.com list",
+  "call": "list",
+  "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+    "text": "<b>Dateiname:</b> Sample_Game.7z<br><b>Dateigröße:</b> 16 MB<"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample_Game.7z",
+     "size": 16777216,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "coolrom.com direct",
+  "call": "direct",
+  "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+    "text": "<b>Dateiname:</b> Sample_Game.7z<br>"
+   },
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/dlpop.php?id=12345",
+    "text": "<form action=\"https://dl.coolrom.com/dli/12345/abc\">"
+   }
+  ],
+  "result": {
+   "url": "https://dl.coolrom.com/dli/12345/abc",
+   "name": "Sample_Game.7z",
+   "connections": 1
+  }
+ },
+ {
+  "name": "coolrom.com gone",
+  "call": "direct",
+  "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "coolrom.com unknown",
+  "call": "direct",
+  "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/roms/nds/12345/Sample_Game.php",
+    "text": "<html><body>Other</body></html>"
+   },
+   {
+    "method": "GET",
+    "url": "https://coolrom.com/dlpop.php?id=12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "coolrom.com did not answer as expected"
+  }
+ },
+ {
+  "name": "5mod-file.ru takes",
+  "call": "takes",
+  "url": "https://5mod-file.ru/download/file/12345.php",
+  "result": true
+ },
+ {
+  "name": "5mod-file.ru list",
+  "call": "list",
+  "url": "https://5mod-file.ru/download/file/12345.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://5mod-file.ru/download/file/12345.php",
+    "text": "<a href='https://5mod-file.ru/sample.zip' class='download' download onclick=\"return about();\">Скачать 5.00 MB</a>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": 5242880,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "5mod-file.ru direct",
+  "call": "direct",
+  "url": "https://5mod-file.ru/download/file/12345.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://5mod-file.ru/download/file/12345.php",
+    "text": "<a href='https://5mod-file.ru/sample.zip' class='download'></a><form method=\"POST\" action=\"/index.php\"><input name=\"id\" value=\"12345\"></form>"
+   },
+   {
+    "method": "POST",
+    "url": "https://5mod-file.ru/index.php",
+    "status": 302,
+    "headers": {
+     "location": "https://cdn.5mod-file.ru/sample.zip"
+    }
+   }
+  ],
+  "result": {
+   "url": "https://cdn.5mod-file.ru/sample.zip",
+   "name": "sample.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "5mod-file.ru gone",
+  "call": "direct",
+  "url": "https://5mod-file.ru/download/file/12345.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://5mod-file.ru/download/file/12345.php",
+    "text": "<div>Файл не найден</div>"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "5mod-file.ru unknown",
+  "call": "direct",
+  "url": "https://5mod-file.ru/download/file/12345.php",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://5mod-file.ru/download/file/12345.php",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "5mod-file.ru did not answer as expected"
+  }
+ },
+ {
+  "name": "forum.xda-developers.com takes",
+  "call": "takes",
+  "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+  "result": true
+ },
+ {
+  "name": "forum.xda-developers.com list",
+  "call": "list",
+  "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+    "text": "Filename:</label><div>sample.zip</div>Size:</label><div>10MB</div>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": 10485760,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "forum.xda-developers.com direct",
+  "call": "direct",
+  "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+    "text": "Filename:</label><div>sample.zip</div>"
+   }
+  ],
+  "result": {
+   "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345&task=get",
+   "name": "sample.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "forum.xda-developers.com gone",
+  "call": "direct",
+  "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+    "text": "This download file is not currently available"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "forum.xda-developers.com unknown",
+  "call": "direct",
+  "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://forum.xda-developers.com/devdb/project/dl/?id=12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "forum.xda-developers.com did not answer as expected"
+  }
+ },
+ {
+  "name": "4players.de takes",
+  "call": "takes",
+  "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+  "result": true
+ },
+ {
+  "name": "4players.de list",
+  "call": "list",
+  "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+    "text": "<div class=\"infoval filename\">sample.exe</div>Dateigröße:</label><div class=\"infoval\">12,5 MB</div>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.exe",
+     "size": 13107200,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "4players.de direct",
+  "call": "direct",
+  "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+    "text": "<div class=\"infoval filename\">sample.exe</div>"
+   }
+  ],
+  "result": {
+   "url": "https://www.4players.de/services/downloadmanager/download.php?action=start_now&DOWNLOADID=12345",
+   "name": "sample.exe",
+   "connections": 1
+  }
+ },
+ {
+  "name": "4players.de gone",
+  "call": "direct",
+  "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+    "text": "<a href=\"download_start/Downloads/Download/.html\">"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "4players.de unknown",
+  "call": "direct",
+  "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.4players.de/4players.php/download_info/Downloads/Download/12345/sample.html",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "4players.de did not answer as expected"
+  }
+ },
+ {
+  "name": "freetp.org takes",
+  "call": "takes",
+  "url": "https://freetp.org/getfile-12345",
+  "result": true
+ },
+ {
+  "name": "freetp.org list",
+  "call": "list",
+  "url": "https://freetp.org/getfile-12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://freetp.org/getfile-12345",
+    "text": "Имя:</b></font>sample.rar<br>Размер:</b></font>20 MB<                                                                                                                                                                                                        "
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.rar",
+     "size": 20971520,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "freetp.org direct",
+  "call": "direct",
+  "url": "https://freetp.org/getfile-12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://freetp.org/getfile-12345",
+    "text": "Имя:</b></font>sample.rar<br>                                                                                                                                                                                                        "
+   }
+  ],
+  "result": {
+   "url": "http://freetp.org/engine/download.php?id=12345&area=",
+   "name": "sample.rar",
+   "connections": 1
+  }
+ },
+ {
+  "name": "freetp.org gone",
+  "call": "direct",
+  "url": "https://freetp.org/getfile-12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://freetp.org/getfile-12345",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "freetp.org unknown",
+  "call": "direct",
+  "url": "https://freetp.org/getfile-12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://freetp.org/getfile-12345",
+    "text": "<html><body>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "freetp.org did not answer as expected"
+  }
+ },
+ {
+  "name": "games.reveur.de takes",
+  "call": "takes",
+  "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+  "result": true
+ },
+ {
+  "name": "games.reveur.de list",
+  "call": "list",
+  "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+    "text": "<title>Sample Mod zum Download</title><td>Downloadgröße: 8 MB</td>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Mod_12345.rar",
+     "size": 8388608,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "games.reveur.de direct",
+  "call": "direct",
+  "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+    "text": "<script>dlType = 'mod'; gameId = '7'; gameShort = 'ets2';</script>"
+   },
+   {
+    "method": "POST",
+    "url": "https://games.reveur.de/includes/ajax/getDlValues.php",
+    "text": "{\"value1\":3,\"value2\":4,\"arithmethicSign\":\"+\"}"
+   },
+   {
+    "method": "POST",
+    "url": "https://games.reveur.de/includes/ajax/checkUserInput.php",
+    "text": "{\"ticket\":\"tkt999\"}"
+   }
+  ],
+  "result": {
+   "url": "https://games.reveur.de/Download.php?intDlId=12345&strDlType=mod&strFileType=zip&intGameId=7&strGameShort=ets2&strTicket=tkt999",
+   "connections": 1
+  },
+  "captcha": "7",
+  "captchas": [
+   {
+    "kind": "text",
+    "text": "3 + 4 = ?"
+   }
+  ]
+ },
+ {
+  "name": "games.reveur.de gone",
+  "call": "direct",
+  "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+    "text": "<div>Download not available!</div>"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "games.reveur.de unknown",
+  "call": "direct",
+  "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://games.reveur.de/en/mod/single/12345/sample.html",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "games.reveur.de did not answer as expected"
+  }
+ },
+ {
+  "name": "groovesharing.com takes",
+  "call": "takes",
+  "url": "https://groovesharing.com/?d=ABC123",
+  "result": true
+ },
+ {
+  "name": "groovesharing.com list",
+  "call": "list",
+  "url": "https://groovesharing.com/?d=ABC123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://groovesharing.com/?d=ABC123",
+    "text": "<h1 class=\"remove-margin\">sample.mp3</h1> (4 MB)"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.mp3",
+     "size": 4194304,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "groovesharing.com direct",
+  "call": "direct",
+  "url": "https://groovesharing.com/?d=ABC123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://groovesharing.com/?d=ABC123",
+    "text": "<h1 class=\"remove-margin\">sample.mp3</h1>"
+   },
+   {
+    "method": "POST",
+    "url": "https://groovesharing.com/?d=ABC123",
+    "text": "<script>countdown(5);</script><a href=\"https://dl.groovesharing.com/getfile.php?id=123\">dl</a>"
+   }
+  ],
+  "result": {
+   "url": "https://dl.groovesharing.com/getfile.php?id=123",
+   "name": "sample.mp3",
+   "connections": 1
+  },
+  "waits": [
+   5
+  ]
+ },
+ {
+  "name": "groovesharing.com gone",
+  "call": "direct",
+  "url": "https://groovesharing.com/?d=ABC123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://groovesharing.com/?d=ABC123",
+    "text": "Your requested file is not found"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "groovesharing.com unknown",
+  "call": "direct",
+  "url": "https://groovesharing.com/?d=ABC123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://groovesharing.com/?d=ABC123",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "groovesharing.com did not answer as expected"
+  }
+ },
+ {
+  "name": "hyperfileshare.com takes",
+  "call": "takes",
+  "url": "https://www.hyperfileshare.com/d/abcdef12",
+  "result": true
+ },
+ {
+  "name": "hyperfileshare.com list",
+  "call": "list",
+  "url": "https://www.hyperfileshare.com/d/abcdef12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.hyperfileshare.com/d/abcdef12",
+    "text": "<title>Download sample.zip</title>File size: <strong>3 M</strong>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": 3145728,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "hyperfileshare.com direct",
+  "call": "direct",
+  "url": "https://www.hyperfileshare.com/d/abcdef12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.hyperfileshare.com/d/abcdef12",
+    "text": "<title>Download sample.zip</title><a href=\"download.php?code=abcdef12&sid=1122&s=1\">step1</a>"
+   },
+   {
+    "method": "GET",
+    "url": "http://download.hyperfileshare.com/download.php?code=abcdef12&sid=1122&s=1",
+    "text": "<a href=\"download.php?code=abcdef12&sid=1122&s=2\">step2</a>"
+   }
+  ],
+  "result": {
+   "url": "http://download.hyperfileshare.com/download.php?code=abcdef12&sid=1122&s=2",
+   "name": "sample.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "hyperfileshare.com gone",
+  "call": "direct",
+  "url": "https://www.hyperfileshare.com/d/abcdef12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.hyperfileshare.com/d/abcdef12",
+    "text": "Download URL is incorrect"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "hyperfileshare.com unknown",
+  "call": "direct",
+  "url": "https://www.hyperfileshare.com/d/abcdef12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.hyperfileshare.com/d/abcdef12",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "hyperfileshare.com did not answer as expected"
+  }
+ },
+ {
+  "name": "issuu.com takes",
+  "call": "takes",
+  "url": "https://issuu.com/author1/docs/sample_doc",
+  "result": true
+ },
+ {
+  "name": "issuu.com list",
+  "call": "list",
+  "url": "https://issuu.com/author1/docs/sample_doc",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://issuu.com/oembed?format=json&url=https%3A%2F%2Fissuu.com%2Fauthor1%2Fdocs%2Fsample_doc",
+    "text": "{\"title\":\"Sample Doc\"}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Doc.pdf",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "issuu.com direct",
+  "call": "direct",
+  "url": "https://issuu.com/author1/docs/sample_doc",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://issuu.com/oembed?format=json&url=https%3A%2F%2Fissuu.com%2Fauthor1%2Fdocs%2Fsample_doc",
+    "text": "{\"title\":\"Sample Doc\"}"
+   },
+   {
+    "method": "GET",
+    "url": "https://issuu.com/call/document-page/document-download/author1/sample_doc",
+    "text": "{\"url\":\"https://cdn.issuu.com/sample.pdf\"}"
+   }
+  ],
+  "result": {
+   "url": "https://cdn.issuu.com/sample.pdf",
+   "name": "Sample Doc.pdf",
+   "connections": 4
+  },
+  "waits": [
+   3
+  ]
+ },
+ {
+  "name": "issuu.com gone",
+  "call": "direct",
+  "url": "https://issuu.com/author1/docs/sample_doc",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://issuu.com/oembed?format=json&url=https%3A%2F%2Fissuu.com%2Fauthor1%2Fdocs%2Fsample_doc",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "issuu.com unknown",
+  "call": "direct",
+  "url": "https://issuu.com/author1/docs/sample_doc",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://issuu.com/oembed?format=json&url=https%3A%2F%2Fissuu.com%2Fauthor1%2Fdocs%2Fsample_doc",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "issuu.com did not answer as expected"
+  }
+ },
+ {
+  "name": "microsoft.com takes",
+  "call": "takes",
+  "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+  "result": true
+ },
+ {
+  "name": "microsoft.com list",
+  "call": "list",
+  "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+    "status": 200,
+    "headers": {
+     "content-length": "2048"
+    }
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.exe",
+     "size": 2048,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "microsoft.com direct",
+  "call": "direct",
+  "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+    "status": 200
+   }
+  ],
+  "result": {
+   "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+   "name": "sample.exe",
+   "connections": 4
+  }
+ },
+ {
+  "name": "microsoft.com gone",
+  "call": "direct",
+  "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "microsoft.com unknown",
+  "call": "direct",
+  "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://download.microsoft.com/download/1/2/3/sample.exe",
+    "status": 403
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "microsoft.com did not answer as expected"
+  }
+ },
+ {
+  "name": "modthesims.info takes",
+  "call": "takes",
+  "url": "https://modthesims.info/getfile.php?file=12345",
+  "result": true
+ },
+ {
+  "name": "modthesims.info list",
+  "call": "list",
+  "url": "https://modthesims.info/getfile.php?file=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://modthesims.info/getfile.php?file=12345",
+    "status": 200,
+    "headers": {
+     "content-length": "4096",
+     "content-disposition": "attachment; filename=\"mod.zip\""
+    }
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "mod.zip",
+     "size": 4096,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "modthesims.info direct",
+  "call": "direct",
+  "url": "https://modthesims.info/getfile.php?file=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://modthesims.info/getfile.php?file=12345",
+    "status": 200,
+    "headers": {
+     "content-disposition": "attachment; filename=\"mod.zip\""
+    }
+   }
+  ],
+  "result": {
+   "url": "https://modthesims.info/getfile.php?file=12345",
+   "name": "mod.zip",
+   "connections": 5
+  }
+ },
+ {
+  "name": "modthesims.info gone",
+  "call": "direct",
+  "url": "https://modthesims.info/getfile.php?file=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://modthesims.info/getfile.php?file=12345",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "modthesims.info unknown",
+  "call": "direct",
+  "url": "https://modthesims.info/getfile.php?file=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://modthesims.info/getfile.php?file=12345",
+    "status": 403
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "modthesims.info did not answer as expected"
+  }
+ },
+ {
+  "name": "studfiles.net takes",
+  "call": "takes",
+  "url": "https://studfiles.net/preview/12345/",
+  "result": true
+ },
+ {
+  "name": "studfiles.net list",
+  "call": "list",
+  "url": "https://studfiles.net/preview/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/preview/12345/",
+    "text": "var pageTitle = \"lecture.pdf\";<span>Размер:</span> <div class=\"details \">2 Mб</div>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "lecture.pdf",
+     "size": 2097152,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "studfiles.net direct",
+  "call": "direct",
+  "url": "https://studfiles.net/preview/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/preview/12345/",
+    "text": "var pageTitle = \"lecture.pdf\";"
+   },
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/api/files.json.php?method=checkDownloadStatus&file_id=12345",
+    "text": "{\"download_url\":\"https://dl.studfiles.net/lecture.pdf\"}"
+   }
+  ],
+  "result": {
+   "url": "https://dl.studfiles.net/lecture.pdf",
+   "name": "lecture.pdf",
+   "connections": 1
+  }
+ },
+ {
+  "name": "studfiles.net gone",
+  "call": "direct",
+  "url": "https://studfiles.net/preview/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/preview/12345/",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "studfiles.net unknown",
+  "call": "direct",
+  "url": "https://studfiles.net/preview/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/preview/12345/",
+    "text": "<html><body>Other</body></html>"
+   },
+   {
+    "method": "GET",
+    "url": "https://studfiles.net/api/files.json.php?method=checkDownloadStatus&file_id=12345",
+    "text": "{}"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "studfiles.net did not answer as expected"
+  }
+ },
+ {
+  "name": "subscene.com takes",
+  "call": "takes",
+  "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+  "result": true
+ },
+ {
+  "name": "subscene.com list",
+  "call": "list",
+  "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+    "text": "<span itemprop=\"name\">Sample Movie</span>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Movie.zip",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "subscene.com direct",
+  "call": "direct",
+  "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+    "text": "<span itemprop=\"name\">Sample Movie</span><a href=\"/subtitle/download?mac=xyz123\">dl</a>"
+   }
+  ],
+  "result": {
+   "url": "https://subscene.com/subtitle/download?mac=xyz123",
+   "name": "Sample Movie.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "subscene.com gone",
+  "call": "direct",
+  "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+    "text": "<title>Page Not Found</title>"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "subscene.com unknown",
+  "call": "direct",
+  "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://subscene.com/subtitles/sample-movie/english/12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "subscene.com did not answer as expected"
+  }
+ },
+ {
+  "name": "subsource.net takes",
+  "call": "takes",
+  "url": "https://subsource.net/subtitle/sample-movie/english/12345",
+  "result": true
+ },
+ {
+  "name": "subsource.net list",
+  "call": "list",
+  "url": "https://subsource.net/subtitle/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://api.subsource.net/v1/subtitle/sample-movie/english/12345",
+    "text": "{\"subtitle\":{\"size\":4096,\"download_token\":\"tok1\"}}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample-movie-12345.zip",
+     "size": 4096,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "subsource.net direct",
+  "call": "direct",
+  "url": "https://subsource.net/subtitle/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://api.subsource.net/v1/subtitle/sample-movie/english/12345",
+    "text": "{\"subtitle\":{\"size\":4096,\"download_token\":\"tok1\"}}"
+   }
+  ],
+  "result": {
+   "url": "https://api.subsource.net/v1/subtitle/download/tok1",
+   "name": "sample-movie-12345.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "subsource.net gone",
+  "call": "direct",
+  "url": "https://subsource.net/subtitle/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://api.subsource.net/v1/subtitle/sample-movie/english/12345",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "subsource.net unknown",
+  "call": "direct",
+  "url": "https://subsource.net/subtitle/sample-movie/english/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://api.subsource.net/v1/subtitle/sample-movie/english/12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "subsource.net did not answer as expected"
+  }
+ },
+ {
+  "name": "turkcealtyazi.org takes",
+  "call": "takes",
+  "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+  "result": true
+ },
+ {
+  "name": "turkcealtyazi.org list",
+  "call": "list",
+  "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+    "text": "<div class=\"portalust\" id=\"altyazilar\"><h5>Sample Movie</h2><div>Boyut:</div> <div class=\"sub-right-container\">50 KB</div>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Movie.rar",
+     "size": 51200,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "turkcealtyazi.org direct",
+  "call": "direct",
+  "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+    "text": "<form method=\"POST\" action=\"/down.php\"><input name=\"id\" value=\"12345\"></form>"
+   },
+   {
+    "method": "POST",
+    "url": "https://www.turkcealtyazi.org/down.php",
+    "status": 302,
+    "headers": {
+     "location": "https://www.turkcealtyazi.org/files/sample.rar"
+    }
+   }
+  ],
+  "result": {
+   "url": "https://www.turkcealtyazi.org/files/sample.rar",
+   "connections": 4
+  }
+ },
+ {
+  "name": "turkcealtyazi.org gone",
+  "call": "direct",
+  "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "turkcealtyazi.org unknown",
+  "call": "direct",
+  "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.turkcealtyazi.org/sub/12345/sample-movie.html",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "turkcealtyazi.org did not answer as expected"
+  }
+ },
+ {
+  "name": "vdisk.weibo.com takes",
+  "call": "takes",
+  "url": "https://vdisk.weibo.com/s/abc123",
+  "result": true
+ },
+ {
+  "name": "vdisk.weibo.com list",
+  "call": "list",
+  "url": "https://vdisk.weibo.com/s/abc123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://vdisk.weibo.com/s/abc123",
+    "text": "<input id=\"page_down_filename\" value=\"sample.zip\"><span class=\"btn_vdisk_size\">4 M</span>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": 4194304,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "vdisk.weibo.com direct",
+  "call": "direct",
+  "url": "https://vdisk.weibo.com/s/abc123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://vdisk.weibo.com/s/abc123",
+    "text": "<input id=\"page_down_filename\" value=\"sample.zip\"><script>fileDown.init({\"download_list\":[\"https://cdn.weibo.com/sample.zip\"]});</script>"
+   }
+  ],
+  "result": {
+   "url": "https://cdn.weibo.com/sample.zip",
+   "name": "sample.zip",
+   "connections": 4
+  }
+ },
+ {
+  "name": "vdisk.weibo.com gone",
+  "call": "direct",
+  "url": "https://vdisk.weibo.com/s/abc123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://vdisk.weibo.com/s/abc123",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "vdisk.weibo.com unknown",
+  "call": "direct",
+  "url": "https://vdisk.weibo.com/s/abc123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://vdisk.weibo.com/s/abc123",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "vdisk.weibo.com did not answer as expected"
+  }
+ },
+ {
+  "name": "xueqiupan.com takes",
+  "call": "takes",
+  "url": "https://www.xueqiupan.com/file-12345.html",
+  "result": true
+ },
+ {
+  "name": "xueqiupan.com list",
+  "call": "list",
+  "url": "https://www.xueqiupan.com/file-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.xueqiupan.com/file-12345.html",
+    "text": "<div class=\"span8\"><h1>sample.zip</h1></div><span>文件大小：10 M</span>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": 10485760,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "xueqiupan.com direct",
+  "call": "direct",
+  "url": "https://www.xueqiupan.com/file-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.xueqiupan.com/file-12345.html",
+    "text": "<div class=\"span8\"><h1>sample.zip</h1></div>"
+   },
+   {
+    "method": "POST",
+    "url": "https://www.xueqiupan.com/ajax.php",
+    "text": "true|<a href=\"https://dl.xueqiupan.com/dl.php?id=12345\">dl</a>"
+   }
+  ],
+  "result": {
+   "url": "https://dl.xueqiupan.com/dl.php?id=12345",
+   "name": "sample.zip",
+   "connections": 2
+  }
+ },
+ {
+  "name": "xueqiupan.com gone",
+  "call": "direct",
+  "url": "https://www.xueqiupan.com/file-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.xueqiupan.com/file-12345.html",
+    "text": "<div>文件不存在或已删除</div>"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "xueqiupan.com unknown",
+  "call": "direct",
+  "url": "https://www.xueqiupan.com/file-12345.html",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.xueqiupan.com/file-12345.html",
+    "text": "<html><body>Other</body></html>"
+   },
+   {
+    "method": "POST",
+    "url": "https://www.xueqiupan.com/ajax.php",
+    "text": "false"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "xueqiupan.com did not answer as expected"
+  }
+ },
+ {
+  "name": "zophar.net takes",
+  "call": "takes",
+  "url": "https://www.zophar.net/download_file/12345",
+  "result": true
+ },
+ {
+  "name": "zophar.net list",
+  "call": "list",
+  "url": "https://www.zophar.net/download_file/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.zophar.net/download_file/12345",
+    "status": 200,
+    "headers": {
+     "content-length": "1024",
+     "content-disposition": "attachment; filename=\"emu.zip\""
+    }
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "emu.zip",
+     "size": 1024,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "zophar.net direct",
+  "call": "direct",
+  "url": "https://www.zophar.net/download_file/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.zophar.net/download_file/12345",
+    "status": 200,
+    "headers": {
+     "content-disposition": "attachment; filename=\"emu.zip\""
+    }
+   }
+  ],
+  "result": {
+   "url": "https://www.zophar.net/download_file/12345",
+   "name": "emu.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "zophar.net gone",
+  "call": "direct",
+  "url": "https://www.zophar.net/download_file/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.zophar.net/download_file/12345",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "zophar.net unknown",
+  "call": "direct",
+  "url": "https://www.zophar.net/download_file/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.zophar.net/download_file/12345",
+    "status": 403
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "zophar.net did not answer as expected"
+  }
+ },
+ {
+  "name": "researchgate.net takes",
+  "call": "takes",
+  "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+  "result": true
+ },
+ {
+  "name": "researchgate.net list",
+  "call": "list",
+  "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+    "text": "{\"fileName\":\"paper.pdf\",\"fileSize\":\"2 MB\"}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "paper.pdf",
+     "size": 2097152,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "researchgate.net direct",
+  "call": "direct",
+  "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+    "text": "{\"fileName\":\"paper.pdf\",\"downloadLink\":\"https://www.researchgate.net/profile/a/paper.pdf\"}"
+   }
+  ],
+  "result": {
+   "url": "https://www.researchgate.net/profile/a/paper.pdf",
+   "name": "paper.pdf",
+   "connections": 1
+  }
+ },
+ {
+  "name": "researchgate.net gone",
+  "call": "direct",
+  "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "researchgate.net unknown",
+  "call": "direct",
+  "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.researchgate.net/publication/12345_Sample_Paper_Title_Long_Enough_For_Check",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "researchgate.net did not answer as expected"
+  }
+ },
+ {
+  "name": "multcloud.com takes",
+  "call": "takes",
+  "url": "https://www.multcloud.com/download/ABC-123",
+  "result": true
+ },
+ {
+  "name": "multcloud.com list",
+  "call": "list",
+  "url": "https://www.multcloud.com/download/ABC-123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.multcloud.com/download/ABC-123",
+    "text": "<html><body>Share</body></html>"
+   },
+   {
+    "method": "POST",
+    "url": "https://multcloud.com/action/share!getRootDirectory",
+    "text": "{\"name\":\"sample.zip\"}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.zip",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "multcloud.com direct",
+  "call": "direct",
+  "url": "https://www.multcloud.com/download/ABC-123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.multcloud.com/download/ABC-123",
+    "text": "<html><body>Share</body></html>"
+   },
+   {
+    "method": "POST",
+    "url": "https://multcloud.com/action/share!getRootDirectory",
+    "text": "{\"name\":\"sample.zip\",\"cloudType\":\"gdrive\",\"tokenId\":\"t1\",\"fileId\":\"f1\"}"
+   }
+  ],
+  "result": {
+   "url": "https://multcloud.com/action/share!downloadShare?drives.cloudType=gdrive&drives.tokenId=t1&drives.fileId=f1&drives.fileName=sample.zip&drives.fileSize=0&shareId=abc-123",
+   "name": "sample.zip",
+   "connections": 4
+  }
+ },
+ {
+  "name": "multcloud.com gone",
+  "call": "direct",
+  "url": "https://www.multcloud.com/download/ABC-123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.multcloud.com/download/ABC-123",
+    "text": "Sorry, the share has been canceled"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "multcloud.com unknown",
+  "call": "direct",
+  "url": "https://www.multcloud.com/download/ABC-123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.multcloud.com/download/ABC-123",
+    "text": "<html><body>Share</body></html>"
+   },
+   {
+    "method": "POST",
+    "url": "https://multcloud.com/action/share!getRootDirectory",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "multcloud.com did not answer as expected"
+  }
+ },
+ {
+  "name": "titulky.com takes",
+  "call": "takes",
+  "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+  "result": true
+ },
+ {
+  "name": "titulky.com list",
+  "call": "list",
+  "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+    "text": "<html><body>OK</body></html>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "12345.srt",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "titulky.com direct",
+  "call": "direct",
+  "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+    "text": "<img src=\"/captcha/captcha.php\"><form name=\"downform\" method=\"POST\" action=\"/idown.php\"></form>"
+   },
+   {
+    "method": "POST",
+    "url": "https://www.titulky.com/idown.php",
+    "text": "<script>CountDown(5)</script><a href=\"/idown.php?id=999\">dl</a>"
+   }
+  ],
+  "result": {
+   "url": "https://www.titulky.com/idown.php?id=999",
+   "name": "12345.srt",
+   "connections": 1
+  },
+  "waits": [
+   5
+  ],
+  "captcha": "1234",
+  "captchas": [
+   {
+    "kind": "image",
+    "image": "https://www.titulky.com/captcha/captcha.php"
+   }
+  ]
+ },
+ {
+  "name": "titulky.com gone",
+  "call": "direct",
+  "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "titulky.com unknown",
+  "call": "direct",
+  "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.titulky.com/idown.php?R=1&titulky=12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "titulky.com did not answer as expected"
+  }
+ }
+]

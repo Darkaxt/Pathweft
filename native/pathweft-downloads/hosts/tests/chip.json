@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.chip.de/downloads/Sample-App_123456.html", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.chip.de/downloads/Sample-App_123456.html",
+    "web": [{ "method": "GET", "url": "https://www.chip.de/downloads/Sample-App_123456.html", "text": "<title>Sample App - Download - CHIP</title><span>12 MB</span>" }],
+    "result": { "files": [{ "name": "Sample App", "size": 12582912, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.chip.de/downloads/Sample-App_123456.html",
+    "web": [
+      { "method": "GET", "url": "https://www.chip.de/downloads/Sample-App_123456.html", "text": "<title>Sample App - Download - CHIP</title><a href=\"https://x.chip.de/intern/dl/?url=https%3A%2F%2Fwww.chip.de%2Fdownloads%2Fgetfile%2F123%3Fdeliver%3Dweb\">dl</a>" },
+      { "method": "GET", "url": "https://www.chip.de/downloads/getfile/123?deliver=web", "text": "{\"downloadUrl\":\"https:\\/\\/securedl.chip.de\\/dl\\/sample.exe\"}" }
+    ],
+    "result": { "url": "https://securedl.chip.de/dl/sample.exe", "name": "Sample App", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.chip.de/downloads/Missing_999999.html",
+    "web": [{ "method": "GET", "url": "https://www.chip.de/downloads/Missing_999999.html", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.chip.de/downloads/Sample-App_123456.html",
+    "web": [{ "method": "GET", "url": "https://www.chip.de/downloads/Sample-App_123456.html", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "chip.de did not answer as expected" } }
+]

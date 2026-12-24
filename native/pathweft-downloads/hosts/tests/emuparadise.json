@@ -1,0 +1,93 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+    "text": "Download: <a href=\"/roms/get-download.php?gid=12345\">Sample Game.zip</a><span>Size: 16 MB</span>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample Game.zip",
+     "size": 16777216,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+    "text": "Download: <a href=\"/roms/get-download.php?gid=12345\">Sample Game.zip</a>"
+   }
+  ],
+  "result": {
+   "url": "https://www.emuparadise.me/roms/get-download.php?gid=12345",
+   "name": "Sample Game.zip",
+   "connections": 1
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Missing/99999",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Missing/99999",
+    "text": "<p>Unforunately this file has been removed</p>"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample_Game/12345",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "emuparadise.me did not answer as expected"
+  }
+ },
+ {
+  "name": "withdrawn game",
+  "call": "direct",
+  "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample/12345-download",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.emuparadise.me/Nintendo_DS_ROMs/Sample/12345-download",
+    "text": "<b> This game is unavailable</b>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "This game is unavailable"
+  }
+ }
+]
