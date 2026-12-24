@@ -42,7 +42,7 @@ is recorded in SPEC.md.
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); read-only check after the owner installs |
-| IS15 | ACTIVE | – | – | IS15 record below |
+| IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274 (v1.1.274 = 320a888); read-only check after the owner installs |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
