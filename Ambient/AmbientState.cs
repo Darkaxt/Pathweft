@@ -1,5 +1,7 @@
 // AMB-03, AMB-04, AMB-06 (docs/AMBIENT.md): the light program's snapshot. A value that is missing or of another kind reads as
 // its default: an answer of a newer or older plugin never breaks the panel.
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace FileExplorer.Ambient;
@@ -9,10 +11,11 @@ internal static class AmbientJson
     internal static JsonNode At(this JsonNode node, string key) => node is JsonObject o && o.TryGetPropertyValue(key, out var value) ? value : null;
     internal static string Text(this JsonNode node, string key) => node.At(key) is JsonValue v && v.TryGetValue(out string s) ? s : null;
     internal static bool Yes(this JsonNode node, string key, bool otherwise = false) => node.At(key) is JsonValue v && v.TryGetValue(out bool b) ? b : otherwise;
-    internal static double? Number(this JsonNode node, string key) => node.At(key) is JsonValue v && v.TryGetValue(out double d) && double.IsFinite(d) ? d : null;
+    /// Through the text: a JsonValue made in code answers TryGetValue only for its own number type.
+    internal static double? Number(this JsonNode node, string key) => node.At(key) is JsonValue v && v.GetValueKind() == JsonValueKind.Number
+        && double.TryParse(v.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && double.IsFinite(d) ? d : null;
     internal static double Number(this JsonNode node, string key, double otherwise) => node.Number(key) ?? otherwise;
-    internal static long Whole(this JsonNode node, string key, long otherwise) => node.At(key) is not JsonValue v ? otherwise
-        : v.TryGetValue(out long n) ? n : v.TryGetValue(out double d) && Math.Abs(d) < 9e15 ? (long)d : otherwise;
+    internal static long Whole(this JsonNode node, string key, long otherwise) => node.Number(key) is { } d && Math.Abs(d) < 9e15 ? (long)d : otherwise;
 }
 
 /// Night: the light's own level at night, or null when it follows the screen.
