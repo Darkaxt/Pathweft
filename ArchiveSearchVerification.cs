@@ -267,10 +267,11 @@ public partial class MainWindow
         bool copied = await ArchiveUntil(() => File.Exists(Path.Combine(target, "needle.txt")) && File.Exists(Path.Combine(target, "needle-disk.txt")), 20);
         check(copied && File.ReadAllBytes(Path.Combine(target, "needle.txt")).SequenceEqual(report) && File.Exists(At("needle-disk.txt")), "ARCS-06: Copy to the other pane takes the file from the archive and the one beside it: " + lastArchiveJob?.ErrorSummary);
 
+        found = await Search("needle", true); hit = found.First(x => x.HitKey == hit.HitKey); // the finished copy lists the results again
         string opened = null; ArchiveConsumerForVerification = path => { opened = path; return null; };
         Select(hit); Left.OpenSelected();
         await ArchiveUntil(() => opened != null, 15);
-        check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message);
+        check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message + (opened == null ? "not opened" : ""));
 
         // the pane opens no archive that holds one path twice, and says so
         var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();
