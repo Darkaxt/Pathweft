@@ -9,7 +9,7 @@ DL-30 and DL-31 of [DOWNLOADS.md](DOWNLOADS.md) in detail: a local program hands
 | PROG-01 | The command. `Pathweft.exe --downloads` reads one JSON request from its input and writes one JSON answer, one line, to its output; it opens no window except a review. It starts the downloads service when it does not run. While Downloads is off the answer is `unavailable`. A request with an unknown member, a wrong type or another protocol number is `bad_request`, and nothing is done. |
 | PROG-02 | What can be asked: `capabilities` (version, protocol, limits, the sites Pathweft has a host for, and for a program with a key its folders), `find` (what links lead to: name, size, whether it is there; adds nothing), `submit`, `status`, `pause`, `resume`, `cancel`. |
 | PROG-03 | A submission: up to 256 http, https or ftp links, one folder with a full path, and a key the program chooses. The same key with the same links and folder gives the same submission, also after a restart and when the first answer was lost; it never adds a second download and asks no site again. The same key with other links or another folder is refused. Magnets, torrents and downloads through TorBox are not taken. |
-| PROG-04 | All or nothing. When a link is gone or leads nowhere, nothing is added and the answer names it, unless the request says `"partial": true`. |
+| PROG-04 | All or nothing. When a link is gone or leads to no file (a page without one, an error, a site that does not answer), nothing is added and the answer names it, unless the request says `"partial": true`. |
 | PROG-05 | The state of a submission and of each of its files: waiting, downloading, paused, needs_owner (a CAPTCHA waits), complete, failed, cancelled, uncertain; with name, size, bytes done, speed, the path of the file and the error. It survives a restart of the service, of Pathweft and of Windows, and follows a file whose link Pathweft had to renew. |
 | PROG-06 | Nothing is tried again by itself after an outcome that is not known. A file whose adding was cut off (a crash, a lost answer of the engine) is `uncertain` and stays so; only a new submission with a new key adds it again. |
 | PROG-07 | Pause, resume and cancel act on one submission, or on the files of it that are named. Resume also tries a failed file again. Cancel keeps what was downloaded so far. A program with a key reaches only its own submissions. |
@@ -44,7 +44,7 @@ Input and output are UTF-8; a request is at most 1 MB. A submission can take a f
 | `unavailable` | 4 | Downloads is off, or the service does not answer. Nothing was done. |
 | `uncertain` | 5 | The answer of the service was lost. Send the same request again, with the same key: it is not added twice. |
 
-`reason`: `not_allowed` (the key is not, or no longer, on the list, or the submission is another program's), `key_used` (the key belongs to other links or another folder), `links_gone` (with `links`), `nothing_found`, `not_supported`, `too_many`, `unknown_submission`, `not_added`.
+`reason`: `not_allowed` (the key is not, or no longer, on the list, or the submission is another program's), `key_used` (the key belongs to other links or another folder), `links_gone` (gone, or no file behind them; with `links`), `nothing_found`, `not_supported`, `too_many`, `unknown_submission`, `not_added`.
 
 ### Requests
 

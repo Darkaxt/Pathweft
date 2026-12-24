@@ -42,7 +42,7 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Host files with a CAPTCHA or a wait (docs/DOWNLOADS-HOSTS.md) | 1Fichier, DataNodes, FileKeeper, MultiUp |
 | Host files of S246 | KrakenFiles, Sendspace, VikingFile, Ufile; 289 sites on XFileSharing (`xfilesharing.js`) and 68 on YetiShare (`yetishare.js`) |
 | Host files of S249, one each | 115 files, `hosts/*.js`: among them RapidGator, NitroFlare, Keep2Share, FileBoom, TezFiles, TurboBit, HitFile, DepositFiles, FileFactory, FilesMonster, MountFile, Uploadgig, 4shared, OpenDrive, MixDrop, Streamtape, Imgur, Flickr, DeviantArt, Pinterest, Tumblr, Wikimedia Commons, Bandcamp, Newgrounds, Jamendo, OpenSubtitles, Softpedia, CHIP, ModDB |
-| Tables of S249 | File hosts `filehosts1` to `filehosts5` (122 sites), pictures `imagehosts` and `picturehosts` (22), audio and video `mediahosts` (31), video sites on the KernelVideoSharing script `videosites` (147) |
+| Tables of S249 | File hosts `filehosts1` to `filehosts5` (122 sites), pictures `imagehosts` and `picturehosts` (22), audio and video `mediahosts` (31), video sites on the KernelVideoSharing script `videosites` (144) |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |

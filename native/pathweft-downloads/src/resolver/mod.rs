@@ -91,6 +91,8 @@ pub struct Found {
     pub cached: bool,
     /// The same file (name and size) as an earlier one.
     pub mirror: bool,
+    /// The address was looked at and no file was found behind it.
+    pub no_file: bool,
     /// Files inside a torrent or metalink (DL-24).
     pub files: Vec<LinkFile>,
     order: Vec<u32>,
@@ -129,7 +131,7 @@ impl Item {
         Found { url: self.url.clone(), package: self.package.clone(), folder: self.folder.clone(), referer: self.referer.clone(), order: self.order.clone(), ..Default::default() }
     }
     fn unknown(&self, detail: impl Into<String>) -> Outcome {
-        let f = Found { name: text::name_of(&self.url), detail: Some(detail.into()), ..self.found() };
+        let f = Found { name: text::name_of(&self.url), detail: Some(detail.into()), no_file: true, ..self.found() };
         Outcome { found: vec![f], next: Vec::new() }
     }
 }
@@ -459,6 +461,7 @@ impl Session {
                 "detail": f.detail,
                 "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
                 "mirror": f.mirror,
+                "nofile": f.no_file,
                 "kind": match &f.kind {
                     Kind::Direct => "file",
                     Kind::Torrent(_) => "torrent",

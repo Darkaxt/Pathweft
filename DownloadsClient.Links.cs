@@ -22,7 +22,7 @@ internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
 
 /// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached.
 internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
-    string Kind = "file", ResolvedTorrentFile[] Files = null)
+    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false)
 {
     /// Taken unless it is gone or the same file is already in the list.
     internal bool Wanted => State != "offline" && !Mirror;
@@ -110,7 +110,7 @@ internal sealed partial class DownloadsClient
                 }
                 links.Add(new((int)ParseLong(l, "id"), package, Str(l, "name"), Str(l, "folder") ?? "", ParseLong(l, "size", -1) is >= 0 and var size ? size : null, Str(l, "state"), Str(l, "host"),
                     Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True,
-                    Str(l, "kind") ?? "file", tfiles));
+                    Str(l, "kind") ?? "file", tfiles, l.TryGetProperty("nofile", out var none) && none.ValueKind == JsonValueKind.True));
             }
         }
         return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());

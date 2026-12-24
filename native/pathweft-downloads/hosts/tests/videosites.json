@@ -125,7 +125,23 @@
     ],
     "error": {
       "kind": "error",
-      "text": "kvs-demo.com only streams this file"
+      "text": "kvs-demo.com only streams this video"
+    }
+  },
+  {
+    "name": "default stream address ending in a slash",
+    "call": "direct",
+    "url": "https://kvs-demo.com/videos/12345/sample-video/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://kvs-demo.com/videos/12345/sample-video/",
+        "text": "<script>video_url: 'https://cdn.kvs-demo.com/get_file/1/abc/12345.m3u8/'</script>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "kvs-demo.com only streams this video"
     }
   },
   {
@@ -780,29 +796,6 @@
     ],
     "result": {
       "url": "https://cdn.pornwhite.com/get_file/1/abc/12345.mp4",
-      "name": "Sample Video.mp4",
-      "connections": 1
-    }
-  },
-  {
-    "name": "hotmovs.com takes",
-    "call": "takes",
-    "url": "https://hotmovs.com/videos/12345/sample-video/",
-    "result": true
-  },
-  {
-    "name": "hotmovs.com direct",
-    "call": "direct",
-    "url": "https://hotmovs.com/videos/12345/sample-video/",
-    "web": [
-      {
-        "method": "GET",
-        "url": "https://hotmovs.com/videos/12345/sample-video/",
-        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.hotmovs.com/get_file/1/abc/12345.mp4'</script>"
-      }
-    ],
-    "result": {
-      "url": "https://cdn.hotmovs.com/get_file/1/abc/12345.mp4",
       "name": "Sample Video.mp4",
       "connections": 1
     }
@@ -1930,29 +1923,6 @@
     ],
     "result": {
       "url": "https://cdn.ah-me.com/get_file/1/abc/12345.mp4",
-      "name": "Sample Video.mp4",
-      "connections": 1
-    }
-  },
-  {
-    "name": "mrgay.com takes",
-    "call": "takes",
-    "url": "https://mrgay.com/videos/12345/sample-video/",
-    "result": true
-  },
-  {
-    "name": "mrgay.com direct",
-    "call": "direct",
-    "url": "https://mrgay.com/videos/12345/sample-video/",
-    "web": [
-      {
-        "method": "GET",
-        "url": "https://mrgay.com/videos/12345/sample-video/",
-        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.mrgay.com/get_file/1/abc/12345.mp4'</script>"
-      }
-    ],
-    "result": {
-      "url": "https://cdn.mrgay.com/get_file/1/abc/12345.mp4",
       "name": "Sample Video.mp4",
       "connections": 1
     }
@@ -3486,29 +3456,6 @@
     ],
     "result": {
       "url": "https://cdn.veryfreeporn.com/get_file/1/abc/12345.mp4",
-      "name": "Sample Video.mp4",
-      "connections": 1
-    }
-  },
-  {
-    "name": "vjav.com takes",
-    "call": "takes",
-    "url": "https://vjav.com/videos/12345/sample-video/",
-    "result": true
-  },
-  {
-    "name": "vjav.com direct",
-    "call": "direct",
-    "url": "https://vjav.com/videos/12345/sample-video/",
-    "web": [
-      {
-        "method": "GET",
-        "url": "https://vjav.com/videos/12345/sample-video/",
-        "text": "<meta property=\"og:title\" content=\"Sample Video\"><script>video_url: 'https://cdn.vjav.com/get_file/1/abc/12345.mp4'</script>"
-      }
-    ],
-    "result": {
-      "url": "https://cdn.vjav.com/get_file/1/abc/12345.mp4",
       "name": "Sample Video.mp4",
       "connections": 1
     }

@@ -7,7 +7,7 @@ namespace FileExplorer;
 internal sealed record ProgramOrder(string Program, string Name, string Key, string Fingerprint, string Folder);
 
 /// What the service says about a submission: its record, or why it refused.
-internal sealed record ProgramAnswer(JsonObject Submission, string Refused, string Message, JsonNode Errors)
+internal sealed record ProgramAnswer(JsonObject Submission, string Refused, string Message, JsonNode Errors, bool Repeated = false)
 {
     /// The allowed program it belongs to; empty when it was made without a key.
     internal string Program => (string)Submission?["program"] ?? "";
@@ -22,7 +22,7 @@ internal sealed partial class DownloadsClient
         var submission = o["submission"]?.AsObject();
         var errors = o["errors"];
         o.Remove("submission"); o.Remove("errors");
-        return new(submission, (string)o["refused"], (string)o["message"], errors);
+        return new(submission, (string)o["refused"], (string)o["message"], errors, (bool?)o["repeated"] == true);
     }
 
     static object Args(ProgramOrder o, string id = null, int[] links = null) => new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id, links };

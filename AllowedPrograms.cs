@@ -46,7 +46,7 @@ internal sealed class AllowedPrograms(string file)
             if (known != null && at < 0) throw new IOException("The program was removed from the list meanwhile.");
             var was = at < 0 ? new AllowedProgram("prog-" + Random(12), name, exe, "", [], DateTime.UtcNow) : list[at];
             if (known == null) { key = "pwp_" + Random(32); was = was with { KeyHash = Hash(key) }; }
-            allowed = was.Covers(folder) ? was : was with { Folders = [.. was.Folders, folder] };
+            allowed = was.Covers(folder) ? was : was with { Folders = [.. was.Folders ?? [], folder] };
             if (at < 0) list.Add(allowed); else list[at] = allowed;
         });
         return (allowed, key);

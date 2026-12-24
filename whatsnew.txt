@@ -5,7 +5,7 @@
 - **Downloads for other programs**: a program on this PC can hand links to Pathweft's Downloads and follow them. Pathweft shows a window with the program, the folder and every file, and adds nothing until you press Apply.
 - **Allowed programs**: that window can allow the program to download into that folder without asking. Settings → Downloads → Allowed programs then lists it with its folders; there you add or remove folders and take the program off the list. The section appears once a program is allowed.
 - An allowed program sees, pauses and cancels only its own downloads. Magnet links, torrents and TorBox are not open to it.
-- **147 more download sites**: video sites that share one script. Settings → Downloads → Update hosts brings them too.
+- **144 more download sites**: video sites that share one script. Settings → Downloads → Update hosts brings them too.
 - **TorBox's sites**: Settings → Downloads → TorBox lists every site TorBox fetches from, with its notes and the links and traffic you have left today. Links of its video and music sites now go through TorBox too, and a site whose links for today are used up says so.
 - **Folder sizes and search** keep showing new and changed files while a followed folder is being checked again. They could wait until that check was over.
 

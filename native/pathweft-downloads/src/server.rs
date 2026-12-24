@@ -75,6 +75,32 @@ impl Api {
         self.sessions.start(web, public, request, async move { scoped.scope().await }, move |hashes| async move { links.cached(hashes).await })
     }
 
+    /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
+    async fn program(&self, method: &str, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+        match method {
+            "pathweft.programFind" => self.links.program_find(&order(p)?).await,
+            "pathweft.programAdd" => {
+                let id = text("id").unwrap_or_default();
+                let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
+                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p)?);
+                // In a task of its own: a caller that goes away must not leave it half added.
+                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
+                self.sessions.cancel(&id);
+                r
+            }
+            "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
+                Some(id) => self.links.program_status(&id).await,
+                None => Ok(json!({ "refused": "unknown_submission", "message": "Pathweft has no such submission." })),
+            },
+            _ => {
+                let files: Vec<usize> = p["files"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &files).await
+            }
+        }
+    }
+
     async fn call(&self, method: &str, p: &Value) -> Result<Value, String> {
         let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
         let flag = |name: &str| p[name] == true;
@@ -175,25 +201,7 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
-            "pathweft.programFind" => self.links.program_find(&order(p)?).await,
-            "pathweft.programAdd" => {
-                let id = text("id").unwrap_or_default();
-                let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
-                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p)?);
-                // In a task of its own: a caller that goes away must not leave it half added.
-                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
-                self.sessions.cancel(&id);
-                r
-            }
-            "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
-                Some(id) => self.links.program_status(&id).await,
-                None => Ok(json!({ "refused": "unknown_submission", "message": "Pathweft has no such submission." })),
-            },
-            "pathweft.programChange" => {
-                let files: Vec<usize> = p["files"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &files).await
-            }
+            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;

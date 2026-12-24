@@ -118,6 +118,7 @@ internal static partial class DownloadsVerification
             string page = path switch
             {
                 "/share/" => "<html><head><title>Index of /share</title></head><body><a href=\"?C=N\">Name</a><a href=\"../\">Parent Directory</a><a href=\"a.bin\">a.bin</a><a href=\"gone.bin\">gone.bin</a><a href=\"sub/\">sub/</a></body></html>",
+                "/empty.html" => "<html><head><title>Nothing here</title></head><body><p>Text only.</p></body></html>",
                 "/share/sub/" => "<html><head><title>Index of /share/sub</title></head><body><a href=\"../\">Parent Directory</a><a href=\"b.bin\">b.bin</a></body></html>",
                 "/post.html" => "<html><head><title>Fixture post</title></head><body><a href=\"/about.html\">About</a><a href=\"/files/one.zip\">One</a><a href=\"https://www.mediafire.com/file/freshkey/fresh.bin/file\">Mirror</a></body></html>",
                 _ => null

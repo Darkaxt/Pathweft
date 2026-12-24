@@ -155,6 +155,9 @@ function extractTitle(html, url, siteName) {
   return "video.mp4";
 }
 
+// A list of pieces, not a file, wherever the address says so.
+const isStream = address => /\.m3u8/i.test(address);
+
 function extractDirect(html, baseUrl, siteName) {
   const licenseCode = html.match(/license_code\s*:\s*'([^']+)'/)?.[1] || null;
   let sawHls = false;
@@ -165,7 +168,7 @@ function extractDirect(html, baseUrl, siteName) {
     if (!raw) return;
     const dec = decryptUrl(pw.unescape(raw).replace(/\\\//g, "/").trim(), licenseCode);
     if (!dec || isExcludedUrl(dec, html)) return;
-    if (/\.m3u8(?:[?#]|$)/i.test(dec)) { sawHls = true; return; }
+    if (isStream(dec)) { sawHls = true; return; }
     const abs = dec.startsWith("http") ? dec : pw.url(dec, baseUrl)?.href;
     if (!abs || !/^https?:\/\//i.test(abs)) return;
     const q = qHint > 0 ? qHint : qualityFromUrl(abs);
@@ -207,7 +210,7 @@ function extractDirect(html, baseUrl, siteName) {
   }
 
   if (bestUrl) return { url: bestUrl };
-  if (sawHls) return { hlsOnly: true, msg: `${siteName} only streams this file` };
+  if (sawHls) return { hlsOnly: true, msg: `${siteName} only streams this video` };
   return { unknown: true };
 }
 
@@ -240,6 +243,7 @@ function createKvsSite(site) {
   const findLink = (html, baseUrl) => {
     if (typeof site.extract === "function") {
       const custom = site.extract(html, baseUrl, siteName);
+      if (custom?.url && isStream(custom.url)) return { hlsOnly: true, msg: `${siteName} only streams this video` };
       if (custom) return custom;
     }
     return extractDirect(html, baseUrl, siteName);
@@ -255,7 +259,7 @@ function createKvsSite(site) {
       if (res.status >= 500 || res.status === 403 || isStartPage(res.url) || movedElsewhere(site, url, res.url)) return c.listRow(url.href, null, null, false);
       if (getPrivateMessage(res.text)) return c.listRow(url.href, extractTitle(res.text, url, siteName), null, false);
       const found = findLink(res.text, res.url || url.href);
-      if (found.unknown) return c.listRow(url.href, null, null, false);
+      if (found.unknown && !ownEmbed(res.text, res.url || url.href)) return c.listRow(url.href, null, null, false);
       return c.listRow(url.href, extractTitle(res.text, url, siteName), null, false);
     },
     async direct(url) {

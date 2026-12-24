@@ -375,8 +375,11 @@ impl Links {
     pub async fn program_add(self: Arc<Self>, o: Order, links: Vec<Option<Found>>) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
-        if known.as_object().is_some_and(|k| !k.is_empty()) {
-            return Ok(known);
+        if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
+            // Another request with this key was first.
+            let mut k = k.clone();
+            k.insert("repeated".into(), json!(true));
+            return Ok(Value::Object(k));
         }
         let Some(links) = links.into_iter().collect::<Option<Vec<Found>>>().filter(|l| !l.is_empty()) else {
             return Ok(refused("not_added", "The list of links is no longer kept; send the request again."));

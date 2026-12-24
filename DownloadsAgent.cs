@@ -67,7 +67,7 @@ internal static class DownloadsAgent
 
     // Resolves the real path of dir by calling DownloadsClient.FinalDirectoryOrNull on dir or its
     // nearest existing parent, then re-attaching any non-existent trailing segments.
-    static string ResolveRealDirectory(string fullPath)
+    internal static string ResolveRealDirectory(string fullPath)
     {
         string trimmed = Path.TrimEndingDirectorySeparator(fullPath);
         if (string.IsNullOrEmpty(trimmed)) trimmed = fullPath;

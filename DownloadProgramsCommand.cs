@@ -65,8 +65,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             if (request.Length > MaxBytes) throw new BadRequestException("The request is larger than 1 MB.");
             var bytes = request.AsMemory(request.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0);
-            using var doc = JsonDocument.Parse(bytes);
-            var ask = Request.Read(doc.RootElement);
+            Request ask;
+            try { using var doc = JsonDocument.Parse(bytes); ask = Request.Read(doc.RootElement); }
+            catch (JsonException ex) { throw new BadRequestException(ex.Message); }
             if (!client.Enabled) throw new Refusal(Unavailable, "unavailable", null, "Downloads is off in Pathweft (Settings, Downloads).");
             var allowed = programs.ByKey(ask.ProgramKey);
             if (ask.ProgramKey != null && allowed == null && ask.Kind != "capabilities")
@@ -82,7 +83,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             return (Ok, new JsonObject { ["protocol"] = 1, ["state"] = "ok" }.AddAll(answer).ToJsonString());
         }
         catch (Refusal no) { return (no.Exit, no.Answer.ToJsonString()); }
-        catch (Exception ex) when (ex is JsonException or BadRequestException) { return Not(BadRequest, "bad_request", ex.Message); }
+        catch (BadRequestException ex) { return Not(BadRequest, "bad_request", ex.Message); }
+        catch (JsonException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was not understood. Send the same request again with the same key; nothing is added twice."); }
         catch (DownloadUncertainOutcomeException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was lost. Send the same request again with the same key; nothing is added twice."); }
         catch (IOException ex) { return Not(Unavailable, "unavailable", ex.Message); }
         catch (InvalidOperationException ex) { return Not(Unavailable, "unavailable", ex.Message); }
@@ -121,23 +123,37 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         var order = new ProgramOrder(allowed?.Id ?? "", allowed?.Name ?? ask.Program, ask.Key, print, ask.Folder);
         // PROG-03: a repeated request asks no site and no owner.
         if (await KnownAsync(order) is { } before) return ask.DryRun ? Dry(false, "This was submitted before; the same request answers with it.") : Told(before, repeated: true);
-        string why = allowed == null ? "This program is not on the list of allowed programs." : !allowed.Covers(ask.Folder) ? "This folder is outside the folders the program may use." : null;
+        string why = Why(allowed);
         if (ask.DryRun) return Dry(why != null, why ?? "Nothing would be asked.");
 
-        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null);
+        // The review's place is taken before the sites are asked, so a second request learns at once that one is open.
+        var open = why == null ? null : OnlyReview(ask, order.Name + "\n" + order.Key, why);
+        string id = null;
         try
         {
+            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null);
             var files = Files(ask, found);
             var foreign = files.Where(l => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || McpTools.OnlyTorBox(l)).ToArray();
             if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
             int[] numbers = [.. files.Select(l => l.Id)];
+            // PROG-09: the owner may have changed the list while the sites were asked.
+            if (allowed != null) why = Why(allowed = Still(ask));
             if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers)));
+            open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
             return await ReviewSubmitAsync(ask, allowed, order, id, numbers, files, found, why);
         }
-        finally { _ = client.ForgetResolveAsync(id); }
+        finally
+        {
+            open?.Dispose();
+            if (id != null) _ = client.ForgetResolveAsync(id);
+        }
 
+        string Why(AllowedProgram a) => a == null ? "This program is not on the list of allowed programs." : !a.Covers(ask.Folder) ? "This folder is outside the folders the program may use." : null;
         static JsonObject Dry(bool review, string message) => new() { ["dry_run"] = true, ["review"] = review, ["message"] = message };
     }
+
+    /// The program as the list has it now.
+    AllowedProgram Still(Request ask) => programs.ByKey(ask.ProgramKey) ?? throw new Refusal(Refused, "refused", "not_allowed", "The program was removed from Pathweft's list of allowed programs meanwhile; nothing was added.");
 
     async Task<ProgramAnswer> KnownAsync(ProgramOrder order)
     {
@@ -148,27 +164,31 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     /// PROG-04: what will be added, or why nothing is.
     static ResolvedLink[] Files(Request ask, ResolvedList found)
     {
-        var gone = found.Links.Where(l => l.State == "offline").ToArray();
-        var files = found.Links.Where(l => l.Wanted).ToArray();
+        var gone = found.Links.Where(Missing).ToArray();
+        var files = found.Links.Where(l => l.Wanted && !l.NoFile).ToArray();
         if (gone.Length > 0 && (!ask.Partial || files.Length == 0))
-            throw new Refusal(Refused, "refused", "links_gone", $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.Length == 1 ? "is" : "are")} gone.", Links(gone));
+            throw new Refusal(Refused, "refused", "links_gone", $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.All(l => l.State == "offline") ? gone.Length == 1 ? "is gone" : "are gone" : gone.Length == 1 ? "leads to no file" : "lead to no file")}.", Links(gone));
         if (files.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
         if (files.Length > MaxLinks) throw new Refusal(Refused, "refused", "too_many", $"These links lead to {files.Length} files; {MaxLinks} is the most for one submission.");
         return files;
     }
 
+    /// Gone, or an address with no file behind it: a page, an error, a site that does not answer.
+    static bool Missing(ResolvedLink l) => l.State == "offline" || l.NoFile;
+
     async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why)
     {
-        using var open = OnlyReview(ask, order.Name + "\n" + order.Key, why);
         // Another request with this key may have been answered while this one looked at the links.
         if (await KnownAsync(order) is { } before) return Told(before, repeated: true);
 
         long size = files.Sum(l => l.Size ?? 0);
         var rows = new List<string> { "Folder: " + ask.Folder };
+        // A junction in the path: say where the files really go.
+        if (DownloadsAgent.ResolveRealDirectory(ask.Folder) is { } real && !string.Equals(Path.TrimEndingDirectorySeparator(real), ask.Folder, StringComparison.OrdinalIgnoreCase)) rows[0] += " (it leads to " + Path.TrimEndingDirectorySeparator(real) + ")";
         if (size > 0) rows.Add("Together: " + MainWindow.Fmt(size) + (files.Any(l => l.Size == null) ? " and files of unknown size" : ""));
         rows.AddRange(files.Select(l => (l.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + l.ShownName + "  (" + l.Url + ")"));
-        int gone = found.Links.Count(l => l.State == "offline");
-        if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "is" : "are")} gone");
+        int gone = found.Links.Count(Missing);
+        if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
         var allow = new DownloadChangeWindow.Permission($"Allow {order.Name} to download into this folder without asking");
 
         ProgramAnswer taken = null; string newKey = null; Exception failed = null;
@@ -176,6 +196,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             try
             {
+                if (allowed != null) Still(ask);
                 if (allow.Given)
                 {
                     var (program, key) = programs.Allow(allowed, order.Name, caller.Path, ask.Folder);
@@ -186,10 +207,11 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
                 int bad = taken.Submission["files"]!.AsArray().Count(f => (string)f["state"] is "failed" or "uncertain");
                 return bad == 0 ? new("Confirmed", files.Length == 1 ? "Added 1 download." : $"Added {files.Length} downloads.", null) : new("Partly applied", $"{bad} of {files.Length} could not be added; the list of downloads has the rest.", null);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or Refusal) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
         });
         var given = newKey == null ? null : new JsonObject { ["name"] = order.Name, ["key"] = newKey };
         // The key is shown once, so it goes with whatever became of the files.
+        if (failed is Refusal removed) throw removed;
         if (failed != null) throw new Refusal(failed is DownloadUncertainOutcomeException ? Uncertain : Refused, failed is DownloadUncertainOutcomeException ? "uncertain" : "refused", failed is DownloadUncertainOutcomeException ? null : "not_added", failed.Message).Give(given);
         if (taken.Refused != null) throw new Refusal(Refused, "refused", taken.Refused, taken.Message).Give(given);
         return Told(taken).Also("program", given);
@@ -255,7 +277,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var s = a.Submission.DeepClone().AsObject();
         s.Remove("program"); s.Remove("name");
-        var o = new JsonObject { ["repeated"] = repeated ?? false, ["submission"] = s };
+        var o = new JsonObject { ["repeated"] = repeated ?? a.Repeated, ["submission"] = s };
         if (a.Errors is JsonArray errors) { o.Remove("repeated"); o["errors"] = errors.DeepClone(); }
         return o;
     }

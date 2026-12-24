@@ -88,6 +88,8 @@ internal static partial class DownloadsVerification
             var all = await Ask(Submit("set-4", [web.At("/programs/five.bin"), web.At("/programs/gone.bin")], key));
             check(free.Exit == 0 && reviews == asked && free.Say["submission"]!["files"]!.AsArray().Count == 1 && all.Exit == 1 && Of(all.Say, "reason") == "links_gone" && all.Say["links"]!.AsArray().Count == 1 && await Reaches(Id(free.Say), "complete", key) && Whole(staging, "four.bin") && !File.Exists(Path.Combine(staging, "five.bin")),
                 "PROG-04, PROG-10 the allowed program adds without a review; a gone link holds back the whole set unless it says partial: " + all.Say.ToJsonString());
+            var page = await Ask(Submit("set-page", [web.At("/programs/five.bin"), web.At("/empty.html")], key));
+            check(page.Exit == 1 && Of(page.Say, "reason") == "links_gone" && Of(page.Say, "message") == "Nothing was added: 1 of 2 links leads to no file." && (string)page.Say["links"]![0]!["url"] == web.At("/empty.html") && !File.Exists(Path.Combine(staging, "five.bin")), "PROG-04 a page without a file is named and never saved as one: " + page.Say.ToJsonString());
             var outside = await Ask(Submit("set-5", [web.At("/programs/six.bin")], key, folder: other));
             var escape = await Ask(Submit("set-6", [web.At("/programs/six.bin")], key, folder: staging + @"\..\programs-other"));
             check(Of(outside.Say, "state") == "declined" && Of(escape.Say, "state") == "declined" && reviews == asked + 2 && !Directory.Exists(other), "PROG-10 a folder outside its folders opens the review, also through ..");

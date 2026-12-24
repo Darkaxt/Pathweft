@@ -479,7 +479,7 @@
   },
   {
    "path": "videosites.js",
-   "sha256": "f0e5efc663ebe9767f881527bacebbb2b1275d1e9f14323fa7706b2fe73310cc"
+   "sha256": "42eca5551d0807083d791229a913649f773e47cb1ce2d8809185f931e449f9ff"
   },
   {
    "path": "vidguard.js",
@@ -611,7 +611,7 @@
   },
   {
    "path": "lib/kvs.js",
-   "sha256": "1d114dcf81cced72c5ccbd7e5fe61b17fba32349cacada6d2deb869689374a7a"
+   "sha256": "ebace07681c5247f492f573f8b37121f6cb525f1906b3d0cb006ddf087c78232"
   },
   {
    "path": "lib/mediahosts-rules-1.js",
