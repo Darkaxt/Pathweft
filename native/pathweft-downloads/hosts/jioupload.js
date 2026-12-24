@@ -20,7 +20,7 @@ function parseInfo(html) {
 host({
   id: "jioupload",
   name: "Jioupload",
-  version: 1,
+  version: 2,
   domains: ["jioupload.com", "jioupload.xyz", "zoroly.lol", "ajdown.space", "domesy.lol"],
 
   takes(url) { return fid(url) !== null; },
@@ -49,7 +49,7 @@ host({
     const r2 = await pw.get(res.url, { headers: { Referer: blog } });
     const forms = pw.forms(r2.text);
     const f2 = forms.find(f => f.id === "down_2Form") ?? (forms.length === 1 ? forms[0] : null);
-    const cfgRaw = r2.text.match(/const downloadConfig = (\{.*?\})\s+/)?.[1];
+    const cfgRaw = r2.text.match(/const downloadConfig = (\{.*?\})\s+/s)?.[1];
     if (!f2 || !cfgRaw) throw pw.error("jioupload.com did not give a download link");
     const cfg = c.parseJson(cfgRaw, "jioupload.com");
     if (Number(cfg.captcha) === 1) {

@@ -22,7 +22,7 @@ function parseInfo(html) {
 host({
   id: "upfiles",
   name: "Upfiles",
-  version: 1,
+  version: 2,
   domains: ["upfiles.com", "upfiles.app", "upfiles.io", "upfiles.download", "upfilesurls.com", "nexnoo.com", "upfion.com", "upfilesgo.com"],
 
   takes(url) { return fid(url) !== null; },
@@ -43,7 +43,7 @@ host({
     const csrf = res.text.match(/csrf-token" content="([^"]+)"/)?.[1];
     if (!csrf) throw pw.error(name ? "upfiles.com did not give a download link" : "upfiles.com did not answer as expected");
     const r1 = await pw.post(res.url, [["_token", csrf], ["download_type", "free"]], { headers: { Referer: res.url } });
-    const cfgRaw = r1.text.match(/id="app-config">(\{.*?\})<\/script>/)?.[1];
+    const cfgRaw = r1.text.match(/id="app-config">(\{.*?\})<\/script>/s)?.[1];
     const app = cfgRaw ? c.parseJson(cfgRaw, "upfiles.com") : {};
     const f2 = [];
     if (app.captchatype || app.captcha_download === true) {

@@ -54,7 +54,7 @@ function px500Extract(text, id) {
 
 function ninegagExtract(html, id) {
   let title = null, dllink = null, video = false;
-  const raw = html.match(/window\._config\s*=\s*JSON\.parse\((.*?)\)\s*;\s*<\/script/i)?.[1];
+  const raw = html.match(/window\._config\s*=\s*JSON\.parse\((.*?)\)\s*;\s*<\/script/is)?.[1];
   if (raw) {
     try {
       const parsed = JSON.parse(JSON.parse(raw));

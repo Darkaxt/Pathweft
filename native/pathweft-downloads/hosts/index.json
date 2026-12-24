@@ -1,5 +1,5 @@
 {
- "revision": 15,
+ "revision": 16,
  "files": [
   {
    "path": "1fichier.js",
@@ -79,7 +79,7 @@
   },
   {
    "path": "datanodes.js",
-   "sha256": "4705ef0bc854b7d65ef3ab9be0e2b6114031797206ef1e646861e61b870782d0"
+   "sha256": "2f3785e3c2ded5b9ce526057661ffce941ce0e308781f5321037e5e3987a2472"
   },
   {
    "path": "datpiff.js",
@@ -107,7 +107,7 @@
   },
   {
    "path": "docdroid.js",
-   "sha256": "1d50a37a8440607bd05fdb60c66ab967f3a541190633b6cb83d74f7f41ba2c21"
+   "sha256": "f447b07a3eecbe09a59579921c5f63ca0d58e675168a04d1d5e1a94d9fa07f0b"
   },
   {
    "path": "doci.js",
@@ -115,7 +115,7 @@
   },
   {
    "path": "docworkspace.js",
-   "sha256": "5732352f1e4a504d0aea1a54436d4bcd0d6d1ea551e66355823db17af0e533ec"
+   "sha256": "739869edef28cfd4ebf31e6165bb064668246ca4f1cb13f209983096ba21aa19"
   },
   {
    "path": "doodrive.js",
@@ -199,7 +199,7 @@
   },
   {
    "path": "filehosts5.js",
-   "sha256": "8c86eb857a3345bbb7da9b24f95b21eb95f301ebe077a8458d08eeb606658bc0"
+   "sha256": "0bf2d1c977e048160ec5e82ace3c96ab72bfb5153d35eaa7da692d8fbd004bd5"
   },
   {
    "path": "filekeeper.js",
@@ -271,7 +271,7 @@
   },
   {
    "path": "hulkshare.js",
-   "sha256": "90712be18fbea7f36e0aced728fb1745e7103eedd6ddd3627d2964d5473e8134"
+   "sha256": "8429115e512a5ec167062088794cce674d2f189427367f350ab4ebdd1c21a3da"
   },
   {
    "path": "imagehosts.js",
@@ -295,7 +295,7 @@
   },
   {
    "path": "jioupload.js",
-   "sha256": "f43237803fb6748bb0b2aa9a263fb42ec52fb21e2482eec4aaff0e6c54ca2dc4"
+   "sha256": "2051f3008afd5c97c2cc138800621459416e71e24d2a513566339c3cd47ebc58"
   },
   {
    "path": "jumploads.js",
@@ -319,7 +319,7 @@
   },
   {
    "path": "mediahosts.js",
-   "sha256": "8ad9d63ae933dae38dd7c1c370882aa241f404beb5381605f7908a4b66d6ca05"
+   "sha256": "df7224aab2fbce54f20239119e8941431fae4d73e4e7e3b957a72146c150de6f"
   },
   {
    "path": "megagames.js",
@@ -339,7 +339,7 @@
   },
   {
    "path": "mountfile.js",
-   "sha256": "df551080a63a8f8e50f0f877ff506a425ce2b90008811d4e289e8a412a4a411b"
+   "sha256": "8fa600b4f79d7a970638babd46a17d10c2ebb64e1741ccab0bb7e046c0a91ee3"
   },
   {
    "path": "multiup.js",
@@ -375,7 +375,7 @@
   },
   {
    "path": "picturehosts.js",
-   "sha256": "49706b786405b01dfae089112d8f758f0bc314c651b0c805c959213713629e70"
+   "sha256": "ce362d1cab63f1d8f67c9ef5631cb95e4cb891abe136f8a71e8fcd5eacaed2d7"
   },
   {
    "path": "pinterest.js",
@@ -423,7 +423,7 @@
   },
   {
    "path": "streamable.js",
-   "sha256": "ea2c6cbbe596c9db0b4b3e7e618a1fe988588edf0da92d0b16b41bbe6a6db407"
+   "sha256": "6d023eba1f881c18eae33c679559f22f7d9841f18e0e93b090d6ffd7342112ce"
   },
   {
    "path": "streamflash.js",
@@ -459,15 +459,15 @@
   },
   {
    "path": "upfiles.js",
-   "sha256": "a903b74f4f68564a28181d463ffceff2c46fc2e3c412bf9b6515316f19013b39"
+   "sha256": "a5a2b6e41799250a6a35ad91e468ae08a98b841a984842ba73b88cf97c318cbc"
   },
   {
    "path": "uploadg.js",
-   "sha256": "79e26aac0bc0c83fc4811571a0a868a49c855b226b0516110d14f755238534f6"
+   "sha256": "379f9cc01533a898f6952085b85311bdca804d40e41823d10a03693e56a3624a"
   },
   {
    "path": "uploadgig.js",
-   "sha256": "32d8b81e2109b67b3e47e4fb19346cfe0b30049921d481fff1fa64b2ad7192b0"
+   "sha256": "6b59b1610d2de1ec9057c422b5c861645f839712d1c6b429aed5c15e715ce401"
   },
   {
    "path": "uploadhaven.js",
@@ -599,7 +599,7 @@
   },
   {
    "path": "lib/filehosts5-rules-2.js",
-   "sha256": "b293b4405f67108388d051ed33e9b1f14c6109a138baa69be34a91ad67264b94"
+   "sha256": "5a151ecf333feeaf7e7f4583c266f03a018fa20be3ac7c0282e477ce659d7905"
   },
   {
    "path": "lib/imagehosts-rules-1.js",
@@ -619,15 +619,15 @@
   },
   {
    "path": "lib/mediahosts-rules-2.js",
-   "sha256": "84497108e6122671bd86677097e5e13c0a6be2edf19c371a368889a7101f922f"
+   "sha256": "401348cf8b829b93e1252bae410a3dcf38f093cd1be7fdcb97979bcd1fbaa0d3"
   },
   {
    "path": "lib/mediahosts-rules-3.js",
-   "sha256": "a5083d47bff31a9aba59c68130c9ca39c9d4f671b8d45847a11bad23c97f5bcb"
+   "sha256": "5b7241b66d6f64ef33a6544496a2143673f945216d72a5b818da1e7471994266"
   },
   {
    "path": "lib/picturehosts-rules-1.js",
-   "sha256": "2151fad9796ff58f594f86e33caed55ab882199fdd3266207bae8eab45708102"
+   "sha256": "94bb4a61fd818bef57c832ecb21d59ab166368b8d47ec2c0f5ed62e23066ded4"
   },
   {
    "path": "lib/picturehosts-rules-2.js",
@@ -667,7 +667,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "3f9aac4c9ed9dbe00ea44c89c57dfc17e348995cce6f35384dc104a508c4a67c"
+   "sha256": "be74789fbc29d1e247010db02669e50e25620672348115760410d970828055a6"
   },
   {
    "path": "lib/yeti-rules.js",

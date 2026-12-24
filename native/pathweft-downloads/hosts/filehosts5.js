@@ -11,7 +11,7 @@ const rules = Object.assign(
 host(family({
   id: "filehosts5",
   name: "Software, ROM & document hosts",
-  version: 1,
+  version: 2,
   create: site => site,
   sites: [
     ["apkmirror.com", rules["apkmirror.com"]],

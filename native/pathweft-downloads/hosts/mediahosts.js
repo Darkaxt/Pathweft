@@ -4,7 +4,7 @@ const { family } = use("family");
 host(family({
   id: "mediahosts",
   name: "Audio and video sites",
-  version: 1,
+  version: 2,
   create: site => site,
   rules: [
     use("mediahosts-rules-1"),

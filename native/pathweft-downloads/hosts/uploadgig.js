@@ -17,7 +17,7 @@ function evalCalc(expr) {
 host({
   id: "uploadgig",
   name: "Uploadgig",
-  version: 1,
+  version: 2,
   domains: ["uploadgig.com"],
 
   takes(url) { return fid(url) !== null; },
@@ -81,7 +81,7 @@ host({
     if (!sp || !q || !Number.isFinite(rawId) || !Number.isFinite(waitSec)) {
       throw pw.error("Uploadgig did not give a download link");
     }
-    const calcExpr = res.text.match(/<script>\s*window\[[^<>]*\]\s*=\s*(.*?)\s*;\s*<\/script>/)?.[1];
+    const calcExpr = res.text.match(/<script>\s*window\[[^<>]*\]\s*=\s*(.*?)\s*;\s*<\/script>/s)?.[1];
     const sub = evalCalc(calcExpr);
     if (sub === null) throw pw.error("Uploadgig did not give a download link");
 

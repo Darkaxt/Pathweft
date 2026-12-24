@@ -42,7 +42,7 @@ function checkErrors(res) {
 host({
   id: "hulkshare",
   name: "HulkShare",
-  version: 1,
+  version: 2,
   domains: ["hulkshare.com", "hu.lk"],
 
   takes(url) { return fid(url) !== null; },
@@ -87,7 +87,7 @@ host({
       if (!password) throw pw.password();
       c.setField(form, "password", password);
     }
-    const wait = res.text.match(/countdown">.*?(\d+).*?<\/span>/)?.[1] ?? res.text.match(/id="countdown_str".*?<span id=".*?">.*?(\d+).*?<\/span/)?.[1];
+    const wait = res.text.match(/countdown">.*?(\d+).*?<\/span>/s)?.[1] ?? res.text.match(/id="countdown_str".*?<span id=".*?">.*?(\d+).*?<\/span/s)?.[1];
     await c.waitSeconds(wait, "hulkshare.com", since);
     const r2 = await c.submitForm(form, res.url, { follow: false, headers: { Referer: res.url } });
     if (r2.headers.location) return { url: pw.url(r2.headers.location, r2.url).href, headers: { Referer: res.url }, connections: 1, name };

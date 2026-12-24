@@ -6,7 +6,7 @@ function fid(url) {
 }
 
 function parseBootstrap(html) {
-  const raw = html.match(/window\.bootstrapData = (\{.*?\});/)?.[1];
+  const raw = html.match(/window\.bootstrapData = (\{.*?\});/s)?.[1];
   if (!raw) return null;
   try { return JSON.parse(raw); } catch { return null; }
 }
@@ -14,7 +14,7 @@ function parseBootstrap(html) {
 host({
   id: "uploadg",
   name: "Uploadg",
-  version: 1,
+  version: 2,
   domains: ["uploadg.com"],
 
   takes(url) { return fid(url) !== null; },

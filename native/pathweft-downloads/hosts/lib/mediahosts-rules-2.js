@@ -176,7 +176,7 @@ return {
       const res = await pw.get(url.href);
       if (res.gone) return c.listRow(url.href, null, null, true);
       if (res.status >= 500) return c.listRow(url.href, null, null, false);
-      const raw = res.text.match(/var config\s*=\s*(\{.*?\});/)?.[1];
+      const raw = res.text.match(/var config\s*=\s*(\{.*?\});/s)?.[1];
       if (!raw) return c.listRow(url.href, null, null, false);
       let song; try { song = JSON.parse(raw)?.PRIMARY_SONG; } catch { return c.listRow(url.href, null, null, false); }
       if (!song) return c.listRow(url.href, null, null, false);
@@ -188,7 +188,7 @@ return {
       const res = await pw.get(url.href);
       c.checkStatus(res);
       if (res.gone) throw pw.gone();
-      const raw = res.text.match(/var config\s*=\s*(\{.*?\});/)?.[1];
+      const raw = res.text.match(/var config\s*=\s*(\{.*?\});/s)?.[1];
       if (!raw) throw pw.error("ReverbNation did not give a download link");
       let song; try { song = JSON.parse(raw)?.PRIMARY_SONG; } catch { throw pw.error("ReverbNation did not answer as expected"); }
       if (song?.access === "streaming_only") throw pw.error("The artist offers this song only for listening");
