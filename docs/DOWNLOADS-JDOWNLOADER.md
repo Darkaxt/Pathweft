@@ -41,13 +41,17 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Not in JDownloader | GitHub releases (GitHub's public API) |
 | Host files with a CAPTCHA or a wait (docs/DOWNLOADS-HOSTS.md) | 1Fichier, DataNodes, FileKeeper, MultiUp |
 | Host files of S246 | KrakenFiles, Sendspace, VikingFile, Ufile; 289 sites on XFileSharing (`xfilesharing.js`) and 68 on YetiShare (`yetishare.js`) |
+| Host files of S249, one each | 116 files, `hosts/*.js`: among them RapidGator, NitroFlare, Keep2Share, FileBoom, TezFiles, TurboBit, HitFile, DepositFiles, FileFactory, FilesMonster, MountFile, Uploadgig, 4shared, OpenDrive, MixDrop, Streamtape, Imgur, Flickr, DeviantArt, Pinterest, Tumblr, Wikimedia Commons, Bandcamp, Newgrounds, Jamendo, OpenSubtitles, Softpedia, CHIP, ModDB |
+| Tables of S249 | File hosts `filehosts1` to `filehosts5` (124 sites), pictures `imagehosts` and `picturehosts` (22), audio and video `mediahosts` (31) |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |
-| Gone by JDownloader's own list | Zippyshare, transfer.sh, Megaup, Anonfiles, Bayfiles |
+| Gone by JDownloader's own list | Zippyshare, Megaup, Anonfiles, Bayfiles |
 | No plugin of its own | Catbox and other plain hosts (their links are direct); SharePoint and Nextcloud shares (not taken) |
 
-What is left are mostly video sites with a plugin of their own.
+What is left are mostly video sites with a plugin of their own that stream in pieces, sites for adults, and sites that give files to accounts only.
+
+The host files of S249 were not tried on live files either; their rules were compared with the same plugins. Left out for good: addresses worked out with a key taken from a site's program (NetEase Cloud Music), an invented device registration (5sing), a preview in place of the file sold (Shutterstock), and every way past a CAPTCHA or a wait. Where a site says that a file is offered only for looking or listening (ReverbNation, Zaycev.net, Jamendo, Streamflash), the row says so and nothing is saved.
 
 SourceForge is read through its public file feed instead of its pages, which ask scripts for a browser check.
 

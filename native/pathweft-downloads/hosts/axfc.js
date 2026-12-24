@@ -17,8 +17,8 @@ host({
   async list(url) {
     const page = cleanUrl(url);
     const res = await pw.get(page);
-    if (res.gone || res.status === 403) return c.listRow(url.href, null, null, true);
-    if (res.status >= 500) return c.listRow(url.href, null, null, false);
+    if (res.gone) return c.listRow(url.href, null, null, true);
+    if (res.status >= 500 || res.status === 403) return c.listRow(url.href, null, null, false);
     const fn = res.text.match(/name="download"[^>]*>\s*<\/a>\s*<h2>Download \d+\.[^\(]*\(([^<]+)\)\s*<\/h2>/)?.[1];
     const fs = res.text.match(/<b>\s*Size\s*<\/b>\s*<\/span>\s*<span[^>]*>([^<]+)<\/span>/)?.[1];
     if (!fn && !fs) return c.listRow(url.href, null, null, false);
@@ -29,7 +29,8 @@ host({
     const page = cleanUrl(url);
     const res = await pw.get(page);
     c.checkStatus(res);
-    if (res.gone || res.status === 403) throw pw.gone();
+    if (res.gone) throw pw.gone();
+    if (res.status === 403) throw pw.error("AXFC did not answer as expected");
     const fn = res.text.match(/name="download"[^>]*>\s*<\/a>\s*<h2>Download \d+\.[^\(]*\(([^<]+)\)\s*<\/h2>/)?.[1];
     const name = fn ? pw.unescape(fn).trim() : null;
 

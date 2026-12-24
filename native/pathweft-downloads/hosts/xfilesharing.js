@@ -294,7 +294,7 @@ const SITES = [
 host(use("family").family({
   id: "xfilesharing",
   name: "XFileSharing sites",
-  version: 1,
+  version: 2,
   create: use("xfs").create,
   sites: SITES,
   rules: [use("xfs-rules-files"), use("xfs-rules-files2"), use("xfs-rules-video")],

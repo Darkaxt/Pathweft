@@ -1,5 +1,5 @@
 {
- "revision": 11,
+ "revision": 13,
  "files": [
   {
    "path": "10drives.js",
@@ -11,19 +11,23 @@
   },
   {
    "path": "4sharevn.js",
-   "sha256": "b4c4b32ec7fcf4cdc8d83ddd51f537d42cccf619c9fbce481e93b2301e6f0ee8"
+   "sha256": "81b1d583110a923e5fe40aa384317841b138b58e8a0665851a74a06bd70b0aa4"
   },
   {
    "path": "567yun.js",
-   "sha256": "b664ecc66383f58e5a37cf47a6275670bfd41b8fa78136599156df78d6d9477e"
+   "sha256": "0ed965f8ccb14095e039583a8dc4b42521951b79a88d43860f8c9d8cfd8ec450"
   },
   {
    "path": "77file.js",
-   "sha256": "d8c7919c4e932e1e028d4f092185a3a9c3e90c72d2bde34bd7562790f7f8ecab"
+   "sha256": "50b6e31996a81ef4abf8cd13dd695bd0e36ab20febfe6f76ceefbf507002c1f7"
   },
   {
    "path": "alfafile.js",
    "sha256": "181d1604d5e487b1b49489b9cb23986d42024f715a911f3916df52b6f75b6bc7"
+  },
+  {
+   "path": "animeultime.js",
+   "sha256": "d0047a7c945d9824d0d0b6ebb993d2c26e23fd9684a9015095db1295d2aac90b"
   },
   {
    "path": "anonservices.js",
@@ -34,12 +38,28 @@
    "sha256": "8f46b640413e11bade7706eb2a70a679842ba5355f896b6a18a0545c9414025f"
   },
   {
+   "path": "artstation.js",
+   "sha256": "a058e30c1e6278fb760fffaf64f753986a9da92023019078a82bc67c46d40f15"
+  },
+  {
    "path": "axfc.js",
-   "sha256": "a60025f1211530e56e9faef107fc63ba8a342439274f62ddc5c9c665bef87dae"
+   "sha256": "4aa4d2a7c3d92a36597d7ce8ced0c1e6ae233a04d7c1cb6bb227626380bb9a8a"
+  },
+  {
+   "path": "bandcamp.js",
+   "sha256": "458c2bdf06b15432ba29001022801c7b0c0dca3b0f13e6511979ffc2f557cf38"
+  },
+  {
+   "path": "batoto.js",
+   "sha256": "ceb8348fe8b17ad946bdadefd2612dcd1748bd21bacd95b6335e446d8ac75f02"
   },
   {
    "path": "cehennempass.js",
    "sha256": "b4b06b3069b8be54a44f912c4d50cd22bf69ae8923c904dc6e5f8c5c31871a8e"
+  },
+  {
+   "path": "chip.js",
+   "sha256": "f7dfe3f2528f23886399128699a52178214ab6248ab252a6cbe15d3fb7e1ffac"
   },
   {
    "path": "chomikuj.js",
@@ -78,12 +98,20 @@
    "sha256": "3f1c4b71cd45311f12a43680921814519da955afc66bdd48bcb85d3edc0e9e9a"
   },
   {
+   "path": "deviantart.js",
+   "sha256": "fab4bd62bfc867be77dd7eaa7b931f34d9cb39c655d6134d8ce046f664cfe1cb"
+  },
+  {
    "path": "dlfree.js",
    "sha256": "c595f1e04198f6f441540fa55fb93c80cf4c058fe515bca7edac0461c94fd950"
   },
   {
    "path": "dlupload.js",
    "sha256": "73ff053f9a73f543fb0a59c9a32eceb94a37423e466906841fc568512e3bc9ff"
+  },
+  {
+   "path": "docdroid.js",
+   "sha256": "1d50a37a8440607bd05fdb60c66ab967f3a541190633b6cb83d74f7f41ba2c21"
   },
   {
    "path": "doci.js",
@@ -96,6 +124,10 @@
   {
    "path": "doodrive.js",
    "sha256": "ed7ba59fe48eba7de33e3c7509d8a82ede25507cb39f2ec9af9744e10db840ca"
+  },
+  {
+   "path": "douyin.js",
+   "sha256": "5ae511dfae4d8cda19245e4eaf589a7313273632c69a11833e697f7c059a5e9a"
   },
   {
    "path": "downloadru.js",
@@ -115,7 +147,15 @@
   },
   {
    "path": "emload.js",
-   "sha256": "538708f13ca67b080bf5318aee052f8456a1aae9f57c993c3d5de805a93b2fc3"
+   "sha256": "9000d220fb4d696c6605e4b28b58f9041fb8f410aeb8d95678aa9febdd8289db"
+  },
+  {
+   "path": "emuparadise.js",
+   "sha256": "84e7a6cf02e63b014ea0cc057e8595654a733a6d8a4fb21744d61ce2c9a5e4a5"
+  },
+  {
+   "path": "epubbooks.js",
+   "sha256": "09e82637881316fa2655eeb1cf707190d49400ebad40e4533971bde6d81266f9"
   },
   {
    "path": "expfile.js",
@@ -127,11 +167,7 @@
   },
   {
    "path": "fikper.js",
-   "sha256": "65982b5333146aa795848f04ce7dde2bb7e6718f9f774318b60d031f79ac2d29"
-  },
-  {
-   "path": "file2btc.js",
-   "sha256": "8bf1221a7d8c42609b1308d4eec45bcd8d7c51ab9aa4310bff319091efabce49"
+   "sha256": "e1f71c89b5832b36d6bbdec874bc7a5396d5633732ae105afbf5bae84ff25e42"
   },
   {
    "path": "fileboom.js",
@@ -166,6 +202,10 @@
    "sha256": "60674336b89cd63a986a27b3d1d79d5bce95210aff0b7e02faa07ec7056e5d1a"
   },
   {
+   "path": "filehosts5.js",
+   "sha256": "ae6ad883d9647025214b1b1c060b848832b9c4f7f7da52f41a07d8c86b84acd4"
+  },
+  {
    "path": "filekeeper.js",
    "sha256": "375ba064f117664fb8154a580af1959dca0e28eb159cc8c36c1021dd5fca76e8"
   },
@@ -190,8 +230,16 @@
    "sha256": "613a1e0cad6f8220131e14775f7d2d3540e8fef9e5e116b5138b987eb56b4814"
   },
   {
+   "path": "flickr.js",
+   "sha256": "26e08f16fd8ed395b65c3b7f0bff6dcff70bcd2997b82ccf64bec31319b1c9a1"
+  },
+  {
    "path": "flyfiles.js",
    "sha256": "332efb2febc9a8a0b89bbab8ec5ac9bb94dc916a46038389bbd59dcabc0ac6d3"
+  },
+  {
+   "path": "focusde.js",
+   "sha256": "9806af92b180fabdf7e6e8353b3ff6711efd44954754b06a148ca0fe8a4aff77"
   },
   {
    "path": "fourshared.js",
@@ -200,6 +248,10 @@
   {
    "path": "freedisc.js",
    "sha256": "2b782cdf8de4d5f9fd4802040c29848b970a90ee0aafa0cb25f3e7e381d0d527"
+  },
+  {
+   "path": "furaffinity.js",
+   "sha256": "7f5dfc87b0fef81b3788d9ba1565f6a72b5d62879bbe746f9b77cdf4c8a6c60b"
   },
   {
    "path": "gigapeta.js",
@@ -223,7 +275,7 @@
   },
   {
    "path": "hulkshare.js",
-   "sha256": "faf7d3d1d3c46feda0be8db23c664b03464a113038e97c975f0983c445272d97"
+   "sha256": "fe8dcb44a48a34546b859d098e0e56ddf446db276d104a43acccb859978a136a"
   },
   {
    "path": "imagehosts.js",
@@ -234,8 +286,16 @@
    "sha256": "bc083597931637b2cc1247cbcbf98f898686e540dc798a7c674390fcbb8d778f"
   },
   {
+   "path": "imgur.js",
+   "sha256": "386d8f8b3fa57806a7565ae02b65e73a4115869dbb02871d0182fe851dfab5fa"
+  },
+  {
    "path": "imx.js",
    "sha256": "450e2d0db20bf9c848c4c575d1aedbbe167e73aa0576518b2af5c6d6d2882bd1"
+  },
+  {
+   "path": "jamendo.js",
+   "sha256": "b2a057649a6d015d25d399791c11a1fe2920a813ec8e0bd8756ca06f062c16bb"
   },
   {
    "path": "jioupload.js",
@@ -243,7 +303,7 @@
   },
   {
    "path": "jumploads.js",
-   "sha256": "afac91276b73be915efe99b048e3e2332607601499c0b68b1f462400575a47f7"
+   "sha256": "7573d51d943f93106257238322f4f25b06a4fab4bff7401732b006452973aad3"
   },
   {
    "path": "keep2share.js",
@@ -256,6 +316,14 @@
   {
    "path": "kshared.js",
    "sha256": "34119cd9e5cf2732afedcdfe51edba11de1b544669f4a94b2c0a6188db5f7b43"
+  },
+  {
+   "path": "livemixtapes.js",
+   "sha256": "9087f3f4290c9679f9680a407dcae7895ddf892b15d86307f75fd921e260215f"
+  },
+  {
+   "path": "mediahosts.js",
+   "sha256": "8ad9d63ae933dae38dd7c1c370882aa241f404beb5381605f7908a4b66d6ca05"
   },
   {
    "path": "megagames.js",
@@ -274,10 +342,6 @@
    "sha256": "0fbea1b029c0ec01276d3abf8c10dff1b8bde458ddfdb48c8c2066c0278f502f"
   },
   {
-   "path": "modsfire.js",
-   "sha256": "32ac0b91dc9754626b049459941d33ff48709a1c37dd731a36d71a49deb08c32"
-  },
-  {
    "path": "mountfile.js",
    "sha256": "df551080a63a8f8e50f0f877ff506a425ce2b90008811d4e289e8a412a4a411b"
   },
@@ -290,8 +354,40 @@
    "sha256": "4f7af901de732ff6c25058b15c4927cfc799d785cae55fea5ac0f119214ec6d7"
   },
   {
+   "path": "mymailru.js",
+   "sha256": "92a010cb99b5cfdd17537c030f06b33563e0ca1db4a55cb69746585082ba297f"
+  },
+  {
+   "path": "newgrounds.js",
+   "sha256": "8329c98235dec6850964136795072a33fac520af9f94e859c960defd3cf716c4"
+  },
+  {
    "path": "nitroflare.js",
    "sha256": "1bbf012c207858f8d79ba679d5e5d6f618612c25103f4820be832283801e232b"
+  },
+  {
+   "path": "oldgames.js",
+   "sha256": "4571db98829a90abe423422d484bfe3157100ba26fdc42d69a735917f5668849"
+  },
+  {
+   "path": "opendrive.js",
+   "sha256": "c45b61f0102af7b74bd55f1745d50cf6ef3fd98682aa60993b8372d47e77254b"
+  },
+  {
+   "path": "opensubtitles.js",
+   "sha256": "b09f820529788e65062464842554b61862a66282be4fa1aede3f51999ad2e8de"
+  },
+  {
+   "path": "picturehosts.js",
+   "sha256": "49706b786405b01dfae089112d8f758f0bc314c651b0c805c959213713629e70"
+  },
+  {
+   "path": "pinterest.js",
+   "sha256": "beb737e25a17b9f221f58b2e09a6c1f0cfac3859dfb41299a3c1f8555b8334fd"
+  },
+  {
+   "path": "pixabay.js",
+   "sha256": "e6750664b9ce858c67bb4bb90f9cc2ea1a857bcb3fb86b32904dec7ffb9c39d9"
   },
   {
    "path": "pixhost.js",
@@ -306,8 +402,8 @@
    "sha256": "7f64f758601c331ed414fec7565d76d47855c9b40900cd1d4d90fb1b923ceda5"
   },
   {
-   "path": "rarclouds.js",
-   "sha256": "f3cc4c460ad72ebd01a36c22b2e931868d24e720098f08244ebc966621fcca2d"
+   "path": "romulation.js",
+   "sha256": "f0187b74cfffddf5093200d8e315984fc175ae0451d6007a3185239b54fb9cec"
   },
   {
    "path": "rosefile.js",
@@ -322,8 +418,20 @@
    "sha256": "0e85a7cb97bfb0158bd467a9932957a819e4b31e4a06d896b6190d541334bef9"
   },
   {
+   "path": "softpedia.js",
+   "sha256": "f93dcfa028992f4f98f731f8999cfcf4bd0c73937686ac987ca0211bec86d107"
+  },
+  {
+   "path": "stash.js",
+   "sha256": "ba582db1dcf8ea9cf209ff15c809d67287d2c1f235e2d400ec388405d1648747"
+  },
+  {
    "path": "streamable.js",
    "sha256": "ea2c6cbbe596c9db0b4b3e7e618a1fe988588edf0da92d0b16b41bbe6a6db407"
+  },
+  {
+   "path": "streamflash.js",
+   "sha256": "6609b6fd4fcc81fa3d5e31a9ab2dcc7f2208bb2c2bb8ed11a88ddac6a2436c7d"
   },
   {
    "path": "streamtape.js",
@@ -340,6 +448,10 @@
   {
    "path": "tropicshare.js",
    "sha256": "f1e291dccda187f0cb0cdd3dc91cf703852f95c0794dde76586083a4321d6734"
+  },
+  {
+   "path": "tumblr.js",
+   "sha256": "bb9c5c1869c239a33403f830a79d4cdeb94e46ea62c71f7b4436c2e4849b7452"
   },
   {
    "path": "turbobit.js",
@@ -366,6 +478,10 @@
    "sha256": "e5fd1258f17c04f15971894df778513fa70550f6903c6e0429cd12fe65f50a6c"
   },
   {
+   "path": "videomediaset.js",
+   "sha256": "17c0e3ab2116fab37a8bb535410bd41157a079b9561180c75c2a6aeba668508d"
+  },
+  {
    "path": "vidguard.js",
    "sha256": "0153ffa04d7fc1995c27bd20d8eeed38e911dae63f519dbcedc2379626fec338"
   },
@@ -374,8 +490,24 @@
    "sha256": "36113d6b7aadfec05e571add7902fca2059e51a6916a6ff7f79dddafc19e5a94"
   },
   {
+   "path": "wallhaven.js",
+   "sha256": "da20b6f420748dc894876cdc19aea86b2f5fdb0a03b828f3afcb5822bb990ab6"
+  },
+  {
+   "path": "webshare.js",
+   "sha256": "f717de48708f2e6549ad6362fb4942adc36045d623e19a3d86f84e4cc1106480"
+  },
+  {
+   "path": "wikimedia.js",
+   "sha256": "026562f341d4e5eb2be12250e7f51fccb72991e9673d85f2e151c8c4af338c19"
+  },
+  {
    "path": "windfiles.js",
-   "sha256": "613bacd08ea578f8ffe1c97619b08a69bafb1f4f9ef92f5c1825ddaf506f836f"
+   "sha256": "fd19774eee325efce5694734ce745fc664e80a11f73fb4c42bee6887a582c8db"
+  },
+  {
+   "path": "wrzuta.js",
+   "sha256": "d860baf989c9222381ddce69f5fcb74d3b9c065fe69ecbea268171e47455cc2b"
   },
   {
    "path": "wushare.js",
@@ -383,11 +515,7 @@
   },
   {
    "path": "xfilesharing.js",
-   "sha256": "c1b7ce9570d8978b7a744a450e195df91fd51ee2c528509b2aeb1ed72e12db3f"
-  },
-  {
-   "path": "xingyaodisk.js",
-   "sha256": "6cfe016bef62096959bf00f7aea615c8531afe4f89eb38e2bcc9705c5857bd67"
+   "sha256": "42dd49094c25b176f13cf9113dc16a393bc11895c9a2797b3fff8a6ab89e3100"
   },
   {
    "path": "xunniupan.js",
@@ -398,8 +526,16 @@
    "sha256": "816ec0fbcd5a5d5aa3abb2ac14fc2a1c112834ceb2bd6f73914df0e8311c8372"
   },
   {
+   "path": "youpic.js",
+   "sha256": "46b71e3df7d382d58bb528128955fb51e79a6ec00158dab488cfd80379dc9fe2"
+  },
+  {
    "path": "zapupload.js",
    "sha256": "e207fc385264cba22e1322a087bf7233c1ac1aac681282bbf7c94e59aedd0128"
+  },
+  {
+   "path": "zoom.js",
+   "sha256": "3a01849048a87714ad07020288f6fe2aae5dac244ce882984d0a54be9b1d09a5"
   },
   {
    "path": "lib/base64.js",
@@ -411,11 +547,11 @@
   },
   {
    "path": "lib/filehosts1-common.js",
-   "sha256": "01a633e526c6fd4b1da53901613a5bf1e16499921fcda7cdd019c876b5c8b1f0"
+   "sha256": "ac864491e4e04e292ecd113b4c283e1f34352a92324a90ee37e52bfaf9b6617b"
   },
   {
    "path": "lib/filehosts1-rules-1.js",
-   "sha256": "63a883c48f7782e1d37823875d477d90745faf787e573b958c6370b9e8e41608"
+   "sha256": "32a776cad0df0cd9ad309e34babe3e1c78f010985a40b550fb0d60634e172fb7"
   },
   {
    "path": "lib/filehosts2-common.js",
@@ -458,12 +594,48 @@
    "sha256": "9f48a5c5a3ab5768eb4d0c6a52bc87ba01ee0f47b8d0397a74e736fe7d98ea29"
   },
   {
+   "path": "lib/filehosts5-rules-1.js",
+   "sha256": "64458b6b60989adf741d4beb8bc1b6abd8d15b95005eea0a49ba70a71310b10f"
+  },
+  {
+   "path": "lib/filehosts5-rules-2.js",
+   "sha256": "b293b4405f67108388d051ed33e9b1f14c6109a138baa69be34a91ad67264b94"
+  },
+  {
    "path": "lib/imagehosts-rules-1.js",
    "sha256": "79749522e70150e9afa7fe4183e97a9b845b9b8595806ca77452c575e551edf8"
   },
   {
    "path": "lib/k2s.js",
    "sha256": "d1f735001897fed96159140924741ad3f0c9ca33b6639f40b3224ef1bb8c7d83"
+  },
+  {
+   "path": "lib/mediahosts-rules-1.js",
+   "sha256": "c77c871185a9e6561c560eedf3b021947d9d71437a853d92222f8dfba35ac82d"
+  },
+  {
+   "path": "lib/mediahosts-rules-2.js",
+   "sha256": "84497108e6122671bd86677097e5e13c0a6be2edf19c371a368889a7101f922f"
+  },
+  {
+   "path": "lib/mediahosts-rules-3.js",
+   "sha256": "a5083d47bff31a9aba59c68130c9ca39c9d4f671b8d45847a11bad23c97f5bcb"
+  },
+  {
+   "path": "lib/picturehosts-rules-1.js",
+   "sha256": "2151fad9796ff58f594f86e33caed55ab882199fdd3266207bae8eab45708102"
+  },
+  {
+   "path": "lib/picturehosts-rules-2.js",
+   "sha256": "3f0053bb6ede468fd9b1805510c9511eedbaff6a8f0c41f88c8a409696bb494f"
+  },
+  {
+   "path": "lib/picturehosts-rules-3.js",
+   "sha256": "233472080d9e98a5cd3926ede9ee75f252cad0c93186a99c8cc931c4849213a4"
+  },
+  {
+   "path": "lib/sha1.js",
+   "sha256": "2f1535ef3f2e22f76465b6ee5a2553df4e4c61e85771e0de882575e110c9077c"
   },
   {
    "path": "lib/turbobit.js",
@@ -475,7 +647,7 @@
   },
   {
    "path": "lib/xfs-rules-files2.js",
-   "sha256": "61506902ddbf2317b210a5afb8a6da1c4bfc15bdaf8cbff76fe09035bb0c3e4f"
+   "sha256": "b2b880750d157e5d6d5dbd235c316c463cb0cd9ec047121dfcaa8544bde49c4e"
   },
   {
    "path": "lib/xfs-rules-video.js",
