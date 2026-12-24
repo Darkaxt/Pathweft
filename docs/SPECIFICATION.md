@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.237 - 2026-12-25. Owner: Darkaxt.
+Version 1.237 - 2026-12-24. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 

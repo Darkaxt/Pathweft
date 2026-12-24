@@ -1,7 +1,7 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
-## 1.1.276 | 2026-12-25 | The network monitor's missing features
+## 1.1.276 | 2026-12-24 | The network monitor's missing features
 - Everything here is **off at first**, and nothing is blocked by the update. Settings has three new pages: Network alerts, Network recording and Network protect.
 - **Alerts**: a changed program, Remote Desktop, changes to Windows Firewall, DNS, proxy, hosts file or router, internet lost and back, weak Wi-Fi, suspicious hosts, and devices that join or leave. A bell in the Network view lists them; each kind can also show a notification.
 - **More filters** in the Traffic Monitor: publisher, unsigned programs, country, kind of traffic, and download or upload only. Click the graph to see the programs and hosts of that moment.
@@ -15,6 +15,7 @@
 - **Apply closes the window** when the change went through: downloads, firewall, Control D and cooler. It stays open only to say what went wrong.
 - **Downloads says what is stuck**: "12 failed · 2 waiting" instead of Idle, and a notice when a download fails while you are elsewhere.
 - **DataNodes**: its check is shown again. The downloads failed with "Wrong CAPTCHA" although you were never asked. Update hosts brings this to 1.1.275 too.
+- **Known gaps**, fixed in the next release: in a test on a clean Windows, Ask to connect blocked new programs and listed them in Protect, but the bell got no message about them, and switching Windows Firewall off was not reported.
 - **File index**: after Pathweft's index service started, new files on Google Drive and network shares could be listed in a wrong folder until that drive had been read again. They now appear where they are. Files on disk were never touched.
 
 ## 1.1.275 | 2026-12-24 | Search inside archives
