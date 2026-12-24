@@ -28,7 +28,7 @@ Read: JDownloader 2 (https://jdownloader.org; source at https://svn.jdownloader.
 | Extraction after download, archive passwords | org/jdownloader/extensions/extraction | Skip | Pathweft extracts archives itself; not resolution. |
 | Clipboard watching | org/jdownloader/controlling/ClipboardMonitoring | Skip | It reads everything copied; Click'n'Load and the Add box cover the need. |
 | Reconnect scripts, scheduler, event scripter, remote control, updater, banners | extensions, MyJDownloader, updatev2 | Skip | Not resolution. |
-| Video sites | about 1,000 of the plugins | Skip | A video downloader's work. |
+| Media sites | about 1,000 of the plugins | Adopt in part | HOST-12: those that give a visitor the file in one piece. Streams in pieces (HLS, DASH) are a video downloader's work. |
 
 ## Hosts
 

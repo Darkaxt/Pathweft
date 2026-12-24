@@ -17,7 +17,9 @@ Owner (2026-12-23): "Why can you not wire in support for all JDownlader domains?
 | HOST-09 | The other hosts with a CAPTCHA: KrakenFiles, Sendspace, VikingFile and Ufile, each a host file. |
 | HOST-10 | Video sites of the shared script give the file their own download step offers, else the file their player names. A file site whose page shows a player for the file is asked for its download first and for the player last. A video's name without an ending gets `.mp4`, as in JDownloader. A site that only streams in pieces (HLS) says "<site> only streams this video", and nothing is saved. |
 | HOST-11 | Honesty about what was tried. Each site is read as JDownloader's plugin reads it; the list of sites tried for real, with date and result, stands in DOWNLOADS-JDOWNLOADER.md. A site that no longer matches says so on the row and saves nothing. |
+| HOST-12 | The remaining sites of JDownloader's plugins that exist and give a visitor a file in one piece (S249): large ones as a host file each, small ones in table files (`filehosts1` to `filehosts5`, `imagehosts`, `picturehosts`, `mediahosts`). A site stays out when every file needs an account or a paid plan, when it only streams in pieces, when it is gone, or when the way to its files is a check that a user would have to pass and Pathweft cannot show. |
 
+Ruling (2026-12-24): no script fills a site's CAPTCHA, anti-spam or bot check with a value of its own, also where JDownloader does; the site then ends in "<site> uses a check that Pathweft cannot show" or stays out (edisk.cz, upstore.net, upfile.vn).
 Ruling (2026-12-24): some old sites write a CAPTCHA's digits into the page as text, which JDownloader reads by itself. Pathweft shows them and the user types them (HOST-05); the shared script answered them itself up to 1.1.271.
 
 No account logins. Mega stays with TorBox.
@@ -62,6 +64,8 @@ host({
 | `await pw.captcha({ kind, siteKey, page, action, invisible, image })` | Asks the user (HOST-05) and gives the token or the text. `kind`: `recaptcha2`, `recaptcha3`, `hcaptcha`, `turnstile`, `image` (`image` is then the picture's address), `text` (`text` is then what the page shows). Only in `direct`. |
 | `pw.log(text)` | A line for a developer; never addresses, names, cookies or tokens. |
 | `throw pw.gone()`, `pw.password()`, `pw.error(text)`, `pw.retry(seconds, text)` | Not there; needs its password (or this one is wrong); a short sentence shown as it is; the same, tried again by itself after the time, as often as the host says so. A script that catches one reads `e.refusal.kind`: `gone`, `password`, `error` or `retry`. |
+
+A script has the JavaScript language and the calls above, nothing of a browser or of Node: no `atob` (`use("base64")` has `decode` and `encode`), no `URL`, no timers. `run.mjs` fails a script that uses one.
 
 ## The shared scripts
 
