@@ -532,16 +532,34 @@ fn records_are_reused_and_deep_paths_kept_whole() {
     assert_eq!(sizes[1], sizes[5], "no growth once every shape was seen: {sizes:?}");
 }
 
+/// IDX-22: every indexed drive has its archives listed without being asked.
+#[test]
+fn scopes_follow_the_index() {
+    let a = ArchiveStore::open(None).unwrap();
+    let folder = |path: &str| Kind::Folder(FolderRoot { path: path.into(), owner: "S-1".into(), rescan_minutes: 360 });
+    let slot = |id, name: &str, kind| Arc::new(Slot::new(id, name.into(), kind));
+    let slots = [slot(0, "Q:", Kind::Ntfs), slot(1, "R:", folder(r"R:\")), slot(2, r"\\server\share", folder(r"\\server\share")), slot(3, r"Q:\Docs", folder(r"Q:\Docs"))];
+    let paths = || a.scopes().unwrap().into_iter().map(|s| s.path).collect::<Vec<_>>();
+    // Before its owner signs in, nobody knows whether a folder root is local.
+    follow_index(&a, &slots, |_| false).unwrap();
+    assert_eq!(paths(), ["Q:"]);
+    follow_index(&a, &slots, |r| !r.path.starts_with(r"\\")).unwrap();
+    assert_eq!(paths(), ["Q:", "R:"], "no share, and a folder on an indexed volume needs none of its own");
+    a.scope_pause("R:", true).unwrap();
+    follow_index(&a, &slots, |_| true).unwrap();
+    assert!(a.scopes().unwrap().iter().any(|s| s.path == "R:" && s.paused == Some(true)), "a pause stands");
+}
+
 #[test]
 fn network_places_are_refused() {
     use pathweft_index::ffi::*;
-    let client = unsafe {
+    let token = unsafe {
         let mut token: HANDLE = std::ptr::null_mut();
         assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &mut token), 0);
-        crate::security::ClientToken { token: Handle(token), sid: String::new(), elevated: false }
+        Handle(token)
     };
     let system = std::env::var("SystemDrive").unwrap();
-    assert!(crate::pipe::local_root(&client, &system));
-    assert!(!crate::pipe::local_root(&client, r"\\server\share"));
-    assert!(!crate::pipe::local_root(&client, r"\\?\C:\x"));
+    assert!(local_root(&token, &system));
+    assert!(!local_root(&token, r"\\server\share"));
+    assert!(!local_root(&token, r"\\?\C:\x"));
 }

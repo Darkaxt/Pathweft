@@ -218,8 +218,6 @@ Locations are whatever the worker sent. Pathweft's convention:
 `bad request: unknown variant`; clients check the protocol first.
 
 ```json
-{"op":"archive_scope_add","path":"X:\\"}
-{"op":"archive_scope_remove","path":"X:\\"}
 {"op":"archive_scope_pause","path":"Y:\\","paused":true}
 {"op":"archive_scopes"}
 {"op":"archive_next","count":20,"version":1}
@@ -251,7 +249,9 @@ Replies:
 - `archive_put`: `{"ok":true,"entries":N}`, the number accepted so far.
 - `archive_commit`: `{"ok":true,"state":"current"}`, or `stale` when the archive
   changed while it was read (it is handed out again).
-- `archive_scopes`: as `content_scopes`, plus `"paused"`.
+- `archive_scopes`: as `content_scopes`, plus `"paused"`. The service keeps the list
+  itself: every indexed volume and local folder root. `archive_scope_add` and
+  `archive_scope_remove`, up to 1.1.277, are gone (`bad request: unknown variant`).
 - `archive_state`: `{"ok":true,"archives":[{"path":...,"state":"current","outcome":"complete","entries":N,"skipped":0,"indexed":...,"error":null}]}`
   for the archives directly in the folder.
   States: `pending`, `current`, `stale`, `online_only`, `unavailable`.

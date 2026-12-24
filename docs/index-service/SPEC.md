@@ -89,7 +89,8 @@ seeds the schedule when it is believable (after 2000, not in the future); a chec
 that finds a change resets the folder to 15 minutes; a subfolder whose entry
 changed is checked at once (owner, 2026-11-18: "make it learn how often a branch
 is updated and refresh that path ... by a minimum of 15 minutes and a maximun of 6
-hours").
+hours"). Names in one folder that differ only in case (a Linux share) are separate
+entries, and listing such a folder again without a change changes nothing.
 An open file that grows produces no notification on
 Google Drive (measured 2026-12-24), so a folder where a file was added or changed
 size, or where a scan finds a file modified since 10 minutes before it started, is also
@@ -399,13 +400,16 @@ the total number of files inside is not known before the archives are read. All
 three formats store a checksum and a time for nearly every file.
 
 **IDX-22 Archive scopes and queue.**
-- Off by default. `archive_scope_add {path}` turns it on for a volume, a folder
-  root or a folder; absorb, covered and remove work as in IDX-15.
+- What is inside archives follows the name index (owner, 2026-12-24: "the archives
+  are just paths following the same general logic"): every indexed volume and local
+  folder root is a scope by itself, with nothing to turn on or choose. A folder
+  root's scope goes when the root is removed from the index. Until 1.1.277 scopes
+  were added and removed one by one.
 - Google Drive is included (owner decision, 2026-12-24), although reading an
   archive there makes Google Drive download data. Its archives are handed out
   after the local ones, marked `cloud` so the worker lists them one at a time,
-  and `archive_scope_pause` stops and resumes a scope.
-- Tresorit and network shares are refused with an error: Tresorit is indexed by
+  and `archive_scope_pause` stops and resumes a scope; a pause outlasts restarts.
+- Tresorit and network shares are left out: Tresorit is indexed by
   metadata only, and neither was part of the owner's decision.
 - Queued by name: `.zip .7z .rar .cbz .cb7 .cbr`, and the first volume of a set
   (`.zip.001`, `.7z.001`, `.part1.rar` with any number of zeros). Later volumes
@@ -421,7 +425,7 @@ three formats store a checksum and a time for nearly every file.
   answering with its previous entries until the new listing is committed; one
   whose store is unavailable keeps them but does not answer.
 - For a volume set only the first volume's size and time are watched.
-- *Accept:* unit tests for the name rules, the attributes, the refused roots,
+- *Accept:* unit tests for the name rules, the attributes, which roots are followed,
   the order, pause and every state transition.
 
 **IDX-23 Archive worker protocol.** One archive is one unit.

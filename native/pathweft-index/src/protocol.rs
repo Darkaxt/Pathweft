@@ -63,8 +63,6 @@ pub enum Request {
     },
     ContentState { folder: String },
     ContentStatus,
-    ArchiveScopeAdd { path: String },
-    ArchiveScopeRemove { path: String },
     ArchiveScopePause { path: String, paused: bool },
     ArchiveScopes,
     ArchiveNext {

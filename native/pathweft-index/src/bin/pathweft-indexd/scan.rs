@@ -12,7 +12,7 @@ use crate::state::{Service, Slot};
 use crate::watch::{self, Applied, Pending, Watcher};
 use pathweft_index::ffi::*;
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY, ATTR_REPARSE};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex, PoisonError, RwLock};
@@ -106,12 +106,15 @@ pub fn descend(e: &Entry) -> bool {
     e.attrs & ATTR_DIRECTORY != 0 && e.attrs & ATTR_REPARSE == 0
 }
 
+/// Folders that could not be listed: Win32 error -> how many.
+type Unlisted = BTreeMap<u32, u64>;
+
 /// Lists the tree below `path` (whose key is `start`), giving every entry to
 /// `sink` with sequential keys taken from `*next`, parents before children.
-/// Returns the number of subfolders that could not be listed.
-pub fn walk(start: u32, path: &str, next: &mut u32, slot: &Slot, sink: &mut dyn FnMut(u32, Entry)) -> Result<u64, String> {
+/// Returns the subfolders that could not be listed, counted by Win32 error.
+pub fn walk(start: u32, path: &str, next: &mut u32, slot: &Slot, sink: &mut dyn FnMut(u32, Entry)) -> Result<Unlisted, String> {
     let mut queue: Vec<(u32, String)> = vec![(start, path.to_string())];
-    let mut errors = 0u64;
+    let mut errors = Unlisted::new();
     while let Some((dir, p)) = queue.pop() {
         if slot.stopping() {
             return Err("stopped".into());
@@ -130,7 +133,7 @@ pub fn walk(start: u32, path: &str, next: &mut u32, slot: &Slot, sink: &mut dyn 
                 return Err(format!("cannot list {p}: error {e}"));
             }
             if e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES {
-                errors += 1;
+                *errors.entry(e).or_default() += 1;
             }
         }
     }
@@ -142,7 +145,7 @@ pub fn walk(start: u32, path: &str, next: &mut u32, slot: &Slot, sink: &mut dyn 
 /// time made a full scan of a share take half an hour. Keys are still given
 /// out here, parents before children. Each listing thread impersonates
 /// `token` at background priority, as the caller does.
-pub fn walk_parallel(start: u32, path: &str, next: &mut u32, slot: &Slot, token: &Handle, threads: usize, sink: &mut dyn FnMut(u32, Entry)) -> Result<u64, String> {
+pub fn walk_parallel(start: u32, path: &str, next: &mut u32, slot: &Slot, token: &Handle, threads: usize, sink: &mut dyn FnMut(u32, Entry)) -> Result<Unlisted, String> {
     if threads <= 1 {
         return walk(start, path, next, slot, sink);
     }
@@ -176,7 +179,7 @@ pub fn walk_parallel(start: u32, path: &str, next: &mut u32, slot: &Slot, token:
         drop(done);
         let mut jobs = Some(jobs);
         let _ = jobs.as_ref().unwrap().send((start, path.to_string()));
-        let (mut pending, mut errors) = (1usize, 0u64);
+        let (mut pending, mut errors) = (1usize, Unlisted::new());
         let outcome = loop {
             if pending == 0 {
                 break Ok(errors);
@@ -201,7 +204,7 @@ pub fn walk_parallel(start: u32, path: &str, next: &mut u32, slot: &Slot, token:
                 Err(e) if dir == start => break Err(format!("cannot list {p}: error {e}")),
                 Err(e) => {
                     if e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES {
-                        errors += 1;
+                        *errors.entry(e).or_default() += 1;
                     }
                 }
             }
@@ -228,8 +231,9 @@ pub fn scan(root: &FolderRoot, slot: &Slot, token: &Handle) -> Result<Store, Str
     let mut store = Store::new(0, &name, 1024);
     let mut next: u32 = 1;
     let errors = walk_parallel(0, &name, &mut next, slot, token, scan_threads(root), &mut |k, e| store.set(k, Some(&e)))?;
-    if errors > 0 {
-        warning!("{name}: {errors} folders could not be listed");
+    if !errors.is_empty() {
+        let by_error: Vec<String> = errors.iter().map(|(e, n)| format!("{n} with error {e}")).collect();
+        warning!("{name}: {} folders could not be listed ({})", errors.values().sum::<u64>(), by_error.join(", "));
     }
     Ok(store)
 }
