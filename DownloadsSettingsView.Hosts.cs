@@ -64,7 +64,7 @@ internal sealed partial class DownloadsSettingsView
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(host.Name) ? host.Id : host.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-            var about = new TextBlock { Text = $"Version {host.Version} · {OriginText(host.Origin)}", Margin = new Thickness(12, 0, 0, 0) };
+            var about = new TextBlock { Text = (host.Sites > 1 ? $"{host.Sites} sites · " : "") + $"Version {host.Version} · {OriginText(host.Origin)}", Margin = new Thickness(12, 0, 0, 0) };
             about.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             Grid.SetColumn(about, 1); row.Children.Add(about);
             if (host.Problem != null)

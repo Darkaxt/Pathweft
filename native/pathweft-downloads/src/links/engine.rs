@@ -101,6 +101,7 @@ impl DirectHooks for JobHooks {
                 action: spec.action,
                 invisible: spec.invisible,
                 image_data,
+                text: spec.text,
                 user_agent,
                 asked_at: now(),
                 tx: Some(tx),
@@ -301,11 +302,12 @@ impl Links {
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or(("This host is no longer supported".to_string(), None))?;
                 let url = Url::parse(page).map_err(|_| ("The stored address is damaged".to_string(), None))?;
+                let name = h.name_at(&url);
                 let direct = h.direct_with(&web, &url, password, hooks).await.map_err(|e| match e {
-                    Refusal::Retry(secs, msg) => (format!("{}: {msg}", h.name()), Some(u64::from(secs))),
-                    other => (format!("{}: {other}", h.name()), None),
+                    Refusal::Retry(secs, msg) => (format!("{}: {msg}", name), Some(u64::from(secs))),
+                    other => (format!("{}: {other}", name), None),
                 })?;
-                web.refuse_private(&direct.url).await.map_err(|e| (format!("{}: {e}", h.name()), None))?;
+                web.refuse_private(&direct.url).await.map_err(|e| (format!("{}: {e}", name), None))?;
                 Ok((direct, web))
             }
             Source::TorBox { section, id, file } => {

@@ -33,6 +33,7 @@ pub(crate) struct PendingCaptcha {
     pub action: Option<String>,
     pub invisible: bool,
     pub image_data: Option<String>,
+    pub text: Option<String>,
     pub user_agent: String,
     pub asked_at: u64,
     pub tx: Option<oneshot::Sender<Option<String>>>,
@@ -293,6 +294,7 @@ impl Links {
             "action": c.action,
             "invisible": c.invisible,
             "imageData": c.image_data,
+            "text": c.text,
             "userAgent": c.user_agent,
             "askedAt": c.asked_at,
         })).collect::<Vec<_>>())

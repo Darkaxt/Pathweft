@@ -4,7 +4,7 @@ use super::engine::inspect_script_sync;
 use super::{ExtHost, HostInfo, HostKind, HostOrigin, intern};
 use crate::resolver::hosts::{self, Host};
 use include_dir::{Dir, include_dir};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -65,6 +65,7 @@ pub fn load_all(data_dir: Option<&Path>) -> LoadedHosts {
             version: 0,
             origin: HostOrigin::BuiltIn,
             kind: HostKind::Rust,
+            sites: 1,
             problem: None,
         };
         active.push((info, h));
@@ -94,6 +95,8 @@ pub fn load_all(data_dir: Option<&Path>) -> LoadedHosts {
         }
     }
 
+    // HOST-08: a host of its own is asked before one that stands for many sites, wherever its file is.
+    active.sort_by_key(|(i, _)| i.sites > 1);
     let mut info: Vec<HostInfo> = active.iter().map(|(i, _)| i.clone()).collect();
     info.extend(problems);
     let hosts: Vec<Arc<dyn Host>> = active.into_iter().map(|(_, h)| h).collect();
@@ -116,11 +119,13 @@ fn apply_script(
             return;
         }
     };
+    let sites = meta.names.values().collect::<HashSet<_>>().len().max(1);
     let host: Arc<dyn Host> = Arc::new(ExtHost {
         id: intern(&meta.id),
         name: intern(&meta.name),
         version: meta.version,
         domains: meta.domains,
+        names: meta.names,
         source,
         libs: Arc::clone(libs),
         has_takes: meta.has_takes,
@@ -132,6 +137,7 @@ fn apply_script(
         version: meta.version,
         origin,
         kind: HostKind::Script,
+        sites,
         problem: None,
     };
     if let Some(pos) = active.iter().position(|(i, _)| i.id == meta.id) {
@@ -153,6 +159,7 @@ fn damaged_info(file: &str, origin: HostOrigin, reason: String) -> HostInfo {
         version: 0,
         origin,
         kind: HostKind::Script,
+        sites: 1,
         problem: Some(reason),
     }
 }

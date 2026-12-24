@@ -40,14 +40,14 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Single files, or a folder as one ZIP | Dropbox, FuckingFast, Box, Icedrive, Files.fm, Filebin, Qiwi, Workupload, GigaFile, SendGB, Ranoz, Rootz, Send.now |
 | Not in JDownloader | GitHub releases (GitHub's public API) |
 | Host files with a CAPTCHA or a wait (docs/DOWNLOADS-HOSTS.md) | 1Fichier, DataNodes, FileKeeper, MultiUp |
-| CAPTCHA, not taken yet | KrakenFiles, Sendspace, Vikingfile, Ufile |
+| Host files of S246 | KrakenFiles, Sendspace, VikingFile, Ufile; the sites on XFileSharing and YetiShare (HOST-08) |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |
 | Gone by JDownloader's own list | Zippyshare, transfer.sh, Megaup, Anonfiles, Bayfiles |
 | No plugin of its own | Catbox and other plain hosts (their links are direct); SharePoint and Nextcloud shares (not taken) |
 
-Most of what is left are the sites of one shared script (316 plugins on XFileSharing, 85 on YetiShare) whose free path has a CAPTCHA or a wait by site, and video sites.
+What is left are mostly video sites with a plugin of their own.
 
 SourceForge is read through its public file feed instead of its pages, which ask scripts for a browser check.
 

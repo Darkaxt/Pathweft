@@ -428,7 +428,7 @@ impl Session {
                 "size": f.size,
                 "state": match f.state { State::Online => "online", State::Offline => "offline", State::Unknown => "unknown" },
                 "host": match &f.kind {
-                    Kind::Host(id) => host_by_id(id).map(|h| h.name().to_string()),
+                    Kind::Host(id) => host_by_id(id).map(|h| Url::parse(&f.url).map_or(h.name(), |u| h.name_at(&u)).to_string()),
                     Kind::Magnet => Some("Magnet".into()),
                     Kind::Torrent(_) => Some("Torrent file".into()),
                     Kind::Metalink(_) => Some("Metalink file".into()),

@@ -72,7 +72,7 @@ internal sealed class CaptchaPanel : Border
     internal void Fit()
     {
         if (Parent is not Grid { ActualWidth: > 0, ActualHeight: > 0 } room) return;
-        var wanted = chosen ?? (Shown?.Kind == "image" ? new Size(340, 260) : new Size(430, 640));
+        var wanted = chosen ?? (Shown?.Kind is "image" or "text" ? new Size(340, 260) : new Size(430, 640));
         Width = Math.Clamp(wanted.Width, 0, Math.Max(0, room.ActualWidth - 2 * Gap));
         Height = Math.Clamp(wanted.Height, 0, Math.Max(0, room.ActualHeight - 2 * Gap));
     }
@@ -109,7 +109,7 @@ internal sealed class CaptchaPanel : Border
         Visibility = ask == null ? Visibility.Collapsed : Visibility.Visible;
         if (ask == null) return;
         Fit();
-        if (ask.Kind == "image") { body.Content = Picture(ask); return; }
+        if (ask.Kind is "image" or "text") { body.Content = Picture(ask); return; }
         page = new CaptchaPage(ask, token => { if (Shown?.Id == ask.Id) _ = SettleAsync(token); }, why => { if (Shown?.Id == ask.Id) Say(why, ask); });
         body.Content = page.View;
         _ = page.OpenAsync();
@@ -126,15 +126,16 @@ internal sealed class CaptchaPanel : Border
 
     FrameworkElement Picture(CaptchaAsk ask)
     {
-        var picture = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
-        AutomationProperties.SetName(picture, "CAPTCHA picture");
-        try
+        FrameworkElement question;
+        if (ask.Kind == "text") question = new TextBlock { Text = ask.Text, FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        else try
         {
             var source = new BitmapImage();
             source.BeginInit(); source.CacheOption = BitmapCacheOption.OnLoad; source.StreamSource = new MemoryStream(Convert.FromBase64String(ask.ImageData ?? "")); source.EndInit();
-            picture.Source = source;
+            question = new Image { Source = source, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
         }
         catch (Exception ex) when (ex is FormatException or NotSupportedException or IOException or InvalidOperationException or ArgumentException) { return new TextBlock { Text = "The picture of this CAPTCHA could not be read.", Margin = new Thickness(12, 4, 12, 12), TextWrapping = TextWrapping.Wrap }; }
+        AutomationProperties.SetName(question, "CAPTCHA picture");
         var box = new TextBox().Styled(narrow: true);
         AutomationProperties.SetName(box, "Text in the picture");
         var send = new Button { Content = "Send", Margin = new Thickness(6, 0, 0, 0) };
@@ -145,7 +146,7 @@ internal sealed class CaptchaPanel : Border
         var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(send, Dock.Right); DockPanel.SetDock(row, Dock.Bottom);
         row.Children.Add(send); row.Children.Add(box);
-        return new DockPanel { Margin = new Thickness(12, 4, 12, 12), Children = { row, picture } };
+        return new DockPanel { Margin = new Thickness(12, 4, 12, 12), Children = { row, question } };
     }
 
     /// The user's answer, or null when the panel was closed; then the next one in line.

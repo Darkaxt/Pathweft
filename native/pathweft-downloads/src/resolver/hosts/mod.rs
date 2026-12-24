@@ -93,6 +93,8 @@ pub struct CaptchaSpec {
     pub action: Option<String>,
     pub invisible: bool,
     pub image: Option<String>,
+    /// `text`: what the page shows and the user types.
+    pub text: Option<String>,
 }
 
 /// Interactive hooks for `direct`: countdown waits and user-answered CAPTCHAs (HOST-04, HOST-05).
@@ -108,6 +110,10 @@ pub trait Host: Send + Sync {
     fn id(&self) -> &'static str;
     /// As shown: "MediaFire".
     fn name(&self) -> &'static str;
+    /// As shown for this address: the site's own name when the host stands for many (HOST-08).
+    fn name_at(&self, _url: &Url) -> &'static str {
+        self.name()
+    }
     /// Whether this address is a file or folder of the host (not its home page or help).
     fn takes(&self, url: &Url) -> bool;
     /// Names and sizes, without asking for direct links.

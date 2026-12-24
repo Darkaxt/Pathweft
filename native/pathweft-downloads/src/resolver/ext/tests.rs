@@ -390,6 +390,7 @@ impl DirectHooks for RecordingHooks {
             "action": spec.action,
             "invisible": spec.invisible,
             "image": spec.image,
+            "text": spec.text,
         }));
         Ok(self.token.clone())
     }
@@ -437,6 +438,7 @@ async fn hosts_json_fixture_suite() {
             name: super::intern(&meta.name),
             version: meta.version,
             domains: meta.domains,
+            names: meta.names,
             source: source.clone(),
             libs: Arc::clone(&libs),
             has_takes: meta.has_takes,

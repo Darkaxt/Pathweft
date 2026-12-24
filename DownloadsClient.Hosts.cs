@@ -3,11 +3,11 @@ using System.Text.Json;
 
 namespace FileExplorer;
 
-/// A CAPTCHA a file host asks for before a download (HOST-05). Kind: recaptcha2, recaptcha3, hcaptcha, turnstile or image.
-internal sealed record CaptchaAsk(string Id, string Job, string Host, string File, string Kind, string SiteKey, string Page, string Action, bool Invisible, string ImageData);
+/// A CAPTCHA a file host asks for before a download (HOST-05). Kind: recaptcha2, recaptcha3, hcaptcha, turnstile, image or text.
+internal sealed record CaptchaAsk(string Id, string Job, string Host, string File, string Kind, string SiteKey, string Page, string Action, bool Invisible, string ImageData, string Text = null);
 
-/// One file host the downloads service knows (HOST-03). Origin: built-in, folder or update; Script: a host file rather than built into the service.
-internal sealed record DownloadHost(string Id, string Name, int Version, string Origin, bool Script, string Problem);
+/// One file host the downloads service knows (HOST-03). Origin: built-in, folder or update; Script: a host file rather than built into the service; Sites: how many sites one file stands for (HOST-08).
+internal sealed record DownloadHost(string Id, string Name, int Version, string Origin, bool Script, string Problem, int Sites = 1);
 
 // HOST-03, HOST-05 (docs/DOWNLOADS-HOSTS.md): the service's calls for file hosts and their CAPTCHAs.
 internal sealed partial class DownloadsClient
@@ -21,7 +21,7 @@ internal sealed partial class DownloadsClient
         {
             var r = await CallOptionsRpcAsync("pathweft.captchas", null, cancel);
             return [.. r.EnumerateArray().Select(c => new CaptchaAsk(Str(c, "id"), Str(c, "job"), Str(c, "name"), Str(c, "file") ?? "", Str(c, "kind"), Str(c, "siteKey"), Str(c, "page"), Str(c, "action"),
-                c.TryGetProperty("invisible", out var i) && i.ValueKind == JsonValueKind.True, Str(c, "imageData")))];
+                c.TryGetProperty("invisible", out var i) && i.ValueKind == JsonValueKind.True, Str(c, "imageData"), Str(c, "text")))];
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { return []; }
     }
@@ -33,7 +33,7 @@ internal sealed partial class DownloadsClient
 
     internal async Task<DownloadHost[]> HostsAsync(CancellationToken cancel = default) =>
         [.. (await CallOptionsRpcAsync("pathweft.hosts", null, cancel)).EnumerateArray().Select(h =>
-            new DownloadHost(Str(h, "id"), Str(h, "name"), (int)ParseLong(h, "version"), Str(h, "origin"), Str(h, "kind") == "script", Str(h, "problem")))];
+            new DownloadHost(Str(h, "id"), Str(h, "name"), (int)ParseLong(h, "version"), Str(h, "origin"), Str(h, "kind") == "script", Str(h, "problem"), (int)Math.Max(1, ParseLong(h, "sites"))))];
 
     /// How many host files changed.
     internal async Task<int> UpdateHostsAsync(CancellationToken cancel = default) => (int)ParseLong(await CallOptionsRpcAsync("pathweft.updateHosts", null, cancel), "updated");

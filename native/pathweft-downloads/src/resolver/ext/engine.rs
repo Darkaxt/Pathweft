@@ -31,6 +31,8 @@ pub struct ScriptMeta {
     pub name: String,
     pub version: u32,
     pub domains: Vec<String>,
+    /// HOST-08: the name of each site by domain, when the script is for many.
+    pub names: HashMap<String, String>,
     pub has_takes: bool,
     pub has_direct: bool,
 }
@@ -315,6 +317,7 @@ pub fn inspect_script_sync(
                 name: h.name,
                 version: h.version,
                 domains: h.domains.map(String),
+                names: h.names ?? {},
                 has_takes: typeof h.takes === "function",
                 has_direct: typeof h.direct === "function",
             });
@@ -330,6 +333,7 @@ pub fn inspect_script_sync(
         name: String,
         version: u32,
         domains: Vec<String>,
+        names: HashMap<String, String>,
         has_takes: bool,
         has_direct: bool,
     }
@@ -342,6 +346,7 @@ pub fn inspect_script_sync(
         name: meta.name,
         version: meta.version,
         domains: meta.domains,
+        names: meta.names,
         has_takes: meta.has_takes,
         has_direct: meta.has_direct,
     })
@@ -747,6 +752,7 @@ fn install_captcha(
                     action: text("action"),
                     invisible: v["invisible"].as_bool().unwrap_or(false),
                     image: text("image"),
+                    text: text("text"),
                 };
                 clock.pause_wait();
                 let res = hooks.captcha(&hid, &hname, spec, web.as_ref()).await;

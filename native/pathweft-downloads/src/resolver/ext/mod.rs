@@ -52,6 +52,8 @@ pub struct HostInfo {
     pub version: u32,
     pub origin: HostOrigin,
     pub kind: HostKind,
+    /// How many sites it stands for; 1 for an ordinary host.
+    pub sites: usize,
     pub problem: Option<String>,
 }
 
@@ -61,6 +63,7 @@ pub struct ExtHost {
     pub name: &'static str,
     pub version: u32,
     pub domains: Vec<String>,
+    pub names: HashMap<String, String>,
     pub source: String,
     pub libs: Arc<HashMap<String, String>>,
     pub has_takes: bool,
@@ -74,6 +77,17 @@ impl Host for ExtHost {
     }
 
     fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn name_at(&self, url: &Url) -> &'static str {
+        let mut host = url.host_str().unwrap_or("");
+        while !self.names.is_empty() && !host.is_empty() {
+            if let Some(name) = self.names.get(host) {
+                return intern(name);
+            }
+            host = host.split_once('.').map_or("", |(_, rest)| rest);
+        }
         self.name
     }
 
@@ -95,7 +109,7 @@ impl Host for ExtHost {
     async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal> {
         let val = run_call(
             self.id,
-            self.name,
+            self.name_at(url),
             &self.source,
             Arc::clone(&self.libs),
             CallKind::List,
@@ -125,7 +139,7 @@ impl Host for ExtHost {
         }
         let val = run_call(
             self.id,
-            self.name,
+            self.name_at(page),
             &self.source,
             Arc::clone(&self.libs),
             CallKind::Direct,

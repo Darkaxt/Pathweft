@@ -1,4 +1,4 @@
-# File hosts as extensions (S244)
+# File hosts as extensions (S244, S246)
 
 Owner (2026-12-23): "Why can you not wire in support for all JDownlader domains? Even the captcha handling should be leveraged by Pathweft" and "start with the ones I asked for. Can we wire them as extensions to avoid having to compile the app for each new one?" The ones asked for: Pixeldrain, MediaFire, FileKeeper, DataNodes, 1Fichier, MultiUp.
 
@@ -13,6 +13,12 @@ Owner (2026-12-23): "Why can you not wire in support for all JDownlader domains?
 | HOST-05 | CAPTCHAs. When a host asks for one, Pathweft shows it in the picture-in-picture panel of the previews, over the Downloads view (owner, 2026-12-23: "For the captcha handling, maybe we could use the PiP like display showing in the download manager tab"), and the user answers it. The row that waits says "Answer the CAPTCHA" and opens the panel; several wait in line in the one panel, with the host and file name above. While another view is open the panel does not come up by itself: the Downloads entry shows that something waits, and a notice says so when notices are on. Once answered, the download goes on. Pathweft never answers one by itself and uses no solving service. Closing the panel or 5 minutes without an answer fails the row with "The CAPTCHA was not answered"; Try again asks anew. Listing links never asks for a CAPTCHA. |
 | HOST-06 | The asked hosts. 1Fichier (files and folders), DataNodes, FileKeeper and MultiUp (its mirrors as links of the same file) as extensions after JDownloader's plugins; Pixeldrain and MediaFire stay as they are. Acceptance: each lists name and size and downloads one real public file of each, or the exact step where the host stops is reported. |
 | HOST-07 | The shared script. `lib/xfs.js` carries what JDownloader's XFileSharingProBasic does without an account, so another site of that script is a file of a few lines. |
+| HOST-08 | The sites of the shared scripts. Every site of JDownloader's XFileSharing and YetiShare plugins whose domain still exists (checked 2026-12-24: 297 of 317 and 69 of 85) is taken, as two host files: `xfilesharing.js` and `yetishare.js`, each a table of sites. What a site does differently stands in `lib/<family>-rules-*.js`. A row, its messages and its CAPTCHA carry the site's own name, never the family's; Settings shows each family once with its number of sites. A host file of its own for one of these sites, also the user's, is asked before the table. Adding or repairing a site needs no build. |
+| HOST-09 | The other hosts with a CAPTCHA: KrakenFiles, Sendspace, VikingFile and Ufile, each a host file. |
+| HOST-10 | Video sites of the shared script give the file their own download step offers, else the file their player names. A site that only streams in pieces (HLS) says "<site> only streams this video", and nothing is saved. |
+| HOST-11 | Honesty about what was tried. Each site is read as JDownloader's plugin reads it; the list of sites tried for real, with date and result, stands in DOWNLOADS-JDOWNLOADER.md. A site that no longer matches says so on the row and saves nothing. |
+
+Ruling (2026-12-24): some old sites write a CAPTCHA's digits into the page as text, which JDownloader reads by itself. Pathweft shows them and the user types them (HOST-05); the shared script answered them itself up to 1.1.271.
 
 No account logins. Mega stays with TorBox.
 
@@ -53,9 +59,15 @@ host({
 | `pw.unescape(text)` | HTML entities decoded. |
 | `pw.forms(html)` | `[{ action, method, id, name, fields: [[name, value]] , html }]`, values decoded; hidden, text and submit inputs, no disabled ones. |
 | `await pw.wait(seconds, why)` | A countdown (HOST-04), at most 600 s. Only in `direct`. |
-| `await pw.captcha({ kind, siteKey, page, action, invisible, image })` | Asks the user (HOST-05) and gives the token or the text. `kind`: `recaptcha2`, `recaptcha3`, `hcaptcha`, `turnstile`, `image` (`image` is then the picture's address). Only in `direct`. |
+| `await pw.captcha({ kind, siteKey, page, action, invisible, image })` | Asks the user (HOST-05) and gives the token or the text. `kind`: `recaptcha2`, `recaptcha3`, `hcaptcha`, `turnstile`, `image` (`image` is then the picture's address), `text` (`text` is then what the page shows). Only in `direct`. |
 | `pw.log(text)` | A line for a developer; never addresses, names, cookies or tokens. |
 | `throw pw.gone()`, `pw.password()`, `pw.error(text)`, `pw.retry(seconds, text)` | Not there; needs its password (or this one is wrong); a short sentence shown as it is; the same, tried again by itself after the time, as often as the host says so. A script that catches one reads `e.refusal.kind`: `gone`, `password`, `error` or `retry`. |
+
+## The shared scripts
+
+`lib/family.js` makes one host of many sites. A site is a row `["main.com other.com", { … }]`: the first domain names it; `old` are domains that are gone and are asked on the first one; `www: true` and `http: true` set the address; `connections` as in `direct`; `video: true` for HOST-10. Any other member replaces a step of the shared script for that site and gets the shared step as its last argument, so a site writes only what differs. Rules longer than a line stand in `lib/xfs-rules-files.js`, `lib/xfs-rules-video.js` and `lib/yeti-rules.js` by the site's first domain.
+
+Members of `lib/xfs.js`: `fuid(url, base)`, `address(url, id)`, `headers(url)`, `takes(url)`, `list(url, password, base)`, `direct(url, password, base)`, `scanInfo(html, url, id, base)` (`base` is the shared result), `isOffline(res, base)`, `isPremiumOnly(res, base)`, `checkErrors(res, base)`, `regexWaittime(html, base)`, `isPasswordProtected(html, form, base)`, `findFormDownload1(html, base)`, `findFormDownload2(html, url, id, base)`, `handleCaptcha(html, form, pageUrl, base)`, `getDllink(html, currentUrl, base)`, `noReport: true` (the site has no "report this file" page to read a name from).
 
 ## Tests
 
@@ -77,4 +89,5 @@ host({
 - Two downloads of one host at once, of which the host allows one: the second waits and says so.
 - A script that loops for ever or asks for one page after another without end.
 - An update cut off halfway, or `index.json` naming a file outside the folder.
+- A link of a site that exists in a table and as the user's own file; a link on a site's old domain; a page of a listed site that is no file (its help or login).
 - A CAPTCHA whose token has run out by the time the wait is over.
