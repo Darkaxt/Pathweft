@@ -1,0 +1,15 @@
+[
+  { "name": "takes mvpdj url", "call": "takes", "url": "https://www.dj1234.com/music/info-123456", "result": true },
+  { "name": "list file", "call": "list", "url": "https://www.dj1234.com/music/info-123456", "web": [
+    { "method": "GET", "url": "https://www.dj1234.com/music/info-123456", "text": "<a href=\"/music/info-123456\">Sample Track</a><i class=\"iconfont icon-file x\"></i>8 MB</span>" }
+  ], "result": { "files": [{ "name": "Sample Track.mp3", "size": 8388608, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://www.dj1234.com/music/info-123456", "web": [
+    { "method": "GET", "url": "https://www.dj1234.com/music/info-123456", "text": "<a href=\"/music/info-123456\">Sample Track</a><audio src=\"https://cdn.dj1234.com/123456.mp3\"></audio>" }
+  ], "result": { "url": "https://cdn.dj1234.com/123456.mp3", "name": "Sample Track.mp3" } },
+  { "name": "gone file", "call": "direct", "url": "https://www.dj1234.com/music/info-999999", "web": [
+    { "method": "GET", "url": "https://www.dj1234.com/music/info-999999", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://www.dj1234.com/music/info-123456", "web": [
+    { "method": "GET", "url": "https://www.dj1234.com/music/info-123456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Mvpdj did not give a download link" } }
+]

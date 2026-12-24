@@ -1,0 +1,17 @@
+[
+  { "name": "takes expfile url", "call": "takes", "url": "https://expfile.com/file-123456.html", "result": true },
+  { "name": "list file", "call": "list", "url": "https://expfile.com/file-123456.html", "web": [
+    { "method": "GET", "url": "https://expfile.com/file-123456.html", "text": "<h2>文件名：sample.zip</h2><span>文件大小：</span><span class=\"rightnone\">7 MB</span>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 7340032, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://expfile.com/file-123456.html", "web": [
+    { "method": "GET", "url": "https://expfile.com/file-123456.html", "text": "<h2>文件名：sample.zip</h2>" },
+    { "method": "POST", "url": "https://expfile.com/ajax.php", "form": { "action": "load_down_addr1", "file_id": "123456" }, "text": "true|https://dl.expfile.com/sample.zip" }
+  ], "result": { "url": "https://dl.expfile.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://expfile.com/file-999999.html", "web": [
+    { "method": "GET", "url": "https://expfile.com/file-999999.html", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://expfile.com/file-123456.html", "web": [
+    { "method": "GET", "url": "https://expfile.com/file-123456.html", "text": "<html>unexpected</html>" },
+    { "method": "POST", "url": "https://expfile.com/ajax.php", "text": "bad" }
+  ], "error": { "kind": "error", "text": "Expfile did not give a download link" } }
+]

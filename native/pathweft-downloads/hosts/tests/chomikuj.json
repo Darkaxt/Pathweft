@@ -1,0 +1,17 @@
+[
+  { "name": "takes chomikuj url", "call": "takes", "url": "https://chomikuj.pl/user/sample,123456.zip", "result": true },
+  { "name": "list file", "call": "list", "url": "https://chomikuj.pl/user/sample,123456.zip", "web": [
+    { "method": "GET", "url": "https://chomikuj.pl/user/sample,123456.zip", "text": "<meta property=\"og:title\" content=\"sample.zip\"><p class=\"fileSize\">2,5 MB</p>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 2621440, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://chomikuj.pl/user/sample,123456.zip", "web": [
+    { "method": "GET", "url": "https://chomikuj.pl/user/sample,123456.zip", "text": "<input name=\"__RequestVerificationToken\" value=\"RVT1\">" },
+    { "method": "POST", "url": "https://chomikuj.pl/action/License/DownloadContext", "form": { "FileId": "123456", "__RequestVerificationToken": "RVT1" }, "text": "{\"Content\":\"<div class=\\\"windowFileName\\\">sample.zip</div><form action=\\\"/action/License/DownloadNotLoggedCaptchaEntered\\\"><script>'sitekey': 'CH_RC'</script></form>\"}" },
+    { "method": "POST", "url": "https://chomikuj.pl/action/License/DownloadNotLoggedCaptchaEntered", "form": { "g-recaptcha-response": "TOK_CH" }, "text": "{\"Content\":\"\",\"redirectUrl\":\"https://dl.chomikuj.pl/sample.zip\"}" }
+  ], "captcha": "TOK_CH", "captchas": [{ "kind": "recaptcha2", "siteKey": "CH_RC" }], "result": { "url": "https://dl.chomikuj.pl/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://chomikuj.pl/user/missing,999999.zip", "web": [
+    { "method": "GET", "url": "https://chomikuj.pl/user/missing,999999.zip", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://chomikuj.pl/user/sample,123456.zip", "web": [
+    { "method": "GET", "url": "https://chomikuj.pl/user/sample,123456.zip", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Chomikuj.pl did not give a download link" } }
+]

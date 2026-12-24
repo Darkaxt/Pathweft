@@ -1,0 +1,16 @@
+[
+  { "name": "takes dlfree url", "call": "takes", "url": "http://dl.free.fr/abc123def456", "result": true },
+  { "name": "list file", "call": "list", "url": "http://dl.free.fr/abc123def456", "web": [
+    { "method": "GET", "url": "http://dl.free.fr/abc123def456", "text": "<span>Fichier</span> sample.zip <br><span>Taille</span> 10 Mo <br>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "http://dl.free.fr/abc123def456", "web": [
+    { "method": "GET", "url": "http://dl.free.fr/abc123def456", "text": "<span>Fichier</span> sample.zip <input type=\"hidden\" name=\"file\" value=\"/abc123def456\">" },
+    { "method": "POST", "url": "http://dl.free.fr/getfile.pl", "form": { "file": "/abc123def456" }, "status": 302, "headers": { "location": "http://dl.free.fr/get/sample.zip" } }
+  ], "result": { "url": "http://dl.free.fr/get/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "http://dl.free.fr/dead000", "web": [
+    { "method": "GET", "url": "http://dl.free.fr/dead000", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "http://dl.free.fr/abc123def456", "web": [
+    { "method": "GET", "url": "http://dl.free.fr/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "dl.free.fr did not give a download link" } }
+]

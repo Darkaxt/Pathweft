@@ -1,0 +1,16 @@
+[
+  { "name": "takes uploadgig url", "call": "takes", "url": "https://uploadgig.com/file/download/abc123def456/sample.zip", "result": true },
+  { "name": "list file", "call": "list", "url": "https://uploadgig.com/file/download/abc123def456/sample.zip", "web": [
+    { "method": "GET", "url": "https://uploadgig.com/file/download/abc123def456/sample.zip", "text": "<span class=\"filename\">sample.zip</span><span class=\"filesize\">[10 MB]</span>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://uploadgig.com/file/download/abc123def456/sample.zip", "web": [
+    { "method": "GET", "url": "https://uploadgig.com/file/download/abc123def456/sample.zip", "text": "<span class=\"filename\">sample.zip</span><input name=\"csrf_tester\" value=\"CSRF1\"><div data-sitekey=\"UG_RC\"></div><script>window['x'] = 10 + 5;</script>" },
+    { "method": "POST", "url": "https://uploadgig.com/file/free_dl", "form": { "file_id": "abc123def456", "g-recaptcha-response": "TOK_UG", "csrf_tester": "CSRF1" }, "text": "{\"cd\":\"30\",\"id\":\"115\",\"sp\":\"https://dl.uploadgig.com/dl?\",\"q\":\"k=9\"}" }
+  ], "captcha": "TOK_UG", "waits": [30], "captchas": [{ "kind": "recaptcha2", "siteKey": "UG_RC" }], "result": { "url": "https://dl.uploadgig.com/dl?id=100&k=9", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://uploadgig.com/file/download/dead000", "web": [
+    { "method": "GET", "url": "https://uploadgig.com/file/download/dead000", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://uploadgig.com/file/download/abc123def456", "web": [
+    { "method": "GET", "url": "https://uploadgig.com/file/download/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Uploadgig did not give a download link" } }
+]

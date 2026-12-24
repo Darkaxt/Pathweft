@@ -1,0 +1,16 @@
+[
+  { "name": "takes doci url", "call": "takes", "url": "https://doci.pl/user/sample-doc", "result": true },
+  { "name": "list file", "call": "list", "url": "https://doci.pl/user/sample-doc", "web": [
+    { "method": "GET", "url": "https://doci.pl/user/sample-doc", "text": "<div class=\"content\"><section><h1>sample.pdf</h1></section></div><td>Rozmiar:</td><td>512 KB</td>" }
+  ], "result": { "files": [{ "name": "sample.pdf", "size": 524288, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://doci.pl/user/sample-doc", "web": [
+    { "method": "GET", "url": "https://doci.pl/user/sample-doc", "text": "<div class=\"content\"><section><h1>sample.pdf</h1></section></div><a id=\"file-download\" data-file-id=12345>dl</a>" },
+    { "method": "POST", "url": "https://doci.pl/download/payment_info", "text": "{\"success\":true,\"response\":{\"download_data\":{\"download_url\":\"https://dl.doci.pl/get/\",\"time\":\"99999\"}}}" }
+  ], "result": { "url": "https://dl.doci.pl/get/12345/99999", "name": "sample.pdf" } },
+  { "name": "gone file", "call": "direct", "url": "https://doci.pl/user/missing", "web": [
+    { "method": "GET", "url": "https://doci.pl/user/missing", "status": 410 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://doci.pl/user/sample-doc", "web": [
+    { "method": "GET", "url": "https://doci.pl/user/sample-doc", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Doci.pl did not give a download link" } }
+]

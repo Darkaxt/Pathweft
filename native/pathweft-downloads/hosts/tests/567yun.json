@@ -1,0 +1,19 @@
+[
+  { "name": "takes 567yun url", "call": "takes", "url": "https://567yun.cn/file-123456.html", "result": true },
+  { "name": "list file", "call": "list", "url": "https://567yun.cn/file-123456.html", "web": [
+    { "method": "GET", "url": "https://567yun.cn/file-123456.html", "text": "<h1>sample.zip</h1><div>文件大小：10M&nbsp;</div>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://567yun.cn/file-123456.html", "web": [
+    { "method": "GET", "url": "https://567yun.cn/file-123456.html", "text": "<h1>sample.zip</h1><a href=\"down2-123456.html\">dl</a>" },
+    { "method": "GET", "url": "https://567yun.cn/down2-123456.html", "text": "ok" },
+    { "method": "GET", "url": "https://567yun.cn/down-123456.html", "text": "sign=abcdef01" },
+    { "method": "POST", "url": "https://567yun.cn/ajax.php", "form": { "action": "load_down_addr10", "file_id": "123456", "sign": "abcdef01" }, "text": "true|https://dl.567yun.cn/sample.zip" }
+  ], "result": { "url": "https://dl.567yun.cn/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://567yun.cn/file-999999.html", "web": [
+    { "method": "GET", "url": "https://567yun.cn/file-999999.html", "text": "<div>文件不存在或已删除</div>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://567yun.cn/file-123456.html", "web": [
+    { "method": "GET", "url": "https://567yun.cn/file-123456.html", "text": "<html>unexpected</html>" },
+    { "method": "POST", "url": "https://567yun.cn/ajax.php", "text": "<html>bad</html>" }
+  ], "error": { "kind": "error", "text": "567yun did not give a download link" } }
+]

@@ -1,0 +1,19 @@
+[
+  { "name": "takes easyupload url", "call": "takes", "url": "https://easyupload.io/abc123def456", "result": true },
+  { "name": "list file", "call": "list", "url": "https://easyupload.io/abc123def456", "web": [
+    { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<h4>sample.zip</h4> Size: 5.5 MB |" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 5767168, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://easyupload.io/abc123def456", "web": [
+    { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<h4>sample.zip</h4><div data-sitekey=\"EU_RC\"></div><script>url: \"https://easyupload.io/action.php\"</script>" },
+    { "method": "POST", "url": "https://easyupload.io/action.php", "form": { "type": "download-token", "url": "abc123def456", "captchatoken": "TOK_EU" }, "text": "{\"download_link\":\"https://dl.easyupload.io/sample.zip\"}" }
+  ], "captcha": "TOK_EU", "captchas": [{ "kind": "recaptcha2", "siteKey": "EU_RC" }], "result": { "url": "https://dl.easyupload.io/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://easyupload.io/dead000", "web": [
+    { "method": "GET", "url": "https://easyupload.io/dead000", "text": "<p>File not found</p>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://easyupload.io/abc123def456", "web": [
+    { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Easyupload did not give a download link" } },
+  { "name": "missing captcha site key", "call": "direct", "url": "https://easyupload.io/abc123def456", "web": [
+    { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<h4>sample.zip</h4><script>url: \"https://easyupload.io/action.php\"</script>" }
+  ], "error": { "kind": "error", "text": "Easyupload uses a check that Pathweft does not pass" } }
+]

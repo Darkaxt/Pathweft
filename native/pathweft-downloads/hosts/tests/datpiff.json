@@ -1,0 +1,114 @@
+[
+  {
+    "name": "takes datpiff url",
+    "call": "takes",
+    "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+    "result": true
+  },
+  {
+    "name": "list file",
+    "call": "list",
+    "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+        "text": "<title>Download Mixtape &quot;Sample Tape&quot;</title>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sample Tape.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct full free path",
+    "call": "direct",
+    "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+        "text": "<title>Download Mixtape &quot;Sample Tape&quot;</title><script>openDownload('mb12345')</script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.datpiff.com/pop-mixtape-download.php?id=mb12345",
+        "text": "<form method=\"POST\" action=\"/dl\"><div class=\"g-recaptcha\" data-sitekey=\"DP_RC\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.datpiff.com/dl",
+        "form": {
+          "g-recaptcha-response": "TOK_DP"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.datpiff.com/sample.zip"
+        }
+      }
+    ],
+    "captcha": "TOK_DP",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "DP_RC"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.datpiff.com/sample.zip",
+      "name": "Sample Tape.zip"
+    }
+  },
+  {
+    "name": "gone file",
+    "call": "direct",
+    "url": "https://www.datpiff.com/missing-mixtape.99999.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.datpiff.com/missing-mixtape.99999.html",
+        "text": "<h1>Mixtape Not Found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown page",
+    "call": "direct",
+    "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.datpiff.com/sample-mixtape.12345.html",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DatPiff did not give a download link"
+    }
+  },
+  {
+    "name": "captcha without site key",
+    "call": "direct",
+    "url": "https://datpiff.com/pop-mixtape-download.php?id=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datpiff.com/pop-mixtape-download.php?id=abc123",
+        "text": "<form method=\"POST\"><div class=\"g-recaptcha\"></div></form>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DatPiff uses a check that Pathweft cannot show"
+    }
+  }
+]

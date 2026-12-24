@@ -1,0 +1,540 @@
+[
+  {
+    "name": "hshop takes",
+    "call": "takes",
+    "url": "https://hshop.erista.me/t/12345",
+    "result": true
+  },
+  {
+    "name": "hshop list",
+    "call": "list",
+    "url": "https://hshop.erista.me/t/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/12345",
+        "text": "<div class=\"title-name\"><h2>Sample Game</h2></div><p>Title ID: <span>0004000000123400</span></p><p>Size: <span>12.5 MiB</span></p>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "0004000000123400 Sample Game.cia",
+          "size": 13107200,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "hshop direct with hcaptcha",
+    "call": "direct",
+    "url": "https://hshop.erista.me/t/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/12345",
+        "text": "<div class=\"title-name\"><h2>Sample Game</h2></div><div data-sitekey=\"HC_KEY\"></div>"
+      },
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/12345/download-widget?captcha_token=TOK1",
+        "text": "<a href=\"https://download2.erista.me/content/12345?token=deadbeef01\">Direct Download</a>"
+      }
+    ],
+    "captcha": "TOK1",
+    "captchas": [
+      {
+        "kind": "hcaptcha",
+        "siteKey": "HC_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://download2.erista.me/content/12345?token=deadbeef01",
+      "name": "Sample Game.cia"
+    }
+  },
+  {
+    "name": "hshop gone",
+    "call": "direct",
+    "url": "https://hshop.erista.me/t/99999",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/99999",
+        "text": "<div class=\"err-container\">Failed loading Title</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "hshop unknown",
+    "call": "direct",
+    "url": "https://hshop.erista.me/t/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/12345",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "hshop.erista.me did not give a download link"
+    }
+  },
+  {
+    "name": "fstore takes",
+    "call": "takes",
+    "url": "https://fstore.biz/file/ABC123DEF456",
+    "result": true
+  },
+  {
+    "name": "fstore list",
+    "call": "list",
+    "url": "https://fstore.biz/file/ABC123DEF456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "text": "<title>Download File sample.zip (10 MB)</title>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 10485760,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "fstore direct",
+    "call": "direct",
+    "url": "https://fstore.biz/file/ABC123DEF456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "text": "<title>Download File sample.zip (10 MB)</title><form name=\"F1\" method=\"POST\"><div data-sitekey=\"RC_FS\"></div><input type=\"hidden\" name=\"op\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "form": {
+          "g-recaptcha-response": "TOK2"
+        },
+        "text": "<script>file_download('a', 'b', 'DLTOK99')</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "form": {
+          "type": "file_download",
+          "token": "DLTOK99"
+        },
+        "text": "{\"msg\":\"https://cdn.fstore.biz/sample.zip\"}"
+      }
+    ],
+    "captcha": "TOK2",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "RC_FS"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.fstore.biz/sample.zip",
+      "name": "sample.zip"
+    }
+  },
+  {
+    "name": "fstore gone",
+    "call": "direct",
+    "url": "https://fstore.biz/file/ABC123DEF456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "status": 444,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "fstore unknown",
+    "call": "direct",
+    "url": "https://fstore.biz/file/ABC123DEF456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fstore.biz/file/ABC123DEF456",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "fstore.biz did not give a download link"
+    }
+  },
+  {
+    "name": "hostuje takes",
+    "call": "takes",
+    "url": "https://hostuje.net/file.php?id=abc123def456",
+    "result": true
+  },
+  {
+    "name": "hostuje list",
+    "call": "list",
+    "url": "https://hostuje.net/file.php?id=abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostuje.net/file.php?id=abc123def456",
+        "text": "<input name=\"name\" value=\"sample.zip\"><b>Rozmiar:</b> 5 MB<br>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "hostuje direct",
+    "call": "direct",
+    "url": "https://hostuje.net/file.php?id=abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostuje.net/file.php?id=abc123def456",
+        "text": "<input name=\"name\" value=\"sample.zip\"><form action=\"file.php?id=abc123def456\" method=\"POST\"><div class=\"g-recaptcha\" data-sitekey=\"RC_HU\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://hostuje.net/file.php?id=abc123def456",
+        "form": {
+          "g-recaptcha-response": "TOK3"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://dl.hostuje.net/sample.zip"
+        }
+      }
+    ],
+    "captcha": "TOK3",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "RC_HU"
+      }
+    ],
+    "result": {
+      "url": "https://dl.hostuje.net/sample.zip",
+      "name": "sample.zip"
+    }
+  },
+  {
+    "name": "hostuje gone",
+    "call": "direct",
+    "url": "https://hostuje.net/file.php?id=dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostuje.net/file.php?id=dead123",
+        "text": "<p>Podany plik nie został odnaleziony</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "hostuje unknown",
+    "call": "direct",
+    "url": "https://hostuje.net/file.php?id=abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostuje.net/file.php?id=abc123def456",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "hostuje.net did not give a download link"
+    }
+  },
+  {
+    "name": "gigabaza takes",
+    "call": "takes",
+    "url": "https://gigabaza.ru/download/12345.html",
+    "result": true
+  },
+  {
+    "name": "gigabaza list",
+    "call": "list",
+    "url": "https://gigabaza.ru/download/12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gigabaza.ru/download/12345.html",
+        "text": "<h2>Страница скачивания Реферат</h2>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "12345_Реферат.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "gigabaza direct",
+    "call": "direct",
+    "url": "https://gigabaza.ru/download/12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gigabaza.ru/download/12345.html",
+        "text": "<h2>Страница скачивания Реферат</h2><form method=\"POST\"><input type=\"submit\" name=\"submit\" value=\"Скачать\"><div class=\"g-recaptcha\" data-sitekey=\"RC_GB\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://gigabaza.ru/download/12345.html",
+        "form": {
+          "submit": "Скачать",
+          "g-recaptcha-response": "TOK4"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://gigabaza.ru/files/12345.zip"
+        }
+      }
+    ],
+    "captcha": "TOK4",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "RC_GB",
+        "invisible": true
+      }
+    ],
+    "result": {
+      "url": "https://gigabaza.ru/files/12345.zip",
+      "name": "12345_Реферат.zip"
+    }
+  },
+  {
+    "name": "gigabaza gone",
+    "call": "direct",
+    "url": "https://gigabaza.ru/download/99999.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gigabaza.ru/download/99999.html",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "gigabaza unknown",
+    "call": "direct",
+    "url": "https://gigabaza.ru/download/12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gigabaza.ru/download/12345.html",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "gigabaza.ru did not give a download link"
+    }
+  },
+  {
+    "name": "filehorse takes",
+    "call": "takes",
+    "url": "https://www.filehorse.com/download-sample-app/",
+    "result": true
+  },
+  {
+    "name": "filehorse list",
+    "call": "list",
+    "url": "https://www.filehorse.com/download-sample-app/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-sample-app/",
+        "text": "<title>Sample App</title><span id=\"btn_file_size\">(24.5 MB)</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sample App.exe",
+          "size": 25690112,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "filehorse direct",
+    "call": "direct",
+    "url": "https://www.filehorse.com/download-sample-app/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-sample-app/",
+        "text": "<title>Sample App</title>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-sample-app/download/",
+        "text": "<form method=\"POST\"><script src=\"https://www.google.com/recaptcha/api.js\"></script><div data-sitekey=\"RC_FH\"></div><input type=\"submit\" name=\"go\" value=\"Download Now\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.filehorse.com/download-sample-app/download/",
+        "form": {
+          "g-recaptcha-response": "TOK5"
+        },
+        "text": "<a href=\"https://www.filehorse.com/download/file/abc123def456\">Click</a>"
+      }
+    ],
+    "captcha": "TOK5",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "RC_FH"
+      }
+    ],
+    "result": {
+      "url": "https://www.filehorse.com/download/file/abc123def456",
+      "name": "Sample App.exe"
+    }
+  },
+  {
+    "name": "filehorse gone",
+    "call": "direct",
+    "url": "https://www.filehorse.com/download-missing/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-missing/",
+        "text": "<h1>404 Error - Page Not Found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "filehorse unknown",
+    "call": "direct",
+    "url": "https://www.filehorse.com/download-sample-app/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-sample-app/",
+        "text": "<title>Sample App</title>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.filehorse.com/download-sample-app/download/",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "filehorse.com did not give a download link"
+    }
+  },
+  {
+    "name": "hshop captcha without site key",
+    "call": "direct",
+    "url": "https://hshop.erista.me/t/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hshop.erista.me/t/12345",
+        "text": "<div class=\"h-captcha\"></div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "hshop.erista.me uses a check that Pathweft cannot show"
+    }
+  },
+  {
+    "name": "fstore captcha without site key",
+    "call": "direct",
+    "url": "https://fstore.biz/file/ABCDEF123456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fstore.biz/file/ABCDEF123456",
+        "text": "<form name=\"F1\" method=\"POST\"><div class=\"g-recaptcha\"></div></form>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "fstore.biz uses a check that Pathweft cannot show"
+    }
+  },
+  {
+    "name": "gigabaza captcha without site key",
+    "call": "direct",
+    "url": "https://gigabaza.ru/download/12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gigabaza.ru/download/12345.html",
+        "text": "<form method=\"POST\"><input type=\"submit\" name=\"submit\" value=\"Скачать\"><div class=\"g-recaptcha\"></div></form>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "gigabaza.ru uses a check that Pathweft cannot show"
+    }
+  },
+  {
+    "name": "filehorse captcha without site key",
+    "call": "direct",
+    "url": "https://filehorse.com/download-sample/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filehorse.com/download-sample/",
+        "text": "<title>Sample</title>"
+      },
+      {
+        "method": "GET",
+        "url": "https://filehorse.com/download-sample/download/",
+        "text": "<form method=\"POST\"><input type=\"submit\" name=\"s\" value=\"Download Now\"><script src=\"https://www.google.com/recaptcha/api.js\"></script></form>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "filehorse.com uses a check that Pathweft cannot show"
+    }
+  }
+]

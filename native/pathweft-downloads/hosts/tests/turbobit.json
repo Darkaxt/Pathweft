@@ -1,0 +1,20 @@
+[
+  { "name": "takes turbobit url", "call": "takes", "url": "https://turbobit.net/abc123def456.html", "result": true },
+  { "name": "list file info", "call": "list", "url": "https://turbobit.net/abc123def456.html", "web": [
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/info", "text": "{\"file\":{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":1048576}}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://turbobit.net/abc123def456.html", "web": [
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/info", "text": "{\"file\":{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":1048576}}" },
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/free/init", "text": "{\"ok\":true}" },
+    { "method": "GET", "url": "https://app.turbobit.net/api/captcha", "text": "{\"driver\":\"turnstile\",\"publicKey\":\"TS_KEY\",\"index\":1}" },
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/free/captcha", "text": "{\"delay\":60}" },
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/free/prepare", "text": "{\"success\":true}" },
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/free/start", "text": "{\"downloadUrl\":\"https://dl1.turbobit.net/sample.zip\"}" }
+  ], "captcha": "TS_TOK", "waits": [60], "captchas": [{ "kind": "turnstile", "siteKey": "TS_KEY" }], "result": { "url": "https://dl1.turbobit.net/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://turbobit.net/dead0000.html", "web": [
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/info", "text": "{\"error_name\":\"file_is_not_available_for_download\"}" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://turbobit.net/abc123def456.html", "web": [
+    { "method": "POST", "url": "https://app.turbobit.net/api/download/info", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "TurboBit did not answer as expected" } }
+]

@@ -1,0 +1,17 @@
+[
+  { "name": "takes axfc url", "call": "takes", "url": "https://www.axfc.net/u/123456", "result": true },
+  { "name": "list file", "call": "list", "url": "https://www.axfc.net/u/123456", "web": [
+    { "method": "GET", "url": "https://www.axfc.net/u/123456", "text": "<a name=\"download\"></a><h2>Download 123456.zip (sample.zip)</h2><b>Size</b></span><span>3 MB</span>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://www.axfc.net/u/123456", "web": [
+    { "method": "GET", "url": "https://www.axfc.net/u/123456", "text": "<a name=\"download\"></a><h2>Download 123456.zip (sample.zip)</h2><form action=\"/u/dl2.pl\" method=\"POST\"><img src=\"/u/captcha.pl?id=1\"></form>" },
+    { "method": "POST", "url": "https://www.axfc.net/u/dl2.pl", "form": { "cpt": "9988" }, "text": "<a href=\"/u/dl3.pl?id=123456\">＜Download</a>" },
+    { "method": "GET", "url": "https://www.axfc.net/u/dl3.pl?id=123456", "text": "<a href=\"https://dl.axfc.net/sample.zip\">To start download</a>" }
+  ], "captcha": "9988", "captchas": [{ "kind": "image", "image": "https://www.axfc.net/u/captcha.pl?id=1" }], "result": { "url": "https://dl.axfc.net/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://www.axfc.net/u/999999", "web": [
+    { "method": "GET", "url": "https://www.axfc.net/u/999999", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://www.axfc.net/u/123456", "web": [
+    { "method": "GET", "url": "https://www.axfc.net/u/123456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "AXFC did not give a download link" } }
+]

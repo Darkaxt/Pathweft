@@ -1,0 +1,19 @@
+[
+  { "name": "takes rapidgator url", "call": "takes", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef/sample.zip.html", "result": true },
+  { "name": "list file", "call": "list", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef/sample.zip.html", "web": [
+    { "method": "GET", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "text": "Downloading:</strong> <a href=\"\">sample.zip</a> File size: <strong>12.5 MB</strong>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 13107200, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "web": [
+    { "method": "GET", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "text": "Downloading:</strong> <a href=\"\">sample.zip</a><script>var startTimerUrl = '/download/AjaxStartTimer'; var fid = 98765; var secs = 30;</script>" },
+    { "method": "GET", "url": "https://rapidgator.net/download/AjaxStartTimer?fid=98765", "text": "{\"state\":\"started\",\"sid\":\"SID123\"}" },
+    { "method": "GET", "url": "https://rapidgator.net/download/AjaxGetDownloadLink?sid=SID123", "text": "{\"state\":\"done\"}" },
+    { "method": "GET", "url": "https://rapidgator.net/download/captcha", "text": "<form id=\"captchaform\" method=\"POST\" action=\"/download/captcha\"><div class=\"cf-turnstile\" data-sitekey=\"RG_TS\"></div></form>" },
+    { "method": "POST", "url": "https://rapidgator.net/download/captcha", "form": { "DownloadCaptchaForm[verifyCode]": "TOK_RG" }, "text": "<script>location.href = 'https://dl1.rapidgator.net//?r=download/index&session_id=SESS99';</script>" }
+  ], "captcha": "TOK_RG", "waits": [31], "captchas": [{ "kind": "turnstile", "siteKey": "RG_TS" }], "result": { "url": "https://dl1.rapidgator.net//?r=download/index&session_id=SESS99", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "web": [
+    { "method": "GET", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "text": "<h1>404 File not found</h1>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "web": [
+    { "method": "GET", "url": "https://rapidgator.net/file/0123456789abcdef0123456789abcdef", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "RapidGator did not give a download link" } }
+]

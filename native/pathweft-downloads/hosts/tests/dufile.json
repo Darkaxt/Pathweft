@@ -1,0 +1,21 @@
+[
+  { "name": "takes dufile url", "call": "takes", "url": "https://dufile.com/file/abc123def456.html", "result": true },
+  { "name": "list file", "call": "list", "url": "https://dufile.com/file/abc123def456.html", "web": [
+    { "method": "GET", "url": "https://dufile.com/file/abc123def456.html", "text": "<h2 class=\"title\">sample.zip</h2><div>文件大小：<b>9 MB</b></div>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 9437184, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://dufile.com/file/abc123def456.html", "web": [
+    { "method": "GET", "url": "https://dufile.com/file/abc123def456.html", "text": "<h2 class=\"title\">sample.zip</h2><span id=\"wait_input\">15</span>" },
+    { "method": "GET", "url": "https://dufile.com/down/abc123def456.html", "text": "ok" },
+    { "method": "POST", "url": "https://dufile.com/down_code.php", "form": { "action": "yz", "id": "abc123def456", "code": "ABCD" }, "text": "1" },
+    { "method": "GET", "url": "https://dufile.com/dd.php?file_key=abc123def456&p=1", "text": "<a id=\"downs\" href=\"https://dl.dufile.com/sample.zip\">dl</a>" }
+  ], "captcha": "ABCD", "waits": [15], "captchas": [{ "kind": "image", "image": "https://dufile.com/down_code.php" }], "result": { "url": "https://dl.dufile.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://dufile.com/file/dead000.html", "web": [
+    { "method": "GET", "url": "https://dufile.com/file/dead000.html", "text": "404 Not Found" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://dufile.com/file/abc123def456.html", "web": [
+    { "method": "GET", "url": "https://dufile.com/file/abc123def456.html", "text": "<span id=\"wait_input\">0</span>" },
+    { "method": "GET", "url": "https://dufile.com/down/abc123def456.html", "text": "ok" },
+    { "method": "POST", "url": "https://dufile.com/down_code.php", "text": "1" },
+    { "method": "GET", "url": "https://dufile.com/dd.php?file_key=abc123def456&p=1", "text": "<html>unexpected</html>" }
+  ], "captcha": "ABCD", "captchas": [{ "kind": "image" }], "error": { "kind": "error", "text": "DuFile did not give a download link" } }
+]

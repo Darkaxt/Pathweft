@@ -1,0 +1,20 @@
+[
+  { "name": "takes primeplus url", "call": "takes", "url": "https://primeplus.pro/file/0123456789abc", "result": true },
+  { "name": "list file", "call": "list", "url": "https://primeplus.pro/file/0123456789abc", "web": [
+    { "method": "POST", "url": "https://api.primeplus.pro/v1/auth/token", "text": "{\"access_token\":\"AT1\",\"refresh_token\":\"RT1\"}" },
+    { "method": "GET", "url": "https://api.primeplus.pro/v1/files/0123456789abc", "text": "{\"name\":\"sample.zip\",\"size\":1048576,\"isDeleted\":false,\"isAvailableForFree\":true}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://primeplus.pro/file/0123456789abc", "web": [
+    { "method": "POST", "url": "https://api.primeplus.pro/v1/auth/token", "text": "{\"access_token\":\"AT1\",\"refresh_token\":\"RT1\"}" },
+    { "method": "GET", "url": "https://api.primeplus.pro/v1/files/0123456789abc", "text": "{\"name\":\"sample.zip\",\"size\":1048576,\"isDeleted\":false,\"isAvailableForFree\":true}" },
+    { "method": "GET", "url": "https://api.primeplus.pro/v1/files/0123456789abc/download?captchaType=invisibleReCaptcha&captchaValue=TOK_PP&guestSpeed=false&referer=&days=90", "text": "{\"timeRemain\":15}" },
+    { "method": "GET", "url": "https://api.primeplus.pro/v1/files/0123456789abc/download?referer=&days=90", "text": "{\"downloadUrl\":\"https://dl.primeplus.pro/sample.zip\"}" }
+  ], "captcha": "TOK_PP", "waits": [15], "captchas": [{ "kind": "recaptcha2", "siteKey": "6LcsvPkhAAAAAIDzB5oGnzO5v7ucUxcabuRg907j", "invisible": true }], "result": { "url": "https://dl.primeplus.pro/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://primeplus.pro/file/deadbeef00001", "web": [
+    { "method": "POST", "url": "https://api.primeplus.pro/v1/auth/token", "text": "{\"access_token\":\"AT1\",\"refresh_token\":\"RT1\"}" },
+    { "method": "GET", "url": "https://api.primeplus.pro/v1/files/deadbeef00001", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://primeplus.pro/file/0123456789abc", "web": [
+    { "method": "POST", "url": "https://api.primeplus.pro/v1/auth/token", "text": "<html>bad</html>" }
+  ], "error": { "kind": "error", "text": "Primeplus did not answer as expected" } }
+]
