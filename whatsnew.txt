@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.274 | 2026-12-24 | Other programs can download through Pathweft, and you choose which
+- **Downloads for other programs**: a program on this PC can hand links to Pathweft's Downloads and follow them. Pathweft shows a window with the program, the folder and every file, and adds nothing until you press Apply.
+- **Allowed programs**: that window can allow the program to download into that folder without asking. Settings → Downloads → Allowed programs then lists it with its folders; there you add or remove folders and take the program off the list. The section appears once a program is allowed.
+- An allowed program sees, pauses and cancels only its own downloads. Magnet links, torrents and TorBox are not open to it.
+- **Folder sizes and search** keep showing new and changed files while a followed folder is being checked again. They could wait until that check was over.
+
 ## 1.1.273 | 2026-12-24 | Opening a folder no longer freezes the window, and about 290 more download sites
 - **No freeze when a folder is opened**: a folder with many archives on a cloud drive or another slow drive held up the whole window, all tabs included, when a column such as Owner, Content or a file property was shown. The list now opens at once and those columns fill in after it.
 - **Cloud drives and shares**: archives are no longer opened just to find out whether they can be changed.
