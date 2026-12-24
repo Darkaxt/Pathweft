@@ -40,7 +40,7 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Single files, or a folder as one ZIP | Dropbox, FuckingFast, Box, Icedrive, Files.fm, Filebin, Qiwi, Workupload, GigaFile, SendGB, Ranoz, Rootz, Send.now |
 | Not in JDownloader | GitHub releases (GitHub's public API) |
 | Host files with a CAPTCHA or a wait (docs/DOWNLOADS-HOSTS.md) | 1Fichier, DataNodes, FileKeeper, MultiUp |
-| Host files of S246 | KrakenFiles, Sendspace, VikingFile, Ufile; the sites on XFileSharing and YetiShare (HOST-08) |
+| Host files of S246 | KrakenFiles, Sendspace, VikingFile, Ufile; 289 sites on XFileSharing (`xfilesharing.js`) and 68 on YetiShare (`yetishare.js`) |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |
@@ -52,5 +52,7 @@ What is left are mostly video sites with a plugin of their own.
 SourceForge is read through its public file feed instead of its pages, which ask scripts for a browser check.
 
 Tried on live pages on 2026-12-22, lists and downloads: GitHub releases, Archive.org, SourceForge, Google Drive (also a file too large for its virus scan), two web folders and an ordinary download page. Only for a share that does not exist: Pixeldrain, GoFile, MediaFire, Dropbox, WeTransfer, Filebin, SwissTransfer, Buzzheavier and Yandex Disk, which say so; Workupload asked for a browser check. The other hosts were not tried. The checks found four faults no recorded page had shown: too many requests at once, a quota page saved as the file, a feed limit and a dead link answered with an ordinary page.
+
+The host files of S246 were not tried on live files: their domains answered on 2026-12-24, and their rules were compared with the plugins of JDownloader at 63c8087 (2026-12-23). Left out where the plugin runs the page's JavaScript or passes a check of the browser: Voe's newer pages, HexUpload's and FileFox's security pages; StreamBolt asks for a CAPTCHA kind Pathweft does not show.
 
 What a unit test shows is that each host is read as JDownloader's plugin reads it, from answers written after the plugin. Hosts change; one that no longer matches shows "did not give a download link" in the list and the row.

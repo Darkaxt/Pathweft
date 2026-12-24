@@ -3,7 +3,7 @@
 Authority: [SPECIFICATION.md](SPECIFICATION.md), version 1.30, 2026-11-16,
 including the user-authorized continued comparison requirement TRANSFER-07.
 
-Current 2026-12-24/spec1.232: S242 RELEASED 1.1.271 (game files in the preview and as icons; the live network rate, NET-78). ACTIVE: S246 (more file hosts, with the index service's IS14, growing files in followed folders). NEXT: S247 (the missing network monitor features), S248 (safe overwrite and a transfer queue that survives a restart), S243 (ambient lights). PARKED: S245 (AMD processor tuning): none of the owner's PCs has such a processor (owner, 2026-12-24). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
+Current 2026-12-24/spec1.233: S242 RELEASED 1.1.271 (game files in the preview and as icons; the live network rate, NET-78). ACTIVE: S246 (more file hosts, with the index service's IS14, growing files in followed folders). NEXT: S247 (the missing network monitor features), S248 (safe overwrite and a transfer queue that survives a restart), S243 (ambient lights). PARKED: S245 (AMD processor tuning): none of the owner's PCs has such a processor (owner, 2026-12-24). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
 
 Completed stages before S215, their execution contracts, the acceptance and historical ledgers and the earlier
 Current lines are in [plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md](plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md)

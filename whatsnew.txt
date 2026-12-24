@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.272 | 2026-12-24 | About 360 more file hosts, and folder sizes on cloud drives that keep up
+- **Many more file hosts** (Add download): the sites that run on two common file host scripts, such as DDownload, Katfile and many video hosts, and also KrakenFiles, Sendspace, VikingFile and Ufile. Paste a link as before; the row carries the site's own name.
+- **Which sites** (Settings → Downloads → File hosts): the two families are one entry each, with their number of sites. Update hosts repairs or adds sites without a new Pathweft.
+- **Video hosts** give the file behind their download step, or the one their player uses. One that only streams in pieces says so and saves nothing.
+- **CAPTCHAs written as text**: some old sites show digits on the page instead of a picture. Pathweft now shows them and you type them; before, it filled them in itself.
+- **Folder sizes on cloud drives** keep up while a file in them is still growing, for example a recording or a download. They could stay behind until the next full check.
+
 ## 1.1.271 | 2026-12-24 | Game files in the preview and as icons
 - **Game files** show what they are instead of hexadecimal: picture, title, console, product code, region and version, from the file itself. Nintendo, Sega, Sony, Atari and other consoles, cartridges, discs (also .chd, .cso, .rvz and .wua) and patches such as .bps. Hex and text stays in the preview's view menu.
 - **One game in an archive**: the preview of a 7z, ZIP or RAR shows that game above the list of files.
