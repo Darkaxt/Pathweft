@@ -1,0 +1,28 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://swiftuploads.com/abc123/file", "result": true },
+  { "name": "list", "call": "list", "url": "https://swiftuploads.com/abc123/file",
+    "web": [{ "method": "GET", "url": "https://swiftuploads.com/abc123/file", "status": 200, "text": "<span class=\"text-break h3\">sample.zip</span><p><span>Size:</span>4 MB</p>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4194304, "gone": false }] } },
+  { "name": "direct with hcaptcha", "call": "direct", "url": "https://swiftuploads.com/abc123/file",
+    "web": [
+      { "method": "GET", "url": "https://swiftuploads.com/abc123/file", "status": 200, "text": "<span class=\"text-break h3\">sample.zip</span><form method=\"POST\" action=\"/abc123/s1\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>" },
+      { "method": "POST", "url": "https://swiftuploads.com/abc123/s1", "form": { "method": "free" }, "status": 200, "text": "<script>const downloadConfig = {\"captcha\":1} </script><form id=\"down_2Form\" method=\"POST\" action=\"/abc123/s2\"><div class=\"h-captcha\" data-sitekey=\"HK1\"></div></form>" },
+      { "method": "POST", "url": "https://swiftuploads.com/abc123/s2", "form": { "h-captcha-response": "HTOK" }, "status": 200, "text": "<meta name=\"csrf-token\" content=\"C1\">" },
+      { "method": "POST", "url": "https://swiftuploads.com/abc123/file/generate", "status": 200, "text": "{\"download_link\":\"https://cdn.swiftuploads.com/sample.zip\"}" }
+    ],
+    "captcha": "HTOK",
+    "captchas": [{ "kind": "hcaptcha", "siteKey": "HK1" }],
+    "result": { "url": "https://cdn.swiftuploads.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://swiftuploads.com/dead123/file",
+    "web": [{ "method": "GET", "url": "https://swiftuploads.com/dead123/file", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://swiftuploads.com/unk123/file",
+    "web": [{ "method": "GET", "url": "https://swiftuploads.com/unk123/file", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Swiftuploads did not give a download link" } },
+  { "name": "direct unknown captcha rejected", "call": "direct", "url": "https://swiftuploads.com/abc123/file",
+    "web": [
+      { "method": "GET", "url": "https://swiftuploads.com/abc123/file", "status": 200, "text": "<span class=\"text-break h3\">sample.zip</span><form method=\"POST\" action=\"/abc123/s1\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>" },
+      { "method": "POST", "url": "https://swiftuploads.com/abc123/s1", "form": { "method": "free" }, "status": 200, "text": "<script>const downloadConfig = {\"captcha\":1} </script><form id=\"down_2Form\" method=\"POST\" action=\"/abc123/s2\"></form>" }
+    ],
+    "error": { "kind": "error", "text": "Swiftuploads uses a check that Pathweft cannot show" } }
+]

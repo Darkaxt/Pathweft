@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filestore.to/?d=ABC123", "result": true },
+  { "name": "list", "call": "list", "url": "https://filestore.to/?d=ABC123",
+    "web": [{ "method": "GET", "url": "https://filestore.to/?d=ABC123", "status": 200, "text": "<div class=\"file\">sample.zip</div><div class=\"size\">5 MB</div>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct with wait", "call": "direct", "url": "https://filestore.to/?d=ABC123",
+    "web": [
+      { "method": "GET", "url": "https://filestore.to/?d=ABC123", "status": 200, "text": "<div class=\"file\">sample.zip</div><form method=\"POST\" action=\"/?d=ABC123\"><input type=\"hidden\" name=\"A\" value=\"1\"><button>Download</button></form>" },
+      { "method": "POST", "url": "https://filestore.to/?d=ABC123", "form": { "A": "1" }, "status": 200, "text": "<div data-wait=\"5\"></div><form method=\"POST\" action=\"/?d=ABC123\"><input type=\"hidden\" name=\"B\" value=\"2\"><button>Download starten</button></form>" },
+      { "method": "POST", "url": "https://filestore.to/?d=ABC123", "form": { "B": "2" }, "status": 200, "text": "<a href=\"https://dl.filestore.to/free/sample.zip\">hier</a>" }
+    ],
+    "waits": [5],
+    "result": { "url": "https://dl.filestore.to/free/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://filestore.to/?d=DEAD123",
+    "web": [{ "method": "GET", "url": "https://filestore.to/?d=DEAD123", "status": 200, "text": "<div>Datei nicht gefunden</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filestore.to/?d=UNK123",
+    "web": [{ "method": "GET", "url": "https://filestore.to/?d=UNK123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Filestore.to did not give a download link" } }
+]

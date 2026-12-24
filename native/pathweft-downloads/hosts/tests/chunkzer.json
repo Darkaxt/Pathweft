@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://chunkzer.com/f/01234567-89ab-cdef-0123-456789abcdef", "result": true },
+  { "name": "list", "call": "list", "url": "https://chunkzer.com/f/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [{ "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/check", "status": 200, "text": "{\"items\":[{\"status\":\"online\",\"name\":\"sample.zip\",\"size\":8192}]}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 8192, "gone": false }] } },
+  { "name": "direct with ticket wait", "call": "direct", "url": "https://chunkzer.com/f/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [
+      { "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/check", "status": 200, "text": "{\"items\":[{\"status\":\"online\",\"name\":\"sample.zip\",\"size\":8192}]}" },
+      { "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/link", "status": 200, "text": "{\"wait\":{\"ticket\":\"T1\",\"ms\":10000}}" },
+      { "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/link", "status": 200, "text": "{\"url\":\"https://dl.chunkzer.com/sample.zip\",\"connections\":2}" }
+    ],
+    "waits": [10],
+    "result": { "url": "https://dl.chunkzer.com/sample.zip", "name": "sample.zip", "connections": 2 } },
+  { "name": "gone", "call": "direct", "url": "https://chunkzer.com/f/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [{ "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/check", "status": 200, "text": "{\"items\":[{\"status\":\"not_found\"}]}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://chunkzer.com/f/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [{ "method": "POST", "url": "https://chunkzer.com/api/v1/downloads/check", "status": 200, "text": "{}" }],
+    "error": { "kind": "error", "text": "Chunkzer did not answer as expected" } }
+]

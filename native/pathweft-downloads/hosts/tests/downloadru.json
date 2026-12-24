@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://download.ru/files/abc12345", "result": true },
+  { "name": "list", "call": "list", "url": "https://download.ru/files/abc12345",
+    "web": [{ "method": "GET", "url": "https://download.ru/files/abc12345.json", "status": 200, "text": "{\"object\":{\"is_dir\":false,\"name\":\"sample.zip\",\"size\":2048}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 2048, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://download.ru/files/abc12345",
+    "web": [{ "method": "GET", "url": "https://download.ru/files/abc12345.json", "status": 200, "text": "{\"object\":{\"is_dir\":false,\"name\":\"sample.zip\",\"inline\":false,\"secure_url\":\"https://cdn.download.ru/f1\"}}" }],
+    "result": { "url": "https://cdn.download.ru/f1?inline=false", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://download.ru/files/dead0000",
+    "web": [{ "method": "GET", "url": "https://download.ru/files/dead0000.json", "status": 404, "text": "{}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://download.ru/files/unk00000",
+    "web": [{ "method": "GET", "url": "https://download.ru/files/unk00000.json", "status": 200, "text": "{}" }],
+    "error": { "kind": "error", "text": "Download.ru did not answer as expected" } }
+]

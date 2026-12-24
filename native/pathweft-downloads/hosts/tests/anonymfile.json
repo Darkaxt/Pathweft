@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filefa.st/AbC123dEf", "result": true },
+  { "name": "list", "call": "list", "url": "https://filefa.st/AbC123dEf",
+    "web": [{ "method": "GET", "url": "https://filefa.st/api/v1/file/AbC123dEf/info", "status": 200, "text": "{\"status\":true,\"data\":{\"file\":{\"metadata\":{\"name\":\"sample.zip\",\"size\":{\"bytes\":4096}}}}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4096, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filefa.st/AbC123dEf",
+    "web": [{ "method": "GET", "url": "https://filefa.st/AbC123dEf", "status": 200, "text": "<a href=\"https://cdn.filefa.st/sample.zip\" download=\"sample.zip\">DL</a>" }],
+    "result": { "url": "https://cdn.filefa.st/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://filefa.st/DeAdBeEf",
+    "web": [{ "method": "GET", "url": "https://filefa.st/DeAdBeEf", "status": 200, "text": "<title>File Not Found</title>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filefa.st/UnKnOwN1",
+    "web": [{ "method": "GET", "url": "https://filefa.st/UnKnOwN1", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Anonymfile did not give a download link" } }
+]

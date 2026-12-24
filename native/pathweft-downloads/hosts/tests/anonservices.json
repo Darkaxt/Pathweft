@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://anon.services/file/0123456789abcdef0123456789abcdef", "result": true },
+  { "name": "list", "call": "list", "url": "https://anon.services/file/0123456789abcdef0123456789abcdef",
+    "web": [{ "method": "GET", "url": "https://anon.services/api/files/0123456789abcdef0123456789abcdef", "status": 200, "text": "{\"filename\":\"sample.zip\",\"size\":4096,\"banned\":false,\"deleted\":false}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4096, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://anon.services/file/0123456789abcdef0123456789abcdef",
+    "web": [{ "method": "GET", "url": "https://anon.services/api/files/0123456789abcdef0123456789abcdef", "status": 200, "text": "{\"filename\":\"sample.zip\",\"size\":4096}" }],
+    "result": { "url": "https://anon.services/download/0123456789abcdef0123456789abcdef", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://anon.services/file/deadbeefdeadbeefdeadbeefdeadbeef",
+    "web": [{ "method": "GET", "url": "https://anon.services/api/files/deadbeefdeadbeefdeadbeefdeadbeef", "status": 404, "text": "{\"msg\":\"File not found\"}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://anon.services/file/11111111111111111111111111111111",
+    "web": [{ "method": "GET", "url": "https://anon.services/api/files/11111111111111111111111111111111", "status": 200, "text": "{}" }],
+    "error": { "kind": "error", "text": "Anon.services did not answer as expected" } }
+]

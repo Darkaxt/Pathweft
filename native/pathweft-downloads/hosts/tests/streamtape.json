@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://streamtape.com/v/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://streamtape.com/v/abc123def",
+    "web": [{ "method": "GET", "url": "https://streamtape.com/v/abc123def", "status": 200, "text": "<meta name=\"og:title\" content=\"clip.mp4\"><p class=\"subheading\">12.5 MB</p>" }],
+    "result": { "files": [{ "name": "clip.mp4", "size": 13107200, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://streamtape.com/v/abc123def",
+    "web": [{ "method": "GET", "url": "https://streamtape.com/v/abc123def", "status": 200, "text": "<meta name=\"og:title\" content=\"clip.mp4\"><div id=\"robotlink\">//streamtape.com/get_video?id=abc123def&expires=999&ip=1&token=BAD</div><script>document.getElementById('robotlink').innerHTML = '&token=GOOD123';</script>" }],
+    "result": { "url": "https://streamtape.com/get_video?id=abc123def&expires=999&ip=1&token=GOOD123&stream=1", "name": "clip.mp4" } },
+  { "name": "gone", "call": "direct", "url": "https://streamtape.com/v/dead123",
+    "web": [{ "method": "GET", "url": "https://streamtape.com/v/dead123", "status": 200, "text": "<h1>Video not found</h1>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://streamtape.com/v/unk123",
+    "web": [{ "method": "GET", "url": "https://streamtape.com/v/unk123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Streamtape did not give a download link" } }
+]
