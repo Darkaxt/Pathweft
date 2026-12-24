@@ -506,6 +506,8 @@ internal static partial class DownloadsVerification
                         string cookie = ctx.Request.Headers["Cookie"] ?? "";
                         if (!cookie.Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     }
+                    // Open when it is looked up, behind the bot check when it is downloaded.
+                    if (path == "/guarded.bin" && ctx.Request.HttpMethod != "HEAD" && !(ctx.Request.Headers["Cookie"] ?? "").Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
                     if (path is "/slow.bin" or "/pane.bin")
                     {

@@ -128,7 +128,9 @@ internal static partial class DownloadsVerification
             client.WriteSettings(settings);
             await Task.Delay(2500); // the service takes a changed settings file within 2 s
             var behind = await Ask(Submit("set-10", [$"http://127.0.0.1:{fixturePort}/protected.bin?programs"], key));
-            check(behind.Exit == 0 && await Reaches(Id(behind.Say), "complete", key, 40), "PROG-05 a file added again through Byparr stays the program's file: " + behind.Say.ToJsonString());
+            check(behind.Exit == 0 && await Reaches(Id(behind.Say), "complete", key, 40), "PROG-04 a file behind a site's bot check is found with Byparr's cookies: " + behind.Say.ToJsonString());
+            var again = await Ask(Submit("set-guarded", [$"http://127.0.0.1:{fixturePort}/guarded.bin?programs"], key));
+            check(again.Exit == 0 && await Reaches(Id(again.Say), "complete", key, 40) && (await client.ListAllAsync())?.Any(i => i.Name.Contains("guarded.bin") && i.ModuleNote.Contains("Through Byparr")) == true, "PROG-05 a file added again through Byparr stays the program's file: " + again.Say.ToJsonString());
             settings.Byparr.Enabled = was; settings.Byparr.Url = url;
             client.WriteSettings(settings);
 

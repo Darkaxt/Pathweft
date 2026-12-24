@@ -7,6 +7,7 @@
 - An allowed program sees, pauses and cancels only its own downloads. Magnet links, torrents and TorBox are not open to it.
 - **144 more download sites**: video sites that share one script. Settings → Downloads → Update hosts brings them too.
 - **TorBox's sites**: Settings → Downloads → TorBox lists every site TorBox fetches from, with its notes and the links and traffic you have left today. Links of its video and music sites now go through TorBox too, and a site whose links for today are used up says so.
+- **Byparr**: with it on, a link straight to a file behind a site's bot check is now found in Add download. It said there were no files on the page.
 - **Folder sizes and search** keep showing new and changed files while a followed folder is being checked again. They could wait until that check was over.
 
 ## 1.1.273 | 2026-12-24 | Opening a folder no longer freezes the window, and about 290 more download sites

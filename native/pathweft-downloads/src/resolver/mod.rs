@@ -229,10 +229,13 @@ impl Crawl {
             return self.container_link(web.as_ref(), req, item).await;
         }
         // A link that names a file is asked for its headers only; not every server answers that.
-        let head = if text::looks_like_file(&item.url) || item.name_known { web.send(Req { headers: req.headers.clone(), ..Req::head(&item.url) }).await.ok().filter(text::is_file_answer) } else { None };
+        let (named, before) = (text::looks_like_file(&item.url) || item.name_known, web.cookie_header(&item.url));
+        let head = if named { web.send(Req { headers: req.headers.clone(), ..Req::head(&item.url) }).await.ok().filter(text::is_file_answer) } else { None };
         let resp = match head {
             Some(r) => r,
-            None => match web.send(req.headers_only()).await {
+            None => match web.send(req.clone().headers_only()).await {
+                // DL-07: Byparr's browser passed the site's bot check and answers with its page; the file is asked for once more with the cookies it got.
+                Ok(r) if named && !text::is_file_answer(&r) && web.cookie_header(&item.url) != before => web.send(req.file_headers()).await.ok().filter(text::is_file_answer).unwrap_or(r),
                 Ok(r) => r,
                 Err(e) => return item.unknown(e),
             },
@@ -725,7 +728,7 @@ fn arrange(found: &mut Vec<Found>) {
 
 #[cfg(test)]
 pub mod tests {
-    use super::web::{Body, Resp, USER_AGENT};
+    use super::web::{Body, Read, Resp, USER_AGENT};
     use super::*;
     use async_trait::async_trait;
 
@@ -786,7 +789,7 @@ pub mod tests {
         }
     }
 
-    async fn resolve(web: Pages, request: Request, torbox: TorBoxScope) -> Value {
+    async fn resolve(web: impl Web + 'static, request: Request, torbox: TorBoxScope) -> Value {
         let web: Arc<dyn Web> = Arc::new(web);
         let sessions = Sessions::default();
         let id = sessions.start(Arc::clone(&web), web, request, async move { torbox }, |h: Vec<String>| async move { h.into_iter().take(1).collect() }).unwrap();
@@ -879,6 +882,36 @@ pub mod tests {
         let v = resolve(web, request, TorBoxScope::default()).await;
         assert_eq!(names(&v), ["Set||x.bin|online|1", "Film||Film.part1.rar|online|2", "Film||Film.part2.rar|online|3"]);
         assert!(v["note"].as_str().unwrap().contains("bad.ccf"));
+    }
+
+    /// A site whose file opens only with the cookie Byparr's browser gets; `opens` is whether the cookie is enough.
+    struct Checked { solved: Mutex<bool>, opens: bool }
+
+    #[async_trait]
+    impl Web for Checked {
+        async fn send(&self, req: Req) -> Result<Resp, String> {
+            let mut solved = self.solved.lock().unwrap();
+            let (status, kind) = match (*solved && self.opens, req.method, req.read) {
+                (true, ..) => (200, "application/octet-stream"),
+                (_, "HEAD", _) | (.., Read::Headers) => (403, "text/html"),
+                _ => { *solved = true; (200, "text/html") } // Byparr's page
+            };
+            let headers = vec![("content-type".into(), kind.into()), ("content-length".into(), "9".into())];
+            Ok(Resp { status, url: req.url, headers, body: Vec::new(), cut: false })
+        }
+        fn cookie(&self, _: &str, _: &str) -> Option<String> { None }
+        fn set_cookie(&self, _: &str, _: &str, _: &str) {}
+        fn cookie_header(&self, _: &str) -> Option<String> { self.solved.lock().unwrap().then(|| "cf_clearance=1".into()) }
+        fn user_agent(&self, _: &str) -> String { USER_AGENT.into() }
+    }
+
+    #[tokio::test]
+    async fn a_file_behind_a_bot_check_is_found_with_byparrs_cookies() {
+        for opens in [true, false] {
+            let v = resolve(Checked { solved: Mutex::new(false), opens }, text_request("https://files.example/set.bin"), TorBoxScope::default()).await;
+            let l = &v["packages"][0]["links"][0];
+            assert_eq!((l["state"].as_str(), l["nofile"].as_bool()), if opens { (Some("online"), Some(false)) } else { (Some("unknown"), Some(true)) }, "{v}");
+        }
     }
 
     #[tokio::test]
