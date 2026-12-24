@@ -397,9 +397,9 @@ internal sealed partial class PerformancePanel
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal) || detail == null) return;
             ovState.Text = FriendlyState(detail.Status, detail.Seeder);
 
-            bool hasError = !string.IsNullOrEmpty(detail.ErrorMessage);
+            bool hasError = row.Item.Blocked != null || !string.IsNullOrEmpty(detail.ErrorMessage);
             ovErrorRow.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
-            if (hasError) ovError.Text = string.IsNullOrEmpty(detail.ErrorCode) ? detail.ErrorMessage : $"{detail.ErrorMessage} (code {detail.ErrorCode})";
+            if (hasError) ovError.Text = row.Item.Blocked is { } block ? $"{block.Text}: {block.Domain}" : string.IsNullOrEmpty(detail.ErrorCode) ? detail.ErrorMessage : $"{detail.ErrorMessage} (code {detail.ErrorCode})";
 
             ovFolder.Text = detail.Dir;
             ovSizes.Text = detail.TotalLength > 0

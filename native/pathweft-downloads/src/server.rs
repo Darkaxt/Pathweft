@@ -199,6 +199,10 @@ impl Api {
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
                 Ok(v)
             }
+            "pathweft.unresolved" => {
+                let gids = p["gids"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                Ok(self.links.unresolved(gids).await)
+            }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,

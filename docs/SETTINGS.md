@@ -24,7 +24,7 @@ Until 1.1.264 the window was one flat list of 15 pages in the order they were bu
 | | Notices | Which notices Pathweft shows, where and for how long (TOOLKIT.md) |
 | Files | Browsing | Lists (hidden files, shortcuts to folders, smooth scrolling, autoscroll), Tooltips, New files (templates), Hash columns, Right-click menu |
 | | Previews | Built-in editor, preview modules, archive working copies |
-| | Transfers | Verify, several at once, sound on permanent delete |
+| | Transfers | Verify, keep the old file until the new one is complete (TRANSFER-20), several at once, sound on permanent delete |
 | | File index | The index service, indexed drives and folders, indexed contents |
 | | Tags and history | Recent folders, operation history, tags, ratings and comments |
 | Internet | Downloads | DOWNLOADS.md, DL-18 |

@@ -167,11 +167,15 @@ internal sealed partial class DownloadsClient
             string state = Str(j, "state"), note = Str(j, "note") ?? "";
             bool failed = state == "failed";
             jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
-                Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, []));
+                Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved")));
         }
         foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
         return (jobs, notes);
     }
+
+    /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).
+    internal async Task<Dictionary<string, string>> UnresolvedAsync(string[] gids, CancellationToken cancel = default) =>
+        (await CallLinksAsync("pathweft.unresolved", new { gids }, false, cancel)).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal);
 
     async Task<JsonElement?> PauseJobAsync(string id, bool paused, CancellationToken cancel)
     {

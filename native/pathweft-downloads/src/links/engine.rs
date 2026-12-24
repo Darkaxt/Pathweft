@@ -136,10 +136,25 @@ async fn cancelled(cancel: &mut watch::Receiver<bool>) {
     }
 }
 
+/// Why a source gave no link: the text for the row, when to ask again, and the name that has no usable address (DL-32).
+#[derive(Default)]
+struct NotGiven {
+    message: String,
+    retry: Option<u64>,
+    unresolved: Option<String>,
+}
+
+impl From<String> for NotGiven {
+    fn from(message: String) -> Self {
+        Self { message, ..Default::default() }
+    }
+}
+
 /// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
 /// (HOST-04); other sources get ten tries.
-fn not_given(j: &mut Job, message: String, retry: Option<u64>, host: bool) {
+fn not_given(j: &mut Job, NotGiven { message, retry, unresolved }: NotGiven, host: bool) {
     j.note = message;
+    j.unresolved = unresolved.unwrap_or_default();
     if !(host && retry.is_some()) {
         j.tries += 1;
     }
@@ -183,7 +198,7 @@ impl Links {
             if may_ask(&h.source) {
                 return Ok(self.back_to_waiting(gid, h, dir, name, preserved_download_options(&old_opts, &global_opts)).await);
             }
-            let (direct, web) = self.direct(&h.source, h.password.as_deref(), None).await.map_err(|(e, _)| e)?;
+            let (direct, web) = self.direct(&h.source, h.password.as_deref(), None).await.map_err(|e| e.message)?;
             let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
             let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, name, plain, &direct, &web, &h.source));
             let new_gid = self.rpc.add_uri(&[direct.url], &o).await.map_err(|e| match e {
@@ -265,7 +280,7 @@ impl Links {
         {
             let mut s = self.store();
             s.downloads.remove(gid);
-            s.jobs.push(Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: 0, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, password: h.password });
+            s.jobs.push(Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: 0, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, unresolved: String::new(), password: h.password });
         }
         self.programs.moved(gid, &id);
         let _ = self.save();
@@ -298,25 +313,25 @@ impl Links {
         source: &Source,
         password: Option<&str>,
         hooks: Option<Arc<dyn DirectHooks>>,
-    ) -> Result<(Direct, RealWeb), (String, Option<u64>)> {
+    ) -> Result<(Direct, RealWeb), NotGiven> {
         let web = self.web();
         match source {
             Source::Host { host, page } => {
                 let web = web.public(); // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
-                let h = host_by_id(host).ok_or(("This host is no longer supported".to_string(), None))?;
-                let url = Url::parse(page).map_err(|_| ("The stored address is damaged".to_string(), None))?;
+                let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
+                let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_with(&web, &url, password, hooks).await.map_err(|e| match e {
-                    Refusal::Retry(secs, msg) => (format!("{}: {msg}", name), Some(u64::from(secs))),
-                    other => (format!("{}: {other}", name), None),
+                    Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved() },
+                    other => NotGiven { message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
-                web.refuse_private(&direct.url).await.map_err(|e| (format!("{}: {e}", name), None))?;
+                web.refuse_private(&direct.url).await.map_err(|e| NotGiven { message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
                 Ok((direct, web))
             }
             Source::TorBox { section, id, file } => {
-                let t = self.torbox_account().ok_or(("TorBox has no key in Settings".to_string(), None))?;
-                let url = t.link(*section, *id, *file).await.map_err(|e| (e.message, e.retry.or(e.unreachable.then_some(30))))?;
+                let t = self.torbox_account().ok_or_else(|| "TorBox has no key in Settings".to_string())?;
+                let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, unresolved: None })?;
                 Ok((Direct { url, ..Default::default() }, web))
             }
         }
@@ -421,16 +436,22 @@ impl Links {
                 self.edit(&job_id, |j| j.note.clear());
                 return;
             }
-            Some(Err((message, retry))) => {
-                self.edit(&job_id, |j| not_given(j, message, retry, host));
+            Some(Err(why)) => {
+                self.edit(&job_id, |j| not_given(j, why, host));
                 let _ = self.save();
                 return;
             }
         };
         let answer = if host || job.unnamed {
-            web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() })
-                .await
-                .ok()
+            let answer = web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() }).await;
+            // DL-32: the engine would find no address either.
+            if let (true, Err(_), Some(name)) = (host, &answer, web.unresolved()) {
+                let why = NotGiven { message: "The file's server could not be reached".into(), retry: None, unresolved: Some(name) };
+                self.edit(&job_id, |j| not_given(j, why, host));
+                let _ = self.save();
+                return;
+            }
+            answer.ok()
         } else {
             None
         };
@@ -558,7 +579,7 @@ impl Links {
                     let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, name, plain, &direct, &web, &h.source));
                     self.rpc.add_uri(&[direct.url.clone()], &o).await.map_err(|e| match e { CallError::Rejected(e) => plain_error(&e), CallError::Uncertain(_) => "the engine's answer was lost".into() })
                 }
-                Err((e, _)) => Err(e),
+                Err(e) => Err(e.message),
             };
             match outcome {
                 Ok(new) => {
@@ -656,21 +677,21 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, unresolved: String::new(), password: None }
     }
 
     #[test]
     fn a_host_that_names_a_time_is_asked_again_without_end() {
         let mut j = a_job();
         for _ in 0..50 {
-            not_given(&mut j, "One at a time".into(), Some(300), true);
+            not_given(&mut j, NotGiven { message: "One at a time".into(), retry: Some(300), unresolved: None }, true);
         }
         assert!(j.step == Step::Waiting && j.after >= now() + 290 && j.note == "One at a time");
-        not_given(&mut j, "Gone".into(), None, true);
-        assert!(j.step == Step::Failed);
+        not_given(&mut j, NotGiven { message: "Gone".into(), retry: None, unresolved: Some("a.example".into()) }, true);
+        assert!(j.step == Step::Failed && j.unresolved == "a.example");
         let mut j = a_job();
         for n in 1..=10 {
-            not_given(&mut j, "Busy".into(), Some(30), false);
+            not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), unresolved: None }, false);
             assert_eq!(j.step == Step::Failed, n == 10);
         }
     }

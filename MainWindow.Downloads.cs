@@ -91,7 +91,7 @@ public partial class MainWindow
         failedTold.RemoveWhere(id => failed.All(i => i.Gid != id));
         var fresh = failed.Where(i => failedTold.Add(i.Gid)).ToArray();
         if (tell && fresh.Length > 0 && !PerformancePanel.DownloadsInView)
-            Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].ErrorMessage + ": Network, Downloads");
+            Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)

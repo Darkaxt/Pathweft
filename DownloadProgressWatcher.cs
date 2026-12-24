@@ -200,6 +200,7 @@ internal static class DownloadProgressWatcher
 
     static string BuildTooltip(DownloadItem item)
     {
+        if (item.Blocked != null) return item.Blocked.Text;
         if (item.Status == "paused") return $"Paused ({item.Progress:0.#}%)";
         if (item.Status == "error") return string.IsNullOrEmpty(item.ErrorMessage) ? "Download failed" : "Failed: " + item.ErrorMessage;
         if (item.Status == "waiting") return $"Waiting ({item.Progress:0.#}%)";

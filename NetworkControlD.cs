@@ -418,6 +418,7 @@ internal sealed partial class PerformancePanel
         // CTRLD-09 (S207): the rows for the domain on the profile's devices show the rule read back.
         if(outcome?.State=="Confirmed"||outcome?.State=="Not confirmed"&&outcome.After!=null)
         {
+            if(outcome is {State:"Confirmed",After:{Status:1,Do:1}})DownloadsClientInstance.Blocks.Allow(review.Host); // DL-32
             if(outcome.After is {Status:1,Do:0 or 1} after)controldRuleNow[review.Host]=(after,review.Endpoint,review.Endpoints);else controldRuleNow.Remove(review.Host);
             controldRows=controldRows.Select(r=>ControlDNow(r.Original??r)).ToArray();
         }

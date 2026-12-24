@@ -14,7 +14,7 @@ public partial class MainWindow
     // A fake Control D on loopback: the account, two endpoints and an activity log of neutral example
     // names. It answers only the fixture token and returns at most 1000 rows per window, newest first,
     // with both ends of the window included.
-    sealed class FakeControlD : IDisposable
+    internal sealed class FakeControlD : IDisposable
     {
         internal const string Token = "fixture-read-token-185";
         readonly TcpListener listener = new(IPAddress.Loopback, 0);

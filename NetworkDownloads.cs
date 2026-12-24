@@ -60,7 +60,8 @@ public sealed class DownloadRow : INotifyPropertyChanged
             _ => item.Status
         };
         string note = !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
-        if (!string.IsNullOrEmpty(note))
+        if (item.Blocked != null) status = item.Blocked.Text;
+        else if (!string.IsNullOrEmpty(note))
             status = string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
 
         Name = item.Name;
@@ -77,7 +78,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
 internal sealed partial class PerformancePanel
 {
     internal DownloadsClient DownloadsClientInstance = DownloadsClient.Shared;
-    Button downloadsCard, downloadsDetailsToggle;
+    Button downloadsCard, downloadsDetailsToggle, downloadsAllow;
     readonly TextBlock downloadsCardValue = new(), downloadsCardText = new();
     readonly Grid downloadsCardBar = new() { Height = 6, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid downloadsPage = new();
@@ -131,6 +132,8 @@ internal sealed partial class PerformancePanel
         Tool("Resume all", () => DownloadsSimpleActionAsync(async () => { var r = await DownloadsClientInstance.UnpauseAllAsync(); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
         Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
         downloadsDetailsToggle = Tool("Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
+        downloadsAllow = Tool("Allow in Control D", AllowBlockedDownloadAsync);
+        downloadsAllow.MaxWidth = 200; downloadsAllow.Visibility = Visibility.Collapsed;
         downloadsPage.Children.Add(bar);
 
         // Action status line (#236)
@@ -170,7 +173,7 @@ internal sealed partial class PerformancePanel
         downloadsList.ItemsSource = downloadsRows;
         AutomationProperties.SetName(downloadsList, "Downloads list");
         downloadsList.MouseDoubleClick += DownloadsList_DoubleClick;
-        downloadsList.SelectionChanged += (_, _) => OnDownloadSelectionChanged();
+        downloadsList.SelectionChanged += (_, _) => { ShowDownloadsAllow(); OnDownloadSelectionChanged(); };
         downloadsList.PreviewKeyDown += DownloadsList_KeyDown;
         downloadsList.ContextMenu = BuildDownloadsContextMenu();
         Grid.SetRow(downloadsList, 3);
@@ -217,6 +220,7 @@ internal sealed partial class PerformancePanel
         Item("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
         Item("Resume", () => DownloadsActionSelectedAsync(async i => { var r = await DownloadsClientInstance.UnpauseAsync(i.Gid); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
         var tryAgain = Item("Try again", TryAgainSelectedAsync);
+        var allow = Item("Allow in Control D…", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", CopySelectedLinkAsync);
         var addAgain = Item("Add again", AddAgainSelectedAsync);
         menu.Items.Add(new Separator());
@@ -238,6 +242,7 @@ internal sealed partial class PerformancePanel
             forceStart.IsEnabled = any && sel.Any(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid));
             moveTop.IsEnabled = moveUp.IsEnabled = moveDown.IsEnabled = moveBottom.IsEnabled = anyWaiting;
             tryAgain.Visibility = sel.Any(r => r.Item.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
+            allow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             copyLink.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
             addAgain.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
         };
@@ -251,6 +256,8 @@ internal sealed partial class PerformancePanel
         if (key == Key.Up) { e.Handled = true; _ = RunDownloadsCommandAsync(() => MoveSelectedQueueAsync(-1, "POS_CUR")); }
         else if (key == Key.Down) { e.Handled = true; _ = RunDownloadsCommandAsync(() => MoveSelectedQueueAsync(1, "POS_CUR")); }
     }
+
+    void ShowDownloadsAllow() => downloadsAllow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed; // DL-32
 
     void ShowDownloadsMessage(string message)
     {
@@ -412,6 +419,7 @@ internal sealed partial class PerformancePanel
             }
         }
 
+        ShowDownloadsAllow();
         int active = items.Count(i => i.Status == "active");
         downloadsCardValue.Text = active > 0 ? $"{active} active" : $"{items.Count}";
         string line = DownloadsLine(items);
@@ -668,6 +676,7 @@ internal sealed partial class PerformancePanel
     internal static Action<string> CopyLinkForVerification;
     internal Button DownloadsCardForVerification => downloadsCard;
     internal ListView DownloadsListForVerification => downloadsList;
+    internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;
     internal bool DownloadsStoppedShownForVerification => downloadsStoppedBanner.Visibility == Visibility.Visible;
 #endif

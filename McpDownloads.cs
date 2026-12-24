@@ -131,7 +131,7 @@ internal static partial class McpTools
             folder = item.Dir,
             files = item.Files,
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
-            error = string.IsNullOrEmpty(item.ErrorMessage) ? null : item.ErrorMessage,
+            error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
             note = string.IsNullOrEmpty(item.ModuleNote) ? null : item.ModuleNote
         };
     }

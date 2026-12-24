@@ -29,6 +29,9 @@ internal static partial class DownloadsVerification
         internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
         internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
         volatile bool expired;
+        internal volatile bool Allowed; // DL-32: the site's own server has an address
+        readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
+        internal int Gates(string name) => gates.GetValueOrDefault(name);
         internal bool KeySeenElsewhere, TorBoxDown;
         internal readonly List<string> Created = [];
 
@@ -112,6 +115,11 @@ internal static partial class DownloadsVerification
                 case AskingHost:
                     if (path == "/picture.png") { byte[] png = Convert.FromBase64String(AskedPicture); c.Response.ContentType = "image/png"; c.Response.ContentLength64 = png.Length; await c.Response.OutputStream.WriteAsync(png); }
                     else if (path == "/answer") await Send(c, body == "text=AB12" ? At("/files/asked.bin") : "wrong", body == "text=AB12" ? 200 : 403, "text/plain");
+                    else if (path.StartsWith("/gate/", StringComparison.Ordinal))
+                    {
+                        string name = path["/gate/".Length..]; gates.AddOrUpdate(name, 1, (_, n) => n + 1);
+                        await Send(c, name == "ads" && Allowed ? At("/files/ads.bin") : $"https://{name}.{BlockedNames}/{name}.bin", kind: "text/plain");
+                    }
                     else await Send(c, "<p>Not found</p>", 404);
                     return;
             }

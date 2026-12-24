@@ -449,6 +449,15 @@ internal sealed class ControlDStore:IDisposable
         while(reader.Read())rows.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),Text(3),reader.GetInt32(4),Text(5),Text(6),Text(7),Text(8),Text(9)));
         return(rows.ToArray(),total);
     }
+    // DL-32: the newest decision about one name, its subdomains left out.
+    internal ControlDDecision Newest(string endpoint,long fromMs,long toMs,string domain)
+    {
+        using var command=Command($"SELECT at,endpoint,type,action,trigger,value FROM decisions WHERE {Where(endpoint)} AND domain=$d ORDER BY at DESC LIMIT 1",
+            ("$e",endpoint),("$f",fromMs),("$t",toMs),("$d",domain));
+        using var reader=command.ExecuteReader();
+        string Text(int i)=>reader.IsDBNull(i)?"":reader.GetString(i);
+        return reader.Read()?new(reader.GetInt64(0),reader.GetString(1),domain,Text(2),reader.GetInt32(3),Text(4),Text(5),"","",""):null;
+    }
     // MCP-10: the domains asked most often in one decision class.
     internal (string Domain,int Count)[] TopDomains(string endpoint,long fromMs,long toMs,int decision,int limit)
     {

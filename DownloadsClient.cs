@@ -16,8 +16,11 @@ internal sealed record DownloadModuleNote(string Module, string Note, string Rep
 internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
-    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false)
+    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
+    string Unresolved = null, DownloadBlock Blocked = null)
 {
+    /// Why it stands still, in the most telling words.
+    internal string Problem => Blocked?.Text ?? ErrorMessage;
     internal double Progress => TotalLength > 0 ? Math.Clamp(CompletedLength * 100.0 / TotalLength, 0, 100) : (Status == "complete" ? 100 : 0);
     internal string FirstFile => Files.Length > 0 ? Files[0] : null;
 }
@@ -56,8 +59,9 @@ internal sealed partial class DownloadsClient
     internal string EnabledPath => Path.Combine(DownloadsDir, "enabled.txt");
     internal string ModulesPath => Path.Combine(DownloadsDir, "modules.json");
     internal string LastError { get; private set; }
+    internal DownloadBlocks Blocks { get; }
 
-    internal DownloadsClient(string profileDir = null) => ProfileDir = profileDir ?? Settings.Dir;
+    internal DownloadsClient(string profileDir = null) { ProfileDir = profileDir ?? Settings.Dir; Blocks = new(this); }
 
     internal static string ExecutablePath()
     {
@@ -472,6 +476,7 @@ internal sealed partial class DownloadsClient
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
         list.AddRange(jobs);
+        Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }
 

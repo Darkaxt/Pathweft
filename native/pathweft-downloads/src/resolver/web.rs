@@ -355,16 +355,18 @@ pub struct RealWeb {
     /// Links that came from a public page: private addresses are refused.
     public_only: bool,
     jar: Arc<Mutex<Jar>>,
+    /// The name of the last request, when it gave no usable address (DL-32).
+    unresolved: Arc<Mutex<Option<String>>>,
 }
 
 impl RealWeb {
     pub fn new(clients: Clients, byparr: Option<String>) -> Self {
-        Self { clients, byparr, public_only: false, jar: Arc::default() }
+        Self { clients, byparr, public_only: false, jar: Arc::default(), unresolved: Arc::default() }
     }
 
     /// The same session (cookies) for links found on a public page.
     pub fn public(&self) -> Self {
-        Self { clients: self.clients.clone(), byparr: self.byparr.clone(), public_only: true, jar: Arc::clone(&self.jar) }
+        Self { clients: self.clients.clone(), byparr: self.byparr.clone(), public_only: true, jar: Arc::clone(&self.jar), unresolved: Arc::clone(&self.unresolved) }
     }
 
     /// DL-13: whether an address, by itself or by what its name stands for, is on the internet. None: the name is not known here.
@@ -380,10 +382,31 @@ impl RealWeb {
         (!found.is_empty()).then(|| found.iter().all(|a| !is_private(a.ip())))
     }
 
+    /// DL-32: the name whose last request found no usable address.
+    pub fn unresolved(&self) -> Option<String> {
+        self.unresolved.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn note_name(&self, name: Option<String>) {
+        *self.unresolved.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    }
+
+    /// A name that gets no address, or only 0.0.0.0 as DNS filters answer for what they block, is noted.
+    async fn note_if_unresolved(&self, url: &Url) -> bool {
+        let name = unresolved_name(url).await;
+        let noted = name.is_some();
+        self.note_name(name);
+        noted
+    }
+
     /// DL-13: a link a host gave for a file must not reach this PC or the local network, also when the engine opens it.
     pub async fn refuse_private(&self, address: &str) -> Result<(), String> {
         let url = Url::parse(address).map_err(|_| "Not a usable address".to_string())?;
-        match self.is_public(&url).await {
+        let public = self.is_public(&url).await;
+        if public != Some(true) && !is_private_host(&url) && self.note_if_unresolved(&url).await && (public.is_some() || self.clients.proxied) {
+            return Err("The site could not be reached".into());
+        }
+        match public {
             Some(false) => Err("The link points at this PC or the local network".into()),
             None if self.clients.proxied => Err("The link's name has no public address".into()),
             _ => Ok(()),
@@ -404,6 +427,7 @@ impl RealWeb {
     }
 
     async fn once(&self, method: &str, url: &Url, req: &Req, with_body: bool) -> Result<(reqwest::Response, bool), String> {
+        self.note_name(None);
         let route = url.host_str().and_then(|h| self.clients.routes.get(h)).cloned();
         if route.is_none() {
             if let Some(err) = &self.clients.proxy_error {
@@ -417,6 +441,7 @@ impl RealWeb {
         if guarded && self.clients.proxied && self.is_public(url).await != Some(true) {
             // DL-13: a page's link must not reach the local network through the proxy either. A name this PC cannot resolve is not
             // opened: the proxy might know a private address for it.
+            self.note_if_unresolved(url).await;
             return Err("The link's name has no public address".into());
         }
         let client = if guarded { &self.clients.public } else { &self.clients.any };
@@ -462,7 +487,15 @@ impl RealWeb {
                 Body::Raw(kind, bytes) => r.header("Content-Type", kind.as_str()).body(bytes.clone()),
             };
         }
-        let resp = r.send().await.map_err(|e| describe(&e))?;
+        let resp = match r.send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                if e.is_connect() && route.is_none() && !self.clients.proxied {
+                    self.note_if_unresolved(url).await;
+                }
+                return Err(describe(&e));
+            }
+        };
         for v in resp.headers().get_all("set-cookie") {
             if let Ok(s) = v.to_str() {
                 self.jar().parse(url, s);
@@ -505,6 +538,16 @@ impl RealWeb {
             cut: false,
         })
     }
+}
+
+/// The address's name when it stands for no usable address here (DL-32); None for a usable one and for a bare number.
+pub async fn unresolved_name(url: &Url) -> Option<String> {
+    let Some(url::Host::Domain(name)) = url.host() else { return None };
+    let found: Vec<SocketAddr> = match tokio::net::lookup_host((name, url.port_or_known_default().unwrap_or(443))).await {
+        Ok(found) => found.collect(),
+        Err(_) => Vec::new(),
+    };
+    found.iter().all(|a| a.ip().is_unspecified()).then(|| name.trim_end_matches('.').to_ascii_lowercase())
 }
 
 fn describe(e: &reqwest::Error) -> String {
@@ -627,6 +670,30 @@ mod tests {
         let test = web(&[("host.example", "http://127.0.0.1:81")]);
         assert!(test.refuse_private("http://127.0.0.1:81/f").await.is_ok());
         assert!(test.refuse_private("http://127.0.0.1:82/f").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_name_without_an_address_is_noted_until_the_next_request() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let _ = s.read(&mut [0u8; 4096]).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+            }
+        });
+        let web = RealWeb::new(Clients::new(HashMap::from([("there.example".to_string(), format!("http://127.0.0.1:{port}"))])).unwrap(), None);
+        let page = web.public();
+        let refused = page.send(Req::get("https://Files.Blocked-Fixture.invalid/f")).await.err().unwrap();
+        assert_eq!(web.unresolved().as_deref(), Some("files.blocked-fixture.invalid"));
+        assert!(!refused.contains("fixture"), "{refused}");
+        assert!(page.send(Req::get("https://there.example/")).await.is_ok());
+        assert_eq!(web.unresolved(), None);
+        // a server that is off is not a name without an address
+        assert!(web.send(Req::get("http://127.0.0.1:1/")).await.is_err() && web.unresolved().is_none());
+        assert_eq!(unresolved_name(&Url::parse("http://localhost/").unwrap()).await, None);
     }
 
     #[test]

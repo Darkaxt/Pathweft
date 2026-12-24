@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.277 | 2026-12-25 | Transfers that survive a restart
+- **Interrupted copies and moves come back.** If Pathweft, Windows or a crash ends a transfer, the next start shows it as a card with Continue and Dismiss. Continue copies only what had not arrived.
+- **Try again on a failed transfer**, for example after a drive was unplugged: only the missing files are copied.
+- **Keep the old file until the new one is complete**: a new switch in Settings → Transfers, off at first. A cancelled or failed copy then leaves the file it was replacing as it was.
+- **Blocked by Control D**: a download that needs a blocked name says so, with the filter, instead of a plain error. Right-click → Allow in Control D… and it goes on by itself.
+- **Undo of an interrupted move** puts a file back in its old place when its copy is the only one left, instead of into the Recycle Bin.
+
 ## 1.1.276 | 2026-12-24 | The network monitor's missing features
 - Everything here is **off at first**, and nothing is blocked by the update. Settings has three new pages: Network alerts, Network recording and Network protect.
 - **Alerts**: a changed program, Remote Desktop, changes to Windows Firewall, DNS, proxy, hosts file or router, internet lost and back, weak Wi-Fi, suspicious hosts, and devices that join or leave. A bell in the Network view lists them; each kind can also show a notification.
