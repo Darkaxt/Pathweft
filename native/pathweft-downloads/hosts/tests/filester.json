@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filester.me/d/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://filester.me/d/abc123",
+    "web": [{ "method": "GET", "url": "https://filester.me/d/abc123", "status": 200, "text": "<script>window.fileName = \"sample.zip\";</script><span>Size</span><span>5 MB</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filester.me/d/abc123",
+    "web": [
+      { "method": "GET", "url": "https://filester.me/d/abc123", "status": 200, "text": "<script>window.fileName = \"sample.zip\";</script>" },
+      { "method": "POST", "url": "https://filester.me/v2/api/public/download", "status": 200, "text": "{\"success\":true,\"server\":\"https://dl1.filester.me\",\"file\":\"f1\",\"token\":\"T1\",\"name\":\"sample.zip\"}" }
+    ],
+    "result": { "url": "https://dl1.filester.me/v2/f1?token=T1&download=true&n=sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://filester.me/d/dead123",
+    "web": [{ "method": "GET", "url": "https://filester.me/d/dead123", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filester.me/d/unk123",
+    "web": [
+      { "method": "GET", "url": "https://filester.me/d/unk123", "status": 200, "text": "<html>Other</html>" },
+      { "method": "POST", "url": "https://filester.me/v2/api/public/download", "status": 200, "text": "{}" }
+    ],
+    "error": { "kind": "error", "text": "Filester did not give a download link" } }
+]

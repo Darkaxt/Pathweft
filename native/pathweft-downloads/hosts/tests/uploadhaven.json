@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef", "result": true },
+  { "name": "list", "call": "list", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef",
+    "web": [{ "method": "GET", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef", "status": 200, "text": "File: sample.zip<br>Size: 5 MB  " }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct with wait", "call": "direct", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef",
+    "web": [
+      { "method": "GET", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef", "status": 200, "text": "File: sample.zip<br><script>var seconds = 15;</script><form id=\"form-download\" method=\"POST\"><input type=\"hidden\" name=\"token\" value=\"T1\"></form>" },
+      { "method": "POST", "url": "https://uploadhaven.com/download/0123456789abcdef0123456789abcdef", "form": { "token": "T1" }, "status": 200, "text": "<script>$('#downloadFile').attr(\"src\", \"https://dl1.uploadhaven.com/f?key=K1\");</script>" }
+    ],
+    "waits": [18],
+    "result": { "url": "https://dl1.uploadhaven.com/f?key=K1", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://uploadhaven.com/download/deadbeefdeadbeefdeadbeefdeadbeef",
+    "web": [{ "method": "GET", "url": "https://uploadhaven.com/download/deadbeefdeadbeefdeadbeefdeadbeef", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://uploadhaven.com/download/11111111111111111111111111111111",
+    "web": [{ "method": "GET", "url": "https://uploadhaven.com/download/11111111111111111111111111111111", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "UploadHaven did not give a download link" } }
+]

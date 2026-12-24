@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.moddb.com/mods/test-mod/downloads/sample-zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.moddb.com/mods/test-mod/downloads/sample-zip",
+    "web": [{ "method": "GET", "url": "https://www.moddb.com/mods/test-mod/downloads/sample-zip", "status": 200, "text": "<h5>Filename</h5><span class=\"summary\">sample.zip</span><h5>Size</h5><span class=\"summary\">1 MB (1,048,576 bytes)</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.moddb.com/mods/test-mod/downloads/sample-zip",
+    "web": [
+      { "method": "GET", "url": "https://www.moddb.com/mods/test-mod/downloads/sample-zip", "status": 200, "text": "<h5>Filename</h5><span class=\"summary\">sample.zip</span><a id=\"downloads12345report\"></a>" },
+      { "method": "GET", "url": "https://www.moddb.com/downloads/start/12345/all", "status": 200, "text": "Mirror provided by Mod DB #4 <a href=\"/downloads/mirror/12345/1/abc\">DL</a>" }
+    ],
+    "result": { "url": "https://www.moddb.com/downloads/mirror/12345/1/abc", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://www.moddb.com/mods/test-mod/downloads/missing",
+    "web": [{ "method": "GET", "url": "https://www.moddb.com/mods/test-mod/downloads/missing", "status": 200, "text": "<p>The download requested could not be found</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.moddb.com/mods/test-mod/downloads/unk",
+    "web": [{ "method": "GET", "url": "https://www.moddb.com/mods/test-mod/downloads/unk", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "ModDB did not give a download link" } }
+]

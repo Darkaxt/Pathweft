@@ -1,0 +1,23 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.filefactory.com/file/abc123def/sample.zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.filefactory.com/file/abc123def/sample.zip",
+    "web": [{ "method": "GET", "url": "https://www.filefactory.com/file/abc123def", "status": 200, "text": "<script>{\"disp_filename\":\"sample.zip\",\"size\":8192}</script>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 8192, "gone": false }] } },
+  { "name": "direct with waitTicket", "call": "direct", "url": "https://www.filefactory.com/file/abc123def/sample.zip",
+    "web": [
+      { "method": "GET", "url": "https://www.filefactory.com/file/abc123def", "status": 200, "text": "<script>{\"disp_filename\":\"sample.zip\",\"size\":8192,\"requestToken\":\"RT1\"}</script>" },
+      { "method": "POST", "url": "https://www.filefactory.com/api/download/initiate", "status": 200, "text": "{\"waitTicket\":\"WT1\",\"waitSeconds\":15}" },
+      { "method": "POST", "url": "https://www.filefactory.com/api/download/initiate", "status": 200, "text": "{\"downloadUrl\":\"https://dl.filefactory.com/sample.zip\",\"filename\":\"sample.zip\"}" }
+    ],
+    "waits": [15],
+    "result": { "url": "https://dl.filefactory.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://www.filefactory.com/file/dead123",
+    "web": [{ "method": "GET", "url": "https://www.filefactory.com/file/dead123", "status": 200, "text": "<div data-testid=\"dead-link\">Gone</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.filefactory.com/file/unk123",
+    "web": [
+      { "method": "GET", "url": "https://www.filefactory.com/file/unk123", "status": 200, "text": "<html>Other</html>" },
+      { "method": "POST", "url": "https://www.filefactory.com/api/download/initiate", "status": 200, "text": "{}" }
+    ],
+    "error": { "kind": "error", "text": "FileFactory did not give a download link" } }
+]

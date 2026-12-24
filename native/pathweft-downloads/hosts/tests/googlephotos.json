@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://photos.google.com/share/SH123/photo/PH123?key=KEY123", "result": true },
+  { "name": "list photo", "call": "list", "url": "https://photos.google.com/share/SH123/photo/PH123?key=KEY123",
+    "web": [{ "method": "GET", "url": "https://photos.google.com/share/SH123/photo/PH123?key=KEY123", "status": 200, "text": "<div data-url=\"https://lh3.googleusercontent.com/pw/ABC\"></div>" }],
+    "result": { "files": [{ "name": "PH123.jpg", "gone": false }] } },
+  { "name": "direct photo", "call": "direct", "url": "https://photos.google.com/share/SH123/photo/PH123?key=KEY123",
+    "web": [{ "method": "GET", "url": "https://photos.google.com/share/SH123/photo/PH123?key=KEY123", "status": 200, "text": "<div data-url=\"https://lh3.googleusercontent.com/pw/ABC\"></div>" }],
+    "result": { "url": "https://lh3.googleusercontent.com/pw/ABC", "name": "PH123.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://photos.google.com/share/SH123/photo/DEAD?key=KEY123",
+    "web": [{ "method": "GET", "url": "https://photos.google.com/share/SH123/photo/DEAD?key=KEY123", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://photos.google.com/share/SH123/photo/UNK?key=KEY123",
+    "web": [{ "method": "GET", "url": "https://photos.google.com/share/SH123/photo/UNK?key=KEY123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Google Photos did not give a download link" } }
+]

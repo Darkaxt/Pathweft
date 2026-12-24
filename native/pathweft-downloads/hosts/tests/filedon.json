@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filedon.co/view/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://filedon.co/view/abc123",
+    "web": [{ "method": "GET", "url": "https://filedon.co/view/abc123", "status": 200, "text": "<div data-page=\"{&quot;component&quot;:&quot;public/view&quot;,&quot;props&quot;:{&quot;files&quot;:{&quot;name&quot;:&quot;sample.zip&quot;,&quot;size&quot;:4096,&quot;status&quot;:&quot;active&quot;}}}\"></div>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4096, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filedon.co/view/abc123",
+    "web": [
+      { "method": "GET", "url": "https://filedon.co/view/abc123", "status": 200, "text": "<meta name=\"csrf-token\" content=\"C1\"><div data-page=\"{&quot;component&quot;:&quot;public/view&quot;,&quot;props&quot;:{&quot;files&quot;:{&quot;name&quot;:&quot;sample.zip&quot;,&quot;size&quot;:4096,&quot;status&quot;:&quot;active&quot;}}}\"></div>" },
+      { "method": "POST", "url": "https://filedon.co/download/abc123", "status": 302, "text": "" },
+      { "method": "GET", "url": "https://filedon.co/view/abc123", "status": 200, "text": "<div data-page=\"{&quot;component&quot;:&quot;public/view&quot;,&quot;props&quot;:{&quot;flash&quot;:{&quot;download_url&quot;:&quot;https://r2.filedon.co/sample.zip&quot;}}}\"></div>" }
+    ],
+    "result": { "url": "https://r2.filedon.co/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://filedon.co/view/dead123",
+    "web": [{ "method": "GET", "url": "https://filedon.co/view/dead123", "status": 200, "text": "<div data-page=\"{&quot;component&quot;:&quot;public/view-expired&quot;,&quot;props&quot;:{}}\"></div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filedon.co/view/unk123",
+    "web": [{ "method": "GET", "url": "https://filedon.co/view/unk123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Filedon did not answer as expected" } }
+]

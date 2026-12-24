@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://dropnshare.me/?d=ABCDEF123456", "result": true },
+  { "name": "list", "call": "list", "url": "https://dropnshare.me/?d=ABCDEF123456",
+    "web": [{ "method": "GET", "url": "https://dropnshare.me/?d=ABCDEF123456", "status": 200, "text": "Dateiname<br /><strong>sample.zip</strong>Dateigröße:<br />4096" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4096, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://dropnshare.me/?d=ABCDEF123456",
+    "web": [{ "method": "GET", "url": "https://dropnshare.me/?d=ABCDEF123456", "status": 200, "text": "Dateiname<br /><strong>sample.zip</strong><a href=\"https://dl.dropnshare.me/free/sample.zip\">DOWNLOAD</a>" }],
+    "result": { "url": "https://dl.dropnshare.me/free/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://dropnshare.me/?d=DEAD00000000",
+    "web": [{ "method": "GET", "url": "https://dropnshare.me/?d=DEAD00000000", "status": 200, "text": "<div>Datei nicht gefunden</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://dropnshare.me/?d=UNKN00000000",
+    "web": [{ "method": "GET", "url": "https://dropnshare.me/?d=UNKN00000000", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Dropnshare did not give a download link" } }
+]

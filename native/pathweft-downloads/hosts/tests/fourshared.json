@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.4shared.com/file/abc123/sample.html", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.4shared.com/file/abc123/sample.html",
+    "web": [{ "method": "GET", "url": "https://www.4shared.com/file/abc123/sample.html", "status": 200, "text": "<div data-cp-fileName=\"sample.zip\"></div><span title=\"Size: 5 MB\"></span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct with wait", "call": "direct", "url": "https://www.4shared.com/file/abc123/sample.html",
+    "web": [
+      { "method": "GET", "url": "https://www.4shared.com/file/abc123/sample.html", "status": 200, "text": "<div data-cp-fileName=\"sample.zip\"></div><a href=\"https://www.4shared.com/get/abc123/sample.html\" class=\"dbtn\" tabindex=\"1\">DL</a>" },
+      { "method": "GET", "url": "https://www.4shared.com/get/abc123/sample.html", "status": 200, "text": "<div id=\"downloadDelayTimeSec\" class=\"sec\">10</div><a href=\"https://dc1.4shared.com/download/abc123/sample.zip\" class=\"linkShowD3\">DL</a>" }
+    ],
+    "waits": [10],
+    "result": { "url": "https://dc1.4shared.com/download/abc123/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://www.4shared.com/file/dead123/missing.html",
+    "web": [{ "method": "GET", "url": "https://www.4shared.com/file/dead123/missing.html", "status": 200, "text": "<div>The file link that you requested is not valid</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.4shared.com/file/unk123/other.html",
+    "web": [{ "method": "GET", "url": "https://www.4shared.com/file/unk123/other.html", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "4shared did not give a download link" } }
+]

@@ -1,0 +1,15 @@
+[
+  { "name": "takes track", "call": "takes", "url": "https://hearthis.at/artist/my-track/", "result": true },
+  { "name": "list", "call": "list", "url": "https://hearthis.at/artist/my-track/",
+    "web": [{ "method": "GET", "url": "https://hearthis.at/artist/my-track/", "status": 200, "text": "<title>My Track | hearthis.at</title><a data-player-action=\"download\" aria-label=\"Download (10 MB)\" href=\"https://cdn.hearthis.at/track.mp3\">DL</a>" }],
+    "result": { "files": [{ "name": "My Track.mp3", "size": 10485760, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://hearthis.at/artist/my-track/",
+    "web": [{ "method": "GET", "url": "https://hearthis.at/artist/my-track/", "status": 200, "text": "<title>My Track | hearthis.at</title><a data-player-action=\"download\" href=\"https://cdn.hearthis.at/track.mp3\">DL</a>" }],
+    "result": { "url": "https://cdn.hearthis.at/track.mp3", "name": "My Track.mp3" } },
+  { "name": "gone", "call": "direct", "url": "https://hearthis.at/artist/missing/",
+    "web": [{ "method": "GET", "url": "https://hearthis.at/artist/missing/", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://hearthis.at/artist/unk/",
+    "web": [{ "method": "GET", "url": "https://hearthis.at/artist/unk/", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Hearthis.at did not give a download link" } }
+]
