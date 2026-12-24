@@ -1,0 +1,17 @@
+[
+  { "name": "takes flashfiles url", "call": "takes", "url": "https://flash-files.com/abc123def456", "result": true },
+  { "name": "list file", "call": "list", "url": "https://flash-files.com/abc123def456", "web": [
+    { "method": "GET", "url": "https://flash-files.com/abc123def456", "text": "<div>Filename: <span>sample.zip</span> FileSize: <span>4 MB</span></div>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 4194304, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://flash-files.com/abc123def456", "web": [
+    { "method": "GET", "url": "https://flash-files.com/abc123def456", "text": "<div>Filename: <span>sample.zip</span></div><form action=\"/freedownload.php\" method=\"POST\"><input type=\"hidden\" name=\"hash\" value=\"H1\"></form>" },
+    { "method": "POST", "url": "https://flash-files.com/freedownload.php", "form": { "hash": "H1" }, "text": "<script>counter = 30;</script><form action=\"/downloadfile.php\" method=\"POST\"><div data-sitekey=\"FF_RC\"></div></form>" },
+    { "method": "POST", "url": "https://flash-files.com/downloadfile.php", "form": { "g-recaptcha-response": "TOK_FF" }, "status": 302, "headers": { "location": "https://dl.flash-files.com/sample.zip" } }
+  ], "captcha": "TOK_FF", "waits": [30], "captchas": [{ "kind": "recaptcha2", "siteKey": "FF_RC" }], "result": { "url": "https://dl.flash-files.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://flash-files.com/dead000", "web": [
+    { "method": "GET", "url": "https://flash-files.com/dead000", "status": 404 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://flash-files.com/abc123def456", "web": [
+    { "method": "GET", "url": "https://flash-files.com/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "FlashFiles did not give a download link" } }
+]

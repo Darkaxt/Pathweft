@@ -1,0 +1,18 @@
+[
+  { "name": "takes k2s file url", "call": "takes", "url": "https://k2s.cc/file/abc123def456/sample.zip", "result": true },
+  { "name": "list file info", "call": "list", "url": "https://k2s.cc/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://k2s.cc/api/v2/getfilesinfo", "text": "{\"status\":\"success\",\"code\":200,\"files\":[{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":1048576,\"is_available\":true,\"access\":\"public\"}]}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://k2s.cc/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://k2s.cc/api/v2/getfilesinfo", "text": "{\"status\":\"success\",\"code\":200,\"files\":[{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":1048576,\"is_available\":true,\"access\":\"public\"}]}" },
+    { "method": "POST", "url": "https://k2s.cc/api/v2/requestcaptcha", "text": "{\"status\":\"success\",\"code\":200,\"challenge\":\"ch1\",\"captcha_url\":\"http://k2s.cc/cap/ch1.png\"}" },
+    { "method": "POST", "url": "https://k2s.cc/api/v2/geturl", "text": "{\"status\":\"success\",\"code\":200,\"free_download_key\":\"fdk1\",\"time_wait\":30}" },
+    { "method": "POST", "url": "https://k2s.cc/api/v2/geturl", "text": "{\"status\":\"success\",\"code\":200,\"url\":\"https://dl1.k2s.cc/sample.zip\"}" }
+  ], "captcha": "ABCD", "waits": [30], "captchas": [{ "kind": "image", "image": "https://k2s.cc/cap/ch1.png" }], "result": { "url": "https://dl1.k2s.cc/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://k2s.cc/file/dead0000", "web": [
+    { "method": "POST", "url": "https://k2s.cc/api/v2/getfilesinfo", "text": "{\"status\":\"success\",\"code\":200,\"files\":[{\"id\":\"dead0000\",\"is_available\":false}]}" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://k2s.cc/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://k2s.cc/api/v2/getfilesinfo", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Keep2Share did not answer as expected" } }
+]

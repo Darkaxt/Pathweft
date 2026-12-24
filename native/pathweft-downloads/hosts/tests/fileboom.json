@@ -1,0 +1,18 @@
+[
+  { "name": "takes fboom file url", "call": "takes", "url": "https://fboom.me/file/abc123def456", "result": true },
+  { "name": "list file info", "call": "list", "url": "https://fboom.me/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://fboom.me/api/v2/getfilesinfo", "text": "{\"status\":\"success\",\"code\":200,\"files\":[{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":2048,\"is_available\":true,\"access\":\"public\"}]}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 2048, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://fboom.me/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://fboom.me/api/v2/getfilesinfo", "text": "{\"status\":\"success\",\"code\":200,\"files\":[{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":2048,\"is_available\":true,\"access\":\"public\"}]}" },
+    { "method": "POST", "url": "https://fboom.me/api/v2/requestcaptcha", "text": "{\"status\":\"success\",\"code\":200,\"challenge\":\"ch2\",\"captcha_url\":\"https://fboom.me/cap/ch2.png\"}" },
+    { "method": "POST", "url": "https://fboom.me/api/v2/geturl", "text": "{\"status\":\"success\",\"code\":200,\"free_download_key\":\"fdk2\",\"time_wait\":15}" },
+    { "method": "POST", "url": "https://fboom.me/api/v2/geturl", "text": "{\"status\":\"success\",\"code\":200,\"url\":\"https://dl.fboom.me/sample.zip\"}" }
+  ], "captcha": "WXYZ", "waits": [15], "captchas": [{ "kind": "image", "image": "https://fboom.me/cap/ch2.png" }], "result": { "url": "https://dl.fboom.me/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://fboom.me/file/dead0000", "web": [
+    { "method": "POST", "url": "https://fboom.me/api/v2/getfilesinfo", "status": 400, "text": "{\"message\":\"Invalid request params\"}" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://fboom.me/file/abc123def456", "web": [
+    { "method": "POST", "url": "https://fboom.me/api/v2/getfilesinfo", "text": "not json" }
+  ], "error": { "kind": "error", "text": "FileBoom did not answer as expected" } }
+]

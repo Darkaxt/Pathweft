@@ -1,0 +1,16 @@
+[
+  { "name": "takes mocha url", "call": "takes", "url": "https://mocha.my/dl/abc123def456", "result": true },
+  { "name": "list file", "call": "list", "url": "https://mocha.my/dl/abc123def456", "web": [
+    { "method": "GET", "url": "https://api.mocha.my/api/shares/abc123def456", "text": "{\"share\":{\"isActive\":true,\"originalName\":\"sample.zip\",\"fileSize\":1048576}}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://mocha.my/dl/abc123def456", "web": [
+    { "method": "GET", "url": "https://api.mocha.my/api/shares/abc123def456", "text": "{\"share\":{\"isActive\":true,\"originalName\":\"sample.zip\",\"fileSize\":1048576,\"passwordProtected\":false}}" },
+    { "method": "POST", "url": "https://api.mocha.my/api/turnstile/verify", "text": "{\"success\":true,\"ticket\":\"TKT1\"}" }
+  ], "captcha": "TOK_MC", "captchas": [{ "kind": "turnstile", "siteKey": "0x4AAAAAADvCUptk-JVN3aZp" }], "result": { "url": "https://api.mocha.my/api/shares/abc123def456/download?ticket=TKT1", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://mocha.my/dl/dead000", "web": [
+    { "method": "GET", "url": "https://api.mocha.my/api/shares/dead000", "status": 410 }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://mocha.my/dl/abc123def456", "web": [
+    { "method": "GET", "url": "https://api.mocha.my/api/shares/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Mocha.my did not answer as expected" } }
+]

@@ -1,0 +1,16 @@
+[
+  { "name": "takes megagames url", "call": "takes", "url": "https://megagames.com/download/12345/1", "result": true },
+  { "name": "list file", "call": "list", "url": "https://megagames.com/download/12345/1", "web": [
+    { "method": "GET", "url": "https://megagames.com/download/12345/1", "text": "<h1 class=\"title page-title\">Download sample.zip</h1><dt>File size</dt><dd>3 MB</dd>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://megagames.com/download/12345/1", "web": [
+    { "method": "GET", "url": "https://megagames.com/download/12345/1", "text": "<h1 class=\"title page-title\">Download sample.zip</h1><form id=\"megagames-download-form\" method=\"POST\"><div class=\"g-recaptcha\" data-sitekey=\"MG_RC\"></div></form>" },
+    { "method": "POST", "url": "https://megagames.com/download/12345/1", "form": { "g-recaptcha-response": "TOK_MG" }, "text": "<div from=\"aHR0cHM6Ly9kbC5tZWdhZ2FtZXMuY29tLw==\" req=\"sample.zip\"></div>" }
+  ], "captcha": "TOK_MG", "captchas": [{ "kind": "recaptcha2", "siteKey": "MG_RC" }], "result": { "url": "https://dl.megagames.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://megagames.com/download/99999/1", "web": [
+    { "method": "GET", "url": "https://megagames.com/download/99999/1", "text": "<div class=\"messages error\">Not found</div>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://megagames.com/download/12345/1", "web": [
+    { "method": "GET", "url": "https://megagames.com/download/12345/1", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "MegaGames did not give a download link" } }
+]

@@ -1,0 +1,16 @@
+[
+  { "name": "takes fikper url", "call": "takes", "url": "https://fikper.com/abc123def456/sample.zip.html", "result": true },
+  { "name": "list file", "call": "list", "url": "https://fikper.com/abc123def456/sample.zip.html", "web": [
+    { "method": "POST", "url": "https://sapi.fikper.com/", "text": "{\"name\":\"sample.zip\",\"size\":\"1048576\"}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://fikper.com/abc123def456", "web": [
+    { "method": "POST", "url": "https://sapi.fikper.com/", "text": "{\"name\":\"sample.zip\",\"size\":\"1048576\",\"downloadToken\":\"DT1\"}" },
+    { "method": "POST", "url": "https://sapi.fikper.com/", "text": "{\"directLink\":\"https://dl.fikper.com/sample.zip\"}" }
+  ], "captcha": "TOK_FK", "captchas": [{ "kind": "recaptcha2", "siteKey": "6Ley0XQeAAAAAK-H0p0T_zeun7NnUgMcLFQy0cU3" }], "result": { "url": "https://dl.fikper.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://fikper.com/dead000", "web": [
+    { "method": "POST", "url": "https://sapi.fikper.com/", "status": 404, "text": "{\"code\":404,\"message\":\"The file might be deleted.\"}" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://fikper.com/abc123def456", "web": [
+    { "method": "POST", "url": "https://sapi.fikper.com/", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Fikper did not answer as expected" } }
+]

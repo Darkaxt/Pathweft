@@ -1,0 +1,20 @@
+[
+  { "name": "takes xunniupan url", "call": "takes", "url": "http://www.xunniuyun.com/file-abc123def.html", "result": true },
+  { "name": "list file", "call": "list", "url": "http://www.xunniuyun.com/file-abc123def.html", "web": [
+    { "method": "GET", "url": "http://www.xunniuyun.com/file-abc123def.html", "text": "<div class=\"span8\"><h1>sample.zip</h1></div><div>文件大小：12M</div>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 12582912, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "http://www.xunniuyun.com/file-abc123def.html", "web": [
+    { "method": "GET", "url": "http://www.xunniuyun.com/file-abc123def.html", "text": "<div class=\"span8\"><h1>sample.zip</h1></div><script>var secs = 20;</script><a href=\"/down-abc123def.html\">dl</a>" },
+    { "method": "GET", "url": "http://www.xunniuyun.com/down-abc123def.html", "text": "<img src=\"/imagecode.php\">" },
+    { "method": "POST", "url": "http://www.xunniuyun.com/ajax.php", "form": { "action": "check_code", "code": "5678" }, "text": "true" },
+    { "method": "POST", "url": "http://www.xunniuyun.com/ajax.php", "form": { "action": "load_down_addr1", "file_id": "abc123def" }, "text": "true|https://dl.xunniuyun.com/sample.zip" }
+  ], "captcha": "5678", "waits": [20], "captchas": [{ "kind": "image", "image": "http://www.xunniuyun.com/imagecode.php" }], "result": { "url": "https://dl.xunniuyun.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "http://www.xunniuyun.com/file-dead000.html", "web": [
+    { "method": "GET", "url": "http://www.xunniuyun.com/file-dead000.html", "text": "<div>文件资源若被删除，可能的原因有</div>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "http://www.xunniuyun.com/file-abc123def.html", "web": [
+    { "method": "GET", "url": "http://www.xunniuyun.com/file-abc123def.html", "text": "<html>unexpected</html>" },
+    { "method": "POST", "url": "http://www.xunniuyun.com/ajax.php", "text": "true" },
+    { "method": "POST", "url": "http://www.xunniuyun.com/ajax.php", "text": "bad" }
+  ], "captcha": "5678", "captchas": [{ "kind": "image" }], "error": { "kind": "error", "text": "Xunniupan did not give a download link" } }
+]

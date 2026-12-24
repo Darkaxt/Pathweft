@@ -1,0 +1,16 @@
+[
+  { "name": "takes gigapeta url", "call": "takes", "url": "http://gigapeta.com/dl/abc123def456", "result": true },
+  { "name": "list file", "call": "list", "url": "http://gigapeta.com/dl/abc123def456", "web": [
+    { "method": "GET", "url": "http://gigapeta.com/dl/abc123def456", "text": "<table><tr><td><img src=\"x\" alt=\"file\" />-->sample.zip</td></tr><tr><th>Size</th><td>6 MB</td></tr></table>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 6291456, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "http://gigapeta.com/dl/abc123def456", "web": [
+    { "method": "GET", "url": "http://gigapeta.com/dl/abc123def456", "text": "<table><tr><td><img src=\"x\" alt=\"file\" />-->sample.zip</td></tr><tr><th>Size</th><td>6 MB</td></tr></table><form action=\"/dl/abc123def456\" method=\"POST\"><input type=\"hidden\" name=\"download\" value=\"Download\"></form>" },
+    { "method": "POST", "url": "http://gigapeta.com/dl/abc123def456", "form": { "captcha": "123456" }, "status": 302, "headers": { "location": "http://dl.gigapeta.com/sample.zip" } }
+  ], "captcha": "123456", "captchas": [{ "kind": "image" }], "result": { "url": "http://dl.gigapeta.com/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "http://gigapeta.com/dl/dead000", "web": [
+    { "method": "GET", "url": "http://gigapeta.com/dl/dead000", "text": "<div class=\"big_error\">404</div>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "http://gigapeta.com/dl/abc123def456", "web": [
+    { "method": "GET", "url": "http://gigapeta.com/dl/abc123def456", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "GigaPeta did not give a download link" } }
+]

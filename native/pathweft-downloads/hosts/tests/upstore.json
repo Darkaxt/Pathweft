@@ -1,0 +1,18 @@
+[
+  { "name": "takes upstore url", "call": "takes", "url": "https://upsto.re/abc123def/sample.zip", "result": true },
+  { "name": "list file", "call": "list", "url": "https://upstore.net/abc123def", "web": [
+    { "method": "GET", "url": "https://upstore.net/abc123def", "text": "<h2 style=\"margin:0\">sample.zip</h2><div class=\"comment\">5 MB</div>" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://upstore.net/abc123def", "web": [
+    { "method": "GET", "url": "https://upstore.net/abc123def", "text": "<h2 style=\"margin:0\">sample.zip</h2><div class=\"comment\">5 MB</div><form method=\"POST\"><input type=\"hidden\" name=\"s\" value=\"S1\"><input type=\"hidden\" name=\"h\" value=\"1234567890abcd\"><input type=\"submit\" name=\"free\" value=\"Slow download\"></form>" },
+    { "method": "GET", "url": "https://upstore.net/main/acceptterms/?s=S1&ajax=1", "text": "$('[name=t]').val('42');h=h+'XYZ'" },
+    { "method": "POST", "url": "https://upstore.net/abc123def", "form": { "t": "42", "h": "1234567890XYZ" }, "text": "<script>var sec = 45;</script><form method=\"POST\"><div class=\"h-captcha\" data-sitekey=\"UP_HC\"></div><input type=\"submit\" name=\"go\" value=\"Get download link\"></form>" },
+    { "method": "POST", "url": "https://upstore.net/abc123def", "form": { "h-captcha-response": "TOK_UP", "kpw": "spam" }, "text": "<div style=\"margin: 10px auto 20px\" class=\"center\"><a href=\"https://d1.upstore.net/l/abc/sample.zip\">Download</a></div>" }
+  ], "captcha": "TOK_UP", "waits": [6, 6, 46], "captchas": [{ "kind": "hcaptcha", "siteKey": "UP_HC" }], "result": { "url": "https://d1.upstore.net/l/abc/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://upstore.net/dead000", "web": [
+    { "method": "GET", "url": "https://upstore.net/dead000", "text": "<p>File not found</p>" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://upstore.net/abc123def", "web": [
+    { "method": "GET", "url": "https://upstore.net/abc123def", "text": "<html>unexpected</html>" }
+  ], "error": { "kind": "error", "text": "Upstore did not give a download link" } }
+]

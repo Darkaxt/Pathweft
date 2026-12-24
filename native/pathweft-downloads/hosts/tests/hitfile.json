@@ -1,0 +1,20 @@
+[
+  { "name": "takes hitfile url", "call": "takes", "url": "https://hitfile.net/abc123def456", "result": true },
+  { "name": "list file info", "call": "list", "url": "https://hitfile.net/abc123def456", "web": [
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/info", "text": "{\"file\":{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":2048}}" }
+  ], "result": { "files": [{ "name": "sample.zip", "size": 2048, "gone": false }] } },
+  { "name": "direct full free path", "call": "direct", "url": "https://hitfile.net/abc123def456", "web": [
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/info", "text": "{\"file\":{\"id\":\"abc123def456\",\"name\":\"sample.zip\",\"size\":2048}}" },
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/free/init", "text": "{\"ok\":true}" },
+    { "method": "GET", "url": "https://app.hitfile.net/api/captcha", "text": "{\"driver\":\"recaptcha\",\"publicKey\":\"RC_HF\",\"index\":2}" },
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/free/captcha", "text": "{\"delay\":38}" },
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/free/prepare", "text": "{\"success\":true}" },
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/free/start", "text": "{\"downloadUrl\":\"https://dl1.hitfile.net/sample.zip\"}" }
+  ], "captcha": "RC_TOK", "waits": [38], "captchas": [{ "kind": "recaptcha2", "siteKey": "RC_HF" }], "result": { "url": "https://dl1.hitfile.net/sample.zip", "name": "sample.zip" } },
+  { "name": "gone file", "call": "direct", "url": "https://hitfile.net/dead0000", "web": [
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/info", "text": "{\"error_name\":\"file_is_not_available_for_download\"}" }
+  ], "error": { "kind": "gone" } },
+  { "name": "unknown page", "call": "direct", "url": "https://hitfile.net/abc123def456", "web": [
+    { "method": "POST", "url": "https://app.hitfile.net/api/download/info", "text": "not json" }
+  ], "error": { "kind": "error", "text": "HitFile did not answer as expected" } }
+]
