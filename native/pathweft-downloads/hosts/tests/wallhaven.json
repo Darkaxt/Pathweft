@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://wallhaven.cc/w/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://wallhaven.cc/w/abc123",
+    "web": [{ "method": "GET", "url": "https://wallhaven.cc/w/abc123", "status": 200, "text": "<img src=\"https://w.wallhaven.cc/full/ab/wallhaven-abc123.png\"><dt>Size</dt><dd>2.5 MB</dd>" }],
+    "result": { "files": [{ "name": "abc123.png", "size": 2621440, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://wallhaven.cc/w/abc123",
+    "web": [{ "method": "GET", "url": "https://wallhaven.cc/w/abc123", "status": 200, "text": "<img src=\"https://w.wallhaven.cc/full/ab/wallhaven-abc123.png\">" }],
+    "result": { "url": "https://w.wallhaven.cc/full/ab/wallhaven-abc123.png", "name": "abc123.png" } },
+  { "name": "gone", "call": "direct", "url": "https://wallhaven.cc/w/dead123",
+    "web": [{ "method": "GET", "url": "https://wallhaven.cc/w/dead123", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://wallhaven.cc/w/unk123",
+    "web": [{ "method": "GET", "url": "https://wallhaven.cc/w/unk123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Wallhaven did not give a download link" } }
+]

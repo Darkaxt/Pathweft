@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://youpic.com/image/12345/sunset", "result": true },
+  { "name": "list", "call": "list", "url": "https://youpic.com/image/12345/sunset",
+    "web": [{ "method": "GET", "url": "https://youpic.com/image/12345/sunset", "status": 200, "text": "<meta property=\"og:title\" content=\"Sunset by Alice on YouPic\"><img src=\"https://cdn.youpic.com/large/12345.jpg\">" }],
+    "result": { "files": [{ "name": "Sunset.jpg", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://youpic.com/image/12345/sunset",
+    "web": [{ "method": "GET", "url": "https://youpic.com/image/12345/sunset", "status": 200, "text": "<meta property=\"og:title\" content=\"Sunset by Alice on YouPic\"><img src=\"https://cdn.youpic.com/large/12345.jpg\">" }],
+    "result": { "url": "https://cdn.youpic.com/huge/12345.jpg", "name": "Sunset.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://youpic.com/image/99999/missing",
+    "web": [{ "method": "GET", "url": "https://youpic.com/image/99999/missing", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://youpic.com/image/88888/unk",
+    "web": [{ "method": "GET", "url": "https://youpic.com/image/88888/unk", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "YouPic did not give a download link" } }
+]

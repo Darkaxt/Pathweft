@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.pinterest.com/pin/123456789/", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.pinterest.com/pin/123456789/",
+    "web": [{ "method": "GET", "url": "https://www.pinterest.com/pin/123456789/", "status": 200, "text": "<title>My Pin</title><link fetchpriority=\"high\" href=\"https://i.pinimg.com/originals/a/b/c.jpg\">" }],
+    "result": { "files": [{ "name": "My Pin.jpg", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.pinterest.com/pin/123456789/",
+    "web": [{ "method": "GET", "url": "https://www.pinterest.com/pin/123456789/", "status": 200, "text": "<title>My Pin</title><link fetchpriority=\"high\" href=\"https://i.pinimg.com/originals/a/b/c.jpg\">" }],
+    "result": { "url": "https://i.pinimg.com/originals/a/b/c.jpg", "name": "My Pin.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://www.pinterest.com/pin/999999999/",
+    "web": [{ "method": "GET", "url": "https://www.pinterest.com/pin/999999999/", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.pinterest.com/pin/888888888/",
+    "web": [{ "method": "GET", "url": "https://www.pinterest.com/pin/888888888/", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Pinterest did not give a download link" } }
+]

@@ -1,0 +1,86 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://www.deviantart.com/artist/art/Cool-Painting-123456789",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://www.deviantart.com/artist/art/Cool-Painting-123456789",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.deviantart.com/artist/art/Cool-Painting-123456789",
+    "status": 200,
+    "text": "<html><script>window.__INITIAL_STATE__ = JSON.parse(\"{\\\"@@entities\\\":{\\\"user\\\":{\\\"1\\\":{\\\"username\\\":\\\"artist\\\"}},\\\"deviation\\\":{\\\"123456789\\\":{\\\"title\\\":\\\"Cool Painting\\\",\\\"author\\\":1,\\\"media\\\":{\\\"baseUri\\\":\\\"https://images-wixmp.example.com/f/cool.png\\\"}}},\\\"deviationExtended\\\":{\\\"123456789\\\":{\\\"originalFile\\\":{\\\"filesize\\\":524288}}}}}\");</script></html>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Cool Painting by artist_123456789.png",
+     "size": 524288,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://www.deviantart.com/artist/art/Cool-Painting-123456789",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.deviantart.com/artist/art/Cool-Painting-123456789",
+    "status": 200,
+    "text": "<html><script>window.__INITIAL_STATE__ = JSON.parse(\"{\\\"@@entities\\\":{\\\"user\\\":{\\\"1\\\":{\\\"username\\\":\\\"artist\\\"}},\\\"deviation\\\":{\\\"123456789\\\":{\\\"title\\\":\\\"Cool Painting\\\",\\\"author\\\":1,\\\"media\\\":{\\\"baseUri\\\":\\\"https://images-wixmp.example.com/f/cool.png\\\"}}},\\\"deviationExtended\\\":{\\\"123456789\\\":{\\\"download\\\":{\\\"url\\\":\\\"https://www.deviantart.com/download/123456789/cool.png\\\",\\\"filesize\\\":1048576}}}}}\");</script></html>"
+   }
+  ],
+  "result": {
+   "url": "https://www.deviantart.com/download/123456789/cool.png",
+   "name": "Cool Painting by artist_123456789.png"
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://www.deviantart.com/artist/art/Missing-999999999",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.deviantart.com/artist/art/Missing-999999999",
+    "status": 404,
+    "text": "Not Found"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://www.deviantart.com/artist/art/Empty-888888888",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.deviantart.com/artist/art/Empty-888888888",
+    "status": 200,
+    "text": "<html><body>Empty page</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "DeviantArt did not give a download link"
+  }
+ },
+ {
+  "name": "an ordinary page is not a file: someone/journal/Sample-123456",
+  "call": "takes",
+  "url": "https://www.deviantart.com/someone/journal/Sample-123456",
+  "result": false
+ }
+]

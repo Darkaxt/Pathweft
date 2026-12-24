@@ -1,0 +1,86 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://commons.wikimedia.org/wiki/File:Sample.jpg",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://commons.wikimedia.org/wiki/File:Sample.jpg",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&titles=File%3ASample.jpg&iiprop=timestamp%7Curl%7Csize%7Cmime%7Cmediatype",
+    "status": 200,
+    "text": "{\"query\":{\"pages\":{\"1\":{\"imageinfo\":[{\"url\":\"https://upload.wikimedia.org/Sample.jpg\",\"size\":4096}]}}}}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Sample.jpg",
+     "size": 4096,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://commons.wikimedia.org/wiki/File:Sample.jpg",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&titles=File%3ASample.jpg&iiprop=timestamp%7Curl%7Csize%7Cmime%7Cmediatype",
+    "status": 200,
+    "text": "{\"query\":{\"pages\":{\"1\":{\"imageinfo\":[{\"url\":\"https://upload.wikimedia.org/Sample.jpg\",\"size\":4096}]}}}}"
+   }
+  ],
+  "result": {
+   "url": "https://upload.wikimedia.org/Sample.jpg",
+   "name": "Sample.jpg"
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://commons.wikimedia.org/wiki/File:Missing.jpg",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&titles=File%3AMissing.jpg&iiprop=timestamp%7Curl%7Csize%7Cmime%7Cmediatype",
+    "status": 200,
+    "text": "{\"query\":{\"pages\":{\"-1\":{\"missing\":\"\"}}}}"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://commons.wikimedia.org/wiki/File:Unk.jpg",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&titles=File%3AUnk.jpg&iiprop=timestamp%7Curl%7Csize%7Cmime%7Cmediatype",
+    "status": 200,
+    "text": "<html>Other</html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "Wikimedia did not answer as expected"
+  }
+ },
+ {
+  "name": "an ordinary page is not a file: wiki/Sample_article",
+  "call": "takes",
+  "url": "https://en.wikipedia.org/wiki/Sample_article",
+  "result": false
+ }
+]

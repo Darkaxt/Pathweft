@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://pixabay.com/photos/sunset-beach-12345/", "result": true },
+  { "name": "list", "call": "list", "url": "https://pixabay.com/photos/sunset-beach-12345/",
+    "web": [{ "method": "GET", "url": "https://pixabay.com/photos/sunset-beach-12345/", "status": 200, "text": "<title>Sunset Beach - Free photo on Pixabay</title><img srcset=\"https://cdn.pixabay.com/photo/sunset.jpg 1x\">" }],
+    "result": { "files": [{ "name": "Sunset Beach.jpg", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://pixabay.com/photos/sunset-beach-12345/",
+    "web": [{ "method": "GET", "url": "https://pixabay.com/photos/sunset-beach-12345/", "status": 200, "text": "<title>Sunset Beach - Free photo on Pixabay</title><img srcset=\"https://cdn.pixabay.com/photo/sunset.jpg 1x\">" }],
+    "result": { "url": "https://cdn.pixabay.com/photo/sunset.jpg", "name": "Sunset Beach.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://pixabay.com/photos/missing-99999/",
+    "web": [{ "method": "GET", "url": "https://pixabay.com/photos/missing-99999/", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://pixabay.com/photos/unk-88888/",
+    "web": [{ "method": "GET", "url": "https://pixabay.com/photos/unk-88888/", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Pixabay did not give a download link" } }
+]

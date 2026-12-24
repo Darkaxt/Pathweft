@@ -1,0 +1,79 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://www.furaffinity.net/view/12345/",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://www.furaffinity.net/view/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.furaffinity.net/view/12345/",
+    "status": 200,
+    "text": "<div class=\"download fullsize\"><a href=\"//d.furaffinity.net/art/u/12345_art.png\">DL</a></div>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "12345_art.png",
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://www.furaffinity.net/view/12345/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.furaffinity.net/view/12345/",
+    "status": 200,
+    "text": "<div class=\"download fullsize\"><a href=\"//d.furaffinity.net/art/u/12345_art.png\">DL</a></div>"
+   }
+  ],
+  "result": {
+   "url": "https://d.furaffinity.net/art/u/12345_art.png",
+   "name": "12345_art.png"
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://www.furaffinity.net/view/99999/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.furaffinity.net/view/99999/",
+    "status": 200,
+    "text": "<title>System Error</title> The submission you are trying to find is not in our database."
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://www.furaffinity.net/view/88888/",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.furaffinity.net/view/88888/",
+    "status": 200,
+    "text": "<html>Other</html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "FurAffinity did not give a download link"
+  }
+ }
+]
