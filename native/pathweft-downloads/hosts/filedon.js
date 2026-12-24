@@ -27,7 +27,7 @@ function parsePage(page) {
   }
   if (comp === "public/maintenance") throw pw.retry(1800, "Maintenance");
   if (GONE_COMPONENTS.has(comp)) throw pw.gone();
-  if (comp !== "public/view") throw pw.gone();
+  if (comp !== "public/view") throw pw.error("Filedon did not answer as expected");
   const file = props.sharing?.files ?? props.files;
   if (!file) throw pw.gone();
   if (file.status && String(file.status).toLowerCase() !== "active") throw pw.gone();

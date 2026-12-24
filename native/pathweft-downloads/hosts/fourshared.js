@@ -96,7 +96,8 @@ host({
           const ttt =
             res.text.match(/ var c = (\d+);/i)?.[1] ??
             res.text.match(/id="downloadDelayTimeSec"\s+class="sec(?: alignCenter light-blue)?">(\d+)<\/div>/i)?.[1];
-          const sec = Math.min(600, ttt ? Number(ttt) : 20);
+          const sec = ttt ? Number(ttt) : 20;
+          if (sec > 600) throw pw.retry(sec, `4shared: wait ${sec} s`);
           if (sec > 0) await pw.wait(sec, `4shared: ${sec} s`);
         }
       } else {

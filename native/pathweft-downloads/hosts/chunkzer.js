@@ -68,7 +68,8 @@ host({
       }
       if (j?.wait) {
         ticket = String(j.wait.ticket ?? "");
-        const sec = Math.min(600, Math.ceil(Number(j.wait.ms ?? 0) / 1000));
+        const sec = Math.ceil(Number(j.wait.ms ?? 0) / 1000);
+        if (sec > 600) throw pw.retry(sec, `Chunkzer: wait ${sec} s`);
         if (sec > 0) await pw.wait(sec, `Chunkzer: ${sec} s`);
         continue;
       }

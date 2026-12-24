@@ -18,5 +18,11 @@
     "error": { "kind": "gone" } },
   { "name": "unknown", "call": "direct", "url": "https://swiftuploads.com/unk123/file",
     "web": [{ "method": "GET", "url": "https://swiftuploads.com/unk123/file", "status": 200, "text": "<html>Other</html>" }],
-    "error": { "kind": "error", "text": "Swiftuploads did not give a download link" } }
+    "error": { "kind": "error", "text": "Swiftuploads did not give a download link" } },
+  { "name": "direct unknown captcha rejected", "call": "direct", "url": "https://swiftuploads.com/abc123/file",
+    "web": [
+      { "method": "GET", "url": "https://swiftuploads.com/abc123/file", "status": 200, "text": "<span class=\"text-break h3\">sample.zip</span><form method=\"POST\" action=\"/abc123/s1\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>" },
+      { "method": "POST", "url": "https://swiftuploads.com/abc123/s1", "form": { "method": "free" }, "status": 200, "text": "<script>const downloadConfig = {\"captcha\":1} </script><form id=\"down_2Form\" method=\"POST\" action=\"/abc123/s2\"></form>" }
+    ],
+    "error": { "kind": "error", "text": "Swiftuploads uses a check that Pathweft cannot show" } }
 ]

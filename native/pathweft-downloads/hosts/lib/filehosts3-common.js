@@ -57,7 +57,8 @@ function directFail(res, name, isGone) {
 }
 
 async function handleCaptcha(html, form, pageUrl, name) {
-  const scope = form?.html ?? "";
+  if (!form) throw pw.error(`${name} did not give a download link`);
+  const scope = form.html ?? "";
   const full = String(html ?? "");
   if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(scope) || /cf-turnstile/i.test(full)) {
     const siteKey = scope.match(/data-sitekey=["']([^"']+)["']/i)?.[1] ?? full.match(/data-sitekey=["']([^"']+)["']/i)?.[1];

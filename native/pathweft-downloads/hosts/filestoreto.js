@@ -65,7 +65,8 @@ host({
     let form2 = pw.forms(res.text).find(f => />\s*Download starten\s*<\/button>/i.test(f.html));
     if (form2) {
       const waitStr = res.text.match(/data-wait="(\d+)"/i)?.[1];
-      const sec = Math.min(600, waitStr ? Number(waitStr) : 10);
+      const sec = waitStr ? Number(waitStr) : 10;
+      if (sec > 600) throw pw.retry(sec, `Filestore.to: wait ${sec} s`);
       if (sec > 0) await pw.wait(sec, `Filestore.to: ${sec} s`);
       res = await pw.post(form2.action ? c.absUrl(form2.action, res.url) : res.url, form2.fields, { headers: { Referer: res.url } });
       checkErrors(res);

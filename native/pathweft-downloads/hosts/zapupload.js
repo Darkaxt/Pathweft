@@ -38,11 +38,14 @@ host({
     const form2 = forms2.find(f => f.id === "down_2Form") ?? (forms2.length === 1 ? forms2[0] : null);
     if (!form2) throw pw.error("Zapupload did not give a download link");
     const cfgRaw = res.text.match(/const downloadConfig = (\{[\s\S]*?\})\s+/)?.[1];
-    if (cfgRaw) {
-      const cfg = c.jsonParse(cfgRaw, "Zapupload");
-      if (Number(cfg?.captcha) === 1 && String(cfg?.captcha_type ?? "").toLowerCase() !== "minigame") {
-        await c.handleCaptcha(res.text, form2, res.url, "Zapupload");
+    if (!cfgRaw) throw pw.error("Zapupload did not give a download link");
+    const cfg = c.jsonParse(cfgRaw, "Zapupload");
+    if (Number(cfg?.captcha) === 1) {
+      if (String(cfg?.captcha_type ?? "").toLowerCase() === "minigame") {
+        throw pw.error("Zapupload uses a check that Pathweft cannot show");
       }
+      const ok = await c.handleCaptcha(res.text, form2, res.url, "Zapupload");
+      if (!ok) throw pw.error("Zapupload uses a check that Pathweft cannot show");
     }
     res = await pw.post(form2.action ? c.absUrl(form2.action, res.url) : res.url, form2.fields, { headers: { Referer: res.url } });
     c.checkStatus(res, "Zapupload");

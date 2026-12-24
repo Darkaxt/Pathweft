@@ -50,7 +50,8 @@ host({
     const waitStr =
       res.text.match(/var\s*seconds\s*=\s*(\d+)\s*;/i)?.[1] ??
       res.text.match(/class\s*=\s*"download-timer-seconds[^"]*"\s*>\s*(\d+)/i)?.[1];
-    const waitSec = Math.min(600, (waitStr ? Number(waitStr) : 5) + 3);
+    const waitSec = (waitStr ? Number(waitStr) : 5) + 3;
+    if (waitSec > 600) throw pw.retry(waitSec, `UploadHaven: wait ${waitSec} s`);
     await pw.wait(waitSec, `UploadHaven: ${waitSec} s`);
     const action = form.action ? c.absUrl(form.action, res.url) : res.url;
     res = await pw.post(action, form.fields, { headers: { Referer: res.url } });

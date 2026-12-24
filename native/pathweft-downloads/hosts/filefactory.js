@@ -97,7 +97,8 @@ host({
       throw pw.retry(300, String(j.error));
     }
     if (j?.waitTicket) {
-      const waitSec = Math.min(600, Math.max(0, Number(j.waitSeconds ?? 0)));
+      const waitSec = Math.max(0, Number(j.waitSeconds ?? 0));
+      if (waitSec > 600) throw pw.retry(waitSec, `FileFactory: wait ${waitSec} s`);
       if (waitSec > 0) await pw.wait(waitSec, `FileFactory: ${waitSec} s`);
       body.waitTicket = j.waitTicket;
       post = await pw.post("https://www.filefactory.com/api/download/initiate", null, { json: body, headers: { Referer: res.url } });
