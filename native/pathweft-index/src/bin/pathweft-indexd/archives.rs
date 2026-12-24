@@ -12,7 +12,10 @@
 
 use crate::content::{self, below, extension, fold, normalize, now, same, under};
 use crate::log::{info, warning};
-use crate::state::{Kind, Service};
+use crate::config::FolderRoot;
+use crate::scan::Impersonation;
+use crate::state::{Kind, Service, Slot};
+use pathweft_index::ffi::{wide, GetDriveTypeW, Handle, DRIVE_FIXED, DRIVE_REMOVABLE};
 use pathweft_index::protocol::{ArchiveCommit, ArchiveEntry, ArchiveSum, ContentScope, Stamp};
 use pathweft_index::query::{ArchiveDetail, ArchiveDetails};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -167,7 +170,6 @@ pub struct ArchiveStore {
     mem: RwLock<Mem>,
     file: Option<PathBuf>,
     loaded: AtomicBool,
-    poke: AtomicBool,
 }
 
 /// The state an archive has by its listing and what the name index shows.
@@ -239,7 +241,6 @@ impl ArchiveStore {
             mem: RwLock::new(Mem::new()),
             file: file.map(Path::to_path_buf),
             loaded: AtomicBool::new(false),
-            poke: AtomicBool::new(true),
         })
     }
 
@@ -257,10 +258,6 @@ impl ArchiveStore {
     /// with the name index once.
     pub fn loaded(&self) -> bool {
         self.loaded.load(Ordering::Relaxed)
-    }
-
-    pub fn poke(&self) {
-        self.poke.store(true, Ordering::Relaxed);
     }
 
     /// Fills `mem` from the database at start.
@@ -814,8 +811,43 @@ impl ArchiveDetails for ArchiveStore {
 
 // ---------------------------------------------------------------- service side
 
+/// Whether archives on the folder root at `path` may be listed (IDX-22): only
+/// a drive that Windows gives its owner as a local disk, as Google Drive is.
+/// Network shares and Tresorit, whose drive is a network one, are left out.
+pub fn local_root(token: &Handle, path: &str) -> bool {
+    let b = path.as_bytes();
+    if b.len() < 2 || b[1] != b':' {
+        return false;
+    }
+    let Some(_imp) = Impersonation::begin(token) else { return false };
+    matches!(unsafe { GetDriveTypeW(wide(&format!("{}\\", &path[..2])).as_ptr()) }, DRIVE_FIXED | DRIVE_REMOVABLE)
+}
+
+/// Gives every indexed volume and local folder root its scope: what is inside
+/// archives follows the name index. `local` says whether a folder root is on
+/// a local disk; one whose owner has not signed in yet waits.
+fn follow_index(store: &ArchiveStore, slots: &[Arc<Slot>], local: impl Fn(&FolderRoot) -> bool) -> Result<(), String> {
+    let known = store.scopes()?;
+    for slot in slots {
+        let covered = known.iter().any(|s| same(&slot.name, &s.path) || under(&slot.name, &s.path));
+        let wanted = !covered
+            && match &slot.kind {
+                Kind::Ntfs => true,
+                Kind::Folder(root) => local(root),
+            };
+        if wanted {
+            info!("archives: {}", store.scope_add(&slot.name)?);
+        }
+    }
+    Ok(())
+}
+
 /// Compares every scope with the name index.
 pub fn reconcile_all(svc: &Service, store: &ArchiveStore) {
+    let local = |root: &FolderRoot| svc.tokens.get(&root.owner).is_some_and(|t| local_root(&t, &root.path));
+    if let Err(e) = follow_index(store, &svc.all(), local) {
+        warning!("{e}");
+    }
     let scopes: Vec<String> = match store.scopes() {
         Ok(s) => s.into_iter().map(|s| s.path).collect(),
         Err(e) => return warning!("{e}"),
@@ -839,8 +871,8 @@ pub fn reconcile_all(svc: &Service, store: &ArchiveStore) {
     }
 }
 
-/// Loads the entries, then reconciles every minute, when asked and as soon as
-/// a store becomes ready.
+/// Loads the entries, then reconciles every minute and as soon as a store
+/// becomes ready.
 pub fn run(svc: Arc<Service>) {
     let Some(store) = &svc.archives else { return };
     if let Err(e) = store.load(|| svc.stopping()) {
@@ -851,7 +883,7 @@ pub fn run(svc: Arc<Service>) {
     while !svc.stopping() {
         let ready = content::ready_slots(&svc);
         let misplaced = last.is_none_or(|t| t.elapsed() >= MISPLACED) && store.mem().misplaced.swap(false, Ordering::Relaxed);
-        if store.poke.swap(false, Ordering::Relaxed) || misplaced || last.is_none_or(|t| t.elapsed() >= RECONCILE) || ready.iter().any(|id| !seen.contains(id)) {
+        if misplaced || last.is_none_or(|t| t.elapsed() >= RECONCILE) || ready.iter().any(|id| !seen.contains(id)) {
             reconcile_all(&svc, store);
             if let Err(e) = store.clean() {
                 warning!("{e}");

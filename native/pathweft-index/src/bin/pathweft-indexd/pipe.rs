@@ -415,6 +415,10 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
             }
             if let (Some(removed), Kind::Folder(root)) = (svc.remove_slot(&name), &slot.kind) {
                 scan::forget(svc, &removed, root);
+                // An error only says that it had no archive scope of its own.
+                if let Some(Ok(n)) = svc.archives.as_ref().map(|a| a.scope_remove(&name)) {
+                    info!("archives {name}: {n} purged with the folder");
+                }
             }
             svc.config.lock().unwrap_or_else(PoisonError::into_inner).folders.retain(|f| !scan::root_name(&f.path).eq_ignore_ascii_case(&name));
             if let Err(e) = svc.save_config() {
@@ -436,9 +440,7 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
                 None => Response::failure(format!("{target} is not indexed")),
             }
         }
-        req @ (Request::ArchiveScopeAdd { .. }
-        | Request::ArchiveScopeRemove { .. }
-        | Request::ArchiveScopePause { .. }
+        req @ (Request::ArchiveScopePause { .. }
         | Request::ArchiveScopes
         | Request::ArchiveNext { .. }
         | Request::ArchiveBegin { .. }
@@ -469,40 +471,10 @@ fn archives(svc: &Service) -> Result<&ArchiveStore, String> {
     })
 }
 
-/// Whether archives on the folder root at `path` may be listed (IDX-22): only
-/// a drive that Windows gives the owner as a local disk, as Google Drive is.
-/// Network shares and Tresorit, whose drive is a network one, are refused.
-pub fn local_root(client: &ClientToken, path: &str) -> bool {
-    let b = path.as_bytes();
-    if b.len() < 2 || b[1] != b':' {
-        return false;
-    }
-    let Some(_imp) = scan::Impersonation::begin(&client.token) else { return false };
-    matches!(unsafe { GetDriveTypeW(wide(&format!("{}\\", &path[..2])).as_ptr()) }, DRIVE_FIXED | DRIVE_REMOVABLE)
-}
-
 /// The archive ops (SPEC IDX-22, IDX-23, protocol 3).
 fn archive_op(svc: &Arc<Service>, client: &ClientToken, a: &ArchiveStore, req: Request) -> Result<Response, String> {
     let ok = Response { ok: true, ..Default::default() };
     Ok(match req {
-        Request::ArchiveScopeAdd { path } => {
-            let (slots, refs) = svc.snapshot();
-            if query::resolve_paths(&refs, &[path.clone()], true)[0].is_none() {
-                return Err(format!("{path} is not an indexed folder"));
-            }
-            let root = content::covering(&slots, path.trim_end_matches('\\'));
-            if root.is_some_and(|s| matches!(s.kind, Kind::Folder(_))) && !local_root(client, &path) {
-                return Err(format!("{path}: archives on network shares and network drives are not listed"));
-            }
-            info!("archive scope: {}", a.scope_add(&path)?);
-            a.poke();
-            ok
-        }
-        Request::ArchiveScopeRemove { path } => {
-            let n = a.scope_remove(&path)?;
-            info!("archive scope removed: {path} ({n} archives purged)");
-            ok
-        }
         Request::ArchiveScopePause { path, paused } => {
             a.scope_pause(&path, paused)?;
             info!("archive scope {path} {}", if paused { "paused" } else { "resumed" });

@@ -10,7 +10,7 @@
 //! pwindex rescan TARGET                         (a drive letter or a folder root)
 //! pwindex content status|scopes|add PATH|remove PATH|state FOLDER
 //! pwindex content work [--version N]            (reference plain-text worker)
-//! pwindex archives status|scopes|add PATH|remove PATH|pause PATH|resume PATH|state FOLDER
+//! pwindex archives status|scopes|pause PATH|resume PATH|state FOLDER
 //! pwindex archives work [--version N]           (reference zip lister)
 //! pwindex bench EXPR [--runs N] [--count N]
 //! pwindex churn --dir DIR [--seconds S] [--files N] [--query Q] [--es [PATH]]
@@ -416,15 +416,13 @@ mod cli {
                 }
                 Ok(())
             }
-            "add" => call(pipe, &Request::ArchiveScopeAdd { path: arg(a)? }).map(|_| println!("added")),
-            "remove" => call(pipe, &Request::ArchiveScopeRemove { path: arg(a)? }).map(|_| println!("removed")),
             "pause" | "resume" => call(pipe, &Request::ArchiveScopePause { path: arg(a)?, paused: sub == "pause" }).map(|_| println!("{sub}d")),
             "state" => {
                 println!("{}", serde_json::to_string_pretty(&call(pipe, &Request::ArchiveState { folder: arg(a)? })?.archives).unwrap());
                 Ok(())
             }
             "work" => list_archives(pipe, a.num("--version", 1)),
-            _ => Err("archives status | scopes | add PATH | remove PATH | pause PATH | resume PATH | state FOLDER | work [--version N]".into()),
+            _ => Err("archives status | scopes | pause PATH | resume PATH | state FOLDER | work [--version N]".into()),
         }
     }
 
@@ -773,7 +771,7 @@ mod cli {
   pwindex rescan TARGET                         (a drive letter or a folder root)
   pwindex content status|scopes|add PATH|remove PATH|state FOLDER
   pwindex content work [--version N]            (reference plain-text worker)
-  pwindex archives status|scopes|add PATH|remove PATH|pause PATH|resume PATH|state FOLDER
+  pwindex archives status|scopes|pause PATH|resume PATH|state FOLDER
   pwindex archives work [--version N]           (reference zip lister)
   pwindex bench EXPR [--runs N] [--count N]
   pwindex churn --dir DIR [--seconds S] [--files N] [--query Q] [--es [PATH]]

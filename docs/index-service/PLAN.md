@@ -46,7 +46,8 @@ is recorded in SPEC.md.
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274, corrected in 1.1.276 |
 | IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
-| IS17 | PLANNED (download measured; the pass itself waits for IS16's installed check) | – | – | IS17 record below |
+| IS17 | PLANNED (download measured; the pass starts by itself with IS19) | – | – | IS17 record below |
+| IS19 archives everywhere | ACTIVE: verified on a private instance; the application's settings page and the installed check are left | IDX-22 | unit tests, private console instance, installed check | IS19 record |
 | IS18 names that differ only in case | ACTIVE: verified on private instances; installed check after the next release | IDX-03 | unit tests, replay beside the released service, installed check | IS18 record |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
@@ -180,6 +181,39 @@ their exact size.
 Found on the way (IS18): on a network share a new tree had fewer entries than the
 one before it. The first reading, that folders the scan could not list had lost
 their contents, was wrong: see the IS18 record.
+
+## IS19 record (2026-12-24): archives follow the name index
+
+Owner, 2026-12-24: "I don't think archive search per folder makes sense. The content
+indexing made sense, but the archives are just paths following the same general
+logic".
+
+Source: `follow_index` in `archives.rs` gives every indexed volume and local folder
+root its scope before each comparison with the name index; removing a folder root
+removes its lists. `archive_scope_add` and `archive_scope_remove` are gone from the
+protocol, the pipe and `pwindex`. Pausing a scope stays.
+
+Rulings:
+- the drive type is asked with the token of the folder root's owner - the same rule
+  as before, so Tresorit and network shares stay out - a root waits until its owner
+  has connected once;
+- no protocol number of its own - the application and the service are installed
+  together - an older application's switch would answer with an error;
+- the Google Drive pass (IS17) starts by itself after the local volumes, so its
+  download is compared with the measurement while it runs, not before.
+
+Gate: ticket cd67ea46 attempt 1 (unit tests) passed; an unused method was removed
+afterwards, so ticket abf8414a (renewed from it) ran both again: attempts 1 (63
+library, 69 service, 3 ignored) and 2 (release build) passed.
+
+End to end (release build, private console instance, reference lister): the archives
+of a newly indexed folder were queued within 3 s without any scope op and their
+entries found after listing; a pause outlasted a restart; removing the folder
+removed its lists. With a second root of 300,000 entries the idle service used
+0.06 s of processor time in a minute, comparisons included.
+
+Not verified: NTFS volumes and Google Drive outside the unit test, and the installed
+service.
 
 ## IS18 record (2026-12-24): names that differ only in case
 
