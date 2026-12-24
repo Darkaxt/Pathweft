@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://wrzuta.net/file/0123456789abcdefghij", "result": true },
+  { "name": "list", "call": "list", "url": "https://wrzuta.net/file/0123456789abcdefghij",
+    "web": [{ "method": "GET", "url": "https://api.wrzuta.net/apiJD2/link.php?link=https%3A%2F%2Fwrzuta.net%2Ffile%2F0123456789abcdefghij", "status": 200, "text": "{\"status\":\"ok\",\"FileName\":\"sample.zip\",\"size\":\"3 MB\"}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct with turnstile", "call": "direct", "url": "https://wrzuta.net/file/0123456789abcdefghij",
+    "web": [
+      { "method": "GET", "url": "https://wrzuta.net/file/0123456789abcdefghij", "status": 200, "text": "<h6>sample.zip</h6><form method=\"POST\" action=\"/dl\"><input type=\"hidden\" name=\"download_file\" value=\"1\"><div class=\"cf-turnstile\" data-sitekey=\"WK1\"></div></form>" },
+      { "method": "POST", "url": "https://wrzuta.net/dl", "form": { "download_file": "1", "cf-turnstile-response": "WTOK" }, "status": 302, "headers": { "location": "https://cdn.wrzuta.net/sample.zip" }, "text": "" }
+    ],
+    "captcha": "WTOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "WK1" }],
+    "result": { "url": "https://cdn.wrzuta.net/sample.zip", "name": "sample.zip" } },
+  { "name": "gone", "call": "direct", "url": "https://wrzuta.net/file/deadbeefdeadbeefdead",
+    "web": [{ "method": "GET", "url": "https://wrzuta.net/file/deadbeefdeadbeefdead", "status": 200, "text": "<h1>Strona nie istnieje</h1>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://wrzuta.net/file/11111111111111111111",
+    "web": [{ "method": "GET", "url": "https://wrzuta.net/file/11111111111111111111", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Account required to download this file" } }
+]

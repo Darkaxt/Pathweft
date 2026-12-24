@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://sta.sh/0abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://sta.sh/0abc123",
+    "web": [{ "method": "GET", "url": "https://sta.sh/0abc123", "status": 200, "text": "<meta property=\"og:title\" content=\"sample.png\"><meta property=\"og:image\" content=\"https://images-wixmp.com/sample.png\">" }],
+    "result": { "files": [{ "name": "sample.png", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://sta.sh/0abc123",
+    "web": [{ "method": "GET", "url": "https://sta.sh/0abc123", "status": 200, "text": "<meta property=\"og:title\" content=\"sample.png\"><meta property=\"og:image\" content=\"https://images-wixmp.com/sample.png\">" }],
+    "result": { "url": "https://images-wixmp.com/sample.png", "name": "sample.png" } },
+  { "name": "gone", "call": "direct", "url": "https://sta.sh/0dead123",
+    "web": [{ "method": "GET", "url": "https://sta.sh/0dead123", "status": 200, "text": "<p>The page you wanted to visit doesn't exist</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://sta.sh/0unk123",
+    "web": [{ "method": "GET", "url": "https://sta.sh/0unk123", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Sta.sh did not give a download link" } }
+]

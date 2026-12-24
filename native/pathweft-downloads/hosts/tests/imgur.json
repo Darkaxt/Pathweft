@@ -1,0 +1,86 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://imgur.com/download/AbCdE12",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://imgur.com/download/AbCdE12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://imgur.com/AbCdE12",
+    "status": 200,
+    "text": "<html><link rel=\"alternate\" type=\"application/json+oembed\" href=\"https://api.imgur.com/oembed.json\" title=\"Funny Cat - Imgur\"><meta property=\"og:image\" content=\"https://i.imgur.com/AbCdE12.jpg?fb\"></html>"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "Funny Cat_AbCdE12.jpg",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://imgur.com/download/AbCdE12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://imgur.com/AbCdE12",
+    "status": 200,
+    "text": "<html><script>window.postDataJSON=\"{\\\"media\\\":[{\\\"url\\\":\\\"https://i.imgur.com/AbCdE12.png\\\",\\\"size\\\":204800,\\\"metadata\\\":{\\\"title\\\":\\\"Funny Cat\\\"}}]}\"</script></html>"
+   }
+  ],
+  "result": {
+   "url": "https://i.imgur.com/AbCdE12.png",
+   "name": "Funny Cat_AbCdE12.png"
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://imgur.com/download/NoSuch1",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://imgur.com/NoSuch1",
+    "status": 404,
+    "text": "Not Found"
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://imgur.com/download/Empty12",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://imgur.com/Empty12",
+    "status": 200,
+    "text": "<html><link rel=\"alternate\" type=\"application/json+oembed\" href=\"https://api.imgur.com/oembed.json\"><body>No image</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "Imgur did not give a download link"
+  }
+ },
+ {
+  "name": "an ordinary page is not a file: privacy",
+  "call": "takes",
+  "url": "https://imgur.com/privacy",
+  "result": false
+ }
+]

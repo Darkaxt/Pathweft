@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://bato.to/areader?id=abc123&p=1", "result": true },
+  { "name": "list", "call": "list", "url": "https://bato.to/areader?id=abc123&p=1",
+    "web": [{ "method": "GET", "url": "https://bato.to/areader?id=abc123&p=1", "status": 200, "text": "<script>document.title = 'Ch1 | Batoto!';</script><img src=\"https://img.bato.to/comics/2026/01/01/a/read123/p1.jpg\">" }],
+    "result": { "files": [{ "name": "Ch1.jpg", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://bato.to/areader?id=abc123&p=1",
+    "web": [{ "method": "GET", "url": "https://bato.to/areader?id=abc123&p=1", "status": 200, "text": "<script>document.title = 'Ch1 | Batoto!';</script><img src=\"https://img.bato.to/comics/2026/01/01/a/read123/p1.jpg\">" }],
+    "result": { "url": "https://img.bato.to/comics/2026/01/01/a/read123/p1.jpg", "name": "Ch1.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://bato.to/areader?id=dead123&p=1",
+    "web": [{ "method": "GET", "url": "https://bato.to/areader?id=dead123&p=1", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://bato.to/areader?id=unk123&p=1",
+    "web": [{ "method": "GET", "url": "https://bato.to/areader?id=unk123&p=1", "status": 200, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Bato.to did not give a download link" } }
+]

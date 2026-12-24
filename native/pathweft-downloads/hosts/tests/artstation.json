@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg", "result": true },
+  { "name": "list", "call": "list", "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg",
+    "web": [{ "method": "GET", "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg", "status": 200, "headers": { "content-type": "image/jpeg", "content-length": "8192" }, "text": "" }],
+    "result": { "files": [{ "name": "art.jpg", "size": 8192, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg",
+    "web": [{ "method": "GET", "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg", "status": 200, "headers": { "content-type": "image/jpeg" }, "text": "" }],
+    "result": { "url": "https://cdna.artstation.com/p/assets/images/001/art.jpg", "name": "art.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://cdna.artstation.com/p/assets/images/001/missing.jpg",
+    "web": [{ "method": "GET", "url": "https://cdna.artstation.com/p/assets/images/001/missing.jpg", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://cdna.artstation.com/p/assets/images/001/unk.jpg",
+    "web": [{ "method": "GET", "url": "https://cdna.artstation.com/p/assets/images/001/unk.jpg", "status": 200, "headers": { "content-type": "text/html" }, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "ArtStation did not give a download link" } }
+]

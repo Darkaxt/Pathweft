@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.flickr.com/photos/someone/51234567890", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.flickr.com/photos/someone/51234567890",
+    "web": [{ "method": "GET", "url": "https://www.flickr.com/photos/someone/51234567890", "status": 200, "text": "<script>modelExport: {\"photo-models\":[{\"title\":\"Sunset\",\"sizes\":{\"l\":{\"width\":1024,\"url\":\"//live.staticflickr.com/65535/51234567890_l.jpg\"},\"o\":{\"width\":4000,\"url\":\"//live.staticflickr.com/65535/51234567890_o.jpg\"}}}]}, auth: {}</script>" }],
+    "result": { "files": [{ "name": "Sunset_51234567890.jpg", "size": null, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.flickr.com/photos/someone/51234567890",
+    "web": [{ "method": "GET", "url": "https://www.flickr.com/photos/someone/51234567890", "status": 200, "text": "<script>modelExport: {\"photo-models\":[{\"title\":\"Sunset\",\"sizes\":{\"l\":{\"width\":1024,\"url\":\"//live.staticflickr.com/65535/51234567890_l.jpg\"},\"o\":{\"width\":4000,\"url\":\"//live.staticflickr.com/65535/51234567890_o.jpg\"}}}]}, auth: {}</script>" }],
+    "result": { "url": "https://live.staticflickr.com/65535/51234567890_o.jpg", "name": "Sunset_51234567890.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://www.flickr.com/photos/someone/99999999999",
+    "web": [{ "method": "GET", "url": "https://www.flickr.com/photos/someone/99999999999", "status": 404, "text": "Page Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.flickr.com/photos/someone/51234567891",
+    "web": [{ "method": "GET", "url": "https://www.flickr.com/photos/someone/51234567891", "status": 200, "text": "<html><body>Nothing here</body></html>" }],
+    "error": { "kind": "error", "text": "Flickr did not give a download link" } }
+]

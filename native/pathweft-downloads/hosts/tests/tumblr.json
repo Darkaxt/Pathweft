@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg", "result": true },
+  { "name": "list", "call": "list", "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg",
+    "web": [{ "method": "GET", "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg", "status": 200, "headers": { "content-type": "image/jpeg", "content-length": "2048" }, "text": "" }],
+    "result": { "files": [{ "name": "tumblr_123.jpg", "size": 2048, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg",
+    "web": [{ "method": "GET", "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg", "status": 200, "headers": { "content-type": "image/jpeg" }, "text": "" }],
+    "result": { "url": "https://64.media.tumblr.com/abc/tumblr_123.jpg", "name": "tumblr_123.jpg" } },
+  { "name": "gone", "call": "direct", "url": "https://64.media.tumblr.com/abc/missing.jpg",
+    "web": [{ "method": "GET", "url": "https://64.media.tumblr.com/abc/missing.jpg", "status": 404, "text": "Not Found" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://64.media.tumblr.com/abc/unk.jpg",
+    "web": [{ "method": "GET", "url": "https://64.media.tumblr.com/abc/unk.jpg", "status": 200, "headers": { "content-type": "text/html" }, "text": "<html>Other</html>" }],
+    "error": { "kind": "error", "text": "Tumblr did not give a download link" } }
+]
