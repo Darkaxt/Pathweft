@@ -224,6 +224,10 @@ impl Api {
                     Err(e) => json!({ "ok": false, "message": e.message }),
                 },
             }),
+            "pathweft.torboxSites" => {
+                let account = self.links.torbox_account().ok_or("No key saved")?;
+                Ok(json!(self.links.torbox_sites(&account).await.map_err(|e| e.message)?))
+            }
             _ => Err(UNKNOWN.into()),
         }
     }

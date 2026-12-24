@@ -80,7 +80,7 @@ internal sealed partial class DownloadsSettingsView
         public string AccessibleName => string.Join(", ", new[] { Name, Sites != null ? Sites + " sites" : "", Version != null ? "version " + Version : "", From }.Where(t => t.Length > 0));
     }
 
-    static DataTemplate HostCell(string property, string red = null)
+    internal static DataTemplate HostCell(string property, string red = null)
     {
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding(property));

@@ -158,12 +158,22 @@ pub struct Request {
 #[derive(Debug, Clone, Default)]
 pub struct TorBoxScope {
     pub domains: Vec<String>,
+    /// Video and music sites (DL-33): their pages go to TorBox when Pathweft finds no file itself.
+    pub streams: Vec<String>,
     pub torrents: bool,
 }
 
 impl TorBoxScope {
     fn has(&self, url: &Url) -> bool {
-        let domains: Vec<&str> = self.domains.iter().map(String::as_str).collect();
+        Self::among(&self.domains, url)
+    }
+
+    fn has_stream(&self, url: &Url) -> bool {
+        Self::among(&self.streams, url)
+    }
+
+    fn among(domains: &[String], url: &Url) -> bool {
+        let domains: Vec<&str> = domains.iter().map(String::as_str).collect();
         hosts::on(url, &domains) && url.path().len() > 1
     }
 }
@@ -178,6 +188,17 @@ struct Crawl {
 
 impl Crawl {
     async fn look(&self, item: Item) -> Outcome {
+        let stream = (item.explicit && Url::parse(&item.url).is_ok_and(|u| self.torbox.has_stream(&u)))
+            .then(|| Found { kind: Kind::TorBoxOnly, name: text::name_of(&item.url), torbox: true, ..item.found() });
+        let out = self.open(item).await;
+        match (stream, out.found.as_slice()) {
+            // Nothing Pathweft can fetch itself: TorBox knows the site.
+            (Some(s), [f]) if out.next.is_empty() && f.kind == Kind::Direct && f.state == State::Unknown && f.detail.as_deref() != Some("Sign-in saved") => Outcome { found: vec![s], next: Vec::new() },
+            _ => out,
+        }
+    }
+
+    async fn open(&self, item: Item) -> Outcome {
         if item.url.starts_with("magnet:") {
             return Outcome { found: vec![self.magnet(&item)], next: Vec::new() };
         }
@@ -288,7 +309,7 @@ impl Crawl {
                 return Outcome { found: vec![f], next: Vec::new() };
             }
             Err(e) => {
-                let f = Found { kind: Kind::Host(host.id()), name: text::name_of(&item.url), detail: Some(e.to_string()), torbox: self.torbox.has(url), ..item.found() };
+                let f = Found { kind: Kind::Host(host.id()), name: text::name_of(&item.url), detail: Some(e.to_string()), torbox: self.torbox.has(url) || self.torbox.has_stream(url), ..item.found() };
                 return Outcome { found: vec![f], next: Vec::new() };
             }
         };
@@ -296,7 +317,7 @@ impl Crawl {
         let join = |more: &[String]| item.folder.iter().chain(more).cloned().collect::<Vec<_>>();
         let mut out = Outcome::default();
         for (i, f) in list.files.into_iter().enumerate() {
-            let torbox = Url::parse(&f.page).is_ok_and(|u| self.torbox.has(&u));
+            let torbox = Url::parse(&f.page).is_ok_and(|u| self.torbox.has(&u) || self.torbox.has_stream(&u));
             out.found.push(Found {
                 kind: Kind::Host(host.id()),
                 name: f.name,
@@ -860,11 +881,24 @@ pub mod tests {
     #[tokio::test]
     async fn torbox_takes_magnets_and_its_hosts() {
         let hash = "0123456789abcdef0123456789abcdef01234567";
-        let scope = TorBoxScope { domains: vec!["rapid.example".into()], torrents: true };
+        let scope = TorBoxScope { domains: vec!["rapid.example".into()], torrents: true, ..Default::default() };
         let v = resolve(Pages::new([]), text_request(&format!("magnet:?xt=urn:btih:{hash}&dn=My+Film&xl=99 https://www.rapid.example/file/1/a.rar")), scope).await;
         let l: Vec<&Value> = v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).collect();
         assert_eq!((l[0]["name"].as_str(), l[0]["torbox"].as_str(), l[0]["size"].as_u64()), (Some("My Film"), Some("cached"), Some(99)));
         assert_eq!((l[1]["name"].as_str(), l[1]["torbox"].as_str()), (Some("a.rar"), Some("yes")));
+    }
+
+    #[tokio::test]
+    async fn torbox_takes_a_video_page_only_when_it_has_no_file() {
+        let scope = TorBoxScope { streams: vec!["tube.example".into()], ..Default::default() };
+        let web = Pages::new([
+            ("https://tube.example/watch/1", 200, "<html><title>A film</title><p>player</p></html>"),
+            ("https://tube.example/files", 200, "<html><a href=\"/a.zip\">a</a></html>"),
+        ]);
+        let v = resolve(web, text_request("https://tube.example/watch/1 https://tube.example/files"), scope).await;
+        let l: Vec<&Value> = v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).collect();
+        let of = |end: &str| l.iter().find(|x| x["url"].as_str().unwrap().ends_with(end)).map(|x| x["torbox"].as_str().unwrap().to_string());
+        assert_eq!((of("/watch/1").as_deref(), of("/a.zip").as_deref(), l.len()), (Some("yes"), Some("no"), 2));
     }
 
     #[tokio::test]

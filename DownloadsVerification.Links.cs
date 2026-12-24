@@ -166,7 +166,10 @@ internal static partial class DownloadsVerification
             switch (path["/v1/api".Length..])
             {
                 case "/user/me": data = new { plan = 2 }; break;
-                case "/webdl/hosters": data = new[] { new { name = "Fixture host", domains = new[] { "rapid-fixture.example" }, status = true, type = "hoster" } }; break;
+                case "/webdl/hosters": data = new object[] { new { name = "Fixture host", domains = new[] { "rapid-fixture.example" }, status = true, type = "hoster", note = "Links requiring login will not work.", daily_link_limit = 50, daily_link_used = 2, daily_bandwidth_limit = 1L << 40, daily_bandwidth_used = 0 },
+                    new { name = "Closed host", domains = new[] { "closed-fixture.example" }, status = false, type = "hoster", note = (string)null, daily_link_limit = 0, daily_link_used = 0 },
+                    new { name = "Busy host", domains = new[] { "busy-fixture.example" }, status = true, type = "hoster", daily_link_limit = 10, daily_link_used = 12 },
+                    new { name = "Video site", domains = new[] { "video-fixture.example" }, status = true, type = "stream", daily_link_limit = 0, daily_link_used = 0 } }; break;
                 case "/torrents/checkcached": data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
                 case "/queued/getqueued": data = Array.Empty<object>(); break;
                 case "/torrents/createtorrent":
@@ -294,6 +297,16 @@ internal static partial class DownloadsVerification
         check(panel.DetailsShownForVerification && client.ReadSettings().TorBox is { Enabled: true, Use: "both" } && refused.Contains("TorBox: The provided token is invalid.") && accepted.SequenceEqual(["Key saved", "Pro plan"]) && panel.KeyBoxEmptyForVerification && RemoteCredentials.Read(web.Credential) == TestKey,
             $"DL-14 a rejected key shows TorBox's message, a good one its plan, and the box is cleared: {string.Join(", ", refused)}; {string.Join(", ", accepted)}");
         await Task.Delay(2500); // the service takes changed settings within 2 s
+        string[] siteRows = panel.SiteRowsForVerification;
+        check(siteRows.SequenceEqual(["Busy host | Works | 0 of 10 |  | True", $"Fixture host | Links requiring login will not work. | 48 of 50 | {DrivePresentation.Size(1L << 40)} of {DrivePresentation.Size(1L << 40)} | False", "Video site | Works, video or music |  |  | False", "Closed host | Switched off by TorBox |  |  | False"])
+            && panel.SitesForVerification is { Visibility: Visibility.Visible, MaxHeight: 260 }, "DL-33 the table shows TorBox's sites with its notes and what is left of today: " + string.Join("; ", siteRows));
+        var window = new Window { Content = new System.Windows.Controls.Grid { Background = MainWindow.Tint(), Children = { panel } }, Width = 640, Height = 420, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
+        window.Show();
+        await Picture(window, Path.Combine(pictures, "downloads-torbox-sites.png"));
+        var sitesDrawn = Drawn(panel.SitesForVerification).ToArray();
+        check(sitesDrawn.Contains("Fixture host") && sitesDrawn.Contains("48 of 50"), "DL-33 and the table is drawn: " + string.Join(", ", sitesDrawn));
+        ((System.Windows.Controls.Grid)window.Content).Children.Clear();
+        window.Close();
 
         string magnet = "magnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film", hosted = "https://rapid-fixture.example/file/9/hosted.bin";
         var (torId, tor) = await Look(magnet + " " + hosted);

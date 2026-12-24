@@ -194,7 +194,11 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         if (!string.IsNullOrEmpty(Client.DamagedSettingsNotice)) chips.Add(new(Client.DamagedSettingsNotice, Tone("RiskCaution")));
         if (!string.IsNullOrEmpty(problem)) chips.Add(new(problem, Tone("RiskHigh")));
         stateChips.ItemsSource = chips;
-        if (loadCatalogue || running != hostsUpdate.IsEnabled) await ShowHostsAsync(running);
+        if (loadCatalogue || running != hostsUpdate.IsEnabled)
+        {
+            await ShowHostsAsync(running);
+            await linksPanel.ShowSitesAsync(running);
+        }
     }
 
     void SetCatalogue(EngineOption[] options)

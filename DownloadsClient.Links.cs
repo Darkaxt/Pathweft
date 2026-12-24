@@ -33,6 +33,9 @@ internal sealed record ResolvedList(bool Done, int Checked, int Total, string No
     internal bool NeedsPassword => Links.Any(l => l.Detail?.Contains("needs its password", StringComparison.Ordinal) == true);
 }
 
+/// A site TorBox fetches from (DL-33). A limit of 0 is none.
+internal sealed record TorBoxSite(string Name, string Domains, bool Up, bool Stream, string Note, long LinksUsed, long LinksLimit, long BytesUsed, long BytesLimit);
+
 /// DL-14: the TorBox key's only place is Credential Manager; the service reads it there.
 internal static class TorBoxKey
 {
@@ -191,6 +194,11 @@ internal sealed partial class DownloadsClient
         var r = await CallLinksAsync("pathweft.torboxCheck", null, false, cancel);
         return (r.GetProperty("ok").GetBoolean(), Str(r, "message"));
     }
+
+    /// The sites TorBox fetches from, as the account has them now (DL-33).
+    internal async Task<TorBoxSite[]> TorBoxSitesAsync(CancellationToken cancel = default) =>
+        [.. (await CallLinksAsync("pathweft.torboxSites", null, false, cancel)).EnumerateArray().Select(h => new TorBoxSite(Str(h, "name"), string.Join(", ", h.GetProperty("domains").EnumerateArray().Select(d => d.GetString())),
+            h.GetProperty("up").GetBoolean(), h.GetProperty("stream").GetBoolean(), Str(h, "note"), ParseLong(h, "linksUsed"), ParseLong(h, "linksLimit"), ParseLong(h, "bytesUsed"), ParseLong(h, "bytesLimit")))];
 
     // DL-26: re-add a failed download with all its original options and remove the failed entry.
     internal async Task<string> AgainAsync(string gid, CancellationToken cancel = default) =>

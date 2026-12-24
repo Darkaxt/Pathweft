@@ -81,7 +81,7 @@ internal sealed partial class DownloadsSettingsView
     }
 
     /// A list with a scroll bar of its own keeps the wheel only while it can scroll that way; then the page scrolls.
-    static void PassWheelOn(ListView list) => list.PreviewMouseWheel += (_, e) =>
+    internal static void PassWheelOn(ListView list) => list.PreviewMouseWheel += (_, e) =>
     {
         if (e.Handled || Mouse.Captured is ComboBox || list.Template?.FindName("ListScroll", list) is not ScrollViewer scroll) return;
         if (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight) return;

@@ -8,7 +8,7 @@ use crate::resolver::{Found, Kind, State, TorBoxScope, host_for, text};
 use crate::rpc_client::{CallError, RpcClient};
 use crate::settings::Settings;
 use crate::testing::OVERRIDES;
-use crate::torbox::{Entry, Section, TorBox, TorBoxError};
+use crate::torbox::{Entry, Hoster, Section, TorBox, TorBoxError};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -162,7 +162,7 @@ pub struct Links {
     owned: OwnedGids,
     store: Mutex<Store>,
     /// TorBox's hosts and when they were asked for.
-    hosters: Mutex<Option<(Instant, Vec<String>)>>,
+    hosters: Mutex<Option<(Instant, Vec<Hoster>)>>,
     /// Downloads being added again this moment (DL-26): two calls must not make two of one.
     again: Mutex<HashSet<String>>,
     /// Magnet child GIDs that have already been started once (DL-24).
@@ -388,21 +388,23 @@ impl Links {
         let mut scope = TorBoxScope { torrents: s.torrents(), ..Default::default() };
         if s.hosters() {
             let kept = self.hosters.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(t, _)| t.elapsed() < HOSTERS_KEPT).map(|(_, d)| d.clone());
-            scope.domains = match kept {
+            let sites = match kept {
                 Some(d) => d,
-                None => match account.hosters().await {
-                    Ok(d) => {
-                        *self.hosters.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), d.clone()));
-                        d
-                    }
-                    Err(e) => {
-                        tracing::warn!("TorBox's host list: {}", e.message);
-                        Vec::new()
-                    }
-                },
+                None => self.torbox_sites(&account).await.unwrap_or_else(|e| {
+                    tracing::warn!("TorBox's host list: {}", e.message);
+                    Vec::new()
+                }),
             };
+            (scope.domains, scope.streams) = (crate::torbox::domains(&sites, false), crate::torbox::domains(&sites, true));
         }
         scope
+    }
+
+    /// TorBox's sites as they are now (DL-33); links go by this list from then on.
+    pub async fn torbox_sites(&self, account: &TorBox) -> Result<Vec<Hoster>, TorBoxError> {
+        let sites = account.hosters().await?;
+        *self.hosters.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), sites.clone()));
+        Ok(sites)
     }
 
     pub async fn cached(&self, hashes: Vec<String>) -> HashSet<String> {

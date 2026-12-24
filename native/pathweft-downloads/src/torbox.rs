@@ -1,6 +1,7 @@
 //! TorBox's API (DL-14): https://api-docs.torbox.app, and what JDownloader's jd/plugins/hoster/TorboxApp.java does with it.
 //! The key goes only to api.torbox.app and is never logged; its links hold a token too, so they are not logged either.
 
+use crate::resolver::hosts::on;
 use crate::resolver::web::{Body, Req, Resp, Web};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -72,6 +73,57 @@ pub struct Created {
     pub hash: String,
 }
 
+/// One site TorBox fetches from, with what the account may still take from it today (DL-33). A limit of 0 is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hoster {
+    pub name: String,
+    pub domains: Vec<String>,
+    /// Switched on by TorBox.
+    pub up: bool,
+    /// A video or music site: its links are pages.
+    pub stream: bool,
+    pub note: Option<String>,
+    pub links_used: u64,
+    pub links_limit: u64,
+    pub bytes_used: u64,
+    pub bytes_limit: u64,
+}
+
+impl Hoster {
+    fn read(v: &Value) -> Option<Self> {
+        let count = |k: &str| v[k].as_u64().or_else(|| v[k].as_f64().map(|n| n as u64)).unwrap_or(0);
+        let mut domains: Vec<String> = v["domains"].as_array().into_iter().flatten().filter_map(|d| d.as_str()).map(|d| d.trim().trim_start_matches("www.").to_ascii_lowercase()).collect();
+        // Usenet stands among the sites without an address of its own.
+        domains.retain(|d| d.contains('.'));
+        let name = v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).or_else(|| domains.first().cloned())?;
+        (!domains.is_empty()).then(|| Self {
+            name,
+            domains,
+            up: v["status"] == true,
+            stream: v["type"] == "stream",
+            note: v["note"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string),
+            links_used: count("daily_link_used"),
+            links_limit: count("daily_link_limit"),
+            bytes_used: count("daily_bandwidth_used"),
+            bytes_limit: count("daily_bandwidth_limit"),
+        })
+    }
+
+    /// What of today's share is gone, if any is.
+    fn used_up(&self) -> Option<String> {
+        if self.links_limit > 0 && self.links_used >= self.links_limit {
+            return Some(format!("today's {} links of {} are used up", self.links_limit, self.name));
+        }
+        (self.bytes_limit > 0 && self.bytes_used >= self.bytes_limit).then(|| format!("today's traffic of {} is used up", self.name))
+    }
+}
+
+/// The addresses of the sites that are on: file hosts, or video and music sites.
+pub fn domains(sites: &[Hoster], stream: bool) -> Vec<String> {
+    sites.iter().filter(|h| h.up && h.stream == stream).flat_map(|h| h.domains.iter().cloned()).collect()
+}
+
 #[derive(Clone)]
 pub struct TorBox {
     web: Arc<dyn Web>,
@@ -93,22 +145,26 @@ impl TorBox {
     /// The plan the key belongs to: the check of the Settings row.
     pub async fn account(&self) -> Result<String, TorBoxError> {
         let me = self.call(Req::get(format!("{API}/user/me"))).await?;
-        Ok(match me["plan"].as_u64() { Some(0) => "Free", Some(1) => "Essential", Some(2) => "Pro", Some(3) => "Standard", _ => "Unknown" }.to_string() + " plan")
+        let plan = match me["plan"].as_u64() { Some(0) => "Free", Some(1) => "Essential", Some(2) => "Pro", Some(3) => "Standard", _ => "Unknown" };
+        let until = me["premium_expires_at"].as_str().and_then(|d| d.get(..10)).filter(|_| me["plan"].as_u64() != Some(0));
+        Ok(until.map_or_else(|| format!("{plan} plan"), |d| format!("{plan} plan until {d}")))
     }
 
-    /// The domains TorBox can download from now.
-    pub async fn hosters(&self) -> Result<Vec<String>, TorBoxError> {
+    /// The sites TorBox knows, also those it has switched off.
+    pub async fn hosters(&self) -> Result<Vec<Hoster>, TorBoxError> {
         let list = self.call(Req::get(format!("{API}/webdl/hosters"))).await?;
-        Ok(list
-            .as_array()
-            .into_iter()
-            .flatten()
-            // Its streaming sites belong to a video downloader.
-            .filter(|h| h["status"] == true && h["type"] != "stream")
-            .flat_map(|h| h["domains"].as_array().into_iter().flatten())
-            .filter_map(|d| d.as_str().map(|d| d.trim().trim_start_matches("www.").to_ascii_lowercase()))
-            .filter(|d| d.contains('.'))
-            .collect())
+        Ok(list.as_array().into_iter().flatten().filter_map(Hoster::read).collect())
+    }
+
+    /// A refused link of a site whose share of today is gone says so and is tried again later (DL-33).
+    async fn explained(&self, link: &str, e: TorBoxError) -> TorBoxError {
+        let (false, Ok(url)) = (e.unreachable, url::Url::parse(link)) else { return e };
+        let sites = self.hosters().await.unwrap_or_default();
+        let gone = sites.iter().filter(|h| h.domains.iter().any(|d| on(&url, &[d.as_str()]))).find_map(Hoster::used_up);
+        match gone {
+            Some(gone) => TorBoxError { retry: Some(e.retry.unwrap_or(0).max(3600)), message: format!("{}; {gone}", e.message), ..e },
+            None => e,
+        }
     }
 
     pub async fn cached(&self, hashes: &[String]) -> Result<HashSet<String>, TorBoxError> {
@@ -134,7 +190,10 @@ impl TorBox {
         if let Some(p) = password {
             form.push(("password".into(), p.into()));
         }
-        let v = self.call(Req::post(format!("{API}/webdl/createwebdownload"), Body::Form(form))).await?;
+        let v = match self.call(Req::post(format!("{API}/webdl/createwebdownload"), Body::Form(form))).await {
+            Ok(v) => v,
+            Err(e) => return Err(self.explained(link, e).await),
+        };
         Ok(Created { id: v["webdownload_id"].as_u64(), hash: v["hash"].as_str().unwrap_or("").to_ascii_lowercase() })
     }
 
@@ -230,10 +289,13 @@ mod tests {
     #[tokio::test]
     async fn reads_items_files_and_hosters() {
         let t = torbox(Pages::new([
-            ("https://api.torbox.app/v1/api/webdl/hosters", 200, r#"{"success":true,"data":[{"domains":["Rapid.example","rg.example"],"status":true,"type":"hoster"},{"domains":["off.example"],"status":false},{"domains":["tube.example"],"status":true,"type":"stream"}]}"#),
+            ("https://api.torbox.app/v1/api/webdl/hosters", 200, r#"{"success":true,"data":[{"name":"Rapid","domains":["Rapid.example","www.rg.example"],"status":true,"type":"hoster","note":" No folders ","daily_link_limit":50,"daily_link_used":2,"daily_bandwidth_limit":1000.0,"daily_bandwidth_used":10},{"domains":["off.example"],"status":false,"note":null},{"name":"Tube","domains":["tube.example"],"status":true,"type":"stream"},{"name":"usenet","domains":["usenet"],"status":true}]}"#),
             ("https://api.torbox.app/v1/api/torrents/mylist?bypass_cache=true&limit=1000", 200, r#"{"success":true,"data":[{"id":7,"hash":"ABC","name":"Film","size":10,"download_present":true,"download_finished":true,"progress":1,"files":[{"id":0,"name":"Film/sub/a.mkv","short_name":"a.mkv","size":9},{"id":1,"name":"Film/a.nfo","short_name":"a.nfo","size":1}]},{"id":8,"hash":"def","name":"Later","download_present":false,"progress":0.25,"download_speed":5,"files":null}]}"#),
         ]));
-        assert_eq!(t.hosters().await.unwrap(), ["rapid.example", "rg.example"]);
+        let sites = t.hosters().await.unwrap();
+        assert_eq!(sites.iter().map(|h| (h.name.as_str(), h.up, h.stream)).collect::<Vec<_>>(), [("Rapid", true, false), ("off.example", false, false), ("Tube", true, true)]);
+        assert_eq!((sites[0].note.as_deref(), sites[0].links_used, sites[0].links_limit, sites[0].bytes_limit), (Some("No folders"), 2, 50, 1000));
+        assert_eq!((domains(&sites, false), domains(&sites, true)), (vec!["rapid.example".to_string(), "rg.example".into()], vec!["tube.example".to_string()]));
         let list = t.list(Section::Torrents).await.unwrap();
         assert!(list[0].ready && !list[1].ready && list[0].hash == "abc");
         assert_eq!((list[0].files[0].folder.join("/"), list[0].files[0].name.as_str()), ("Film/sub".into(), "a.mkv"));
@@ -250,5 +312,18 @@ mod tests {
         assert_eq!(t.account().await.unwrap_err(), TorBoxError { unreachable: false, retry: None, message: "TorBox: The provided token is invalid.".into() });
         assert_eq!(t.add_link("https://rapid.example/1", None).await.unwrap_err().retry, Some(90));
         assert!(t.hosters().await.unwrap_err().unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_refused_link_tells_that_todays_share_is_gone() {
+        let t = torbox(Pages::new([
+            ("https://api.torbox.app/v1/api/user/me", 200, r#"{"success":true,"data":{"plan":2,"premium_expires_at":"2027-03-01T00:00:00Z"}}"#),
+            ("https://api.torbox.app/v1/api/webdl/createwebdownload", 400, r#"{"success":false,"error":"ANY","detail":"Refused."}"#),
+            ("https://api.torbox.app/v1/api/webdl/hosters", 200, r#"{"success":true,"data":[{"name":"Rapid","domains":["rapid.example"],"status":true,"daily_link_limit":50,"daily_link_used":50},{"name":"Other","domains":["other.example"],"status":true,"daily_link_limit":50,"daily_link_used":1}]}"#),
+        ]));
+        assert_eq!(t.account().await.unwrap(), "Pro plan until 2027-03-01");
+        let gone = t.add_link("https://www.rapid.example/1", None).await.unwrap_err();
+        assert_eq!((gone.retry, gone.message.as_str()), (Some(3600), "TorBox: Refused.; today's 50 links of Rapid are used up"));
+        assert_eq!(t.add_link("https://other.example/1", None).await.unwrap_err().retry, None);
     }
 }

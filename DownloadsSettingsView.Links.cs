@@ -8,7 +8,7 @@ using System.Windows.Media;
 namespace FileExplorer;
 
 /// DL-14, DL-17: TorBox (key in Credential Manager only) and Click'n'Load controls, embedded in DownloadsSettingsView.
-internal sealed class DownloadsLinksPanel : StackPanel
+internal sealed partial class DownloadsLinksPanel : StackPanel
 {
     readonly Func<DownloadsClient> client;
     readonly Action changed;
@@ -25,6 +25,7 @@ internal sealed class DownloadsLinksPanel : StackPanel
         this.client = client;
         this.changed = changed;
         torBox = Switch("TorBox", "Enable TorBox", "Torrents, magnet links and links of file hosts are fetched by your TorBox account and downloaded from there");
+        torBox.Click += (_, _) => _ = ShowSitesAsync(true);
         key.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(key, "TorBox API key");
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0) };
@@ -39,6 +40,7 @@ internal sealed class DownloadsLinksPanel : StackPanel
         Action("Save", () => SaveKey());
         remove = Action("Remove", RemoveKey);
         check = Action("Check", () => _ = CheckAsync());
+        check.ToolTip = "Asks TorBox for your plan and its sites again";
         var keyRow = Row("API key", new GridLength(170), key, new GridLength(1, GridUnitType.Star));
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(buttons, 2);
@@ -54,6 +56,7 @@ internal sealed class DownloadsLinksPanel : StackPanel
         foreach (var (value, text) in new[] { ("both", "Both"), ("torrents", "Torrents and magnets"), ("hosters", "Hoster links") }) use.Items.Add(new KeyValuePair<string, string>(value, text));
         use.SelectionChanged += (_, _) => { if (!showing) this.changed(); };
         details.Children.Add(Row("Use TorBox for", new GridLength(1, GridUnitType.Star), use, new GridLength(160)));
+        BuildSites();
         Children.Add(details);
         clickNLoad = Switch("Click'n'Load", "Enable Click'n'Load", "The Click'n'Load button of a web page opens the Add box with its links. It uses the same port as JDownloader (9666).");
     }
@@ -123,7 +126,7 @@ internal sealed class DownloadsLinksPanel : StackPanel
 
     internal void RemoveKey()
     {
-        try { TorBoxKey.Remove(); ShowState(null, false); }
+        try { TorBoxKey.Remove(); ShowSites([]); ShowState(null, false); }
         catch (System.ComponentModel.Win32Exception ex) { ShowState("Credential Manager refused it: " + ex.Message, false); }
     }
 
@@ -135,6 +138,7 @@ internal sealed class DownloadsLinksPanel : StackPanel
         {
             var (ok, message) = await client().CheckTorBoxAsync();
             ShowState(message, ok);
+            if (ok) await ReadSitesAsync();
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { ShowState(ex.Message, false); }
     }
