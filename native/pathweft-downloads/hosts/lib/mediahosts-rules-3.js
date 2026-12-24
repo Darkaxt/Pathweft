@@ -252,7 +252,7 @@ return {
       const res = await pw.get(`https://fast.wistia.com/embed/medias/${id}.jsonp`);
       if (res.gone) return c.listRow(url.href, null, null, true);
       if (res.status >= 500) return c.listRow(url.href, null, null, false);
-      const raw = res.text.match(/(\{.+})\s*\)?\s*;/)?.[1];
+      const raw = res.text.match(/(\{.+})\s*\)?\s*;/s)?.[1];
       if (!raw) return c.listRow(url.href, null, null, false);
       let d; try { d = JSON.parse(raw); } catch { return c.listRow(url.href, null, null, false); }
       if (d?.error === true) return c.listRow(url.href, null, null, true);
@@ -268,7 +268,7 @@ return {
       const res = await pw.get(`https://fast.wistia.com/embed/medias/${id}.jsonp`);
       c.checkStatus(res);
       if (res.gone) throw pw.gone();
-      const raw = res.text.match(/(\{.+})\s*\)?\s*;/)?.[1];
+      const raw = res.text.match(/(\{.+})\s*\)?\s*;/s)?.[1];
       if (!raw) throw pw.error("Wistia did not answer as expected");
       let d; try { d = JSON.parse(raw); } catch { throw pw.error("Wistia did not answer as expected"); }
       if (d?.error === true) throw pw.gone();
@@ -373,10 +373,10 @@ return {
         if (!embeds.length) throw pw.error("Animegg did not give a download link");
         for (const emb of embeds) {
           res = await pw.get(pw.url(emb, res.url)?.href, { headers: { Referer: res.url } });
-          if (/videoSources\s*=\s*\[.+\];/i.test(res.text)) break;
+          if (/videoSources\s*=\s*\[.+\];/is.test(res.text)) break;
         }
       }
-      const raw = res.text.match(/videoSources\s*=\s*(\[.*?\]);/i)?.[1];
+      const raw = res.text.match(/videoSources\s*=\s*(\[.*?\]);/is)?.[1];
       if (!raw) throw pw.error("Animegg did not give a download link");
       let best = null, bestP = -1;
       for (const m of raw.matchAll(/\{[^}]+\}/g)) {

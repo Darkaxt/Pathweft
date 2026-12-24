@@ -129,7 +129,7 @@ return {
     async direct(url) {
       const res = await pw.get(url.href);
       c.checkRes(res, "vdisk.weibo.com");
-      const raw = res.text.match(/fileDown\.init\((.*?)\);/)?.[1];
+      const raw = res.text.match(/fileDown\.init\((.*?)\);/s)?.[1];
       if (!raw) throw pw.error("vdisk.weibo.com did not answer as expected");
       const data = c.parseJson(raw, "vdisk.weibo.com");
       const dl = Array.isArray(data?.download_list) ? data.download_list[0] : null;

@@ -17,7 +17,7 @@ function findObj(o, pred) {
 
 function extract(html, baseUrl) {
   let m1 = null, m2 = null;
-  for (const [, raw] of html.matchAll(/<script>self\.__next_f\.push\((.*?)\)<\/script>/g)) {
+  for (const [, raw] of html.matchAll(/<script>self\.__next_f\.push\((.*?)\)<\/script>/gs)) {
     let arr;
     try { arr = JSON.parse(raw); } catch { continue; }
     if (!Array.isArray(arr)) continue;
@@ -50,7 +50,7 @@ function extract(html, baseUrl) {
 host({
   id: "streamable",
   name: "Streamable",
-  version: 1,
+  version: 2,
   domains: ["streamable.com"],
 
   takes(url) { return fid(url) !== null; },

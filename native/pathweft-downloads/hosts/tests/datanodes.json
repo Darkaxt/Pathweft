@@ -107,6 +107,64 @@
     }
   },
   {
+    "name": "direct path with a Turnstile box written over two lines",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd43\"\n free-method=\"Free Download &gt;&gt;\" premium-method=\"\"\n :has-captcha=\"true\"\n captcha-html=\"&lt;script src=&quot;https://challenges.cloudflare.com/turnstile/v0/api.js&quot; defer&gt;&lt;/script&gt;\n&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\n\"\n :has-countdown=\"true\" dl-token=\"tok78\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "form": {
+          "op": "download2",
+          "id": "abc123def456",
+          "rand": "rnd43",
+          "dl_token": "tok78",
+          "method_free": "Free Download >>",
+          "cf-turnstile-response": "DN_TOKEN"
+        },
+        "status": 200,
+        "text": "{\"url\":\"https%3A%2F%2Fcdn.datanodes.to%2Fd%2Fabc%2Frelease.7z\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.datanodes.to/d/abc/release.7z",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct asks for a check that is not on the page: nothing is sent",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd43\"\n free-method=\"Free Download &gt;&gt;\" premium-method=\"\"\n :has-captcha=\"true\"\n captcha-html=\"\"\n :has-countdown=\"true\" dl-token=\"tok78\" name=\"release.7z\"></download-countdown>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DataNodes uses a check that Pathweft cannot show"
+    }
+  },
+  {
     "name": "direct path without CAPTCHA",
     "call": "direct",
     "url": "https://datanodes.to/abc123def456",
@@ -130,6 +188,35 @@
     "result": {
       "url": "https://cdn.datanodes.to/d/xyz/file.bin",
       "connections": 1
+    }
+  },
+  {
+    "name": "direct says so when the site wants a CAPTCHA that was not on the page",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "status": 200,
+        "text": "<download-countdown countdown=\"5\" rand=\"r1\" free-method=\"Free\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "form": {
+          "op": "download2"
+        },
+        "status": 200,
+        "text": "<div class=\"err\">Wrong captcha</div>"
+      }
+    ],
+    "waits": [
+      5
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DataNodes wants a CAPTCHA that Pathweft did not find on its page"
     }
   },
   {

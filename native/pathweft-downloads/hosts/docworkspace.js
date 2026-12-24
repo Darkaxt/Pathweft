@@ -8,7 +8,7 @@ function fid(url) {
 }
 
 function parseFile(html) {
-  const raw = html.match(/(\{"file_info".*?\});\s+/)?.[1];
+  const raw = html.match(/(\{"file_info".*?\});\s+/s)?.[1];
   if (!raw) return null;
   try { return JSON.parse(raw)?.file_info?.file ?? null; } catch { return null; }
 }
@@ -16,7 +16,7 @@ function parseFile(html) {
 host({
   id: "docworkspace",
   name: "Docworkspace",
-  version: 1,
+  version: 2,
   domains: ["docworkspace.com", "docs.wps.com"],
 
   takes(url) { return fid(url) !== null; },

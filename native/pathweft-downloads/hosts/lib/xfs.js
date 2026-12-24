@@ -307,10 +307,12 @@ function isPremiumOnly(res) {
   return getPremiumOnlyMessage(res?.text ?? "") !== null;
 }
 
+const WRONG_CAPTCHA = />\s*Wrong captcha/i;
+
 function checkErrors(res, isPremiumFn) {
   const html = res?.text ?? "";
   if (/>\s*Wrong password/i.test(html)) throw pw.password();
-  if (/>\s*Wrong captcha/i.test(html)) throw pw.error("Wrong CAPTCHA");
+  if (WRONG_CAPTCHA.test(html)) throw pw.error("Wrong CAPTCHA");
   if (/>\s*Skipped countdown\s*</i.test(html)) throw pw.error("Countdown was skipped");
 
   let waitText = html.match(/((?:You have reached the download[- ]limit|You have to wait)[^<>]+)/i)?.[1] ?? null;
@@ -513,7 +515,7 @@ async function directShared(site, url, password) {
 
       if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
       const t0 = Date.now();
-      await site.handleCaptcha(res.text, form2, res.url);
+      const asked = await site.handleCaptcha(res.text, form2, res.url);
 
       if (waitSeconds > 0 && !long) {
         const elapsed = Math.floor((Date.now() - t0) / 1000);
@@ -525,6 +527,8 @@ async function directShared(site, url, password) {
       if (isDirectDownloadResponse(res)) {
         return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
       }
+      // Nobody was asked, so nobody answered wrongly.
+      if (asked === false && WRONG_CAPTCHA.test(res.text ?? "")) throw pw.error(`${opts.name} wants a CAPTCHA that Pathweft did not find on its page`);
       site.checkErrors(res);
       dllink = site.getDllink(res.text, res.url);
       if (dllink) {

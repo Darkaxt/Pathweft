@@ -19,7 +19,7 @@ function pickDllink(entries, html) {
 host({
   id: "docdroid",
   name: "DocDroid",
-  version: 1,
+  version: 2,
   domains: ["docdroid.net", "docdro.id"],
 
   takes(url) { return !!fid(url); },
@@ -74,7 +74,7 @@ host({
     }
     if (!dl) {
       if (res.url.includes("/api/")) res = await pw.get(url.href);
-      const raw = res.text.match(/json='(\{.*?\})'/)?.[1];
+      const raw = res.text.match(/json='(\{.*?\})'/s)?.[1];
       if (raw) entries = c.parseJson(raw, "docdroid.net");
       dl = pickDllink(entries, res.text);
     }

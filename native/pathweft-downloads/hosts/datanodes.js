@@ -37,7 +37,7 @@ function findForm2(html, url, id, base) {
     const freeMethodAttr = text.match(/<download-countdown[^>]*?\sfree-method="([^"]+)"/i)?.[1];
     const referer = refererAttr ? pw.unescape(refererAttr) : url;
     const freeMethod = freeMethodAttr ? pw.unescape(freeMethodAttr) : "Free Download >>";
-    const captchaHtml = text.match(/captcha-html="(.*?)"/i)?.[1];
+    const captchaHtml = text.match(/captcha-html="([^"]*)"/i)?.[1];
     const fields = [
       ["op", "download2"],
       ["g_captch__a", "1"],
@@ -65,7 +65,7 @@ function findForm2(html, url, id, base) {
 host(xfs.create({
   id: "datanodes",
   name: "DataNodes",
-  version: 1,
+  version: 2,
   domains: ["datanodes.to"],
 
   // Bypasses DataNodes referer protection.
@@ -96,7 +96,10 @@ host(xfs.create({
       xfs.setField(form, "g-recaptcha-response", token);
       return true;
     }
-    return base(html, form, pageUrl);
+    if (await base(html, form, pageUrl)) return true;
+    // Never sent without the check the page asks for.
+    if (/has-captcha="true"/i.test(text)) throw pw.error("DataNodes uses a check that Pathweft cannot show");
+    return false;
   },
 
   isPremiumOnly(res, base) {

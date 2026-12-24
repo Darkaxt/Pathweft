@@ -26,7 +26,7 @@ function parseInfo(html) {
 host({
   id: "mountfile",
   name: "MountFile",
-  version: 1,
+  version: 2,
   domains: ["mountfile.net"],
 
   takes(url) { return fid(url) !== null; },
@@ -49,7 +49,7 @@ host({
     checkErrors(r2);
     const wait = Number(r2.text.match(/var sec = (\d+)/)?.[1] ?? 60);
     if (wait > 90) await c.waitSeconds(wait, "mountfile.net");
-    if (/<div id="(\w+)".+grecaptcha\.render\(\s*'\1',/.test(r2.text) || /g-recaptcha/.test(r2.text)) {
+    if (/<div id="(\w+)".+grecaptcha\.render\(\s*'\1',/s.test(r2.text) || /g-recaptcha/.test(r2.text)) {
       const key = c.siteKey(r2.text, "recaptcha2");
       if (!key) throw pw.error("mountfile.net did not give a download link");
       const since = Date.now();
