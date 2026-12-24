@@ -943,7 +943,7 @@ pub mod tests {
         let web = Pages::new([("https://pixeldrain.com/api/file/abc/info", 200, r#"{"id":"abc","name":"f.7z","size":4}"#)]);
         let v = resolve(web, text_request("https://pixeldrain.com/u/abc"), scope).await;
         let l = &v["packages"][0]["links"][0];
-        assert_eq!((names(&v)[0].as_str(), l["torbox"].as_str()), ("f.7z||f.7z|online|4", Some("no")));
+        assert_eq!((names(&v)[0].as_str(), l["torbox"].as_str()), ("-||f.7z|online|4", Some("no")));
     }
 
     #[tokio::test]
