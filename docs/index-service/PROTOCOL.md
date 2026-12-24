@@ -1,4 +1,4 @@
-# Pathweft index service: pipe protocol, version 2
+# Pathweft index service: pipe protocol, version 3
 
 Pipe: `\\.\pipe\PathweftIndex` (local only; remote clients and network logons
 are rejected; SYSTEM and the configured users, by default the user who ran
@@ -212,7 +212,7 @@ Locations are whatever the worker sent. Pathweft's convention:
 - text: `{"line":N,"column":N,"offset":bytes}` (1-based line);
 - Office and PDF: the Craft fields plus `"engine":1`.
 
-## Version 3: archive contents (SPEC IDX-22..25; designed, not built yet)
+## Version 3: archive contents (SPEC IDX-22..25)
 
 `status.protocol` becomes 3. Older services answer these ops with
 `bad request: unknown variant`; clients check the protocol first.
@@ -255,7 +255,7 @@ Replies:
 - `archive_state`: `{"ok":true,"archives":[{"path":...,"state":"current","outcome":"complete","entries":N,"skipped":0,"indexed":...,"error":null}]}`
   for the archives directly in the folder.
   States: `pending`, `current`, `stale`, `online_only`, `unavailable`.
-- `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
+- `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"paused":false,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
 
 Worker rules:
 - `"cloud":true` marks an archive on a folder root such as Google Drive, where

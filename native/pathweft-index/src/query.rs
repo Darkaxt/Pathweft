@@ -6,7 +6,7 @@
 //! never waits for a whole query.
 
 use crate::magic;
-use crate::protocol::{Hit, QueryRequest, SortKey, MAX_COUNT, MAX_OFFSET};
+use crate::protocol::{ArchiveMode, ArchiveSum, Hit, QueryRequest, SortKey, MAX_COUNT, MAX_OFFSET};
 use crate::store::{Rec, Store, ATTR_DIRECTORY};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -44,6 +44,57 @@ pub trait Content: Sync {
     fn matching(&self, expr: &str) -> Result<Vec<String>, String>;
     /// Up to `limit` stored locations of `path`'s chunks matching any of `exprs`.
     fn locations(&self, path: &str, exprs: &[String], limit: u32) -> Vec<serde_json::Value>;
+}
+
+/// Slot number of the archive store, which is no volume or folder root.
+pub const ARCHIVE_SLOT: usize = u32::MAX as usize;
+
+/// How an archive entry uses its record (SPEC IDX-24): `sec` is the archive's
+/// position in `ArchiveView::list`, `ctime` holds the entry's number in the
+/// listing (low half) and its CRC32 (high half), and these bits are in `attrs`.
+pub mod entry {
+    pub const ENCRYPTED: u32 = 1 << 16;
+    pub const LINK: u32 = 1 << 17;
+    pub const UNSAFE: u32 = 1 << 18;
+    pub const DUPLICATE: u32 = 1 << 19;
+    /// The stored time had no zone; `mtime` is converted from local time.
+    pub const LOCAL: u32 = 1 << 20;
+    pub const CRC: u32 = 1 << 21;
+    /// A folder the archive does not list itself.
+    pub const IMPLIED: u32 = 1 << 22;
+    pub const FLAGS: [(u32, &str); 4] = [(ENCRYPTED, "encrypted"), (LINK, "link"), (UNSAFE, "unsafe"), (DUPLICATE, "duplicate")];
+}
+
+#[derive(Debug, Clone)]
+pub struct ArchiveInfo {
+    pub id: i64,
+    pub path: String,
+    /// The archive's own record, parent of its top entries; never a hit.
+    pub rec: u32,
+}
+
+/// What an archive stores for one entry.
+#[derive(Debug, Clone, Default)]
+pub struct ArchiveDetail {
+    pub path: String,
+    pub stored: String,
+    pub sum: Option<ArchiveSum>,
+}
+
+pub trait ArchiveDetails: Sync {
+    /// Details of entries given as (archive id, entry number).
+    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>>;
+    /// Entries with this BLAKE2sp checksum, as (archive id, entry number).
+    fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String>;
+}
+
+/// The archive store as one caller sees it.
+pub struct ArchiveView<'a> {
+    pub store: StoreRef,
+    pub list: &'a [Option<ArchiveInfo>],
+    /// Per position in `list`: whether the caller may read the archive.
+    pub allowed: Vec<bool>,
+    pub details: &'a dyn ArchiveDetails,
 }
 
 /// A security ID the caller's access has not been evaluated for yet, with a
@@ -132,9 +183,17 @@ pub enum Node {
     Magic(Vec<u8>),
     /// COLS-07: files whose extension names another kind than their content.
     Mismatch,
+    /// Archive entries with this stored CRC32.
+    Crc(u32),
+    /// `blake2sp:` before resolution.
+    Blake(String),
+    /// Entries of these archives (positions in the list).
+    InArchives(HashSet<u32>),
+    /// Archive entries by (position in the list, entry number).
+    Entries(HashSet<(u32, u32)>),
 }
 
-const FUNCTIONS: &str = "path:, nopath:, case:, nocase:, ww:, noww:, wfn:, nowfn:, regex:, noregex:, file:, folder:, ext:, size:, dm:, dc:, parent:, content:, magic:, mismatch:";
+const FUNCTIONS: &str = "path:, nopath:, case:, nocase:, ww:, noww:, wfn:, nowfn:, regex:, noregex:, file:, folder:, ext:, size:, dm:, dc:, parent:, content:, magic:, mismatch:, crc32:, blake2sp:";
 
 struct Parser {
     s: Vec<char>,
@@ -212,6 +271,13 @@ impl Parser {
         let mut j = self.i;
         while j < self.s.len() && self.s[j].is_ascii_alphabetic() {
             j += 1;
+        }
+        // The checksum functions are the only ones with digits in their names.
+        for f in ["crc32", "blake2sp"] {
+            let end = self.i + f.len();
+            if self.s.get(end) == Some(&':') && self.s[self.i..end].iter().collect::<String>().eq_ignore_ascii_case(f) {
+                return Some((f.to_string(), end + 1));
+            }
         }
         if j - self.i >= 2 && self.s.get(j) == Some(&':') {
             Some((self.s[self.i..j].iter().collect::<String>().to_ascii_lowercase(), j + 1))
@@ -302,6 +368,16 @@ impl Parser {
                         return Err(format!("magic: needs a kind, for example magic:html. Kinds: {}.", magic::names()));
                     }
                     return Ok(wrap(Node::Magic(kinds), m));
+                }
+                "crc32" | "blake2sp" => {
+                    self.i = after;
+                    let arg = self.read_text(true)?;
+                    let digits = if name == "crc32" { 8 } else { 64 };
+                    if arg.len() != digits || !arg.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("{name}: needs {digits} hexadecimal digits."));
+                    }
+                    let node = if digits == 8 { Node::Crc(u32::from_str_radix(&arg, 16).unwrap_or(0)) } else { Node::Blake(arg.to_ascii_lowercase()) };
+                    return Ok(wrap(node, m));
                 }
                 "mismatch" => {
                     self.i = after;
@@ -515,7 +591,7 @@ pub fn compile(req: &QueryRequest) -> Result<Node, String> {
 // ---------------------------------------------------------------- dates
 
 /// Days since 1970-01-01 of a proleptic Gregorian date.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -525,7 +601,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -645,6 +721,33 @@ fn local_midnight_impl(day: i64) -> u64 {
 #[cfg(not(windows))]
 fn local_midnight_impl(day: i64) -> u64 {
     utc_midnight(day)
+}
+
+/// A wall-clock time without a zone, given as a FILETIME, as UTC by this
+/// PC's rules for that date. Unchanged if Windows cannot convert it.
+#[cfg(windows)]
+pub fn local_to_utc(local: u64) -> u64 {
+    use crate::ffi::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime, FILETIME, SYSTEMTIME};
+    const DAY: u64 = 86_400 * 10_000_000;
+    if local == 0 {
+        return 0;
+    }
+    let (y, m, d) = civil_from_days((local / DAY) as i64 - 134_774);
+    if !(1602..=30_000).contains(&y) {
+        return local;
+    }
+    let s = local % DAY / 10_000_000;
+    let st = SYSTEMTIME { year: y as u16, month: m as u16, day: d as u16, hour: (s / 3600) as u16, minute: (s / 60 % 60) as u16, second: (s % 60) as u16, ..Default::default() };
+    let (mut utc, mut ft) = (SYSTEMTIME::default(), FILETIME::default());
+    if unsafe { TzSpecificLocalTimeToSystemTime(std::ptr::null(), &st, &mut utc) == 0 || SystemTimeToFileTime(&utc, &mut ft) == 0 } {
+        return local;
+    }
+    ft.value() + local % 10_000_000
+}
+
+#[cfg(not(windows))]
+pub fn local_to_utc(local: u64) -> u64 {
+    local
 }
 
 fn utc_midnight(day: i64) -> u64 {
@@ -860,7 +963,11 @@ fn eval(n: &Node, c: &mut Cand) -> bool {
             t != 0 && t >= *lo && t < *hi
         }
         Node::Children { slot, rec } => c.slot == *slot && c.rec.parent == *rec && c.r != *rec,
-        Node::Parent(_) | Node::Content(_) => false, // replaced during resolution
+        Node::Parent(_) | Node::Content(_) | Node::Blake(_) => false, // replaced during resolution
+        // Files outside archives have no stored checksum.
+        Node::Crc(v) => c.slot == ARCHIVE_SLOT && c.rec.attrs & entry::CRC != 0 && (c.rec.ctime >> 32) as u32 == *v,
+        Node::InArchives(set) => c.slot == ARCHIVE_SLOT && set.contains(&c.rec.sec),
+        Node::Entries(set) => c.slot == ARCHIVE_SLOT && c.rec.attrs & entry::IMPLIED == 0 && set.contains(&(c.rec.sec, c.rec.ctime as u32)),
         Node::InSet(set) => set.contains(&(c.slot, c.r)),
         Node::Text(t) => {
             if t.on_path {
@@ -1064,6 +1171,84 @@ fn resolve_parents(node: &mut Node, stores: &[StoreRef]) {
     let found = resolve_paths(stores, &paths, true);
     let map: HashMap<String, Option<(usize, u32)>> = paths.iter().map(|p| fold_path(p)).zip(found).collect();
     put(node, &map);
+}
+
+fn uses_sums(n: &Node) -> bool {
+    match n {
+        Node::And(v) | Node::Or(v) => v.iter().any(uses_sums),
+        Node::Not(x) => uses_sums(x),
+        Node::Crc(_) | Node::Blake(_) => true,
+        _ => false,
+    }
+}
+
+/// Resolves a query for the archive store: folder paths may lie above an
+/// archive, name it, or lie inside it, and terms about what a file holds or
+/// when it was created never match an entry.
+fn resolve_archives(node: &mut Node, v: &ArchiveView) -> Result<(), String> {
+    match node {
+        Node::And(items) | Node::Or(items) => return items.iter_mut().try_for_each(|x| resolve_archives(x, v)),
+        Node::Not(x) => return resolve_archives(x, v),
+        _ => {}
+    }
+    let resolved = match &*node {
+        Node::Content(_) | Node::Magic(_) | Node::Mismatch | Node::Date { created: true, .. } => Node::Never,
+        Node::Blake(value) => {
+            let at: HashMap<i64, u32> = v.list.iter().enumerate().filter_map(|(i, a)| Some((a.as_ref()?.id, i as u32))).collect();
+            Node::Entries(v.details.blake2sp(value)?.into_iter().filter_map(|(id, i)| Some((*at.get(&id)?, i))).collect())
+        }
+        Node::Parent(p) => {
+            let (_, own, inside) = archives_at(v, p, true);
+            let parents: Vec<Node> = own.into_iter().chain(inside).map(|rec| Node::Children { slot: ARCHIVE_SLOT, rec }).collect();
+            if parents.is_empty() { Node::Never } else { Node::Or(parents) }
+        }
+        Node::Text(t) => match path_term(t) {
+            Some((p, true)) => {
+                let (below, own, inside) = archives_at(v, &p, true);
+                let mut any: Vec<Node> = own.into_iter().chain(inside).map(|rec| Node::Subtree { slot: ARCHIVE_SLOT, rec }).collect();
+                if !below.is_empty() {
+                    any.push(Node::InArchives(below));
+                }
+                if any.is_empty() { Node::Never } else { Node::Or(any) }
+            }
+            Some((p, false)) => Node::InSet(archives_at(v, &p, false).2.into_iter().map(|r| (ARCHIVE_SLOT, r)).collect()),
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    *node = resolved;
+    Ok(())
+}
+
+/// Archives below folder `path` (positions in the list), the record of the
+/// archive that is `path`, and the entries at `path` inside an archive.
+fn archives_at(v: &ArchiveView, path: &str, dirs_only: bool) -> (HashSet<u32>, Option<u32>, Vec<u32>) {
+    let target = fold_path(path);
+    let (mut below, mut own, mut holder) = (HashSet::new(), None, None);
+    for (i, a) in v.list.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let p = fold_path(&a.path);
+        let under = |p: &str, dir: &str| p.len() > dir.len() && p.starts_with(dir) && p.as_bytes()[dir.len()] == b'\\';
+        if p == target {
+            own = Some(a.rec);
+        } else if under(&p, &target) {
+            below.insert(i as u32);
+        } else if under(&target, &p) {
+            holder = Some((i as u32, a.rec));
+        }
+    }
+    let mut inside = Vec::new();
+    if let Some((i, rec)) = holder {
+        let st = v.store.store.read().unwrap();
+        let mut full = String::new();
+        for (r, x) in st.recs.iter().enumerate() {
+            let r = r as u32;
+            if x.live() && x.sec == i && r != rec && r != st.root && (x.is_dir() || !dirs_only) && st.full_path(r, &mut full) && fold_path(&full) == target {
+                inside.push(r);
+            }
+        }
+    }
+    (below, own, inside)
 }
 
 /// `X:\...`
@@ -1293,6 +1478,8 @@ struct Exec<'a> {
     access: &'a dyn Access,
     readable_only: bool,
     visible_only: bool,
+    /// For the archive store: which archives the caller may read.
+    archives: Option<&'a [bool]>,
     keep: usize,
     sort: SortKey,
     desc: bool,
@@ -1303,6 +1490,12 @@ impl Exec<'_> {
     /// when it is live, matches and the caller may see it.
     fn consider(&self, w: &mut Worker, scratch: &mut String, st: &Store, slot: usize, r: u32) {
         let Some(rec) = st.get(r) else { return };
+        if let Some(allowed) = self.archives {
+            // An archive itself is a hit of the file stores, not of this one.
+            if rec.parent == st.root || !allowed.get(rec.sec as usize).copied().unwrap_or(false) {
+                return;
+            }
+        }
         let mut c = Cand { st, slot, r, rec, name: st.name(r), path: None };
         if !eval(self.node, &mut c) {
             return;
@@ -1348,7 +1541,7 @@ impl Exec<'_> {
                 (0, scratch.as_str())
             }
             SortKey::Size => (rec.size, ""),
-            SortKey::Created => (rec.ctime, ""),
+            SortKey::Created => (if self.archives.is_some() { 0 } else { rec.ctime }, ""),
             SortKey::Modified => (rec.mtime, ""),
         };
         let slot = slot as u32;
@@ -1441,7 +1634,37 @@ impl Exec<'_> {
 /// Only the stores a query can match are scanned; a query limited to named
 /// records (`path:wfn:`, `content:`) checks just those.
 pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, content: Option<&dyn Content>) -> Result<Outcome<QueryResult>, String> {
+    query_with(stores, req, access, content, None)
+}
+
+/// `query`, also looking inside archives when the request asks for it (SPEC
+/// IDX-24). With `archives: hide` the archive store is not touched.
+pub fn query_with(
+    stores: &[StoreRef],
+    req: &QueryRequest,
+    access: &dyn Access,
+    content: Option<&dyn Content>,
+    archives: Option<&ArchiveView>,
+) -> Result<Outcome<QueryResult>, String> {
     let mut node = compile(req)?;
+    let archives = match req.archives {
+        ArchiveMode::Hide => None,
+        _ => Some(archives.ok_or("This index service instance has no archive index; archives cannot be searched.")?),
+    };
+    if archives.is_none() && uses_sums(&node) {
+        return Err("Only files inside archives have stored checksums; include archive contents to use crc32: or blake2sp:.".into());
+    }
+    let inside = match archives {
+        Some(v) => {
+            let mut n = compile(req)?;
+            resolve_archives(&mut n, v)?;
+            simplify(n)
+        }
+        None => Node::Never,
+    };
+    if req.archives == ArchiveMode::Only {
+        node = Node::Never;
+    }
     let mut exprs = Vec::new();
     content_exprs(&node, &mut exprs);
     // Content terms, and content kinds (`magic:`, `mismatch:`), tell what a
@@ -1450,7 +1673,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
     resolve_content(&mut node, stores, &exprs, content)?;
     resolve(&mut node, stores);
     let node = simplify(node);
-    if matches!(node, Node::Never) {
+    if matches!(node, Node::Never) && matches!(inside, Node::Never) {
         return Ok(Outcome::Done(QueryResult::default()));
     }
     let count = req.count.min(MAX_COUNT) as usize;
@@ -1460,12 +1683,20 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
         return Err(format!("offset is limited to {MAX_OFFSET}"));
     }
     let keep = if count == 0 { 0 } else { req.offset as usize + count };
-    let exec = Exec { node: &node, access, readable_only, visible_only: req.visible_only, keep, sort: req.sort, desc: req.descending };
-    let workers = match scope(&node) {
+    let exec = Exec { node: &node, access, readable_only, visible_only: req.visible_only, archives: None, keep, sort: req.sort, desc: req.descending };
+    let mut workers = match scope(&node) {
         Scope::Any => exec.scan(stores, None),
         Scope::Slots(slots) => exec.scan(stores, Some(&slots)),
         Scope::Records(set) => exec.records(stores, &set),
     };
+    if let (Some(v), false) = (archives, matches!(inside, Node::Never)) {
+        let exec = Exec { node: &inside, access, readable_only: false, visible_only: false, archives: Some(&v.allowed), keep, sort: req.sort, desc: req.descending };
+        let store = std::slice::from_ref(&v.store);
+        workers.extend(match scope(&inside) {
+            Scope::Records(set) => exec.records(store, &set),
+            _ => exec.scan(store, None),
+        });
+    }
     let node = &node;
 
     let mut unknown: HashMap<(usize, u32), u32> = HashMap::new();
@@ -1508,9 +1739,12 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
             _ => return Ok(Outcome::NeedAccess(unknown)),
         }
     }
+    if let Some(v) = archives {
+        archive_page(&page, v, &inside, &mut hits);
+    }
     let mut hits: Vec<Hit> = hits.into_iter().flatten().collect();
     if let (Some(c), true) = (content, readable_only && req.locations > 0) {
-        for h in hits.iter_mut().filter(|h| !h.folder) {
+        for h in hits.iter_mut().filter(|h| !h.folder && h.archive.is_none()) {
             h.locations = Some(c.locations(&h.path, &exprs, req.locations));
         }
     }
@@ -1562,10 +1796,57 @@ fn build_page(
                 created: rec.ctime,
                 attributes: rec.attrs | if rec.is_dir() { ATTR_DIRECTORY } else { 0 },
                 locations: None,
+                archive: None,
             });
         }
     }
     (hits, unknown)
+}
+
+/// Fills in the hits of `page` that are archive entries.
+fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &mut [Option<Hit>]) {
+    let mut wanted: Vec<(usize, (i64, u32))> = Vec::new();
+    {
+        let st = v.store.store.read().unwrap();
+        let mut path = String::new();
+        for (i, t) in page.iter().enumerate().filter(|(_, t)| t.slot as usize == ARCHIVE_SLOT) {
+            let Some(rec) = st.get(t.r) else { continue };
+            let Some(Some(a)) = v.list.get(rec.sec as usize) else { continue };
+            let mut c = Cand { st: &st, slot: ARCHIVE_SLOT, r: t.r, rec, name: st.name(t.r), path: None };
+            if !eval(node, &mut c) || !st.full_path(t.r, &mut path) {
+                continue;
+            }
+            let flags: Vec<&str> = entry::FLAGS.iter().filter(|(bit, _)| rec.attrs & bit != 0).map(|(_, name)| *name).collect();
+            let mut about = serde_json::json!({"id": a.id, "path": a.path, "zone": if rec.attrs & entry::LOCAL != 0 { "local" } else { "utc" }, "flags": flags});
+            if rec.attrs & entry::IMPLIED == 0 {
+                about["index"] = (rec.ctime as u32).into();
+                wanted.push((i, (a.id, rec.ctime as u32)));
+            }
+            hits[i] = Some(Hit {
+                visible: true,
+                path: path.clone(),
+                folder: rec.is_dir(),
+                size: rec.size as i64,
+                modified: rec.mtime,
+                created: 0,
+                attributes: rec.attrs & ATTR_DIRECTORY,
+                locations: None,
+                archive: Some(about),
+            });
+        }
+    }
+    let keys: Vec<(i64, u32)> = wanted.iter().map(|w| w.1).collect();
+    for ((i, _), d) in wanted.into_iter().zip(v.details.details(&keys)) {
+        let (Some(Hit { path, archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
+        // Only when it still is the same entry: a new listing may have been
+        // committed since the search.
+        if about["path"].as_str().is_some_and(|a| path.len() == a.len() + 1 + d.path.len() && path.ends_with(&d.path)) {
+            about["stored"] = d.stored.into();
+            if let Some(s) = d.sum {
+                about["sum"] = serde_json::json!({"algo": s.algo, "value": s.value});
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- folder sizes

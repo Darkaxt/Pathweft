@@ -493,10 +493,9 @@ is rough. Stored paths average 78 bytes.
 - For searching, the entries are held in memory as one more store, separate from
   the volumes', so a query with `hide` does not touch them. It is filled in the
   background at start; until then `archives` is in `updating_stores`.
-- Expected per million entries: about 0.1 GB on disk (78 bytes of path and some 25
-  of other data each, plus page overhead) and 0.09 GB of memory (some 65 bytes
-  per item as for files, 12 more for checksum and entry reference, and the
-  implied folders). The build stage replaces this estimate with a measurement.
+- Measured with a million entries of real zip files: 107 bytes per entry on disk;
+  in memory 84 after listing them one by one and 71 after a restart, implied
+  folders included.
 - *Accept:* restart test with the same answers before and after; `archive_status`
   shows entries, bytes on disk and memory; ACL inspected on the installed service.
 

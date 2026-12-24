@@ -43,9 +43,9 @@ is recorded in SPEC.md.
 | IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
-| IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); read-only check after the owner installs |
+| IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
 | IS15 | ACTIVE | – | – | IS15 record below |
-| IS16 | PLANNED (SPEC and protocol written; build starts after Pathweft's review) | – | – | IDX-22..25 in SPEC, version 3 in PROTOCOL |
+| IS16 | ACTIVE (built and verified; the check of the installed service, its folder permissions included, and Pathweft's worker remain) | – | – | IS16 record below |
 | IS17 | PLANNED (after IS16) | – | – | – |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
@@ -108,6 +108,11 @@ growing after 15 minutes. That the size is exact within 30 s of the last
 growth rests on the unit test. Growth on another cloud drive and on a network share
 was not measured.
 
+Installed check (1.1.272, read-only, 2026-12-24): on Google Drive the 40 files
+changed last were compared with folder listings for a minute. 36 had their exact
+size. Four were growing, by 0.4 MB a second each; the index took up their new
+size every 25 to 35 s and was at most 12 MB behind. None closed meanwhile.
+
 ## IS15 record (2026-12-24): changes during a rescan
 
 Cause: a root's worker thread ran the scan itself, so notifications, growing
@@ -143,3 +148,53 @@ new tree took over, both changes were still right. Rescan time did not differ
 
 Not verified: a cloud drive or a network share, and the installed service.
 Growth without a notification during a rescan rests on the unit test.
+
+## IS16 record (2026-12-24): archive contents
+
+Source: `archives.rs` (queue, leases, commit, packed store, the in-memory store
+queries search), `query.rs` (`archives` modes, `crc32:`, `blake2sp:`, entry
+hits), the archive ops in `pipe.rs`, and `pwindex archives` with a reference zip
+lister. The pass over the name index is shared with the content index.
+
+Rulings:
+- a folder root is refused unless Windows reports its drive to the caller as a
+  fixed or removable disk - this keeps out network shares and Tresorit without
+  naming a drive letter - costs a cloud drive that presents itself as a network
+  drive;
+- an archive answers only while the name index has it at its path - a renamed
+  or moved one is quiet until the next reconcile, which such a search brings
+  forward (at most every 5 s);
+- paths deeper than 200 folders keep the rest as one name - they are still found
+  by name and path.
+
+Review Focus: an archive the caller may not read (dropped, unit test); a worker
+that dies mid-listing; an archive replaced while it is read; a service killed
+with listings committed; a name search with `hide` while a million entries are
+loaded.
+
+Gate (ticket a4e6245d, renewed from dce58844): attempt 1 failed to compile
+(rusqlite is built without its statement cache) and attempt 3 failed on two
+wrong expectations in the new tests; attempt 5 unit tests (63 library, 66
+service, 3 ignored) and attempt 6 release build passed.
+
+End to end (release build, private console instance over 1.55 million files,
+reference lister, a million entries of real zip files):
+- 150 random zips (21,515 entries) compared with Python's zipfile by stored path,
+  size and checksum: no difference. 40 of 40 `crc32:` lookups found their entry.
+- 7z and rar files were handed out too and ended `unreadable`, as the reference
+  lister reads only zip; nothing was handed out twice.
+- The service was killed and started again: same answers to three searches, ready
+  after 2.7 s, entries loaded in 2.2 s.
+- In the service, best of three medians of 30 runs, in ms:
+
+| Search | `hide` before | `hide` after | `include` | `only` |
+|---|---|---|---|---|
+| `readme` | 14.2 | 12.1 | 28.3 | 20.9 |
+| `*.dll` | 20.6 | 18.6 | 40.7 | 20.5 |
+| `data ext:txt` | 14.0 | 12.5 | 32.3 | 16.3 |
+| `path:mod` | 59.3 | 48.5 | 146.5 | 61.6 |
+| `size:>1mb` | 4.2 | 4.4 | 14.0 | 8.2 |
+
+Not verified: a worker that lists 7z and rar; an archive scope on Google Drive
+(IS17); a real Tresorit root (the refusal is tested with a network path only);
+the installed service and its folder's permissions.

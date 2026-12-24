@@ -3,7 +3,7 @@
 use crate::config::{self, Config, FolderRoot};
 use crate::log::{info, warning};
 use crate::state::{Kind, Options, Service, Slot};
-use crate::{content, kinds, ntfs, pipe, scan, security};
+use crate::{archives, content, kinds, ntfs, pipe, scan, security};
 use pathweft_index::ffi::*;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -75,7 +75,17 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     if let Err(e) = &store {
         warning!("content index unavailable: {e}");
     }
-    let svc = Arc::new(Service::new(opts, config, store));
+    let archives = opts.archive_dir.as_ref().map(|dir| archives::open_dir(dir, opts.protect_content));
+    let mut svc = Service::new(opts, config, store);
+    match archives {
+        Some(Ok(a)) => svc.archives = Some(a),
+        Some(Err(e)) => {
+            warning!("archive index unavailable: {e}");
+            svc.archives_error = Some(e);
+        }
+        None => {}
+    }
+    let svc = Arc::new(svc);
     if svc.opts.folders {
         let folders = svc.config.lock().unwrap_or_else(PoisonError::into_inner).folders.clone();
         for root in folders {
@@ -107,6 +117,10 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     if svc.content.is_some() {
         let s = svc.clone();
         spawn(&svc, "content".into(), None, move || content::run(s));
+    }
+    if svc.archives.is_some() {
+        let s = svc.clone();
+        spawn(&svc, "archives".into(), None, move || archives::run(s));
     }
     {
         let s = svc.clone();
@@ -183,6 +197,7 @@ pub fn service_options() -> Options {
         folders: true,
         persist_config: true,
         content_dir: Some(config::data_dir().join("content")),
+        archive_dir: Some(config::data_dir().join("archives")),
         protect_content: true,
         folder_cache: Some(config::data_dir().join("folders")),
         kinds_cache: Some(config::data_dir().join("kinds")),

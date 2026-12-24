@@ -3,12 +3,15 @@
 //! ```text
 //! pwindex [--pipe NAME] status [--json]
 //! pwindex query EXPR [--offset N] [--count N] [--sort name|path|size|extension|created|modified]
-//!               [--desc] [--path] [--case] [--ww] [--regex] [--visible-only] [--locations N] [--json]
+//!               [--desc] [--path] [--case] [--ww] [--regex] [--visible-only] [--locations N]
+//!               [--archives include|only] [--json]
 //! pwindex sizes FOLDER...
 //! pwindex folder add PATH [--rescan-minutes N] | folder remove PATH
 //! pwindex rescan TARGET                         (a drive letter or a folder root)
 //! pwindex content status|scopes|add PATH|remove PATH|state FOLDER
 //! pwindex content work [--version N]            (reference plain-text worker)
+//! pwindex archives status|scopes|add PATH|remove PATH|pause PATH|resume PATH|state FOLDER
+//! pwindex archives work [--version N]           (reference zip lister)
 //! pwindex bench EXPR [--runs N] [--count N]
 //! pwindex churn --dir DIR [--seconds S] [--files N] [--query Q] [--es [PATH]]
 //! pwindex compare EXPR [--es PATH] [--timeout-ms N] [--max N]
@@ -150,6 +153,12 @@ mod cli {
             regex: a.flag("--regex"),
             visible_only: a.flag("--visible-only"),
             locations: a.num("--locations", 0),
+            archives: match a.opt("--archives").as_deref() {
+                None | Some("hide") => ArchiveMode::Hide,
+                Some("include") => ArchiveMode::Include,
+                Some("only") => ArchiveMode::Only,
+                Some(o) => return Err(format!("--archives include|only, not {o}")),
+            },
         })
     }
 
@@ -392,6 +401,195 @@ mod cli {
         out
     }
 
+    fn archives(pipe: &str, a: &mut Args) -> Result<(), String> {
+        let sub = if a.list.is_empty() { String::new() } else { a.list.remove(0) };
+        let arg = |a: &Args| a.list.first().cloned().ok_or(format!("archives {sub} needs a folder"));
+        match sub.as_str() {
+            "status" => {
+                println!("{}", serde_json::to_string_pretty(&call(pipe, &Request::ArchiveStatus)?.archives).unwrap());
+                Ok(())
+            }
+            "scopes" => {
+                for s in call(pipe, &Request::ArchiveScopes)?.scopes.unwrap_or_default() {
+                    let paused = if s.paused == Some(true) { "\tpaused" } else { "" };
+                    println!("{}\tadded {} reconciled {}{paused}{}", s.path, s.added, s.reconciled, s.error.map(|e| format!("\terror: {e}")).unwrap_or_default());
+                }
+                Ok(())
+            }
+            "add" => call(pipe, &Request::ArchiveScopeAdd { path: arg(a)? }).map(|_| println!("added")),
+            "remove" => call(pipe, &Request::ArchiveScopeRemove { path: arg(a)? }).map(|_| println!("removed")),
+            "pause" | "resume" => call(pipe, &Request::ArchiveScopePause { path: arg(a)?, paused: sub == "pause" }).map(|_| println!("{sub}d")),
+            "state" => {
+                println!("{}", serde_json::to_string_pretty(&call(pipe, &Request::ArchiveState { folder: arg(a)? })?.archives).unwrap());
+                Ok(())
+            }
+            "work" => list_archives(pipe, a.num("--version", 1)),
+            _ => Err("archives status | scopes | add PATH | remove PATH | pause PATH | resume PATH | state FOLDER | work [--version N]".into()),
+        }
+    }
+
+    /// The reference archive worker (SPEC IDX-23): lists zip files as the
+    /// calling user until nothing is due. Other formats are `unreadable`.
+    fn list_archives(pipe: &str, version: u32) -> Result<(), String> {
+        let (mut done, mut entries, mut other, mut lost) = (0, 0, 0, 0);
+        let mut session = Session { pipe, client: None };
+        loop {
+            let r = session.call(&Request::ArchiveNext { count: 10, version })?;
+            let list = r.archives.as_ref().and_then(|a| a.as_array()).cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("listed {done} archives with {entries} entries; {other} not listed, {lost} leases lost; next due in {:?} s", r.retry_after);
+                return Ok(());
+            }
+            for a in list {
+                let id = a["id"].as_i64().ok_or("bad id")?;
+                let (path, lease) = (a["path"].as_str().ok_or("bad path")?.to_string(), a["lease"].as_str().ok_or("bad lease")?.to_string());
+                match list_one(&mut session, id, &path, &lease, version) {
+                    Ok(Some(n)) => {
+                        done += 1;
+                        entries += n;
+                    }
+                    Ok(None) => other += 1,
+                    Err(e) if e.contains("the lease on archive") => lost += 1,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+
+    /// Lists one archive; `None` when it could not be read.
+    fn list_one(session: &mut Session, id: i64, path: &str, lease: &str, version: u32) -> Result<Option<usize>, String> {
+        let lease = lease.to_string();
+        let read = stamp(path).unwrap_or_default();
+        let limits = session.call(&Request::ArchiveBegin { id, lease: lease.clone(), version, read })?.limits.unwrap_or_default();
+        let max = limits["entries"].as_u64().unwrap_or(0) as usize;
+        let mut commit = ArchiveCommit { id, lease: lease.clone(), ..Default::default() };
+        let listed = match zip_entries(path) {
+            Ok(mut list) => {
+                commit.outcome = "complete".into();
+                if list.len() > max {
+                    list.truncate(max);
+                    commit.outcome = "truncated".into();
+                }
+                for (seq, part) in list.chunks(limits["batch"].as_u64().unwrap_or(1000).max(1) as usize).enumerate() {
+                    session.call(&Request::ArchivePut { id, lease: lease.clone(), seq: seq as u32, entries: part.to_vec() })?;
+                    commit.batches += 1;
+                }
+                Some(list.len())
+            }
+            Err(e) => {
+                const SHARING_VIOLATION: i32 = 32;
+                commit.outcome = if e.raw_os_error() == Some(SHARING_VIOLATION) { "busy" } else { "unreadable" }.into();
+                commit.error = Some(e.to_string());
+                None
+            }
+        };
+        commit.after = stamp(path).unwrap_or_default();
+        session.call(&Request::ArchiveCommit(commit))?;
+        Ok(listed)
+    }
+
+    /// The entries in a zip file's central directory. Only its end is read.
+    fn zip_entries(path: &str) -> std::io::Result<Vec<ArchiveEntry>> {
+        use std::io::{Seek, SeekFrom};
+        let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string());
+        let n16 = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+        let n32 = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        let n64 = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let mut f = std::fs::File::open(path)?;
+        let len = f.metadata()?.len();
+        let mut tail = vec![0; len.min(65_557) as usize];
+        let tail_at = len - tail.len() as u64;
+        f.seek(SeekFrom::Start(tail_at))?;
+        f.read_exact(&mut tail)?;
+        let end = (0..tail.len().saturating_sub(21)).rev().find(|&i| tail[i..].starts_with(b"PK\x05\x06")).ok_or_else(|| bad("not a zip file"))?;
+        let (mut size, mut start) = (n32(&tail, end + 12) as u64, n32(&tail, end + 16) as u64);
+        let mut dir_end = tail_at + end as u64;
+        if end >= 20 && tail[end - 20..].starts_with(b"PK\x06\x07") {
+            let at = n64(&tail, end - 20 + 8);
+            let mut z = [0; 56];
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut z)?;
+            if !z.starts_with(b"PK\x06\x06") {
+                return Err(bad("damaged zip64 record"));
+            }
+            (size, start, dir_end) = (n64(&z, 40), n64(&z, 48), at);
+        }
+        // Data in front of the zip (a self-extractor) shifts every offset.
+        let start = start.max(dir_end.checked_sub(size).ok_or_else(|| bad("damaged directory"))?);
+        if size > 512 << 20 || start.checked_add(size).is_none_or(|e| e > len) {
+            return Err(bad("damaged directory"));
+        }
+        let mut dir = vec![0; size as usize];
+        f.seek(SeekFrom::Start(start))?;
+        f.read_exact(&mut dir)?;
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut b = &dir[..];
+        while b.starts_with(b"PK\x01\x02") {
+            if b.len() < 46 {
+                return Err(bad("damaged directory"));
+            }
+            let (name, extra, comment) = (n16(b, 28) as usize, n16(b, 30) as usize, n16(b, 32) as usize);
+            if b.len() < 46 + name + extra + comment {
+                return Err(bad("damaged directory"));
+            }
+            let raw = &b[46..46 + name];
+            // Without the UTF-8 flag the encoding is unknown; ASCII is the same in all.
+            let stored = String::from_utf8(raw.to_vec()).unwrap_or_else(|_| raw.iter().map(|&c| c as char).collect()).replace('\0', "\u{fffd}");
+            let (gp, method, crc) = (n16(b, 8), n16(b, 10), n32(b, 16));
+            let (mut packed, mut size) = (n32(b, 20) as u64, n32(b, 24) as u64);
+            let mut x = &b[46 + name..46 + name + extra];
+            while x.len() >= 4 {
+                let (tag, n) = (n16(x, 0), n16(x, 2) as usize);
+                if x.len() < 4 + n {
+                    break;
+                }
+                if tag == 1 {
+                    let mut big = x[4..4 + n].chunks_exact(8).map(|c| n64(c, 0));
+                    for v in [&mut size, &mut packed] {
+                        if *v == u32::MAX as u64 {
+                            *v = big.next().unwrap_or(*v);
+                        }
+                    }
+                }
+                x = &x[4 + n..];
+            }
+            let folder = stored.ends_with('/') || stored.ends_with('\\');
+            let path = stored.split(['/', '\\']).filter(|c| !c.is_empty()).collect::<Vec<_>>().join("\\");
+            let mut flags = Vec::new();
+            if gp & 1 != 0 {
+                flags.push("encrypted".to_string());
+            }
+            if n16(b, 4) >> 8 == 3 && n32(b, 38) >> 28 == 0xA {
+                flags.push("link".into());
+            }
+            if stored.starts_with(['/', '\\']) || path.contains(':') || path.split('\\').any(|c| c == "..") {
+                flags.push("unsafe".into());
+            }
+            if !seen.insert(path.to_lowercase()) {
+                flags.push("duplicate".into());
+            }
+            // AES-encrypted entries (method 99) may hold 0 instead of a checksum.
+            let sum = (!folder && !(method == 99 && crc == 0)).then(|| ArchiveSum { algo: "crc32".into(), value: format!("{crc:08x}") });
+            if !path.is_empty() {
+                out.push(ArchiveEntry { stored, folder, size, packed: Some(packed), sum, modified: dos_time(n16(b, 14), n16(b, 12)), zone: Some("local".into()), flags, path: None });
+            }
+            b = &b[46 + name + extra + comment..];
+        }
+        Ok(out)
+    }
+
+    /// A DOS date and time as a FILETIME of the same wall-clock time.
+    fn dos_time(date: u16, time: u16) -> u64 {
+        let (y, m, d) = (1980 + (date >> 9) as i64, (date >> 5 & 15) as i64, (date & 31) as i64);
+        if !(1..=12).contains(&m) || d == 0 {
+            return 0;
+        }
+        let days = pathweft_index::query::days_from_civil(y, m, d) + 134_774;
+        let secs = (time >> 11) as u64 * 3600 + (time >> 5 & 63) as u64 * 60 + (time & 31) as u64 * 2;
+        (days as u64 * 86_400 + secs) * 10_000_000
+    }
+
     fn sizes(pipe: &str, folders: Vec<String>) -> Result<(), String> {
         let r = call(pipe, &Request::FolderSizes { paths: folders })?;
         for f in r.sizes.unwrap_or_default() {
@@ -567,13 +765,16 @@ mod cli {
     const USAGE: &str = "usage:
   pwindex [--pipe NAME] status [--json]
   pwindex query EXPR [--offset N] [--count N] [--sort name|path|size|extension|created|modified]
-                [--desc] [--path] [--case] [--ww] [--regex] [--visible-only] [--locations N] [--json]
+                [--desc] [--path] [--case] [--ww] [--regex] [--visible-only] [--locations N]
+                [--archives include|only] [--json]
   pwindex sizes FOLDER...
   pwindex kinds FILE...
   pwindex folder add PATH [--rescan-minutes N] | folder remove PATH
   pwindex rescan TARGET                         (a drive letter or a folder root)
   pwindex content status|scopes|add PATH|remove PATH|state FOLDER
   pwindex content work [--version N]            (reference plain-text worker)
+  pwindex archives status|scopes|add PATH|remove PATH|pause PATH|resume PATH|state FOLDER
+  pwindex archives work [--version N]           (reference zip lister)
   pwindex bench EXPR [--runs N] [--count N]
   pwindex churn --dir DIR [--seconds S] [--files N] [--query Q] [--es [PATH]]
   pwindex compare EXPR [--es PATH] [--timeout-ms N] [--max N]
@@ -618,6 +819,7 @@ mod cli {
                 call(&pipe, &Request::Rescan { target }).map(|_| println!("requested"))
             }
             "content" => content(&pipe, &mut a),
+            "archives" => archives(&pipe, &mut a),
             "bench" => bench(&pipe, &mut a),
             "churn" => churn(&pipe, &mut a),
             "compare" => compare(&pipe, &mut a),

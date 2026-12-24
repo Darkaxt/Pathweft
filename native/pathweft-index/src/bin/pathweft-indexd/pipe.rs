@@ -1,5 +1,6 @@
 //! The local named pipe (SPEC IDX-07) and request handling.
 
+use crate::archives::ArchiveStore;
 use crate::config::FolderRoot;
 use crate::content::{self, ContentStore};
 use crate::kinds;
@@ -238,6 +239,15 @@ fn connection(svc: &Arc<Service>, mut stream: PipeStream, waiting: Option<&Waiti
     }
 }
 
+/// A query that also looks inside archives (IDX-24).
+fn query_archives(svc: &Arc<Service>, refs: &[query::StoreRef], q: &QueryRequest, access: &mut CallerAccess) -> Result<query::QueryResult, String> {
+    let store = archives(svc)?;
+    let mem = store.mem();
+    let lookup = svc.content.as_ref().map(|c| c as &dyn query::Content);
+    let view = with_access(access, |access| Ok(mem.view(refs, access, store)))?;
+    with_access(access, |access| query::query_with(refs, q, access, lookup, Some(&view)))
+}
+
 fn mark_updating(slots: &[Arc<Slot>], r: &mut Response) {
     r.updating_stores = slots.iter().filter(|s| s.updating()).map(|s| s.name.clone()).collect();
     r.updating = !r.updating_stores.is_empty();
@@ -344,10 +354,20 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
             let (slots, refs) = svc.snapshot();
             let mut access = CallerAccess::new(svc, client);
             let lookup = svc.content.as_ref().map(|c| c as &dyn query::Content);
-            match with_access(&mut access, |access| query::query(&refs, &q, access, lookup)) {
+            let inside = q.archives != ArchiveMode::Hide;
+            let result = if inside {
+                query_archives(svc, &refs, &q, &mut access)
+            } else {
+                with_access(&mut access, |access| query::query(&refs, &q, access, lookup))
+            };
+            match result {
                 Ok(result) => {
                     let mut r = Response { ok: true, total: Some(result.total), hits: Some(result.hits), ..Default::default() };
                     mark_updating(&slots, &mut r);
+                    if inside && svc.archives.as_ref().is_some_and(|a| !a.loaded()) {
+                        r.updating = true;
+                        r.updating_stores.push("archives".into());
+                    }
                     r
                 }
                 Err(e) => Response::failure(e),
@@ -416,6 +436,16 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
                 None => Response::failure(format!("{target} is not indexed")),
             }
         }
+        req @ (Request::ArchiveScopeAdd { .. }
+        | Request::ArchiveScopeRemove { .. }
+        | Request::ArchiveScopePause { .. }
+        | Request::ArchiveScopes
+        | Request::ArchiveNext { .. }
+        | Request::ArchiveBegin { .. }
+        | Request::ArchivePut { .. }
+        | Request::ArchiveCommit(_)
+        | Request::ArchiveState { .. }
+        | Request::ArchiveStatus) => done(archives(svc).and_then(|a| archive_op(svc, client, a, req))),
         other => match store(svc) {
             Ok(c) => content_op(svc, client, c, other),
             Err(r) => r,
@@ -429,6 +459,75 @@ fn store(svc: &Service) -> Result<&ContentStore, Response> {
             Some(e) => format!("the content index is unavailable: {e}"),
             None => "this instance has no content index".into(),
         })
+    })
+}
+
+fn archives(svc: &Service) -> Result<&ArchiveStore, String> {
+    svc.archives.as_ref().ok_or_else(|| match &svc.archives_error {
+        Some(e) => format!("the archive index is unavailable: {e}"),
+        None => "this instance has no archive index".into(),
+    })
+}
+
+/// Whether archives on the folder root at `path` may be listed (IDX-22): only
+/// a drive that Windows gives the owner as a local disk, as Google Drive is.
+/// Network shares and Tresorit, whose drive is a network one, are refused.
+pub fn local_root(client: &ClientToken, path: &str) -> bool {
+    let b = path.as_bytes();
+    if b.len() < 2 || b[1] != b':' {
+        return false;
+    }
+    let Some(_imp) = scan::Impersonation::begin(&client.token) else { return false };
+    matches!(unsafe { GetDriveTypeW(wide(&format!("{}\\", &path[..2])).as_ptr()) }, DRIVE_FIXED | DRIVE_REMOVABLE)
+}
+
+/// The archive ops (SPEC IDX-22, IDX-23, protocol 3).
+fn archive_op(svc: &Arc<Service>, client: &ClientToken, a: &ArchiveStore, req: Request) -> Result<Response, String> {
+    let ok = Response { ok: true, ..Default::default() };
+    Ok(match req {
+        Request::ArchiveScopeAdd { path } => {
+            let (slots, refs) = svc.snapshot();
+            if query::resolve_paths(&refs, &[path.clone()], true)[0].is_none() {
+                return Err(format!("{path} is not an indexed folder"));
+            }
+            let root = content::covering(&slots, path.trim_end_matches('\\'));
+            if root.is_some_and(|s| matches!(s.kind, Kind::Folder(_))) && !local_root(client, &path) {
+                return Err(format!("{path}: archives on network shares and network drives are not listed"));
+            }
+            info!("archive scope: {}", a.scope_add(&path)?);
+            a.poke();
+            ok
+        }
+        Request::ArchiveScopeRemove { path } => {
+            let n = a.scope_remove(&path)?;
+            info!("archive scope removed: {path} ({n} archives purged)");
+            ok
+        }
+        Request::ArchiveScopePause { path, paused } => {
+            a.scope_pause(&path, paused)?;
+            info!("archive scope {path} {}", if paused { "paused" } else { "resumed" });
+            ok
+        }
+        Request::ArchiveScopes => Response { scopes: Some(a.scopes()?), ..ok },
+        Request::ArchiveNext { count, version } => {
+            let (list, retry_after) = a.next(count, version)?;
+            Response { archives: Some(list.into()), retry_after, ..ok }
+        }
+        Request::ArchiveBegin { id, lease, version, read } => Response { limits: Some(a.begin(id, &lease, version, read)?), ..ok },
+        Request::ArchivePut { id, lease, seq, entries } => Response { entries: Some(a.put(id, &lease, seq, entries)?), ..ok },
+        Request::ArchiveCommit(c) => {
+            let (_, refs) = svc.snapshot();
+            let present = a.path_of(c.id).and_then(|p| content::present(&refs, &p));
+            Response { state: Some(a.commit(&c, present)?.into()), ..ok }
+        }
+        Request::ArchiveState { folder } => {
+            if !content::may_list(svc, &client.sid, client.token.raw(), &folder) {
+                return Err(format!("{folder}: access denied"));
+            }
+            Response { archives: Some(a.state(&folder)?), ..ok }
+        }
+        Request::ArchiveStatus => Response { archives: Some(a.status()?), ..ok },
+        _ => return Err("unexpected request".into()),
     })
 }
 

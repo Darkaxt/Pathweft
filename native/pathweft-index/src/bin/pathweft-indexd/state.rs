@@ -121,6 +121,8 @@ pub struct Options {
     pub persist_config: bool,
     /// Where the content index lives; `None` disables it.
     pub content_dir: Option<PathBuf>,
+    /// Where the archive index lives; `None` disables it. Protected like the content folder.
+    pub archive_dir: Option<PathBuf>,
     /// Create the content folder for SYSTEM and Administrators only.
     pub protect_content: bool,
     /// Where folder roots' saved indexes live (IDX-20); `None` keeps them in
@@ -145,6 +147,10 @@ pub struct Service {
     pub shutdown: AtomicBool,
     pub connections: AtomicUsize,
     pub content: Option<ContentStore>,
+    /// What is inside archives (IDX-22..25), when the instance has it.
+    pub archives: Option<crate::archives::ArchiveStore>,
+    /// Why the archive index is off, when `archive_dir` was set.
+    pub archives_error: Option<String>,
     /// Why the content index is off, when `content_dir` was set.
     pub content_error: Option<String>,
     content_wake: (Mutex<bool>, Condvar),
@@ -210,6 +216,8 @@ impl Service {
             connections: AtomicUsize::new(0),
             content,
             content_error,
+            archives: None,
+            archives_error: None,
             content_wake: (Mutex::new(false), Condvar::new()),
             workers: Mutex::new(Vec::new()),
         }
