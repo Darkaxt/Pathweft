@@ -9,7 +9,10 @@ function family({ id, name, version, create, sites, rules = [] }) {
   for (const [list, options = {}] of sites) {
     const domains = list.split(" "), old = options.old ? options.old.split(" ") : [];
     const site = { main: domains[0], domains, old, options: Object.assign({}, options, extra[domains[0]]) };
-    for (const d of [...domains, ...old]) { at.set(d, site); names[d] = site.main; }
+    for (const d of [...domains, ...old]) {
+      if (at.has(d)) throw new Error(`duplicate domain ${d} in ${at.get(d).main} and ${site.main}`);
+      at.set(d, site); names[d] = site.main;
+    }
   }
   for (const d of Object.keys(extra)) if (names[d] !== d) throw new Error(`rules for ${d}, which is not the first domain of a site`);
 

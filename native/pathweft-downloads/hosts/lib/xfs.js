@@ -71,7 +71,7 @@ function scanGenericFileSize(html) {
   return unitMatch ? unitMatch[1] : null;
 }
 
-function scanInfo(html, url, id) {
+function scanInfo(html, url, id, noSize) {
   const text = String(html ?? "");
   const quotedId = id ? escapeRegex(id) : null;
   let filename = text.match(/name="fname"[^>]*value="([^"]+)"/i)?.[1] ?? null;
@@ -146,7 +146,7 @@ function scanInfo(html, url, id) {
   }
 
   const cleanName = filename ? pw.unescape(filename).trim() : null;
-  const parsedSize = filesizeStr ? pw.size(pw.unescape(filesizeStr)) : null;
+  const parsedSize = !noSize && filesizeStr ? pw.size(pw.unescape(filesizeStr)) : null;
   return { name: cleanName || null, size: parsedSize };
 }
 
@@ -380,7 +380,7 @@ function create(opts) {
   const address = (url, id) => (opts.address ? opts.address(url, id) : url.href);
   const hostHeaders = url => (opts.headers ? opts.headers(url) : {});
   const doScanInfo = (html, url, id) => {
-    const base = scanInfo(html, url, id);
+    const base = scanInfo(html, url, id, opts.noSize);
     return opts.scanInfo ? opts.scanInfo(html, url, id, base) : base;
   };
   const doRegexWaittime = html => (opts.regexWaittime ? opts.regexWaittime(html, regexWaittime) : regexWaittime(html));

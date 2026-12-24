@@ -1,5 +1,5 @@
 {
- "revision": 6,
+ "revision": 10,
  "files": [
   {
    "path": "1fichier.js",
@@ -19,15 +19,19 @@
   },
   {
    "path": "xfilesharing.js",
-   "sha256": "ff785ec7c477ad4b47106526d9fb4d4bfbf0a6282191fb2ada2fb999433ee34a"
+   "sha256": "a980c0d63eb962fb2c821c5e35380c7cd93b2f962c45191f870d106068118b98"
   },
   {
    "path": "lib/family.js",
-   "sha256": "197cda17fbcf417b39074c815ff6022454acc1d80a047e35a28cc9b7bb7f7040"
+   "sha256": "fe4b7f11d708f371a59eea6af010a03e0dc84561a4235a809e28c6a6c871f23a"
   },
   {
    "path": "lib/xfs-rules-files.js",
-   "sha256": "0e356a65e9797ffcd9c0f5ad407f680472f31a8d754f5b38839a7875d8a5c173"
+   "sha256": "4f6cb534414217d1c78bb6ab73bf7463da8443cd6f1f500f6e982d8fe48c5877"
+  },
+  {
+   "path": "lib/xfs-rules-files2.js",
+   "sha256": "4765fee8285a6a2ee2d91e1425137a016233bd918acc2ca89e78d02d1abda6db"
   },
   {
    "path": "lib/xfs-rules-video.js",
@@ -39,7 +43,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "bf8737dcb414cd98a1d2671d0ecc72d0e9433c0abc928a73ee9b1c82549190b7"
+   "sha256": "1e8856b3df3d721aa1b71a92764e16e34e76a07144cf7a556c4bcbf2e0642485"
   }
  ]
 }

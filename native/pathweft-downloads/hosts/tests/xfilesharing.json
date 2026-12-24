@@ -1,0 +1,621 @@
+[
+  {
+    "name": "ordinary site takes file link",
+    "call": "takes",
+    "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+    "result": true
+  },
+  {
+    "name": "ordinary site rejects non-file link",
+    "call": "takes",
+    "url": "https://apkadmin.com/faq.html",
+    "result": false
+  },
+  {
+    "name": "ordinary site list",
+    "call": "list",
+    "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+        "text": "<input name=\"fname\" value=\"sample.zip\"><span>(1024 bytes)</span>"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://apkadmin.com/abc123def456/sample.zip.html", "name": "sample.zip", "size": 1024, "gone": false }]
+    }
+  },
+  {
+    "name": "ordinary site direct",
+    "call": "direct",
+    "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+        "text": "<form method=\"POST\"><input name=\"op\" value=\"download1\"><input name=\"id\" value=\"abc123def456\"><input name=\"fname\" value=\"sample.zip\"><input name=\"method_free\" value=\"Free Download\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+        "form": { "op": "download1", "method_free": "Free Download" },
+        "text": "<span class=\"seconds\">5</span><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"><div class=\"g-recaptcha\" data-sitekey=\"SITEK\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://apkadmin.com/abc123def456/sample.zip.html",
+        "form": { "op": "download2", "g-recaptcha-response": "TOKEN" },
+        "text": "<a href=\"https://dl1.apkadmin.com/d/xyz987/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "captcha": "TOKEN",
+    "waits": [5],
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "SITEK" }],
+    "result": { "url": "https://dl1.apkadmin.com/d/xyz987/sample.zip", "name": "sample.zip" }
+  },
+  {
+    "name": "digitalsilo.com storage fuid",
+    "call": "takes",
+    "url": "https://digitalsilo.com/storage/abc123def456",
+    "result": true
+  },
+  {
+    "name": "dropload.io /v/ fuid",
+    "call": "takes",
+    "url": "https://dropload.io/v/abc123def456",
+    "result": true
+  },
+  {
+    "name": "embedrise.com /v/ fuid and title",
+    "call": "list",
+    "url": "https://embedrise.com/v/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://embedrise.com/v/abc123def456",
+        "text": "<title>clip.mp4 - Embedrise</title>"
+      }
+    ],
+    "result": { "files": [{ "name": "clip.mp4", "gone": false }] }
+  },
+  {
+    "name": "ex-load.com query fuid and wait",
+    "call": "direct",
+    "url": "https://ex-load.com/dl?op=download1&id=abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ex-load.com/dl?op=download1&id=abc123def456",
+        "text": "<span id=\"abc1\">7</span></div><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://ex-load.com/dl?op=download1&id=abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.ex-load.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [7],
+    "result": { "url": "https://s1.ex-load.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "fappic.com thumbnail fuid and image dllink",
+    "call": "direct",
+    "url": "https://img1.fappic.com/i/12345/abc123def456_t.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://img1.fappic.com/i/12345/abc123def456_t.jpg",
+        "text": "<img src=\"https://img1.fappic.com/i/12345/sample.jpg\">"
+      }
+    ],
+    "result": { "url": "https://img1.fappic.com/i/12345/sample.jpg" }
+  },
+  {
+    "name": "depic.me pic class image dllink",
+    "call": "direct",
+    "url": "https://depic.me/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://depic.me/abc123def456",
+        "text": "<img src=\"https://cdn.depic.me/pic/sample.jpg\" class=\"pic\">"
+      }
+    ],
+    "result": { "url": "https://cdn.depic.me/pic/sample.jpg" }
+  },
+  {
+    "name": "centfile.com form1 drops fast method_free",
+    "call": "direct",
+    "url": "https://centfile.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://centfile.com/abc123def456",
+        "text": "<form method=\"POST\"><input name=\"op\" value=\"download1\"><input name=\"method_free\" value=\"fast\"><input name=\"method_free\" value=\"Free Download\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://centfile.com/abc123def456",
+        "form": { "op": "download1", "method_free": "Free Download" },
+        "text": "<a href=\"https://s1.centfile.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "result": { "url": "https://s1.centfile.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "filedot.sc form2 sets adblock_ok",
+    "call": "direct",
+    "url": "https://filedot.sc/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filedot.sc/abc123def456",
+        "text": "<form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"><input name=\"adblock_ok\" value=\"0\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filedot.sc/abc123def456",
+        "form": { "op": "download2", "adblock_ok": "1" },
+        "text": "<a href=\"https://s1.filedot.sc/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "result": { "url": "https://s1.filedot.sc/d/xyz/sample.zip" }
+  },
+  {
+    "name": "filespace.com frm_free and accounttype=free",
+    "call": "direct",
+    "url": "https://filespace.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filespace.com/abc123def456",
+        "text": "<form id=\"frm_free\" method=\"POST\"><input name=\"op\" value=\"free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filespace.com/abc123def456",
+        "form": { "op": "free" },
+        "text": "Please wait <span id=\"a1\">4</span><!-- accounttype=free --><form name=\"F1\" action=\"/fd/abc123def456\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filespace.com/fd/abc123def456?accounttype=free",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.filespace.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [4],
+    "result": { "url": "https://s1.filespace.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "freedl.ink form1/form2 download_free and sec wait",
+    "call": "direct",
+    "url": "https://freedl.ink/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://freedl.ink/abc123def456",
+        "text": "<form method=\"POST\"><input name=\"op\" value=\"download1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://freedl.ink/abc123def456",
+        "form": { "op": "download1", "download_free": "1" },
+        "text": "<script>var sec = 6;</script><form name=\"FREE1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://freedl.ink/abc123def456",
+        "form": { "op": "download2", "download_free": "1" },
+        "text": "<a href=\"https://s1.freedl.ink/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [6],
+    "result": { "url": "https://s1.freedl.ink/d/xyz/sample.zip" }
+  },
+  {
+    "name": "hexload.com ajax form1 and base64 json dllink",
+    "call": "direct",
+    "url": "https://hexload.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hexload.com/abc123def456",
+        "text": "<script>type: 'POST', url: 'https://hexload.com/download'</script><form method=\"POST\"><input name=\"op\" value=\"download1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://hexload.com/abc123def456",
+        "form": { "op": "download1", "ajax": "1", "method_free": "1", "dataType": "json" },
+        "text": "{\"link\":\"aHR0cHM6Ly9zMS5oZXhsb2FkLmNvbS9kL3h5ei9zYW1wbGUuemlw\"}"
+      }
+    ],
+    "result": { "url": "https://s1.hexload.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "katfile.com JS form1, device_id form2 and estimated_time",
+    "call": "direct",
+    "url": "https://katfile.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://katfile.com/abc123def456",
+        "text": "<script>var FILE_ID = \"abc123def456\"; var FNAME = \"sample.zip\";</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://katfile.com/abc123def456",
+        "form": { "op": "download1", "id": "abc123def456", "fname": "sample.zip", "method_free": "1" },
+        "text": "<script>var estimated_time = 50;</script><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://katfile.com/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.katfile.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [5],
+    "result": { "url": "https://s1.katfile.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "ausfile.com wait divided by 10",
+    "call": "direct",
+    "url": "https://ausfile.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ausfile.com/abc123def456",
+        "text": "<span class=\"count\">30</span><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://ausfile.com/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.ausfile.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [3],
+    "result": { "url": "https://s1.ausfile.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "ddownload.com scanInfo and dk2CountdownNum wait",
+    "call": "direct",
+    "url": "https://ddownload.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ddownload.com/abc123def456",
+        "text": "<div class=\"dk-dl-name\">sample.zip</div><div class=\"dk-dl-size\">2 MB</div><span id=\"dk2CountdownNum\">8</span><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://ddownload.com/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.ddownload.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [8],
+    "result": { "url": "https://s1.ddownload.com/d/xyz/sample.zip", "name": "sample.zip" }
+  },
+  {
+    "name": "subyshare.com image captcha lowercase and 0 to o",
+    "call": "direct",
+    "url": "https://subyshare.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://subyshare.com/abc123def456",
+        "text": "<form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"><img src=\"/captchas/test.jpg\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://subyshare.com/abc123def456",
+        "form": { "op": "download2", "code": "abco12" },
+        "text": "<a href=\"https://s1.subyshare.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "captcha": "ABC012",
+    "captchas": [{ "kind": "image", "image": "https://subyshare.com/captchas/test.jpg" }],
+    "result": { "url": "https://s1.subyshare.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "tiny-files.com invisible recaptcha2 googletoken",
+    "call": "direct",
+    "url": "https://tiny-files.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://tiny-files.com/abc123def456",
+        "text": "<script>grecaptcha.execute('KEY123')</script><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"><input name=\"googletoken\" value=\"\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://tiny-files.com/abc123def456",
+        "form": { "op": "download2", "googletoken": "TOK" },
+        "text": "<a href=\"https://s1.tiny-files.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "captcha": "TOK",
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "KEY123", "invisible": true }],
+    "result": { "url": "https://s1.tiny-files.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "vidello.net skips fake recaptcha class",
+    "call": "direct",
+    "url": "https://vidello.net/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vidello.net/abc123def456",
+        "text": "<form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"><button class=\"g-recaptcha btn btn-warning d-inline-flex align-items-center\">Go</button></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://vidello.net/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.vidello.net/v/sample.mp4\" class=\"btn btn-light btn-lg d-inline-flex\">DL</a>"
+      }
+    ],
+    "captchas": [],
+    "result": { "url": "https://s1.vidello.net/v/sample.mp4" }
+  },
+  {
+    "name": "uploadrar.com skips wait",
+    "call": "direct",
+    "url": "https://uploadrar.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadrar.com/abc123def456",
+        "text": "<span class=\"seconds\">15</span><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://uploadrar.com/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.uploadrar.com/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [],
+    "result": { "url": "https://s1.uploadrar.com/d/xyz/sample.zip" }
+  },
+  {
+    "name": "fastfile.cc upgrades dllink to https",
+    "call": "direct",
+    "url": "https://fastfile.cc/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fastfile.cc/abc123def456",
+        "text": "<a href=\"http://s1.fastfile.cc/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "result": { "url": "https://s1.fastfile.cc/d/xyz/sample.zip" }
+  },
+  {
+    "name": "gett.su JSON dllink",
+    "call": "direct",
+    "url": "https://gett.su/file/abc123def456/view.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://gett.su/file/abc123def456/view.html",
+        "text": "{\"result\":{\"url\":\"https://cdn.gett.su/sample.zip\"}}"
+      }
+    ],
+    "result": { "url": "https://cdn.gett.su/sample.zip" }
+  },
+  {
+    "name": "bit-shares.com offline error",
+    "call": "direct",
+    "url": "https://bit-shares.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bit-shares.com/abc123def456",
+        "text": "<p>Downloading this file, you break our rules</p>"
+      }
+    ],
+    "error": { "kind": "gone" }
+  },
+  {
+    "name": "ausfile.com premium only error",
+    "call": "direct",
+    "url": "https://ausfile.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ausfile.com/abc123def456",
+        "text": "<p>This file is available for direct purchases only</p>"
+      }
+    ],
+    "error": { "kind": "error" }
+  },
+  {
+    "name": "cosmobox.org limit retry error",
+    "call": "direct",
+    "url": "https://cosmobox.org/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cosmobox.org/abc123def456",
+        "text": "<p>You have downloaded 1 file per 2 hours</p>"
+      }
+    ],
+    "error": { "kind": "retry", "seconds": 7200 }
+  },
+  {
+    "name": "streambolt.tv unsupported captcha error",
+    "call": "direct",
+    "url": "https://streambolt.tv/abc123def456",
+    "error": { "kind": "error", "text": "streambolt.tv uses unsupported MTCaptcha" }
+  },
+  {
+    "name": "ddownload.com password error",
+    "call": "direct",
+    "url": "https://ddownload.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ddownload.com/abc123def456",
+        "text": "<div class=\"dk-dl-password\">Password</div><form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      }
+    ],
+    "error": { "kind": "password" }
+  },
+  {
+    "name": "uploady.io start_countdown rand and direct",
+    "call": "direct",
+    "url": "https://uploady.io/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploady.io/abc123def456",
+        "text": "<input name=\"fname\" value=\"sample.zip\"><script>var timeleft = 4;</script><form method=\"POST\"><input name=\"op\" value=\"download1\"></form>"
+      },
+      {
+        "method": "GET",
+        "url": "https://uploady.io/abc123def456?start_countdown=1",
+        "text": "{\"rand\":\"RND123\"}"
+      },
+      {
+        "method": "POST",
+        "url": "https://uploady.io/abc123def456",
+        "form": { "op": "download1", "rand": "RND123" },
+        "text": "<form name=\"F1\" method=\"POST\"><input name=\"op\" value=\"download2\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://uploady.io/abc123def456",
+        "form": { "op": "download2" },
+        "text": "<a href=\"https://s1.uploady.io/d/xyz/sample.zip\">Direct Download Link</a>"
+      }
+    ],
+    "waits": [4],
+    "result": { "url": "https://s1.uploady.io/d/xyz/sample.zip", "name": "sample.zip" }
+  },
+  {
+    "name": "vinovo.to turnstile official download",
+    "call": "direct",
+    "url": "https://vinovo.to/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vinovo.to/d/abc123def456",
+        "text": "<h3>clip.mp4</h3><meta name=\"token\" content=\"0123456789abcdef0123456789abcdef\"><div data-base=\"https://cdn.vinovo.to\" data-sitekey=\"0xTURN\"></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://vinovo.to/api/file/url/abc123def456",
+        "form": { "token": "0123456789abcdef0123456789abcdef" },
+        "text": "{\"status\":\"ok\",\"token\":\"STOK\"}"
+      },
+      {
+        "method": "POST",
+        "url": "https://vinovo.to/api/file/urldown/abc123def456",
+        "form": { "captcha": "CFTOK", "token": "0123456789abcdef0123456789abcdef" },
+        "text": "{\"status\":\"ok\",\"url\":\"xyz999\"}"
+      }
+    ],
+    "captcha": "CFTOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "0xTURN" }],
+    "result": { "url": "https://cdn.vinovo.to/download/xyz999?a=0&r=", "name": "clip.mp4" }
+  },
+  {
+    "name": "veev.to official download with turnstile",
+    "call": "direct",
+    "url": "https://veev.to/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://veev.to/d/abc123def456",
+        "text": "<script>sitekey: \"0xVEEV\"</script><form action=\"/dl\" method=\"POST\"><input name=\"id\" value=\"abc123def456\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://veev.to/d/abc123def456",
+        "form": { "op": "ae", "cmd": "aet", "cf-turnstile-response": "VTOK" },
+        "text": "{\"status\":\"success\"}"
+      },
+      {
+        "method": "POST",
+        "url": "https://veev.to/dl",
+        "form": { "id": "abc123def456", "cf-turnstile-response": "VTOK" },
+        "status": 302,
+        "headers": { "location": "https://cdn.veev.to/video.mp4" }
+      }
+    ],
+    "captcha": "VTOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "0xVEEV" }],
+    "result": { "url": "https://cdn.veev.to/video.mp4" }
+  },
+  {
+    "name": "sharemods.com vform turnstile",
+    "call": "direct",
+    "url": "https://sharemods.com/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharemods.com/abc123def456",
+        "text": "<a href=\"https://sharemods.com/next/1\" class=\"btn btn-primary\">Next</a>"
+      },
+      {
+        "method": "GET",
+        "url": "https://sharemods.com/next/1",
+        "text": "<form id=\"vform\" method=\"POST\"><div data-sitekey=\"0xSM\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://sharemods.com/next/1",
+        "form": { "cf-turnstile-response": "SMTOK" },
+        "status": 302,
+        "headers": { "location": "https://dl.sharemods.com/sample.zip" }
+      }
+    ],
+    "captcha": "SMTOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "0xSM" }],
+    "result": { "url": "https://dl.sharemods.com/sample.zip" }
+  },
+  {
+    "name": "worldbytez.net missing form2 means premium only",
+    "call": "direct",
+    "url": "https://worldbytez.net/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://worldbytez.net/abc123def456",
+        "text": "<div>No form here</div>"
+      }
+    ],
+    "error": { "kind": "error", "text": "This file is only available for premium users" }
+  },
+  {
+    "name": "noSize skips generic HTML filesize",
+    "call": "list",
+    "url": "https://1dl.net/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1dl.net/abc123def456",
+        "text": "<input name=\"fname\" value=\"sample.zip\"><span>(1024 bytes)</span>"
+      }
+    ],
+    "result": { "files": [{ "name": "sample.zip", "size": null, "gone": false }] }
+  },
+  {
+    "name": "filelions.to has its own rule apart from vidhide.com",
+    "call": "direct",
+    "url": "https://filelions.to/v/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filelions.to/v/abc123def456",
+        "text": "<p>File is no longer available</p>"
+      }
+    ],
+    "error": { "kind": "gone" }
+  }
+]
