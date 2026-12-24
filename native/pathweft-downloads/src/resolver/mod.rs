@@ -319,7 +319,7 @@ impl Crawl {
         let join = |more: &[String]| item.folder.iter().chain(more).cloned().collect::<Vec<_>>();
         let mut out = Outcome::default();
         for (i, f) in list.files.into_iter().enumerate() {
-            let torbox = Url::parse(&f.page).is_ok_and(|u| self.torbox.has(&u) || self.torbox.has_stream(&u));
+            let torbox = Url::parse(&f.page).is_ok_and(|u| self.torbox.has(&u));
             out.found.push(Found {
                 kind: Kind::Host(host.id()),
                 name: f.name,
@@ -902,6 +902,15 @@ pub mod tests {
         let l: Vec<&Value> = v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).collect();
         let of = |end: &str| l.iter().find(|x| x["url"].as_str().unwrap().ends_with(end)).map(|x| x["torbox"].as_str().unwrap().to_string());
         assert_eq!((of("/watch/1").as_deref(), of("/a.zip").as_deref(), l.len()), (Some("yes"), Some("no"), 2));
+    }
+
+    #[tokio::test]
+    async fn a_file_a_host_lists_does_not_go_to_torbox_as_a_video_page() {
+        let scope = TorBoxScope { streams: vec!["pixeldrain.com".into()], ..Default::default() };
+        let web = Pages::new([("https://pixeldrain.com/api/file/abc/info", 200, r#"{"id":"abc","name":"f.7z","size":4}"#)]);
+        let v = resolve(web, text_request("https://pixeldrain.com/u/abc"), scope).await;
+        let l = &v["packages"][0]["links"][0];
+        assert_eq!((names(&v)[0].as_str(), l["torbox"].as_str()), ("f.7z||f.7z|online|4", Some("no")));
     }
 
     #[tokio::test]
