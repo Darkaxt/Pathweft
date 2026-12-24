@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 
@@ -9,257 +8,6 @@ namespace FileExplorer;
 // scan/conflict ownership, native direct copying, complete stream verification
 // and verified source removal. Moves always verify copied data;
 // same-volume renames preserve file identity without claiming a hash pass.
-
-public enum Phase { Queued, Scanning, Conflicts, Copying, Verifying, Done, Cancelled, Failed }
-public enum Choice { Skip, Overwrite, Rename, Newer }
-
-public record Conflict(int File, string Name, long SourceSize, DateTime SourceModified, long TargetSize, DateTime TargetModified)
-{
-    public string SourcePath { get; init; }
-    public string TargetPath { get; init; }
-    public bool SizeDiffers => SourceSize != TargetSize;
-    public bool TimeDiffers => SourceModified.ToUniversalTime() != TargetModified.ToUniversalTime();
-    public bool MetadataMatches => !SizeDiffers && !TimeDiffers;
-    public bool ExistingNewer => TargetModified.ToUniversalTime() > SourceModified.ToUniversalTime();
-    public bool IncomingNewer => SourceModified.ToUniversalTime() > TargetModified.ToUniversalTime();
-    public string ReviewHint => ExistingNewer ? "Newer existing file" : MetadataMatches ? "Same size and date" : "";
-    public string Detail => $"Incoming: {SourcePath ?? Name}\n{SourceSize:N0} bytes · {SourceModified:O}\nExisting: {TargetPath ?? Name}\n{TargetSize:N0} bytes · {TargetModified:O}\n{ReviewHint}";
-    bool RoundedSizesMatch => MainWindow.Fmt(SourceSize) == MainWindow.Fmt(TargetSize);
-    public string IncomingSize => SizeDiffers ? RoundedSizesMatch ? $"{SourceSize:N0} bytes" : MainWindow.Fmt(SourceSize) : "";
-    public string ExistingSize => SizeDiffers ? RoundedSizesMatch ? $"{TargetSize:N0} bytes" : MainWindow.Fmt(TargetSize) : "";
-    string DateFormat => SourceModified.ToString("yyyy-MM-dd HH:mm:ss") == TargetModified.ToString("yyyy-MM-dd HH:mm:ss")
-        ? "yyyy-MM-dd HH:mm:ss.fffffff zzz" : "yyyy-MM-dd HH:mm:ss";
-    public string IncomingTime => TimeDiffers ? SourceModified.ToString(DateFormat) : "";
-    public string ExistingTime => TimeDiffers ? TargetModified.ToString(DateFormat) : "";
-}
-
-public class Job : INotifyPropertyChanged
-{
-    public List<string> Sources { get; init; }
-    public string Destination { get; init; }
-    public bool IsMove { get; init; }
-    public bool Verify { get; init; }
-    public bool Parallel { get; init; } // Settings → Transfers: small files several at once, where the drives take it well
-    public IReadOnlyDictionary<string, string> Names { get; init; }
-    public string Journal { get; internal set; }
-    public bool ArchiveOperation { get; init; }
-    public string Description { get; init; }
-    public int SkippedFiles { get; internal set; }
-    public int ExcludedItems { get; internal set; }
-    public int CopiedFiles, VerifiedFiles, RenamedFiles, KeptFiles;
-    public long VerificationBytes;
-    public List<string> Arrivals { get; internal set; }
-    readonly TaskCompletionSource completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public Task Completion => completed.Task;
-    internal void Complete() => completed.TrySetResult();
-
-    // 0 running, 1 paused, 2 cancelled — read from the CopyFileExW callback, so kept lock-free.
-    volatile int state;
-    readonly ManualResetEventSlim resumed = new(true);
-    public bool Paused => state == 1 && Active;
-    public bool IsCancelled => state == 2;
-    internal bool DismissWhenCancelled;
-    public void Pause() { lock (resumed) { if (Active && state == 0) { state = 1; resumed.Reset(); } } Refresh(); }
-    public void Resume() { lock (resumed) { if (state == 1) { state = 0; resumed.Set(); } } Refresh(); }
-    public void Cancel() { lock (resumed) { if (!Active) return; state = 2; resumed.Set(); } resolved.TrySetResult(null); Refresh(); }
-    internal void WaitUntilResumed() => resumed.Wait();
-
-    public Phase Phase { get; internal set; }
-    public long TotalBytes, DoneBytes, CurrentSize, CurrentDone;
-    public int TotalFiles, DoneFiles;
-    public string Current { get; internal set; } = "";
-    public List<Conflict> Conflicts { get; internal set; } = new();
-    List<Conflict> reviewSource, reviewRows;
-    bool showMatchingConflicts;
-    public bool ShowMatchingConflicts
-    {
-        get => showMatchingConflicts;
-        set { if (showMatchingConflicts == value) return; showMatchingConflicts = value; reviewSource = null; Refresh(); }
-    }
-    public IReadOnlyList<Conflict> ConflictRows
-    {
-        get
-        {
-            if (!ReferenceEquals(reviewSource, Conflicts))
-            {
-                reviewSource = Conflicts;
-                reviewRows = Conflicts.Where(c => ShowMatchingConflicts || !c.MetadataMatches)
-                    .OrderByDescending(c => c.ExistingNewer).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.File).ToList();
-            }
-            return reviewRows;
-        }
-    }
-    public int MatchingConflictCount => Conflicts.Count(c => c.MetadataMatches);
-    public bool HasMatchingConflicts => MatchingConflictCount > 0;
-    public bool NoConflictDifferences => ConflictRows.Count == 0;
-    public string MatchingConflictsLabel => $"Show {MatchingConflictCount:N0} file(s) with the same size and date";
-    public string ConflictScope => $"Showing {ConflictRows.Count:N0} of {Conflicts.Count:N0} files. Choices below apply to all {Conflicts.Count:N0}.";
-    public bool Merged { get; internal set; } // a folder went into a folder of the same name that was already there
-    public readonly Dictionary<string, string> Duplicates = new(StringComparer.OrdinalIgnoreCase); // source → its "- Copy" beside it, which Undo removes
-    public readonly System.Collections.Concurrent.ConcurrentQueue<string> Errors = new(); // written by the worker, read by the UI
-    public readonly System.Collections.Concurrent.ConcurrentQueue<string> Notes = new();
-
-    // What was done, for Undo, also when the job was cancelled or failed halfway: each item that arrived (Moved: the
-    // source is gone, it came by rename), and the folders the job made that weren't there. A file that replaced another
-    // is left out: the one it replaced can't come back.
-    // Stamp: what the arrival looked like (Ferry.Stamp), so Undo leaves alone something put there in its place later.
-    public readonly System.Collections.Concurrent.ConcurrentQueue<(string From, string To, bool Moved, long Stamp)> Completed = new();
-    public readonly List<string> CreatedDirs = new();
-    public readonly List<string> RemovedDirs = new();
-    // Keep both: each existing file set aside as "name.old.ext" so the incoming one takes its name. Undo (after the
-    // arrival is taken back) and a failed or cancelled arrival give it its name again.
-    public readonly System.Collections.Concurrent.ConcurrentQueue<(string Old, string Original, long Stamp)> Kept = new();
-
-    // ---- the journal: one line per arrival, flushed a few times a second by the worker, never by the UI ----
-    StreamWriter journal;
-
-    internal void Arrived(string from, string to, bool moved)
-    {
-        var item = (from, to, moved, Ferry.Stamp(to));
-        Completed.Enqueue(item);
-        Write($"{(moved ? "moved" : "came")}\t{from}\t{to}\t{item.Item4}");
-    }
-    internal void KeptOld(string old, string original)
-    {
-        var item = (old, original, Ferry.Stamp(old));
-        Kept.Enqueue(item); Interlocked.Increment(ref KeptFiles);
-        Write($"kept	{old}	{original}	{item.Item3}");
-    }
-    internal void MadeDir(string dir) { lock (CreatedDirs) CreatedDirs.Add(dir); Write($"dir\t{dir}"); }
-    internal void RemovedDir(string dir) { lock (RemovedDirs) RemovedDirs.Add(dir); Write($"removeddir\t{dir}"); }
-    void Write(string line)
-    {
-        if (Journal == null) return;
-        lock (Completed)
-            try
-            {
-                if (journal == null)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(Journal));
-                    journal = new StreamWriter(Journal, append: false);
-                    journal.WriteLine($"{(IsMove ? "move" : "copy")}\t{Destination}");
-                }
-                journal.WriteLine(line);
-                journal.Flush();
-                ((FileStream)journal.BaseStream).Flush(flushToDisk: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notes.Enqueue("Undo notes couldn't be written: " + ex.Message); JournalBroken(); }
-    }
-    void JournalBroken() { try { journal?.Dispose(); } catch (IOException) { } journal = null; Journal = null; } // said once; Undo still has Completed
-    internal void CloseJournal() { lock (Completed) try { journal?.Dispose(); } catch (IOException) { } finally { journal = null; } }
-    public bool CanUndo { get; set; } // its Undo button: there is something to take back, and it hasn't been yet
-
-    readonly TaskCompletionSource<Choice?> resolved = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public void Resolve(Choice c) => resolved.TrySetResult(c);
-    internal Choice? WaitForResolution() => resolved.Task.Result;
-
-    // Speed reading, Shelf-style: age-weighted (time constant, not a sample window), so it neither
-    // lurches when an old sample drops out nor freezes through thousands of small files.
-    const double Tau = 1.5; // seconds
-    readonly Stopwatch clock = Stopwatch.StartNew();
-    double lastAt, lastPointAt = -1, rate, peak;
-    internal void AddBytes(long delta)
-    {
-        Interlocked.Add(ref DoneBytes, delta);
-        Interlocked.Add(ref CurrentDone, delta);
-        lock (clock) AddRate(delta);
-    }
-    internal void AddVerificationBytes(long delta)
-    {
-        Interlocked.Add(ref VerificationBytes, delta);
-        if (!Concurrent) Interlocked.Add(ref CurrentDone, delta);
-        lock (clock) AddRate(delta);
-    }
-
-    void AddRate(long delta)
-    {
-        double now = clock.Elapsed.TotalSeconds, dt = now - lastAt;
-        if (dt <= 0) return;
-        double instant = delta / dt;
-        rate += (1 - Math.Exp(-dt / Tau)) * (instant - rate);
-        lastAt = now;
-        // chart: a point per report, throttled to ten a second, kept for ninety seconds
-        if (now - lastPointAt < 0.1) return;
-        lastPointAt = now;
-        peak = Math.Max(peak, rate);
-        lock (speeds)
-        {
-            speeds.Add((now * 1000, rate));
-            while (speeds.Count > 900 || speeds[0].at < now * 1000 - 90000) speeds.RemoveAt(0);
-        }
-    }
-
-    // ---- view ----
-    public event PropertyChangedEventHandler PropertyChanged;
-    public void Refresh() => PropertyChanged?.Invoke(this, new(null));
-    /// Only overall progress every frame: text and chart change ten times a second (Refresh).
-    public void RefreshBars()
-    {
-        PropertyChanged?.Invoke(this, new(nameof(Fraction)));
-    }
-
-    string Verb => IsMove ? "Moving" : "Copying";
-    public bool Partial => SkippedFiles > 0 || ExcludedItems > 0;
-    public bool Successful => Phase == Phase.Done && !Partial && Errors.IsEmpty && DoneFiles == TotalFiles;
-    string ResultDetail => $"{DoneFiles}/{TotalFiles} completed" + (SkippedFiles > 0 ? $", {SkippedFiles} skipped" : "") + (ExcludedItems > 0 ? $", {ExcludedItems} unsupported" : "");
-    public string Title => Description != null ? Description + (Phase == Phase.Done ? Partial ? " · " + ResultDetail : " · complete" : Phase == Phase.Cancelled ? " · cancelled, " + ResultDetail : Phase == Phase.Failed ? " · failed, " + ResultDetail : Paused ? " · paused" : "") : Phase switch
-    {
-        Phase.Done when Partial => $"Finished — {ResultDetail} to {Destination}",
-        Phase.Done => $"{(IsMove ? "Moved" : "Copied")} {DoneFiles} file(s) to {Destination}" + (RenamedFiles == TotalFiles && TotalFiles > 0 ? " · renamed" : ""),
-        Phase.Failed => $"Failed — {ResultDetail} to {Destination}",
-        Phase.Cancelled => $"Cancelled — {DoneFiles} of {TotalFiles} file(s) to {Destination}",
-        Phase.Scanning => $"Scanning {Sources.Count} item(s)…",
-        Phase.Verifying => $"Checking transferred data in {Destination}",
-        _ => $"{Verb} {TotalFiles} file(s) to {Destination}",
-    } + (Paused ? "  (paused)" : "");
-    public double Fraction => Math.Clamp(Finished ? TotalFiles > 0 ? (double)DoneFiles / TotalFiles : Successful ? 1 : 0 : TotalBytes > 0 ? (double)DoneBytes / TotalBytes : 0, 0, 1);
-    public double CurrentFraction => Concurrent ? 0 : CurrentSize > 0 ? Math.Clamp((double)CurrentDone / CurrentSize, 0, 1) : 0;
-    public string CompletedFilesText => $"{DoneFiles:N0} completed";
-    public string TotalFilesText => $"{TotalFiles:N0} {(Phase == Phase.Scanning ? "found" : "total")}";
-    internal int ParallelWorkers;
-    internal bool Concurrent;
-    public string Stats
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (Finished) parts.Add(MainWindow.Fmt(DoneBytes));
-            if (RenamedFiles > 0) parts.Add($"{RenamedFiles:N0} renamed");
-            if (KeptFiles > 0) parts.Add($"{KeptFiles:N0} existing kept as .old");
-            if (SkippedFiles > 0) parts.Add($"{SkippedFiles:N0} skipped");
-            if (ExcludedItems > 0) parts.Add($"{ExcludedItems:N0} unsupported");
-            return string.Join(" · ", parts);
-        }
-    }
-    public bool HasStats => Stats.Length > 0;
-    public bool Active => Phase is Phase.Queued or Phase.Scanning or Phase.Copying or Phase.Verifying or Phase.Conflicts;
-    public bool Finished => !Active;
-    public bool Copying => Phase is Phase.Copying or Phase.Verifying;
-    public bool HasConflicts => Phase == Phase.Conflicts;
-    public string ConflictTitle => $"{Conflicts.Count} file(s) already exist in the destination";
-    public double ConflictHeight=>Math.Min(240,32+ConflictRows.Count*56);
-    public bool HasErrors => Errors.Count > 0 || Notes.Count > 0;
-    public bool HasTransferErrors => !Errors.IsEmpty;
-    public string ErrorSummary => Errors.TryPeek(out var first)?first+(Errors.Count>1?$" (+{Errors.Count-1} more; see Details)":""):"";
-    public string ErrorDetail => string.Join("\n", Errors.Take(50).Concat(Notes));
-    public string PauseGlyph => Paused ? "\uE768" : "\uE769";
-    public string PauseText => Paused ? "Resume" : "Pause";
-
-    // ---- the Transfers window: a colour per job (its card and its band in the total chart), and the section it sits in ----
-    public System.Windows.Media.Brush Hue { get; set; } = System.Windows.Media.Brushes.CornflowerBlue;
-    public int Seq { get; set; } // newest first within a section
-    public int StateOrder => HasConflicts || Phase == Phase.Failed || Finished && !Errors.IsEmpty ? 0 : Active ? 1 : 2;
-    public string StateGroup => HasConflicts ? "Needs you" : Phase == Phase.Failed || Finished && !Errors.IsEmpty ? "Needs attention" : Active ? "Running" : "Done";
-    public string PercentText => Phase == Phase.Failed ? "Failed" : Phase == Phase.Cancelled ? "Cancelled" : Phase == Phase.Done && Partial ? "Partial" : $"{Fraction * 100:0}%";
-    public double Rate => Copying && !Paused ? rate : 0; // what this job adds to the total chart right now
-    public string Where => System.IO.Path.GetFileName(Destination.TrimEnd('\\')) is { Length: > 0 } n ? n : Destination;
-
-    // Speed chart data (drawn by SpeedChart): timestamped points and the held ceiling.
-    readonly List<(double at, double value)> speeds = new();
-    public (double at, double value)[] SpeedSamples { get { lock (speeds) return speeds.ToArray(); } }
-    public double SpeedCeiling => SpeedChart.NiceCeiling(peak);
-    public bool HasGraph { get { lock (speeds) return speeds.Count >= 2; } }
-}
 
 public static class Ferry
 {
@@ -271,30 +19,43 @@ public static class Ferry
     public static Job Submit(IEnumerable<string> sources, string destination, bool move, Action<Job> operation = null, string description = null, IReadOnlyDictionary<string, string> names = null, string journal = null, Task ready = null)
     {
         var selected = sources.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal).ToList();
-        selected = selected.Where(source => !selected.Any(parent => parent != source && Directory.Exists(parent)
-            && source.StartsWith(Path.TrimEndingDirectorySeparator(parent) + "\\", StringComparison.Ordinal))).ToList();
-        var job = new Job { Sources = selected, Destination = Path.GetFullPath(destination), IsMove = move, Verify = Settings.Verify || move, Parallel = Settings.ParallelCopy, ArchiveOperation = operation != null, Description = description, Names = names, Journal = journal };
-        var volumes = (move ? job.Sources.Select(Path.GetPathRoot).Append(Path.GetPathRoot(job.Destination)) : new[] { Path.GetPathRoot(job.Destination) })
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        lock (lanes)
+        selected = selected.Where(source => !selected.Any(parent => parent != source
+            && source.StartsWith(Path.TrimEndingDirectorySeparator(parent) + "\\", StringComparison.Ordinal) && Directory.Exists(parent))).ToList();
+        var job = new Job { Sources = selected, Destination = Path.GetFullPath(destination), IsMove = move, Verify = Settings.Verify || move, Parallel = Settings.ParallelCopy, SafeOverwrite = Settings.SafeOverwrite, ArchiveOperation = operation != null, Description = description, Names = names, Journal = journal };
+        if (journal != null && operation == null)
         {
-            // PREVIEW-42: `ready` (a preview letting go of a source) comes before the job, like an earlier job on its volume
-            var previous = Task.WhenAll(volumes.Select(volume => lanes.TryGetValue(volume, out var task) ? task : Task.CompletedTask).Append(ready ?? Task.CompletedTask));
-            var execution = previous.ContinueWith(_ => Run(job, operation), TaskContinuationOptions.LongRunning);
-            foreach (var volume in volumes) lanes[volume] = execution;
+            var record = job.Record = TransferRecord.For(job);
+            _ = Task.Run(record.Open); // also while it waits for its turn, and never on the window's thread
         }
-        return job;
+        return Start(job, LocalLanes(job), operation, ready);
     }
+
+    /// TRANSFER-23, TRANSFER-24: the rest of a transfer that was interrupted or failed, under the same record.
+    internal static Job Continue(TransferRecord record, string journal, Task ready = null)
+    {
+        var asked = record.Asked;
+        record.Resume();
+        var job = new Job { Sources = asked.Sources, Destination = asked.Destination, IsMove = asked.Move, Verify = Settings.Verify || asked.Move || asked.Verify, Parallel = Settings.ParallelCopy, SafeOverwrite = Settings.SafeOverwrite, Names = asked.Names, Journal = journal, Record = record };
+        return Start(job, LocalLanes(job), null, ready);
+    }
+
+    static IEnumerable<string> LocalLanes(Job job) => (job.IsMove ? job.Sources.Select(Path.GetPathRoot) : []).Append(Path.GetPathRoot(job.Destination));
 
     /// BROWSE-09: a copy or move with a remote side. Its lanes are the server and the local volume; no journal, no Undo.
     public static Job SubmitRemote(List<string> sources, string destination, bool move, string description, Action<Job> operation)
     {
         var job = new Job { Sources = sources, Destination = destination, IsMove = move, Description = description };
-        var volumes = sources.Append(destination).Select(p => RemoteAddress.TryParse(p, out var at) ? $"{at.Kind}://{at.Host}:{at.Port}" : Path.GetPathRoot(p))
-            .Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return Start(job, sources.Append(destination).Select(p => RemoteAddress.TryParse(p, out var at) ? $"{at.Kind}://{at.Host}:{at.Port}" : Path.GetPathRoot(p))
+            .Where(v => !string.IsNullOrEmpty(v)), operation, null);
+    }
+
+    static Job Start(Job job, IEnumerable<string> on, Action<Job> operation, Task ready)
+    {
+        var volumes = on.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         lock (lanes)
         {
-            var previous = Task.WhenAll(volumes.Select(volume => lanes.TryGetValue(volume, out var task) ? task : Task.CompletedTask));
+            // PREVIEW-42: `ready` (a preview letting go of a source) comes before the job, like an earlier job on its volume
+            var previous = Task.WhenAll(volumes.Select(volume => lanes.TryGetValue(volume, out var task) ? task : Task.CompletedTask).Append(ready ?? Task.CompletedTask));
             var execution = previous.ContinueWith(_ => Run(job, operation), TaskContinuationOptions.LongRunning);
             foreach (var volume in volumes) lanes[volume] = execution;
         }
@@ -314,6 +75,8 @@ public static class Ferry
                 job.Phase = job.IsCancelled ? Phase.Cancelled : job.Errors.IsEmpty ? Phase.Done : Phase.Failed;
                 return;
             }
+            job.Record?.Open();
+            job.Record?.ClearParts();
             var plan = Scan(job);
             if (job.IsCancelled) { job.Phase = Phase.Cancelled; return; }
 
@@ -346,6 +109,7 @@ public static class Ferry
         {
             job.Current = ""; job.CurrentSize = job.CurrentDone = 0;
             job.CloseJournal();
+            if (job.Phase != Phase.Failed) { job.Record?.End(); job.Record = null; } // a failed one keeps it for Try again
             try { Finished?.Invoke(job); } finally { job.Complete(); }
         }
     }
@@ -361,6 +125,7 @@ public static class Ferry
     class Plan
     {
         public List<FileEntry> Files = new();
+        public List<FileEntry> Arrived = new(); // TRANSFER-23: before the interruption, and unchanged since
         public List<DirectoryEntry> Dirs = new();
         public List<Conflict> Conflicts = new();
         public bool InBatch;
@@ -417,7 +182,7 @@ public static class Ferry
                 var streams = TransferFile.Streams(f.FullName);
                 if (snapshot.Links > 1 && !job.Notes.Contains("Copies of hard links are independent files; link relationships are not cloned."))
                     job.Notes.Enqueue("Copies of hard links are independent files; link relationships are not cloned.");
-                plan.Files.Add(new FileEntry(f.FullName, rel, snapshot, streams));
+                (job.Record?.Has(f.FullName, snapshot) == true ? plan.Arrived : plan.Files).Add(new FileEntry(f.FullName, rel, snapshot, streams));
                 job.TotalBytes += streams.Sum(s => s.Size); job.TotalFiles++;
             }
         }
@@ -426,6 +191,7 @@ public static class Ferry
             if (job.IsCancelled) break;
             job.WaitUntilResumed();
             FileSystemInfo fsi = Directory.Exists(s) ? new DirectoryInfo(s) : new FileInfo(s);
+            if (!fsi.Exists && job.Record?.Took(s) == true) { job.TotalFiles++; job.DoneFiles++; job.EarlierFiles++; continue; }
             if (!fsi.Exists) { job.Errors.Enqueue($"{s}: cannot be read"); continue; }
             if (fsi is DirectoryInfo { Parent: null }) { job.Errors.Enqueue("Select files or folders inside the volume; transferring a volume root is unsupported: " + s); continue; }
             bool here = Path.GetDirectoryName(s.TrimEnd('\\'))?.Equals(job.Destination.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) == true;
@@ -433,7 +199,7 @@ public static class Ferry
             if (fsi is DirectoryInfo && (job.Destination + "\\").StartsWith(fsi.FullName.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
             { job.Errors.Enqueue($"{fsi.Name}: can't copy a folder into itself"); continue; }
             // a copy into the folder it is already in is a duplicate beside it, as in Explorer ("name - Copy.ext")
-            if (here) { var copy = CopyName(s.TrimEnd('\\'), fsi is DirectoryInfo); job.Duplicates[s] = copy; Add(fsi, Path.GetFileName(copy)); continue; }
+            if (here) { var copy = job.Record?.CopyOf(s) ?? CopyName(s.TrimEnd('\\'), fsi is DirectoryInfo); job.Record?.Named(s, copy); job.Duplicates[s] = copy; Add(fsi, Path.GetFileName(copy)); continue; }
             if (fsi is DirectoryInfo && Directory.Exists(Path.Combine(job.Destination, fsi.Name))) job.Merged = true;
             var name = job.Names?.GetValueOrDefault(s) ?? fsi.Name;
             if (name is "" or "." or ".." || Path.GetFileName(name) != name || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -476,6 +242,17 @@ public static class Ferry
             if (!Directory.Exists(target)) { Directory.CreateDirectory(target); job.MadeDir(target); Arrived(directory.Relative); }
         }
 
+        foreach (var e in plan.Arrived)
+        {
+            Check(job);
+            try
+            {
+                if (job.IsMove) { Boundary("before-source-removal", job, e.Source, null); TransferFile.RemoveCopiedSource(e.Source, e.Snapshot, e.Streams, job); }
+                Interlocked.Add(ref job.DoneBytes, e.Size); job.DoneFiles++; job.EarlierFiles++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { job.Errors.Enqueue($"{e.Relative}: {ex.Message}"); }
+        }
+
         var work = new List<(FileEntry File, string Target, bool Overwrite, string Old)>();
         var reserved = plan.Files.Select(file => Path.Combine(job.Destination, file.Relative)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < plan.Files.Count; i++)
@@ -503,6 +280,7 @@ public static class Ferry
         {
             var e = w.File;
             TransferFile.Stamp? copiedOutput = null;
+            string made = w.Target; // TRANSFER-20: beside the old file until it is complete
             bool succeeded = false, acceptedOutput = false, countedCopy = false, renamed = false, kept = false;
             Interlocked.Increment(ref job.ParallelWorkers);
             try
@@ -534,6 +312,7 @@ public static class Ferry
                 {
                     Boundary("before-rename", job, e.Source, w.Target); Check(job);
                     TransferFile.RequireCurrent(e.Source, e.Snapshot);
+                    job.Record?.Arrived(e.Source, StampOf(e.Snapshot), w.Target, StampOf(e.Snapshot)); // a rename keeps the stamp; without the file there it says nothing
                     renamed = MoveFileEx(Long(e.Source), Long(w.Target), w.Overwrite ? 1u : 0u);
                     if (!renamed && Marshal.GetLastWin32Error() != 17)
                         throw TransferFile.Error(e.Source, Marshal.GetLastWin32Error());
@@ -545,16 +324,19 @@ public static class Ferry
                     Interlocked.Add(ref job.DoneBytes, e.Size);
                     Interlocked.Increment(ref job.RenamedFiles);
                     succeeded = true;
+                    if (job.Record != null && Stamp(w.Target) is var now && now != StampOf(e.Snapshot)) job.Record.Arrived(e.Source, StampOf(e.Snapshot), w.Target, now);
                 }
                 else
                 {
                     Boundary("before-copy", job, e.Source, w.Target); Check(job);
-                    bool streamed = StreamData(written, w.Target, w.Overwrite);
+                    if (job.SafeOverwrite && w.Overwrite && File.Exists(w.Target)) made = SafeOverwrite.Beside(w.Target);
+                    bool staged = made != w.Target, over = w.Overwrite && !staged;
+                    bool streamed = StreamData(written, made, over);
                     if (!streamed) TransferFile.RequireCurrent(e.Source, e.Snapshot);
                     ulong? copiedHash = null;
                     string error = streamed
-                        ? CopyData(job, e.Source, w.Target, e.Snapshot, w.Overwrite, out copiedOutput, out copiedHash)
-                        : CopyOne(job, e.Source, w.Target, e.Size, w.Overwrite, out copiedOutput);
+                        ? CopyData(job, e.Source, made, e.Snapshot, over, out copiedOutput, out copiedHash)
+                        : CopyOne(job, e.Source, made, e.Snapshot, e.Size, over, out copiedOutput);
                     Check(job);
                     if (error != null) throw new IOException(error);
                     countedCopy = true; Interlocked.Increment(ref job.CopiedFiles);
@@ -563,12 +345,12 @@ public static class Ferry
                     if (job.Verify)
                     {
                         if (!job.Concurrent) { job.Phase = Phase.Verifying; job.Current = "Verifying " + e.Relative; job.CurrentSize = e.Size * (streamed ? 1 : 2); job.CurrentDone = 0; }
-                        RequireStreams(w.Target, written.Streams);
+                        RequireStreams(made, written.Streams);
                     }
                     FileAttributes storageChanges;
                     if (job.Verify && streamed)
                     {
-                        if (VerifyData(job, e.Source, w.Target, e.Snapshot, copiedHash, out storageChanges)) MetadataPrecision(job);
+                        if (VerifyData(job, e.Source, made, e.Snapshot, copiedHash, out storageChanges)) MetadataPrecision(job);
                     }
                     else
                     {
@@ -577,18 +359,28 @@ public static class Ferry
                             Check(job);
                             var original = Digest(job, TransferFile.StreamPath(e.Source, stream.Name));
                             Check(job);
-                            var transferred = Digest(job, TransferFile.StreamPath(w.Target, stream.Name));
+                            var transferred = Digest(job, TransferFile.StreamPath(made, stream.Name));
                             Check(job);
                             if (original == null || transferred == null || original != transferred)
                                 throw new IOException("Transferred stream does not match its source: " + e.Relative + stream.Name);
                         }
                         TransferFile.RequireCurrent(e.Source, e.Snapshot);
-                        if (TransferFile.ApplyMetadata(w.Target, e.Snapshot, out storageChanges)) MetadataPrecision(job);
+                        if (TransferFile.ApplyMetadata(made, e.Snapshot, out storageChanges)) MetadataPrecision(job);
                     }
                     StoragePolicy(job, storageChanges);
                     Check(job);
                     if (job.Verify) Interlocked.Increment(ref job.VerifiedFiles);
+                    if (staged)
+                    {
+                        Boundary("before-replace", job, e.Source, w.Target); Check(job);
+                        CheckTarget(w.Target, overwrite: true);
+                        SafeOverwrite.Replace(made, w.Target);
+                        acceptedOutput = true;
+                        // Windows gives a file that takes a name over the old one's creation date
+                        if (TransferFile.ApplyMetadata(w.Target, e.Snapshot, out _)) MetadataPrecision(job);
+                    }
                     acceptedOutput = true;
+                    job.Record?.Arrived(e.Source, StampOf(e.Snapshot), w.Target, Stamp(w.Target)); // before the source goes
                     if (job.IsMove)
                     {
                         Boundary("before-source-removal", job, e.Source, w.Target); Check(job);
@@ -599,19 +391,19 @@ public static class Ferry
             }
             catch (OperationCanceledException) { if (!job.IsCancelled) job.Cancel(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
-            { job.Errors.Enqueue($"{e.Relative}: {ex.Message}"); }
+            { job.Errors.Enqueue($"{e.Relative}: {(made == w.Target ? ex.Message : ex.Message.Replace(made, w.Target))}"); }
             finally
             {
                 // a failed Keep both arrival also goes, so the existing file can get its name back
-                if ((job.IsCancelled || kept) && !acceptedOutput && copiedOutput is { } output)
+                if ((job.IsCancelled || kept || made != w.Target) && !acceptedOutput && copiedOutput is { } output)
                 {
                     try
                     {
-                        TransferFile.RemoveIncompleteCopy(w.Target, output);
+                        TransferFile.RemoveIncompleteCopy(made, output);
                         if (countedCopy) Interlocked.Decrement(ref job.CopiedFiles);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    { job.Errors.Enqueue("Incomplete copy could not be removed at " + w.Target + ": " + ex.Message); }
+                    { job.Errors.Enqueue("Incomplete copy could not be removed at " + made + ": " + ex.Message); }
                 }
                 // the incoming file did not arrive: the existing one gets its name back (it is never deleted)
                 if (kept && !succeeded && !acceptedOutput)
@@ -632,7 +424,7 @@ public static class Ferry
             // before source removal; incomplete or overwritten output never is.
             if (!w.Overwrite && (succeeded || acceptedOutput))
                 job.Arrived(e.Source, w.Target, renamed || job.IsMove && !File.Exists(e.Source));
-            if (succeeded || (copiedOutput != null && File.Exists(w.Target))) Arrived(e.Relative);
+            if (succeeded || acceptedOutput || (copiedOutput != null && made == w.Target && File.Exists(w.Target))) Arrived(e.Relative);
         }
 
         if (small.Count > 1)
@@ -660,7 +452,7 @@ public static class Ferry
                 string[] remaining = Directory.GetFileSystemEntries(directory.Source);
                 if (remaining.Any(path => !directory.Children.Contains(Path.GetFileName(path))))
                     throw new IOException("New source-folder members remain; the folder was retained: " + directory.Source);
-                if (remaining.Length == 0) { Directory.Delete(directory.Source); job.RemovedDir(directory.Source); }
+                if (remaining.Length == 0) { job.Record?.Emptied(directory.Source); Directory.Delete(directory.Source); job.RemovedDir(directory.Source); }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { job.Errors.Enqueue(ex.Message); }
         }
@@ -669,15 +461,18 @@ public static class Ferry
     {
         try
         {
-            var item = TransferFile.Inspect(path);
-            // Include native identity so a replacement with matching size/time
-            // cannot be mistaken for the original. Directory edits do not erase
-            // identity; only empty directories are removed during undo.
-            long value = unchecked((long)item.Id * 1_000_003L + item.Volume * 31L + item.Created);
-            if (!item.Attributes.HasFlag(FileAttributes.Directory)) value = unchecked(value * 31 + item.Size * 31 + item.Modified);
-            return value == 0 ? 1 : value;
+            return StampOf(TransferFile.Inspect(path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return 0; }
+    }
+    internal static long StampOf(TransferFile.Stamp item)
+    {
+        // Include native identity so a replacement with matching size/time
+        // cannot be mistaken for the original. Directory edits do not erase
+        // identity; only empty directories are removed during undo.
+        long value = unchecked((long)item.Id * 1_000_003L + item.Volume * 31L + item.Created);
+        if (!item.Attributes.HasFlag(FileAttributes.Directory)) value = unchecked(value * 31 + item.Size * 31 + item.Modified);
+        return value == 0 ? 1 : value;
     }
     static void Check(Job job)
     {
@@ -872,6 +667,7 @@ public static class Ferry
             using var input = TransferFile.OpenCopySource(source, expected);
             using var target = new FileStream(Long(destination), overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.SequentialScan);
             output = TransferFile.ReadStamp(target.SafeFileHandle, destination);
+            job.Record?.Writing(source, expected, destination, output.Value);
             long size = expected.Size;
             if (size > 0) buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(1024 * 1024);
             long transferred = 0;
@@ -901,7 +697,7 @@ public static class Ferry
         finally { if (buffer != null) System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    static string CopyOne(Job job, string src, string dst, long size, bool overwrite, out TransferFile.Stamp? output)
+    static string CopyOne(Job job, string src, string dst, TransferFile.Stamp expected, long size, bool overwrite, out TransferFile.Stamp? output)
     {
         long seen = 0;
         TransferFile.Stamp? copied = null;
@@ -915,6 +711,7 @@ public static class Ferry
                 {
                     using var borrowed = new Microsoft.Win32.SafeHandles.SafeFileHandle(destinationHandle, ownsHandle: false);
                     copied = TransferFile.ReadStamp(borrowed, dst);
+                    job.Record?.Writing(src, expected, dst, copied.Value);
                 }
                 if (transferred > 0) Boundary("copy-chunk", job, src, dst);
             }

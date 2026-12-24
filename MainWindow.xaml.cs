@@ -192,6 +192,7 @@ public partial class MainWindow : Window
             // BROWSE-07: notes follow files renamed or moved while Pathweft was closed (by file ID); the rest are marked stale
             Dispatcher.BeginInvoke(() => { if (FileNotes.Any) _ = Task.Run(FileNotes.Heal); }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Dispatcher.BeginInvoke(Motion.WarmPopups, System.Windows.Threading.DispatcherPriority.ApplicationIdle); // the first menu's stall, paid now
+            Dispatcher.BeginInvoke(OfferInterruptedTransfers, System.Windows.Threading.DispatcherPriority.ApplicationIdle); // TRANSFER-22
             if (startHidden) { FinishHiddenStart(); return; } // started at sign-in: shown by the notification-area icon later
             // Started by the Win+E agent (--front): Windows' foreground lock keeps a freshly started
             // background-launched window behind the current one.
@@ -958,12 +959,17 @@ public partial class MainWindow : Window
     Job TrackSubmittedJob(Job job)
     {
         if (job.ArchiveOperation) lastArchiveJob = job;
+        ShowJob(job);
+        return job;
+    }
+
+    void ShowJob(Job job)
+    {
         job.Seq = ++jobSeq;
         job.Hue = Hex(JobHues[(jobSeq - 1) % JobHues.Length]);
         jobs.Insert(0, job);
         WatchJobs();
         ShowTransfers(activate: false); // the keyboard stays in the list
-        return job;
     }
 
     // ---- the Transfers window: every copy and move, apart from the panes (under them it took the files' room) ----
@@ -1137,6 +1143,7 @@ public partial class MainWindow : Window
     void JobDismiss_Click(object s, RoutedEventArgs e) => DismissJob(JobOf(s));
     void DismissJob(Job job)
     {
+        ForgetRecord(job);
         jobs.Remove(job);askedForward.Remove(job);shownState.Remove(job);jobUndo.Remove(job);
         if(watchingJobs&&!jobs.Any(item=>item.Active))
         {

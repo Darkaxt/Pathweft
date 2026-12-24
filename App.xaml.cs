@@ -58,6 +58,8 @@ static class Program
         if(args.Length==1&&args[0].StartsWith("--restore-settings="))
         { Environment.ExitCode=SettingsBackup.Run(args[0]["--restore-settings=".Length..]);return; }
 #if DEBUG
+        if(args.Length==7&&args[0]==TransferCrashChild.Verb)
+        {Environment.ExitCode=TransferCrashChild.Run(args);return;}
         if(args.Length==3&&args[0]=="--verify-administrator-owner")
         {Environment.ExitCode=AdministratorOwnerVerification.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
         if(args.Length==2&&args[0]=="--verify-maintenance-guidance")

@@ -94,7 +94,7 @@ public partial class MainWindow
             await VerifyPasteNew20(@"C:\PathweftTrial\paste-new",check);return;
         }
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="browse"){await VerifyBrowse21(root,check);return;}
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers"){await VerifyTransferDismiss14(root,check);return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers"){await EveryPart(check,c=>VerifyTransferDismiss14(root,c),c=>VerifyTransferQueue248(root,c));return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers-clipboard"){await VerifyTransferClipboard15(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO") is "menus" or "menus-ui"){await VerifyMenus9(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="icons"){await VerifyCommandIcons13(root,check);return;}

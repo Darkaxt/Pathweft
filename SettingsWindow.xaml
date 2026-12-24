@@ -405,6 +405,7 @@
               <TextBlock Text="Transfers" Style="{StaticResource H}"/>
             </DockPanel>
             <CheckBox x:Name="VerifyBox" Content="Verify copies after transfer" Click="Verify_Click" ToolTip="Checks copied data. Moves always verify before removing the source."/>
+            <CheckBox x:Name="SafeOverwriteBox" Content="Keep the old file until the new one is complete" Margin="0,8,0,0" Click="SafeOverwrite_Click" ToolTip="When a file is replaced, the new one is written beside it and takes its place at the end. A cancelled or failed copy leaves the old file. Needs free space for both."/>
             <CheckBox x:Name="ParallelBox" Content="Copy small files several at once" Margin="0,8,0,0" Click="Parallel_Click" ToolTip="Improves small-file transfers on SSDs and network drives."/>
             <CheckBox x:Name="DeleteSoundBox" Content="Play a sound when deleting permanently" Margin="0,8,0,0" Click="DeleteSound_Click" ToolTip="Shift+Delete warning and Windows recycle sound."/>
           </StackPanel>

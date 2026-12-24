@@ -140,7 +140,7 @@
             <TextBlock x:Name="TransferCompleted" Text="{Binding CompletedFilesText}"/>
             <TextBlock x:Name="TransferTotal" Grid.Column="1" Text="{Binding TotalFilesText}" Margin="12,0,0,0"/>
           </Grid>
-          <ProgressBar x:Name="TransferProgress" Value="{Binding Fraction, Mode=OneWay}" Foreground="{Binding Hue}" Height="6" Margin="0,4,0,10" AutomationProperties.Name="Overall transfer progress"/>
+          <ProgressBar x:Name="TransferProgress" Value="{Binding Fraction, Mode=OneWay}" Foreground="{Binding Hue}" Height="6" Margin="0,4,0,10" Visibility="{Binding ShowsProgress, Converter={StaticResource Vis}}" AutomationProperties.Name="Overall transfer progress"/>
           <TextBlock Text="{Binding ErrorSummary}" ToolTip="{Binding ErrorDetail}" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,4"
                      Visibility="{Binding HasTransferErrors, Converter={StaticResource Vis}}">
             <TextBlock.Style>
@@ -165,6 +165,8 @@
                 <local:TransferActionLabel Glyph="{Binding PauseGlyph}" Text="{Binding PauseText}"/></Button>
               <Button x:Name="TransferCancel" Style="{StaticResource JobAction}" Margin="0" Visibility="{Binding Active, Converter={StaticResource Vis}}" Click="JobCancel_Click" AutomationProperties.Name="Cancel transfer">
                 <local:TransferActionLabel Glyph="&#xE711;" Text="Cancel"/></Button>
+              <Button x:Name="TransferContinue" Style="{StaticResource JobAction}" Tag="on" Visibility="{Binding CanContinue, Converter={StaticResource Vis}}" Click="JobContinue_Click" AutomationProperties.Name="{Binding ContinueText}">
+                <local:TransferActionLabel Glyph="&#xE768;" Text="{Binding ContinueText}"/></Button>
               <Button x:Name="TransferUndo" Style="{StaticResource JobAction}" Visibility="{Binding CanUndo, Converter={StaticResource Vis}}" Click="JobUndo_Click" AutomationProperties.Name="Undo transfer">
                 <local:TransferActionLabel Glyph="&#xE7A7;" Text="Undo"/></Button>
               <Button x:Name="TransferDismiss" Style="{StaticResource JobAction}" Margin="0" Visibility="{Binding Finished, Converter={StaticResource Vis}}" Click="JobDismiss_Click" AutomationProperties.Name="Dismiss transfer">

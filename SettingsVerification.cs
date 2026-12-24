@@ -49,7 +49,7 @@ public partial class MainWindow
                 "TemplatesHideExtBox", "TemplatesHideDigitsBox", "TemplatesVariablesBox", "HashLimitText", "HashLimitSlider",
                 "HashCacheText", "HashCacheSlider", "HashCacheClear", "HashCacheUsed", "MenuOwn", "MenuWin",
                 "EditorBox", "PreviewModulesPanel", "ArchiveWorkingCopiesButton",
-                "TransfersCard", "ResetTransfers", "VerifyBox", "ParallelBox", "DeleteSoundBox",
+                "TransfersCard", "ResetTransfers", "VerifyBox", "SafeOverwriteBox", "ParallelBox", "DeleteSoundBox",
                 "DefaultBox", "FolderIntegrationStatus", "RestoreFolderHandlers", "FolderRouteRows", "AddFolderRoute", "ApplyFolderRoutes",
                 "ReloadFolderRoutes", "OpenFolderRoutesJson", "FolderRoutesStatus", "WinEBox", "WinEStatus", "TrayBox", "StartupBox",
                 "StartupStatus", "AdminAtStartBox", "AdminAtStartStatus", "ActivityBox", "ActivityStatus",

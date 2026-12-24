@@ -54,6 +54,7 @@ public static class Settings
     public static bool WindowsUpdateManual;          // #48 WU-09: manual download and install from folder (off)
     public static string WindowsUpdateFolder = "";   // #48 WU-09: the last folder chosen for manual downloads
     public static bool WindowsUpdateSuperseded;      // #48 WU-01: include potentially superseded updates (off)
+    public static bool SafeOverwrite;        // TRANSFER-20: a replaced file stays until the new one is complete
     public static bool ParallelCopy = true;  // small files several at once on SSDs and network shares (Ferry.Fast)
     public static bool ShowHidden;
     public static bool ShortcutsWithFolders;     // shortcuts to folders sort among the folders, not the files
@@ -186,6 +187,7 @@ public static class Settings
                 case "bgopacity" when double.TryParse(v, CultureInfo.InvariantCulture, out var bo) && double.IsFinite(bo): ImageOpacity = Math.Clamp(bo, 5, 100); break;
                 case "accentstrength" when double.TryParse(v, CultureInfo.InvariantCulture, out var ast) && double.IsFinite(ast): AccentStrength = Math.Clamp(ast, 0.3, 2.5); break;
                 case "verify": Verify = v == "1"; break;
+                case "safeoverwrite": SafeOverwrite = v == "1"; break;
                 case "parallel": ParallelCopy = v != "0"; break;
                 case "wu.source": WindowsUpdateSource = v is "mu" or "offline" ? v : "wu"; break;
                 case "wu.manual": WindowsUpdateManual = v == "1"; break;
@@ -303,6 +305,7 @@ public static class Settings
             $"bgbright={ImageBrightness.ToString(CultureInfo.InvariantCulture)}",
             $"accentstrength={AccentStrength.ToString(CultureInfo.InvariantCulture)}",
             $"verify={(Verify ? 1 : 0)}",
+            $"safeoverwrite={(SafeOverwrite ? 1 : 0)}",
             $"parallel={(ParallelCopy ? 1 : 0)}",
             $"wu.source={WindowsUpdateSource}",
             $"wu.superseded={(WindowsUpdateSuperseded ? 1 : 0)}",

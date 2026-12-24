@@ -30,7 +30,7 @@ public partial class MainWindow
     // Kinds: recycle (Path, made by the operation), move (Path back to To, the exact old path, its old name included),
     // rename (Path to the name To), rmdir (Path, a folder it made, once empty), restore (Path: where it was deleted from;
     // To: that very item in the Recycle Bin, its $R file), meta (Path: a file whose embedded details an edit changed;
-    // To: its earlier values and dates, OPUS-09). Stamp (Ferry.Stamp): what the item looked like when the
+    // To: its earlier values and dates, OPUS-09). A recycle step of a move names its source in To. Stamp (Ferry.Stamp): what the item looked like when the
     // operation left it; something put in its place since is left alone, and said so.
     internal record UndoStep(string Kind, string Path, string To = null, long Stamp = 0);
     internal record UndoEntry(string What, DateTime When, List<UndoStep> Steps, string Journal = null);
@@ -79,7 +79,7 @@ public partial class MainWindow
                 else if (parts is ["removeddir", var removed]) steps.Add(new("mkdir", removed));
                 else if (parts is ["kept", var old, var original, var keptStamp] && long.TryParse(keptStamp, out var ks)) steps.Add(new("unkeep", old, original, ks));
                 else if (parts is [var how, var from, var to, var stamp] && long.TryParse(stamp, out var st))
-                    steps.Add(how == "moved" || move && !Exists(from) ? new("move", to, from, st) : new("recycle", to, null, st));
+                    steps.Add(how == "moved" || move && !Exists(from) ? new("move", to, from, st) : new("recycle", to, move ? from : null, st));
             int items = steps.Count(s => s.Kind is not ("rmdir" or "unkeep"));
             return steps.Count == 0 ? null : new($"{(move ? "move" : "copy")} of {items:N0} items (interrupted)", File.GetCreationTime(file), steps, Path.GetFileName(file));
         }
@@ -191,7 +191,8 @@ public partial class MainWindow
         var ready = await Task.Run(() =>
         {
             var kept = new List<UndoStep>();
-            foreach (var s in entry.Steps)
+            // the copy a move made while its source was still there: once that source has gone (Continue, TRANSFER-23), it goes back instead
+            foreach (var s in entry.Steps.Select(s => s.Kind == "recycle" && s.To != null && !Exists(s.To) ? s with { Kind = "move" } : s))
                 if (s.Kind is "recycle" or "move" or "rename" or "unkeep" or "meta" && Exists(s.Path) && (s.Stamp == 0 || Ferry.Stamp(s.Path) != s.Stamp)) changed++;
                 else kept.Add(s);
             foreach (var s in kept.Where(s => s.Kind == "mkdir").OrderBy(s => s.Path.Length))
@@ -277,7 +278,7 @@ public partial class MainWindow
             List<string> dirs, removed;
             lock (job.CreatedDirs) dirs = job.CreatedDirs.ToList();
             lock (job.RemovedDirs) removed = job.RemovedDirs.ToList();
-            return job.Completed.Select(c => c.Moved || job.IsMove && !Exists(c.From) ? new UndoStep("move", c.To, c.From, c.Stamp) : new UndoStep("recycle", c.To, null, c.Stamp))
+            return job.Completed.Select(c => c.Moved || job.IsMove && !Exists(c.From) ? new UndoStep("move", c.To, c.From, c.Stamp) : new UndoStep("recycle", c.To, job.IsMove ? c.From : null, c.Stamp))
                                 .Concat(job.Kept.Where(k => File.Exists(k.Old)).Select(k => new UndoStep("unkeep", k.Old, k.Original, k.Stamp)))
                                 .Concat(removed.Select(d => new UndoStep("mkdir", d)))
                                 .Concat(dirs.Select(d => new UndoStep("rmdir", d))).ToList();

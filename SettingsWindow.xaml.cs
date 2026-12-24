@@ -105,6 +105,7 @@ public partial class SettingsWindow : Window
         HiddenBox.IsChecked = Settings.ShowHidden;
         ShortcutFoldersBox.IsChecked = Settings.ShortcutsWithFolders;
         VerifyBox.IsChecked = Settings.Verify;
+        SafeOverwriteBox.IsChecked = Settings.SafeOverwrite;
         ParallelBox.IsChecked = Settings.ParallelCopy;
         EditorBox.IsChecked = Settings.InternalEditor;
         TemplatesFolderText.Text = Settings.NewPlusFolder is { Length: > 0 } chosenTemplates ? chosenTemplates : NewPlus.DefaultFolder;
@@ -226,7 +227,7 @@ public partial class SettingsWindow : Window
         "hashlimit", "hashcache",
     };
     internal static readonly string[] PreviewsKeys = { "internaleditor", "preview.modules.disabled" };
-    internal static readonly string[] TransfersKeys = { "verify", "parallel", "deletesound" };
+    internal static readonly string[] TransfersKeys = { "verify", "safeoverwrite", "parallel", "deletesound" };
     internal static readonly string[] PackagesKeys = { "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort" };
     internal static readonly string[] AllResettableKeys = AppearanceKeys.Concat(LayoutKeys).Concat(BrowsingKeys).Concat(PreviewsKeys).Concat(TransfersKeys).Concat(PackagesKeys).ToArray();
     /// Choices outside these cards retain their own controls: Windows integration,
@@ -663,6 +664,7 @@ public partial class SettingsWindow : Window
     }
     void DeleteSound_Click(object s, RoutedEventArgs e) { Settings.DeleteSound = DeleteSoundBox.IsChecked == true; Settings.Save(); }
     void Verify_Click(object s, RoutedEventArgs e) { Settings.Verify = VerifyBox.IsChecked == true; Settings.Save(); }
+    void SafeOverwrite_Click(object s, RoutedEventArgs e) { Settings.SafeOverwrite = SafeOverwriteBox.IsChecked == true; Settings.Save(); }
     void Parallel_Click(object s, RoutedEventArgs e) { Settings.ParallelCopy = ParallelBox.IsChecked == true; Settings.Save(); }
     void Tray_Click(object s, RoutedEventArgs e)
     {
