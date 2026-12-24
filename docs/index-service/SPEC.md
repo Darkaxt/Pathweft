@@ -74,8 +74,12 @@ While the service runs, each folder root is followed through Windows change
 notifications (`ReadDirectoryChangesW` on the whole tree, opened as the same
 user): the folders containing changed paths are re-listed and the difference is
 applied, so additions, deletions, renames and size or date changes appear without
-a rescan. Notifications start before the scan, so changes made during it are
-applied when it finishes. A lost-notification overflow triggers a full rescan; a
+a rescan. Notifications start before the scan. While a rescan runs, the tree that
+answers keeps following notifications and growing files, and the new tree takes
+over the same changes before it replaces the old one (2026-12-24: a rescan of a
+busy Google Drive ran for over 25 minutes, during which no change showed). During
+a root's first scan, with no tree to answer from, changes are applied when it
+finishes. A lost-notification overflow triggers a full rescan; a
 root whose notifications cannot start or stop working keeps the scheduled checks.
 Notifications miss some changes (a share does not forward changes made on the
 server itself), so every folder is also listed again on its own adaptive
@@ -88,10 +92,13 @@ is updated and refresh that path ... by a minimum of 15 minutes and a maximun of
 hours").
 An open file that grows produces no notification on
 Google Drive (measured 2026-12-24), so a folder where a file was added or changed
-size, or where a scan finds a file modified in the last 10 minutes, is also
+size, or where a scan finds a file modified since 10 minutes before it started, is also
 listed again after 5 seconds, then at doubling gaps: at most 30 seconds while its
 files change size, and let go after four looks without growth. At most 256
 folders per root are followed this way; only their listings are read.
+Known limit: on NTFS volumes a file that is open and growing keeps its old size
+until it is closed, because Windows' own folder listing shows the same value; the
+index is exact within seconds of the close (measured 2026-12-24).
 After a service restart the first scan still runs from scratch (owner, 2026-11-18:
 "lets assume that challenge, delayed update for cloud services after a restart.
 As long as we can monitor updates while running").

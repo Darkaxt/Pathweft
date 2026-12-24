@@ -20,6 +20,7 @@ is recorded in SPEC.md.
 | IS12 QA remainder | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"): every Gemini QA finding not fixed in IS11, each verified against the code first | IDX-02..08, IDX-10, IDX-15..19 | Unit tests and release build through the gate; installed service after Pathweft's release |
 | IS13 name garbage in status | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"); found by the IS11 part-2 check: names freed from the shared part are not observable | IDX-10 (bounded while running, observable) | Unit tests and release build through the gate; installed `status` after Pathweft's release |
 | IS14 growing files | Pathweft thread request 2026-12-24: a followed folder's size stays behind while a file in it grows | IDX-03 (growing files) | Unit tests and release build through the gate; private console instance on a folder with growing files; installed service after Pathweft's release |
+| IS15 changes during a rescan | Found by the installed check of IS14 (2026-12-24): while a followed root is rescanned, no change shows until the scan ends | IDX-03 (live changes, growing files) | Unit tests and release build through the gate; private console instance; installed service after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -41,6 +42,7 @@ is recorded in SPEC.md.
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); read-only check after the owner installs |
+| IS15 | ACTIVE | – | – | IS15 record below |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
@@ -101,3 +103,39 @@ Not observed: one of those large files being closed. All 11 were still
 growing after 15 minutes. That the size is exact within 30 s of the last
 growth rests on the unit test. Growth on another cloud drive and on a network share
 was not measured.
+
+## IS15 record (2026-12-24): changes during a rescan
+
+Cause: a root's worker thread ran the scan itself, so notifications, growing
+files and scheduled checks all waited for its end. After the update to 1.1.272
+the rescan of the owner's Google Drive was still running after 25 minutes (160 s
+two days before) while Google Drive's own process used 2 to 2.6 processor
+cores; the index answered with its state from before the restart. Files that
+grow also dropped out of IS14 there: "modified in the last 10 minutes" counted
+from the end of the scan, not from when it listed the folder.
+
+Source: `scan_and_follow` scans on its own thread while the worker follows
+notifications and growing files on the tree that answers. The same changes are
+applied to the new tree before it is installed (up to three rounds; the rest
+right after). Recent files count from 10 minutes before the scan started.
+
+Ruling: scheduled checks stay off during a rescan - the scan lists every folder
+anyway - costs a change that no notification reports showing at its end.
+
+Review Focus: a change in a folder the scan had already passed (in the new tree
+too); growth without notifications during a scan; a rescan asked for during a
+rescan (no busy loop); notifications lost or stopped during a scan (warned and
+started again as before); a root's first scan (nothing to follow yet).
+
+Gate (ticket dce58844, renewed from 53259ebb): attempt 1 unit tests (63
+library, 52 service, 3 ignored) and attempt 2 release build passed.
+
+End to end (private console instances on a folder of 1.3 million entries, one
+file created and one deleted early in a 40 s rescan): this build showed the new
+file after 0.6 s and the removal after 0.5 s, both while `scanning`; the 1.1.272
+service build showed the new file after 39 s, when the rescan ended. After the
+new tree took over, both changes were still right. Rescan time did not differ
+(39.5 s and 40.6 s).
+
+Not verified: a cloud drive or a network share, and the installed service.
+Growth without a notification during a rescan rests on the unit test.
