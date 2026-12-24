@@ -1,0 +1,106 @@
+[
+  {
+    "name": "takes krakenfiles file URL",
+    "call": "takes",
+    "url": "https://krakenfiles.com/view/abc123def4/file.html",
+    "result": true
+  },
+  {
+    "name": "rejects non-file URL",
+    "call": "takes",
+    "url": "https://krakenfiles.com/premium",
+    "result": false
+  },
+  {
+    "name": "list file info via json endpoint",
+    "call": "list",
+    "url": "https://krakenfiles.com/view/abc123def4/file.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/json/abc123def4",
+        "status": 200,
+        "text": "{\"hash\":\"abc123def4\",\"title\":\"sample.zip\",\"size\":\"10 MB\"}"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://krakenfiles.com/view/abc123def4/file.html", "name": "sample.zip", "size": 10485760, "gone": false }]
+    }
+  },
+  {
+    "name": "list gone file when json returns empty array",
+    "call": "list",
+    "url": "https://krakenfiles.com/view/dead000001/file.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/json/dead000001",
+        "status": 200,
+        "text": "[]"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://krakenfiles.com/view/dead000001/file.html", "gone": true }]
+    }
+  },
+  {
+    "name": "direct with Turnstile CAPTCHA",
+    "call": "direct",
+    "url": "https://krakenfiles.com/view/abc123def4/file.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/json/abc123def4",
+        "status": 200,
+        "text": "{\"hash\":\"abc123def4\",\"title\":\"sample.zip\",\"size\":\"10 MB\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/view/abc123def4/file.html",
+        "status": 200,
+        "text": "<form action=\"/download/abc123def4\" method=\"POST\"><input type=\"hidden\" name=\"token\" value=\"tk1\"><div class=\"cf-turnstile\" data-sitekey=\"KF_TS_KEY\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://krakenfiles.com/download/abc123def4",
+        "form": { "token": "tk1", "cf-turnstile-response": "KF_TOK" },
+        "status": 200,
+        "text": "{\"status\":\"ok\",\"url\":\"https://s1.krakenfiles.com/get/abc123def4/sample.zip\"}"
+      }
+    ],
+    "captcha": "KF_TOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "KF_TS_KEY" }],
+    "result": {
+      "url": "https://s1.krakenfiles.com/get/abc123def4/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct captcha not valid error",
+    "call": "direct",
+    "url": "https://krakenfiles.com/view/abc123def4/file.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/json/abc123def4",
+        "status": 200,
+        "text": "{\"hash\":\"abc123def4\",\"title\":\"sample.zip\",\"size\":\"10 MB\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://krakenfiles.com/view/abc123def4/file.html",
+        "status": 200,
+        "text": "<form action=\"/download/abc123def4\" method=\"POST\"><div class=\"cf-turnstile\" data-sitekey=\"KF_TS_KEY\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://krakenfiles.com/download/abc123def4",
+        "status": 200,
+        "text": "{\"status\":\"error\",\"msg\":\"captcha not valid\"}"
+      }
+    ],
+    "captchas": [{ "kind": "turnstile", "siteKey": "KF_TS_KEY" }],
+    "error": { "kind": "error", "text": "Wrong CAPTCHA" }
+  }
+]

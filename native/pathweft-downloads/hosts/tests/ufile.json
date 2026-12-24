@@ -1,0 +1,88 @@
+[
+  {
+    "name": "takes ufile.io and uploadfiles.io URLs",
+    "call": "takes",
+    "url": "https://ufile.io/abc123def",
+    "result": true
+  },
+  {
+    "name": "rejects non-file URL",
+    "call": "takes",
+    "url": "https://ufile.io/a/b/c",
+    "result": false
+  },
+  {
+    "name": "list file name and size",
+    "call": "list",
+    "url": "https://ufile.io/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ufile.io/abc123def",
+        "status": 200,
+        "text": "<h1 class=\"file-name\">sample.zip</h1><p>File Size: 12 MB</p>"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://ufile.io/abc123def", "name": "sample.zip", "size": 12582912, "gone": false }]
+    }
+  },
+  {
+    "name": "list gone file",
+    "call": "list",
+    "url": "https://ufile.io/dead0001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ufile.io/dead0001",
+        "status": 200,
+        "text": "<div>File no longer available</div>"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://ufile.io/dead0001", "gone": true }]
+    }
+  },
+  {
+    "name": "direct with invisible reCAPTCHA v2 and CSRF",
+    "call": "direct",
+    "url": "https://ufile.io/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ufile.io/abc123def",
+        "status": 200,
+        "text": "<h1 class=\"file-name\">sample.zip</h1><input name=\"csrf_test_name\" value=\"deadbeef01\"><div class=\"g-recaptcha\" data-sitekey=\"UF_KEY\"></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://ufile.io/ajax/generate_download/",
+        "form": { "csrf_test_name": "deadbeef01", "slug": "abc123def", "token": "UF_TOK" },
+        "sent": { "X-Requested-With": "XMLHttpRequest" },
+        "status": 200,
+        "text": "\"https://store1.ufile.io/dl/abc123def/sample.zip\""
+      }
+    ],
+    "captcha": "UF_TOK",
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "UF_KEY", "invisible": true }],
+    "result": {
+      "url": "https://store1.ufile.io/dl/abc123def/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct expired hosting period premium-only error",
+    "call": "direct",
+    "url": "https://ufile.io/exp12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ufile.io/exp12345",
+        "status": 200,
+        "text": "<h1 class=\"file-name\">old.zip</h1><h2>Premium Access Only</h2><p>The hosting period for this file has now expired, only paid users can download it</p>"
+      }
+    ],
+    "error": { "kind": "error", "text": "The hosting period for this file has now expired. Only paid users can download it." }
+  }
+]

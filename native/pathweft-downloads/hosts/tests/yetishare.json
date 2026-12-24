@@ -1,0 +1,362 @@
+[
+  {
+    "name": "takes ordinary YetiShare file URL",
+    "call": "takes",
+    "url": "https://bowfile.com/abc123def456/sample.zip",
+    "result": true
+  },
+  {
+    "name": "rejects reserved YetiShare path",
+    "call": "takes",
+    "url": "https://bowfile.com/register",
+    "result": false
+  },
+  {
+    "name": "takes pobieraj.net hyphenated ID",
+    "call": "takes",
+    "url": "https://pobieraj.net/abc-123-def/sample.zip",
+    "result": true
+  },
+  {
+    "name": "takes letsupload.io embed URL",
+    "call": "takes",
+    "url": "https://letsupload.io/plugins/mediaplayer/site/_embed.php?u=abc123",
+    "result": true
+  },
+  {
+    "name": "list ordinary YetiShare via info page",
+    "call": "list",
+    "url": "https://bowfile.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bowfile.com/abc123~i",
+        "status": 200,
+        "text": "<div class=\"dl__name\">sample.zip</div><div class=\"dl__size\">12.5 MB</div>"
+      }
+    ],
+    "result": {
+      "package": null,
+      "files": [{ "page": "https://bowfile.com/abc123", "name": "sample.zip", "size": 13107200, "folder": [], "gone": false }],
+      "folders": [],
+      "links": []
+    }
+  },
+  {
+    "name": "list gone file via Status Deleted",
+    "call": "list",
+    "url": "https://bowfile.com/dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bowfile.com/dead123~i",
+        "status": 200,
+        "text": "<td>Status:</td><td>Deleted</td>"
+      }
+    ],
+    "result": {
+      "package": null,
+      "files": [{ "page": "https://bowfile.com/dead123", "name": null, "size": null, "folder": [], "gone": true }],
+      "folders": [],
+      "links": []
+    }
+  },
+  {
+    "name": "direct old YetiShare with wait and reCAPTCHA v2",
+    "call": "direct",
+    "url": "https://bowfile.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bowfile.com/abc123",
+        "status": 200,
+        "text": "<div class=\"downloadPageTable\"><strong>sample.zip (10 MB)</strong><script>var seconds = 5; $('.download-timer').html(\"<a href='https://bowfile.com/abc123?pt=tok1'>Next</a>\");</script></div>"
+      },
+      {
+        "method": "GET",
+        "url": "https://bowfile.com/abc123?pt=tok1",
+        "status": 200,
+        "text": "<form method=\"POST\" action=\"https://bowfile.com/abc123?pt=tok2\"><input type=\"hidden\" name=\"submitted\" value=\"1\"><div class=\"g-recaptcha\" data-sitekey=\"YETI_KEY\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://bowfile.com/abc123?pt=tok2",
+        "form": { "submitted": "1", "g-recaptcha-response": "YETI_TOK" },
+        "status": 200,
+        "text": "<a href=\"https://dl1.bowfile.com/abc123/sample.zip?download_token=dl999\">Download</a>"
+      }
+    ],
+    "captcha": "YETI_TOK",
+    "waits": [5],
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "YETI_KEY" }],
+    "result": {
+      "url": "https://dl1.bowfile.com/abc123/sample.zip?download_token=dl999",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct new YetiShare with folderPasswordForm and triggerFileDownload",
+    "call": "direct",
+    "url": "https://iosddl.net/abc123",
+    "password": "secret",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://iosddl.net/abc123",
+        "status": 200,
+        "text": "<div class=\"dl__name\">pack.zip</div><script>showFileInformation(4242);</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://iosddl.net/account/ajax/file_details",
+        "form": { "u": "4242", "p": "true" },
+        "status": 200,
+        "text": "{\"html\":\"<form id=\\\"folderPasswordForm\\\" action=\\\"/account/ajax/folder_password\\\" method=\\\"POST\\\"><input name=\\\"folderPassword\\\" value=\\\"\\\"></form>\"}"
+      },
+      {
+        "method": "POST",
+        "url": "https://iosddl.net/account/ajax/folder_password",
+        "form": { "folderPassword": "secret" },
+        "status": 200,
+        "text": "{\"success\":true}"
+      },
+      {
+        "method": "POST",
+        "url": "https://iosddl.net/account/ajax/file_details",
+        "form": { "u": "4242", "p": "true" },
+        "status": 200,
+        "text": "{\"html\":\"<button onclick=\\\"triggerFileDownload(4242)\\\">Download</button>\"}"
+      }
+    ],
+    "result": {
+      "url": "https://iosddl.net/account/direct_download/4242",
+      "name": "pack.zip",
+      "connections": 2
+    }
+  },
+  {
+    "name": "1cloudfile.com decodes single-byte XOR hex download URL",
+    "call": "direct",
+    "url": "https://1cloudfile.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1cloudfile.com/abc123",
+        "status": 200,
+        "text": "<div class=\"downloadPageTable\"><strong>sample.zip (1 MB)</strong><script>var u=\"2a36363231786d6d262e736c73212e2d3726242b2e276c212d2f6d24737d262d352c2e2d23261d362d29272c7f232021\";</script></div>"
+      }
+    ],
+    "result": {
+      "url": "https://dl1.1cloudfile.com/f1?download_token=abc",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "1filesharing.com unwraps google gview URL",
+    "call": "direct",
+    "url": "https://1filesharing.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1filesharing.com/abc123",
+        "status": 200,
+        "text": "<div class=\"downloadPageTable\"><a class='btn btn-free' href='https://docs.google.com/gview?url=https%3A%2F%2Fdl.1filesharing.com%2Fabc%3Fdownload_token%3Dxyz'>Go</a></div>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.1filesharing.com/abc?download_token=xyz",
+      "connections": 1
+    }
+  },
+  {
+    "name": "cnubis.com sends Chrome User-Agent",
+    "call": "list",
+    "url": "https://cnubis.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cnubis.com/abc123~i",
+        "sent": { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36" },
+        "status": 200,
+        "text": "<div class=\"dl__name\">cn.zip</div><div class=\"dl__size\">2 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [{ "name": "cn.zip", "size": 2097152, "gone": false }]
+    }
+  },
+  {
+    "name": "fastupload.io scanInfo reads h5 filesize",
+    "call": "list",
+    "url": "https://fastupload.io/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fastupload.io/abc123~i",
+        "status": 200,
+        "text": "<div class=\"dl__name\">fast.zip</div><p>Filesize</p><h5>4 MB</h5>"
+      }
+    ],
+    "result": {
+      "files": [{ "name": "fast.zip", "size": 4194304, "gone": false }]
+    }
+  },
+  {
+    "name": "fireload.com uses page directly with dwait and title",
+    "call": "direct",
+    "url": "https://fireload.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fireload.com/abc123",
+        "status": 200,
+        "text": "<title>fire.zip | Fireload</title><div class=\"downloadPageTable\">{\"dwait\":\"3\"}<a href=\"https://dl.fireload.com/abc123?download_token=t1\">dl</a></div>"
+      }
+    ],
+    "waits": [3],
+    "result": {
+      "url": "https://dl.fireload.com/abc123?download_token=t1",
+      "name": "fire.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "imgporn.to uses custom file details and triggerFileDownload hash",
+    "call": "direct",
+    "url": "https://imgporn.to/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imgporn.to/abc123",
+        "status": 200,
+        "text": "<div class=\"dl__name\">pic.zip</div><script>showFileInformation(99);</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://imgporn.to/ajax/_account_file_details.ajax.php",
+        "form": { "u": "99", "p": "true" },
+        "status": 200,
+        "text": "{\"html\":\"<a onclick=\\\"triggerFileDownload(99, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')\\\">dl</a>\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://imgporn.to/page/direct_download.php?fileId=99&fileHash=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "status": 200,
+        "headers": { "content-disposition": "attachment; filename=\"pic.zip\"" },
+        "finalUrl": "https://cdn.imgporn.to/pic.zip"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.imgporn.to/pic.zip",
+      "name": "pic.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "loadedfiles.net follows 403 JS redirect",
+    "call": "list",
+    "url": "https://loadedfiles.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://loadedfiles.net/abc123~i",
+        "status": 403,
+        "text": "<script> window.location.href =\"/abc123~i?ok=1\"; </script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://loadedfiles.net/abc123~i?ok=1",
+        "status": 200,
+        "text": "<div class=\"dl__name\">loaded.zip</div><div class=\"dl__size\">3 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [{ "name": "loaded.zip", "size": 3145728, "gone": false }]
+    }
+  },
+  {
+    "name": "sbupload.com reads DOWNLOAD NOW button",
+    "call": "direct",
+    "url": "https://sbupload.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sbupload.com/abc123",
+        "status": 200,
+        "text": "<div class=\"download-timer\"><a class='btn btn-free' href='https://sbupload.com/abc123?pt=p1'>DOWNLOAD NOW</a></div>"
+      },
+      {
+        "method": "GET",
+        "url": "https://sbupload.com/abc123?pt=p1",
+        "status": 200,
+        "text": "<a href=\"https://dl.sbupload.com/files/abc123/sb.zip\">Get</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.sbupload.com/files/abc123/sb.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "sharing.wtf strips /jd2 from download URL",
+    "call": "direct",
+    "url": "https://sharing.wtf/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharing.wtf/abc123",
+        "status": 200,
+        "text": "<div class=\"text-muted small\">share.zip</div><a href=\"https://dl.sharing.wtf/jd2file.zip?download_token=tok1\">dl</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.sharing.wtf/file.zip?download_token=tok1",
+      "name": "share.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "shareplace.org retries 300s on Could not open file for reading",
+    "call": "direct",
+    "url": "https://shareplace.org/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://shareplace.org/abc123",
+        "status": 200,
+        "finalUrl": "https://shareplace.org/error?e=Could+not+open+file+for+reading"
+      }
+    ],
+    "error": { "kind": "retry", "seconds": 300 }
+  },
+  {
+    "name": "way4share.com reports paid user error",
+    "call": "direct",
+    "url": "https://way4share.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://way4share.com/abc123",
+        "status": 200,
+        "finalUrl": "https://way4share.com/error?e=You+must+be+a+paid+user+to+download+this+file"
+      }
+    ],
+    "error": { "kind": "error", "text": "You must be a paid user to download this file" }
+  },
+  {
+    "name": "URL wait error parses minutes",
+    "call": "direct",
+    "url": "https://bowfile.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://bowfile.com/abc123",
+        "status": 200,
+        "finalUrl": "https://bowfile.com/error?e=You+must+wait+5+minutes+between+downloads"
+      }
+    ],
+    "error": { "kind": "retry", "seconds": 301 }
+  }
+]
