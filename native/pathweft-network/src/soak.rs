@@ -432,7 +432,7 @@ fn api_requests() {
     let runtime = || serde_json::json!({"pid": 1});
     let retention = Retention::default();
     let ask = |conn: &rusqlite::Connection, rounds: usize| -> usize {
-        let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner };
+        let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner, live: None };
         let mut bytes = 0;
         for _ in 0..rounds {
             for r in &requests {
@@ -524,7 +524,7 @@ fn api_peaks() {
     let runtime = || serde_json::json!({"pid": 1});
     let retention = Retention::default();
     let conn = store::open_read(&db).unwrap();
-    let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner };
+    let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner, live: None };
     println!("store {:.1} MiB from {hours} simulated hours; start private {:.1} MiB", mib(std::fs::metadata(&db).map(|m| m.len() as i64).unwrap_or(0)), mib(private_bytes()));
     let mut windows: Vec<i64> = [1, 3, 6, 12, 24].into_iter().filter(|h| *h <= hours).collect();
     windows.extend([1, 3]);

@@ -103,33 +103,94 @@ unsafe fn sockaddr_ip(p: *const u8) -> Option<IpAddr> {
     }
 }
 
-/// Every adapter with its unicast addresses.
-pub fn snapshot() -> Result<Vec<Adapter>, String> {
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | 0x80; // 0x80: GAA_FLAG_INCLUDE_GATEWAYS
+/// Windows' adapter table; the entries point into the buffer.
+fn table(flags: u32) -> Result<Vec<u64>, String> {
     let mut size = 32 * 1024u32;
     let mut buf: Vec<u64>;
     loop {
         buf = vec![0u64; (size as usize).div_ceil(8)];
         let rc = unsafe { GetAdaptersAddresses(AF_UNSPEC, flags, std::ptr::null_mut(), buf.as_mut_ptr() as *mut u8, &mut size) };
         match rc {
-            ERROR_SUCCESS => break,
+            ERROR_SUCCESS => return Ok(buf),
             ERROR_BUFFER_OVERFLOW => continue,
             e => return Err(format!("GetAdaptersAddresses failed: error {e}")),
         }
     }
+}
+
+const INCLUDE_GATEWAYS: u32 = 0x80;
+
+/// The addresses of one of an adapter's lists; the unicast, gateway and DNS lists begin with the same fields.
+unsafe fn listed(first: *const IP_ADAPTER_UNICAST_ADDRESS) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    let mut u = first;
+    while !u.is_null() {
+        out.extend(sockaddr_ip((*u).Address.lpSockaddr));
+        u = (*u).Next;
+    }
+    out
+}
+
+/// A connected Ethernet or Wi-Fi adapter with its router (NET-86).
+pub struct Gateway {
+    pub luid: u64,
+    pub alias: String,
+    pub gateway: IpAddr,
+    pub dns: Vec<IpAddr>,
+    pub addresses: Vec<IpAddr>,
+}
+
+/// Runs `f` on every adapter that is up.
+fn each_up(mut f: impl FnMut(&IP_ADAPTER_ADDRESSES)) -> Result<(), String> {
+    let buf = table(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | INCLUDE_GATEWAYS)?;
+    let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES;
+    while !a.is_null() {
+        let ad = unsafe { &*a };
+        if ad.OperStatus == 1 {
+            f(ad);
+        }
+        a = ad.Next;
+    }
+    Ok(())
+}
+
+pub fn gateways() -> Result<Vec<Gateway>, String> {
+    let mut out = Vec::new();
+    each_up(|ad| unsafe {
+        let routers = listed(ad.FirstGatewayAddress as *const _);
+        let Some(gateway) = routers.iter().find(|g| g.is_ipv4()).or(routers.first()).copied() else { return };
+        let (alias, addresses) = (from_wide_ptr(ad.FriendlyName), listed(ad.FirstUnicastAddress));
+        if classify(ad.IfType, &from_wide_ptr(ad.Description), &alias, true, &addresses) != IfClass::Physical {
+            return;
+        }
+        // IPv6 privacy addresses change by themselves; the IPv4 ones tell one network from the next.
+        let addresses = addresses.into_iter().filter(|i| i.is_ipv4()).collect();
+        out.push(Gateway { luid: ad.Luid, alias, gateway: net::canonical(gateway), dns: listed(ad.FirstDnsServerAddress as *const _), addresses });
+    })?;
+    Ok(out)
+}
+
+/// The DNS servers of every adapter that is up.
+pub fn dns_servers() -> Vec<IpAddr> {
+    let mut out = std::collections::BTreeSet::new();
+    let _ = each_up(|ad| out.extend(unsafe { listed(ad.FirstDnsServerAddress as *const _) }));
+    out.into_iter().filter(|ip| !ip.is_loopback()).collect()
+}
+
+pub fn luid_of(guid: &windows_sys::core::GUID) -> Option<u64> {
+    let mut luid = windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH { Value: 0 };
+    unsafe { (windows_sys::Win32::NetworkManagement::IpHelper::ConvertInterfaceGuidToLuid(guid, &mut luid) == 0).then(|| luid.Value) }
+}
+
+/// Every adapter with its unicast addresses.
+pub fn snapshot() -> Result<Vec<Adapter>, String> {
+    let buf = table(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | INCLUDE_GATEWAYS)?;
     let mut out = Vec::new();
     unsafe {
         let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES;
         while !a.is_null() {
             let ad = &*a;
-            let mut addresses = Vec::new();
-            let mut u = ad.FirstUnicastAddress as *const IP_ADAPTER_UNICAST_ADDRESS;
-            while !u.is_null() {
-                if let Some(ip) = sockaddr_ip((*u).Address.lpSockaddr) {
-                    addresses.push(ip);
-                }
-                u = (*u).Next;
-            }
+            let addresses = listed(ad.FirstUnicastAddress);
             let description = from_wide_ptr(ad.Description);
             let alias = from_wide_ptr(ad.FriendlyName);
             let has_gateway = !ad.FirstGatewayAddress.is_null();

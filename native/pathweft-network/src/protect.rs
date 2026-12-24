@@ -174,7 +174,7 @@ fn program(conn: &Connection, app: i64, verb: &str) -> Result<String, String> {
 }
 
 /// Removes Pathweft's allow rule for the app and direction, when it has one.
-fn remove_allow(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str) -> Result<(), String> {
+pub(crate) fn remove_allow(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str) -> Result<(), String> {
     let rule = allow_name(app, dir);
     let known: Option<i64> = conn.query_row("SELECT id FROM rules WHERE rule=?1", [&rule], |r| r.get(0)).optional().map_err(err)?;
     if known.is_none() {
@@ -300,6 +300,8 @@ pub fn reset(conn: Option<&Connection>, runner: &dyn Runner) -> Value {
                 }
                 // A store from before 1.1.150 has no such tables.
                 let _ = conn.execute_batch("DELETE FROM rules; DELETE FROM folders;");
+                // One from before NET-98 has no modes.
+                let _ = conn.execute_batch("DELETE FROM asks; DELETE FROM meta WHERE key = 'protect_mode';");
             }
             Err(e) => table_error = Some(e),
         }

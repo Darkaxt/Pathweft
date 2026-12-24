@@ -22,6 +22,30 @@ fn main() {
 #[cfg(windows)]
 mod api;
 #[cfg(windows)]
+mod alerts;
+#[cfg(windows)]
+mod changes;
+#[cfg(windows)]
+mod clear;
+#[cfg(windows)]
+mod events;
+#[cfg(windows)]
+mod filter;
+#[cfg(windows)]
+mod modes;
+#[cfg(windows)]
+mod ops;
+#[cfg(windows)]
+mod options;
+#[cfg(windows)]
+mod suspicious;
+#[cfg(windows)]
+mod system;
+#[cfg(windows)]
+mod wall;
+#[cfg(windows)]
+mod watch;
+#[cfg(windows)]
 mod collector;
 #[cfg(windows)]
 mod config;

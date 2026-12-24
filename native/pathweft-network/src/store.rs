@@ -266,6 +266,8 @@ impl Store {
         // auto_vacuum must be set before the first table exists.
         conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;").map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::events::SCHEMA).map_err(err)?;
+        conn.execute_batch(crate::modes::SCHEMA).map_err(err)?;
         bound_page_cache(&conn)?;
         let version: Option<String> = conn.query_row("SELECT value FROM meta WHERE key='schema'", [], |r| r.get(0)).optional().map_err(err)?;
         match version.and_then(|v| v.parse::<i64>().ok()) {
@@ -329,6 +331,17 @@ impl Store {
         }
         self.apps.insert(a.key.clone(), id);
         Ok((id, new))
+    }
+
+    /// The app a record names, without touching what is stored about it.
+    pub fn known_app(&self, a: &AppRecord) -> Result<Option<i64>, String> {
+        self.conn.query_row("SELECT id FROM apps WHERE key=?1", [&a.key], |r| r.get(0)).optional().map_err(err)
+    }
+
+    /// After addresses and names were removed (NET-92).
+    pub fn forget_hosts_and_names(&mut self) {
+        self.hosts.clear();
+        self.names.clear();
     }
 
     /// Forgets the cached app ids (after an identity changed).

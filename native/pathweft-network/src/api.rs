@@ -6,6 +6,7 @@
 //! never mixes tiers.
 
 use crate::collector::{match_name, IfClass, LookupOutcome};
+use crate::filter::{self, Filter};
 use crate::net;
 use crate::protect;
 use crate::store::Retention;
@@ -29,6 +30,8 @@ pub struct Context<'a> {
     pub store_path: Option<&'a std::path::Path>,
     /// Runs netsh for Protect.
     pub runner: &'a dyn protect::Runner,
+    /// Alerts, modes and lists (`ops.rs`); None outside the service.
+    pub live: Option<&'a std::sync::Arc<crate::watch::Live>>,
 }
 
 fn sql(e: rusqlite::Error) -> String {
@@ -69,7 +72,7 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "protect_set" | "protect_enable" | "protect_migrate_stage" | "protect_migrate_start" | "protect_migrate_status" | "protect_migrate_undo" | "protect_folder"
         | "protect_rule_remove" | "protect_migrate_backup" | "protect_migrate_repair" => protect_change(op, &req, ctx),
         "" => Err("missing op".into()),
-        other => Err(format!("unknown op {other}")),
+        other => crate::ops::handle(other, conn, &req, ctx).unwrap_or_else(|| Err(format!("unknown op {other}"))),
     };
     match r {
         Ok(Value::Object(mut m)) => {
@@ -282,9 +285,11 @@ struct TierRange {
     inclusive: bool,
 }
 
-fn pick_tier(req: &Value, start: i64, end: i64, ctx: &Context) -> Result<TierRange, String> {
+fn pick_tier(conn: &Connection, req: &Value, start: i64, end: i64, ctx: &Context, f: &Filter) -> Result<TierRange, String> {
     let ret = ctx.retention;
     let tier = match req.get("tier").and_then(Value::as_str) {
+        _ if f.needs_fine() => "fine",
+        Some("fine") => "fine",
         Some("minute") => "minute",
         Some("hour") => "hour",
         Some("day") => "day",
@@ -303,8 +308,12 @@ fn pick_tier(req: &Value, start: i64, end: i64, ctx: &Context) -> Result<TierRan
             }
         }
     };
+    if tier == "fine" && !fine_covered(conn, start, ctx)?.0 {
+        return Err(filter::TOO_OLD.into());
+    }
     let mut days = LocalDays::default();
     Ok(match tier {
+        "fine" => TierRange { tier, lo: start, hi: end, inclusive: false },
         "minute" => TierRange { tier, lo: start.div_euclid(60) * 60, hi: end, inclusive: false },
         "hour" => TierRange { tier, lo: start.div_euclid(3600) * 3600, hi: end, inclusive: false },
         "day" => TierRange { tier, lo: days.day(start), hi: days.day(end - 1), inclusive: true },
@@ -335,12 +344,14 @@ fn io(rx: i64, tx: i64) -> Value {
 /// `usage(start, end)`: per-app totals from one tier.
 fn usage(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let (start, end) = range(req)?;
-    let tr = pick_tier(req, start, end, ctx)?;
+    let f = Filter::of(conn, req)?;
+    let tr = pick_tier(conn, req, start, end, ctx, &f)?;
     let mut st = conn
         .prepare(&format!(
-            "SELECT u.app, a.name, a.kind, u.iface, SUM(u.rx), SUM(u.tx) FROM {} u JOIN apps a ON a.id = u.app WHERE {} GROUP BY u.app, u.iface",
+            "SELECT u.app, a.name, a.kind, u.iface, SUM(u.rx), SUM(u.tx) FROM {} u JOIN apps a ON a.id = u.app WHERE {}{} GROUP BY u.app, u.iface",
             tr.tier,
-            tier_where(&tr, "u.t")
+            tier_where(&tr, "u.t"),
+            f.sql("u")
         ))
         .map_err(sql)?;
     let mut apps: std::collections::BTreeMap<i64, (String, String, i64, i64, Map<String, Value>)> = Default::default();
@@ -378,6 +389,7 @@ fn usage(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
         "totals": totals,
         "network_total": io(net_rx, net_tx),
         "network_total_excludes": ["loopback", "tunnel overhead"],
+        "left_out": crate::options::Options::load(conn).left_out(),
         "gaps": gap_list(conn, start, end)?,
     }))
 }
@@ -404,6 +416,7 @@ fn fine_covered(conn: &Connection, start: i64, ctx: &Context) -> Result<(bool, O
 fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let (start, end) = range(req)?;
     let app = req.get("app").and_then(Value::as_i64);
+    let f = Filter::of(conn, req)?;
     if let Some(step) = req.get("step").filter(|v| !v.is_null()) {
         let step = step.as_i64().ok_or("step: not an integer")?;
         if !(5..=3600).contains(&step) {
@@ -414,8 +427,9 @@ fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String
         }
         let mut st = conn
             .prepare(&format!(
-                "SELECT (f.t / {step}) * {step} AS b, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {} GROUP BY b ORDER BY b",
-                app_filter("f", app)
+                "SELECT (f.t / {step}) * {step} AS b, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {}{} GROUP BY b ORDER BY b",
+                app_filter("f", app),
+                f.sql("f")
             ))
             .map_err(sql)?;
         let points: Vec<Value> = st
@@ -434,10 +448,16 @@ fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String
             "gaps": gap_list(conn, start, end)?,
         }));
     }
-    let tr = pick_tier(req, start, end, ctx)?;
-    let filter = app_filter("u", app);
+    let tr = pick_tier(conn, req, start, end, ctx, &f)?;
+    let filter = app_filter("u", app) + &f.sql("u");
+    // Per-second rows are too many points: minutes, or hours on a longer range.
+    let key = match tr.tier {
+        "fine" if end - start <= 6 * 3600 => "u.t / 60 * 60",
+        "fine" => "u.t / 3600 * 3600",
+        _ => "u.t",
+    };
     let mut st = conn
-        .prepare(&format!("SELECT u.t, SUM(u.rx), SUM(u.tx) FROM {} u WHERE {} AND u.iface != 3 AND {filter} GROUP BY u.t ORDER BY u.t", tr.tier, tier_where(&tr, "u.t")))
+        .prepare(&format!("SELECT {key} AS k, SUM(u.rx), SUM(u.tx) FROM {} u WHERE {} AND u.iface != 3 AND {filter} GROUP BY k ORDER BY k", tr.tier, tier_where(&tr, "u.t")))
         .map_err(sql)?;
     let points: Vec<Value> = st
         .query_map([], |r| Ok(json!([key_label(tr.tier, r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?])))
@@ -457,11 +477,15 @@ fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String
 /// when it covers the range, else from the daily top-hosts table.
 fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let (start, end) = range(req)?;
-    let limit = int_arg(req, "limit", 50, 1, 1000)?;
+    let limit = int_arg(req, "limit", 50, 1, MAX_ROWS)?;
+    let f = Filter::of(conn, req)?;
     let app = req.get("app").and_then(Value::as_i64);
     let (from, _) = fine_span(conn)?;
     let use_fine = start >= ctx.now - ctx.retention.fine_days * 86_400 && fine_covers(conn, start, from);
-    let app_filter = app.map(|a| format!(" AND x.app = {a}")).unwrap_or_default();
+    if f.needs_fine() && !use_fine {
+        return Err(filter::TOO_OLD.into());
+    }
+    let app_filter = app.map(|a| format!(" AND x.app = {a}")).unwrap_or_default() + &f.sql("x");
     // One pass over the range: every host's totals feed the per-scope totals, the largest `limit` are listed.
     let (source, sql_text) = if use_fine {
         (
@@ -589,9 +613,10 @@ fn ports(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
     let app = req.get("app").and_then(Value::as_i64);
     let mut st = conn
         .prepare(&format!(
-            "SELECT f.proto, f.port, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {}
+            "SELECT f.proto, f.port, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {}{}
              GROUP BY f.proto, f.port ORDER BY SUM(f.rx) + SUM(f.tx) DESC, f.proto, f.port LIMIT {limit}",
-            app_filter("f", app)
+            app_filter("f", app),
+            Filter::of(conn, req)?.sql("f")
         ))
         .map_err(sql)?;
     let list: Vec<Value> = st
@@ -610,7 +635,8 @@ fn app_hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, Str
     let mut st = conn
         .prepare(&format!(
             "SELECT f.app, h.ip, MAX(n.name), SUM(f.rx), SUM(f.tx) FROM fine f JOIN hosts h ON h.id = f.host LEFT JOIN names n ON n.id = f.name
-             WHERE f.t >= {start} AND f.t < {end} GROUP BY f.app, f.host"
+             WHERE f.t >= {start} AND f.t < {end}{} GROUP BY f.app, f.host",
+            Filter::of(conn, req)?.sql("f")
         ))
         .map_err(sql)?;
     // app -> (hosts, top label, top in, top out, top address)
@@ -723,7 +749,7 @@ fn live(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> 
         .map_err(sql)?
         .collect::<Result<_, _>>()
         .map_err(sql)?;
-    Ok(json!({"apps": list, "window": seconds, "latest": timeutil::rfc3339(latest), "lag_s": ctx.now - latest}))
+    Ok(json!({"apps": list, "window": seconds, "latest": timeutil::rfc3339(latest), "lag_s": ctx.now - latest, "left_out": crate::options::Options::load(conn).left_out()}))
 }
 
 fn health(conn: &Connection, ctx: &Context) -> Result<Value, String> {
@@ -763,11 +789,11 @@ fn health(conn: &Connection, ctx: &Context) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::store::{AppRecord, RowIn, Store};
 
-    fn setup(name: &str) -> (Store, i64, i64) {
+    pub fn setup(name: &str) -> (Store, i64, i64) {
         let (s, a, now, _) = setup_at(name);
         (s, a, now)
     }
@@ -807,14 +833,14 @@ mod tests {
         (s, a, now, dir.join("network.db"))
     }
 
-    fn call(s: &Store, now: i64, req: Value) -> Value {
+    pub fn call(s: &Store, now: i64, req: Value) -> Value {
         call_as(s, now, req, false, None, &crate::protect::tests::Fake::default())
     }
 
     fn call_as(s: &Store, now: i64, req: Value, caller_allowed: bool, store_path: Option<&std::path::Path>, runner: &dyn protect::Runner) -> Value {
         let ret = Retention::default();
         let rt = || json!({"state": "test"});
-        let ctx = Context { retention: &ret, now, runtime: &rt, caller_allowed, store_path, runner };
+        let ctx = Context { retention: &ret, now, runtime: &rt, caller_allowed, store_path, runner, live: None };
         handle(&s.conn, req.to_string().as_bytes(), &ctx)
     }
 

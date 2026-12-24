@@ -11,12 +11,16 @@ use crate::ifaces::{self, Adapter};
 use crate::log::{info, warning};
 use crate::lru::Lru;
 use crate::procs::{self, WinEnv};
-use crate::store::{AdapterDelta, LookupIn, RowIn, Store};
+use crate::modes::Modes;
+use crate::options;
+use crate::store::{AdapterDelta, AppRecord, LookupIn, RowIn, Store};
 use crate::timeutil::{self, now_unix, LocalDays};
-use crate::pipe;
+use crate::watch::{self, Live};
+use crate::{changes, clear, events, pipe, suspicious, system, wall};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,6 +51,8 @@ const CACHE_IDLE_S: u64 = 24 * 3600;
 const CACHE_SWEEP_EVERY: Duration = Duration::from_secs(600);
 /// NET-75: sources (process images and buckets) cached by the writer.
 const SOURCES_CACHED: usize = 1_000;
+/// NET-89: an app and address already reported are not reported again for an hour; at most this many are kept.
+const REPORTED_MOST: usize = 10_000;
 
 pub struct Options {
     pub data_dir: PathBuf,
@@ -58,6 +64,7 @@ pub struct Service {
     pub opts: Options,
     pub config: Config,
     pub store_path: PathBuf,
+    pub live: Arc<Live>,
     pub connections: AtomicUsize,
     stop: AtomicBool,
     started: Instant,
@@ -113,6 +120,9 @@ fn unbiased_s() -> i64 {
 struct Writer {
     svc: Arc<Service>,
     store: Store,
+    /// What the owner chose, read again at every step.
+    chosen: options::Options,
+    reported: HashMap<(i64, IpAddr), i64>,
     days: LocalDays,
     identities: identity::Cache,
     apps: Lru<Source, (i64, Instant)>,
@@ -143,10 +153,25 @@ struct Writer {
 }
 
 impl Writer {
-    fn app_id(&mut self, src: &Source, t: i64) -> Result<i64, String> {
+    /// The left-out app a record names (NET-91), by its identity or its program file.
+    fn left_out(&self, rec: &AppRecord) -> Result<Option<i64>, String> {
+        if self.chosen.excluded_apps.is_empty() {
+            return Ok(None);
+        }
+        if let Some(id) = self.store.known_app(rec)?.filter(|id| self.chosen.excluded_apps.contains(id)) {
+            return Ok(Some(id));
+        }
+        let (Some(path), None) = (&rec.path, &rec.service) else { return Ok(None) };
+        let mut st = self.store.conn.prepare_cached("SELECT id FROM apps WHERE path = ?1 AND service IS NULL").map_err(|e| e.to_string())?;
+        let ids = st.query_map([path], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        Ok(ids.into_iter().find(|id| self.chosen.excluded_apps.contains(id)))
+    }
+
+    /// None: the owner left this app out, and nothing of it is written.
+    fn app_id(&mut self, src: &Source, t: i64) -> Result<Option<i64>, String> {
         if let Some((id, at)) = self.apps.get(src) {
             if at.elapsed() < IDENTITY_TTL {
-                return Ok(*id);
+                return Ok((!self.chosen.excluded_apps.contains(id)).then_some(*id));
             }
         }
         let info = match src {
@@ -154,16 +179,41 @@ impl Writer {
             _ => None,
         };
         let rec = identity::record(src, info.as_ref());
+        if let Some(id) = self.left_out(&rec)? {
+            self.apps.insert(src.clone(), (id, Instant::now()));
+            return Ok(None);
+        }
+        // Compared before the store takes the new facts.
+        let changed = if self.chosen.on("app_changed") && info.is_some() { changes::changed(&self.store.conn, &rec, t)? } else { None };
         if self.apps.contains(src) {
             self.store.forget_app(&rec.key);
         }
         let (id, new) = self.store.app(&rec, t)?;
+        let appeared = if new && self.chosen.on("app_new") { changes::appeared(&self.store.conn, &rec, t)? } else { None };
+        for mut e in changed.into_iter().chain(appeared) {
+            e.app = Some(id);
+            watch::note(&self.store.conn, &self.chosen, &*self.svc.live.log, &e);
+        }
         if new {
+            self.svc.live.modes.appeared(id);
             self.new_apps += 1;
             info!("new app {} ({}){}", rec.name, rec.key, rec.path.as_deref().map(|p| format!(": {p}")).unwrap_or_default());
         }
         self.apps.insert(src.clone(), (id, Instant::now()));
-        Ok(id)
+        Ok(Some(id))
+    }
+
+    /// NET-89: an address of the list the owner turned on.
+    fn compare(&mut self, list: &suspicious::List, app: i64, ip: IpAddr, host: Option<&str>, t: i64) {
+        if !list.has(ip) || self.reported.get(&(app, ip)).is_some_and(|last| (0..events::REPEAT_S).contains(&(t - last))) {
+            return;
+        }
+        if self.reported.len() >= REPORTED_MOST {
+            self.reported.clear();
+        }
+        self.reported.insert((app, ip), t);
+        let name: String = self.store.conn.query_row("SELECT name FROM apps WHERE id = ?1", [app], |r| r.get(0)).unwrap_or_default();
+        watch::note(&self.store.conn, &self.chosen, &*self.svc.live.log, &list.event(app, &name, ip, host, t));
     }
 
     fn refresh_adapters(&mut self) {
@@ -210,8 +260,9 @@ impl Writer {
             let guests_in = veth_tx.saturating_sub(sockets.1.saturating_sub(ptx));
             let guests_out = veth_rx.saturating_sub(sockets.0.saturating_sub(prx));
             if guests_in > 0 || guests_out > 0 {
-                let app = self.app_id(&Source::Guests, now)?;
-                self.store.write_totals(now, app, IfClass::VEthernet, guests_in, guests_out, &mut self.days)?;
+                if let Some(app) = self.app_id(&Source::Guests, now)? {
+                    self.store.write_totals(now, app, IfClass::VEthernet, guests_in, guests_out, &mut self.days)?;
+                }
             }
         }
         Ok(())
@@ -281,14 +332,21 @@ impl Writer {
         if batch.traffic.is_empty() && batch.lookups.is_empty() {
             return Ok(0);
         }
+        let list = if self.chosen.on("suspicious_host") { self.svc.live.suspicious.lock().unwrap().clone() } else { None };
         let mut rows = Vec::with_capacity(batch.traffic.len());
         for (k, v) in batch.traffic {
-            let app = self.app_id(&k.src, k.t)?;
+            if self.chosen.exclude_local && matches!(crate::net::scope(&k.remote), "local" | "lan") {
+                continue;
+            }
+            let Some(app) = self.app_id(&k.src, k.t)? else { continue };
+            if let Some(list) = &list {
+                self.compare(list, app, k.remote, v.dns.as_deref(), k.t);
+            }
             rows.push(RowIn { t: k.t, app, remote: k.remote, port: k.port, proto: k.proto, iface: k.iface, rx: v.rx, tx: v.tx, dns: v.dns, dns_match: v.dns_match });
         }
         let mut lookup_rows = Vec::with_capacity(batch.lookups.len());
         for (k, v) in batch.lookups {
-            let app = self.app_id(&k.src, v.first)?;
+            let Some(app) = self.app_id(&k.src, v.first)? else { continue };
             lookup_rows.push(LookupIn { t: k.t, app, name: k.name, qtype: k.qtype, outcome: k.outcome, count: v.count, first: v.first, last: v.last });
         }
         self.store.write_batch(&rows, &lookup_rows, &mut self.days)?;
@@ -371,6 +429,7 @@ impl Writer {
 
     fn step(&mut self) {
         let now = now_unix();
+        self.chosen = options::Options::load(&self.store.conn);
         self.tend_caches();
         self.detect_jumps(now);
         if self.lag_window_at.elapsed() >= LAG_WINDOW {
@@ -387,12 +446,17 @@ impl Writer {
         }
         if self.retained_at.elapsed() >= RETAIN_EVERY {
             self.retained_at = Instant::now();
-            match self.store.retain(&self.svc.config.retention, now, &mut self.days) {
+            let ret = self.chosen.retention(&self.svc.live.base);
+            if let Err(e) = events::retain(&self.store.conn, now - ret.hour_days * 86_400) {
+                warning!("retention of events: {e}");
+            }
+            match self.store.retain(&ret, now, &mut self.days) {
                 Ok(n) if n > 0 => info!("retention removed {n} fine rows"),
                 Ok(_) => {}
                 Err(e) => warning!("retention: {e}"),
             }
         }
+        result = result.and(clear::sweep(&mut self.store));
         result = result.and(self.store.set_meta("last_alive", &now.to_string()));
         if let Err(e) = result {
             self.errors += 1;
@@ -447,8 +511,20 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     let clean = store.meta("stopped_clean").as_deref() == Some("1");
     store.set_meta("stopped_clean", "0")?;
     let mut days = LocalDays::default();
-    if let Err(e) = store.retain(&config.retention, now, &mut days) {
+    let chosen = options::Options::load(&store.conn);
+    if let Err(e) = store.retain(&chosen.retention(&config.retention), now, &mut days) {
         warning!("retention: {e}");
+    }
+    let live = Arc::new(Live {
+        base: config.retention.clone(),
+        modes: Arc::new(Modes::new(Box::new(wall::SystemWall::default()), crate::modes::kept_programs, ifaces::dns_servers)),
+        suspicious: Mutex::new(suspicious::load(&opts.data_dir).map(Arc::new)),
+        log: Box::new(system::EventLog),
+        problems: Mutex::default(),
+    });
+    // Before anything is collected, so no program slips past Ask to connect.
+    if let Err(e) = live.modes.start(&store.conn, now) {
+        warning!("Protect's mode: {e}");
     }
 
     let collector = Arc::new(Mutex::new(Collector::new(Box::new(WinEnv::new()))));
@@ -475,6 +551,7 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     }
     let svc = Arc::new(Service {
         store_path,
+        live,
         config,
         opts,
         connections: AtomicUsize::new(0),
@@ -490,6 +567,8 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     let writer = Writer {
         svc: svc.clone(),
         store,
+        chosen,
+        reported: HashMap::new(),
         days,
         identities: identity::Cache::default(),
         apps: Lru::new(SOURCES_CACHED),
@@ -524,6 +603,19 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
             .spawn(move || {
                 if let Err(e) = pipe::serve(svc2) {
                     warning!("pipe server stopped: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    type Job = fn(&Service) -> Result<(), String>;
+    let jobs: [(&str, Job); 2] = [("alerts", watch::run), ("clear", |s| crate::store::open_write(&s.store_path).and_then(|c| clear::resume(&c)))];
+    for (name, run) in jobs {
+        let svc2 = svc.clone();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                if let Err(e) = run(&svc2) {
+                    warning!("{name}: {e}");
                 }
             })
             .map_err(|e| e.to_string())?;

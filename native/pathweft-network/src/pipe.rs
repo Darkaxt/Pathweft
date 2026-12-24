@@ -15,7 +15,8 @@ use std::time::Duration;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\Pathweft.Network.v1";
 const MAX_CONNECTIONS: usize = 16;
-const MAX_LINE: u64 = 64 * 1024;
+/// Room for a filter with many addresses and for the suspicious list.
+const MAX_LINE: u64 = 1024 * 1024;
 
 fn create_instance(name: &[u16], sd: &LocalSd, first: bool) -> Result<Handle, String> {
     let sa = sd.attributes();
@@ -102,13 +103,15 @@ fn connection(svc: &Arc<Service>, stream: PipeStream) {
             match &db {
                 Ok(conn) => {
                     let runtime = || svc.runtime();
+                    let retention = crate::options::Options::load(conn).retention(&svc.live.base);
                     let ctx = api::Context {
-                        retention: &svc.config.retention,
+                        retention: &retention,
                         now: crate::timeutil::now_unix(),
                         runtime: &runtime,
                         caller_allowed,
                         store_path: Some(svc.store_path.as_path()),
                         runner: &crate::protect::SystemRunner,
+                        live: Some(&svc.live),
                     };
                     api::handle(conn, &line, &ctx)
                 }
