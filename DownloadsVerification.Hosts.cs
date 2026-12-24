@@ -108,6 +108,9 @@ internal static partial class DownloadsVerification
             panel.Show([Ask(2)]);
             bool gone = panel.Shown?.Id == "cap-2";
             await panel.SettleAsync(null);
+            var digits = new CaptchaPanel(() => client, () => { });
+            digits.Show([Ask(4) with { Kind = "text", ImageData = null, Text = "4821" }]);
+            check(digits.BodyForVerification is DockPanel { Children: [_, TextBlock { Text: "4821" }] }, "HOST-05 digits a page writes as text are shown for the user to type");
             check(first && fetched && next && kept && gone && panel.Shown == null && panel.Visibility == System.Windows.Visibility.Collapsed && finished == 2
                 && calls.SequenceEqual(["pathweft.captchaAnswer {\"id\":\"cap-3\",\"answer\":\"x\"}", "pathweft.captchaCancel {\"id\":\"cap-2\"}"]),
                 $"HOST-05 several CAPTCHAs wait in line in one panel: {first} {fetched} {next} {kept} {gone} {finished} {string.Join("; ", calls)}");

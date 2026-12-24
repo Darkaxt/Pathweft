@@ -1,15 +1,15 @@
 [
   {
     "id": "BouncyCastle.Cryptography",
-    "version": "2.6.2",
+    "version": "2.7.0",
     "repo": "bcgit/bc-csharp",
-    "revision": "b4f2f6ad76bcd1f11f365ee50cc7447fbce79077",
+    "revision": "4007498b13582d90ee1eda5d9920c324428b98b3",
     "license": "MIT",
-    "sourceArchive": "bcgit-bc-csharp-b4f2f6ad76bcd1f11f365ee50cc7447fbce79077.zip",
-    "sourceUrl": "https://codeload.github.com/bcgit/bc-csharp/zip/b4f2f6ad76bcd1f11f365ee50cc7447fbce79077",
-    "sourceSha256": "52b43b16bab2f47377d5c6a602a91ac5fa1c64a78fb86409844c58265f6af77f",
-    "packageArchive": "bouncycastle.cryptography.2.6.2.nupkg",
-    "packageSha256": "623936fb1fd171579c706390390711282898cf2c759a5167852e5ab82208f8cb",
+    "sourceArchive": "bcgit-bc-csharp-4007498b13582d90ee1eda5d9920c324428b98b3.zip",
+    "sourceUrl": "https://codeload.github.com/bcgit/bc-csharp/zip/4007498b13582d90ee1eda5d9920c324428b98b3",
+    "sourceSha256": "237549cc2434779af56718dfd980e003666595876c899cd486f18952c4bed067",
+    "packageArchive": "bouncycastle.cryptography.2.7.0.nupkg",
+    "packageSha256": "f091ffccab4d03993e660bace277659a79dee0972f54d7f1f4bd46d680966241",
     "notices": [
       {
         "path": "vendor/Specialists/licenses/BouncyCastle.Cryptography/LICENSE.md.txt",

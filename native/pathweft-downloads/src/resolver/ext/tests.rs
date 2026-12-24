@@ -128,6 +128,36 @@ fn registry_replaces_builtin_respects_versions_and_skips_damaged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// HOST-08: a table of sites names each by itself, and a host file of its own for one of them is asked first.
+#[test]
+fn a_family_names_its_sites_and_comes_last() {
+    let dir = temp_dir("family");
+    let hosts_dir = dir.join("hosts");
+    std::fs::create_dir_all(&hosts_dir).unwrap();
+    std::fs::write(
+        hosts_dir.join("a-family.js"),
+        r#"host(use("family").family({ id: "a-family", name: "Family sites", version: 1, sites: [["one.example alias.example", { old: "gone.example" }], ["two.example"]],
+            create: o => ({ takes: u => u.parts.length === 1, async list() { return { files: [] }; }, async direct() { return {}; } }) }));"#,
+    ).unwrap();
+    std::fs::write(
+        hosts_dir.join("z-own.js"),
+        r#"host({ id: "z-own", name: "Own", version: 1, domains: ["two.example"], async list() { return { files: [] }; } });"#,
+    ).unwrap();
+    let reg = HostRegistry::new(Some(dir.clone()));
+    let info = reg.list_info();
+    let family = info.iter().find(|h| h.id == "a-family").unwrap();
+    assert_eq!((family.sites, family.problem.as_deref()), (2, None));
+    let at = |a: &str| {
+        let url = Url::parse(a).unwrap();
+        reg.host_for(&url).map(|h| (h.id(), h.name_at(&url)))
+    };
+    assert_eq!(at("https://www.alias.example/x"), Some(("a-family", "one.example")));
+    assert_eq!(at("https://gone.example/x"), Some(("a-family", "one.example")));
+    assert_eq!(at("https://two.example/x"), Some(("z-own", "Own")));
+    assert_eq!(at("https://one.example/help/x"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A resolve that is cancelled or runs out of time drops its call: the script must end, not go on without its web.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_call_ends_its_script() {

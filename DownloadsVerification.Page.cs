@@ -68,7 +68,7 @@ internal static partial class DownloadsVerification
                           ]
                         }
                         """,
-                    "pathweft.hosts" => """[{"id":"1fichier","name":"1Fichier","version":3,"origin":"update","kind":"script","problem":null},{"id":"mine","name":"Mine","version":1,"origin":"folder","kind":"script","problem":"line 4: unexpected token"},{"id":"pixeldrain","name":"Pixeldrain","version":0,"origin":"built-in","kind":"rust","problem":null}]""",
+                    "pathweft.hosts" => """[{"id":"1fichier","name":"1Fichier","version":3,"origin":"update","kind":"script","problem":null},{"id":"family","name":"Many sites","version":2,"origin":"built-in","kind":"script","sites":293,"problem":null},{"id":"mine","name":"Mine","version":1,"origin":"folder","kind":"script","problem":"line 4: unexpected token"},{"id":"pixeldrain","name":"Pixeldrain","version":0,"origin":"built-in","kind":"rust","problem":null}]""",
                     "pathweft.updateHosts" => """{ "updated": 2 }""",
                     "pathweft.state" => """{ "restart": ["listen-port"], "refused": {}, "schedule": { "on": true, "until": "18:00" }, "notes": {} }""",
                     _ => "{}",
@@ -151,7 +151,7 @@ internal static partial class DownloadsVerification
             // HOST-03: the file hosts, a damaged one with its reason, the update and its daily switch.
             await view.ShowHostsAsync(true);
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-hosts");
-            check(view.HostRowsForVerification.SequenceEqual(["1Fichier | Version 3 · updated", "Mine | Version 1 · from your folder | line 4: unexpected token"]) && view.HostsBuiltInForVerification == "Part of the service: Pixeldrain",
+            check(view.HostRowsForVerification.SequenceEqual(["1Fichier | Version 3 · updated", "Many sites | 293 sites · Version 2 · came with Pathweft", "Mine | Version 1 · from your folder | line 4: unexpected token"]) && view.HostsBuiltInForVerification == "Part of the service: Pixeldrain",
                 "HOST-03: file hosts show name, version, origin and a damaged one's reason: " + string.Join("; ", view.HostRowsForVerification));
             await view.UpdateHostsAsync();
             check(view.HostsStatusForVerification == "2 host files updated.", "HOST-03: Update hosts says how many changed");
