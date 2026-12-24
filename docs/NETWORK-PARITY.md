@@ -94,7 +94,7 @@ New calls (`ops.rs`; changes only from the installed Pathweft): `options`, `opti
 - Ruling: the first scan in another network gives no device events, and a device counts as gone after two scans without it - one missed answer is common - a device's leaving is told one interval later.
 - Ruling: the suspicious list is Spamhaus DROP, downloaded once a day and only while both its switch and its alert are on.
 - Ruling: the app's own events (proxy, devices, data plan) need Pathweft to run; the service cannot see a user's proxy, and the scanner is part of the app.
-- Ruling: 1.1.276 ships before the guest test of the protect modes passes whole - the owner asked for its Downloads fixes, and every new network option is off at first - three gaps stay open for the next release, S247 stays ACTIVE until they are closed: no ask_connect event listed for a program that waits; the firewall switched off, or a rule added, not told in time; rules and leftovers after an uninstall unverified. Verification: the same guest test passes whole.
+- Ruling: an alert starts from how things are at its first look, up to ten seconds after it is switched on, and a program's rule changes are told together once twenty seconds pass without another - a change made in the first seconds is not told.
 
 ## 8. Review focus
 
