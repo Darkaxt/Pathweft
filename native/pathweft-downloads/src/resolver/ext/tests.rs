@@ -323,6 +323,20 @@ async fn update_refuses_wrong_hash_and_bad_path_preserving_earlier_set() {
     assert_eq!(summary.updated, 1);
     assert_eq!(std::fs::read_to_string(target.join("good.js")).unwrap(), body);
 
+    // A file built into the service is not fetched again (the page for it would answer 404 here); more files than are fetched at once arrive.
+    let built_in = super::load::built_in_file("lib/xfs.js").unwrap();
+    let names: Vec<String> = (0..20).map(|n| format!("new{n}.js")).collect();
+    let mut files = vec![json!({ "path": "lib/xfs.js", "sha256": hex::encode(Sha256::digest(built_in)) })];
+    files.extend(names.iter().map(|n| json!({ "path": n, "sha256": hex::encode(Sha256::digest(n.as_bytes())) })));
+    let index = json!({ "revision": 1000001, "files": files }).to_string();
+    let urls: Vec<String> = names.iter().map(|n| format!("https://updates.example/{n}")).collect();
+    let mut pages = vec![("https://updates.example/index.json", 200, index.as_str())];
+    pages.extend(urls.iter().zip(&names).map(|(u, n)| (u.as_str(), 200, n.as_str())));
+    let summary = update_hosts(&Pages::of(pages), &dir, "https://updates.example/").await.unwrap();
+    assert_eq!((summary.updated, summary.total), (20, 21));
+    assert_eq!(std::fs::read(target.join("lib/xfs.js")).unwrap(), built_in);
+    assert_eq!(std::fs::read_to_string(target.join("new19.js")).unwrap(), "new19.js");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

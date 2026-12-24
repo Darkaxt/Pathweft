@@ -106,6 +106,8 @@ public partial class MainWindow
                 await S1Verification.Navigate(Left, slow);
             }
 
+            await CheckManyArchivesAsync(Path.Combine(place, "archives"), start, check);
+
             // Google Drive: no file is marked as online, so none is read unasked.
             CloudVolumes.GoogleDrivesForVerification(Path.GetPathRoot(place));
             var file = Left.Items.First(e => e.Name == "one.txt");
@@ -166,6 +168,55 @@ public partial class MainWindow
         {
             for (int i = 0; i < seconds * 10; i++) { if (done()) return true; await Task.Delay(100); }
             return done();
+        }
+    }
+
+    /// CORE-54 (owner, 2026-12-24: "opening a folder shouldn't freeze the whole app"): a folder of archives on a slow drive, with a column
+    /// that asks each file.
+    async Task CheckManyArchivesAsync(string many, string start, Action<bool, string> check)
+    {
+        Directory.CreateDirectory(many);
+        for (int i = 0; i < 150; i++) File.WriteAllText(Path.Combine(many, $"game {i:000}.7z"), "not an archive");
+        var layout = Left.ShownColumns.ToList();
+        await S1Verification.Navigate(Left, start);
+        ColumnCatalog.SetLayout(ColumnCatalog.Folder, ["Modified", "Type", "Size", "Owner", PaneView.ContentKey]);
+        try
+        {
+            // The longest the window's thread is away, seen by a timer of its own thread.
+            long worst = 0, last = Environment.TickCount64;
+            var pulse = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(20) };
+            pulse.Tick += (_, _) => { long now = Environment.TickCount64; worst = Math.Max(worst, now - last); last = now; };
+            pulse.Start();
+            BrowsedPath.SlowForVerification = () => Thread.Sleep(700);
+            Left.Navigate(many);
+            bool filled = false;
+            for (int i = 0; i < 150 && !filled; i++) { await Task.Delay(100); filled = Left.Listed && Left.Items.Count(e => e.HasCell("Owner")) == 150; }
+            pulse.Stop();
+            check(filled && worst < 1500, $"CORE-54: a folder of 150 archives on a drive that takes 0.7 s for each answer holds the window {worst} ms at most, and its columns are filled ({Left.Items.Count(e => e.HasCell("Owner"))} of 150)");
+
+            var clock = Stopwatch.StartNew();
+            int inside = Left.Items.Count(e => PaneView.ArchiveOf(e.Path) != null);
+            check(clock.ElapsedMilliseconds < 1200 && inside == 150, $"CORE-54: asked about 150 selected archives there, the window waits {clock.ElapsedMilliseconds} ms");
+            await Task.Delay(1900);
+            BrowsedPath.SlowForVerification = () => Thread.Sleep(60); // below the time a question may take: every answer would be waited for
+            clock.Restart();
+            inside = Left.Items.Count(e => PaneView.ArchiveOf(e.Path) != null);
+            check(clock.ElapsedMilliseconds < 1200 && inside == 150, $"CORE-54: with 60 ms for each answer it waits {clock.ElapsedMilliseconds} ms");
+            BrowsedPath.SlowForVerification = null;
+            await Task.Delay(900);
+
+            // Whether an archive can be changed is found by reading it: on a cloud drive that is left until it is opened.
+            var row = Left.Items.First(e => !e.IsDir);
+            string local = ReadOnlyIcons.Reason(row);
+            CloudVolumes.GoogleDrivesForVerification(Path.GetPathRoot(many));
+            string cloud = ReadOnlyIcons.Reason(row);
+            check(local.StartsWith("Archive contents are read-only") && cloud == "", $"CORE-54: on Google Drive the list opens no archive for its read-only mark (elsewhere: {local})");
+        }
+        finally
+        {
+            BrowsedPath.SlowForVerification = null; CloudVolumes.GoogleDrivesForVerification(null);
+            if (layout.Count > 0) ColumnCatalog.SetLayout(ColumnCatalog.Folder, layout);
+            await S1Verification.Navigate(Left, start);
         }
     }
 }

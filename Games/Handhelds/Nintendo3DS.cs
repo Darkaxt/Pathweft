@@ -253,7 +253,6 @@ internal sealed class Nintendo3DS : IGameFormat
         if (data is null || GameText.U32Big(data, 0) != MagicSmdh) return null;
 
         string title = null, publisher = null;
-        var langs = new List<string>();
         int[] order = [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
         foreach (int lang in order)
         {
@@ -267,17 +266,12 @@ internal sealed class Nintendo3DS : IGameFormat
                 if (title is null) { title = chosen; publisher = pub; }
             }
         }
-        for (int i = 0; i < LangNames.Length; i++)
-        {
-            int off = 8 + i * 512;
-            if (GameText.Clean(data.AsSpan(off, 128), Encoding.Unicode) is not null)
-                langs.Add(LangNames[i]);
-        }
+        string languages = GameText.TitleLanguages(LangNames, i => GameText.Clean(data.AsSpan(8 + i * 512, 128), Encoding.Unicode));
 
         uint regionBits = GameText.U32(data, 0x2008 + 16);
         string region = FormatRegion(regionBits);
         var icon = DecodeIcon48(data.AsSpan(0x2040 + 24 * 24 * 2, 48 * 48 * 2));
-        return new SmdhData(title, publisher, region, langs.Count > 0 ? string.Join(", ", langs) : null, icon);
+        return new SmdhData(title, publisher, region, languages, icon);
     }
 
     internal static GamePicture DecodeIcon48(ReadOnlySpan<byte> rgb565)

@@ -9,8 +9,11 @@ internal static class ReadOnlyIcons
     internal static string AttributeReason(bool directory, FileAttributes attributes) =>
         !directory && (attributes & FileAttributes.ReadOnly) != 0 ? "File is read-only." : "";
 
+    /// Runs on the icon thread for every row. On a cloud drive or a share the listing's own attribute decides: whether an archive can be
+    /// changed is found by reading it, and that would fetch every archive of the folder (CORE-54). Opening one still says so.
     internal static string Reason(Entry entry)
     {
+        if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes) || PaneView.OnNetwork(entry.Path)) return AttributeReason(entry.IsDir, entry.Attributes);
         try
         {
             string reason = AttributeReason(entry.IsDir, File.GetAttributes(entry.Path));

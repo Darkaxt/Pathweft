@@ -2,7 +2,7 @@
 //! Downloads `index.json` and any changed files into a temporary directory, verifies every
 //! SHA-256 hash before writing, and swaps `<data_dir>/hosts-update` atomically.
 
-use super::load::{built_in_revision, revision};
+use super::load::{built_in_file, built_in_revision, revision};
 use crate::resolver::web::{Req, Web};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -42,6 +42,20 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// How many files are fetched at the same time: one after another, 170 files took 40 s.
+const AT_ONCE: usize = 8;
+
+async fn fetch(web: &dyn Web, url: String, path: String, expected: String) -> Result<(String, Vec<u8>), String> {
+    let resp = web.send(Req::get(url)).await.map_err(|e| format!("Could not download {path}: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{path} answered HTTP {}", resp.status));
+    }
+    if sha256_hex(&resp.body) != expected {
+        return Err(format!("Hash mismatch for {path}"));
+    }
+    Ok((path, resp.body))
+}
+
 /// Folders an update left behind when the service was ended in the middle of it.
 fn clear_leftovers(data_dir: &Path) {
     let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 3600));
@@ -77,7 +91,7 @@ pub async fn update_hosts(
         return Ok(UpdateSummary { updated: 0, total: index.files.len() });
     }
     let mut staged: Vec<(String, Vec<u8>)> = Vec::with_capacity(index.files.len());
-    let mut updated = 0usize;
+    let mut missing: Vec<(String, String)> = Vec::new();
 
     for entry in &index.files {
         if !is_valid_rel_path(&entry.path) {
@@ -88,27 +102,21 @@ pub async fn update_hosts(
             return Err(format!("Refused invalid hash for {}", entry.path));
         }
 
-        // Reuse existing verified file if its hash already matches.
-        let existing_path = target_dir.join(&entry.path);
-        if let Ok(bytes) = std::fs::read(&existing_path) {
-            if sha256_hex(&bytes) == expected {
-                staged.push((entry.path.clone(), bytes));
-                continue;
-            }
+        // A file of the earlier update, or one built into this service, is used again when its hash matches.
+        let earlier = std::fs::read(target_dir.join(&entry.path)).ok();
+        let known = [earlier.as_deref(), built_in_file(&entry.path)].into_iter().flatten().find(|b| sha256_hex(b) == expected).map(<[u8]>::to_vec);
+        match known {
+            Some(bytes) => staged.push((entry.path.clone(), bytes)),
+            None => missing.push((entry.path.clone(), expected)),
         }
+    }
 
-        let resp = web
-            .send(Req::get(format!("{base}/{}", entry.path)))
-            .await
-            .map_err(|e| format!("Could not download {}: {e}", entry.path))?;
-        if !resp.ok() {
-            return Err(format!("{} answered HTTP {}", entry.path, resp.status));
+    let updated = missing.len();
+    for some in missing.chunks(AT_ONCE) {
+        let asked: Vec<_> = some.iter().map(|(path, hash)| fetch(web, format!("{base}/{path}"), path.clone(), hash.clone())).collect();
+        for file in futures::future::join_all(asked).await {
+            staged.push(file?);
         }
-        if sha256_hex(&resp.body) != expected {
-            return Err(format!("Hash mismatch for {}", entry.path));
-        }
-        staged.push((entry.path.clone(), resp.body));
-        updated += 1;
     }
 
     let total = staged.len();

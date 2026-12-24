@@ -34,7 +34,7 @@ internal sealed class GameBoyAdvance : IGameFormat
         return new GameInfo("Game Boy Advance", title)
             .With("Product code", gameCode)
             .With("Region", region)
-            .With("Version", $"v{hdr[0xBC]}")
+            .With("Version", GameText.Revision(hdr[0xBC]))
             .With("Publisher", GameTables.NintendoPublisher(company));
     }
 }

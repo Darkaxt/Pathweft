@@ -714,6 +714,9 @@ pub mod tests {
 
     impl Pages {
         pub fn new<const N: usize>(pages: [(&str, u16, &str); N]) -> Self {
+            Self::of(pages.into())
+        }
+        pub fn of(pages: Vec<(&str, u16, &str)>) -> Self {
             let one = |(url, status, body): (&str, u16, &str)| {
                 let kind = if body.starts_with('<') { "text/html" } else if body.starts_with(['{', '[']) { "application/json" } else { "application/octet-stream" };
                 let headers = vec![("content-type".to_string(), kind.to_string()), ("content-length".to_string(), body.len().to_string())];

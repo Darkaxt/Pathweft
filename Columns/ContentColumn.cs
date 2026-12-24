@@ -56,19 +56,20 @@ public partial class PaneView
     {
         contentFilling?.Cancel(); contentFilling = null;
         if (!ShownColumns.Contains(ContentKey) || !OnScreen || ColumnKind is ColumnCatalog.Drives or ColumnCatalog.Archive) return;
-        var rows = ShownRows().Where(e => !e.IsUp && !IsVirtual(e.Path) && !e.HasCell(ContentKey)).ToList();
+        var rows = ShownRows().Where(e => !e.IsUp && !RemoteAddress.IsRemote(e.Path) && !e.HasCell(ContentKey)).ToList();
         if (rows.Count == 0) return;
         var visible = RealizedRows(rows);
         rows = rows.Where(visible.Contains).Concat(rows.Where(e => !visible.Contains(e))).ToList();
-        var folders = rows.Where(e => e.IsDir).ToList();
-        var files = rows.Where(e => !e.IsDir).ToList();
+        var work = rows.Select(e => (Entry: e, e.Path)).ToList();
         var cts = contentFilling = new CancellationTokenSource();
         contentWork = Task.Run(async () =>
         {
             try
             {
-                await FillFiles(files, cts.Token);
-                await FillFolders(folders, cts.Token);
+                var inArchive = InsideArchives(); // CORE-54
+                var real = work.Where(x => { cts.Token.ThrowIfCancellationRequested(); return !inArchive(x.Path); }).Select(x => x.Entry).ToList();
+                await FillFiles(real.Where(e => !e.IsDir).ToList(), cts.Token);
+                await FillFolders(real.Where(e => e.IsDir).ToList(), cts.Token);
             }
             catch (OperationCanceledException) { }
         });

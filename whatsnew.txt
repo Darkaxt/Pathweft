@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.273 | 2026-12-24 | Opening a folder no longer freezes the window, and about 290 more download sites
+- **No freeze when a folder is opened**: a folder with many archives on a cloud drive or another slow drive held up the whole window, all tabs included, when a column such as Owner, Content or a file property was shown. The list now opens at once and those columns fill in after it.
+- **Cloud drives and shares**: archives are no longer opened just to find out whether they can be changed.
+- **About 290 more download sites** (Add download) are built in: file hosts, music, pictures and video. Settings → Downloads → File hosts names them all in a shorter list.
+- **Update hosts** fetches only what changed, several files at a time.
+- **Game files**: the first release of a game says Original release instead of v0, later ones Revision 1 and so on. Languages appear only where the file really has a title of its own for them.
+
 ## 1.1.272 | 2026-12-24 | About 360 more file hosts, and folder sizes on cloud drives that keep up
 - **Many more file hosts** (Add download): the sites that run on two common file host scripts, such as DDownload, Katfile and many video hosts, and also KrakenFiles, Sendspace, VikingFile and Ufile. Paste a link as before; the row carries the site's own name.
 - **Which sites** (Settings → Downloads → File hosts): the two families are one entry each, with their number of sites. Update hosts repairs or adds sites without a new Pathweft.

@@ -173,6 +173,11 @@ pub fn built_in_revision() -> u64 {
     EMBEDDED_HOSTS.get_file("index.json").map_or(0, |f| revision(f.contents()))
 }
 
+/// A host file as built into this service.
+pub(super) fn built_in_file(rel_path: &str) -> Option<&'static [u8]> {
+    EMBEDDED_HOSTS.get_file(rel_path).map(|f| f.contents())
+}
+
 fn collect_embedded_libs(out: &mut HashMap<String, String>) {
     let Some(lib_dir) = EMBEDDED_HOSTS.get_dir("lib") else { return };
     for file in lib_dir.files() {

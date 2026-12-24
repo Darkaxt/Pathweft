@@ -219,16 +219,40 @@ public partial class PaneView : UserControl
     // CORE-50: asked at every change of the view shown; a drive that does not answer leaves it an archive.
     sealed record Confirmed(string Path, long At);
     static volatile Confirmed confirmed = new("", 0);
+    // CORE-54: until when a drive is not asked again: while a question is unanswered, and for a second after a slow answer. A selection
+    // of a hundred archives on a cloud drive would otherwise hold the window a hundred times.
+    static readonly ConcurrentDictionary<string, long> notAsked = new(StringComparer.OrdinalIgnoreCase);
     static bool ArchiveThere(string path)
     {
         if (confirmed is var last && last.Path == path && Environment.TickCount64 - last.At < 1000) return true;
-        bool there = BrowsedPath.Ask(() => File.Exists(path), true);
+        if (Dispatcher.FromThread(Thread.CurrentThread) == null) return File.Exists(path); // a worker waits for the real answer
+        string drive = System.IO.Path.GetPathRoot(path) ?? "";
+        if (notAsked.TryGetValue(drive, out long until) && Environment.TickCount64 < until) return true;
+        notAsked[drive] = long.MaxValue;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool there = BrowsedPath.Ask(() =>
+        {
+            try { return File.Exists(path); }
+            finally { notAsked[drive] = clock.ElapsedMilliseconds > 5 ? Environment.TickCount64 + 1000 : 0; }
+        }, true);
         if (there) confirmed = new(path, Environment.TickCount64);
         return there;
     }
 
     /// This PC and the inside of an archive: shown like folders, but nothing can be copied, moved or created "in" them.
     public static bool IsVirtual(string dir) => dir == ThisPC || RemoteAddress.IsRemote(dir) || ArchiveOf(dir) != null;
+
+    /// Whether a row stands inside an archive; asked on a worker, once for each folder the rows come from.
+    static Func<string, bool> InsideArchives()
+    {
+        var folders = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        return path =>
+        {
+            string folder = System.IO.Path.GetDirectoryName(path.TrimEnd('\\')) ?? "";
+            if (!folders.TryGetValue(folder, out bool inside)) folders[folder] = inside = ArchiveOf(folder) != null;
+            return inside;
+        };
+    }
 
     void NavigateArchive(string dir, (string Archive, string Inner) at, string select, bool record)
     {

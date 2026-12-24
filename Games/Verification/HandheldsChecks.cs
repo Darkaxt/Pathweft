@@ -177,7 +177,12 @@ internal static class HandheldsChecks
         check(Row(info, "Product code") == "ATGE", "NDS product code");
         check(Row(info, "Publisher") == "Nintendo", "NDS publisher");
         check(Row(info, "Region") == "USA", "NDS region");
-        check(Row(info, "Version") == "v2", "NDS version");
+        check(Row(info, "Version") == "Revision 2" && Row(info, "Languages") == "English", "NDS version");
+        var first = (byte[])buf.Clone();
+        first[0x1E] = 0;
+        for (int i = 0; i < 6; i++) Encoding.Unicode.GetBytes("Test Game").CopyTo(first, 0x640 + i * 256);
+        var repeated = fmt.Read(new MemBytes(first), "first.nds");
+        check(Row(repeated, "Version") == "Original release" && Row(repeated, "Languages") == null, "NDS first release; one title repeated in every place names no languages");
         check(info?.Icon is { Width: 32, Height: 32 }, "NDS icon 32x32");
         if (info?.Icon is { } ic)
         {

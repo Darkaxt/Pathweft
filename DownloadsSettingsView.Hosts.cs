@@ -12,6 +12,7 @@ internal sealed partial class DownloadsSettingsView
     CheckBox hostsDailyBox;
     Button hostsUpdate;
     readonly StackPanel hostsRows = new() { Margin = new Thickness(0, 0, 0, 4) };
+    readonly TextBlock hostsSingle = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) };
     readonly TextBlock hostsBuiltIn = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) }, hostsStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
 
     void BuildHostsSection()
@@ -19,6 +20,8 @@ internal sealed partial class DownloadsSettingsView
         SectionHeading("File hosts");
         AutomationProperties.SetName(hostsRows, "File hosts");
         optionsPanel.Children.Add(hostsRows);
+        hostsSingle.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        optionsPanel.Children.Add(hostsSingle);
         hostsBuiltIn.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         optionsPanel.Children.Add(hostsBuiltIn);
 
@@ -58,7 +61,12 @@ internal sealed partial class DownloadsSettingsView
         }
         hostsUpdate.IsEnabled = running;
         hostsRows.Children.Clear();
-        foreach (var host in hosts.Where(h => h.Script || h.Problem != null).OrderBy(h => h.Name ?? h.Id, StringComparer.CurrentCultureIgnoreCase))
+        // A row for what has something to say: a file of the user's own, a problem, a family of sites. The rest are names in one line.
+        bool Row(DownloadHost h) => h.Problem != null || h.Origin == "folder" || h.Sites > 1;
+        string[] single = [.. hosts.Where(h => h.Script && !Row(h)).Select(h => string.IsNullOrEmpty(h.Name) ? h.Id : h.Name).Order(StringComparer.CurrentCultureIgnoreCase)];
+        hostsSingle.Text = single.Length == 0 ? "" : (single.Length == 1 ? "1 more site: " : $"{single.Length} more sites: ") + string.Join(", ", single);
+        hostsSingle.Visibility = single.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var host in hosts.Where(Row).OrderBy(h => h.Name ?? h.Id, StringComparer.CurrentCultureIgnoreCase))
         {
             var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -115,6 +123,7 @@ internal sealed partial class DownloadsSettingsView
     internal Action<string> FolderOpenedForVerification;
     internal string[] HostRowsForVerification => [.. hostsRows.Children.OfType<Grid>().Select(g => string.Join(" | ", g.Children.OfType<TextBlock>().Select(t => t.Text)))];
     internal string HostsStatusForVerification => hostsStatus.Text;
+    internal string HostsSingleForVerification => hostsSingle.Text;
     internal string HostsBuiltInForVerification => hostsBuiltIn.Text;
     internal CheckBox HostsDailyForVerification => hostsDailyBox;
 #endif

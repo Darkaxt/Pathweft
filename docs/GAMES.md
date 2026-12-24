@@ -25,6 +25,8 @@ What rom-properties 2.9 has: titles for nearly every console below, icons for 3D
 - Ruling: in an archive a Dreamcast `.cue` set shows no card - which track holds the game stands in the sheet, and unpacking it first is not worth it - a `.gdi` set, and a `.cue` in a folder, do show it.
 - Ruling: in an archive a lone `.md`, `.bin`, `.iso` or `.img` counts as a game only when its size is whole blocks (512 or 2,352 bytes) - nearly every README.md is told apart without unpacking - a trimmed dump of odd size shows no card there.
 - Ruling: lists read only types whose readers can give a picture, and keep the small pictures within 64 MB - enlarged ones took up to 790 MB for one folder - after more than that a folder is read again.
+- Ruling: a header's revision number is shown as it is meant: 0 is "Original release", others "Revision N" - "v0" read like a failure (owner, 2026-12-24) - the number itself is no longer shown for 0.
+- Ruling: languages are named from a DS or 3DS file's titles only when each title differs - many files repeat one title in every language - a game translated without a translated title shows no languages.
 - Ruling: covers from the internet, No-Intro and Redump names, columns and search are later work.
 
 ## Safety of the checks

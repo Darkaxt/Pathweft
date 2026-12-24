@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.233 - 2026-12-24. Owner: Darkaxt.
+Version 1.234 - 2026-12-24. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 
@@ -71,6 +71,7 @@ GitHub issue 62 (its first two stages, LN1 and LN2) and the owner's schematic sh
 | CORE-49 | A window that does not answer is recorded (owner, 2026-12-23, with Windows' message "Pathweft is not responding"; Windows keeps no detail of such a hang). When the window's thread gives no sign for 2 s, hangs.log in the settings folder gets the time, the last steps in Pathweft's own words, what the thread was running and the memory, and once it answers again how long it took. No path, file name or address; the last 60 lines; time asleep does not count. Acceptance (scenario): a blocked window thread leaves both lines, an idle one none. |
 | CORE-50 | A drive that answers slowly does not hold the window (owner, 2026-12-23: "while exploring Google Drive"). Questions about a browsed path run on a worker; the window waits 150 ms at most for each and takes a later answer when it comes. Opening a file says "Opening…". The same holds for renaming, Rename all, new files and folders, Group, Compress, Undo, the editor (opening, saving, its watch and its session), aliases, workspaces and the operation history. On Google Drive other programs' menu commands load on their own thread. Acceptance: other-pcs scenario with delayed answers. |
 | CORE-51 | Google Drive marks no file as online-only: everything on it counts as online and is read only when asked for (hash columns, text search, duplicates by content, folder comparison). |
+| CORE-54 | Opening a folder never holds the whole window, however many archives it has and however slowly its drive answers (owner, 2026-12-24: "opening a folder shouldn't freeze the whole app"). A list asks nothing about its rows on the window's thread; columns that need the disk fill in later. Where the window itself must ask about many paths, one slow answer is waited for and the drive is not asked again for a second. On cloud drives and shares no archive is opened for its read-only mark. |
 
 ### Folder downloads, the agent folder, link resolution and TorBox (S230, S231)
 

@@ -23,7 +23,7 @@ internal sealed class WonderSwan : IGameFormat
 
         return new GameInfo(console)
             .With("Product code", $"{gameId:X2}")
-            .With("Version", $"v{rev}")
+            .With("Version", GameText.Revision(rev))
             .With("Publisher", GameTables.WonderSwanPublisher(pubId));
     }
 }

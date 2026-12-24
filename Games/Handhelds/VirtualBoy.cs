@@ -41,7 +41,7 @@ internal sealed class VirtualBoy : IGameFormat
         return new GameInfo("Virtual Boy", title)
             .With("Product code", gameId)
             .With("Region", region)
-            .With("Version", $"v{ver}")
+            .With("Version", GameText.Revision(ver))
             .With("Publisher", GameTables.NintendoPublisher(pubCode));
     }
 }

@@ -151,8 +151,8 @@ internal static partial class DownloadsVerification
             // HOST-03: the file hosts, a damaged one with its reason, the update and its daily switch.
             await view.ShowHostsAsync(true);
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-hosts");
-            check(view.HostRowsForVerification.SequenceEqual(["1Fichier | Version 3 · updated", "Many sites | 293 sites · Version 2 · came with Pathweft", "Mine | Version 1 · from your folder | line 4: unexpected token"]) && view.HostsBuiltInForVerification == "Part of the service: Pixeldrain",
-                "HOST-03: file hosts show name, version, origin and a damaged one's reason: " + string.Join("; ", view.HostRowsForVerification));
+            check(view.HostRowsForVerification.SequenceEqual(["Many sites | 293 sites · Version 2 · came with Pathweft", "Mine | Version 1 · from your folder | line 4: unexpected token"]) && view.HostsSingleForVerification == "1 more site: 1Fichier" && view.HostsBuiltInForVerification == "Part of the service: Pixeldrain",
+                "HOST-03: families, own and damaged files have a row, the rest are named in one line: " + string.Join("; ", view.HostRowsForVerification));
             await view.UpdateHostsAsync();
             check(view.HostsStatusForVerification == "2 host files updated.", "HOST-03: Update hosts says how many changed");
             bool offAtFirst = view.HostsDailyForVerification.IsChecked == false;

@@ -70,7 +70,7 @@ internal sealed class GameBoy : IGameFormat
         return new GameInfo(console, title)
             .With("Product code", gameCode)
             .With("Region", region)
-            .With("Version", $"v{hdr[0x4C]}")
+            .With("Version", GameText.Revision(hdr[0x4C]))
             .With("Publisher", publisher);
     }
 }

@@ -71,7 +71,7 @@ internal sealed class NintendoDS : IGameFormat
             .With("Product code", gameCode)
             .With("Title ID", titleId is ulong tid ? $"{tid:X16}" : null)
             .With("Region", region)
-            .With("Version", $"v{romVer}")
+            .With("Version", GameText.Revision(romVer))
             .With("Publisher", GameTables.NintendoPublisher(company))
             .With("Languages", languages);
     }
@@ -97,13 +97,7 @@ internal sealed class NintendoDS : IGameFormat
             if (t is not null) { title = t; break; }
         }
 
-        var langs = new List<string>(maxLang);
-        for (int i = 0; i < maxLang; i++)
-        {
-            if (GameText.Clean(data.AsSpan(0x240 + i * 256, 256), Encoding.Unicode) is not null)
-                langs.Add(LangNames[i]);
-        }
-        if (langs.Count > 0) languages = string.Join(", ", langs);
+        languages = GameText.TitleLanguages(LangNames, i => i < maxLang ? GameText.Clean(data.AsSpan(0x240 + i * 256, 256), Encoding.Unicode) : null);
 
         icon = DecodeIcon32(data.AsSpan(0x20, 0x200), data.AsSpan(0x220, 0x20));
     }

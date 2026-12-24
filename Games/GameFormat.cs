@@ -94,6 +94,15 @@ internal static class GameText
         text = new string([.. text.Select(c => char.IsControl(c) ? ' ' : c)]).Trim();
         return text.Length == 0 ? null : text;
     }
+    /// The byte a cartridge counts its releases with: 0 is the first one, most games never had another.
+    internal static string Revision(int number) => number == 0 ? "Original release" : $"Revision {number}";
+    /// A title for each language, as the file has them. Many games repeat one title in every place, whatever they speak, so the
+    /// languages are named only when each title differs from the others.
+    internal static string TitleLanguages(string[] names, Func<int, string> title)
+    {
+        var filled = Enumerable.Range(0, names.Length).Select(i => (Name: names[i], Title: title(i))).Where(x => x.Title != null).ToList();
+        return filled.Count > 0 && filled.Select(x => x.Title).Distinct().Count() == filled.Count ? string.Join(", ", filled.Select(x => x.Name)) : null;
+    }
     internal static string Ascii(ReadOnlySpan<byte> bytes) => Clean(bytes, Western);
     internal static ushort U16(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt16LittleEndian(b[at..]);
     internal static uint U32(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b[at..]);

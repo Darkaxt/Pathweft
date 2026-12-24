@@ -551,16 +551,18 @@ public partial class PaneView
         var properties=shown.Where(ColumnCatalog.IsProperty).Select(ShellProperties.Find).Where(d=>d!=null).ToList();
         if(!owner&&!basics&&!versions&&properties.Count==0)return;
         bool Needs(Entry e)=>owner&&!e.HasCell("Owner")||basics&&e.Created==default||versions&&!e.IsDir&&e.Version.Length==0&&!e.HasCell("~Version")||properties.Any(p=>!e.HasCell(p.Name));
-        var rows=ShownRows().Where(e=>!e.IsUp&&!IsVirtual(e.Path)&&Needs(e)).ToList();
+        var rows=ShownRows().Where(e=>!e.IsUp&&!RemoteAddress.IsRemote(e.Path)&&Needs(e)).ToList();
         if(rows.Count==0)return;
         var visible=RealizedRows(rows);
         var work=rows.Where(visible.Contains).Concat(rows.Where(e=>!visible.Contains(e))).Select(e=>(Entry:e,e.Path,e.IsDir,e.Attributes,Basics:basics&&e.Created==default,Owner:owner&&!e.HasCell("Owner"),Version:versions&&!e.IsDir&&e.Version.Length==0&&!e.HasCell("~Version"),Properties:properties.Where(p=>!e.HasCell(p.Name)).ToList())).ToList();
         var cts=cellFilling=new CancellationTokenSource();
         cellWork=RunSta(()=>
         {
+            var inArchive=InsideArchives(); // CORE-54: never asked on the window's thread
             foreach(var x in work)
             {
                 if(cts.IsCancellationRequested)break;
+                if(inArchive(x.Path))continue;
                 var read=ReadExtras(x.Path,x.IsDir,x.Attributes,x.Basics,x.Owner,x.Version,x.Properties);
                 Post(()=>ApplyExtras(x.Entry,read));
             }
