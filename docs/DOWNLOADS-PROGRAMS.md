@@ -59,7 +59,7 @@ Every request may carry `"program": {"name": "Example", "key": "pwp_…"}`; `sub
 {"protocol":1,"request":"pause","program":{"name":"Example","key":"pwp_…"},"submission":"sub-…","files":[1]}
 ```
 
-A share or a page can hold many files: `find` gives each with its own `url`, and submitting those takes exactly the files chosen. `resume` and `cancel` look like `pause`; without `files` they mean the whole submission.
+A share or a page can hold many files: `find` gives each with its own `url`, and submitting those takes exactly the files chosen. `resume` and `cancel` look like `pause`; without `files` they mean the whole submission. `status` by the submission's `key` needs the program's own key; without one, ask by `submission`.
 
 ### Answers
 
@@ -71,4 +71,4 @@ A share or a page can hold many files: `find` gives each with its own `url`, and
 {"protocol":1,"state":"ok","dry_run":true,"review":true,"message":"This program is not on the list of allowed programs."}
 ```
 
-`program` with a `key` stands in the answer to `submit` only when the owner has just allowed the program: keep it, it is not shown again. The state of a submission is the first of these that holds for any of its files: uncertain, needs_owner, downloading, waiting, paused, failed, cancelled, complete. `path` is set once the file has its final name; a file is whole only when its state is `complete`. Unknown members may be added to answers later.
+`program` with a `key` stands in the answer to `submit` only when the owner has just allowed the program, whatever became of the files: keep it, it is not shown again. A program that lost its key asks without one; allowing it again gives a new key, and its earlier submissions stay its own. The state of a submission is the first of these that holds for any of its files: uncertain, needs_owner, downloading, waiting, paused, failed, cancelled, complete. `path` is set once the file has its final name; a file is whole only when its state is `complete`. The answer to `pause`, `resume` and `cancel` is the submission after it, with `errors` (`[{"number":1,"message":"…"}]`, empty when all went well) in place of `repeated`. A dry run of something submitted before answers with `"review": false`. Unknown members may be added to answers later.
