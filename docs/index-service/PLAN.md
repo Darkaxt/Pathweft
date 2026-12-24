@@ -44,9 +44,10 @@ is recorded in SPEC.md.
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
-| IS15 | ACTIVE (released in Pathweft 1.1.274; the installed check found that changes during the scan at start go to wrong places; corrected in Pathweft 1.1.276; its installed check remains) | – | – | IS15 record below |
+| IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274, corrected in 1.1.276 |
 | IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
 | IS17 | PLANNED (download measured; the pass itself waits for IS16's installed check) | – | – | IS17 record below |
+| IS18 folders a scan could not list | PLANNED: keep what the previous tree had below them, and list them again soon | – | – | end of the IS15 record |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
@@ -169,6 +170,16 @@ folder. After the scan both were right.
 After the scan the installed service is right: of the 60 files changed last on
 Google Drive 58 had their exact size and two growing ones were at most 9 MB
 behind over 45 s.
+
+Installed check of the correction (1.1.277, the same service file as 1.1.276,
+read-only, 2026-12-24): nothing wrong found, but no file changed on any folder
+root while it was scanned, so the correction itself was only exercised by the
+replay above. Right after the Google Drive scan its 80 files changed last all had
+their exact size.
+
+Found on the way (IS18): two scans of a network share could not list 11 and 12
+folders, and the new tree had some 500 entries fewer than the one before; after
+the first of them the count was back within three hours.
 
 ## IS16 record (2026-12-24): archive contents
 
