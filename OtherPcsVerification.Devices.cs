@@ -429,7 +429,9 @@ public partial class MainWindow
                         for (int i = 0; i < 40 && st == null; i++)
                         {
                             try { using var cts = new CancellationTokenSource(2000); st = await c12.RequestAsync("lamps_status", null, cts.Token); }
-                            catch { await Task.Delay(150); }
+                            catch { }
+                            // A service that is still starting answers null at once, and the client then remembers its absence.
+                            if (st == null) { await Task.Delay(150); c12.ForgetAbsence(); }
                         }
                         string idA = st is { } r1 && r1.TryGetProperty("devices", out var devs) && devs.GetArrayLength() == 2
                             ? devs[0].GetProperty("id").GetString() : null;
@@ -474,7 +476,9 @@ public partial class MainWindow
                         for (int i = 0; i < 40 && st == null; i++)
                         {
                             try { using var cts = new CancellationTokenSource(2000); st = await c12b.RequestAsync("lamps_status", null, cts.Token); }
-                            catch { await Task.Delay(150); }
+                            catch { }
+                            // A service that is still starting answers null at once, and the client then remembers its absence.
+                            if (st == null) { await Task.Delay(150); c12b.ForgetAbsence(); }
                         }
                         bool keptOn = st is { } r && r.TryGetProperty("devices", out var devs) && devs.GetArrayLength() == 1 && devs[0].GetProperty("on").GetBoolean();
                         string saved = File.ReadAllText(Path.Combine(data12b, "lamps.json"));
