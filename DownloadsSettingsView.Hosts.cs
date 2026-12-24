@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace FileExplorer;
 
@@ -11,19 +12,23 @@ internal sealed partial class DownloadsSettingsView
 {
     CheckBox hostsDailyBox;
     Button hostsUpdate;
-    readonly StackPanel hostsRows = new() { Margin = new Thickness(0, 0, 0, 4) };
-    readonly TextBlock hostsSingle = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) };
-    readonly TextBlock hostsBuiltIn = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) }, hostsStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
+    ListView hostsList;
+    readonly TextBlock hostsStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
 
     void BuildHostsSection()
     {
         SectionHeading("File hosts");
-        AutomationProperties.SetName(hostsRows, "File hosts");
-        optionsPanel.Children.Add(hostsRows);
-        hostsSingle.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        optionsPanel.Children.Add(hostsSingle);
-        hostsBuiltIn.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        optionsPanel.Children.Add(hostsBuiltIn);
+        var view = new GridView();
+        view.Columns.Add(new GridViewColumn { Header = "Site", CellTemplate = HostCell(nameof(HostRow.Name)), Width = 220 });
+        view.Columns.Add(new GridViewColumn { Header = "Sites", CellTemplate = HostCell(nameof(HostRow.Sites)), Width = 60 });
+        view.Columns.Add(new GridViewColumn { Header = "Version", CellTemplate = HostCell(nameof(HostRow.Version)), Width = 70 });
+        view.Columns.Add(new GridViewColumn { Header = "From", CellTemplate = HostCell(nameof(HostRow.From), nameof(HostRow.Damaged)), Width = 170 });
+        hostsList = new ListView { View = view, MaxHeight = 260, SelectionMode = SelectionMode.Single, Background = System.Windows.Media.Brushes.Transparent, Margin = new Thickness(0, 0, 0, 6) };
+        VirtualizingPanel.SetIsVirtualizing(hostsList, true);
+        ScrollViewer.SetHorizontalScrollBarVisibility(hostsList, ScrollBarVisibility.Disabled);
+        AutomationProperties.SetName(hostsList, "File hosts");
+        PassWheelOn(hostsList);
+        optionsPanel.Children.Add(hostsList);
 
         hostsDailyBox = new CheckBox { Content = "Update hosts once a day", Margin = new Thickness(0, 2, 0, 4), ToolTip = "Host files from Pathweft's repository on GitHub, each checked against its SHA-256" };
         AutomationProperties.SetName(hostsDailyBox, "Update hosts once a day");
@@ -60,33 +65,34 @@ internal sealed partial class DownloadsSettingsView
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { SayHosts("The host list could not be read: " + ex.Message, false); }
         }
         hostsUpdate.IsEnabled = running;
-        hostsRows.Children.Clear();
-        // A row for what has something to say: a file of the user's own, a problem, a family of sites. The rest are names in one line.
-        bool Row(DownloadHost h) => h.Problem != null || h.Origin == "folder" || h.Sites > 1;
-        string[] single = [.. hosts.Where(h => h.Script && !Row(h)).Select(h => string.IsNullOrEmpty(h.Name) ? h.Id : h.Name).Order(StringComparer.CurrentCultureIgnoreCase)];
-        hostsSingle.Text = single.Length == 0 ? "" : (single.Length == 1 ? "1 more site: " : $"{single.Length} more sites: ") + string.Join(", ", single);
-        hostsSingle.Visibility = single.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var host in hosts.Where(Row).OrderBy(h => h.Name ?? h.Id, StringComparer.CurrentCultureIgnoreCase))
-        {
-            var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(host.Name) ? host.Id : host.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-            var about = new TextBlock { Text = (host.Sites > 1 ? $"{host.Sites} sites · " : "") + $"Version {host.Version} · {OriginText(host.Origin)}", Margin = new Thickness(12, 0, 0, 0) };
-            about.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            Grid.SetColumn(about, 1); row.Children.Add(about);
-            if (host.Problem != null)
-            {
-                row.RowDefinitions.Add(new RowDefinition()); row.RowDefinitions.Add(new RowDefinition());
-                var problem = new TextBlock { Text = host.Problem, FontSize = 11, TextWrapping = TextWrapping.Wrap };
-                problem.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
-                Grid.SetRow(problem, 1); Grid.SetColumnSpan(problem, 2); row.Children.Add(problem);
-            }
-            hostsRows.Children.Add(row);
-        }
-        string[] own = [.. hosts.Where(h => !h.Script && h.Problem == null).Select(h => h.Name).Order(StringComparer.CurrentCultureIgnoreCase)];
-        hostsBuiltIn.Text = own.Length == 0 ? "" : "Part of the service: " + string.Join(", ", own);
-        hostsBuiltIn.Visibility = own.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // What needs a look comes first: a file with a problem, then the user's own files.
+        hostsList.ItemsSource = hosts
+            .OrderBy(h => h.Problem != null ? 0 : h.Origin == "folder" ? 1 : 2)
+            .ThenBy(h => string.IsNullOrEmpty(h.Name) ? h.Id : h.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(h => new HostRow(string.IsNullOrEmpty(h.Name) ? h.Id : h.Name, h.Sites > 1 ? h.Sites.ToString("N0") : "", h.Script ? h.Version.ToString() : "", h.Problem ?? OriginText(h.Origin), h.Problem != null))
+            .ToArray();
+        hostsList.Visibility = hosts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// One line of the table: a site, or a family of sites with their number.
+    sealed record HostRow(string Name, string Sites, string Version, string From, bool Damaged)
+    {
+        public string AccessibleName => string.Join(", ", new[] { Name, Sites.Length > 0 ? Sites + " sites" : "", Version.Length > 0 ? "version " + Version : "", From }.Where(t => t.Length > 0));
+    }
+
+    static DataTemplate HostCell(string property, string red = null)
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding(property));
+        text.SetBinding(ToolTipProperty, new Binding(property));
+        text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        var template = new DataTemplate { VisualTree = text };
+        if (red == null) return template;
+        text.Name = "Text";
+        var damaged = new DataTrigger { Binding = new Binding(red), Value = true };
+        damaged.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension("RiskHigh"), "Text"));
+        template.Triggers.Add(damaged);
+        return template;
     }
 
     static string OriginText(string origin) => origin switch { "folder" => "from your folder", "update" => "updated", _ => "came with Pathweft" };
@@ -121,10 +127,9 @@ internal sealed partial class DownloadsSettingsView
 
 #if DEBUG
     internal Action<string> FolderOpenedForVerification;
-    internal string[] HostRowsForVerification => [.. hostsRows.Children.OfType<Grid>().Select(g => string.Join(" | ", g.Children.OfType<TextBlock>().Select(t => t.Text)))];
+    internal string[] HostRowsForVerification => [.. hostsList.Items.OfType<HostRow>().Select(r => string.Join(" | ", r.Name, r.Sites, r.Version, r.From))];
+    internal ListView HostsListForVerification => hostsList;
     internal string HostsStatusForVerification => hostsStatus.Text;
-    internal string HostsSingleForVerification => hostsSingle.Text;
-    internal string HostsBuiltInForVerification => hostsBuiltIn.Text;
     internal CheckBox HostsDailyForVerification => hostsDailyBox;
 #endif
 }

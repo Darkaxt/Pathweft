@@ -71,11 +71,22 @@ internal sealed partial class DownloadsSettingsView
         VirtualizingPanel.SetVirtualizationMode(advancedList, VirtualizationMode.Recycling);
         ScrollViewer.SetHorizontalScrollBarVisibility(advancedList, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(advancedList, "Engine options");
+        advancedList.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "ListViewItem.Bare"); // the app's own row style draws columns only
+        PassWheelOn(advancedList);
         advancedBody.Children.Add(advancedList);
         engineRows.Add(advancedBody);
 
         optionsPanel.Children.Add(advancedBody);
     }
+
+    /// A list with a scroll bar of its own keeps the wheel only while it can scroll that way; then the page scrolls.
+    static void PassWheelOn(ListView list) => list.PreviewMouseWheel += (_, e) =>
+    {
+        if (e.Handled || list.Template?.FindName("ListScroll", list) is not ScrollViewer scroll) return;
+        if (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight) return;
+        e.Handled = true;
+        (list.Parent as UIElement)?.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent, Source = list });
+    };
 
     internal void LoadCatalogueForVerification(EngineOption[] options)
     {

@@ -107,6 +107,7 @@ public partial class MainWindow
             }
 
             await CheckManyArchivesAsync(Path.Combine(place, "archives"), start, check);
+            await S1Verification.Navigate(Left, slow);
 
             // Google Drive: no file is marked as online, so none is read unasked.
             CloudVolumes.GoogleDrivesForVerification(Path.GetPathRoot(place));

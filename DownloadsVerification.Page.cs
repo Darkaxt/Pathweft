@@ -9,6 +9,17 @@ namespace FileExplorer;
 // DL-18..DL-21, DL-27..DL-29: Downloads settings page verification using fake resolver answers and a scratch profile.
 internal static partial class DownloadsVerification
 {
+    /// The texts a list shows on the screen.
+    static IEnumerable<string> Drawn(DependencyObject node)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+            if (child is System.Windows.Controls.TextBlock { IsVisible: true, ActualHeight: > 0, Text.Length: > 0 } text) yield return text.Text;
+            foreach (string below in Drawn(child)) yield return below;
+        }
+    }
+
     internal static async Task VerifyDownloadsPageAsync(MainWindow main, Action<bool, string> check)
     {
         string scratch = Path.Combine(Path.GetTempPath(), "pathweft-dl-page-" + Guid.NewGuid().ToString("N"));
@@ -97,6 +108,13 @@ internal static partial class DownloadsVerification
             check(view.EngineRowsEnabledForVerification, "DL-18: engine rows enable once EngineOptionsAsync answers");
             check(view.AdvancedItemCountForVerification >= 2, "DL-19: Advanced lists non-friendly options with group headings");
 
+            // The rows as drawn, not only as counted: the owner's list was there and empty to the eye (2026-12-24).
+            view.AdvancedHeaderForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            await settings.Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var drawn = Drawn(view.AdvancedListForVerification).ToArray();
+            check(drawn.Contains("General") && drawn.Contains(catalogue.First(o => !DownloadsSettingsView.FriendlyEngineOptions.Contains(o.Name)).Name), "DL-19: the options under Advanced are drawn: " + string.Join(", ", drawn.Take(6)));
+            if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-advanced");
+
             view.AdvancedFilterForVerification.Text = "alloc";
             view.FlushAdvancedFilterForVerification();
             check(view.AdvancedItemCountForVerification == 2, "DL-19: Advanced filter narrows to heading + matching option");
@@ -151,8 +169,11 @@ internal static partial class DownloadsVerification
             // HOST-03: the file hosts, a damaged one with its reason, the update and its daily switch.
             await view.ShowHostsAsync(true);
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 }) MainWindow.WholePagePicture(settings, "settings-whole-Downloads-hosts");
-            check(view.HostRowsForVerification.SequenceEqual(["Many sites | 293 sites · Version 2 · came with Pathweft", "Mine | Version 1 · from your folder | line 4: unexpected token"]) && view.HostsSingleForVerification == "1 more site: 1Fichier" && view.HostsBuiltInForVerification == "Part of the service: Pixeldrain",
-                "HOST-03: families, own and damaged files have a row, the rest are named in one line: " + string.Join("; ", view.HostRowsForVerification));
+            check(view.HostRowsForVerification.SequenceEqual(["Mine |  | 1 | line 4: unexpected token", "1Fichier |  | 3 | updated", "Many sites | 293 | 2 | came with Pathweft", "Pixeldrain |  |  | came with Pathweft"]),
+                "HOST-03: every site or family has a line in the table, a damaged file first with its reason: " + string.Join("; ", view.HostRowsForVerification));
+            await settings.Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var hostsDrawn = Drawn(view.HostsListForVerification).ToArray();
+            check(hostsDrawn.Contains("Many sites") && hostsDrawn.Contains("293") && view.HostsListForVerification.ActualHeight <= 260, "HOST-03: the table is drawn within its height: " + string.Join(", ", hostsDrawn.Take(8)));
             await view.UpdateHostsAsync();
             check(view.HostsStatusForVerification == "2 host files updated.", "HOST-03: Update hosts says how many changed");
             bool offAtFirst = view.HostsDailyForVerification.IsChecked == false;

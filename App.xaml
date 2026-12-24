@@ -233,6 +233,14 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- Rows made in code in a list without columns: the row only, no hover, no selection -->
+    <Style x:Key="ListViewItem.Bare" TargetType="ListViewItem">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Foreground" Value="{DynamicResource Palette.E8EEF6}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
+        <ContentPresenter Margin="0,0,8,0"/>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style x:Key="TileItem" TargetType="ListViewItem" BasedOn="{StaticResource ItemTip}">
       <Setter Property="Foreground" Value="{DynamicResource Palette.E8EEF6}"/>
       <Setter Property="Margin" Value="2"/>

@@ -469,6 +469,8 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     internal CheckBox AgentBoxForVerification => agentBox;
     internal TextBox AdvancedFilterForVerification => advancedFilterBox;
     internal int AdvancedItemCountForVerification => advancedList.Items.Count;
+    internal ListView AdvancedListForVerification => advancedList;
+    internal Button AdvancedHeaderForVerification => advancedHeaderBtn;
     internal bool EngineRowsEnabledForVerification => engineRows.All(r => r.IsEnabled);
     internal TextBlock TriesErrorForVerification => triesErrorText;
     internal TextBox TriesBoxForVerification => triesBox;

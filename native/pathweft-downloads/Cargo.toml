@@ -79,6 +79,7 @@ aria2 = { path = "vendor/aria2-rust/aria2", default-features = false, features =
     "sqlite-cookie",
 ] }
 tokio.workspace = true
+futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "socks"] }
