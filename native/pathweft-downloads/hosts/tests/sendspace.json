@@ -1,0 +1,95 @@
+[
+  {
+    "name": "takes sendspace file URL",
+    "call": "takes",
+    "url": "https://www.sendspace.com/file/abc123",
+    "result": true
+  },
+  {
+    "name": "rejects non-file URL",
+    "call": "takes",
+    "url": "https://www.sendspace.com/terms.html",
+    "result": false
+  },
+  {
+    "name": "list file name and size",
+    "call": "list",
+    "url": "https://sendspace.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sendspace.com/file/abc123",
+        "status": 200,
+        "text": "<b>Name:</b> sample.zip<br><b>Size:</b> 5 MB<br>"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://sendspace.com/file/abc123", "name": "sample.zip", "size": 5242880, "gone": false }]
+    }
+  },
+  {
+    "name": "list gone file",
+    "call": "list",
+    "url": "https://www.sendspace.com/file/dead01",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sendspace.com/file/dead01",
+        "status": 200,
+        "text": "<p>Sorry, the file you requested is not available.</p>"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://www.sendspace.com/file/dead01", "gone": true }]
+    }
+  },
+  {
+    "name": "direct with anti-bot reCAPTCHA and password",
+    "call": "direct",
+    "url": "https://www.sendspace.com/file/abc123",
+    "password": "pw1",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sendspace.com/file/abc123",
+        "status": 200,
+        "text": "<p>Please complete the form below</p><form method=\"POST\" action=\"/file/abc123\"><div class=\"g-recaptcha\" data-sitekey=\"SS_KEY\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.sendspace.com/file/abc123",
+        "form": { "g-recaptcha-response": "SS_TOK" },
+        "status": 200,
+        "text": "<h2 class=\"bgray\"><b>sample.zip</b></h2><form method=\"POST\" action=\"/file/abc123\"><input type=\"password\" name=\"filepassword\" value=\"\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.sendspace.com/file/abc123",
+        "form": { "filepassword": "pw1" },
+        "status": 200,
+        "text": "<a id=\"download_button\" href=\"https://fs01n1.sendspace.com/dl/a/b/c/sample.zip\">Download</a>"
+      }
+    ],
+    "captcha": "SS_TOK",
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "SS_KEY" }],
+    "result": {
+      "url": "https://fs01n1.sendspace.com/dl/a/b/c/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct daily download limit retry",
+    "call": "direct",
+    "url": "https://www.sendspace.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sendspace.com/file/abc123",
+        "status": 200,
+        "text": "<div>You have reached your daily download limit. Try again in 1h:30m</div>"
+      }
+    ],
+    "error": { "kind": "retry", "seconds": 5401 }
+  }
+]

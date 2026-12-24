@@ -1,0 +1,75 @@
+[
+  {
+    "name": "takes vikingfile file URL",
+    "call": "takes",
+    "url": "https://vikingfile.com/f/AbCdEf1234",
+    "result": true
+  },
+  {
+    "name": "rejects non-file URL",
+    "call": "takes",
+    "url": "https://vikingfile.com/terms",
+    "result": false
+  },
+  {
+    "name": "list via check-file API",
+    "call": "list",
+    "url": "https://vikingfile.com/f/AbCdEf1234",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://vikingfile.com/api/check-file",
+        "form": { "hash[]": "AbCdEf1234" },
+        "status": 200,
+        "text": "[{\"exist\":true,\"name\":\"sample.zip\",\"size\":1048576}]"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://vikingfile.com/f/AbCdEf1234", "name": "sample.zip", "size": 1048576, "gone": false }]
+    }
+  },
+  {
+    "name": "list gone file via API",
+    "call": "list",
+    "url": "https://vikingfile.com/f/Dead000001",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://vikingfile.com/api/check-file",
+        "form": { "hash[]": "Dead000001" },
+        "status": 200,
+        "text": "[{\"exist\":false}]"
+      }
+    ],
+    "result": {
+      "files": [{ "page": "https://vikingfile.com/f/Dead000001", "gone": true }]
+    }
+  },
+  {
+    "name": "direct with Turnstile CAPTCHA and dead domain rewrite",
+    "call": "direct",
+    "url": "https://vik1ngfile.site/f/AbCdEf1234",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vikingfile.com/f/AbCdEf1234",
+        "status": 200,
+        "text": "<div id=\"filename\">sample.zip</div><script>turnstile.render('#c', { sitekey: 'VF_KEY' });</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://vikingfile.com/f/AbCdEf1234",
+        "form": { "cf-turnstile-response": "VF_TOK" },
+        "status": 200,
+        "text": "{\"link\":\"https://cdn.vikingfile.com/dl/AbCdEf1234/sample.zip\"}"
+      }
+    ],
+    "captcha": "VF_TOK",
+    "captchas": [{ "kind": "turnstile", "siteKey": "VF_KEY" }],
+    "result": {
+      "url": "https://cdn.vikingfile.com/dl/AbCdEf1234/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  }
+]
