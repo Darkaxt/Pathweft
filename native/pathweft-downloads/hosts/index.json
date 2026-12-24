@@ -1,5 +1,5 @@
 {
- "revision": 14,
+ "revision": 15,
  "files": [
   {
    "path": "1fichier.js",
@@ -478,6 +478,10 @@
    "sha256": "17c0e3ab2116fab37a8bb535410bd41157a079b9561180c75c2a6aeba668508d"
   },
   {
+   "path": "videosites.js",
+   "sha256": "f0e5efc663ebe9767f881527bacebbb2b1275d1e9f14323fa7706b2fe73310cc"
+  },
+  {
    "path": "vidguard.js",
    "sha256": "0153ffa04d7fc1995c27bd20d8eeed38e911dae63f519dbcedc2379626fec338"
   },
@@ -606,6 +610,10 @@
    "sha256": "d1f735001897fed96159140924741ad3f0c9ca33b6639f40b3224ef1bb8c7d83"
   },
   {
+   "path": "lib/kvs.js",
+   "sha256": "1d114dcf81cced72c5ccbd7e5fe61b17fba32349cacada6d2deb869689374a7a"
+  },
+  {
    "path": "lib/mediahosts-rules-1.js",
    "sha256": "c77c871185a9e6561c560eedf3b021947d9d71437a853d92222f8dfba35ac82d"
   },
@@ -636,6 +644,10 @@
   {
    "path": "lib/turbobit.js",
    "sha256": "d3f59b0fe8cce79506f1cdd83bea426a93e41de642572452faa8099496cf7272"
+  },
+  {
+   "path": "lib/videosites-rules-1.js",
+   "sha256": "2048a50cccff3ffdddaa557a210e5c67d11d3baabc552bd0f9971a8397224e97"
   },
   {
    "path": "lib/xfs-rules-files.js",
