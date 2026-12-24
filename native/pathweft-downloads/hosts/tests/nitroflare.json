@@ -1,0 +1,22 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://nitroflare.com/view/ABC123DEF", "result": true },
+  { "name": "list", "call": "list", "url": "https://nitroflare.com/view/ABC123DEF",
+    "web": [{ "method": "GET", "url": "https://nitroflare.com/api/v2/getFileInfo?files=ABC123DEF", "text": "{\"result\":{\"files\":{\"ABC123DEF\":{\"status\":\"online\",\"name\":\"sample.zip\",\"size\":2097152}}}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 2097152, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://nitroflare.com/view/ABC123DEF",
+    "web": [
+      { "method": "GET", "url": "https://nitroflare.com/view/ABC123DEF", "text": "<b>File Name:</b><span title=\"sample.zip\">sample.zip</span>" },
+      { "method": "POST", "url": "https://nitroflare.com/ajax/setCookie.php", "form": { "fileId": "ABC123DEF" }, "text": "1" },
+      { "method": "POST", "url": "https://nitroflare.com/view/ABC123DEF", "form": { "goToFreePage": "" }, "text": "<div id=\"CountDownTimer\" data-timer=\"15\"></div><div class=\"h-captcha\" data-sitekey=\"NF_KEY\"></div>" },
+      { "method": "POST", "url": "https://nitroflare.com/ajax/freeDownload.php", "form": { "method": "startTimer", "fileId": "ABC123DEF" }, "text": "1" },
+      { "method": "POST", "url": "https://nitroflare.com/ajax/freeDownload.php", "form": { "method": "fetchDownload", "h-captcha-response": "NF_TOK" }, "text": "<a href=\"https://dl1.nitroflare.com/get/sample.zip\">Click here to download</a>" }
+    ],
+    "captcha": "NF_TOK", "waits": [15], "captchas": [{ "kind": "hcaptcha", "siteKey": "NF_KEY" }],
+    "result": { "url": "https://dl1.nitroflare.com/get/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://nitroflare.com/view/MISSING01",
+    "web": [{ "method": "GET", "url": "https://nitroflare.com/view/MISSING01", "text": "<div>File doesn't exist</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://nitroflare.com/view/ABC123DEF",
+    "web": [{ "method": "GET", "url": "https://nitroflare.com/view/ABC123DEF", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "nitroflare.com did not answer as expected" } }
+]

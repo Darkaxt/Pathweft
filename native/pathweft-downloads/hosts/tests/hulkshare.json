@@ -1,0 +1,23 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.hulkshare.com/abc123def456", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.hulkshare.com/abc123def456",
+    "web": [{ "method": "GET", "url": "https://www.hulkshare.com/abc123def456", "text": "<script>fileName = \"sample.mp3\";</script><b>Size:</b> 5 MB<br />" }],
+    "result": { "files": [{ "name": "sample.mp3", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.hulkshare.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://www.hulkshare.com/abc123def456", "text": "<script>fileName = \"sample.mp3\";</script><form name=\"F1\" method=\"POST\" action=\"/abc123def456\"><div style=\"width:80px;background:#ccc;text-align:center\">1234</div><input name=\"code\" value=\"\"></form>" },
+      { "method": "GET", "url": "https://www.hulkshare.com/static.php?op=adv_video_popup&h=https%3A%2F%2Fwww.hulkshare.com%2Fdl%2Fabc123def456%2Fhulkshare.mp3%3Fd%3D1", "status": 200, "text": "" },
+      { "method": "POST", "url": "https://www.hulkshare.com/abc123def456", "form": { "code": "1234" }, "status": 302, "headers": { "location": "https://dl.hulkshare.com/sample.mp3" } }
+    ],
+    "captcha": "1234", "captchas": [{ "kind": "text" }],
+    "result": { "url": "https://dl.hulkshare.com/sample.mp3", "name": "sample.mp3", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.hulkshare.com/missing00001",
+    "web": [{ "method": "GET", "url": "https://www.hulkshare.com/missing00001", "text": "<div>File not found</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.hulkshare.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://www.hulkshare.com/abc123def456", "text": "<html><body>Other</body></html>" },
+      { "method": "GET", "url": "https://www.hulkshare.com/static.php?op=adv_video_popup&h=https%3A%2F%2Fwww.hulkshare.com%2Fdl%2Fabc123def456%2Fhulkshare.mp3%3Fd%3D1", "status": 200, "text": "" }
+    ],
+    "error": { "kind": "error", "text": "hulkshare.com did not answer as expected" } }
+]

@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://77file.com/s/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://77file.com/s/abc123def",
+    "web": [{ "method": "GET", "url": "https://77file.com/s/abc123def", "text": "<div class=\"fs-5\">sample.zip</div><b>文件大小：</b><span class=\"text-primary fw-bold\">3M</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://77file.com/s/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://77file.com/s/abc123def", "text": "<div class=\"fs-5\">sample.zip</div><script>load_down_addr1('55');</script>" },
+      { "method": "POST", "url": "https://77file.com/ajax.php", "form": { "action": "check_code", "code": "1234" }, "text": "true" },
+      { "method": "POST", "url": "https://77file.com/ajax.php", "form": { "action": "load_down_addr1", "file_id": "55", "code": "1234" }, "text": "true|<a href=\"https://dl1.77file.com/sample.zip\">DL</a>" }
+    ],
+    "captcha": "1234", "captchas": [{ "kind": "image", "image": "https://77file.com/imagecode.php" }],
+    "result": { "url": "https://dl1.77file.com/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://77file.com/s/missing01",
+    "web": [{ "method": "GET", "url": "https://77file.com/s/missing01", "text": "<p>此文件已被删除，无法访问</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://77file.com/s/abc123def",
+    "web": [{ "method": "GET", "url": "https://77file.com/s/abc123def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "77file.com did not answer as expected" } }
+]

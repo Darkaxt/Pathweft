@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://data.hu/get/12345678/sample.zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://data.hu/get/12345678/sample.zip",
+    "web": [{ "method": "GET", "url": "https://data.hu/api.php?act=check_download_links&links=https%3A%2F%2Fdata.hu%2Fget%2F12345678%2Fsample.zip%2C", "text": "{\"link_info\":{\"https://data.hu/get/12345678/sample.zip\":{\"status\":\"online\",\"filename\":\"sample.zip\",\"filesize\":\"5 MB\"}}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://data.hu/get/12345678/sample.zip",
+    "web": [
+      { "method": "GET", "url": "https://data.hu/get/12345678/sample.zip", "text": "<form id=\"captcha_form\" method=\"POST\" action=\"/get/12345678/dl\"><div class=\"g-recaptcha\" data-sitekey=\"DH_KEY\"></div></form>" },
+      { "method": "POST", "url": "https://data.hu/get/12345678/dl", "form": { "g-recaptcha-response": "DH_TOK" }, "text": "{\"redirect\":\"https://ddl1.data.hu/get/12345678/1/sample.zip\"}" }
+    ],
+    "captcha": "DH_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "DH_KEY" }],
+    "result": { "url": "https://ddl1.data.hu/get/12345678/1/sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://data.hu/get/999999/missing.zip",
+    "web": [{ "method": "GET", "url": "https://data.hu/get/999999/missing.zip", "text": "<p>Az adott fájl nem létezik.</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://data.hu/get/12345678/sample.zip",
+    "web": [{ "method": "GET", "url": "https://data.hu/get/12345678/sample.zip", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "data.hu did not answer as expected" } }
+]

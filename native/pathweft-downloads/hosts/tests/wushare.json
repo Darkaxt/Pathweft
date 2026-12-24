@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://wushare.com/file/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://wushare.com/file/abc123def",
+    "web": [{ "method": "GET", "url": "https://wushare.com/file/abc123def", "text": "<span class=\"fn\">sample.zip</span> (<span class=\"cb\">1048576</span>)" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://wushare.com/file/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://wushare.com/file/abc123def", "text": "<span class=\"fn\">sample.zip</span> (<span class=\"cb\">1048576</span>)" },
+      { "method": "POST", "url": "https://wushare.com/file/abc123def", "form": { "action": "free_download" }, "text": "{\"status\":\"ok\"}" },
+      { "method": "POST", "url": "https://wushare.com/file/abc123def", "form": { "action": "get_download_link", "captcha_response_field": "ABCD" }, "text": "{\"link\":\"https://dl.wushare.com/sample.zip\"}" }
+    ],
+    "captcha": "ABCD", "captchas": [{ "kind": "image", "image": "https://wushare.com/captcha" }],
+    "result": { "url": "https://dl.wushare.com/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://wushare.com/file/missing01",
+    "web": [{ "method": "GET", "url": "https://wushare.com/file/missing01", "text": "<h1>Page not found</h1>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://wushare.com/file/abc123def",
+    "web": [{ "method": "GET", "url": "https://wushare.com/file/abc123def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "wushare.com did not answer as expected" } }
+]

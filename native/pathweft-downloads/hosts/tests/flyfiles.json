@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://flyfiles.net/abc123def4", "result": true },
+  { "name": "list", "call": "list", "url": "https://flyfiles.net/abc123def4",
+    "web": [{ "method": "GET", "url": "http://flyfiles.net/abc123def4", "text": "<div id=\"file_det\"> sample.zip - 4.5 MB<br></div>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 4718592, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://flyfiles.net/abc123def4",
+    "web": [
+      { "method": "GET", "url": "http://flyfiles.net/abc123def4", "text": "<div id=\"file_det\"> sample.zip - 4.5 MB<br></div><script>ReCaptchaDownload; 'sitekey': 'FF_KEY'</script>" },
+      { "method": "POST", "url": "https://flyfiles.net/", "form": { "getDownLink": "abc123def4", "human": "1", "g-recaptcha-response": "FF_TOK" }, "text": "#downlink|https://dl1.flyfiles.net/get/sample.zip" }
+    ],
+    "captcha": "FF_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "FF_KEY" }],
+    "result": { "url": "https://dl1.flyfiles.net/get/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://flyfiles.net/missing001",
+    "web": [{ "method": "GET", "url": "http://flyfiles.net/missing001", "text": "<h1>File not found!</h1>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://flyfiles.net/abc123def4",
+    "web": [{ "method": "GET", "url": "http://flyfiles.net/abc123def4", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "flyfiles.net did not answer as expected" } }
+]

@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "http://grabitshare.com/?d=ABC123", "result": true },
+  { "name": "list", "call": "list", "url": "http://grabitshare.com/?d=ABC123",
+    "web": [{ "method": "GET", "url": "http://grabitshare.com/?d=ABC123", "text": "<a title=\"Click this to report sample.zip\">R</a><b>File size:</b></td> <td align=\"left\">3 MB</td>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "http://grabitshare.com/?d=ABC123",
+    "web": [
+      { "method": "GET", "url": "http://grabitshare.com/?d=ABC123", "text": "<a title=\"Click this to report sample.zip\">R</a><img src=\"/captcha.php\"><form name=\"myform\" method=\"POST\" action=\"/?d=ABC123\"><input name=\"captchacode\" value=\"\"></form>" },
+      { "method": "POST", "url": "http://grabitshare.com/?d=ABC123", "form": { "captchacode": "1234" }, "text": "<a href=\"http://s1.grabitshare.com/getfile.php?id=99&a=1&t=2\">Download</a>" }
+    ],
+    "captcha": "1234", "captchas": [{ "kind": "image", "image": "http://grabitshare.com/captcha.php" }],
+    "result": { "url": "http://s1.grabitshare.com/getfile.php?id=99&a=1&t=2", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "http://grabitshare.com/?d=MISSING",
+    "web": [{ "method": "GET", "url": "http://grabitshare.com/?d=MISSING", "text": "<p>Your requested file is not found</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "http://grabitshare.com/?d=ABC123",
+    "web": [{ "method": "GET", "url": "http://grabitshare.com/?d=ABC123", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "grabitshare.com did not answer as expected" } }
+]

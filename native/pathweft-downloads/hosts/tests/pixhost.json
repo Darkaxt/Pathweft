@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://pixhost.to/show/123/456_sample.jpg", "result": true },
+  { "name": "list", "call": "list", "url": "https://pixhost.to/show/123/456_sample.jpg",
+    "web": [{ "method": "GET", "url": "https://pixhost.cc/show/123/456_sample.jpg", "text": "<img src=\"https://img1.pixhost.cc/images/123/456_sample.jpg\">" }],
+    "result": { "files": [{ "name": "456_sample.jpg", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://pixhost.to/show/123/456_sample.jpg",
+    "web": [{ "method": "GET", "url": "https://pixhost.cc/show/123/456_sample.jpg", "text": "<img src=\"https://img1.pixhost.cc/images/123/456_sample.jpg\">" }],
+    "result": { "url": "https://img1.pixhost.cc/images/123/456_sample.jpg", "name": "456_sample.jpg", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://pixhost.cc/show/123/999_missing.jpg",
+    "web": [{ "method": "GET", "url": "https://pixhost.cc/show/123/999_missing.jpg", "text": "<p>Picture doesn't exist</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://pixhost.cc/show/123/456_sample.jpg",
+    "web": [{ "method": "GET", "url": "https://pixhost.cc/show/123/456_sample.jpg", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "pixhost.cc did not answer as expected" } }
+]

@@ -1,0 +1,22 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://jioupload.com/abc123def456", "result": true },
+  { "name": "list", "call": "list", "url": "https://jioupload.com/abc123def456",
+    "web": [{ "method": "GET", "url": "https://jioupload.com/abc123def456", "text": "<span><b>File name: </b></span><span class=\"detail-value\">sample.zip</span><span><b>File size: </b></span><span class=\"detail-value\">6 MB</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 6291456, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://jioupload.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://jioupload.com/abc123def456", "text": "<span><b>File name: </b></span><span class=\"detail-value\">sample.zip</span><form method=\"POST\" action=\"/abc123def456\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>" },
+      { "method": "POST", "url": "https://jioupload.com/abc123def456", "form": { "method": "free" }, "text": "<script>window.location.href = \"https://google.com/url?url=https%3A%2F%2Fblog.example%2Fpost\";</script>" },
+      { "method": "GET", "url": "https://jioupload.com/abc123def456", "text": "<script>const downloadConfig = {\"captcha\":1} </script><form id=\"down_2Form\" method=\"POST\" action=\"/abc123def456/step2\"><div class=\"g-recaptcha\" data-sitekey=\"JIO_KEY\"></div></form>" },
+      { "method": "POST", "url": "https://jioupload.com/abc123def456/step2", "form": { "g-recaptcha-response": "JIO_TOK" }, "text": "<meta name=\"csrf-token\" content=\"cs1\">" },
+      { "method": "POST", "url": "https://jioupload.com/abc123def456/file/generate", "sent": { "x-csrf-token": "cs1" }, "text": "{\"download_link\":\"https://cdn.jioupload.com/sample.zip\"}" }
+    ],
+    "captcha": "JIO_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "JIO_KEY" }],
+    "result": { "url": "https://cdn.jioupload.com/sample.zip", "name": "sample.zip", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://jioupload.com/missing00001",
+    "web": [{ "method": "GET", "url": "https://jioupload.com/missing00001", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://jioupload.com/abc123def456",
+    "web": [{ "method": "GET", "url": "https://jioupload.com/abc123def456", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "jioupload.com did not answer as expected" } }
+]

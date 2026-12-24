@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filer.net/get/abc123def4567890", "result": true },
+  { "name": "list", "call": "list", "url": "https://filer.net/get/abc123def4567890",
+    "web": [{ "method": "GET", "url": "https://filer.net/api/status/abc123def4567890.json", "text": "{\"code\":200,\"data\":{\"file_hash\":\"abc123def4567890\",\"file_name\":\"sample.zip\",\"file_size\":1048576}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filer.net/get/abc123def4567890",
+    "web": [
+      { "method": "GET", "url": "https://filer.net/api/file/abc123def4567890", "text": "{\"file_hash\":\"abc123def4567890\",\"file_name\":\"sample.zip\",\"premiumOnly\":false}" },
+      { "method": "GET", "url": "https://filer.net/api/file/request/abc123def4567890?hCaptchaToken=HC_TOK", "text": "{\"t\":\"tick1\",\"wt\":15}" },
+      { "method": "POST", "url": "https://filer.net/api/file/download", "text": "{\"downloadUrl\":\"https://dl.filer.net/sample.zip\"}" }
+    ],
+    "captcha": "HC_TOK", "waits": [25], "captchas": [{ "kind": "hcaptcha", "siteKey": "45623a98-7b08-43ae-b758-c21c13024e2a" }],
+    "result": { "url": "https://dl.filer.net/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://filer.net/get/missing000000001",
+    "web": [{ "method": "GET", "url": "https://filer.net/api/file/missing000000001", "text": "{\"code\":505,\"status\":\"file not found\"}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filer.net/get/abc123def4567890",
+    "web": [{ "method": "GET", "url": "https://filer.net/api/file/abc123def4567890", "text": "{}" }],
+    "error": { "kind": "error", "text": "filer.net did not answer as expected" } }
+]

@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://turbo.cr/v/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://turbo.cr/v/abc123",
+    "web": [{ "method": "GET", "url": "https://turbo.cr/v/abc123", "text": "<h1 id=\"videoTitle\">sample.mp4</h1><span id=\"videoSize\">10 MB</span>" }],
+    "result": { "files": [{ "name": "sample.mp4", "size": 10485760, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://turbo.cr/v/abc123",
+    "web": [
+      { "method": "GET", "url": "https://turbo.cr/v/abc123", "text": "<h1 id=\"videoTitle\">sample.mp4</h1>" },
+      { "method": "GET", "url": "https://turbo.cr/api/sign?v=abc123", "text": "{\"success\":true,\"url\":\"https://cdn.turbo.cr/sample.mp4\",\"original_filename\":\"sample.mp4\"}" }
+    ],
+    "result": { "url": "https://cdn.turbo.cr/sample.mp4", "name": "sample.mp4", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://turbo.cr/embed/missing",
+    "web": [{ "method": "GET", "url": "https://turbo.cr/embed/missing", "text": "\"Video not found\"" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://turbo.cr/v/abc123",
+    "web": [
+      { "method": "GET", "url": "https://turbo.cr/v/abc123", "text": "<html><body>Other</body></html>" },
+      { "method": "GET", "url": "https://turbo.cr/api/sign?v=abc123", "text": "<html><body>Other</body></html>" }
+    ],
+    "error": { "kind": "error", "text": "turbo.cr did not answer as expected" } }
+]

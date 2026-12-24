@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://freedisc.pl/user1,f-123456,sample-zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://freedisc.pl/user1,f-123456,sample-zip",
+    "web": [{ "method": "GET", "url": "https://freedisc.pl/file/file_data/get/user1/123456", "text": "{\"response\":{\"data\":{\"file_exists\":true,\"file_abused\":false,\"file_data\":{\"fileName\":\"sample\",\"fileExtension\":\"zip\",\"fileSize\":3145728}}}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://freedisc.pl/user1,f-123456,sample-zip",
+    "web": [
+      { "method": "GET", "url": "https://freedisc.pl/file/file_data/get/user1/123456", "text": "{\"response\":{\"data\":{\"file_exists\":true,\"file_abused\":false,\"file_data\":{\"fileName\":\"sample\",\"fileExtension\":\"zip\",\"fileSize\":3145728,\"inTrash\":\"0\"},\"file_interface_data\":{\"content_link\":\"\"}}}}" },
+      { "method": "POST", "url": "https://freedisc.pl/download/payment_info", "text": "{\"response\":{\"download_data\":{\"download_url\":\"https://dl.freedisc.pl/get/\",\"item_id\":\"123456\",\"time\":\"999\"}}}" }
+    ],
+    "result": { "url": "https://dl.freedisc.pl/get/123456/999", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://freedisc.pl/user1,f-999999,missing",
+    "web": [{ "method": "GET", "url": "https://freedisc.pl/file/file_data/get/user1/999999", "text": "{\"response\":{\"data\":{\"file_exists\":false}}}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://freedisc.pl/user1,f-123456,sample-zip",
+    "web": [{ "method": "GET", "url": "https://freedisc.pl/file/file_data/get/user1/123456", "text": "{}" }],
+    "error": { "kind": "error", "text": "freedisc.pl did not answer as expected" } }
+]

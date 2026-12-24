@@ -1,0 +1,4213 @@
+[
+  {
+    "name": "adrive.com takes",
+    "call": "takes",
+    "url": "https://adrive.com/public/abc123",
+    "result": true
+  },
+  {
+    "name": "adrive.com list",
+    "call": "list",
+    "url": "https://adrive.com/public/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://adrive.com/public/abc123",
+        "text": "<a href=\"https://dl.adrive.com/public/view/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "adrive.com direct",
+    "call": "direct",
+    "url": "https://adrive.com/public/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://adrive.com/public/abc123",
+        "text": "<a href=\"https://dl.adrive.com/public/view/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.adrive.com/public/view/sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "adrive.com gone",
+    "call": "direct",
+    "url": "https://adrive.com/public/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://adrive.com/public/abc123",
+        "text": "The file you are trying to access is no longer available publicly."
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "adrive.com unknown",
+    "call": "direct",
+    "url": "https://adrive.com/public/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://adrive.com/public/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "adrive.com did not answer as expected"
+    }
+  },
+  {
+    "name": "anonym.ninja takes",
+    "call": "takes",
+    "url": "https://anonym.ninja/download/abc123",
+    "result": true
+  },
+  {
+    "name": "anonym.ninja list",
+    "call": "list",
+    "url": "https://anonym.ninja/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anonym.ninja/download/abc123",
+        "text": "<img src=\"/images/icons/zip.png\" alt=\"sample.zip\">Download File (2 MB)"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "anonym.ninja direct",
+    "call": "direct",
+    "url": "https://anonym.ninja/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anonym.ninja/download/abc123",
+        "text": "<img src=\"/images/icons/zip.png\" alt=\"sample.zip\">Download File (2 MB)"
+      }
+    ],
+    "result": {
+      "url": "https://anonym.ninja/download/file/request/abc123",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "anonym.ninja gone",
+    "call": "direct",
+    "url": "https://anonym.ninja/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anonym.ninja/download/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "anonym.ninja unknown",
+    "call": "direct",
+    "url": "https://anonym.ninja/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://anonym.ninja/download/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "anonym.ninja did not answer as expected"
+    }
+  },
+  {
+    "name": "baseshare.com takes",
+    "call": "takes",
+    "url": "https://baseshare.com/artist1/songs/track1/123/",
+    "result": true
+  },
+  {
+    "name": "baseshare.com list",
+    "call": "list",
+    "url": "https://baseshare.com/artist1/songs/track1/123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://baseshare.com/artist1/songs/track1/123/",
+        "text": "<h1>Artist</h1><h2>Track</h2>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Artist - Track.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "baseshare.com direct",
+    "call": "direct",
+    "url": "https://baseshare.com/artist1/songs/track1/123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://baseshare.com/artist1/songs/track1/123/",
+        "text": "<h1>Artist</h1><h2>Track</h2><a href=\"/uploads/songs/track1.mp3\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://baseshare.com/uploads/songs/track1.mp3",
+      "name": "Artist - Track.mp3",
+      "connections": 8
+    }
+  },
+  {
+    "name": "baseshare.com gone",
+    "call": "direct",
+    "url": "https://baseshare.com/artist1/songs/track1/123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://baseshare.com/artist1/songs/track1/123/",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "baseshare.com unknown",
+    "call": "direct",
+    "url": "https://baseshare.com/artist1/songs/track1/123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://baseshare.com/artist1/songs/track1/123/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "baseshare.com did not answer as expected"
+    }
+  },
+  {
+    "name": "cloudup.com takes",
+    "call": "takes",
+    "url": "https://cloudup.com/i0123456789",
+    "result": true
+  },
+  {
+    "name": "cloudup.com list",
+    "call": "list",
+    "url": "https://cloudup.com/i0123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/i0123456789",
+        "text": "JSON.parse(decodeURIComponent('{}'))"
+      },
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/files/i0123456789?mydb=1",
+        "text": "{\"type\":\"file\",\"filename\":\"sample.zip\",\"size\":1024}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1024,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "cloudup.com direct",
+    "call": "direct",
+    "url": "https://cloudup.com/i0123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/i0123456789",
+        "text": "JSON.parse(decodeURIComponent('{}'))"
+      },
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/files/i0123456789?mydb=1",
+        "text": "{\"type\":\"file\",\"filename\":\"sample.zip\",\"size\":1024}"
+      }
+    ],
+    "result": {
+      "url": "https://cloudup.com/files/i0123456789/download",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "cloudup.com gone",
+    "call": "direct",
+    "url": "https://cloudup.com/i0123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/i0123456789",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "cloudup.com unknown",
+    "call": "direct",
+    "url": "https://cloudup.com/i0123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://cloudup.com/i0123456789",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "cloudup.com did not answer as expected"
+    }
+  },
+  {
+    "name": "dbree.org takes",
+    "call": "takes",
+    "url": "https://dbree.org/v/abc123",
+    "result": true
+  },
+  {
+    "name": "dbree.org list",
+    "call": "list",
+    "url": "https://dbree.org/v/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dbree.org/v/abc123",
+        "text": "<li>Name: sample.mp3</li><li>Size: 3 MB</li>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.mp3",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "dbree.org direct",
+    "call": "direct",
+    "url": "https://dbree.org/v/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dbree.org/v/abc123",
+        "text": "<li>Name: sample.mp3</li><a href='/d/abc123/sample.mp3'>DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dbree.org/d/abc123/sample.mp3",
+      "name": "sample.mp3",
+      "connections": 8
+    }
+  },
+  {
+    "name": "dbree.org gone",
+    "call": "direct",
+    "url": "https://dbree.org/v/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dbree.org/v/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "dbree.org unknown",
+    "call": "direct",
+    "url": "https://dbree.org/v/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dbree.org/v/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "dbree.org did not answer as expected"
+    }
+  },
+  {
+    "name": "dnbshare.com takes",
+    "call": "takes",
+    "url": "https://dnbshare.com/download/sample.mp3.html",
+    "result": true
+  },
+  {
+    "name": "dnbshare.com list",
+    "call": "list",
+    "url": "https://dnbshare.com/download/sample.mp3.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dnbshare.com/download/sample.mp3.html",
+        "text": "<em>Filename</em>:sample.mp3</li><em>Filesize</em>: 5 MB</li>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.mp3",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "dnbshare.com direct",
+    "call": "direct",
+    "url": "https://dnbshare.com/download/sample.mp3.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dnbshare.com/download/sample.mp3.html",
+        "text": "<em>Filename</em>:sample.mp3</li><script>var c = 5;</script><form id=\"dlform\" method=\"POST\" action=\"/dl\"><input name=\"dlform-file\" value=\"sample.mp3\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://dnbshare.com/dl",
+        "text": "",
+        "form": {
+          "file": "sample.mp3"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.dnbshare.com/sample.mp3?play=1"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://cdn.dnbshare.com/sample.mp3?play=0",
+      "name": "sample.mp3",
+      "connections": 2
+    },
+    "waits": [
+      5
+    ]
+  },
+  {
+    "name": "dnbshare.com gone",
+    "call": "direct",
+    "url": "https://dnbshare.com/download/sample.mp3.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dnbshare.com/download/sample.mp3.html",
+        "text": "File not found."
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "dnbshare.com unknown",
+    "call": "direct",
+    "url": "https://dnbshare.com/download/sample.mp3.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://dnbshare.com/download/sample.mp3.html",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "dnbshare.com did not answer as expected"
+    }
+  },
+  {
+    "name": "espafiles.com takes",
+    "call": "takes",
+    "url": "http://espafiles.com/f/abc123",
+    "result": true
+  },
+  {
+    "name": "espafiles.com list",
+    "call": "list",
+    "url": "http://espafiles.com/f/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://espafiles.com/f/abc123",
+        "text": "<span>Nombre: </span>sample.zip</li><span>Size: </span>4 MB</li>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "espafiles.com direct",
+    "call": "direct",
+    "url": "http://espafiles.com/f/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://espafiles.com/f/abc123",
+        "text": "<span>Nombre: </span>sample.zip</li>"
+      }
+    ],
+    "result": {
+      "url": "http://espafiles.com/get/abc123",
+      "name": "sample.zip",
+      "connections": 2
+    }
+  },
+  {
+    "name": "espafiles.com gone",
+    "call": "direct",
+    "url": "http://espafiles.com/f/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://espafiles.com/f/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "espafiles.com unknown",
+    "call": "direct",
+    "url": "http://espafiles.com/f/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://espafiles.com/f/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "espafiles.com did not answer as expected"
+    }
+  },
+  {
+    "name": "filehorst.de takes",
+    "call": "takes",
+    "url": "https://filehorst.de/d/abc123",
+    "result": true
+  },
+  {
+    "name": "filehorst.de list",
+    "call": "list",
+    "url": "https://filehorst.de/d/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filehorst.de/download.php?file=abc123",
+        "text": "<td>Dateiname:</td><td>sample.zip</td><td>Dateigröße:</td><td>2 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "filehorst.de direct",
+    "call": "direct",
+    "url": "https://filehorst.de/d/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filehorst.de/download.php?file=abc123",
+        "text": "<td>Dateiname:</td><td>sample.zip</td><script>downloadWait(5, \"u1\");</script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://filehorst.de/downloadQueue.php?file=abc123&fhuid=u1",
+        "text": "<a href=\"downloadNow.php?id=1&amp;k=2\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://filehorst.de/downloadNow.php?id=1&k=2",
+      "name": "sample.zip",
+      "connections": 1
+    },
+    "waits": [
+      5
+    ]
+  },
+  {
+    "name": "filehorst.de gone",
+    "call": "direct",
+    "url": "https://filehorst.de/d/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filehorst.de/download.php?file=abc123",
+        "text": "Fehler: Die angegebene Datei wurde nicht gefunden"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "filehorst.de unknown",
+    "call": "direct",
+    "url": "https://filehorst.de/d/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filehorst.de/download.php?file=abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "filehorst.de did not answer as expected"
+    }
+  },
+  {
+    "name": "file.karelia.ru takes",
+    "call": "takes",
+    "url": "https://file.karelia.ru/abc123/",
+    "result": true
+  },
+  {
+    "name": "file.karelia.ru list",
+    "call": "list",
+    "url": "https://file.karelia.ru/abc123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://file.karelia.ru/abc123/",
+        "text": "общим размером <strong id=\"totalSize\">5 Мбайта</strong>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "file.karelia.ru direct",
+    "call": "direct",
+    "url": "https://file.karelia.ru/abc123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://file.karelia.ru/abc123/",
+        "text": "<span>Скачать архивом:</span> <a class=\"zip_button sel\" href=\"https://dl.karelia.ru/abc123.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.karelia.ru/abc123.zip",
+      "name": "abc123.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "file.karelia.ru gone",
+    "call": "direct",
+    "url": "https://file.karelia.ru/abc123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://file.karelia.ru/abc123/",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "file.karelia.ru unknown",
+    "call": "direct",
+    "url": "https://file.karelia.ru/abc123/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://file.karelia.ru/abc123/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "file.karelia.ru did not answer as expected"
+    }
+  },
+  {
+    "name": "fileshare.ro takes",
+    "call": "takes",
+    "url": "http://fileshare.ro/e12345",
+    "result": true
+  },
+  {
+    "name": "fileshare.ro list",
+    "call": "list",
+    "url": "http://fileshare.ro/e12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://fileshare.ro/e12345",
+        "text": "<title>FileShare Download sample.zip</title><br>3 MB, 10 download-uri"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "fileshare.ro direct",
+    "call": "direct",
+    "url": "http://fileshare.ro/e12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://fileshare.ro/e12345",
+        "text": "<title>FileShare Download sample.zip</title><a href=\"/download/e12345/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "http://fileshare.ro/download/e12345/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "fileshare.ro gone",
+    "call": "direct",
+    "url": "http://fileshare.ro/e12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://fileshare.ro/e12345",
+        "text": "<p>Acest fisier nu exista</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "fileshare.ro unknown",
+    "call": "direct",
+    "url": "http://fileshare.ro/e12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://fileshare.ro/e12345",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "fileshare.ro did not answer as expected"
+    }
+  },
+  {
+    "name": "4sync.com takes",
+    "call": "takes",
+    "url": "https://www.4sync.com/file/abc123",
+    "result": true
+  },
+  {
+    "name": "4sync.com list",
+    "call": "list",
+    "url": "https://www.4sync.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.4sync.com/file/abc123",
+        "text": "<span id=\"fileNameTextSpan\">sample.zip</span><div title=\"Size: 6 MB\"></div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 6291456,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "4sync.com direct",
+    "call": "direct",
+    "url": "https://www.4sync.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.4sync.com/file/abc123",
+        "text": "<span id=\"fileNameTextSpan\">sample.zip</span><a href=\"https://dc1.4sync.com/download/abc123/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dc1.4sync.com/download/abc123/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "4sync.com gone",
+    "call": "direct",
+    "url": "https://www.4sync.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.4sync.com/file/abc123",
+        "text": "<title>4Sync - Page not found</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "4sync.com unknown",
+    "call": "direct",
+    "url": "https://www.4sync.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.4sync.com/file/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "4sync.com did not answer as expected"
+    }
+  },
+  {
+    "name": "girlshare.ro takes",
+    "call": "takes",
+    "url": "https://girlshare.ro/12345.6",
+    "result": true
+  },
+  {
+    "name": "girlshare.ro list",
+    "call": "list",
+    "url": "https://girlshare.ro/12345.6",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://girlshare.ro/12345.6",
+        "text": "<script>title = \"sample.zip\";</script></H3><br>2 MB , "
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "girlshare.ro direct",
+    "call": "direct",
+    "url": "https://girlshare.ro/12345.6",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://girlshare.ro/12345.6",
+        "text": "<script>title = \"sample.zip\";</script><form action=\"/fpa/\"><input name=\"url\" value=\"aHR0cHM6Ly9kbC5naXJsc2hhcmUucm8vc2FtcGxlLnppcA==\"></form>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.girlshare.ro/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "girlshare.ro gone",
+    "call": "direct",
+    "url": "https://girlshare.ro/12345.6",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://girlshare.ro/12345.6",
+        "text": "<b>Acest fisier nu exista.</b>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "girlshare.ro unknown",
+    "call": "direct",
+    "url": "https://girlshare.ro/12345.6",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://girlshare.ro/12345.6",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "girlshare.ro did not answer as expected"
+    }
+  },
+  {
+    "name": "global-files.net takes",
+    "call": "takes",
+    "url": "https://global-files.net/abc123",
+    "result": true
+  },
+  {
+    "name": "global-files.net list",
+    "call": "list",
+    "url": "https://global-files.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://global-files.net/abc123",
+        "text": "<div id=\"#FileProperties\" data-yashareTitle=\"sample.zip - Global-Files.NET\">File size: 5 MB </div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "global-files.net direct",
+    "call": "direct",
+    "url": "https://global-files.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://global-files.net/abc123",
+        "text": "<div id=\"#FileProperties\" data-yashareTitle=\"sample.zip - Global-Files.NET\"></div>"
+      }
+    ],
+    "result": {
+      "url": "https://global-files.net/Save/abc123",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "global-files.net gone",
+    "call": "direct",
+    "url": "https://global-files.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://global-files.net/abc123",
+        "text": "<p>The file was deleted</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "global-files.net unknown",
+    "call": "direct",
+    "url": "https://global-files.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://global-files.net/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "global-files.net did not answer as expected"
+    }
+  },
+  {
+    "name": "126disk.com takes",
+    "call": "takes",
+    "url": "https://126disk.com/fileview_12345.html",
+    "result": true
+  },
+  {
+    "name": "126disk.com list",
+    "call": "list",
+    "url": "https://126disk.com/fileview_12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://126disk.com/fileview_12345.html",
+        "text": "<h1 class=\"t\">sample.zip</h1><span>大小：<b>4M</b></span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "126disk.com direct",
+    "call": "direct",
+    "url": "https://126disk.com/fileview_12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://126disk.com/fileview_12345.html",
+        "text": "<h1 class=\"t\">sample.zip</h1>"
+      },
+      {
+        "method": "GET",
+        "url": "https://126disk.com/download.php?id=12345&share=0&type=wt",
+        "text": "<a href=\"http://d1.126disk.com/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "http://d1.126disk.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "126disk.com gone",
+    "call": "direct",
+    "url": "https://126disk.com/fileview_12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://126disk.com/fileview_12345.html",
+        "text": "<p>你访问的文件不存在。现在将转入首页！</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "126disk.com unknown",
+    "call": "direct",
+    "url": "https://126disk.com/fileview_12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://126disk.com/fileview_12345.html",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "126disk.com did not answer as expected"
+    }
+  },
+  {
+    "name": "imgbank.cz takes",
+    "call": "takes",
+    "url": "https://imgbank.cz/image/abc123",
+    "result": true
+  },
+  {
+    "name": "imgbank.cz list",
+    "call": "list",
+    "url": "https://imgbank.cz/image/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imgbank.cz/image/abc123",
+        "text": "<link rel=\"image_src\" href=\"https://imgbank.cz/images/sample.jpg\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.jpg",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "imgbank.cz direct",
+    "call": "direct",
+    "url": "https://imgbank.cz/image/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imgbank.cz/image/abc123",
+        "text": "<link rel=\"image_src\" href=\"https://imgbank.cz/images/sample.jpg\">"
+      }
+    ],
+    "result": {
+      "url": "https://imgbank.cz/images/sample.jpg",
+      "name": "sample.jpg",
+      "connections": 1
+    }
+  },
+  {
+    "name": "imgbank.cz gone",
+    "call": "direct",
+    "url": "https://imgbank.cz/image/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imgbank.cz/image/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "imgbank.cz unknown",
+    "call": "direct",
+    "url": "https://imgbank.cz/image/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imgbank.cz/image/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "imgbank.cz did not answer as expected"
+    }
+  },
+  {
+    "name": "inbox.lv takes",
+    "call": "takes",
+    "url": "https://files.inbox.lv/ticket/abcdef0123",
+    "result": true
+  },
+  {
+    "name": "inbox.lv list",
+    "call": "list",
+    "url": "https://files.inbox.lv/ticket/abcdef0123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.inbox.lv/ticket/abcdef0123",
+        "text": "<title>sample.zip - Inbox.lv Files</title><span>5 M</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "inbox.lv direct",
+    "call": "direct",
+    "url": "https://files.inbox.lv/ticket/abcdef0123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.inbox.lv/ticket/abcdef0123",
+        "text": "<title>sample.zip - Inbox.lv Files</title><a href=\"/download/abcdef0123\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://files.inbox.lv/download/abcdef0123",
+      "name": "sample.zip",
+      "connections": 2
+    }
+  },
+  {
+    "name": "inbox.lv gone",
+    "call": "direct",
+    "url": "https://files.inbox.lv/ticket/abcdef0123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.inbox.lv/ticket/abcdef0123",
+        "text": "<p>File has been deleted or is no longer shared</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "inbox.lv unknown",
+    "call": "direct",
+    "url": "https://files.inbox.lv/ticket/abcdef0123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.inbox.lv/ticket/abcdef0123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "inbox.lv did not answer as expected"
+    }
+  },
+  {
+    "name": "hostr.co takes",
+    "call": "takes",
+    "url": "https://hostr.co/abc123",
+    "result": true
+  },
+  {
+    "name": "hostr.co list",
+    "call": "list",
+    "url": "https://hostr.co/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostr.co/abc123",
+        "text": "<title>Download sample.zip - Hostr</title><span class=\"filesize\">3 MB</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "hostr.co direct",
+    "call": "direct",
+    "url": "https://hostr.co/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostr.co/abc123",
+        "text": "<title>Download sample.zip - Hostr</title><a href=\"/file/abc123/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://hostr.co/file/abc123/sample.zip?warning=on",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "hostr.co gone",
+    "call": "direct",
+    "url": "https://hostr.co/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostr.co/abc123",
+        "text": "<h1>File not found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "hostr.co unknown",
+    "call": "direct",
+    "url": "https://hostr.co/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://hostr.co/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "hostr.co did not answer as expected"
+    }
+  },
+  {
+    "name": "lulacloud.com takes",
+    "call": "takes",
+    "url": "https://lulacloud.com/d/abc123-sample.zip",
+    "result": true
+  },
+  {
+    "name": "lulacloud.com list",
+    "call": "list",
+    "url": "https://lulacloud.com/d/abc123-sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://lulacloud.com/d/abc123-sample.zip",
+        "text": "<div class=\"fn-name\"><h1>sample.zip</h1></div><div class=\"fi-basic-value\">2MB</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "lulacloud.com direct",
+    "call": "direct",
+    "url": "https://lulacloud.com/d/abc123-sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://lulacloud.com/d/abc123-sample.zip",
+        "text": "<div class=\"fn-name\"><h1>sample.zip</h1></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://lulacloud.com/d/abc123-sample.zip",
+        "text": "",
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.lulacloud.com/sample.zip"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://cdn.lulacloud.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "lulacloud.com gone",
+    "call": "direct",
+    "url": "https://lulacloud.com/d/abc123-sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://lulacloud.com/d/abc123-sample.zip",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "lulacloud.com unknown",
+    "call": "direct",
+    "url": "https://lulacloud.com/d/abc123-sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://lulacloud.com/d/abc123-sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "lulacloud.com did not answer as expected"
+    }
+  },
+  {
+    "name": "mega.dp.ua takes",
+    "call": "takes",
+    "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+    "result": true
+  },
+  {
+    "name": "mega.dp.ua list",
+    "call": "list",
+    "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+        "text": "<div class=\"urlfile\">sample.zip</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "mega.dp.ua direct",
+    "call": "direct",
+    "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+        "text": "<div class=\"urlfile\">sample.zip</div><a class=\"hidden-link\" data-link=\"https://dl.mega.dp.ua/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.mega.dp.ua/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mega.dp.ua gone",
+    "call": "direct",
+    "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+        "text": "<p>Файл не найден</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "mega.dp.ua unknown",
+    "call": "direct",
+    "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mega.dp.ua/f/123/0123456789abcdef0123456789abcdef",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "mega.dp.ua did not answer as expected"
+    }
+  },
+  {
+    "name": "megawrzuta.pl takes",
+    "call": "takes",
+    "url": "https://megawrzuta.pl/abc123def",
+    "result": true
+  },
+  {
+    "name": "megawrzuta.pl list",
+    "call": "list",
+    "url": "https://megawrzuta.pl/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://megawrzuta.pl/abc123def",
+        "text": "<span class=\"ml-2\">sample.zip</span><span class=\"text-muted\">4 MB</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "megawrzuta.pl direct",
+    "call": "direct",
+    "url": "https://megawrzuta.pl/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://megawrzuta.pl/abc123def",
+        "text": "<span class=\"ml-2\">sample.zip</span><form method=\"POST\" action=\"/dl/abc123def\"><input name=\"t\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://megawrzuta.pl/dl/abc123def",
+        "text": "",
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.megawrzuta.pl/sample.zip"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://cdn.megawrzuta.pl/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "megawrzuta.pl gone",
+    "call": "direct",
+    "url": "https://megawrzuta.pl/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://megawrzuta.pl/abc123def",
+        "text": "<p>Wrzuta, której szukasz, wygasła lub została usunięta</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "megawrzuta.pl unknown",
+    "call": "direct",
+    "url": "https://megawrzuta.pl/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://megawrzuta.pl/abc123def",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "megawrzuta.pl did not answer as expected"
+    }
+  },
+  {
+    "name": "moguwp.com takes",
+    "call": "takes",
+    "url": "https://moguwp.com/file/abc123",
+    "result": true
+  },
+  {
+    "name": "moguwp.com list",
+    "call": "list",
+    "url": "https://moguwp.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://moguwp.com/file/abc123",
+        "text": "<div id=\"filename\">sample.zip</div><span>文件大小</span> 5M<"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "moguwp.com direct",
+    "call": "direct",
+    "url": "https://moguwp.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://moguwp.com/file/abc123",
+        "text": "<div id=\"filename\">sample.zip</div><script>comm_link: 'https://dl.moguwp.com/sample.zip'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.moguwp.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "moguwp.com gone",
+    "call": "direct",
+    "url": "https://moguwp.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://moguwp.com/file/abc123",
+        "text": "<title>PHPDisk 403</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "moguwp.com unknown",
+    "call": "direct",
+    "url": "https://moguwp.com/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://moguwp.com/file/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "moguwp.com did not answer as expected"
+    }
+  },
+  {
+    "name": "pichost.biz takes",
+    "call": "takes",
+    "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+    "result": true
+  },
+  {
+    "name": "pichost.biz list",
+    "call": "list",
+    "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+        "text": "<img src='/img/sample.jpg'>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.jpg",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "pichost.biz direct",
+    "call": "direct",
+    "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+        "text": "<img src='/img/sample.jpg'>"
+      }
+    ],
+    "result": {
+      "url": "https://pichost.biz/img/sample.jpg",
+      "name": "sample.jpg",
+      "connections": 1
+    }
+  },
+  {
+    "name": "pichost.biz gone",
+    "call": "direct",
+    "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "pichost.biz unknown",
+    "call": "direct",
+    "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://pichost.biz/viewer.php?id=sample.jpg",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "pichost.biz did not answer as expected"
+    }
+  },
+  {
+    "name": "postimages.org takes",
+    "call": "takes",
+    "url": "https://postimages.org/abc123",
+    "result": true
+  },
+  {
+    "name": "postimages.org list",
+    "call": "list",
+    "url": "https://postimages.org/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://postimages.org/abc123",
+        "text": "<span class=\"imagename\">sample</span><a id=\"download\" title=\"800 x 600 - JPG 2 MB\"></a>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.jpg",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "postimages.org direct",
+    "call": "direct",
+    "url": "https://postimages.org/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://postimages.org/abc123",
+        "text": "<span class=\"imagename\">sample</span><a id=\"download\" title=\"800 x 600 - JPG 2 MB\" href=\"https://i.postimg.cc/sample.jpg?dl=1\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://i.postimg.cc/sample.jpg?dl=1",
+      "name": "sample.jpg",
+      "connections": 8
+    }
+  },
+  {
+    "name": "postimages.org gone",
+    "call": "direct",
+    "url": "https://postimages.org/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://postimages.org/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "postimages.org unknown",
+    "call": "direct",
+    "url": "https://postimages.org/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://postimages.org/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "postimages.org did not answer as expected"
+    }
+  },
+  {
+    "name": "easypaste.org takes",
+    "call": "takes",
+    "url": "https://easypaste.org/file/abc123",
+    "result": true
+  },
+  {
+    "name": "easypaste.org list",
+    "call": "list",
+    "url": "https://easypaste.org/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://easypaste.org/file/abc123?lang=en",
+        "text": "{\"name\":\"sample.zip\",\"contentSize\":\"1024\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1024,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "easypaste.org direct",
+    "call": "direct",
+    "url": "https://easypaste.org/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://easypaste.org/file/abc123?lang=en",
+        "text": "{\"name\":\"sample.zip\"}<a href=\"/file/download/abc123?t=1\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://easypaste.org/file/download/abc123?t=1&code=free",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "easypaste.org gone",
+    "call": "direct",
+    "url": "https://easypaste.org/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://easypaste.org/file/abc123?lang=en",
+        "text": "<p>File does not exist</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "easypaste.org unknown",
+    "call": "direct",
+    "url": "https://easypaste.org/file/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://easypaste.org/file/abc123?lang=en",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "easypaste.org did not answer as expected"
+    }
+  },
+  {
+    "name": "rghost.net takes",
+    "call": "takes",
+    "url": "https://rghost.net/abc123",
+    "result": true
+  },
+  {
+    "name": "rghost.net list",
+    "call": "list",
+    "url": "https://rghost.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://rghost.net/abc123",
+        "text": "<title>sample.zip — RGhost — file sharing</title><i class=\"nowrap\">(3 MB)</i>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "rghost.net direct",
+    "call": "direct",
+    "url": "https://rghost.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://rghost.net/abc123",
+        "text": "<title>sample.zip — RGhost — file sharing</title><a href=\"/download/abc123/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://rghost.net/download/abc123/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "rghost.net gone",
+    "call": "direct",
+    "url": "https://rghost.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://rghost.net/abc123",
+        "text": "<p>File is deleted</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "rghost.net unknown",
+    "call": "direct",
+    "url": "https://rghost.net/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://rghost.net/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "rghost.net did not answer as expected"
+    }
+  },
+  {
+    "name": "rufox.ru takes",
+    "call": "takes",
+    "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+    "result": true
+  },
+  {
+    "name": "rufox.ru list",
+    "call": "list",
+    "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+        "text": "<h2 class=\"fileName\">sample.zip</h2><tr class=\"info\"> <td>&nbsp;</td> <td>2 МБ</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "rufox.ru direct",
+    "call": "direct",
+    "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+        "text": "<h2 class=\"fileName\">sample.zip</h2><a href=\"/download/0123456789abcdef0123456789abcdef\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "http://files.rufox.ru/download/0123456789abcdef0123456789abcdef",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "rufox.ru gone",
+    "call": "direct",
+    "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "rufox.ru unknown",
+    "call": "direct",
+    "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://files.rufox.ru/?Act=byCategory&k=abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "rufox.ru did not answer as expected"
+    }
+  },
+  {
+    "name": "sendfile.su takes",
+    "call": "takes",
+    "url": "http://sendfile.su/12345",
+    "result": true
+  },
+  {
+    "name": "sendfile.su list",
+    "call": "list",
+    "url": "http://sendfile.su/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://sendfile.su/12345",
+        "text": "<td>Название</td> <td>sample.zip</td><span>(1024B)</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1024,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sendfile.su direct",
+    "call": "direct",
+    "url": "http://sendfile.su/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://sendfile.su/12345",
+        "text": "<td>Название</td> <td>sample.zip</td><script>var server_id = 3;</script>"
+      },
+      {
+        "method": "POST",
+        "url": "http://sendfile.su/get_download_link.php",
+        "text": "tok99",
+        "form": {
+          "file_id": "12345"
+        }
+      }
+    ],
+    "result": {
+      "url": "http://s3.sendfile.su/download/12345/tok99",
+      "name": "sample.zip",
+      "connections": 3
+    }
+  },
+  {
+    "name": "sendfile.su gone",
+    "call": "direct",
+    "url": "http://sendfile.su/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://sendfile.su/12345",
+        "text": "Файл не найден."
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sendfile.su unknown",
+    "call": "direct",
+    "url": "http://sendfile.su/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://sendfile.su/12345",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "sendfile.su did not answer as expected"
+    }
+  },
+  {
+    "name": "sfile.mobi takes",
+    "call": "takes",
+    "url": "https://sfile.mobi/abc123",
+    "result": true
+  },
+  {
+    "name": "sfile.mobi list",
+    "call": "list",
+    "url": "https://sfile.mobi/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sfile.mobi/abc123",
+        "text": "<a href=\"/download/abc123\">DL</a><script>title: 'Download sample.zip'</script><span>Download File (4 MB)</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sfile.mobi direct",
+    "call": "direct",
+    "url": "https://sfile.mobi/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sfile.mobi/abc123",
+        "text": "<a href=\"/download/abc123?t=1\">DL</a><script>title: 'Download sample.zip'</script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://sfile.mobi/download/abc123?t=1",
+        "text": "<a href=\"/download/99/sample.zip?a=1\">DL</a><script>'&k='+'deadbeef'</script>"
+      }
+    ],
+    "result": {
+      "url": "https://sfile.mobi/download/99/sample.zip?a=1&k=deadbeef",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "sfile.mobi gone",
+    "call": "direct",
+    "url": "https://sfile.mobi/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sfile.mobi/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sfile.mobi unknown",
+    "call": "direct",
+    "url": "https://sfile.mobi/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sfile.mobi/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "sfile.mobi did not answer as expected"
+    }
+  },
+  {
+    "name": "sharegadget.com takes",
+    "call": "takes",
+    "url": "https://sharegadget.com/12345",
+    "result": true
+  },
+  {
+    "name": "sharegadget.com list",
+    "call": "list",
+    "url": "https://sharegadget.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharegadget.com/12345",
+        "text": "<a href='/file/12345' class='download-link'>sample.zip</a><p>File size: 5 MB</p>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sharegadget.com direct",
+    "call": "direct",
+    "url": "https://sharegadget.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharegadget.com/12345",
+        "text": "<a href='/file/12345' class='download-link'>sample.zip</a>"
+      }
+    ],
+    "result": {
+      "url": "https://sharegadget.com/file/12345",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sharegadget.com gone",
+    "call": "direct",
+    "url": "https://sharegadget.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharegadget.com/12345",
+        "text": "<p>File does not exist</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sharegadget.com unknown",
+    "call": "direct",
+    "url": "https://sharegadget.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sharegadget.com/12345",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "sharegadget.com did not answer as expected"
+    }
+  },
+  {
+    "name": "simfileshare.net takes",
+    "call": "takes",
+    "url": "https://simfileshare.net/download/12345/",
+    "result": true
+  },
+  {
+    "name": "simfileshare.net list",
+    "call": "list",
+    "url": "https://simfileshare.net/download/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://simfileshare.net/download/12345/",
+        "text": "<h3>sample.zip (2 MB)</h3>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "simfileshare.net direct",
+    "call": "direct",
+    "url": "https://simfileshare.net/download/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://simfileshare.net/download/12345/",
+        "text": "<h3>sample.zip (2 MB)</h3>"
+      }
+    ],
+    "result": {
+      "url": "https://simfileshare.net/download/12345/",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "simfileshare.net gone",
+    "call": "direct",
+    "url": "https://simfileshare.net/download/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://simfileshare.net/download/12345/",
+        "text": "couldn't find that file"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "simfileshare.net unknown",
+    "call": "direct",
+    "url": "https://simfileshare.net/download/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://simfileshare.net/download/12345/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "simfileshare.net did not answer as expected"
+    }
+  },
+  {
+    "name": "snipboard.io takes",
+    "call": "takes",
+    "url": "https://snipboard.io/abc123.jpg",
+    "result": true
+  },
+  {
+    "name": "snipboard.io list",
+    "call": "list",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "text": "",
+        "headers": {
+          "content-type": "image/jpeg",
+          "content-length": "4096"
+        }
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.jpg",
+          "size": 4096,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "snipboard.io direct",
+    "call": "direct",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "text": "",
+        "headers": {
+          "content-type": "image/jpeg"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://i.snipboard.io/abc123.jpg",
+      "name": "abc123.jpg",
+      "connections": 1
+    }
+  },
+  {
+    "name": "snipboard.io gone",
+    "call": "direct",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "snipboard.io unknown",
+    "call": "direct",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "text": "",
+        "headers": {
+          "content-type": "text/html"
+        }
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "snipboard.io did not answer as expected"
+    }
+  },
+  {
+    "name": "sugarsync.com takes",
+    "call": "takes",
+    "url": "https://sugarsync.com/pf/D123_456",
+    "result": true
+  },
+  {
+    "name": "sugarsync.com list",
+    "call": "list",
+    "url": "https://sugarsync.com/pf/D123_456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sugarsync.com/pf/D123_456",
+        "text": "<input id=\"someValuesId\" value=\"sv1\">",
+        "setCookies": {
+          "JSESSIONID": "js1"
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://www.sugarsync.com/dwr/call/plaincall/publicLinkPage.landingPagePublicLink.dwr",
+        "text": "{\"jsonPublicFileName\":\"sample.zip\",\"publicFileSize\":\"3 MB\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sugarsync.com direct",
+    "call": "direct",
+    "url": "https://sugarsync.com/pf/D123_456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sugarsync.com/pf/D123_456",
+        "text": "<input id=\"someValuesId\" value=\"sv1\">",
+        "setCookies": {
+          "JSESSIONID": "js1"
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://www.sugarsync.com/dwr/call/plaincall/publicLinkPage.landingPagePublicLink.dwr",
+        "text": "{\"jsonPublicFileName\":\"sample.zip\",\"token\":\"tok1\"}"
+      }
+    ],
+    "result": {
+      "url": "https://www.sugarsync.com/pf/D123_456?token=tok1&customData=tok1",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sugarsync.com gone",
+    "call": "direct",
+    "url": "https://sugarsync.com/pf/D123_456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sugarsync.com/pf/D123_456",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sugarsync.com unknown",
+    "call": "direct",
+    "url": "https://sugarsync.com/pf/D123_456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://sugarsync.com/pf/D123_456",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "sugarsync.com did not answer as expected"
+    }
+  },
+  {
+    "name": "temp.sh takes",
+    "call": "takes",
+    "url": "https://temp.sh/abc123/sample.zip",
+    "result": true
+  },
+  {
+    "name": "temp.sh list",
+    "call": "list",
+    "url": "https://temp.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://temp.sh/abc123/sample.zip",
+        "text": "<th>File Size</th><td>2 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "temp.sh direct",
+    "call": "direct",
+    "url": "https://temp.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://temp.sh/abc123/sample.zip",
+        "text": "<form method=\"POST\" action=\"/abc123/sample.zip\"><button>Click here to download</button></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://temp.sh/abc123/sample.zip",
+        "text": "",
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.temp.sh/sample.zip"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://cdn.temp.sh/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "temp.sh gone",
+    "call": "direct",
+    "url": "https://temp.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://temp.sh/abc123/sample.zip",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "temp.sh unknown",
+    "call": "direct",
+    "url": "https://temp.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://temp.sh/abc123/sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "temp.sh did not answer as expected"
+    }
+  },
+  {
+    "name": "3adisk.com takes",
+    "call": "takes",
+    "url": "http://3adisk.com/down_12345.shtml",
+    "result": true
+  },
+  {
+    "name": "3adisk.com list",
+    "call": "list",
+    "url": "http://3adisk.com/down_12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://3adisk.com/down_12345.shtml",
+        "text": "<div class=\"downtb\" title=\"sample.zip\">5 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "3adisk.com direct",
+    "call": "direct",
+    "url": "http://3adisk.com/down_12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://3adisk.com/down_12345.shtml",
+        "text": "<div class=\"downtb\" title=\"sample.zip\">5 MB</div><a href=\"http://www.3adisk.com/mypane.aspx?id=12345\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "http://www.3adisk.com/mypane.aspx?id=12345",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "3adisk.com gone",
+    "call": "direct",
+    "url": "http://3adisk.com/down_12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://3adisk.com/down_12345.shtml",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "3adisk.com unknown",
+    "call": "direct",
+    "url": "http://3adisk.com/down_12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://3adisk.com/down_12345.shtml",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "3adisk.com did not answer as expected"
+    }
+  },
+  {
+    "name": "top4top.io takes",
+    "call": "takes",
+    "url": "https://top4top.io/downloadf-abc123-zip.html",
+    "result": true
+  },
+  {
+    "name": "top4top.io list",
+    "call": "list",
+    "url": "https://top4top.io/downloadf-abc123-zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://top4top.io/downloadf-abc123-zip.html",
+        "text": "<h1 class=\"title_page\">sample | تحميل</h1><td>حجم الملف</td><td class=\"tddata\">4 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "top4top.io direct",
+    "call": "direct",
+    "url": "https://top4top.io/downloadf-abc123-zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://top4top.io/downloadf-abc123-zip.html",
+        "text": "<h1 class=\"title_page\">sample | تحميل</h1><form method=\"POST\" action=\"/process/1\"><input name=\"x\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://top4top.io/process/1",
+        "text": "<a href=\"https://a.top4top.io/f_abc123.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://a.top4top.io/f_abc123.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "top4top.io gone",
+    "call": "direct",
+    "url": "https://top4top.io/downloadf-abc123-zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://top4top.io/downloadf-abc123-zip.html",
+        "text": "<p>لم نتمكن من إيجاد الملف..!!</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "top4top.io unknown",
+    "call": "direct",
+    "url": "https://top4top.io/downloadf-abc123-zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://top4top.io/downloadf-abc123-zip.html",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "top4top.io did not answer as expected"
+    }
+  },
+  {
+    "name": "trainbit.com takes",
+    "call": "takes",
+    "url": "https://trainbit.com/files/12345/sample.zip",
+    "result": true
+  },
+  {
+    "name": "trainbit.com list",
+    "call": "list",
+    "url": "https://trainbit.com/files/12345/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://trainbit.com/files/12345/sample.zip",
+        "text": "<label for=\"filesize\">3 MB</label>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "trainbit.com direct",
+    "call": "direct",
+    "url": "https://trainbit.com/files/12345/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://trainbit.com/files/12345/sample.zip",
+        "text": "<form id=\"form1\" method=\"POST\" action=\"/files/12345/sample.zip\"><input name=\"go\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://trainbit.com/files/12345/sample.zip",
+        "text": "<a href=\"https://dl.trainbit.com/files/12345/sample.zip\" id=\"downloadlink\">Download</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.trainbit.com/files/12345/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "trainbit.com gone",
+    "call": "direct",
+    "url": "https://trainbit.com/files/12345/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://trainbit.com/files/12345/sample.zip",
+        "text": "<p>Desired file is removed</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "trainbit.com unknown",
+    "call": "direct",
+    "url": "https://trainbit.com/files/12345/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://trainbit.com/files/12345/sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "trainbit.com did not answer as expected"
+    }
+  },
+  {
+    "name": "transfer.sh takes",
+    "call": "takes",
+    "url": "https://transfer.sh/abc123/sample.zip",
+    "result": true
+  },
+  {
+    "name": "transfer.sh list",
+    "call": "list",
+    "url": "https://transfer.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfer.sh/abc123/sample.zip",
+        "text": "size: <b>1,024</b> bytes"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1024,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "transfer.sh direct",
+    "call": "direct",
+    "url": "https://transfer.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfer.sh/abc123/sample.zip",
+        "text": "<a href=\"https://transfer.sh/get/abc123/sample.zip\">download</a>"
+      }
+    ],
+    "result": {
+      "url": "https://transfer.sh/get/abc123/sample.zip",
+      "name": "sample.zip",
+      "connections": 4
+    }
+  },
+  {
+    "name": "transfer.sh gone",
+    "call": "direct",
+    "url": "https://transfer.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfer.sh/abc123/sample.zip",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "transfer.sh unknown",
+    "call": "direct",
+    "url": "https://transfer.sh/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfer.sh/abc123/sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "transfer.sh did not answer as expected"
+    }
+  },
+  {
+    "name": "transfiles.ru takes",
+    "call": "takes",
+    "url": "https://transfiles.ru/abc123",
+    "result": true
+  },
+  {
+    "name": "transfiles.ru list",
+    "call": "list",
+    "url": "https://transfiles.ru/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfiles.ru/abc123",
+        "text": "The total size: <span>5 MB</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "transfiles.ru direct",
+    "call": "direct",
+    "url": "https://transfiles.ru/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfiles.ru/abc123",
+        "text": "var DIP = 'https://s1.transfiles.ru'; var UP_URL = '99';"
+      }
+    ],
+    "result": {
+      "url": "https://s1.transfiles.ru/getFiles/99",
+      "name": "abc123.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "transfiles.ru gone",
+    "call": "direct",
+    "url": "https://transfiles.ru/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfiles.ru/abc123",
+        "text": "<div class=\"files_deleted\"></div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "transfiles.ru unknown",
+    "call": "direct",
+    "url": "https://transfiles.ru/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://transfiles.ru/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "transfiles.ru did not answer as expected"
+    }
+  },
+  {
+    "name": "2shared.com takes",
+    "call": "takes",
+    "url": "http://2shared.com/file/abc123/sample.zip",
+    "result": true
+  },
+  {
+    "name": "2shared.com list",
+    "call": "list",
+    "url": "http://2shared.com/file/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://2shared.com/file/abc123/sample.zip",
+        "text": "<h1>sample.zip</h1> download <span class=\"a\">File size:</span> 2 MB&nbsp; &nbsp;"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "2shared.com direct",
+    "call": "direct",
+    "url": "http://2shared.com/file/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://2shared.com/file/abc123/sample.zip",
+        "text": "<h1>sample.zip</h1> download <script>window.location ='http://dc1.2shared.com/download/abc123/sample.zip?tsid=1';</script>"
+      }
+    ],
+    "result": {
+      "url": "http://dc1.2shared.com/download/abc123/sample.zip?tsid=1",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "2shared.com gone",
+    "call": "direct",
+    "url": "http://2shared.com/file/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://2shared.com/file/abc123/sample.zip",
+        "text": "The file link that you requested is not valid"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "2shared.com unknown",
+    "call": "direct",
+    "url": "http://2shared.com/file/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://2shared.com/file/abc123/sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "2shared.com did not answer as expected"
+    }
+  },
+  {
+    "name": "uafile.com takes",
+    "call": "takes",
+    "url": "https://uafile.com/12345",
+    "result": true
+  },
+  {
+    "name": "uafile.com list",
+    "call": "list",
+    "url": "https://uafile.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uafile.com/12345",
+        "text": "<b>Имя файла:</b><span>sample.zip</span><b>Размер:</b> 3 MB"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uafile.com direct",
+    "call": "direct",
+    "url": "https://uafile.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uafile.com/12345",
+        "text": "<b>Имя файла:</b><span>sample.zip</span><a href=\"/download2.php?id=12345\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://uafile.com/download2.php?id=12345",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "uafile.com gone",
+    "call": "direct",
+    "url": "https://uafile.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uafile.com/12345",
+        "text": "<p>Неверный линк</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uafile.com unknown",
+    "call": "direct",
+    "url": "https://uafile.com/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uafile.com/12345",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uafile.com did not answer as expected"
+    }
+  },
+  {
+    "name": "up2sha.re takes",
+    "call": "takes",
+    "url": "https://up2sha.re/file?f=abc123",
+    "result": true
+  },
+  {
+    "name": "up2sha.re list",
+    "call": "list",
+    "url": "https://up2sha.re/file?f=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://up2sha.re/file?f=abc123",
+        "text": "<meta name=\"twitter:title\" content=\"sample.zip\"><td>Size</td><td><span>4 MB</span></td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "up2sha.re direct",
+    "call": "direct",
+    "url": "https://up2sha.re/file?f=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://up2sha.re/file?f=abc123",
+        "text": "<meta name=\"twitter:title\" content=\"sample.zip\"><a href=\"/files/abc123/download/send?t=1\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://up2sha.re/files/abc123/download/send?t=1",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "up2sha.re gone",
+    "call": "direct",
+    "url": "https://up2sha.re/file?f=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://up2sha.re/file?f=abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "up2sha.re unknown",
+    "call": "direct",
+    "url": "https://up2sha.re/file?f=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://up2sha.re/file?f=abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "up2sha.re did not answer as expected"
+    }
+  },
+  {
+    "name": "upclouds.to takes",
+    "call": "takes",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "result": true
+  },
+  {
+    "name": "upclouds.to list",
+    "call": "list",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{\"data\":{\"original_name\":\"sample.zip\",\"size_bytes\":2048}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2048,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "upclouds.to direct",
+    "call": "direct",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{\"data\":{\"original_name\":\"sample.zip\",\"size_bytes\":2048}}"
+      },
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef/download",
+        "text": "{\"data\":{\"download_url\":\"https://cdn.upclouds.to/sample.zip\"}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.upclouds.to/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "upclouds.to gone",
+    "call": "direct",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{\"error\":{\"code\":\"NOT_FOUND\"}}"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "upclouds.to unknown",
+    "call": "direct",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "upclouds.to did not answer as expected"
+    }
+  },
+  {
+    "name": "upload.ee takes",
+    "call": "takes",
+    "url": "https://www.upload.ee/files/12345/sample.zip.html",
+    "result": true
+  },
+  {
+    "name": "upload.ee list",
+    "call": "list",
+    "url": "https://www.upload.ee/files/12345/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.upload.ee/files/12345/sample.zip.html",
+        "text": "File: <b>sample.zip</b> Size: 6 MB<br />"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 6291456,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "upload.ee direct",
+    "call": "direct",
+    "url": "https://www.upload.ee/files/12345/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.upload.ee/files/12345/sample.zip.html",
+        "text": "File: <b>sample.zip</b><a href=\"https://dl1.upload.ee/download/12345/tok1/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl1.upload.ee/download/12345/tok1/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "upload.ee gone",
+    "call": "direct",
+    "url": "https://www.upload.ee/files/12345/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.upload.ee/files/12345/sample.zip.html",
+        "text": "<title>UPLOAD.EE - File does not exist</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "upload.ee unknown",
+    "call": "direct",
+    "url": "https://www.upload.ee/files/12345/sample.zip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.upload.ee/files/12345/sample.zip.html",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "upload.ee did not answer as expected"
+    }
+  },
+  {
+    "name": "uploads.ru takes",
+    "call": "takes",
+    "url": "http://uploads.ru/abc123.jpg",
+    "result": true
+  },
+  {
+    "name": "uploads.ru list",
+    "call": "list",
+    "url": "http://uploads.ru/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://uploads.ru/abc123.jpg",
+        "text": "<div id=\"viewing\">Просмотр <a href=\"http://s1.uploads.ru/abc123.jpg\">img</a></div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.jpg",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uploads.ru direct",
+    "call": "direct",
+    "url": "http://uploads.ru/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://uploads.ru/abc123.jpg",
+        "text": "<div id=\"viewing\">Просмотр <a href=\"http://s1.uploads.ru/abc123.jpg\">img</a></div>"
+      }
+    ],
+    "result": {
+      "url": "http://s1.uploads.ru/abc123.jpg",
+      "name": "abc123.jpg",
+      "connections": 1
+    }
+  },
+  {
+    "name": "uploads.ru gone",
+    "call": "direct",
+    "url": "http://uploads.ru/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://uploads.ru/abc123.jpg",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uploads.ru unknown",
+    "call": "direct",
+    "url": "http://uploads.ru/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://uploads.ru/abc123.jpg",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uploads.ru did not answer as expected"
+    }
+  },
+  {
+    "name": "uplodash.com takes",
+    "call": "takes",
+    "url": "https://uplodash.com/abc123",
+    "result": true
+  },
+  {
+    "name": "uplodash.com list",
+    "call": "list",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{\"token\":\"t1\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/d/abc123?token=t1",
+        "text": "{\"name\":\"sample.zip\",\"size\":1024,\"directToken\":\"dt1\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1024,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uplodash.com direct",
+    "call": "direct",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{\"token\":\"t1\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/d/abc123?token=t1",
+        "text": "{\"name\":\"sample.zip\",\"size\":1024,\"directToken\":\"dt1\"}"
+      }
+    ],
+    "result": {
+      "url": "https://dl1.uplodash.com/download/dt1",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "uplodash.com gone",
+    "call": "direct",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{\"message\":\"not found\"}"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uplodash.com unknown",
+    "call": "direct",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uplodash.com did not answer as expected"
+    }
+  },
+  {
+    "name": "uupload.ir takes",
+    "call": "takes",
+    "url": "https://uupload.ir/view/sample_abc.zip",
+    "result": true
+  },
+  {
+    "name": "uupload.ir list",
+    "call": "list",
+    "url": "https://uupload.ir/view/sample_abc.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uupload.ir/view/sample_abc.zip",
+        "text": "<h1><b>دانلود sample.zip</b></h1>File Size:<br> 2 MB<"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uupload.ir direct",
+    "call": "direct",
+    "url": "https://uupload.ir/view/sample_abc.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uupload.ir/view/sample_abc.zip",
+        "text": "<h1><b>دانلود sample.zip</b></h1><script>'filename': 'sample_abc.zip'</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://uupload.ir/linkbuild.php",
+        "text": "<a href=\"https://s1.uupload.ir/filelink/tok/sample.zip\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://s1.uupload.ir/filelink/tok/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "uupload.ir gone",
+    "call": "direct",
+    "url": "https://uupload.ir/view/sample_abc.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uupload.ir/view/sample_abc.zip",
+        "text": "<div class=\"message_box\">not found</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uupload.ir unknown",
+    "call": "direct",
+    "url": "https://uupload.ir/view/sample_abc.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uupload.ir/view/sample_abc.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uupload.ir did not answer as expected"
+    }
+  },
+  {
+    "name": "vdisk.cn takes",
+    "call": "takes",
+    "url": "http://vdisk.cn/down/index/ABC123",
+    "result": true
+  },
+  {
+    "name": "vdisk.cn list",
+    "call": "list",
+    "url": "http://vdisk.cn/down/index/ABC123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://vdisk.cn/down/index/ABC123",
+        "text": "文件名称: <b>sample.zip</b><br>文件大小: 3 MB"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vdisk.cn direct",
+    "call": "direct",
+    "url": "http://vdisk.cn/down/index/ABC123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://vdisk.cn/down/index/ABC123",
+        "text": "文件名称: <b>sample.zip</b><br><a href=\"http://d1.vdisk.cn/dl/AB/0123456789ABCDEF0123456789ABCDEF?key=0123456789abcdef0123456789abcdef\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "http://d1.vdisk.cn/dl/AB/0123456789ABCDEF0123456789ABCDEF?key=0123456789abcdef0123456789abcdef",
+      "name": "sample.zip",
+      "connections": 4
+    }
+  },
+  {
+    "name": "vdisk.cn gone",
+    "call": "direct",
+    "url": "http://vdisk.cn/down/index/ABC123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://vdisk.cn/down/index/ABC123",
+        "text": "<p>该文件已不提供下载</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vdisk.cn unknown",
+    "call": "direct",
+    "url": "http://vdisk.cn/down/index/ABC123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://vdisk.cn/down/index/ABC123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "vdisk.cn did not answer as expected"
+    }
+  },
+  {
+    "name": "vidble.com takes",
+    "call": "takes",
+    "url": "https://vidble.com/show/abc123",
+    "result": true
+  },
+  {
+    "name": "vidble.com list",
+    "call": "list",
+    "url": "https://vidble.com/show/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.vidble.com/show/abc123",
+        "text": "<meta property=\"og:image\" content=\"https://www.vidble.com/abc123.png\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.png",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vidble.com direct",
+    "call": "direct",
+    "url": "https://vidble.com/show/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.vidble.com/show/abc123",
+        "text": "<meta property=\"og:image\" content=\"https://www.vidble.com/abc123.png\">"
+      }
+    ],
+    "result": {
+      "url": "https://www.vidble.com/abc123.png",
+      "name": "abc123.png",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vidble.com gone",
+    "call": "direct",
+    "url": "https://vidble.com/show/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.vidble.com/show/abc123",
+        "text": "It appears that was deleted"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vidble.com unknown",
+    "call": "direct",
+    "url": "https://vidble.com/show/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.vidble.com/show/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "vidble.com did not answer as expected"
+    }
+  },
+  {
+    "name": "videq.com takes",
+    "call": "takes",
+    "url": "https://videq.com/d/abc123def456",
+    "result": true
+  },
+  {
+    "name": "videq.com list",
+    "call": "list",
+    "url": "https://videq.com/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videq.com/d/abc123def456",
+        "text": "<title>sample</title><path d=\"M14 4l0 4l-6 0l0 -4\"/></svg>8 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.mp4",
+          "size": 8388608,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "videq.com direct",
+    "call": "direct",
+    "url": "https://videq.com/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videq.com/d/abc123def456",
+        "text": "<title>sample</title><script>'videq_iframe', 'https://if.example/e/'; 'length', 'abcdef'</script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://if.example/e/abcdef",
+        "text": "var baseURL = \"https://embed.video-src.com/\"; var playerPath = 'vplayer?id=1';"
+      },
+      {
+        "method": "GET",
+        "url": "https://embed.video-src.com/vplayer?id=1",
+        "text": "objectKey: \"k1.mp4\""
+      }
+    ],
+    "result": {
+      "url": "https://img.video-src.com/k1.mp4",
+      "name": "sample.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "videq.com gone",
+    "call": "direct",
+    "url": "https://videq.com/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videq.com/d/abc123def456",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "videq.com unknown",
+    "call": "direct",
+    "url": "https://videq.com/d/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videq.com/d/abc123def456",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "videq.com did not answer as expected"
+    }
+  },
+  {
+    "name": "vocaroo.com takes",
+    "call": "takes",
+    "url": "https://vocaroo.com/abc123",
+    "result": true
+  },
+  {
+    "name": "vocaroo.com list",
+    "call": "list",
+    "url": "https://vocaroo.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://media1.vocaroo.com/mp3/abc123",
+        "text": "",
+        "headers": {
+          "content-length": "4096"
+        }
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "abc123.mp3",
+          "size": 4096,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vocaroo.com direct",
+    "call": "direct",
+    "url": "https://vocaroo.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://media1.vocaroo.com/mp3/abc123",
+        "text": "",
+        "headers": {
+          "content-length": "4096"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://media1.vocaroo.com/mp3/abc123",
+      "name": "abc123.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vocaroo.com gone",
+    "call": "direct",
+    "url": "https://vocaroo.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://media1.vocaroo.com/mp3/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vocaroo.com unknown",
+    "call": "direct",
+    "url": "https://vocaroo.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://media1.vocaroo.com/mp3/abc123",
+        "text": "",
+        "status": 403
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "vocaroo.com did not answer as expected"
+    }
+  },
+  {
+    "name": "volafile.org takes",
+    "call": "takes",
+    "url": "https://volafile.org/get/abc123/sample.zip",
+    "result": true
+  },
+  {
+    "name": "volafile.org list",
+    "call": "list",
+    "url": "https://volafile.org/get/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://volafile.org/get/abc123/sample.zip",
+        "text": "<title>Download sample.zip - Volafile.org Live Filesharing & Chat</title>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "volafile.org direct",
+    "call": "direct",
+    "url": "https://volafile.org/get/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://volafile.org/get/abc123/sample.zip",
+        "text": "<title>Download sample.zip - Volafile.org Live Filesharing & Chat</title>"
+      }
+    ],
+    "result": {
+      "url": "https://volafile.org/get/abc123/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "volafile.org gone",
+    "call": "direct",
+    "url": "https://volafile.org/get/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://volafile.org/get/abc123/sample.zip",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "volafile.org unknown",
+    "call": "direct",
+    "url": "https://volafile.org/get/abc123/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://volafile.org/get/abc123/sample.zip",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "volafile.org did not answer as expected"
+    }
+  },
+  {
+    "name": "wikifortio.com takes",
+    "call": "takes",
+    "url": "https://wikifortio.com/12345/",
+    "result": true
+  },
+  {
+    "name": "wikifortio.com list",
+    "call": "list",
+    "url": "https://wikifortio.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wikifortio.com/12345/",
+        "text": "<div class=\"filename\">File name: <strong>sample.zip</strong></div><td>Size:</td> <td>2 MB&nbsp;</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "wikifortio.com direct",
+    "call": "direct",
+    "url": "https://wikifortio.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wikifortio.com/12345/",
+        "text": "<div class=\"filename\">File name: <strong>sample.zip</strong></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://wikifortio.com/12345/",
+        "text": "",
+        "form": {
+          "act": "download",
+          "fid": "12345",
+          "fileName": "sample.zip"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://dl.wikifortio.com/sample.zip"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://dl.wikifortio.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 2
+    }
+  },
+  {
+    "name": "wikifortio.com gone",
+    "call": "direct",
+    "url": "https://wikifortio.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wikifortio.com/12345/",
+        "text": "<p>doesn't exist or has expired and is no longer available</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "wikifortio.com unknown",
+    "call": "direct",
+    "url": "https://wikifortio.com/12345/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://wikifortio.com/12345/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "wikifortio.com did not answer as expected"
+    }
+  },
+  {
+    "name": "uploadfile.pl takes",
+    "call": "takes",
+    "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+    "result": true
+  },
+  {
+    "name": "uploadfile.pl list",
+    "call": "list",
+    "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+        "text": "<meta property=\"og:title\" content=\"sample.zip\"><td>File size:</td><td>3 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uploadfile.pl direct",
+    "call": "direct",
+    "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+        "text": "<meta property=\"og:title\" content=\"sample.zip\">"
+      }
+    ],
+    "result": {
+      "url": "https://uploadfile.pl/pobierz/12345-sample.html",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "uploadfile.pl gone",
+    "call": "direct",
+    "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+        "text": "<div class=\"error\">Plik nie istnieje!</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uploadfile.pl unknown",
+    "call": "direct",
+    "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadfile.pl/pokaz/12345-sample.html",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uploadfile.pl did not answer as expected"
+    }
+  },
+  {
+    "name": "yourupload.com takes",
+    "call": "takes",
+    "url": "https://yourupload.com/watch/abc123",
+    "result": true
+  },
+  {
+    "name": "yourupload.com list",
+    "call": "list",
+    "url": "https://yourupload.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yourupload.com/watch/abc123",
+        "text": "<div class=\"container\"><h1>sample.mp4</h1></div><td>Size</td><td>10 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.mp4",
+          "size": 10485760,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "yourupload.com direct",
+    "call": "direct",
+    "url": "https://yourupload.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yourupload.com/watch/abc123",
+        "text": "<div class=\"container\"><h1>sample.mp4</h1></div><a href=\"/download?file=99\">DL</a>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.yourupload.com/download?file=99",
+        "text": "<a data-url=\"/download?file=99&amp;sendFile=true\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://www.yourupload.com/download?file=99&sendFile=true",
+      "name": "sample.mp4",
+      "connections": 8
+    }
+  },
+  {
+    "name": "yourupload.com gone",
+    "call": "direct",
+    "url": "https://yourupload.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yourupload.com/watch/abc123",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "yourupload.com unknown",
+    "call": "direct",
+    "url": "https://yourupload.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yourupload.com/watch/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "yourupload.com did not answer as expected"
+    }
+  }
+]

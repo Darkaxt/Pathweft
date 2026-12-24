@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://upfiles.com/Abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://upfiles.com/Abc123",
+    "web": [{ "method": "GET", "url": "https://upfiles.com/Abc123", "text": "<div class=\"file-title mb-2\">sample.zip</div><h3>Download: sample.zip (5 MB)</h3>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://upfiles.com/Abc123",
+    "web": [
+      { "method": "GET", "url": "https://upfiles.com/Abc123", "text": "<div class=\"file-title mb-2\">sample.zip</div><meta name=\"csrf-token\" content=\"cs1\">" },
+      { "method": "POST", "url": "https://upfiles.com/Abc123", "form": { "_token": "cs1", "download_type": "free" }, "text": "<script id=\"app-config\">{\"captcha_download\":true,\"turnstile_site_key\":\"0xUPKEY12345\"}</script>" },
+      { "method": "POST", "url": "https://upfiles.com/Abc123", "form": { "_token": "cs1", "action": "captcha", "cf-turnstile-response": "UP_TOK" }, "text": "<input name=\"view_form_data\" value=\"vfd1\"><span class=\"timer-value\">5</span>" },
+      { "method": "POST", "url": "https://upfiles.com/file/go", "form": { "_token": "cs1", "view_form_data": "vfd1" }, "status": 302, "headers": { "location": "https://cdn.upfiles.com/sample.zip" } }
+    ],
+    "captcha": "UP_TOK", "waits": [5], "captchas": [{ "kind": "turnstile", "siteKey": "0xUPKEY12345" }],
+    "result": { "url": "https://cdn.upfiles.com/sample.zip", "name": "sample.zip", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://upfiles.com/Missing1",
+    "web": [{ "method": "GET", "url": "https://upfiles.com/Missing1", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://upfiles.com/Abc123",
+    "web": [{ "method": "GET", "url": "https://upfiles.com/Abc123", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "upfiles.com did not answer as expected" } }
+]
