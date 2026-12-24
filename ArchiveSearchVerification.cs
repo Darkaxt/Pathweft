@@ -134,14 +134,13 @@ public partial class MainWindow
         {
             await VerifyArchiveSettings(root, drive, service, check);
             Settings.InternalEditor = false;
-            await VerifyArchiveHits(root, service, check);
-            await VerifyArchiveTool(root, service, check);
+            await EveryPart(check, c => VerifyArchiveHits(root, service, c), c => VerifyArchiveTool(root, service, c));
             check(service.Broken == null, "ARCS-03: every request followed the service's protocol: " + service.Broken);
         }
         finally
         {
             Settings.InternalEditor = editor; ArchiveConsumerForVerification = null;
-            await S1Verification.Navigate(Left, root); Left.MatchArchives.IsChecked = false;
+            await S1Verification.Navigate(Left, root); Left.MatchArchives.IsChecked = false; Left.VerificationSearchScope = null;
             ContentIndexing.ResetForVerification();
             IndexedSearch.ServiceOverride = null;
         }
@@ -278,7 +277,7 @@ public partial class MainWindow
         await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);
         check(opened == null && twice.Message?.StartsWith("Could not open archive entry: ") == true, "ARCS-06: a result in an archive the pane cannot open says why: " + twice.Message);
 
-        var same = SameChecksum(hit); Left.ApplySearchRequest(same); await Left.SearchCompletion;
+        var same = SameChecksum(hit); Left.VerificationSearchScope = null; Left.ApplySearchRequest(same); await Left.SearchCompletion;
         check(((string)service.LastQuery["query"]).Contains($"crc32:{Crc(report)}") && ((string)service.LastQuery["query"]).Contains("size:" + report.Length) && (string)service.LastQuery["archives"] == "include" && SameChecksum(folder) == null,
             "ARCS-06: the same checksum is searched with the size: " + service.LastQuery["query"]);
 
