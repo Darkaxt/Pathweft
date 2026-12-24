@@ -49,12 +49,14 @@ public partial class PaneView
     internal SearchMatchOptions MatchOptions => (MatchCase.IsChecked==true?SearchMatchOptions.Case:0)
         |(MatchWord.IsChecked==true?SearchMatchOptions.WholeWord:0)
         |(MatchPath.IsChecked==true?SearchMatchOptions.Path:0)
-        |(MatchRegex.IsChecked==true?SearchMatchOptions.Regex:0);
+        |(MatchRegex.IsChecked==true?SearchMatchOptions.Regex:0)
+        |ArchiveOption;
     internal PaneSearchRequest SearchRequest => new(Dir, searchQuery??"", SearchScopeIndex, sortKey, sortDesc,MatchOptions);
     void MatchOptions_Changed(object sender,RoutedEventArgs args)
     {
         if(MatchWord==null||MatchRegex==null||updatingSearchOptions)return;
         MatchWord.IsEnabled=MatchRegex.IsChecked!=true;
+        ShowArchiveToggle();
         if(indexedSearch&&searchQuery!=null)Search(searchQuery);
     }
     void RestoreMatchOptions(SearchMatchOptions options)
@@ -67,6 +69,7 @@ public partial class PaneView
             MatchPath.IsChecked=options.HasFlag(SearchMatchOptions.Path);
             MatchRegex.IsChecked=options.HasFlag(SearchMatchOptions.Regex);
             MatchWord.IsEnabled=MatchRegex.IsChecked!=true;
+            RestoreArchiveOption(options);
         }
         finally{updatingSearchOptions=false;}
     }
@@ -221,8 +224,9 @@ public partial class PaneView
         UpdateFooter();
         try
         {
+            var (archives, archiveNote) = ArchivesAsked();
             var page = await IndexedSearch.QueryAsync(indexedExpression,
-                indexedOffset, SearchPageSize, sortKey, sortDesc, token, ContentQuery(indexedExpression) ? MatchLocations : 0);
+                indexedOffset, SearchPageSize, sortKey, sortDesc, token, ContentQuery(indexedExpression) ? MatchLocations : 0, archives);
             if (token.IsCancellationRequested || generation != navVersion) return;
             // Inspect only the requested page. A separate raw cursor ensures a
             // fully hidden page cannot repeat or make paging stop prematurely.
@@ -230,7 +234,7 @@ public partial class PaneView
             var parents = visibilityParents;
             // SEARCH-11: every hit is probed on disk in this session; one found gone is not listed.
             int gone = 0;
-            var paths = page.Hits.Select(hit => hit.Path).ToArray();
+            var paths = page.Hits.Select(hit => hit.Archive?.Path ?? hit.Path).ToArray(); // what lies in an archive is there while the archive is
             var visibility = await Task.Run(() => FileVisibility.HitsShown(paths, indexedShowHidden, visibilityRoot, parents, out gone, token), token);
             if (token.IsCancellationRequested || generation != navVersion) return;
             indexedOffset += (uint)page.Hits.Count;
@@ -240,23 +244,18 @@ public partial class PaneView
             // The index can change between pages. Refresh is explicit; never
             // present a changing, deduplicated page set as a stable snapshot.
             // Exact paths: a network share can hold two folders whose names differ only in case (SEARCH-11).
-            var known = indexedResults.Select(e => e.Path).ToHashSet(StringComparer.Ordinal);
+            var known = indexedResults.Select(e => e.HitKey).ToHashSet(StringComparer.Ordinal);
             bool changed = false;
             for (int index = 0; index < page.Hits.Count; index++)
             {
                 var hit = page.Hits[index];
-                if (!known.Add(hit.Path)) { changed = true; continue; }
+                if (!known.Add(Entry.KeyOf(hit.Path, hit.Archive))) { changed = true; continue; }
                 if (!hit.Visible || !visibility[index]) continue;
-                indexedResults.Add(new Entry
-                {
-                    Name = System.IO.Path.GetFileName(hit.Path), Path = hit.Path, IsDir = hit.IsFolder,
-                    Size = hit.Size, Modified = hit.Modified,
-                    Location = System.IO.Path.GetDirectoryName(hit.Path) ?? "", IsCut = CutPaths.Contains(hit.Path),
-                    Matches = hit.Locations, MatchTerms = hit.Locations == null ? null : FileExplorer.Search.ContentExtractors.Terms(indexedExpression),
-                });
+                indexedResults.Add(HitEntry(hit));
             }
             searchNotice = IndexServiceClient.Engine + (page.Updating ? " · updating; some drives or folders are still being indexed." : " · Unindexed locations may be absent.");
             if (indexedMissing > 0) searchNotice += indexedMissing == 1 ? " 1 indexed match is no longer on disk and is not listed." : $" {indexedMissing:N0} indexed matches are no longer on disk and are not listed.";
+            searchNotice += archiveNote;
             if (changed) searchNotice += " Index changed during paging; refresh to restart.";
             // A duplicate page must not repeatedly request the same offset.
             indexedCanLoadMore=!changed&&page.Hits.Count>0&&indexedOffset<indexedTotal;

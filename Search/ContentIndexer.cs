@@ -9,7 +9,7 @@ namespace FileExplorer.Search;
 // in a job (memory cap, ended with Pathweft) when the index service has files waiting. It runs as the user in
 // background mode (low CPU, I/O and memory priority), so reading a cloud file fetches it through its provider
 // (the service never reads contents, IDX-11). It asks the service for work, pushes each file's text chunks with
-// their locations, and exits once the service has nothing left for it.
+// their locations, then lists archives (ARCS-03, ArchiveIndexer), and exits once the service has nothing left for it.
 internal static class ContentIndexer
 {
     internal const string MutexName = @"Local\Pathweft.ContentIndexer";
@@ -52,11 +52,13 @@ internal static class ContentIndexer
     // listed them). Files the service hands out are leased for 10 minutes, so a file skipped here returns later.
     internal static async Task Drain(IndexServiceClient service, CancellationToken token)
     {
+        bool archives = (await service.StatusAsync(token))?.HasArchiveIndex == true;
         int idle = 0;
         while (idle < IdleChecks)
         {
             token.ThrowIfCancellationRequested();
             var batch = await service.ContentNextAsync(Batch, ContentExtractors.Version, token);
+            if (batch.Count == 0 && archives && await ArchiveIndexer.Next(service, token)) { idle = 0; continue; }
             if (batch.Count == 0) { idle++; await Task.Delay(Idle, token); continue; }
             idle = 0;
             foreach (var work in batch) await Extract(service, work, token);
@@ -70,18 +72,23 @@ internal static class ContentIndexer
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    // The file's stamp, after one wait when it was written in the last two seconds, and whether it stayed as it was
+    // meanwhile. A date in the future waits as long, no longer.
+    internal static async Task<(ContentStamp? Stamp, bool Still)> Settled(string path, CancellationToken token)
+    {
+        if (Stat(path) is not { } read) return (null, false);
+        var age = DateTime.UtcNow - DateTime.FromFileTimeUtc(read.Modified);
+        if (age >= Settle) return (read, true);
+        await Task.Delay(age > TimeSpan.Zero ? Settle - age : Settle, token);
+        var settled = Stat(path);
+        return (settled, settled == read);
+    }
+
     // Reads one file and publishes it. A file deleted since the service listed it is left to the service's next
     // reconcile; a refusal for one file (its lease ended, its scope was removed) skips that file.
     internal static async Task Extract(IndexServiceClient service, ContentWork work, CancellationToken token)
     {
-        if (Stat(work.Path) is not { } read) return;
-        var age = DateTime.UtcNow - DateTime.FromFileTimeUtc(read.Modified);
-        if (age < Settle)
-        {
-            await Task.Delay(Settle - age, token); // still being written: let it settle once
-            if (Stat(work.Path) is not { } settled) return;
-            read = settled;
-        }
+        if ((await Settled(work.Path, token)).Stamp is not { } read) return;
         int version = ContentExtractors.Version;
         string kind = ContentExtractors.Kind(work.Path);
         try
@@ -154,7 +161,7 @@ internal static class ContentIndexer
 
     // A service call: a refusal stays IndexServiceRefusedException (that file is skipped); a lost or unanswered
     // connection becomes ServiceLostException, which stops the worker. Pathweft starts it again when the service answers.
-    static async Task Call(Func<Task> call)
+    internal static async Task Call(Func<Task> call)
     {
         try { await call(); }
         catch (InvalidOperationException error) when (error is not IndexServiceRefusedException and not ObjectDisposedException) { throw new ServiceLostException(error); }
@@ -175,7 +182,7 @@ internal static class ContentIndexer
         }
     }
 
-    static void Note(string line)
+    internal static void Note(string line)
     {
         Trace.WriteLine("Content indexer: " + line);
 #if DEBUG

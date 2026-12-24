@@ -22,7 +22,7 @@ internal static partial class McpTools
     {
         ["get_maintenance"]=["category","target","offset","limit"],["get_maintenance_changes"]=["offset","limit"],
         ["list_folder"]=["path","offset","limit"],["get_file_details"]=["path"],["get_folder_size"]=["path","paths"],
-        ["search_files"]=["query","match_path","match_case","whole_word","regex","sort","descending","visible_only","locations","offset","limit"],
+        ["search_files"]=["query","match_path","match_case","whole_word","regex","sort","descending","visible_only","locations","archives","offset","limit"],
         ["get_index_status"]=[],["get_content_status"]=[],["get_content_state"]=["folder","offset","limit"],
         ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged,
         ["get_network_usage"]=["last_minutes","from","to","app","offset","limit"],
@@ -118,7 +118,7 @@ internal static partial class McpTools
             {
                 string query=arguments.Text("query",true,8192);
                 var switches=new SearchSwitches(arguments.Flag("match_path"),arguments.Flag("match_case"),arguments.Flag("whole_word"),arguments.Flag("regex"));
-                return await Search(query,switches,arguments.Text("sort",max:20)??"name",arguments.Flag("descending"),arguments.Flag("visible_only"),arguments.Integer("locations",0,0,10),offset,limit,cancel);
+                return await Search(query,switches,arguments.Text("sort",max:20)??"name",arguments.Flag("descending"),arguments.Flag("visible_only"),arguments.Integer("locations",0,0,10),arguments.Text("archives",max:10),offset,limit,cancel);
             }
             default:
             {
@@ -317,30 +317,6 @@ internal static partial class McpTools
         }
         finally{connection?.Dispose();}
     }
-    static async Task<object> Search(string query,SearchSwitches switches,string sort,bool descending,bool visibleOnly,int locations,int offset,int limit,CancellationToken cancel)
-    {
-        if(switches.Regex)_=new Regex(query.StartsWith("regex:",StringComparison.OrdinalIgnoreCase)?query[6..]:query);
-        var page=await IndexedSearch.SearchAsync(query,(uint)offset,(uint)limit,sort.ToLowerInvariant(),descending,switches,cancel,visibleOnly,locations);
-        // SEARCH-11: each match probed on disk in the user's session; false = gone, null = its drive or share did not answer.
-        var states=await Task.Run(()=>FileVisibility.ProbeAll(page.Hits.Select(x=>x.Path).ToArray(),cancel),cancel);
-        return new
-        {
-            status=Paging(page.Engine+(page.Updating?" · index updating, results may be incomplete.":"."),page.Total,offset,page.Hits.Count,limit),
-            // MCP-08: the service's own fields, so a client can tell "no match" from a store still loading.
-            updating=page.Updating,updating_stores=page.UpdatingStores??[],elapsed_us=page.ElapsedUs,
-            // MCP-09: the same paging fields as every other paged tool.
-            total=page.Total,offset,limit,returned=page.Hits.Count,has_more=offset+page.Hits.Count<page.Total,
-            next_offset=offset+page.Hits.Count<page.Total?offset+page.Hits.Count:(long?)null,
-            rows=page.Hits.Select((x,i)=>new
-            {
-                path=x.Path,type=x.IsFolder?"folder":"file",size_bytes=x.Size>=0?x.Size:(long?)null,created=Time(x.Created),modified=Time(x.Modified),attributes=x.Attributes is {} a?((FileAttributes)a).ToString():null,visible=x.Visible,
-                exists=states[i] switch{FileVisibility.OnDisk.Present=>true,FileVisibility.OnDisk.Missing=>false,_=>(bool?)null},
-                // Where each matching chunk starts, as the content worker stored it; never the text (IDX-18).
-                locations=locations>0&&!x.IsFolder?(x.Locations?.Select(l=>JsonSerializer.Deserialize<JsonElement>(l)).ToArray()??[]):null
-            }).ToArray()
-        };
-    }
-
     // MCP-08: content index coverage, read-only; folders are added and removed only in Pathweft's Settings.
     static async Task RequireContent(CancellationToken cancel)
     {
@@ -379,7 +355,7 @@ internal static partial class McpTools
             "list_folder"=>"Entries of one folder (name, file/folder, size, modified, attributes, link target), folders first. Metadata only.",
             "get_file_details"=>"Size, created/modified/accessed times, attributes, link target and, for executables, version, product, company and description.",
             "get_folder_size"=>"A folder's total size from the Pathweft index or Pathweft's current cached size; never starts a scan, unknown when neither has it. Give path for one folder or paths for up to 1,024 at once.",
-            "search_files"=>"Search all indexed files and folders with the Pathweft index service, in Everything-style syntax (wildcards, quotes, AND by space, | OR, ! NOT, < > groups, path:, nopath:, parent:, file:, folder:, ext:, size:, dm:, dc:, case:, ww:, wfn:, regex:). Unsupported functions are refused with a message. Paged: each answer has total, returned, has_more and next_offset (default limit 100, at most 500). updating and updating_stores tell a real no-match from a store still loading or scanning. visible_only keeps only what the signed-in user can open. Each row's exists is true when the path is on disk for the signed-in user, false when it is gone (the index is behind), null when its drive or share did not answer. locations (content: queries) returns where up to that many matching chunks start in each file (line, column and byte offset for text; page, sheet or similar for documents), never the text.",
+            "search_files"=>"Search all indexed files and folders with the Pathweft index service, in Everything-style syntax (wildcards, quotes, AND by space, | OR, ! NOT, < > groups, path:, nopath:, parent:, file:, folder:, ext:, size:, dm:, dc:, case:, ww:, wfn:, regex:). Unsupported functions are refused with a message. Paged: each answer has total, returned, has_more and next_offset (default limit 100, at most 500). updating and updating_stores tell a real no-match from a store still loading or scanning. visible_only keeps only what the signed-in user can open. Each row's exists is true when the path is on disk for the signed-in user, false when it is gone (the index is behind), null when its drive or share did not answer. locations (content: queries) returns where up to that many matching chunks start in each file (line, column and byte offset for text; page, sheet or similar for documents), never the text. archives: hide (default) searches files only, include also what is inside zip, 7z and rar archives on the drives and folders switched on in Pathweft's Settings, only just that; a crc32: or blake2sp: term implies include. Such a row has archive (its path, the stored name, index, checksum, flags such as encrypted or duplicate) and its path runs through the archive.",
             "get_index_status"=>"The Pathweft index service's own status: version, protocol, memory, and per store (drive or folder) its kind, state (loading, scanning, reloading, ready, offline, error, waiting-for-user), items, folders, last error and owner. Use it to tell an empty result from an offline or still-loading store.",
             "get_content_status"=>"Content index coverage: per content-indexed folder the files that are current, pending, stale, failed, unsupported or unavailable, the store size and the files waiting, with each folder's added and reconciled times. An empty list means content: queries match nothing. Read-only.",
             "get_content_state"=>"Content index state of each file directly in one folder (not subfolders): pending, current, stale, failed, unsupported or unavailable, when it was last indexed and its error. Paged: total, returned, has_more and next_offset.",
@@ -432,6 +408,7 @@ internal static partial class McpTools
             "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
             "paths"=>new{type="array",minItems=1,maxItems=1024,items=new{type="string",maxLength=32767},description="Absolute local or UNC folder paths"},
+            "archives"=>new{type="string",@enum=new[]{"hide","include","only"},description="What is inside archives (default hide)"},
             "locations"=>new{type="integer",minimum=0,maximum=10,description="Match locations per content hit (default 0)"},
             "query"=>new{type="string",maxLength=8192,description="Everything-style search syntax as accepted by the Pathweft index (docs/index-service/PROTOCOL.md)"},
             "sort"=>new{type="string",@enum=new[]{"name","path","size","extension","created","modified"}},

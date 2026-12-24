@@ -662,7 +662,7 @@ public partial class MainWindow : Window
     // Pins the selected folders, or the current folder if no folder is selected.
     void PinSelected()
     {
-        var dirs = active.Selected.Where(e => e.IsDir).Select(e => e.Path).DefaultIfEmpty(active.Dir);
+        var dirs = active.Selected.Where(e => e.IsDir && !e.InArchive).Select(e => e.Path).DefaultIfEmpty(active.Dir);
         var added = dirs.Where(d => d != PaneView.ThisPC && !pinned.Contains(d, StringComparer.OrdinalIgnoreCase)).ToList(); // This PC is in Favorites
         if (added.Count == 0) { Status.Text = $"Already in {CurrentQuickList.Name}"; return; }
         pinned.AddRange(added);
@@ -889,6 +889,7 @@ public partial class MainWindow : Window
 
     void Transfer(bool move)
     {
+        if ((move || RemoteAddress.IsRemote(Other.Dir)) && RefusedInArchive(active.Selected)) return;
         // an archive that can't be changed says why at once, rather than through a failed job
         if (RemoteAddress.IsRemote(active.Dir) || RemoteAddress.IsRemote(Other.Dir)) // BROWSE-09
         {
@@ -906,10 +907,11 @@ public partial class MainWindow : Window
     /// destination itself (Flatten). The choice is asked each time; each part is an ordinary transfer.
     internal void SubmitShaped(PaneView p, List<Entry> sel, string dest, bool move)
     {
+        if (move && RefusedInArchive(sel)) return;
         var paths = sel.Select(e => e.Path).ToList();
         string root = p.Dir.TrimEnd('\\');
         string RelativeParent(string path) => Path.GetRelativePath(root, Path.GetDirectoryName(path.TrimEnd('\\')) ?? root) is var r && r != "." ? r : "";
-        bool below = p.ShownCollection == null && !RemoteAddress.IsRemote(dest) && !PaneView.IsVirtual(root) && p.SelectionIsNested(sel)
+        bool below = p.ShownCollection == null && !RemoteAddress.IsRemote(dest) && !PaneView.IsVirtual(root) && !sel.Any(e => e.InArchive) && p.SelectionIsNested(sel)
             && paths.All(s => s.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) && paths.Select(RelativeParent).Any(r => r.Length > 0);
         if (!below) { Submit(paths, dest, move); return; }
         int choice = PromptDialog.Choose(this, $"{(move ? "Move" : "Copy")} {paths.Count:N0} items from folders below {root}?",
@@ -1164,7 +1166,8 @@ public partial class MainWindow : Window
         uint expectedSequence = GetClipboardSequenceNumber();
         string[] files = null; byte[] archiveSelection = null;
         var at = pane.ArchiveRoot;
-        if (at != null)
+        if (cut && RefusedInArchive(sel)) return;
+        if (at != null || sel.Any(e => e.InArchive))
         {
             if (cut && !Archive.CanChange(at.Value.Archive)) { Status.Text = "This archive is read-only; use Copy."; return; }
             if (!ArchivePasswords(sel.Select(e => e.Path))) return; // asked now: other apps' paste can't show it
@@ -1177,7 +1180,7 @@ public partial class MainWindow : Window
         // Published at once, as in Explorer: Pathweft panes paste archive items straight from the
         // archive, and other apps get the files only when they ask for them (RenderArchiveFiles);
         // both extract through a Transfers job.
-        bool delayFiles = at != null && !cut;
+        bool delayFiles = archiveSelection != null && !cut;
         uint ownedSequence = WriteTransferClipboard(files, archiveSelection, cut, expectedSequence, delayFiles);
         pendingArchiveExport = delayFiles ? (sel.Select(e => e.Path).ToList(), ownedSequence) : null;
 #if DEBUG
@@ -1240,6 +1243,7 @@ public partial class MainWindow : Window
     void Delete(bool permanent = false)
     {
         if (active.ArchiveRoot != null) { DeleteFromArchive(active); return; } // out of the ZIP: asked there, never to the Recycle Bin
+        if (RefusedInArchive(active.Selected)) return;
         if (active.IsRemoteFolder) { active.RemoteDelete(); return; } // BROWSE-09: permanent, and said so
         var sel = active.Selected;
         if (sel.Count == 0) return;
@@ -1524,12 +1528,14 @@ public partial class MainWindow : Window
             else if (files.Count > 1) ArchiveEdit(active, files);
             return;
         }
+        if (RefusedInArchive(active.Selected)) return;
         foreach (var e in active.Selected.Where(x => !x.IsDir && !x.IsUp).Take(10).ToList()) await EditorWindow.OpenAsync(e.Path);
     }
 
     void Rename()
     {
         if (active.ArchiveRoot != null && active.Selected.Count > 1) { ArchiveRenameMany(active); return; }
+        if (RefusedInArchive(active.Selected)) return;
         if (active.IsRemoteFolder && active.Selected.Count > 1) { Status.Text = "Rename remote items one at a time"; return; }
         if (active.Selected.Count > 1) RenameMany(); else active.BeginRename();
     }
@@ -1686,6 +1692,7 @@ public partial class MainWindow : Window
                 active.SetView(new[] { PaneView.ViewMode.Details, PaneView.ViewMode.List, PaneView.ViewMode.IconsM, PaneView.ViewMode.IconsL, PaneView.ViewMode.IconsXL }[key - Key.D1]); break;
             case Key.D when ctrl: PinSelected(); break;
             case Key.Enter when alt && active.ArchiveRoot != null: ArchiveProperties(active); break;
+            case Key.Enter when alt && RefusedInArchive(active.Selected): break;
             case Key.Enter when alt: Properties(active.Selected is { Count: > 0 } sel ? sel.Select(x => x.Path).ToList() : new List<string> { active.Dir }); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.C when ctrl && !shift: ClipboardPut(cut: false); break;

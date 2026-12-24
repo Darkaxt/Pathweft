@@ -943,7 +943,7 @@ public partial class PaneView : UserControl
     ArchiveContent.Lease dragExport;
     internal DataObject CreateDragData()
     {
-        if(ArchiveRoot is null)return new DataObject(DataFormats.FileDrop,Selected.Select(e=>e.Path).ToArray());
+        if(ArchiveRoot is null&&!Selected.Any(e=>e.InArchive))return new DataObject(DataFormats.FileDrop,Selected.Select(e=>e.Path).ToArray());
         var selected=Selected.Select(e=>(e.Path,e.Name)).ToArray();
         return new DataObject(new ArchiveDragData(selected.Select(e=>e.Path).ToArray(),()=>
         {
@@ -1594,7 +1594,7 @@ public partial class PaneView : UserControl
     public void BeginRename()
     {
         if (ArchiveRoot is { } archive && Archive.ChangeReason(archive.Archive) is { Length: > 0 } reason) { Error?.Invoke(reason); return; }
-        if (List.SelectedItem is not Entry e || renamingEntry != null || Dir == ThisPC) return;
+        if (List.SelectedItem is not Entry e || renamingEntry != null || Dir == ThisPC || e.InArchive) return;
         renamingEntry = e;
         List.ScrollIntoView(e); // its row has to exist for the box to appear
         e.Renaming = true;
@@ -1664,7 +1664,7 @@ public partial class PaneView : UserControl
         if (indexedSearch && !e.IsUp)
         {
             int generation = navVersion;
-            bool available = await Task.Run(() => e.IsDir ? Directory.Exists(e.Path) : File.Exists(e.Path));
+            bool available = await Task.Run(() => e.InArchive ? File.Exists(e.ArchivedIn.Path) : e.IsDir ? Directory.Exists(e.Path) : File.Exists(e.Path));
             if (generation != navVersion || List.SelectedItem != e) return;
             if (!available)
             {
@@ -1677,6 +1677,7 @@ public partial class PaneView : UserControl
         if (e.IsUp) Up();
         else if (RemoteAddress.IsRemote(e.Path)) { if (e.IsDir) Navigate(e.Path); else OpenRemote(e); } // BROWSE-09
         else if (ArchiveRoot != null) { if (e.IsDir || Archive.IsArchiveName(e.Name)) Navigate(e.Path); else OpenArchived?.Invoke(e); }
+        else if (e.InArchive) OpenArchiveHit(e);
         else if (!e.IsDir && Archive.IsArchiveName(e.Path)) Navigate(e.Path); // a ZIP or TAR opens like a folder
         else if (await Answered(e, e.ReadFolderTarget) is { } folder) { if (Dir == shown) Navigate(folder); } // a shortcut to a folder opens here, as in Explorer; not when the pane went elsewhere meanwhile
         // a script is run, like Explorer does; editing it is F4 / Edit in the menu
@@ -2570,7 +2571,7 @@ public partial class PaneView : UserControl
         // once in testing. Then there is simply no drag, as if the mouse hadn't moved far enough.
         // out of an archive it is a copy, whatever the drive: the card says Copied, and the ZIP keeps its files
         var outcome = DragDropEffects.None;
-        try { outcome = DragDrop.DoDragDrop(List, data, ArchiveRoot != null ? DragDropEffects.Copy : DragDropEffects.Copy | DragDropEffects.Move); }
+        try { outcome = DragDrop.DoDragDrop(List, data, ArchiveRoot != null || Selected.Any(x => x.InArchive) ? DragDropEffects.Copy : DragDropEffects.Copy | DragDropEffects.Move); }
         catch (System.Runtime.InteropServices.COMException ex)
         {
             _ = ex;

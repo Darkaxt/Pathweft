@@ -108,6 +108,17 @@ public partial class MainWindow
             return;
         }
         var sel = p.Selected;
+        if (sel.Any(x => x.InArchive)) // ARCS-06
+        {
+            var hits = ArchiveHitMenu(p, sel);
+            PrepareContextMenu(hits, p.List);
+#if DEBUG
+            archiveMenuForVerification = hits;
+            if (captureS4Menu) return;
+#endif
+            hits.IsOpen = true;
+            return;
+        }
         // Settings → Browsing → Right-click menu picks the right-click menu; Ctrl+right-click opens the other one (archives
         // and This PC above have only one)
         if ((Settings.NativeMenu ^ ctrl) && ShellMenu.CanShowItems(sel.Select(entry=>entry.Path).ToArray()))

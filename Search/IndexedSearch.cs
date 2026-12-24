@@ -3,7 +3,8 @@ using System.Collections.Generic;
 namespace FileExplorer.Search;
 
 // Locations: CONTENT-05, the stored location objects (raw JSON) of a content hit's matches.
-internal sealed record IndexedHit(string Path, bool IsFolder, long Size, DateTime Modified, DateTime Created = default, uint? Attributes = null, bool Visible = true, IReadOnlyList<string> Locations = null);
+// Archive: ARCS-05, set for an entry of an archive; Path then runs through the archive.
+internal sealed record IndexedHit(string Path, bool IsFolder, long Size, DateTime Modified, DateTime Created = default, uint? Attributes = null, bool Visible = true, IReadOnlyList<string> Locations = null, ArchivedHit Archive = null);
 // MCP-03: the es.exe-equivalent switches.
 internal sealed record SearchSwitches(bool MatchPath, bool MatchCase, bool WholeWord, bool Regex);
 // Updating: SEARCH-06, the index service is still loading or scanning a store.
@@ -34,20 +35,20 @@ internal static class IndexedSearch
         => page ?? throw new InvalidOperationException(service.LastConnectError is { Length: > 0 } error && error != IndexServiceClient.NotRunning ? error : Absent);
 
     // Pane and widget searches: columns Name, Size, Type or Modified; only what the user can open.
-    internal static async Task<IndexedPage> QueryAsync(string expression, uint offset, uint count, string column, bool descending, CancellationToken token, int locations = 0)
+    internal static async Task<IndexedPage> QueryAsync(string expression, uint offset, uint count, string column, bool descending, CancellationToken token, int locations = 0, string archives = null)
     {
         string sort = column switch { "Name" => "name", "Size" => "size", "Type" => "extension", "Modified" => "modified", _ => throw new ArgumentException("The index cannot sort by that column. Choose Name, Size, Type or Modified.") };
         var service = Service;
-        return Answered(await service.QueryAsync(expression, offset, count, sort, descending, null, true, token, locations).ConfigureAwait(false), service);
+        return Answered(await service.QueryAsync(expression, offset, count, sort, descending, null, true, token, locations, archives).ConfigureAwait(false), service);
     }
 
     // MCP search: every match, each with its visibility flag, or only what the user can open (visibleOnly).
     // locations > 0 (MCP-08): content hits carry up to that many stored match locations.
-    internal static async Task<IndexedPage> SearchAsync(string expression, uint offset, uint count, string sort, bool descending, SearchSwitches switches, CancellationToken token, bool visibleOnly = false, int locations = 0)
+    internal static async Task<IndexedPage> SearchAsync(string expression, uint offset, uint count, string sort, bool descending, SearchSwitches switches, CancellationToken token, bool visibleOnly = false, int locations = 0, string archives = null)
     {
         if (sort is not ("name" or "path" or "size" or "extension" or "created" or "modified")) throw new ArgumentException("Sort by name, path, size, extension, created or modified");
         var service = Service;
-        return Answered(await service.QueryAsync(expression, offset, count, sort, descending, switches, visibleOnly, token, locations).ConfigureAwait(false), service);
+        return Answered(await service.QueryAsync(expression, offset, count, sort, descending, switches, visibleOnly, token, locations, archives).ConfigureAwait(false), service);
     }
 
     // MCP-08: a read-only service reply, verbatim; an absent service is an error with the usual message.

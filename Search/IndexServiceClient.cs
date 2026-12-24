@@ -21,7 +21,7 @@ internal readonly record struct FolderCounts(int Files, int Dirs, int HiddenFile
 /// names when the content is something else). Pending: not read yet.
 internal sealed record FileKind(string Kind, string Label, string Mismatch, bool Pending);
 
-internal sealed class IndexServiceClient(string pipeName)
+internal sealed partial class IndexServiceClient(string pipeName)
 {
     internal const string Engine = "Pathweft index", NotRunning = "The index service is not running.";
     internal static IndexServiceClient Shared { get; } = new("PathweftIndex");
@@ -135,8 +135,9 @@ internal sealed class IndexServiceClient(string pipeName)
         }
     }
 
+    // archives (ARCS-05, protocol 3): hide (the default when null), include or only.
     // locations > 0 (CONTENT-05, protocol 2): content hits carry up to that many stored match locations.
-    internal async Task<IndexedPage> QueryAsync(string expression, uint offset, uint count, string sort, bool descending, SearchSwitches switches, bool visibleOnly, CancellationToken token, int locations = 0)
+    internal async Task<IndexedPage> QueryAsync(string expression, uint offset, uint count, string sort, bool descending, SearchSwitches switches, bool visibleOnly, CancellationToken token, int locations = 0, string archives = null)
     {
         var known = await StoresAsync(token).ConfigureAwait(false);
         var request = new JsonObject
@@ -146,6 +147,7 @@ internal sealed class IndexServiceClient(string pipeName)
             ["whole_word"] = switches?.WholeWord ?? false, ["regex"] = switches?.Regex ?? false, ["visible_only"] = visibleOnly,
         };
         if (locations > 0) request["locations"] = locations;
+        if (archives != null) request["archives"] = archives;
         using var reply = await TryRequestAsync(request, token).ConfigureAwait(false);
         if (reply == null) return null;
         return Parsed(() =>
@@ -159,7 +161,8 @@ internal sealed class IndexServiceClient(string pipeName)
                 hits.Add(new(NetworkDrives.FromService(hit.GetProperty("path").GetString(), known), hit.GetProperty("folder").GetBoolean(), size < 0 ? -2 : size,
                     Time(hit, "modified"), Time(hit, "created"), hit.TryGetProperty("attributes", out var a) ? a.GetUInt32() : null,
                     !hit.TryGetProperty("visible", out var v) || v.GetBoolean(),
-                    hit.TryGetProperty("locations", out var l) && l.ValueKind == JsonValueKind.Array ? l.EnumerateArray().Select(x => x.GetRawText()).ToList() : null));
+                    hit.TryGetProperty("locations", out var l) && l.ValueKind == JsonValueKind.Array ? l.EnumerateArray().Select(x => x.GetRawText()).ToList() : null,
+                    Archived(hit, known)));
             }
         ulong total = root.TryGetProperty("total", out var t) ? t.GetUInt64() : (ulong)hits.Count;
         return new IndexedPage(hits, (uint)Math.Min(total, uint.MaxValue), Engine, true, Updating(root),
@@ -340,10 +343,11 @@ internal sealed class IndexServiceClient(string pipeName)
 }
 
 internal sealed record IndexStoreStatus(string Name, string Kind, string State, ulong Items, ulong Folders, ulong MemoryBytes, string Error, string Owner);
-// Protocol 2 adds the content index; a version-1 service refuses its operations.
+// Protocol 2 adds the content index, protocol 3 archive contents; an older service refuses their operations.
 internal sealed record IndexServiceStatus(string Version, ulong WorkingSet, ulong PrivateBytes, ulong UptimeSeconds, IReadOnlyList<IndexStoreStatus> Stores, ulong Protocol = 1)
 {
     internal bool HasContentIndex => Protocol >= 2;
+    internal bool HasArchiveIndex => Protocol >= 3;
     internal static IndexServiceStatus Parse(JsonElement status)
     {
         static string Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

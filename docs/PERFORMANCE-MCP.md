@@ -96,12 +96,15 @@ structured errors, and paths must be absolute local or UNC.
   never starts a scan. Since 1.1.89, `paths` takes 1 to 1,024 folders and asks
   the index once; it returns `rows` in the same order and `total`.
 - search_files(query, match_path, match_case, whole_word, regex, sort,
-  descending, visible_only, locations, offset, limit): the Pathweft index service with Everything-style
+  descending, visible_only, locations, archives, offset, limit): the Pathweft index service with Everything-style
   syntax (docs/index-service/PROTOCOL.md); unsupported functions are refused with
   a message. Sort by name, path, size, extension, created or modified. Returns
   path, type, size, created, modified and attributes, with the total; the status
   says when the index is still updating. An unavailable index is reported, and
   the MCP never restarts it. Since 1.1.89 (MCP-08):
+  - `archives` (since 1.1.275, ARCS-07): hide (default), include or only what lies
+    inside zip, 7z and rar archives; `crc32:` and `blake2sp:` imply include. Such a
+    row has `archive`: path, stored, index, checksum_type, checksum, flags, local_time.
   - `updating`, `updating_stores` and `elapsed_us` are the service's own fields.
     A zero total while a store is updating may not be a real no-match.
   - `visible_only` keeps only what the signed-in user can open; the total and

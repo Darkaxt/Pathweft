@@ -212,7 +212,7 @@ public partial class PaneView : UserControl
         {
             string inner = at.Length == path.Length ? "" : path[(at.Length + 1)..].Replace('\\', '/');
             if (Archive.NestedCopy(at) is { } copy) return (copy, inner); // an archive inside an archive, once opened
-            if (!Archive.IsArchiveName(at)) continue;
+            if (!Archive.IsArchiveName(at) && !ComicAsFolder(at, inner)) continue; // ARCS-06: a comic only when entered
             switch (ArchiveThere(at))
             {
                 case true: return (at, inner);
@@ -276,6 +276,7 @@ public partial class PaneView : UserControl
         StopFolderWatch();
         sizing?.Cancel();
         string shown = dir.TrimEnd('\\'), virtualArchive = at.Inner.Length == 0 ? shown : shown[..^(at.Inner.Length + 1)];
+        EnterComic(virtualArchive);
         var reading = at;
         Task.Run(() =>
         {

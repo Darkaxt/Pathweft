@@ -36,7 +36,7 @@ public partial class MainWindow
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="light-update"){await VerifyLightUpdate59(root,check);await VerifyUpdateOutcome68(root,check);VerifyStartSearchUsage132(check);VerifyStartRunAsAdmin184(check);VerifyStartItemMenu(check);VerifyStartPins151(check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="index-service"){await VerifyIndexService54(root,check);return;}
         PretendTuning();
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="content-index"){await VerifyContentIndex19(root,check);return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="content-index"){await VerifyContentIndex19(root,check);await VerifyArchiveIndex(System.IO.Path.Combine(root,"archives"),check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="content-live"){await VerifyContentLive19(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="drive"){await VerifyDrive37(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="administrator"){await VerifyAdministrator30(root,check);return;}

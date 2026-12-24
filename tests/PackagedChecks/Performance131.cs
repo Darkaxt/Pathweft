@@ -92,8 +92,9 @@ sealed partial class PackageProbe
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))
-            &&searchSchema.GetProperty("locations").GetProperty("maximum").GetInt32()==10&&searchSchema.TryGetProperty("visible_only",out _),
-            "Delivered MCP has the index and content status tools, and search_files takes locations (at most 10) and visible_only");
+            &&searchSchema.GetProperty("locations").GetProperty("maximum").GetInt32()==10&&searchSchema.TryGetProperty("visible_only",out _)
+            &&searchSchema.GetProperty("archives").GetProperty("enum").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(["hide","include","only"]),
+            "Delivered MCP has the index and content status tools, and search_files takes locations (at most 10), visible_only and archives");
         foreach(string tool in new[]{"get_current_usage","get_usage_summary","get_top_processes","find_spikes","get_app_history","get_events","get_run_history","get_workloads","get_top_consumers","get_app_usage","get_activity_intervals"})
         {
             var response=(await Send("tools/call",new{name=tool,arguments=new{name="Pathweft"}})).GetProperty("result");

@@ -37,6 +37,7 @@ internal static class ContentIndexing
 
     // Raised (on a worker thread) when indexed states may have changed: panes refresh their badges.
     internal static event Action Changed;
+    internal static void RaiseChanged() => Changed?.Invoke();
     internal static bool Running { get { lock (gate) return worker is { HasExited: false }; } }
     // The running service has the content index (protocol 2).
     internal static bool Available => available;
@@ -58,6 +59,7 @@ internal static class ContentIndexing
         {
             var status = await Service.StatusAsync(CancellationToken.None).ConfigureAwait(false);
             available = status?.HasContentIndex == true;
+            await ArchiveIndexing.Check(status).ConfigureAwait(false);
             if (!available) { if (scopes.Length > 0) { scopes = []; Changed?.Invoke(); } return; }
             await RefreshScopes().ConfigureAwait(false);
             var content = await Service.ContentStatusAsync(CancellationToken.None).ConfigureAwait(false);
@@ -117,6 +119,7 @@ internal static class ContentIndexing
             lock (gate)
             {
                 if (!available || worker is { HasExited: false }) return;
+                ArchiveGuard.WorkerEnded(worker is { ExitCode: not 0 });
                 worker = Launch();
                 progress ??= new Timer(_ => { if (Running) Changed?.Invoke(); });
                 progress.Change(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
@@ -146,7 +149,12 @@ internal static class ContentIndexing
         process.EnableRaisingEvents = true;
         process.Exited += (_, _) =>
         {
-            lock (gate) progress?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            lock (gate)
+                if (worker == process) // a later one is not stopped or blamed for this one's end
+                {
+                    progress?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    ArchiveGuard.WorkerEnded(process.ExitCode != 0);
+                }
             Changed?.Invoke();
         };
         return process;
@@ -162,6 +170,7 @@ internal static class ContentIndexing
             worker = null; scopes = []; available = false; lastWaiting = -1;
             periodic?.Dispose(); periodic = null;
         }
+        ArchiveIndexing.ResetForVerification();
     }
 #endif
 

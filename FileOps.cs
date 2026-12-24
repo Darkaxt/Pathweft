@@ -343,6 +343,7 @@ public partial class MainWindow
     async Task RenameManyAsync(List<Entry> items = null)
     {
         var sel = items ?? active.Selected;
+        if (RefusedInArchive(sel)) return;
         var plan = MultiRenameDialog.Ask(this, sel);
         if (plan == null || plan.Count == 0) return;
         var pane = active;
@@ -435,7 +436,7 @@ public partial class MainWindow
     void CompressArchive(string extension)
     {
         var sel = active.Selected;
-        if (sel.Count == 0) return;
+        if (sel.Count == 0 || RefusedInArchive(sel)) return;
         var pane = active;
         var stem = sel.Count == 1 ? (sel[0].IsDir ? sel[0].Name : Path.GetFileNameWithoutExtension(sel[0].Name)) : Path.GetFileName(pane.Dir.TrimEnd('\\'));
         var zip = Archive.UniqueNew(Path.Combine(pane.Dir, (stem == "" ? "Archive" : stem) + extension));

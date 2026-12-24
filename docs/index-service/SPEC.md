@@ -394,16 +394,9 @@ the listing; the service never opens or parses an archive (IDX-11). Split agreed
 with the Pathweft thread the same day: listing, submission and search window
 there; queue, store, protocol, queries and read-access filtering here.
 
-Measured the same day on random samples of local archives:
-
-| | Files inside: median / mean / most | Checksum | Time |
-| --- | --- | --- | --- |
-| zip | 10 / 105 / 11,055 | 100% | 91% |
-| 7z | 5 / 236 / 61,082 | 100% | 100% |
-| rar | 4 / 82 / 13,809 | 99.9% | 100% |
-
-One archive in a hundred holds half to three quarters of the files, so any total
-is rough. Stored paths average 78 bytes.
+A typical archive holds a handful of files and a few hold tens of thousands, so
+the total number of files inside is not known before the archives are read. All
+three formats store a checksum and a time for nearly every file.
 
 **IDX-22 Archive scopes and queue.**
 - Off by default. `archive_scope_add {path}` turns it on for a volume, a folder

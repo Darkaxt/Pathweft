@@ -79,9 +79,15 @@ internal static partial class Archive
     /// foreign file is not: it reports that it cannot be opened instead of asking for a password.
     internal static bool HidesNames(string archive)
     {
+        try { using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); return HidesNames(file); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+    internal static void EnsureNative() => _ = native.Value;
+    internal static bool HidesNames(Stream file)
+    {
         try
         {
-            using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            file.Position = 0;
             var start = new byte[32];
             int read = file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
             ReadOnlySpan<byte> head = start.AsSpan(0, read);

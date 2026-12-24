@@ -230,7 +230,7 @@ Locations are whatever the worker sent. Pathweft's convention:
   "sum":{"algo":"crc32","value":"9ae0daf8"},
   "modified":133700000000000000,"zone":"local"},
  {"stored":"docs/","path":"docs","folder":true},
- {"stored":"../x.dll","path":"..\\x.dll","size":10,"flags":["unsafe"]}]}
+ {"stored":"../x.dll","path":"x.dll","size":10,"flags":["unsafe"]}]}
 {"op":"archive_commit","id":17,"lease":"5f0c...","batches":1,
  "after":{"size":52428800,"modified":133700000000000000},
  "outcome":"partial","skipped":2,"error":"2 entries without a name"}

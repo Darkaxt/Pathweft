@@ -1,10 +1,12 @@
 # Pathweft specification
 
-Version 1.235 - 2026-12-24. Owner: Darkaxt.
+Version 1.236 - 2026-12-24. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 
 Spec 1.229 adds HOST-01 to HOST-07 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): file hosts as extensions of the downloads service, their updates, waits and CAPTCHAs.
+
+Spec 1.236 adds ARCS-01 to ARCS-08 in [ARCHIVE-SEARCH.md](ARCHIVE-SEARCH.md): searching inside zip, 7z and rar archives, with IDX-22 to IDX-25 of the index service.
 
 Spec 1.235 adds PROG-01 to PROG-11 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): downloads for other programs and the list of allowed ones.
 

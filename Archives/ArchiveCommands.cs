@@ -19,7 +19,7 @@ public partial class MainWindow
 #endif
     async Task OpenArchiveEntry(PaneView pane, Entry entry, bool editor = false)
     {
-        if (pane.ArchiveRoot is not { } at) return;
+        if ((entry.InArchive ? PaneView.ArchiveHolding(entry) : pane.ArchiveRoot) is not { } at) return; // ARCS-06: a search result says itself where it lies
         if (!ArchivePasswords(new[] { entry.Path })) return;
         entry.Message="";
         ArchiveContent.Lease copy = null;

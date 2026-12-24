@@ -186,7 +186,7 @@ public partial class MainWindow
         if (!archive)
         {
             var names = keys.Where(ColumnCatalog.IsHash).Select(ColumnCatalog.Algorithm).Where(n => Checksums.Unavailable(n) == null).ToArray();
-            var work = rows.Where(e => !e.IsDir && !e.IsUp).Select(e => (Entry: e, e.Path, Size: Math.Max(0, e.Size), Names: names.Where(n => !e.HasCell("#" + n)).ToArray()))
+            var work = rows.Where(e => !e.IsDir && !e.IsUp && !e.InArchive).Select(e => (Entry: e, e.Path, Size: Math.Max(0, e.Size), Names: names.Where(n => !e.HasCell("#" + n)).ToArray()))
                            .Where(w => w.Names.Length > 0).ToList();
             if (work.Count > 0)
             {
@@ -224,7 +224,7 @@ public partial class MainWindow
             }
             var properties = keys.Where(ColumnCatalog.IsProperty).Select(ShellProperties.Find).Where(d => d != null).ToList();
             bool owner = keys.Contains("Owner"), basics = keys.Any(k => k is "Created" or "Accessed" or "Attributes"), version = keys.Contains("Version");
-            var extras = rows.Where(e => !e.IsUp && (owner && !e.HasCell("Owner") || basics && e.Created == default || version && !e.IsDir && e.Version.Length == 0 && !e.HasCell("~Version") || properties.Any(d => !e.HasCell(d.Name))))
+            var extras = rows.Where(e => !e.IsUp && !e.InArchive && (owner && !e.HasCell("Owner") || basics && e.Created == default || version && !e.IsDir && e.Version.Length == 0 && !e.HasCell("~Version") || properties.Any(d => !e.HasCell(d.Name))))
                              .Select(e => (Entry: e, e.Path, e.IsDir, e.Attributes, Basics: basics && e.Created == default, Owner: owner && !e.HasCell("Owner"), Version: version && !e.IsDir && e.Version.Length == 0, Properties: properties.Where(d => !e.HasCell(d.Name)).ToList())).ToList();
             if (extras.Count > 0)
             {

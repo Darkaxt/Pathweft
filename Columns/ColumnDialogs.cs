@@ -290,7 +290,7 @@ internal sealed class CopyDetailsDialog : TwoColumnDialog
 
     CopyDetailsDialog(Window owner, PaneView pane, List<Entry> rows) : base(owner, "Copy details", "Copy", 940, 620)
     {
-        this.rows = rows; root = pane.Dir; archive = pane.ArchiveRoot != null;
+        this.rows = rows; root = pane.Dir; archive = pane.ArchiveRoot != null || rows.All(r => r.InArchive);
         Caption.Text = rows.Count == 1 ? rows[0].Name : $"{rows.Count:N0} items";
         var basics = archive ? Basic.Where(k => k is not ("Created" or "Accessed" or "Owner" or "Version")) : Basic;
         var choices = basics.Select(k => new PickChoice(k, k is "Name" or "Path" or "Extension" ? k : ColumnCatalog.Header(k), "Basic"))

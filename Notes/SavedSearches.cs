@@ -42,7 +42,7 @@ internal static class SavedSearches
 internal sealed class SavedSearchDialog : AuxDialog
 {
     readonly TextBox name, query;
-    readonly ComboBox scope;
+    readonly ComboBox scope, archives;
     readonly CheckBox matchCase, word, path, regex;
     readonly TextBlock problem;
     readonly string folder;
@@ -62,6 +62,10 @@ internal sealed class SavedSearchDialog : AuxDialog
         path = Check("Match the full path", options.HasFlag(SearchMatchOptions.Path));
         regex = Check("Regular expression", options.HasFlag(SearchMatchOptions.Regex));
         foreach (var box in new[] { matchCase, word, path, regex }) Body.Children.Add(box);
+        // ARCS-05: offered where archives are listed, and for a search that has it already
+        archives = Choice("Search inside archives", "Files only", "Files and what is inside archives", "Only what is inside archives");
+        archives.SelectedIndex = options.HasFlag(SearchMatchOptions.OnlyArchives) ? 2 : options.HasFlag(SearchMatchOptions.Archives) ? 1 : 0;
+        if (ArchiveIndexing.HasScopes || archives.SelectedIndex > 0) { Body.Children.Add(Label("Archives")); Body.Children.Add(archives); }
         Body.Children.Add(Note("Opening it searches again through the index, so the results are always current. Removing it never touches files."));
         problem = Note(""); Body.Children.Add(problem);
         Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
@@ -77,7 +81,8 @@ internal sealed class SavedSearchDialog : AuxDialog
         Name = name.Text.Trim(), Query = query.Text.Trim(), Sort = start.Sort, Descending = start.Descending,
         Folder = scope.SelectedItem as string == "This PC" ? PaneView.ThisPC : folder,
         Match = (int)((matchCase.IsChecked == true ? SearchMatchOptions.Case : 0) | (word.IsChecked == true ? SearchMatchOptions.WholeWord : 0)
-                    | (path.IsChecked == true ? SearchMatchOptions.Path : 0) | (regex.IsChecked == true ? SearchMatchOptions.Regex : 0)),
+                    | (path.IsChecked == true ? SearchMatchOptions.Path : 0) | (regex.IsChecked == true ? SearchMatchOptions.Regex : 0)
+                    | archives.SelectedIndex switch { 1 => SearchMatchOptions.Archives, 2 => SearchMatchOptions.OnlyArchives, _ => 0 }),
     };
     internal static SavedSearch Ask(Window owner, SavedSearch start, string title)
     {

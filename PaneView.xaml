@@ -16,6 +16,7 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="MatchBorder" Property="Background" Value="{DynamicResource Palette.14FFFFFF}"/></Trigger>
             <Trigger Property="IsChecked" Value="True"><Setter TargetName="MatchBorder" Property="Background" Value="{DynamicResource AccentSoft}"/><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Trigger>
+            <Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="MatchBorder" Property="Background" Value="{DynamicResource AccentSelect}"/><Setter Property="Foreground" Value="{DynamicResource AccentSelectText}"/></Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="MatchBorder" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
           </ControlTemplate.Triggers>
@@ -308,6 +309,7 @@
             <ToggleButton x:Name="MatchWord" Style="{StaticResource SearchMatchToggle}" ToolTip="Match whole word" AutomationProperties.Name="Match whole word" Checked="MatchOptions_Changed" Unchecked="MatchOptions_Changed"><TextBlock Text="Ab" TextDecorations="Underline"/></ToggleButton>
             <ToggleButton x:Name="MatchPath" Content="..\" Style="{StaticResource SearchMatchToggle}" ToolTip="Match path" AutomationProperties.Name="Match path" Checked="MatchOptions_Changed" Unchecked="MatchOptions_Changed"/>
             <ToggleButton x:Name="MatchRegex" Content=".*" FontWeight="Bold" Style="{StaticResource SearchMatchToggle}" ToolTip="Regular expression" AutomationProperties.Name="Regular expression" Checked="MatchOptions_Changed" Unchecked="MatchOptions_Changed"/>
+            <ToggleButton x:Name="MatchArchives" Content="&#xF012;" FontFamily="Segoe Fluent Icons" IsThreeState="True" Visibility="Collapsed" Style="{StaticResource SearchMatchToggle}" AutomationProperties.Name="Search inside archives" Loaded="MatchArchives_Loaded" Checked="MatchOptions_Changed" Unchecked="MatchOptions_Changed" Indeterminate="MatchOptions_Changed"/>
           </StackPanel>
           <!-- BROWSE-10: the temporary live filter of this folder's listing (Ctrl+Shift+F); not the recursive search -->
           <Border x:Name="FilterChip" DockPanel.Dock="Left" Visibility="Collapsed" Background="{DynamicResource AccentSelect}" CornerRadius="4" Padding="6,1,2,1" Margin="0,2,4,2" VerticalAlignment="Center"

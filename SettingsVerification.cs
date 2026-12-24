@@ -56,6 +56,7 @@ public partial class MainWindow
                 "StartMenuCard", "StartMenuBox", "StartMenuStatus", "StartMenuCopy", "StartMenuPageStatus", "StartMenuRows",
                 "IndexChips", "IndexStatus", "IndexTiles", "IndexStores", "IndexAddFolder", "IndexRefresh", "IndexInstall", "IndexUninstall",
                 "IndexActionStatus", "ContentIndexPanel", "ContentIndexStatus", "ContentTiles", "ContentScopes", "ContentScopeAdd",
+                "ArchivePanel", "ArchiveMessage", "ArchiveTiles", "ArchiveChips", "ArchiveRows", "ArchiveScopeAdd",
                 "NetworkServiceStatus", "NetworkServiceChips", "NetworkServiceDetails", "NetworkCaptureTiles", "NetworkWritingHeading",
                 "NetworkWritingTiles", "NetworkDatabaseLimit", "NetworkDatabaseUsed", "NetworkDatabaseBar", "NetworkDatabaseTiles",
                 "NetworkHistoryRows", "NetworkSeenTiles", "NetworkProtectPanel", "NetworkProtectChips", "NetworkProtectMessage",

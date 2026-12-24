@@ -6,6 +6,13 @@ namespace FileExplorer.Search;
 // terms from escaping the separately quoted subtree constraint.
 internal static class IndexedQuery
 {
+    /// ARCS-05: what the service is asked for: "include" or "only" what lies inside archives, null for files alone.
+    /// A checksum is known only for what archives store, so a search for one looks there by itself.
+    internal static string Archives(string expression,SearchMatchOptions options=SearchMatchOptions.None)=>
+        options.HasFlag(SearchMatchOptions.OnlyArchives)?"only"
+        :options.HasFlag(SearchMatchOptions.Archives)||NamesChecksum(expression)?"include":null;
+    static bool NamesChecksum(string expression)=>System.Text.RegularExpressions.Regex.IsMatch(expression,@"(^|[\s<|!])(crc32|blake2sp):",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     internal static string Compose(string query, string folder,SearchMatchOptions options=SearchMatchOptions.None)
     {
         if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Enter a search query.");

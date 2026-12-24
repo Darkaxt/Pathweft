@@ -389,6 +389,7 @@ public partial class PaneView
     /// Why a file is not hashed by itself (HASH-03), or null.
     internal static string HashSkipReason(Entry e)
     {
+        if(e.InArchive)return "In archive"; // ARCS-06: only what the archive stores is known
         long limit=Math.Max(1,Settings.HashLimitMB)*(1L<<20);
         if(e.Size>limit)return $"Over {Settings.HashLimitMB:N0} MB";
         if(CloudVolumes.OnlineOnly(e.Path,e.Attributes))return "Online-only";
@@ -433,7 +434,7 @@ public partial class PaneView
             foreach(var n in open)
                 if(why!=null)e.Offer("#"+n,why);
                 else if(e.Offered("#"+n)){e.Withdraw("#"+n);e.SetCell("~#"+n,null);}
-            if(!onScreen||why!=null){if(why!="Network")lookups.Add(e);continue;}
+            if(!onScreen||why!=null){if(why is not ("Network" or "In archive"))lookups.Add(e);continue;}
             if(open.Length>0)jobs.Add(HashJob(e,open,(visible.Contains(e)?0:1)+(isActivePane?0:2),recall:false));
         }
         HashQueue.Submit(hashOwner,jobs);
@@ -464,7 +465,7 @@ public partial class PaneView
         var names=HashNames();
         if(names.Length==0)return;
         var jobs=new List<HashQueue.Job>();
-        foreach(var e in rows.Where(e=>!e.IsDir&&!e.IsUp))
+        foreach(var e in rows.Where(e=>!e.IsDir&&!e.IsUp&&!e.InArchive))
         {
             var missing=names.Where(n=>!e.HasCell("#"+n)).ToArray();
             if(missing.Length==0)continue;

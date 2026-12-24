@@ -66,6 +66,7 @@ public partial class SettingsWindow
         IndexActionStatus.Text = action ?? (Settings.Profile == null && !StartupTasks.ProtectedInstall
             ? "Installing the service needs the Program Files installation of Pathweft." : "");
         await RefreshContentScopes(status, generation);
+        await RefreshArchives(status, generation);
     }
 
     // CONTENT-01/03: the content scopes, their per-state counts and the store size, from the service.
