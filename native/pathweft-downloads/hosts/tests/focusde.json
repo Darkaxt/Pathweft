@@ -1,0 +1,82 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.focus.de/video/sample_id_123.html",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.focus.de/video/sample_id_123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.focus.de/video/sample_id_123.html",
+        "text": "<title>Sample Clip</title><script>hdurl = \"https://cdn.focus.de/sample.mp4\";</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sample Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.focus.de/video/sample_id_123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.focus.de/video/sample_id_123.html",
+        "text": "<title>Sample Clip</title><script>hdurl = \"https://cdn.focus.de/sample.mp4\";</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.focus.de/sample.mp4",
+      "name": "Sample Clip.mp4"
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.focus.de/video/missing.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.focus.de/video/missing.html",
+        "status": 404,
+        "text": "Not found"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.focus.de/video/sample_id_123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.focus.de/video/sample_id_123.html",
+        "text": "<html><body>No video here</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Focus.de did not give a download link"
+    }
+  },
+  {
+    "name": "ordinary page",
+    "call": "takes",
+    "url": "https://www.focus.de/politik/",
+    "result": false
+  }
+]

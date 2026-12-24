@@ -1,0 +1,101 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/ajax?ajax_call=1&func_name=video.get_item&mna=&mnb=&arg_id=123",
+        "text": "{\"signVideoUrl\":\"https://my.mail.ru/meta/123.json\",\"videoTitle\":\"My Clip\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/meta/123.json",
+        "text": "{\"videos\":[{\"key\":\"720p\",\"url\":\"https://cdn.mail.ru/123.mp4\"}]}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/ajax?ajax_call=1&func_name=video.get_item&mna=&mnb=&arg_id=123",
+        "text": "{\"signVideoUrl\":\"https://my.mail.ru/meta/123.json\",\"videoTitle\":\"My Clip\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/meta/123.json",
+        "text": "{\"videos\":[{\"key\":\"720p\",\"url\":\"https://cdn.mail.ru/123.mp4\"}]}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.mail.ru/123.mp4",
+      "name": "My Clip.mp4"
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://my.mail.ru/mail/user1/video/_myvideo/999.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/video/_myvideo/999.html",
+        "status": 404,
+        "text": "Not found"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/video/_myvideo/123.html",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://my.mail.ru/mail/user1/ajax?ajax_call=1&func_name=video.get_item&mna=&mnb=&arg_id=123",
+        "text": "<html>Unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "My.mail.ru did not give a download link"
+    }
+  }
+]

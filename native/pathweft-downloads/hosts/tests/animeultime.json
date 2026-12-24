@@ -1,0 +1,113 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.anime-ultime.net/info-0-1/12345",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.anime-ultime.net/info-0-1/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.anime-ultime.net/info-0-1/12345",
+        "text": "<h1>Ep 01</h1>Taille : 10 Mo<br />Conteneur : mkv"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Ep 01.mkv",
+          "size": 10485760,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.anime-ultime.net/info-0-1/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.anime-ultime.net/info-0-1/12345",
+        "text": "<h1>Ep 01</h1>Taille : 10 Mo<br />Conteneur : mkv"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.anime-ultime.net/ddl/authorized_download.php",
+        "text": "{\"link\":\"https://ddl.anime-ultime.net/ep01.mkv\"}"
+      }
+    ],
+    "result": {
+      "url": "https://ddl.anime-ultime.net/ep01.mkv",
+      "name": "Ep 01.mkv",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.anime-ultime.net/info-0-1/99999",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.anime-ultime.net/info-0-1/99999",
+        "text": "<div>0 vostfr streaming</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.anime-ultime.net/info-0-1/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.anime-ultime.net/info-0-1/12345",
+        "text": "<html><body>Unexpected</body></html>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.anime-ultime.net/ddl/authorized_download.php",
+        "text": "<html>Unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Anime-Ultime did not answer as expected"
+    }
+  },
+  {
+    "name": "wait too short",
+    "call": "direct",
+    "url": "https://www.anime-ultime.net/info-0-1/123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.anime-ultime.net/info-0-1/123",
+        "text": "<h1>Ep</h1>"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.anime-ultime.net/ddl/authorized_download.php",
+        "text": "{\"wait\":5}"
+      },
+      {
+        "method": "POST",
+        "url": "https://www.anime-ultime.net/ddl/authorized_download.php",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 60
+    }
+  }
+]
