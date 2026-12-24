@@ -44,8 +44,8 @@ is recorded in SPEC.md.
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
-| IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274 (v1.1.274 = 320a888); read-only check after the owner installs |
-| IS16 | ACTIVE (released in Pathweft 1.1.275, v1.1.275 = b2032f6; the read-only check of the installed service, its folder permissions included, remains) | – | – | IS16 record below |
+| IS15 | ACTIVE (released in Pathweft 1.1.274; the installed check found that changes during the scan at start go to wrong places; corrected, waits for the next release and its check) | – | – | IS15 record below |
+| IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
 | IS17 | PLANNED (download measured; the pass itself waits for IS16's installed check) | – | – | IS17 record below |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
@@ -149,6 +149,27 @@ new tree took over, both changes were still right. Rescan time did not differ
 Not verified: a cloud drive or a network share, and the installed service.
 Growth without a notification during a rescan rests on the unit test.
 
+Installed check (1.1.275, read-only, 2026-12-24): failed for the scan after a
+start. Changes were applied while two roots were scanned, but one folder "added"
+the same files at every look. Cause: `watch` uses a record's index as its key,
+which holds for a scanned tree but not for one loaded from the saved index, whose
+keys had gaps where entries were deleted. New files got a wrong parent and updates
+could overwrite other entries, until the scan's own tree took over; a service
+stopped before that could save the wrong tree, which the next completed scan
+replaced. Before IS15 nothing was applied to a loaded tree while the scan ran.
+
+Correction: `Store::import` gives entries new keys equal to their indices, so
+images saved earlier load correctly too. Gate (ticket 1f5545be, renewed from
+bab84e4a): attempts 1 (63 library, 67 service, 3 ignored) and 2 (release build)
+passed. Replayed side by side on a folder of 1.3 million entries (entries deleted,
+service restarted, 30 files created during the 38 s scan): the released service
+showed none of them until the scan ended, the corrected one all 30 in the right
+folder. After the scan both were right.
+
+After the scan the installed service is right: of the 60 files changed last on
+Google Drive 58 had their exact size and two growing ones were at most 9 MB
+behind over 45 s.
+
 ## IS16 record (2026-12-24): archive contents
 
 Source: `archives.rs` (queue, leases, commit, packed store, the in-memory store
@@ -203,6 +224,12 @@ reference lister, a million entries of real zip files):
 Not verified: a worker that lists 7z and rar; an archive scope on Google Drive
 (IS17); a real Tresorit root (the refusal is tested with a network path only);
 the installed service and its folder's permissions.
+
+Installed check (1.1.275, read-only, 2026-12-24): protocol 3; the archive ops
+answer; no scope is set, so nothing is queued and a search in archives finds
+nothing; `crc32:` without archives is refused with its explanation. The archive
+folder gives full control to SYSTEM and Administrators only, and a normal user
+cannot open it.
 
 ## IS17 record (2026-12-24): what listing on Google Drive downloads
 

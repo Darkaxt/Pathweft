@@ -15,6 +15,7 @@
 - **Apply closes the window** when the change went through: downloads, firewall, Control D and cooler. It stays open only to say what went wrong.
 - **Downloads says what is stuck**: "12 failed · 2 waiting" instead of Idle, and a notice when a download fails while you are elsewhere.
 - **DataNodes**: its check is shown again. The downloads failed with "Wrong CAPTCHA" although you were never asked. Update hosts brings this to 1.1.275 too.
+- **File index**: after Pathweft's index service started, new files on Google Drive and network shares could be listed in a wrong folder until that drive had been read again. They now appear where they are. Files on disk were never touched.
 
 ## 1.1.275 | 2026-12-24 | Search inside archives
 - **Search inside zip, 7z and rar archives** without unpacking them. Switch on a drive, Google Drive or one folder in Settings → File index → Files inside archives; everything is off at first. Pathweft reads each archive's own list in the background, and only that list: names, sizes, dates and checksums.

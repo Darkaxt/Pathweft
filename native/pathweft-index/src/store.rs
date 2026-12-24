@@ -1005,6 +1005,10 @@ impl Store {
 
     /// Rebuilds a store written by `export` (root key 0 named `root_name`).
     /// `Err` when the image is damaged or from another format.
+    ///
+    /// Entries get new keys, equal to their indices as in a scanned tree:
+    /// `watch` relies on that. The saved keys have gaps where entries were
+    /// deleted, and a parent can come after its children.
     pub fn import(root_name: &str, bytes: &[u8]) -> Result<Store, String> {
         let damaged = || "the saved index is damaged".to_string();
         if bytes.len() < SAVED_MAGIC.len() + 12 || !bytes.starts_with(SAVED_MAGIC) {
@@ -1024,23 +1028,31 @@ impl Store {
         let u32_at = |s: &[u8]| u32::from_le_bytes(s.try_into().unwrap());
         let u64_at = |s: &[u8]| u64::from_le_bytes(s.try_into().unwrap());
         let live = u32_at(take(4)?) as usize;
-        let mut store = Store::new(0, root_name, live + 1);
-        for _ in 0..live {
+        let mut rows = Vec::with_capacity(live);
+        let mut new_keys: HashMap<u32, u32> = HashMap::with_capacity(live + 1);
+        new_keys.insert(0, 0); // the root
+        for n in 1..=live as u32 {
             let key = u32_at(take(4)?);
-            let parent = u32_at(take(4)?);
-            let size = u64_at(take(8)?);
-            let mtime = u64_at(take(8)?);
-            let ctime = u64_at(take(8)?);
-            let attrs = u32_at(take(4)?);
-            let len = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
-            let name = std::str::from_utf8(take(len)?).map_err(|_| damaged())?.to_string();
-            if key == 0 {
+            if new_keys.insert(key, n).is_some() {
                 return Err(damaged());
             }
-            store.set(key, Some(&Entry { parent, name, size, mtime, ctime, attrs, sec: 0 }));
+            let head = take(34)?;
+            let len = u16::from_le_bytes(head[32..].try_into().unwrap()) as usize;
+            rows.push((head, take(len)?));
         }
         if take(1).is_ok() {
             return Err(damaged());
+        }
+        let mut store = Store::new(0, root_name, live + 1);
+        for n in 1..=live as u32 {
+            store.slot(n);
+        }
+        for (n, (head, name)) in (1u32..).zip(rows) {
+            let name = std::str::from_utf8(name).map_err(|_| damaged())?.to_string();
+            // Without its parent an entry has no path; the scan finds it again.
+            let Some(&parent) = new_keys.get(&u32_at(&head[..4])) else { continue };
+            let (size, mtime, ctime, attrs) = (u64_at(&head[4..12]), u64_at(&head[12..20]), u64_at(&head[20..28]), u32_at(&head[28..32]));
+            store.set(n, Some(&Entry { parent, name, size, mtime, ctime, attrs, sec: 0 }));
         }
         Ok(store)
     }
@@ -1157,7 +1169,7 @@ mod tests {
         s.set(20, Some(&dated(0, "a", true, T0)));
         s.set(30, Some(&dated(20, "f.txt", false, T0 + 4 * HOUR)));
         let back = Store::import("D:\\x", &s.export()).unwrap();
-        assert_eq!(back.newest(back.index_of(20).unwrap()), T0 + 4 * HOUR);
+        assert_eq!(back.newest(1), T0 + 4 * HOUR);
     }
 
     fn reclaim(s: &mut Store) -> usize {
@@ -1442,16 +1454,17 @@ mod tests {
         let image = s.export();
         let t = Store::import(r"\\srv\share", &image).expect("loads");
         assert_eq!((t.live, t.dirs), (s.live, s.dirs));
-        for key in [1u32, 2, 3, 4, 6] {
-            let (a, b) = (s.get(ix(&s, key)).unwrap(), t.get(ix(&t, key)).unwrap());
+        // In saved order, with keys that equal the indices again.
+        for (new, key) in (1u32..).zip([3u32, 2, 1, 4, 6]) {
+            assert_eq!(t.index_of(new), Some(new));
+            let (a, b) = (s.get(ix(&s, key)).unwrap(), t.get(new).unwrap());
             assert_eq!((a.size, a.mtime, a.attrs), (b.size, b.mtime, b.attrs), "key {key}");
             let (mut pa, mut pb) = (String::new(), String::new());
-            assert!(s.full_path(ix(&s, key), &mut pa) && t.full_path(ix(&t, key), &mut pb));
+            assert!(s.full_path(ix(&s, key), &mut pa) && t.full_path(new, &mut pb));
             assert_eq!(pa, pb);
         }
         assert_eq!(t.recs[t.root as usize].size, 127);
-        assert!(t.index_of(5).is_none_or(|i| t.get(i).is_none()));
-        assert!(t.key_count() >= 7, "new keys continue after the saved ones");
+        assert_eq!((t.key_count(), t.recs.len()), (6, 6), "new keys continue after the saved ones");
         let mut bad = image.clone();
         bad[20] ^= 1;
         assert!(Store::import("x", &bad).is_err());
@@ -1507,8 +1520,9 @@ mod tests {
         s.set(1, Some(&entry(0, "dir", 0, true)));
         s.set(4, Some(&entry(1, "empty", 0, true)));
         let t = Store::import(r"\\srv\share", &s.export()).expect("loads");
-        for key in [1u32, 2, 4] {
-            assert_eq!(counts_of(&s, key), counts_of(&t, key), "key {key}");
+        // "dir" was saved third and gets key 3.
+        for (key, new) in [(1u32, 3u32), (2, 2), (4, 4)] {
+            assert_eq!(counts_of(&s, key), counts_of(&t, new), "key {key}");
         }
         assert_eq!(t.counts(t.root), (1, 3));
     }
