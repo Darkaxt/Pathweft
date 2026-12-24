@@ -383,6 +383,123 @@ Split:
 - The private console instance uses `--content-dir` or has no content index.
 - *Accept:* status shows the size; ACL inspected on the installed service.
 
+## Archive contents (IS16)
+
+Owner, 2026-12-24: "analyzing the file metadata we could extract that information
+and feed it into the database, we can use the crc32 hash, or whatever internal
+hash the metadata usually stores, and the internal timestamps". The files inside
+zip, 7z and rar archives become searchable without unpacking anything. As with
+the content index, Pathweft's worker reads the archives as the user and sends
+the listing; the service never opens or parses an archive (IDX-11). Split agreed
+with the Pathweft thread the same day: listing, submission and search window
+there; queue, store, protocol, queries and read-access filtering here.
+
+Measured the same day on random samples of local archives:
+
+| | Files inside: median / mean / most | Checksum | Time |
+| --- | --- | --- | --- |
+| zip | 10 / 105 / 11,055 | 100% | 91% |
+| 7z | 5 / 236 / 61,082 | 100% | 100% |
+| rar | 4 / 82 / 13,809 | 99.9% | 100% |
+
+One archive in a hundred holds half to three quarters of the files, so any total
+is rough. Stored paths average 78 bytes.
+
+**IDX-22 Archive scopes and queue.**
+- Off by default. `archive_scope_add {path}` turns it on for a volume, a folder
+  root or a folder; absorb, covered and remove work as in IDX-15.
+- Google Drive is included (owner decision, 2026-12-24), although reading an
+  archive there makes Google Drive download data. Its archives are handed out
+  after the local ones, marked `cloud` so the worker lists them one at a time,
+  and `archive_scope_pause` stops and resumes a scope.
+- Tresorit and network shares are refused with an error: Tresorit is indexed by
+  metadata only, and neither was part of the owner's decision.
+- Queued by name: `.zip .7z .rar .cbz .cb7 .cbr`, and the first volume of a set
+  (`.zip.001`, `.7z.001`, `.part1.rar` with any number of zeros). Later volumes
+  (`.002`, `.part2.rar`, `.r00`, `.z01`) are not.
+- Compressed tars are left out: listing one means unpacking it. Program packages
+  (`.jar`, `.apk`, `.nupkg`) are left out too: they
+  are numerous and would drown the rest.
+- A file with `OFFLINE`, `RECALL_ON_OPEN` or `RECALL_ON_DATA_ACCESS` is never
+  queued; its state is `online_only` until the attribute clears. Google Drive's
+  files carry none of these, so the `cloud` mark covers them.
+- Changes, moves and unavailable stores follow IDX-16: an archive is listed once
+  and again only when its size or modified time changes. A changed archive keeps
+  answering with its previous entries until the new listing is committed; one
+  whose store is unavailable keeps them but does not answer.
+- For a volume set only the first volume's size and time are watched.
+- *Accept:* unit tests for the name rules, the attributes, the refused roots,
+  the order, pause and every state transition.
+
+**IDX-23 Archive worker protocol.** One archive is one unit.
+- `archive_next` hands out archives with a lease; `archive_begin` starts a
+  listing, `archive_put` adds numbered batches, `archive_commit` ends it.
+- A lease starts when `archive_next` hands the archive out and lasts 10 minutes;
+  `archive_begin` and every accepted batch renew it. After that every operation
+  on it, `archive_begin` included, answers with an error saying the lease ended. Its token is required, so
+  a worker that lost its lease cannot write. An unfinished listing is dropped
+  when the lease ends, when it is begun again and at start.
+- `archive_commit` replaces the previous entries in one transaction. The archive
+  is current if the stamps before and after reading and the index's present
+  stamp are equal, otherwise stale.
+- With nothing to hand out, `archive_next` answers an empty list and the seconds
+  until the next archive is due, so the worker need not poll.
+- Outcomes: `complete`; `partial` with the number of entries skipped;
+  `truncated` (the entry limit was reached); `names_encrypted` and `unreadable`,
+  which leave no entries; `busy` (in use by another program), which keeps the
+  previous entries and is tried again after an hour.
+- Every outcome but `busy` stands until the size or time changes. `unreadable`
+  and `partial` are also tried again when the worker's `version` rises.
+- Limits, given in the answer to `archive_begin`: 200,000 entries and 64 MiB of
+  paths per archive, 5,000 entries per batch, 32,767 characters per path. A
+  batch over a limit is refused whole.
+- Per entry: the path exactly as stored, the path for searching (backslashes),
+  folder, size, optional packed size, optional checksum (algorithm and value),
+  optional modified time with "UTC" or "local time without zone", and the flags
+  encrypted, link, unsafe path and duplicate path. The worker decides the flags.
+- Entry paths are untrusted text: the service checks their length and rejects
+  NUL characters, and never uses one to open anything.
+- An archive inside an archive is an entry like any other.
+- *Accept:* unit tests for commit, a dead worker, a stale token, batches out of
+  order, each limit, each outcome and retry by version; an end-to-end run with a
+  reference zip lister in `pwindex`.
+
+**IDX-24 Searching archive contents.**
+- A query takes `archives`: `hide` (default, so existing clients see no change),
+  `include` or `only`.
+- Entries are matched by the same engine as files, as
+  `D:\Backup\old.7z\docs\report.pdf`: names, `path:`, `ext:`, `size:`, `dm:`,
+  `parent:`, `file:`, `folder:`, wildcards, regular expressions, sorting and
+  paging. Folders that an archive only implies are added as folders. `dc:`,
+  `content:`, `magic:` and `mismatch:` never match an entry.
+- `crc32:9AE0DAF8` finds the entries with that stored checksum (`blake2sp:` for
+  RAR archives that hold it instead). Files outside archives have no stored
+  checksum, so with `archives: hide` such a term is an error, not an empty
+  result. Different files can share a CRC32: a match is a candidate, not proof,
+  and gets much stronger with an equal size.
+- Each hit has the archive's path and id, the stored path, the entry's number
+  in the listing, checksum, time zone flag and the worker's flags.
+- A local time is converted with this PC's time zone for `dm:` and sorting.
+- An entry is returned only if the caller may read the archive (IDX-18);
+  otherwise it is dropped, not flagged. Entries never count in folder sizes.
+- *Accept:* unit tests per term and for visibility. Measured on real
+  archives, median of 30 runs each: with `hide`, name searches take as long as
+  before archives were indexed (within 5%); `include` and `only` are reported.
+
+**IDX-25 Archive store.**
+- `archives\archives.db` (SQLite) in the service's data folder, protected like the
+  content store: scopes, archives with stamp, state and outcome, and the entries
+  packed one row per batch. A damaged database is set aside and rebuilt.
+- For searching, the entries are held in memory as one more store, separate from
+  the volumes', so a query with `hide` does not touch them. It is filled in the
+  background at start; until then `archives` is in `updating_stores`.
+- Expected per million entries: about 0.1 GB on disk (78 bytes of path and some 25
+  of other data each, plus page overhead) and 0.09 GB of memory (some 65 bytes
+  per item as for files, 12 more for checksum and entry reference, and the
+  implied folders). The build stage replaces this estimate with a measurement.
+- *Accept:* restart test with the same answers before and after; `archive_status`
+  shows entries, bytes on disk and memory; ACL inspected on the installed service.
+
 ## Constraints carried from the brief
 
 Builds only through the Coordinator Rust gate; administrator actions only through

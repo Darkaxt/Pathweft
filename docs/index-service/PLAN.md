@@ -21,6 +21,8 @@ is recorded in SPEC.md.
 | IS13 name garbage in status | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"); found by the IS11 part-2 check: names freed from the shared part are not observable | IDX-10 (bounded while running, observable) | Unit tests and release build through the gate; installed `status` after Pathweft's release |
 | IS14 growing files | Pathweft thread request 2026-12-24: a followed folder's size stays behind while a file in it grows | IDX-03 (growing files) | Unit tests and release build through the gate; private console instance on a folder with growing files; installed service after Pathweft's release |
 | IS15 changes during a rescan | Found by the installed check of IS14 (2026-12-24): while a followed root is rescanned, no change shows until the scan ends | IDX-03 (live changes, growing files) | Unit tests and release build through the gate; private console instance; installed service after Pathweft's release |
+| IS16 archive contents | Owner request 2026-12-24: files inside zip, 7z and rar archives searchable, with their stored checksums and times. Local volumes and the Google Drive root; worker and search window by the Pathweft thread | IDX-22..25 | Unit tests and release build through the gate; private console instance with the reference lister; query times with and without archives; installed service after Pathweft's release |
+| IS17 archives on Google Drive | Measure on a few files how much a listing downloads, then turn it on as a paced pass after the local volumes (owner decision 2026-12-24) | IDX-22 (Google Drive) | Measured download per archive; installed service |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -43,6 +45,8 @@ is recorded in SPEC.md.
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); read-only check after the owner installs |
 | IS15 | ACTIVE | – | – | IS15 record below |
+| IS16 | PLANNED (SPEC and protocol written; build starts after Pathweft's review) | – | – | IDX-22..25 in SPEC, version 3 in PROTOCOL |
+| IS17 | PLANNED (after IS16) | – | – | – |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).

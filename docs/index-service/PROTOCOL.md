@@ -211,3 +211,88 @@ content index is an error.
 Locations are whatever the worker sent. Pathweft's convention:
 - text: `{"line":N,"column":N,"offset":bytes}` (1-based line);
 - Office and PDF: the Craft fields plus `"engine":1`.
+
+## Version 3: archive contents (SPEC IDX-22..25; designed, not built yet)
+
+`status.protocol` becomes 3. Older services answer these ops with
+`bad request: unknown variant`; clients check the protocol first.
+
+```json
+{"op":"archive_scope_add","path":"X:\\"}
+{"op":"archive_scope_remove","path":"X:\\"}
+{"op":"archive_scope_pause","path":"Y:\\","paused":true}
+{"op":"archive_scopes"}
+{"op":"archive_next","count":20,"version":1}
+{"op":"archive_begin","id":17,"lease":"5f0c...","version":1,
+ "read":{"size":52428800,"modified":133700000000000000}}
+{"op":"archive_put","id":17,"lease":"5f0c...","seq":0,"entries":[
+ {"stored":"docs/report.pdf","path":"docs\\report.pdf","size":2048,"packed":1100,
+  "sum":{"algo":"crc32","value":"9ae0daf8"},
+  "modified":133700000000000000,"zone":"local"},
+ {"stored":"docs/","path":"docs","folder":true},
+ {"stored":"../x.dll","path":"..\\x.dll","size":10,"flags":["unsafe"]}]}
+{"op":"archive_commit","id":17,"lease":"5f0c...","batches":1,
+ "after":{"size":52428800,"modified":133700000000000000},
+ "outcome":"partial","skipped":2,"error":"2 entries without a name"}
+{"op":"archive_state","folder":"X:\\Downloads"}
+{"op":"archive_status"}
+{"op":"query","query":"report ext:pdf","count":50,"archives":"include"}
+{"op":"query","query":"crc32:9ae0daf8 size:2048","count":50,"archives":"only"}
+```
+
+Replies:
+- `archive_next`: `{"ok":true,"archives":[{"id":17,"lease":"5f0c...","path":"X:\\a.7z","size":52428800,"modified":...,"cloud":false}]}`.
+  Volumes come before folder roots, small archives before large ones. With
+  nothing to hand out: `{"ok":true,"archives":[],"retry_after":2700}`, the seconds
+  until a busy archive or an ended lease is due. `retry_after` is absent when
+  nothing is due; new or changed archives can still appear, so ask again after a
+  minute or more either way.
+- `archive_begin`: `{"ok":true,"limits":{"entries":200000,"path_bytes":67108864,"batch":5000,"path_chars":32767}}`.
+- `archive_put`: `{"ok":true,"entries":N}`, the number accepted so far.
+- `archive_commit`: `{"ok":true,"state":"current"}`, or `stale` when the archive
+  changed while it was read (it is handed out again).
+- `archive_scopes`: as `content_scopes`, plus `"paused"`.
+- `archive_state`: `{"ok":true,"archives":[{"path":...,"state":"current","outcome":"complete","entries":N,"skipped":0,"indexed":...,"error":null}]}`
+  for the archives directly in the folder.
+  States: `pending`, `current`, `stale`, `online_only`, `unavailable`.
+- `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
+
+Worker rules:
+- `"cloud":true` marks an archive on a folder root such as Google Drive, where
+  reading downloads data: list these one at a time, reading only what the
+  listing needs, and never copy the archive first.
+- Order: `archive_next`, `archive_begin`, `archive_put` with `seq` 0, 1, 2 ...,
+  `archive_commit` with the number of batches. An archive without entries needs
+  no `archive_put`. `archive_begin` again starts the listing over.
+- `outcome`: `complete`, `partial` (with `skipped`), `truncated`,
+  `names_encrypted`, `unreadable`, `busy`. The last three take no batches.
+- The lease starts with the `archive_next` answer and lasts 10 minutes; each
+  accepted `archive_begin` and `archive_put` renews it. Afterwards, or with
+  another token, `archive_begin`, `archive_put` and `archive_commit` answer
+  `{"ok":false,"error":"the lease on archive 17 has ended"}` and the archive is
+  handed out again: drop it and call `archive_next`. Ask for few archives at a
+  time, one when they are `cloud`.
+- A first volume the worker cannot list yet (`.7z.001`) is `unreadable`; a later
+  worker with a higher `version` gets it again.
+- `path` may be omitted when it is `stored` with `/` replaced by `\` and no
+  trailing separator. `flags`: `encrypted`, `link`, `unsafe`, `duplicate`.
+- `sum.algo`: `crc32` (8 hex digits) or `blake2sp` (64). Leave `sum` out when
+  the archive has none; do not send a 0 for a missing checksum.
+- `modified` is a FILETIME. With `"zone":"local"` it holds the stored wall-clock
+  time unconverted (zip DOS times); with `"utc"` (default) it is real UTC.
+
+Hits inside an archive have the usual fields plus `archive`:
+
+```json
+{"path":"X:\\a.7z\\docs\\report.pdf","visible":true,"folder":false,"size":2048,
+ "modified":133700000000000000,"created":0,"attributes":0,
+ "archive":{"id":17,"path":"X:\\a.7z","stored":"docs/report.pdf","index":0,
+  "sum":{"algo":"crc32","value":"9ae0daf8"},"zone":"local","flags":[]}}
+```
+
+`archive.id` is the id from `archive_next`, not an NTFS file ID. `index` counts
+the entries in the order the worker sent them, so duplicate paths stay apart; it
+is absent for a folder the archive only implies, as is `stored`. `modified` in a
+hit is always UTC; `"zone":"local"` says it was converted from local time.
+A client that opens a hit re-reads the archive and must not trust `stored` as a
+file system path.
