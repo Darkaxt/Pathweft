@@ -297,14 +297,14 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;DisposeThermals();ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;StopNetworkAlerts();DisposeThermals();ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}
         // These query failures already have a visible unavailable state. They
         // must not prevent retirement of an independent native I/O worker.
         catch(Exception error)when(error is OperationCanceledException or ArgumentException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception or TypeLoadException){}
-        protectCancel?.Cancel();protectReader?.Dispose();columnsReader?.Dispose();hoverReader?.Dispose();networkHoverDelay.Stop();networkHoverCancel?.Cancel();
+        protectCancel?.Cancel();protectReader?.Dispose();alertsReader?.Dispose();columnsReader?.Dispose();hoverReader?.Dispose();networkHoverDelay.Stop();networkHoverCancel?.Cancel();
         monitor.Changed-=Updated;monitor.DetailKind=0;appChartCancel?.Dispose();
         await ReleaseIo().ConfigureAwait(false);await mapping.ConfigureAwait(false);historyCancel?.Dispose();hoverCancel?.Dispose();metadataStopped.Dispose();
     }

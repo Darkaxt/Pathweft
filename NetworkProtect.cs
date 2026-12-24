@@ -171,7 +171,7 @@ internal sealed partial class PerformancePanel
         firewall.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(firewall,"Open Windows Defender Firewall with Advanced Security");
         firewall.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmc.exe","wf.msc"){UseShellExecute=true});}catch(System.ComponentModel.Win32Exception error){protectStatus.Text=error.Message;}};
         reportStack.Children.Add(firewall);protectReport.Child=reportStack;AutomationProperties.SetName(protectReport,"Windows Firewall rules report");
-        cards.Children.Insert(0,protectReport);
+        cards.Children.Insert(0,protectReport);BuildNetworkModes(bar,cards);
         protectList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectList,"Protect apps");
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
@@ -193,7 +193,7 @@ internal sealed partial class PerformancePanel
         // NET-50: GlassWire's "Active Apps" group header, collapsible.
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(protectList,true);protectList.GroupStyle.Add(new GroupStyle{ContainerStyle=ProtectGroupStyle()});Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
         SetupProtectDetails();
-        // NET-42: each row's notices: snooze for 7 days, mute or unmute.
+        // NET-42: each row's notices: snooze for a time, mute or unmute.
         protectList.ContextMenu=new ContextMenu();
         protectList.ContextMenuOpening+=(_,e)=>
         {
@@ -209,8 +209,7 @@ internal sealed partial class PerformancePanel
         var state=networkDigestState??=NetworkDigestState.Load();
         string target=row.Target;var now=DateTimeOffset.UtcNow;
         bool muted=state.Muted.Contains(target),snoozed=!muted&&state.Snoozed.TryGetValue(target,out var until)&&until>now.ToUnixTimeSeconds();
-        var snooze=new MenuItem{Header=snoozed?"Notices snoozed until "+DateTimeOffset.FromUnixTimeSeconds(state.Snoozed[target]).ToLocalTime().ToString("d"):"Snooze notices for 7 days",IsEnabled=!muted&&!snoozed};
-        snooze.Click+=(_,_)=>SnoozeNetwork(target);
+        var snooze=SnoozeMenu(target,muted,snoozed?DateTimeOffset.FromUnixTimeSeconds(state.Snoozed[target]):null);
         var mute=new MenuItem{Header=muted?"Unmute notices":"Mute notices"};
         mute.Click+=(_,_)=>SetNetworkMute(target,!muted);
         return [snooze,mute];

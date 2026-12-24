@@ -86,6 +86,14 @@ New calls (`ops.rs`; changes only from the installed Pathweft): `options`, `opti
 - Ruling: address and traffic-type filters answer only for the detailed (per-second) history; an older range is refused with a reason instead of a sum that would be wrong.
 - Ruling: country, publisher and "unsigned" are turned into addresses and programs by the app, which already knows them; reading names by reverse DNS is a setting of the app, whose scanner does it.
 - Ruling: `clean_allow_rules` waits as many days longer as the service did not record - a program cannot be called unused for a time nobody looked.
+- Ruling: a click on the graph shows the slice as drawn (5 seconds, a minute, an hour or a day), not a finer one.
+- Ruling: a country filter covers the whole range, also while the graph is zoomed, so it means the same before and after a zoom.
+- Ruling: rates of the moment are not shown while a filter narrows, since the service knows them only for whole programs.
+- Ruling: hours of a filtered range of more than two weeks are shown as days, as without a filter.
+- Ruling: the data plan counts decimal gigabytes, as providers sell them.
+- Ruling: the first scan in another network gives no device events, and a device counts as gone after two scans without it - one missed answer is common - a device's leaving is told one interval later.
+- Ruling: the suspicious list is Spamhaus DROP, downloaded once a day and only while both its switch and its alert are on.
+- Ruling: the app's own events (proxy, devices, data plan) need Pathweft to run; the service cannot see a user's proxy, and the scanner is part of the app.
 
 ## 8. Review focus
 

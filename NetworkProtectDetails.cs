@@ -165,6 +165,7 @@ internal sealed class ProtectRowDetails:Border
         var reveal=ActionButton("Open file location",()=>Panel?.RevealProtectApp(row));reveal.IsEnabled=row.Path is {Length:>0};actions.Children.Add(reveal);
         actions.Children.Add(ActionButton("Show in Traffic Monitor",()=>Panel?.ShowProtectInTraffic(row)));
         program.Children.Add(actions);
+        if(row.Path is {Length:>0} file)_=ShowVirusTotal(row,file,program,actions);
         // The firewall, each direction in words.
         var firewall=Column(1,"FIREWALL");
         foreach(var (label,state,tip) in new[]{("Incoming",row.InText,row.InTip),("Outgoing",row.OutText,row.OutTip)})
@@ -182,6 +183,13 @@ internal sealed class ProtectRowDetails:Border
         hosts.Children.Add(hostRows);
         Child=grid;
         HostsLoad=LoadHosts(row);
+    }
+
+    // NET-99: the last VirusTotal answer kept for the file; nothing is asked here.
+    async Task ShowVirusTotal(ProtectRow row,string file,StackPanel program,UIElement before)
+    {
+        var runner=VirusTotalRunner.Shared;var known=await Task.Run(()=>runner.Known(file));
+        if(known!=null&&ReferenceEquals(row,shown))program.Children.Insert(program.Children.IndexOf(before),Line("VirusTotal",known.Summary));
     }
 
     async Task LoadHosts(ProtectRow row)

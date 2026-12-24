@@ -130,7 +130,9 @@ internal sealed partial class PerformancePanel
             if(missing.Length>0&&await ColumnsReader.RequestAsync("apps",new{ids=missing},token) is {} found&&found.TryGetProperty("apps",out var list)&&list.ValueKind==JsonValueKind.Array)
                 foreach(var e in list.EnumerateArray())names[NetworkTraffic.Long(e,"id")]=NetworkLookupRow.Text(e,"name");
             if(token.IsCancellationRequested)return;
-            rows=parsed.Select(r=>new NetworkLookupRow{App=r.App,AppName=names.GetValueOrDefault(r.App) is {Length:>0} n?n:$"App {r.App}",
+            // NET-94: publisher and "unsigned" name programs; a lookup has no country, port or direction.
+            var chosen=networkFilters.ByProgram?identities.Where(networkFilters.Takes).Select(i=>i.Id).ToHashSet():null;
+            rows=parsed.Where(r=>chosen==null||chosen.Contains(r.App)).Select(r=>new NetworkLookupRow{App=r.App,AppName=names.GetValueOrDefault(r.App) is {Length:>0} n?n:$"App {r.App}",
                 Name=r.Name,Type=r.Type,Count=r.Count,Failed=r.Failed,First=r.First,Last=r.Last,Outcome=r.Outcome}).ToArray();
         }
         catch(InvalidOperationException){rows=[];}

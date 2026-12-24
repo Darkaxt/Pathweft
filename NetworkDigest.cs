@@ -105,7 +105,7 @@ internal sealed partial class PerformancePanel
     internal Task NetworkDigestCheckNowForVerification(){CheckNetworkDigest();return networkDigestCheck;}
     internal NetworkDigestItem[] NetworkDigestForVerification=>networkDigest;
     internal void NetworkMuteForVerification(string target,bool mute)=>SetNetworkMute(target,mute);
-    internal void NetworkSnoozeForVerification(string target)=>SnoozeNetwork(target);
+    internal void NetworkSnoozeForVerification(string target)=>SnoozeNetwork(target,DateTimeOffset.UtcNow+NetworkDigest.Snooze);
     internal void ResetNetworkDigestForVerification(){networkDigestState=null;networkDigest=[];}
 #endif
 
@@ -138,7 +138,7 @@ internal sealed partial class PerformancePanel
             if(state.After>=0)
             {
                 var notable=networkDigest.Where(i=>i.Reason!=null&&i.App.Id>state.After&&!state.Quiet(i.App.Target,now)).ToArray();
-                if(notable.Length>0)NetworkNotice?.Invoke(notable.Length==1
+                if(notable.Length>0&&!(NetworkAlertOn("app_new")&&NetworkPrefs.Shared.Notify.Contains("app_new")))NetworkNotice?.Invoke(notable.Length==1
                     ?$"Network: {notable[0].App.Name} connected for the first time. {notable[0].Reason}. Nothing was blocked."
                     :$"Network: {notable.Length} programs to review ({string.Join(", ",notable.Take(3).Select(i=>i.App.Name))}{(notable.Length>3?", …":"")}). Nothing was blocked.");
             }
@@ -162,10 +162,11 @@ internal sealed partial class PerformancePanel
         state.Save();ShowNetworkDigest();
     }
 
-    void SnoozeNetwork(string target)
+    // null ends it.
+    void SnoozeNetwork(string target,DateTimeOffset? until)
     {
         var state=networkDigestState??=NetworkDigestState.Load();
-        state.Snoozed[target]=(DateTimeOffset.UtcNow+NetworkDigest.Snooze).ToUnixTimeSeconds();
+        if(until is {} end)state.Snoozed[target]=end.ToUnixTimeSeconds();else state.Snoozed.Remove(target);
         foreach(var old in state.Snoozed.Where(s=>s.Value<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()).Select(s=>s.Key).ToArray())state.Snoozed.Remove(old);
         state.Save();ShowNetworkDigest();
     }

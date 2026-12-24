@@ -35,6 +35,7 @@ public partial class MainWindow
         Grid.SetRow(performance,1);((Grid)StatsRow.Parent).Children.Add(performance);
         Grid.SetRow(performance.Analysis,0);((Grid)StatsRow.Parent).Children.Add(performance.Analysis);
         performance.NetworkNotice+=ShowNetworkNotice;
+        performance.NetworkViewRequested+=async()=>{ShowFromTray();if(!NetworkMode)await ModeClick(SpecialMode.Network);if(NetworkMode)performance.ShowTrafficMonitor();};
         void Inset()=>performance.CaptionInset=CaptionButtons.ActualWidth+8;
         CaptionButtons.SizeChanged+=(_,_)=>Inset();Inset();
         // NET-30: Back to files in the Network view returns to the files and keeps the network widgets,

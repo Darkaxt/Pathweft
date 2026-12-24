@@ -20,6 +20,9 @@ public partial class SettingsWindow
         History,
         Downloads,
         Network,
+        NetworkAlerts,
+        NetworkRecording,
+        NetworkProtect,
         ControlD,
         Thermals,
         Laptop,
@@ -71,6 +74,9 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.History, Group = "Files", Title = "Tags and history", Card = HistoryCard },
             new() { Page = SettingsPage.Downloads, Group = "Internet", Title = "Downloads", Card = DownloadsCard, OnOpen = OpenDownloadsPage },
             new() { Page = SettingsPage.Network, Group = "Internet", Title = "Network monitor", Card = NetworkCard, OnOpen = () => { if (IsLoaded) _ = RefreshNetworkService(); } },
+            new() { Page = SettingsPage.NetworkAlerts, Group = "Internet", Title = "Network alerts", Card = NetworkAlertsCard, OnOpen = () => NetworkAlertsHost.Content ??= new NetworkAlertsPage() },
+            new() { Page = SettingsPage.NetworkRecording, Group = "Internet", Title = "Network recording", Card = NetworkRecordingCard, OnOpen = () => NetworkRecordingHost.Content ??= new NetworkRecordingPage() },
+            new() { Page = SettingsPage.NetworkProtect, Group = "Internet", Title = "Network protect", Card = NetworkProtectCard, OnOpen = () => NetworkProtectHost.Content ??= new NetworkProtectPage() },
             new() { Page = SettingsPage.ControlD, Group = "Internet", Title = "Control D", Card = ControlDCard, OnOpen = ShowControlD },
             new() { Page = SettingsPage.Thermals, Group = "Hardware", Title = "Thermals", Card = ThermalsCard, OnOpen = () => { ShowThermalsPage(); thermalsBuilt = true; if (IsLoaded) _ = RefreshHardwareService(); } },
             new() { Page = SettingsPage.Laptop, Group = "Hardware", Title = "Laptop", Card = LaptopCard, OnOpen = () => LaptopHost.Content ??= new Thermals.LaptopView(), Visible = laptopHere },
@@ -130,6 +136,9 @@ public partial class SettingsWindow
         if (AutomationPage.Content == null) AutomationPage.Content = NewAutomationsPage();
         if (MacrosHost.Content == null) MacrosHost.Content = new Macros.MacrosPage();
         if (NoticesHost.Content == null) NoticesHost.Content = new Notices.NoticesPage();
+        NetworkAlertsHost.Content ??= new NetworkAlertsPage();
+        NetworkRecordingHost.Content ??= new NetworkRecordingPage();
+        NetworkProtectHost.Content ??= new NetworkProtectPage();
         BackupHost.Content ??= new SettingsBackupPage(main);
         EnsureDownloadsView();
         if (PageEntry(SettingsPage.Laptop).Visible && LaptopHost.Content == null) LaptopHost.Content = new Thermals.LaptopView();

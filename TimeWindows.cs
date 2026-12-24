@@ -12,7 +12,7 @@ internal static class TimeWindows
     [
         ("5 minutes",TimeSpan.FromMinutes(5)),("15 minutes",TimeSpan.FromMinutes(15)),("1 hour",TimeSpan.FromHours(1)),
         ("3 hours",TimeSpan.FromHours(3)),("8 hours",TimeSpan.FromHours(8)),("24 hours",TimeSpan.FromHours(24)),
-        ("7 days",TimeSpan.FromDays(7)),("30 days",TimeSpan.FromDays(30)),("12 months",TimeSpan.FromDays(365)),
+        ("7 days",TimeSpan.FromDays(7)),("30 days",TimeSpan.FromDays(30)),("6 months",TimeSpan.FromDays(182)),("12 months",TimeSpan.FromDays(365)),
     ];
     internal static readonly TimeSpan Default=TimeSpan.FromHours(3);
 

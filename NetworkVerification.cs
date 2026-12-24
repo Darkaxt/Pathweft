@@ -147,7 +147,7 @@ public partial class MainWindow
         }
         await performance.NetworkLoadForVerification;await Settle();
         check(performance.NetworkRangeIndexForVerification==3&&performance.NetworkRangeTextForVerification=="3 hours"&&fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&!r.Contains("\"step\"")),"MONITOR-46 the Traffic Monitor opens on 3 hours: "+performance.NetworkRangeTextForVerification);
-        check(performance.NetworkRangesForVerification.SequenceEqual(TimeWindows.All.Select(w=>w.Label)),"MONITOR-46 the Traffic Monitor offers every shared window, 5 minutes to 12 months: "+string.Join(", ",performance.NetworkRangesForVerification));
+        check(performance.NetworkRangesForVerification.SequenceEqual(TimeWindows.All.Select(w=>w.Label).Append(PerformancePanel.AllHistory).Append(PerformancePanel.ChoosePeriod)),"MONITOR-46, NET-95 the Traffic Monitor offers every shared window, 5 minutes to 12 months, then All and a chosen period: "+string.Join(", ",performance.NetworkRangesForVerification));
         CaptureNetwork("0-traffic-3-hours");
         await performance.NetworkPollNowForVerification();await Settle();
         {
@@ -596,14 +596,14 @@ public partial class MainWindow
         bool Stored(string list)=>JsonDocument.Parse(File.ReadAllText(digestFile)).RootElement.GetProperty(list) is var e&&(e.ValueKind==JsonValueKind.Array?e.EnumerateArray().Any(m=>m.GetString()==@"c:\tools\fresh.exe"):e.EnumerateObject().Any(m=>m.Name==@"c:\tools\fresh.exe"));
         MenuItem[] Menu()=>performance.ProtectMenuForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==41));
         var menu=Menu();
-        check(menu.Length==2&&(string)menu[0].Header=="Snooze notices for 7 days"&&menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 the row's menu: Snooze notices for 7 days, Mute notices");
+        check(menu.Length==2&&(string)menu[0].Header=="Snooze notices"&&menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 the row's menu: Snooze notices, Mute notices");
         menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
         menu=Menu();
         check(Stored("Muted")&&performance.ProtectRowsForVerification.First(r=>r.Id==41).Review==null&&(string)menu[1].Header=="Unmute notices"&&!menu[0].IsEnabled,"NET-42 Mute notices is kept in the profile and clears the mark");
         menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
-        Menu()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
+        Menu()[0].Items.OfType<MenuItem>().First(i=>(string)i.Header=="7 days").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
         menu=Menu();
-        check(!Stored("Muted")&&Stored("Snoozed")&&((string)menu[0].Header).StartsWith("Notices snoozed until")&&!menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 Unmute, then Snooze notices for 7 days, kept in the profile: "+menu[0].Header);
+        check(!Stored("Muted")&&Stored("Snoozed")&&((string)menu[0].Header).StartsWith("Notices snoozed until")&&menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 Unmute, then Snooze notices for 7 days, kept in the profile: "+menu[0].Header);
         var protectRowsNow=performance.ProtectRowsForVerification;int protectBlocked=protectRowsNow.Count(x=>x.InBlocked||x.OutBlocked),protectTotal=protectRowsNow.Count(),weekApps=performance.NetworkDigestForVerification.Length;
         check(performance.ProtectCardForVerification==$"On | {protectBlocked:N0} of {protectTotal:N0} app{(protectTotal==1?"":"s")} blocked","NET-35, NET-68 the Protect widget: state and blocked apps of all apps: "+performance.ProtectCardForVerification);
         var protectBar=performance.ProtectBarForVerification;
@@ -805,7 +805,7 @@ public partial class MainWindow
     {
         string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("New apps")??"",scanner=HelpWindow.TextForVerification("Network Scanner")??"";
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
-        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute notices")&&apps.Contains("Snooze notices for 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
+        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute notices")&&apps.Contains("Snooze notices (1, 3 or 12 hours"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
         check(apps.Contains("end of its Apps cell")&&!apps.Contains("First Seen column")&&scanner.Contains("a ring when it did not")&&scanner.Contains("also after Pathweft restarts")&&view.Contains("while the widgets are still loading"),"NET-57..NET-59 Help: the review mark in the Apps cell, the scanner's status dot and online state after a restart, widgets usable while loading");
         check(none.Contains("Firewall switch")&&none.Contains("In Connections")&&none.Contains("default")&&scanner.Contains("ARP")&&scanner.Contains("Auto-scan")&&scanner.Contains("First Seen")&&view.Contains("tab selectors")&&view.Contains("3 hours (the default)")&&view.Contains("Pause"),"NET-34..38, MONITOR-46 Help: the widgets select the tabs, 3 hours by default and Pause, Protect's switch, pills and default blocks, the scanner");
         check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("navigator"),"NET-21 Help: the Network button and the Traffic Monitor");
@@ -1012,7 +1012,7 @@ public partial class MainWindow
 internal sealed partial class PerformancePanel
 {
     internal void UseNetworkClientForVerification(NetworkClient client){networkClient=client;networkRate=null;networkHistory.Clear();}
-    internal void StopNetworkDigestForVerification(){AutomaticNetworkDigest=false;networkDigestTimer.Stop();}
+    internal void StopNetworkDigestForVerification(){AutomaticNetworkDigest=false;networkDigestTimer.Stop();networkAlertTimer.Stop();}
 }
 
 // Answers NET-07 requests with fixed data shaped like console run 3.
@@ -1021,6 +1021,8 @@ internal sealed class FakeNetworkService(string name)
     internal string Name=>name;
     internal readonly ConcurrentQueue<string> Requests=new();
     internal readonly List<object> Apps=new();
+    // Answers first; null leaves the call to the fixed answers below.
+    internal Func<JsonObject,object> Extra;
     // NET-77: DNS lookup spans, and apps the service knows only through their lookups (answered when asked for by id).
     internal readonly List<(long App,string Name,string Type,string Outcome,long First,long Last,long Count)> LookupSpans=new();
     internal readonly List<object> DnsOnlyApps=new();
@@ -1063,6 +1065,7 @@ internal sealed class FakeNetworkService(string name)
     static string Minute(DateTimeOffset t)=>new DateTimeOffset(t.UtcTicks-t.UtcTicks%TimeSpan.TicksPerMinute,TimeSpan.Zero).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
     string Answer(JsonObject request)
     {
+        if(Extra?.Invoke(request) is {} other)return JsonSerializer.Serialize(other);
         string op=(string)request["op"];long? app=request["app"]?.GetValue<long>();
         var now=DateTimeOffset.UtcNow;
         // NET-46: each Live Connections load (the last 2 minutes) finds more traffic to dns.google, so a refresh changes the US

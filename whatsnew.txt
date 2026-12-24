@@ -1,6 +1,17 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.276 | 2026-12-25 | The network monitor's missing features
+- Everything here is **off at first**, and nothing is blocked by the update. Settings has three new pages: Network alerts, Network recording and Network protect.
+- **Alerts**: a changed program, Remote Desktop, changes to Windows Firewall, DNS, proxy, hosts file or router, internet lost and back, weak Wi-Fi, suspicious hosts, and devices that join or leave. A bell in the Network view lists them; each kind can also show a notification.
+- **More filters** in the Traffic Monitor: publisher, unsigned programs, country, kind of traffic, and download or upload only. Click the graph to see the programs and hosts of that moment.
+- **Ranges**: 6 months, All, and any period you choose.
+- **Protect modes**: Ask to connect, Block all, and named profiles of your blocks, beside Click to block.
+- **Data plan** with a bar and warnings at 75 % and 100 %, one line about what happened while you were away, and a small graph window that stays on top.
+- **Recording**: leave out programs or the local network, choose how long history is kept, and clear a period.
+- **VirusTotal** for the programs that start with Windows, with your own key. Only a file's hash is sent, never the file.
+- **Snooze notices** for 1, 3 or 12 hours, 1 day, 7 days or 1 month.
+
 ## 1.1.275 | 2026-12-24 | Search inside archives
 - **Search inside zip, 7z and rar archives** without unpacking them. Switch on a drive, Google Drive or one folder in Settings → File index → Files inside archives; everything is off at first. Pathweft reads each archive's own list in the background, and only that list: names, sizes, dates and checksums.
 - **The archive button in the search box** appears once something is switched on: files only, also inside archives, or only inside archives. Saved searches keep the choice.

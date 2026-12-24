@@ -1,10 +1,12 @@
 # Pathweft specification
 
-Version 1.236 - 2026-12-24. Owner: Darkaxt.
+Version 1.237 - 2026-12-25. Owner: Darkaxt.
 
 ### The rest of Lenovo Legion Toolkit (S238)
 
 Spec 1.229 adds HOST-01 to HOST-07 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md): file hosts as extensions of the downloads service, their updates, waits and CAPTCHAs.
+
+Spec 1.237 adds NET-80 to NET-99 in [NETWORK-PARITY.md](NETWORK-PARITY.md): network alerts, recording settings, filters and ranges, data plan, Protect modes and profiles, VirusTotal for start-up programs. Everything is off at first.
 
 Spec 1.236 adds ARCS-01 to ARCS-08 in [ARCHIVE-SEARCH.md](ARCHIVE-SEARCH.md): searching inside zip, 7z and rar archives, with IDX-22 to IDX-25 of the index service.
 

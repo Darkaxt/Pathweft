@@ -19,7 +19,7 @@ namespace FileExplorer;
 // for their names and descriptions (NET-43, NetworkProbe.cs), and the maker comes from the IEEE
 // registry shipped with Pathweft. Nothing is installed or sent beyond that. Devices are kept by MAC in the profile folder with first and last seen; a device not seen in the
 // last scan shows dimmed as offline. Scans run only from the Scan button or the Auto-scan toggle
-// (off by default, every 10 minutes).
+// (off by default, interval from NetworkPrefs).
 public sealed class ScannerDevice
 {
     public string Mac{get;set;}
@@ -32,6 +32,8 @@ public sealed class ScannerDevice
     public string System{get;set;}
     public DateTimeOffset FirstSeen{get;set;}
     public DateTimeOffset LastSeen{get;set;}
+    public bool Away{get;set;}
+    public int Missed{get;set;}
 }
 
 internal sealed class ScannerState
@@ -152,7 +154,7 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn{Header="Last Seen",DisplayMemberBinding=new Binding("LastSeenText"),Width=150});
         view.Columns.Add(new GridViewColumn{Header="First Seen",DisplayMemberBinding=new Binding("FirstSeenText"),Width=150});
         scannerList.View=view;Grid.SetRow(scannerList,2);scannerPage.Children.Add(scannerList);
-        scannerTimer.Tick+=(_,_)=>{if(scannerState?.AutoScan==true&&!disposed)Scan();};
+        scannerTimer.Tick+=(_,_)=>{if(ScannerScheduled&&!scanning){LoadScanner();Scan();}};
     }
 
     // NET-58: the status dot, filled when the device answered the last scan, a ring when it did not.
@@ -208,7 +210,7 @@ internal sealed partial class PerformancePanel
     {
         bool on=scannerState?.AutoScan==true;
         scannerAuto.Tag=on?"on":null;AutomationProperties.SetItemStatus(scannerAuto,on?"On":"Off");
-        if(on&&!disposed)scannerTimer.Start();else scannerTimer.Stop();
+        ApplyScannerSchedule();
     }
 
     void Scan()
@@ -240,6 +242,8 @@ internal sealed partial class PerformancePanel
             string gateway=null;
             try{gateway=ScannerGateway(adapter.Address);}catch(NetworkInformationException){}
             var state=scannerState??=ScannerState.Load();
+            var knownBefore=state.Devices.Select(d=>d.Mac).Where(m=>!string.IsNullOrEmpty(m)).ToArray();
+            var previousScan=state.LastScan;
             var now=DateTimeOffset.UtcNow;
             foreach(var (ip,mac,dns) in found)
             {
@@ -256,7 +260,15 @@ internal sealed partial class PerformancePanel
                 if(type!=null&&(device.Type==null||type!="Phone"||ip==gateway))device.Type=type;
                 if(system!=null)device.System=system;
             }
+            var changes=NetworkDevices.Compare(state,knownBefore,found.Select(f=>f.Mac).ToArray(),previousScan,NetworkPrefs.Shared.OnlyUnknownDevices);
             state.LastScan=now;state.Save();
+            if(NetworkAlertOn("device")&&changes.Count>0)
+                foreach(var c in changes.Take(50))
+                {
+                    if(disposed)break;
+                    string what=c.Joined?"joined":"left";
+                    await AddNetworkEventAsync("device",false,$"{what}|{c.Device.Mac}",new{what,name=DeviceName(c.Device),address=c.Device.Ip,mac=c.Device.Mac,maker=c.Device.Vendor});
+                }
             scannerStatus.Text=$"{found.Length} device{(found.Length==1?"":"s")} answered on {adapter.Name}.";
         }
         catch(Exception error)when(error is SocketException or NetworkInformationException or InvalidOperationException){scannerStatus.Text=error.Message;}
@@ -330,12 +342,14 @@ internal sealed partial class PerformancePanel
     [DllImport("iphlpapi.dll",ExactSpelling=true)]
     static extern int SendARP(uint destination,uint source,byte[] mac,ref int length);
 
-    // ARP for every address of the /24 holding address, 64 at a time, then a reverse name lookup.
+    // ARP for every address of the /24 holding address, in parallel per NetworkPrefs, then an optional reverse name lookup.
     static async Task<(string Ip,string Mac,string Name)[]> ScanSubnet(string address,CancellationToken token)
     {
+        var prefs=NetworkPrefs.Shared;
+        int parallel=Math.Max(1,prefs.ScanParallel);bool reverseDns=prefs.ReverseDns;
         var bytes=IPAddress.Parse(address).GetAddressBytes();
         var found=new System.Collections.Concurrent.ConcurrentBag<(string,string,string)>();
-        using var gate=new SemaphoreSlim(64);
+        using var gate=new SemaphoreSlim(parallel);
         var work=Enumerable.Range(1,254).Select(async host=>
         {
             await gate.WaitAsync(token);
@@ -349,12 +363,15 @@ internal sealed partial class PerformancePanel
                 },token);
                 if(mac==null)return;
                 string name=null;
-                try
+                if(reverseDns)
                 {
-                    var entry=await Dns.GetHostEntryAsync(target).WaitAsync(TimeSpan.FromSeconds(1.5),token);
-                    if(!string.IsNullOrEmpty(entry.HostName)&&entry.HostName!=target.ToString())name=entry.HostName;
+                    try
+                    {
+                        var entry=await Dns.GetHostEntryAsync(target).WaitAsync(TimeSpan.FromSeconds(1.5),token);
+                        if(!string.IsNullOrEmpty(entry.HostName)&&entry.HostName!=target.ToString())name=entry.HostName;
+                    }
+                    catch(Exception error)when(error is SocketException or TimeoutException or ArgumentException){}
                 }
-                catch(Exception error)when(error is SocketException or TimeoutException or ArgumentException){}
                 found.Add((target.ToString(),mac,name));
             }
             finally{gate.Release();}

@@ -24,12 +24,12 @@ internal static class MaintenanceStartup
     internal static string RegistryId(string hive,RegistryView view,string path,string name)=>path==Maintenance.RunPath?Maintenance.StartupId(hive,view,name):"startup:"+Maintenance.Id(hive+"/"+view+"/"+path,name);
     internal static string FileId(string path)=>"startup-file:"+Maintenance.Id("file",Path.GetFullPath(path).ToUpperInvariant());
     internal static string TaskId(string path)=>"startup-task:"+Maintenance.Id("task",path.ToUpperInvariant());
-    static IEnumerable<(string Path,string Scope)> Folders()
+    internal static IEnumerable<(string Path,string Scope)> Folders()
     {
         yield return (Environment.GetFolderPath(Environment.SpecialFolder.Startup),"Current user");
         yield return (Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),"All users");
     }
-    static bool ReadError(Exception error)=>error is IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
+    internal static bool ReadError(Exception error)=>error is IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
     internal static MaintenanceRow[] Read(Dictionary<string,MaintenanceUndo> undo,CancellationToken cancel)
     {
 #if DEBUG
@@ -351,7 +351,7 @@ internal static class MaintenanceStartup
                 CanChange=automatic,Location=binary,LocationKind="file"},Missing(binary)));
         }
     }
-    static string ServiceExecutable(string image)
+    internal static string ServiceExecutable(string image)
     {
         image=Environment.ExpandEnvironmentVariables(image?.Trim()??"");
         if(image.StartsWith('"')){int end=image.IndexOf('"',1);return end>1?image[1..end]:"";}
@@ -361,7 +361,7 @@ internal static class MaintenanceStartup
         else if(path.StartsWith(@"\??\",StringComparison.Ordinal))path=path[4..];
         return path;
     }
-    static string Approval(RegistryKey root,string group,string name)
+    internal static string Approval(RegistryKey root,string group,string name)
     {
         using var approved=root.OpenSubKey(ApprovedPath+group);
         return approved?.GetValue(name) is byte[] bytes?State(bytes):"Enabled";
@@ -479,7 +479,7 @@ internal static class MaintenanceStartup
         xml.Root.Element(ns+"Settings")?.Element(ns+"Enabled")?.Remove();
         return Maintenance.Id("task-definition",xml.ToString(SaveOptions.DisableFormatting));
     }
-    static bool Relevant(dynamic task,TaskSession com,out string label)
+    internal static bool Relevant(dynamic task,TaskSession com,out string label)
     {
         dynamic definition=com.Own(task.Definition),triggers=com.Own(definition.Triggers);var kinds=new HashSet<string>();
         for(int i=1;i<=(int)triggers.Count;i++){dynamic trigger=com.Own(triggers[i]);int type=trigger.Type;if(type==8)kinds.Add("At startup");if(type==9)kinds.Add("At logon");}

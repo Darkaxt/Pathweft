@@ -7,6 +7,7 @@ NET2a (Traffic Monitor, Protect, Log) is stage S116 and owns NET-14..22 (section
 own NET-23..38 (sections 3b-3e).
 NET2-NET5 receive S-numbers when each is planned. This file is the authority for the
 NET requirements, as docs/index-service/SPEC.md is for IDX.
+NET-80 to NET-99 (alerts, recording, filters, modes; S247) are in [NETWORK-PARITY.md](NETWORK-PARITY.md).
 Research and evidence: [research/NETWORK-MONITOR-RESEARCH.md](research/NETWORK-MONITOR-RESEARCH.md).
 
 ## 1. Intent

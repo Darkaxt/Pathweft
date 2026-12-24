@@ -142,6 +142,7 @@ internal sealed record NetworkGap(DateTimeOffset Start, DateTimeOffset End, stri
         "lost_events" => "events lost",
         "sleep" => "sleep",
         "clock_change" => "clock change",
+        "cleared" => "cleared",
         _ => reason
     };
 }

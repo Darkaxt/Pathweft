@@ -672,6 +672,30 @@
           </StackPanel>
         </Border>
 
+        <!-- Internet: Network alerts -->
+        <Border x:Name="NetworkAlertsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Network alerts" Style="{StaticResource H}"/>
+            <ContentControl x:Name="NetworkAlertsHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Internet: Network recording -->
+        <Border x:Name="NetworkRecordingCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Network recording" Style="{StaticResource H}"/>
+            <ContentControl x:Name="NetworkRecordingHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Internet: Network protect -->
+        <Border x:Name="NetworkProtectCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Network protect" Style="{StaticResource H}"/>
+            <ContentControl x:Name="NetworkProtectHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
         <!-- General: Notices -->
         <Border x:Name="NoticesCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>

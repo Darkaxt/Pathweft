@@ -58,7 +58,7 @@ public partial class MainWindow
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WarmSampler178();await VerifyTimeline29(root,check);await VerifyMarkers178(root,check);await VerifyRedesign179(root,check);await VerifyRedesign180(root,check);await VerifyRedesign181(root,check);return;
         }
-        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await EveryPart(check,c=>VerifyNetwork106(root,c));return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await EveryPart(check,[c=>VerifyNetwork106(root,c),..NetworkParityParts(root)]);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="thermals"){await EveryPart(check,c=>VerifyThermals194(root,c));return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="lights"){await VerifyLights236(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="automations"){await VerifyAutomations232(root,check);return;}
