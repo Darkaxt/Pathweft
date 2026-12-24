@@ -21,6 +21,8 @@ is recorded in SPEC.md.
 | IS13 name garbage in status | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"); found by the IS11 part-2 check: names freed from the shared part are not observable | IDX-10 (bounded while running, observable) | Unit tests and release build through the gate; installed `status` after Pathweft's release |
 | IS14 growing files | Pathweft thread request 2026-12-24: a followed folder's size stays behind while a file in it grows | IDX-03 (growing files) | Unit tests and release build through the gate; private console instance on a folder with growing files; installed service after Pathweft's release |
 | IS15 changes during a rescan | Found by the installed check of IS14 (2026-12-24): while a followed root is rescanned, no change shows until the scan ends | IDX-03 (live changes, growing files) | Unit tests and release build through the gate; private console instance; installed service after Pathweft's release |
+| IS16 archive contents | Owner request 2026-12-24: files inside zip, 7z and rar archives searchable, with their stored checksums and times. Local volumes and the Google Drive root; worker and search window by the Pathweft thread | IDX-22..25 | Unit tests and release build through the gate; private console instance with the reference lister; query times with and without archives; installed service after Pathweft's release |
+| IS17 archives on Google Drive | Measure on a few files how much a listing downloads, then turn it on as a paced pass after the local volumes (owner decision 2026-12-24) | IDX-22 (Google Drive) | Measured download per archive; installed service |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -41,8 +43,10 @@ is recorded in SPEC.md.
 | IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
-| IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); read-only check after the owner installs |
+| IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274 (v1.1.274 = 320a888); read-only check after the owner installs |
+| IS16 | ACTIVE (built and verified; the check of the installed service, its folder permissions included, and Pathweft's worker remain) | – | – | IS16 record below |
+| IS17 | PLANNED (after IS16) | – | – | – |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
@@ -104,6 +108,11 @@ growing after 15 minutes. That the size is exact within 30 s of the last
 growth rests on the unit test. Growth on another cloud drive and on a network share
 was not measured.
 
+Installed check (1.1.272, read-only, 2026-12-24): on Google Drive the 40 files
+changed last were compared with folder listings for a minute. 36 had their exact
+size. Four were growing, by 0.4 MB a second each; the index took up their new
+size every 25 to 35 s and was at most 12 MB behind. None closed meanwhile.
+
 ## IS15 record (2026-12-24): changes during a rescan
 
 Cause: a root's worker thread ran the scan itself, so notifications, growing
@@ -139,3 +148,58 @@ new tree took over, both changes were still right. Rescan time did not differ
 
 Not verified: a cloud drive or a network share, and the installed service.
 Growth without a notification during a rescan rests on the unit test.
+
+## IS16 record (2026-12-24): archive contents
+
+Source: `archives.rs` (queue, leases, commit, packed store, the in-memory store
+queries search), `query.rs` (`archives` modes, `crc32:`, `blake2sp:`, entry
+hits), the archive ops in `pipe.rs`, and `pwindex archives` with a reference zip
+lister. The pass over the name index is shared with the content index.
+
+Rulings:
+- a folder root is refused unless Windows reports its drive to the caller as a
+  fixed or removable disk - this keeps out network shares and Tresorit without
+  naming a drive letter - costs a cloud drive that presents itself as a network
+  drive;
+- an archive answers only while the name index has it at its path - a renamed
+  or moved one is quiet until the next reconcile, which such a search brings
+  forward (at most every 5 s);
+- paths deeper than 200 folders keep the rest as one name - they are still found
+  by name and path.
+
+Review Focus: an archive the caller may not read (dropped, unit test); a worker
+that dies mid-listing; an archive replaced while it is read; a service killed
+with listings committed; a name search with `hide` while a million entries are
+loaded.
+
+Gate (ticket a4e6245d, renewed from dce58844): attempt 1 failed to compile
+(rusqlite is built without its statement cache) and attempt 3 failed on two
+wrong expectations in the new tests; attempt 5 unit tests (63 library, 66
+service, 3 ignored) and attempt 6 release build passed.
+
+Split afterwards for the audit's size limits, by moving code only: `archives.rs`
+into the store, `archives/entries.rs` and `archives/memory.rs`; `query.rs` gave
+up `query/archives.rs` and `query/dates.rs`. The unit tests ran again; the end to
+end run below is from before the split.
+
+End to end (release build, private console instance over 1.55 million files,
+reference lister, a million entries of real zip files):
+- 150 random zips (21,515 entries) compared with Python's zipfile by stored path,
+  size and checksum: no difference. 40 of 40 `crc32:` lookups found their entry.
+- 7z and rar files were handed out too and ended `unreadable`, as the reference
+  lister reads only zip; nothing was handed out twice.
+- The service was killed and started again: same answers to three searches, ready
+  after 2.7 s, entries loaded in 2.2 s.
+- In the service, best of three medians of 30 runs, in ms:
+
+| Search | `hide` before | `hide` after | `include` | `only` |
+|---|---|---|---|---|
+| `readme` | 14.2 | 12.1 | 28.3 | 20.9 |
+| `*.dll` | 20.6 | 18.6 | 40.7 | 20.5 |
+| `data ext:txt` | 14.0 | 12.5 | 32.3 | 16.3 |
+| `path:mod` | 59.3 | 48.5 | 146.5 | 61.6 |
+| `size:>1mb` | 4.2 | 4.4 | 14.0 | 8.2 |
+
+Not verified: a worker that lists 7z and rar; an archive scope on Google Drive
+(IS17); a real Tresorit root (the refusal is tested with a network path only);
+the installed service and its folder's permissions.

@@ -14,7 +14,7 @@ use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::{last_error, wide, CreateDirectoryW};
 use pathweft_index::protocol::{ContentChunk, ContentScope, ContentScopeStatus, ContentStatus, Stamp};
 use pathweft_index::query::{self, StoreRef};
-use pathweft_index::store::Store;
+use pathweft_index::store::{Rec, Store};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
@@ -122,18 +122,18 @@ pub fn under(path: &str, dir: &str) -> bool {
     p.len() > d.len() && p.starts_with(d.as_str()) && p.as_bytes()[d.len()] == b'\\'
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a == b || fold(a) == fold(b)
 }
 
 /// `[lo, hi)` bounds of the folded keys of everything below `dir`: the keys
 /// that start with `fold(dir) + "\"` (`]` follows `\` in byte order).
-fn below(dir: &str) -> (String, String) {
+pub fn below(dir: &str) -> (String, String) {
     let d = fold(dir);
     (format!("{d}\\"), format!("{d}]"))
 }
 
-fn extension(path: &str) -> String {
+pub fn extension(path: &str) -> String {
     let name = path.rsplit('\\').next().unwrap_or("");
     name.rfind('.').map(|i| name[i + 1..].to_lowercase()).unwrap_or_default()
 }
@@ -262,7 +262,7 @@ impl ContentStore {
     fn scopes_in(conn: &Connection) -> Result<Vec<ContentScope>, String> {
         let mut st = conn.prepare("SELECT path, added, reconciled, error FROM scopes ORDER BY path").map_err(db)?;
         let v = st
-            .query_map([], |r| Ok(ContentScope { path: r.get(0)?, added: r.get::<_, i64>(1)? as u64, reconciled: r.get::<_, i64>(2)? as u64, error: r.get(3)? }))
+            .query_map([], |r| Ok(ContentScope { path: r.get(0)?, added: r.get::<_, i64>(1)? as u64, reconciled: r.get::<_, i64>(2)? as u64, error: r.get(3)?, paused: None }))
             .map_err(db)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
@@ -700,9 +700,14 @@ fn protect_existing(dir: &Path, sd: &LocalSd) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the store in `dir`, creating the folder (protected for the service).
-/// With `protect`, a folder that already exists gets the protected DACL too.
 pub fn open_dir(dir: &Path, protect: bool) -> Result<ContentStore, String> {
+    prepare_dir(dir, protect)?;
+    ContentStore::open(Some(dir))
+}
+
+/// Creates a data folder (protected for the service). With `protect`, a
+/// folder that already exists gets the protected DACL too.
+pub fn prepare_dir(dir: &Path, protect: bool) -> Result<(), String> {
     let sd = if protect { Some(LocalSd::from_sddl(CONTENT_SDDL).ok_or("bad content folder descriptor")?) } else { None };
     if !dir.exists() {
         if let Some(parent) = dir.parent() {
@@ -720,7 +725,7 @@ pub fn open_dir(dir: &Path, protect: bool) -> Result<ContentStore, String> {
     } else if let Some(sd) = &sd {
         protect_existing(dir, sd)?;
     }
-    ContentStore::open(Some(dir))
+    Ok(())
 }
 
 /// Whether a slot's store can answer for its files: it has a tree, even if
@@ -730,7 +735,7 @@ fn ready(slot: &Slot) -> bool {
 }
 
 /// The most specific store whose root is `path` or above it.
-fn covering<'a>(slots: &'a [Arc<Slot>], path: &str) -> Option<&'a Arc<Slot>> {
+pub fn covering<'a>(slots: &'a [Arc<Slot>], path: &str) -> Option<&'a Arc<Slot>> {
     slots.iter().filter(|s| same(path, s.name.trim_end_matches('\\')) || under(path, s.name.trim_end_matches('\\'))).max_by_key(|s| s.name.len())
 }
 
@@ -766,19 +771,20 @@ fn scope_of(st: &Store, r: u32, tops: &HashMap<u32, usize>) -> Option<usize> {
     None
 }
 
-/// The name index's view of every scope in one store, in one pass over its
-/// records (IDX-16). Records each listed file in `hints`.
-fn store_listings(sr: &StoreRef, scopes: &[String], hints: &mut Hints) -> Vec<Result<Listing, String>> {
-    let mut out: Vec<Result<Listing, String>> = Vec::with_capacity(scopes.len());
+/// Gives `each` every file of one store that is below one of `scopes` and
+/// whose name `wanted` accepts, with the scope's position, in one pass over
+/// the records (IDX-16). Returns, per scope, why it has no listing.
+pub fn visit(sr: &StoreRef, scopes: &[String], wanted: impl Fn(&str) -> bool, mut each: impl FnMut(usize, u32, &Rec, &str)) -> Vec<Result<(), String>> {
+    let mut out: Vec<Result<(), String>> = Vec::with_capacity(scopes.len());
     let mut tops: HashMap<u32, usize> = HashMap::new();
     for (i, found) in query::resolve_paths(std::slice::from_ref(sr), scopes, true).into_iter().enumerate() {
         out.push(match found {
             None => Err("the folder is not in the index".into()),
             Some((_, rec)) => match tops.get(&rec) {
-                Some(&j) => Err(format!("the same folder as the content scope {}", scopes[j])),
+                Some(&j) => Err(format!("the same folder as the scope {}", scopes[j])),
                 None => {
                     tops.insert(rec, i);
-                    Ok(Vec::new())
+                    Ok(())
                 }
             },
         });
@@ -794,16 +800,12 @@ fn store_listings(sr: &StoreRef, scopes: &[String], hints: &mut Hints) -> Vec<Re
         let end = (start + query::CHUNK).min(st.recs.len());
         for r in start as u32..end as u32 {
             let x = &st.recs[r as usize];
-            if !x.live() || x.is_dir() {
+            if !x.live() || x.is_dir() || !wanted(st.name(r)) {
                 continue;
             }
             let Some(i) = scope_of(&st, r, &tops) else { continue };
-            if !st.full_path(r, &mut path) {
-                continue;
-            }
-            hints.insert(hint_key(&path), (sr.slot, r));
-            if let Ok(v) = &mut out[i] {
-                v.push((path.clone(), x.size, x.mtime));
+            if st.full_path(r, &mut path) {
+                each(i, r, x, &path);
             }
         }
         if end <= start {
@@ -814,10 +816,20 @@ fn store_listings(sr: &StoreRef, scopes: &[String], hints: &mut Hints) -> Vec<Re
     out
 }
 
-/// The name index's view of each scope: one pass per store, for all of
-/// that store's scopes.
-fn listings(scopes: &[String], slots: &[Arc<Slot>], refs: &[StoreRef], hints: &mut Hints) -> Vec<Result<Listing, String>> {
-    let mut out: Vec<Result<Listing, String>> = scopes.iter().map(|_| Err(String::new())).collect();
+/// The files of every scope in one store; records each in `hints`.
+fn store_listings(sr: &StoreRef, scopes: &[String], hints: &mut Hints) -> Vec<Result<Listing, String>> {
+    let mut lists: Vec<Listing> = scopes.iter().map(|_| Vec::new()).collect();
+    let tops = visit(sr, scopes, |_| true, |i, r, rec, path| {
+        hints.insert(hint_key(path), (sr.slot, r));
+        lists[i].push((path.to_string(), rec.size, rec.mtime));
+    });
+    tops.into_iter().zip(lists).map(|(t, l)| t.map(|()| l)).collect()
+}
+
+/// The name index's view of each scope: `list` is called once per store, with
+/// all of that store's scopes.
+pub fn listings<T>(scopes: &[String], slots: &[Arc<Slot>], refs: &[StoreRef], mut list: impl FnMut(&StoreRef, &[String]) -> Vec<Result<T, String>>) -> Vec<Result<T, String>> {
+    let mut out: Vec<Result<T, String>> = scopes.iter().map(|_| Err(String::new())).collect();
     let mut by_store: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, scope) in scopes.iter().enumerate() {
         let Some(slot) = covering(slots, scope) else {
@@ -835,7 +847,7 @@ fn listings(scopes: &[String], slots: &[Arc<Slot>], refs: &[StoreRef], hints: &m
     for (slot, idx) in by_store {
         let Some(sr) = refs.iter().find(|r| r.slot == slot) else { continue };
         let paths: Vec<String> = idx.iter().map(|&i| scopes[i].clone()).collect();
-        for (i, l) in idx.into_iter().zip(store_listings(sr, &paths, hints)) {
+        for (i, l) in idx.into_iter().zip(list(sr, &paths)) {
             out[i] = l;
         }
     }
@@ -854,7 +866,7 @@ pub fn reconcile_all(svc: &Service) {
     let (slots, refs) = svc.snapshot();
     let paths: Vec<String> = scopes.into_iter().map(|s| s.path).collect();
     let mut fresh = Hints::new();
-    let lists = listings(&paths, &slots, &refs, &mut fresh);
+    let lists = listings(&paths, &slots, &refs, |sr, p| store_listings(sr, p, &mut fresh));
     *hints().lock().unwrap_or_else(PoisonError::into_inner) = fresh;
     for (path, listing) in paths.iter().zip(lists) {
         if let Err(e) = store.reconcile(path, listing) {
@@ -867,7 +879,7 @@ pub fn reconcile_all(svc: &Service) {
 const READY_CHECK: Duration = Duration::from_secs(2);
 
 /// The stores that can answer now.
-fn ready_slots(svc: &Service) -> Vec<usize> {
+pub fn ready_slots(svc: &Service) -> Vec<usize> {
     svc.all().iter().filter(|s| ready(s)).map(|s| s.id).collect()
 }
 

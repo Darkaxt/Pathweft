@@ -91,6 +91,7 @@ fn service() -> Arc<Service> {
         folders: false,
         persist_config: false,
         content_dir: None,
+        archive_dir: None,
         protect_content: false,
         folder_cache: None,
         kinds_cache: None,

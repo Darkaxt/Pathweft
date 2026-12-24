@@ -360,7 +360,8 @@ impl Store {
         }
         let items: &[u32] = if deep.is_empty() { &chain[..n] } else { &deep };
         for (i, &c) in items.iter().rev().enumerate() {
-            if i > 0 {
+            // An unnamed root (the archive store) adds no separator.
+            if i > 0 && !out.is_empty() {
                 out.push('\\');
             }
             out.push_str(self.name(c));

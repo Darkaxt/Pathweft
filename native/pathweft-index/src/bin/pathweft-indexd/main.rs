@@ -3,7 +3,7 @@
 //! ```text
 //! pathweft-indexd service                      run under the service control manager
 //! pathweft-indexd console [--pipe NAME] [--volumes C:,D:] [--no-folders]
-//!                         [--config PATH] [--content-dir PATH] [--exit-after SECONDS]
+//!                         [--config PATH] [--content-dir PATH] [--archive-dir PATH] [--exit-after SECONDS]
 //! pathweft-indexd install [--allow SID]...     register in place and start (elevated)
 //! pathweft-indexd stop                         stop and wait for exit (elevated)
 //! pathweft-indexd uninstall [--purge]          stop and remove (elevated)
@@ -58,6 +58,8 @@ mod heap_count {
 mod log;
 #[cfg(windows)]
 mod config;
+#[cfg(windows)]
+mod archives;
 #[cfg(windows)]
 mod content;
 #[cfg(windows)]
@@ -116,6 +118,7 @@ fn console(args: &[String]) -> Result<(), String> {
     // A console instance has a content index only when asked, in a folder
     // its user can write.
     opts.content_dir = value(args, "--content-dir").map(PathBuf::from);
+    opts.archive_dir = value(args, "--archive-dir").map(PathBuf::from);
     opts.protect_content = false;
     // Saved folder indexes (IDX-20) likewise only when asked.
     opts.folder_cache = value(args, "--folder-cache").map(PathBuf::from);

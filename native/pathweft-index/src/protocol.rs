@@ -1,4 +1,4 @@
-//! Pipe protocol, version 2 (version 1 plus the content index ops).
+//! Pipe protocol, version 3 (version 1 plus the content index and archive ops).
 //!
 //! Every message is a frame: a 4-byte little-endian payload length followed by
 //! that many bytes of UTF-8 JSON. The client sends one `Request` per frame and
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\PathweftIndex";
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME: usize = 64 << 20;
 pub const MAX_COUNT: u32 = 100_000;
 /// Deepest query page start the service accepts.
@@ -63,6 +63,83 @@ pub enum Request {
     },
     ContentState { folder: String },
     ContentStatus,
+    ArchiveScopeAdd { path: String },
+    ArchiveScopeRemove { path: String },
+    ArchiveScopePause { path: String, paused: bool },
+    ArchiveScopes,
+    ArchiveNext {
+        #[serde(default)]
+        count: u32,
+        #[serde(default)]
+        version: u32,
+    },
+    ArchiveBegin {
+        id: i64,
+        lease: String,
+        #[serde(default)]
+        version: u32,
+        read: Stamp,
+    },
+    ArchivePut { id: i64, lease: String, seq: u32, entries: Vec<ArchiveEntry> },
+    ArchiveCommit(ArchiveCommit),
+    ArchiveState { folder: String },
+    ArchiveStatus,
+}
+
+/// Ends the listing of one archive (SPEC IDX-23).
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct ArchiveCommit {
+    pub id: i64,
+    pub lease: String,
+    pub batches: u32,
+    pub after: Stamp,
+    /// `complete`, `partial`, `truncated`, `names_encrypted`, `unreadable` or `busy`.
+    pub outcome: String,
+    pub skipped: u64,
+    pub error: Option<String>,
+}
+
+/// A checksum an archive stores for an entry: `crc32` or `blake2sp`, in hex.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct ArchiveSum {
+    pub algo: String,
+    pub value: String,
+}
+
+/// One entry of an archive, as the worker lists it (SPEC IDX-23).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct ArchiveEntry {
+    /// The path exactly as stored in the archive.
+    pub stored: String,
+    /// The path for searching; `stored` with backslashes when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
+    pub size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub packed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sum: Option<ArchiveSum>,
+    /// FILETIME, 0 unknown; the stored wall-clock time when `zone` is `local`.
+    pub modified: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// `encrypted`, `link`, `unsafe`, `duplicate`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+}
+
+/// Whether a query looks inside archives (SPEC IDX-24).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveMode {
+    #[default]
+    Hide,
+    Include,
+    Only,
 }
 
 /// A file's size and modified time (UTC FILETIME, 0 unknown) as the worker saw it.
@@ -86,6 +163,9 @@ pub struct ContentScope {
     pub added: u64,
     pub reconciled: u64,
     pub error: Option<String>,
+    /// Archive scopes only: nothing is handed out while paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -138,6 +218,8 @@ pub struct QueryRequest {
     pub visible_only: bool,
     /// With `content:` terms: up to this many matching locations per hit.
     pub locations: u32,
+    /// Entries inside archives: hidden, included or the only results.
+    pub archives: ArchiveMode,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -154,6 +236,9 @@ pub struct Hit {
     /// Matching content locations, when the query asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locations: Option<Vec<serde_json::Value>>,
+    /// For an entry inside an archive: the archive and what it stores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<serde_json::Value>,
 }
 
 fn visible_default() -> bool {
@@ -278,6 +363,21 @@ pub struct Response {
     pub files: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<ContentStatus>,
+    /// `archive_next` work items, `archive_state` entries or `archive_status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archives: Option<serde_json::Value>,
+    /// `archive_begin`: what the service accepts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<serde_json::Value>,
+    /// `archive_put`: entries accepted so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<u64>,
+    /// `archive_commit`: the archive's state now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// `archive_next` with nothing to hand out: seconds until something is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
 }
 
 impl Response {
