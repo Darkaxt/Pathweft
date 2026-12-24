@@ -133,10 +133,6 @@ return {
       const res = await pw.get(url.href);
       c.checkRes(res, "toplik.pl", r => />\s*Plik nie istnieje/i.test(r.text));
       const name = c.clean(res.text.match(/<h4[^>]*>\s*([^<]+?)\s*<\/h4>/)?.[1]);
-      const stream = res.text.match(/<source src="(https?:\/\/[^"]+)" type="video\/mp4"/)?.[1];
-      if (stream) {
-        return { url: stream.replace("?preview=1", "").replace("&preview=1", ""), headers: { Referer: res.url }, connections: 1, name };
-      }
       const form = pw.forms(res.text).find(f => c.hasField(f, "csrf_token"));
       const key = res.text.match(/class="cf-turnstile"\s+data-sitekey="([^"]+)"/)?.[1];
       if (!form || !key) throw pw.error(name ? "toplik.pl did not give a download link" : "toplik.pl did not answer as expected");
@@ -184,6 +180,7 @@ return {
       const r2 = await c.submitForm(f2, r1.url, { headers: { Origin: url.origin, Referer: r1.url } });
       const csrf = r2.text.match(/name="csrf-token" content="([^"]+)"/)?.[1];
       if (!csrf) throw pw.error("upload.city did not give a download link");
+      await c.waitSeconds(r2.text.match(/(\d{1,2})\s*<\/span>\s*Seconds/)?.[1], "upload.city");
       pw.setCookie(r2.url, "rqf", fid);
       const r3 = await pw.post(`${url.origin}/${fid}/file/generate`, [], {
         headers: { Origin: url.origin, "X-Csrf-Token": csrf, Accept: "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest", Referer: r2.url },
@@ -220,7 +217,8 @@ return {
       const csrf = res.text.match(/const csrfToken = "([^"]+)/)?.[1];
       const key = c.siteKey(res.text, "recaptcha2");
       if (!csrf || !key) throw pw.error("uploadcafe.com did not give a download link");
-      const tok = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url });
+      const timer = res.text.match(/id="timer-display"[^>]*>\s*(\d{1,2})/)?.[1];
+      const tok = await c.captchaAndWait(timer, { kind: "recaptcha2", siteKey: key, page: res.url }, "uploadcafe.com");
       const vr = await pw.post(`${url.origin}/download/${fid}/verify`, null, {
         json: { "cf-turnstile-response": tok, "g-recaptcha-response": tok, "h-captcha-response": tok },
         headers: { "x-csrf-token": csrf, Referer: res.url },

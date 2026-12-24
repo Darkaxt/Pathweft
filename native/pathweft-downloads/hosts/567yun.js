@@ -44,6 +44,14 @@ host({
       c.checkStatus(res);
     }
     const sign = res.text.match(/sign=([a-f0-9]+)/)?.[1];
+    const xhr = { "X-Requested-With": "XMLHttpRequest", Referer: res.url };
+    let time; try { time = JSON.parse((await pw.get(`${url.origin}/ajax.php?action=load_time`, { headers: xhr })).text).waittime; } catch {}
+    if (!(Number(time) >= 0)) throw pw.error("567yun did not give a download link");
+    if (Number(time) >= 180) throw pw.retry(Number(time), "Download limit reached");
+    if (Number(time) > 0) await pw.wait(Number(time), "567yun free download wait");
+    const code = await pw.captcha({ kind: "image", image: `${url.origin}/imagecode.php`, page: res.url });
+    const checked = await pw.post(`${url.origin}/ajax.php`, { action: "check_code", code }, { headers: xhr });
+    if (/^false$/i.test(checked.text.trim())) throw pw.error("Wrong CAPTCHA");
     const form = { action: "load_down_addr10", file_id: id };
     if (sign) form.sign = sign;
     const ajax = await pw.post(`${url.origin}/ajax.php`, form, {

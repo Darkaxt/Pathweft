@@ -61,7 +61,7 @@ host({
     if (data.remainingDelay != null) throw pw.retry(Number(data.remainingDelay), "Download limit reached");
     if (!data.downloadToken) throw pw.error("Fikper did not give a download link");
 
-    const token = await pw.captcha({ kind: "recaptcha2", siteKey: RECAPTCHA_KEY, page: "https://fikper.com/" });
+    const token = await c.waitAndCaptcha(Number(data.delayTime ?? 0) / 1000, { kind: "recaptcha2", siteKey: RECAPTCHA_KEY, page: "https://fikper.com/" }, "Fikper free download wait");
     const dlRes = await pw.post(API, null, {
       json: {
         captchaType: "recaptcha2",

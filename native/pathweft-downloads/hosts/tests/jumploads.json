@@ -1,15 +1,96 @@
 [
-  { "name": "takes", "call": "takes", "url": "https://jumploads.com/file/abc123def/sample-zip", "result": true },
-  { "name": "list", "call": "list", "url": "https://jumploads.com/file/abc123def/sample-zip",
-    "web": [{ "method": "GET", "url": "https://jumploads.com/file/abc123def/sample-zip", "text": "<h2 class=\"filename\">sample.zip</h2><h2 class=\"filesize\">4 MB</h2>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 4194304, "gone": false }] } },
-  { "name": "direct", "call": "direct", "url": "https://jumploads.com/file/abc123def/sample-zip",
-    "web": [{ "method": "GET", "url": "https://jumploads.com/file/abc123def/sample-zip", "text": "<h2 class=\"filename\">sample.zip</h2><div data-srv=\"https://dl1.jumploads.com/\" data-dl=\"tok99\"></div>" }],
-    "result": { "url": "https://dl1.jumploads.com/download.php?accesstoken=tok99", "name": "sample.zip", "connections": 1 } },
-  { "name": "gone", "call": "direct", "url": "https://jumploads.com/file/missing01",
-    "web": [{ "method": "GET", "url": "https://jumploads.com/file/missing01", "text": "<p>The file you are trying to download is no longer available</p>" }],
-    "error": { "kind": "gone" } },
-  { "name": "unknown", "call": "direct", "url": "https://jumploads.com/file/abc123def",
-    "web": [{ "method": "GET", "url": "https://jumploads.com/file/abc123def", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "jumploads.com did not answer as expected" } }
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://jumploads.com/file/abc123def/sample-zip",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://jumploads.com/file/abc123def/sample-zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://jumploads.com/file/abc123def/sample-zip",
+        "text": "<h2 class=\"filename\">sample.zip</h2><h2 class=\"filesize\">4 MB</h2>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://jumploads.com/file/abc123def/sample-zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://jumploads.com/file/abc123def/sample-zip",
+        "text": "<h2 class=\"filename\">sample.zip</h2><div data-srv=\"https://dl1.jumploads.com/\" data-dl=\"tok99\"></div><span id=\"freetimer\">30</span>"
+      },
+      {
+        "method": "POST",
+        "url": "https://jumploads.com/captcha/php/check_captcha.php",
+        "form": {
+          "captcha_code": "AB12",
+          "token": "tok99"
+        },
+        "text": "code_match"
+      }
+    ],
+    "result": {
+      "url": "https://dl1.jumploads.com/download.php?accesstoken=tok99",
+      "name": "sample.zip",
+      "connections": 1
+    },
+    "captcha": "AB12",
+    "waits": [
+      30
+    ],
+    "captchas": [
+      {
+        "kind": "image",
+        "image": "https://jumploads.com/captcha/php/captcha.php"
+      }
+    ]
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://jumploads.com/file/missing01",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://jumploads.com/file/missing01",
+        "text": "<p>The file you are trying to download is no longer available</p>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://jumploads.com/file/abc123def",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://jumploads.com/file/abc123def",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "jumploads.com did not answer as expected"
+    }
+  }
 ]

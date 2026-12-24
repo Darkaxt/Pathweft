@@ -1,19 +1,96 @@
 [
-  { "name": "takes", "call": "takes", "url": "https://windfiles.com/share/abc123def45678", "result": true },
-  { "name": "list", "call": "list", "url": "https://windfiles.com/share/abc123def45678",
-    "web": [{ "method": "GET", "url": "https://windfiles.com/share/abc123def45678", "text": "<th>File Name</th><th class=\"encn\">dmRwc29oMX1scw==</th><th>File Size</th><th>5 MB</th>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
-  { "name": "direct", "call": "direct", "url": "https://windfiles.com/share/abc123def45678",
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://windfiles.com/share/abc123def45678",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://windfiles.com/share/abc123def45678",
     "web": [
-      { "method": "GET", "url": "https://windfiles.com/share/abc123def45678", "text": "<th>File Name</th><th class=\"encn\">dmRwc29oMX1scw==</th><a href=\"/download/slow/abc123def45678\">Slow</a>" },
-      { "method": "GET", "url": "https://windfiles.com/download/slow/abc123def45678", "text": "<form method=\"POST\" action=\"/download/jump\"><input type=\"hidden\" name=\"id\" value=\"1\"></form>" },
-      { "method": "POST", "url": "https://windfiles.com/download/jump", "form": { "id": "1" }, "status": 302, "headers": { "location": "https://cdn.windfiles.com/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://windfiles.com/share/abc123def45678",
+        "text": "<th>File Name</th><th class=\"encn\">dmRwc29oMX1scw==</th><th>File Size</th><th>5 MB</th>"
+      }
     ],
-    "result": { "url": "https://cdn.windfiles.com/sample.zip", "name": "sample.zip", "connections": 8 } },
-  { "name": "gone", "call": "direct", "url": "https://windfiles.com/share/missing0000001",
-    "web": [{ "method": "GET", "url": "https://windfiles.com/share/missing0000001", "text": "<div>Share does not exist</div>" }],
-    "error": { "kind": "gone" } },
-  { "name": "unknown", "call": "direct", "url": "https://windfiles.com/share/abc123def45678",
-    "web": [{ "method": "GET", "url": "https://windfiles.com/share/abc123def45678", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "windfiles.com did not answer as expected" } }
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://windfiles.com/share/abc123def45678",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://windfiles.com/share/abc123def45678",
+        "text": "<th>File Name</th><th class=\"encn\">dmRwc29oMX1scw==</th><a href=\"/download/slow/abc123def45678\">Slow</a><script>const counterTime = 15;</script>"
+      },
+      {
+        "method": "GET",
+        "url": "https://windfiles.com/download/slow/abc123def45678",
+        "text": "<form method=\"POST\" action=\"/download/jump\"><input type=\"hidden\" name=\"id\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://windfiles.com/download/jump",
+        "form": {
+          "id": "1"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.windfiles.com/sample.zip"
+        }
+      }
+    ],
+    "result": {
+      "url": "https://cdn.windfiles.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    },
+    "waits": [
+      15
+    ]
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://windfiles.com/share/missing0000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://windfiles.com/share/missing0000001",
+        "text": "<div>Share does not exist</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://windfiles.com/share/abc123def45678",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://windfiles.com/share/abc123def45678",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "windfiles.com did not answer as expected"
+    }
+  }
 ]

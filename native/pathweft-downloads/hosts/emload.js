@@ -39,6 +39,14 @@ host({
     const srv = res.text.match(/freeaccess="(http[^"]+)/)?.[1] ?? res.text.match(/data-srv="(http[^"]+)/)?.[1];
     const tok = res.text.match(/freetoken="([^"]+)/)?.[1] ?? res.text.match(/data-dl="([^"]+)/)?.[1];
     if (!srv || !tok) throw pw.error(name ? "emload.com did not give a download link" : "emload.com did not answer as expected");
+    const uid = res.text.match(/uid\s*=\s*"(\d+)/)?.[1], key = c.siteKey(res.text, "recaptcha2");
+    if (!uid || !key) throw pw.error("emload.com uses a check that Pathweft cannot show");
+    const origin = pw.url(res.url).origin, xhr = { "X-Requested-With": "XMLHttpRequest", Referer: res.url };
+    const delay = (await pw.get(`${origin}/api/${uid}/ddelay?userid=${uid}`, { headers: xhr })).text.match(/\d+/)?.[0];
+    if (!delay) throw pw.error("emload.com did not give a download link");
+    const answer = await c.captchaAndWait(delay, { kind: "recaptcha2", siteKey: key, page: res.url }, "emload.com");
+    const checked = await pw.post(`${origin}/captcha/php/checkGoogleCaptcha.php`, [["response", answer]], { headers: xhr });
+    if (checked.text.trim() !== "1") throw pw.error("Wrong CAPTCHA");
     return { url: `${c.clean(srv)}download.php?accesstoken=${c.clean(tok)}`, headers: { Referer: res.url }, connections: 1, name };
   },
 });

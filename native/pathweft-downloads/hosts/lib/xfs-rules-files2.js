@@ -337,7 +337,6 @@ return {
       const sz = h.match(/<p>\s*size\s*:\s*([0-9.]+(?:\s+|&nbsp;)?(?:KB|MB|GB))/i)?.[1];
       return sz ? { name: b.name, size: pw.size(pw.unescape(sz)) ?? b.size } : b;
     },
-    regexWaittime: () => null,
     getDllink: (h, u, base) => (xfs.findFormDownload2(h) ? null : base(h)),
   },
   "uploady.io": {
@@ -468,6 +467,7 @@ return {
         const r2 = await pw.post(`${url.origin}/api/file/urldown/${id}`, [["captcha", cap], ["token", token]], { headers: hdrs });
         const j2 = xfs.json(r2, "vinovo.to");
         if (String(j2?.status).toLowerCase() !== "ok" || !j2?.url) throw pw.error(j2?.message || "Failed to generate download link");
+        await pw.wait(3, "vinovo.to: 3 s");
         const dl = `${cdn}/download/${j2.url}`;
         return { url: dl.includes("?") ? dl : `${dl}?a=0&r=`, headers: { Referer: res.url }, connections: 8, name };
       }

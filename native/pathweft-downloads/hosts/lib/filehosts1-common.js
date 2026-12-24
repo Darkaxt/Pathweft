@@ -83,4 +83,13 @@ async function waitSeconds(seconds, why, since) {
   if (left > 0) await pw.wait(left, why);
 }
 
-return { row, clean, checkRes, listRes, setField, hasField, formAction, buildGetUrl, submitForm, siteKey, parseJson, waitSeconds };
+// The site's wait and its CAPTCHA together: a short wait runs from the moment the CAPTCHA is asked, a long one comes first.
+async function captchaAndWait(seconds, spec, why) {
+  const wait = Number(seconds) || 0;
+  if (wait > 90) await waitSeconds(wait, why);
+  const since = Date.now(), answer = await pw.captcha(spec);
+  if (wait <= 90) await waitSeconds(wait, why, since);
+  return answer;
+}
+
+return { captchaAndWait, row, clean, checkRes, listRes, setField, hasField, formAction, buildGetUrl, submitForm, siteKey, parseJson, waitSeconds };

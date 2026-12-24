@@ -45,7 +45,10 @@ host({
     if (!fileId2) throw pw.error(name ? "77file.com did not give a download link" : "77file.com did not answer as expected");
     const origin = pw.url(res.url).origin;
     const xhr = { "X-Requested-With": "XMLHttpRequest", Referer: res.url };
-    const code = await pw.captcha({ kind: "image", image: `${origin}/imagecode.php`, page: res.url });
+    const wait = c.parseJson((await pw.get(`${origin}/ajax_new.php?a=1`, { headers: xhr })).text, "77file.com").waittime;
+    if (!(Number(wait) >= 0)) throw pw.error("77file.com did not give a download link");
+    if (Number(wait) > 75) throw pw.retry(Number(wait), "Download limit reached");
+    const code = await c.captchaAndWait(wait, { kind: "image", image: `${origin}/imagecode.php`, page: res.url }, "77file.com");
     const chk = await pw.post(`${origin}/ajax.php`, [["action", "check_code"], ["code", code]], { headers: xhr });
     if (chk.text.trim() === "false") throw pw.error("Wrong CAPTCHA");
     const r2 = await pw.post(`${origin}/ajax.php`, [["action", "load_down_addr1"], ["file_id", fileId2], ["code", code]], { headers: xhr });

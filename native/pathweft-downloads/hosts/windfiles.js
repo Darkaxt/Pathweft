@@ -54,6 +54,7 @@ host({
     }
     const next = res.text.match(/"(\/download\/slow\/[^"]+)/)?.[1];
     if (!next) throw pw.error(name ? "windfiles.com did not give a download link" : "windfiles.com did not answer as expected");
+    await c.waitSeconds(res.text.match(/const counterTime = (\d+);/)?.[1], "windfiles.com");
     const r2 = await pw.get(pw.url(next, res.url).href, { headers: { Referer: res.url } });
     const ipw = r2.text.match(/>\s*(\d+) Mins? (\d+) Second/);
     if (ipw) throw pw.retry(Number(ipw[1]) * 60 + Number(ipw[2]), "Download limit reached");

@@ -1,208 +1,1060 @@
 [
-  { "name": "file-upload.net takes", "call": "takes", "url": "https://www.file-upload.net/download-12345678/sample.zip.html", "result": true },
-  { "name": "file-upload.net list", "call": "list", "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
-    "web": [{ "method": "GET", "url": "https://www.file-upload.net/download-12345678/sample.zip.html", "text": "<title>File-Upload.net - sample.zip</title><label>Dateigröße:</label><span>10 MB</span>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
-  { "name": "file-upload.net direct", "call": "direct", "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
+  {
+    "name": "file-upload.net takes",
+    "call": "takes",
+    "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
+    "result": true
+  },
+  {
+    "name": "file-upload.net list",
+    "call": "list",
+    "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
     "web": [
-      { "method": "GET", "url": "https://www.file-upload.net/download-12345678/sample.zip.html", "text": "<title>File-Upload.net - sample.zip</title><form method=\"POST\" action=\"https://dl1.file-upload.net/download2.php?id=12345678\"><div class=\"g-recaptcha\" data-sitekey=\"FU_KEY\"></div><input type=\"hidden\" name=\"valid\" value=\"1\"></form>" },
-      { "method": "POST", "url": "https://dl1.file-upload.net/download2.php?id=12345678", "form": { "valid": "1", "g-recaptcha-response": "FU_TOK" }, "status": 302, "headers": { "location": "https://cdn.file-upload.net/files/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
+        "text": "<title>File-Upload.net - sample.zip</title><label>Dateigröße:</label><span>10 MB</span>"
+      }
     ],
-    "captcha": "FU_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "FU_KEY", "invisible": true }],
-    "result": { "url": "https://cdn.file-upload.net/files/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "file-upload.net gone", "call": "direct", "url": "https://www.file-upload.net/download-999/missing.zip.html",
-    "web": [{ "method": "GET", "url": "https://www.file-upload.net/download-999/missing.zip.html", "text": "<div class=\"err\">Datei existiert nicht</div>" }],
-    "error": { "kind": "gone" } },
-  { "name": "file-upload.net unknown", "call": "direct", "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
-    "web": [{ "method": "GET", "url": "https://www.file-upload.net/download-12345678/sample.zip.html", "text": "<html><body>Unexpected</body></html>" }],
-    "error": { "kind": "error", "text": "file-upload.net did not answer as expected" } },
-
-  { "name": "mods.to takes", "call": "takes", "url": "https://mods.to/abc123def456", "result": true },
-  { "name": "mods.to list", "call": "list", "url": "https://mods.to/abc123def456",
-    "web": [{ "method": "GET", "url": "https://mods.to/abc123def456", "text": "<h1 class=\"title-5\">sample.zip</h1><span class=\"text-1\">5 MB</span>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
-  { "name": "mods.to direct", "call": "direct", "url": "https://mods.to/abc123def456",
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 10485760,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "file-upload.net direct",
+    "call": "direct",
+    "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
     "web": [
-      { "method": "GET", "url": "https://mods.to/abc123def456", "text": "<h1 class=\"title-5\">sample.zip</h1><input name=\"hash\" value=\"h1\"><div class=\"cf-turnstile\" data-sitekey=\"0xMODSKEY12345\"></div>" },
-      { "method": "GET", "url": "https://mods.to/file/abc123def456?cf-turnstile-response=MT_TOK&hash=h1", "text": "<input name=\"hash\" value=\"h2\">" },
-      { "method": "GET", "url": "https://mods.to/file-download/abc123def456?hash=h2", "text": "<input name=\"hash\" value=\"h3\">" },
-      { "method": "GET", "url": "https://mods.to/start/abc123def456?hash=h3", "text": "<a id=\"download-link\" href=\"https://dl.mods.to/get/sample.zip\">Download</a>" }
+      {
+        "method": "GET",
+        "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
+        "text": "<title>File-Upload.net - sample.zip</title><form method=\"POST\" action=\"https://dl1.file-upload.net/download2.php?id=12345678\"><div class=\"g-recaptcha\" data-sitekey=\"FU_KEY\"></div><input type=\"hidden\" name=\"valid\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://dl1.file-upload.net/download2.php?id=12345678",
+        "form": {
+          "valid": "1",
+          "g-recaptcha-response": "FU_TOK"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.file-upload.net/files/sample.zip"
+        }
+      }
     ],
-    "captcha": "MT_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xMODSKEY12345" }],
-    "result": { "url": "https://dl.mods.to/get/sample.zip", "name": "sample.zip", "connections": 8 } },
-  { "name": "mods.to gone", "call": "direct", "url": "https://mods.to/missing00001",
-    "web": [{ "method": "GET", "url": "https://mods.to/missing00001", "status": 404, "text": "Not Found" }],
-    "error": { "kind": "gone" } },
-  { "name": "mods.to unknown", "call": "direct", "url": "https://mods.to/abc123def456",
-    "web": [{ "method": "GET", "url": "https://mods.to/abc123def456", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "mods.to did not answer as expected" } },
-
-  { "name": "tenfiles.com takes", "call": "takes", "url": "https://tenfiles.info/file/abc123def456", "result": true },
-  { "name": "tenfiles.com list", "call": "list", "url": "https://tenfiles.com/file/abc123def456",
-    "web": [{ "method": "GET", "url": "https://tenfiles.com/file/abc123def456", "text": "<td><!-- <img alt=\"file\" />-->sample.zip</td><th>Size</th><td>2 MB</td>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 2097152, "gone": false }] } },
-  { "name": "tenfiles.com direct", "call": "direct", "url": "https://tenfiles.com/file/abc123def456",
+    "captcha": "FU_TOK",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "FU_KEY",
+        "invisible": true
+      }
+    ],
+    "result": {
+      "url": "https://cdn.file-upload.net/files/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "file-upload.net gone",
+    "call": "direct",
+    "url": "https://www.file-upload.net/download-999/missing.zip.html",
     "web": [
-      { "method": "GET", "url": "https://tenfiles.com/file/abc123def456", "text": "<td><!-- <img alt=\"file\" />-->sample.zip</td>" },
-      { "method": "POST", "url": "https://tenfiles.com/file/abc123def456", "form": { "captcha": "ABCD" }, "status": 302, "headers": { "location": "https://dl.tenfiles.com/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://www.file-upload.net/download-999/missing.zip.html",
+        "text": "<div class=\"err\">Datei existiert nicht</div>"
+      }
     ],
-    "captcha": "ABCD", "captchas": [{ "kind": "image" }],
-    "result": { "url": "https://dl.tenfiles.com/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "tenfiles.com gone", "call": "direct", "url": "https://tenfiles.com/file/dead001",
-    "web": [{ "method": "GET", "url": "https://tenfiles.com/file/dead001", "text": "<p>Attention! This file was removed</p>" }],
-    "error": { "kind": "gone" } },
-  { "name": "tenfiles.com unknown", "call": "direct", "url": "https://tenfiles.com/file/abc123def456",
-    "web": [{ "method": "GET", "url": "https://tenfiles.com/file/abc123def456", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "tenfiles.com did not answer as expected" } },
-
-  { "name": "toplik.pl takes", "call": "takes", "url": "https://toplik.pl/a1b2c3d4/sample.zip", "result": true },
-  { "name": "toplik.pl list", "call": "list", "url": "https://toplik.pl/a1b2c3d4/sample.zip",
-    "web": [{ "method": "GET", "url": "https://toplik.pl/a1b2c3d4/sample.zip", "text": "<h4>sample.zip</h4><span>Rozmiar</span><span>1,5 MB</span>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 1572864, "gone": false }] } },
-  { "name": "toplik.pl direct", "call": "direct", "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "file-upload.net unknown",
+    "call": "direct",
+    "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
     "web": [
-      { "method": "GET", "url": "https://toplik.pl/a1b2c3d4/sample.zip", "text": "<h4>sample.zip</h4><form method=\"POST\" action=\"/dl/a1b2c3d4\"><input type=\"hidden\" name=\"csrf_token\" value=\"tok1\"><div class=\"cf-turnstile\" data-sitekey=\"0xTOPLIKKEY123\"></div></form>" },
-      { "method": "POST", "url": "https://toplik.pl/dl/a1b2c3d4", "form": { "csrf_token": "tok1", "cf-turnstile-response": "TP_TOK" }, "status": 302, "headers": { "location": "https://cdn.toplik.pl/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://www.file-upload.net/download-12345678/sample.zip.html",
+        "text": "<html><body>Unexpected</body></html>"
+      }
     ],
-    "captcha": "TP_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xTOPLIKKEY123" }],
-    "result": { "url": "https://cdn.toplik.pl/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "toplik.pl gone", "call": "direct", "url": "https://toplik.pl/deadbeef",
-    "web": [{ "method": "GET", "url": "https://toplik.pl/deadbeef", "text": "<div>Plik nie istnieje</div>" }],
-    "error": { "kind": "gone" } },
-  { "name": "toplik.pl unknown", "call": "direct", "url": "https://toplik.pl/a1b2c3d4",
-    "web": [{ "method": "GET", "url": "https://toplik.pl/a1b2c3d4", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "toplik.pl did not answer as expected" } },
-
-  { "name": "upload.city takes", "call": "takes", "url": "https://upload.city/abc123def456/preview", "result": true },
-  { "name": "upload.city list", "call": "list", "url": "https://upload.city/abc123def456/preview",
-    "web": [{ "method": "GET", "url": "https://upload.city/abc123def456/file", "text": "<span class=\"text-break h3\">sample.zip</span><span>(3 MB)</span>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
-  { "name": "upload.city direct", "call": "direct", "url": "https://upload.city/abc123def456/file",
+    "error": {
+      "kind": "error",
+      "text": "file-upload.net did not answer as expected"
+    }
+  },
+  {
+    "name": "mods.to takes",
+    "call": "takes",
+    "url": "https://mods.to/abc123def456",
+    "result": true
+  },
+  {
+    "name": "mods.to list",
+    "call": "list",
+    "url": "https://mods.to/abc123def456",
     "web": [
-      { "method": "GET", "url": "https://upload.city/abc123def456/file", "text": "<span class=\"text-break h3\">sample.zip</span><form method=\"POST\" action=\"/abc123def456/file\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>" },
-      { "method": "POST", "url": "https://upload.city/abc123def456/file", "form": { "method": "free" }, "text": "<form id=\"down_2Form\" method=\"POST\" action=\"/abc123def456/file/step2\"><div class=\"cf-turnstile\" data-sitekey=\"0xUCKEY123456\"></div></form>" },
-      { "method": "POST", "url": "https://upload.city/abc123def456/file/step2", "form": { "cf-turnstile-response": "UC_TOK" }, "text": "<meta name=\"csrf-token\" content=\"csrf123\">" },
-      { "method": "POST", "url": "https://upload.city/abc123def456/file/generate", "sent": { "X-Csrf-Token": "csrf123" }, "text": "{\"download_link\":\"https://cdn.upload.city/sample.zip\"}" }
+      {
+        "method": "GET",
+        "url": "https://mods.to/abc123def456",
+        "text": "<h1 class=\"title-5\">sample.zip</h1><span class=\"text-1\">5 MB</span>"
+      }
     ],
-    "captcha": "UC_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xUCKEY123456" }],
-    "result": { "url": "https://cdn.upload.city/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "upload.city gone", "call": "direct", "url": "https://upload.city/missing00001/file",
-    "web": [{ "method": "GET", "url": "https://upload.city/missing00001/file", "status": 404 }],
-    "error": { "kind": "gone" } },
-  { "name": "upload.city unknown", "call": "direct", "url": "https://upload.city/abc123def456/file",
-    "web": [{ "method": "GET", "url": "https://upload.city/abc123def456/file", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "upload.city did not answer as expected" } },
-
-  { "name": "uploadcafe.com takes", "call": "takes", "url": "https://uploadcafe.com/download/abc123", "result": true },
-  { "name": "uploadcafe.com list", "call": "list", "url": "https://uploadcafe.com/download/abc123",
-    "web": [{ "method": "GET", "url": "https://uploadcafe.com/download/abc123", "text": "<script>const fileId = 42;</script><div>File Name</div><div title=\"sample.zip\">sample.zip</div><div>Size</div><div>4 MB</div>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 4194304, "gone": false }] } },
-  { "name": "uploadcafe.com direct", "call": "direct", "url": "https://uploadcafe.com/download/abc123",
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 5242880,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "mods.to direct",
+    "call": "direct",
+    "url": "https://mods.to/abc123def456",
     "web": [
-      { "method": "GET", "url": "https://uploadcafe.com/download/abc123", "text": "<script>const fileId = 42; const csrfToken = \"cs1\";</script><div>File Name</div><div title=\"sample.zip\">s</div><div class=\"g-recaptcha\" data-sitekey=\"CAFE_KEY\"></div>" },
-      { "method": "POST", "url": "https://uploadcafe.com/download/abc123/verify", "sent": { "x-csrf-token": "cs1" }, "text": "{\"success\":true}" },
-      { "method": "GET", "url": "https://uploadcafe.com/download/abc123/prepare", "text": "<form id=\"download-form\" method=\"POST\" action=\"/download/abc123/go\"><input type=\"hidden\" name=\"t\" value=\"1\"></form>" },
-      { "method": "POST", "url": "https://uploadcafe.com/download/abc123/go", "form": { "t": "1" }, "status": 302, "headers": { "location": "https://dl.uploadcafe.com/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://mods.to/abc123def456",
+        "text": "<h1 class=\"title-5\">sample.zip</h1><input name=\"hash\" value=\"h1\"><div class=\"cf-turnstile\" data-sitekey=\"0xMODSKEY12345\"></div>"
+      },
+      {
+        "method": "GET",
+        "url": "https://mods.to/file/abc123def456?cf-turnstile-response=MT_TOK&hash=h1",
+        "text": "<input name=\"hash\" value=\"h2\">"
+      },
+      {
+        "method": "GET",
+        "url": "https://mods.to/file-download/abc123def456?hash=h2",
+        "text": "<input name=\"hash\" value=\"h3\">"
+      },
+      {
+        "method": "GET",
+        "url": "https://mods.to/start/abc123def456?hash=h3",
+        "text": "<a id=\"download-link\" href=\"https://dl.mods.to/get/sample.zip\">Download</a>"
+      }
     ],
-    "captcha": "CAFE_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "CAFE_KEY" }],
-    "result": { "url": "https://dl.uploadcafe.com/sample.zip", "name": "sample.zip", "connections": 8 } },
-  { "name": "uploadcafe.com gone", "call": "direct", "url": "https://uploadcafe.com/download/missing",
-    "web": [{ "method": "GET", "url": "https://uploadcafe.com/download/missing", "text": "<h1>File Not Found</h1>" }],
-    "error": { "kind": "gone" } },
-  { "name": "uploadcafe.com unknown", "call": "direct", "url": "https://uploadcafe.com/upload",
-    "web": [{ "method": "GET", "url": "https://uploadcafe.com/upload", "text": "<html><body>Upload page</body></html>" }],
-    "error": { "kind": "error", "text": "uploadcafe.com did not answer as expected" } },
-
-  { "name": "getuploader.com takes", "call": "takes", "url": "https://ux.getuploader.com/sample_user/download/123", "result": true },
-  { "name": "getuploader.com list", "call": "list", "url": "https://ux.getuploader.com/sample_user/download/123",
-    "web": [{ "method": "GET", "url": "https://ux.getuploader.com/sample_user/download/123", "text": "<th>オリジナル</th>\n<td>sample.zip</td><th>容量</th>\n<td>2 MB</td>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 2097152, "gone": false }] } },
-  { "name": "getuploader.com direct", "call": "direct", "url": "https://ux.getuploader.com/sample_user/download/123",
+    "captcha": "MT_TOK",
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xMODSKEY12345"
+      }
+    ],
+    "result": {
+      "url": "https://dl.mods.to/get/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "mods.to gone",
+    "call": "direct",
+    "url": "https://mods.to/missing00001",
     "web": [
-      { "method": "GET", "url": "https://ux.getuploader.com/sample_user/download/123", "text": "<th>オリジナル</th>\n<td>sample.zip</td><form name=\"agree\" method=\"POST\" action=\"/sample_user/download/123\"><div class=\"g-recaptcha\" data-sitekey=\"JP_KEY\"></div><input type=\"hidden\" name=\"token\" value=\"t1\"></form>" },
-      { "method": "POST", "url": "https://ux.getuploader.com/sample_user/download/123", "form": { "token": "t1", "g-recaptcha-response": "JP_TOK" }, "text": "<a href=\"https://dlx.getuploader.com/g/sample.zip\">DL</a>" }
+      {
+        "method": "GET",
+        "url": "https://mods.to/missing00001",
+        "status": 404,
+        "text": "Not Found"
+      }
     ],
-    "captcha": "JP_TOK", "waits": [6], "captchas": [{ "kind": "recaptcha2", "siteKey": "JP_KEY" }],
-    "result": { "url": "https://dlx.getuploader.com/g/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "getuploader.com gone", "call": "direct", "url": "https://ux.getuploader.com/sample_user/download/999",
-    "web": [{ "method": "GET", "url": "https://ux.getuploader.com/sample_user/download/999", "text": "<h1>404 File Not found</h1>" }],
-    "error": { "kind": "gone" } },
-  { "name": "getuploader.com unknown", "call": "direct", "url": "https://ux.getuploader.com/sample_user/download/123",
-    "web": [{ "method": "GET", "url": "https://ux.getuploader.com/sample_user/download/123", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "getuploader.com did not answer as expected" } },
-
-  { "name": "vexfile.com takes", "call": "takes", "url": "https://vexfile.com/download/abc123", "result": true },
-  { "name": "vexfile.com list", "call": "list", "url": "https://vexfile.com/download/abc123",
-    "web": [{ "method": "GET", "url": "https://vexfile.com/download/abc123", "text": "<div class=\"card-dt\"><h4>sample.zip</h4></div><div class=\"file-size\"><i></i>8 MB</div>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 8388608, "gone": false }] } },
-  { "name": "vexfile.com direct", "call": "direct", "url": "https://vexfile.com/download/abc123",
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "mods.to unknown",
+    "call": "direct",
+    "url": "https://mods.to/abc123def456",
     "web": [
-      { "method": "GET", "url": "https://vexfile.com/download/abc123", "text": "<div class=\"card-dt\"><h4>sample.zip</h4></div><a href=\"/download/abc123/step2\" class=\"generate-link blocked\">Go</a><input id=\"file_id\" value=\"99\"><script>'X-CSRF-TOKEN': 'vx1'</script><div class=\"cf-turnstile\" data-sitekey=\"0xVEXKEY12345\"></div>" },
-      { "method": "POST", "url": "https://vexfile.com/verify-cf-captcha", "sent": { "X-CSRF-TOKEN": "vx1" }, "text": "{\"success\":true}" },
-      { "method": "GET", "url": "https://vexfile.com/download/abc123/step2", "text": "<a href=\"/get/abc123/sample.zip\" class=\"generate-link\">Download</a>" }
+      {
+        "method": "GET",
+        "url": "https://mods.to/abc123def456",
+        "text": "<html><body>Other</body></html>"
+      }
     ],
-    "captcha": "VX_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xVEXKEY12345" }],
-    "result": { "url": "https://vexfile.com/get/abc123/sample.zip", "name": "sample.zip", "connections": 8 } },
-  { "name": "vexfile.com gone", "call": "direct", "url": "https://vexfile.com/download/missing",
-    "web": [{ "method": "GET", "url": "https://vexfile.com/download/missing", "status": 404 }],
-    "error": { "kind": "gone" } },
-  { "name": "vexfile.com unknown", "call": "direct", "url": "https://vexfile.com/download/abc123",
-    "web": [{ "method": "GET", "url": "https://vexfile.com/download/abc123", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "vexfile.com did not answer as expected" } },
-
-  { "name": "xup.in takes", "call": "takes", "url": "https://xup.in/dl,12345678/sample.zip/", "result": true },
-  { "name": "xup.in list", "call": "list", "url": "https://xup.in/dl,12345678/sample.zip/",
-    "web": [{ "method": "GET", "url": "https://xup.in/dl,12345678/sample.zip/", "text": "<legend><b>Download: sample.zip</b></legend><li>File Size: 6 MB</li>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 6291456, "gone": false }] } },
-  { "name": "xup.in direct", "call": "direct", "url": "https://xup.in/dl,12345678/sample.zip/",
+    "error": {
+      "kind": "error",
+      "text": "mods.to did not answer as expected"
+    }
+  },
+  {
+    "name": "tenfiles.com takes",
+    "call": "takes",
+    "url": "https://tenfiles.info/file/abc123def456",
+    "result": true
+  },
+  {
+    "name": "tenfiles.com list",
+    "call": "list",
+    "url": "https://tenfiles.com/file/abc123def456",
     "web": [
-      { "method": "GET", "url": "https://xup.in/dl,12345678/sample.zip/", "text": "<legend><b>Download: sample.zip</b></legend><form method=\"POST\" action=\"/dl,12345678/\"><input name=\"vchep\" value=\"\"></form>" },
-      { "method": "POST", "url": "https://xup.in/dl,12345678/", "form": { "vchep": "1234" }, "status": 302, "headers": { "location": "https://dl.xup.in/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://tenfiles.com/file/abc123def456",
+        "text": "<td><!-- <img alt=\"file\" />-->sample.zip</td><th>Size</th><td>2 MB</td>"
+      }
     ],
-    "captcha": "1234", "captchas": [{ "kind": "image", "image": "https://www0.xup.in/captcha.php" }],
-    "result": { "url": "https://dl.xup.in/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "xup.in gone", "call": "direct", "url": "https://xup.in/dl,999/",
-    "web": [{ "method": "GET", "url": "https://xup.in/dl,999/", "text": "Datei existiert nicht" }],
-    "error": { "kind": "gone" } },
-  { "name": "xup.in unknown", "call": "direct", "url": "https://xup.in/dl,12345678/",
-    "web": [{ "method": "GET", "url": "https://xup.in/dl,12345678/", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "xup.in did not answer as expected" } },
-
-  { "name": "zerofs.link takes", "call": "takes", "url": "https://zerofs.link/f/abc123def4567890/", "result": true },
-  { "name": "zerofs.link list", "call": "list", "url": "https://zerofs.link/f/abc123def4567890/",
-    "web": [{ "method": "GET", "url": "https://zerofs.link/f/abc123def4567890/", "text": "<b>Name: </b></span>sample.zip<br><b>Size: </b></span>7 MB<li>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 7340032, "gone": false }] } },
-  { "name": "zerofs.link direct", "call": "direct", "url": "https://zerofs.link/f/abc123def4567890/",
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "tenfiles.com direct",
+    "call": "direct",
+    "url": "https://tenfiles.com/file/abc123def456",
     "web": [
-      { "method": "GET", "url": "https://zerofs.link/f/abc123def4567890/", "text": "<b>Name: </b></span>sample.zip<script>\"X-CSRFToken\": \"zf1\"</script><div class=\"cf-turnstile\" data-sitekey=\"0xZEROKEY12345\"></div>" },
-      { "method": "POST", "url": "https://zerofs.link/f/abc123def4567890/download", "form": { "csrfmiddlewaretoken": "zf1", "cf-turnstile-response": "ZF_TOK", "turnstile_token": "ZF_TOK" }, "sent": { "x-csrftoken": "zf1" }, "text": "https://cdn.zerofs.link/sample.zip" }
+      {
+        "method": "GET",
+        "url": "https://tenfiles.com/file/abc123def456",
+        "text": "<td><!-- <img alt=\"file\" />-->sample.zip</td>"
+      },
+      {
+        "method": "POST",
+        "url": "https://tenfiles.com/file/abc123def456",
+        "form": {
+          "captcha": "ABCD"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://dl.tenfiles.com/sample.zip"
+        }
+      }
     ],
-    "captcha": "ZF_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xZEROKEY12345" }],
-    "result": { "url": "https://cdn.zerofs.link/sample.zip", "name": "sample.zip", "connections": 8 } },
-  { "name": "zerofs.link gone", "call": "direct", "url": "https://zerofs.link/f/missing000000001/",
-    "web": [{ "method": "GET", "url": "https://zerofs.link/f/missing000000001/", "status": 404 }],
-    "error": { "kind": "gone" } },
-  { "name": "zerofs.link unknown", "call": "direct", "url": "https://zerofs.link/f/abc123def4567890/",
-    "web": [{ "method": "GET", "url": "https://zerofs.link/f/abc123def4567890/", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "zerofs.link did not answer as expected" } },
-
-  { "name": "72dj.com takes", "call": "takes", "url": "http://www.72dj.com/down/12345.htm", "result": true },
-  { "name": "72dj.com list", "call": "list", "url": "http://www.72dj.com/down/12345.htm",
-    "web": [{ "method": "GET", "url": "http://www.72dj.com/play/12345.htm", "text": "<script>var p_n=\"sample\";</script>" }],
-    "result": { "files": [{ "name": "sample.mp3", "gone": false }] } },
-  { "name": "72dj.com direct", "call": "direct", "url": "http://www.72dj.com/down/12345.htm",
+    "captcha": "ABCD",
+    "captchas": [
+      {
+        "kind": "image"
+      }
+    ],
+    "result": {
+      "url": "https://dl.tenfiles.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tenfiles.com gone",
+    "call": "direct",
+    "url": "https://tenfiles.com/file/dead001",
     "web": [
-      { "method": "GET", "url": "http://www.72dj.com/play/12345.htm", "text": "<script>var p_n=\"sample\"; danceFilePath=\"2026/track1\";</script>" },
-      { "method": "GET", "url": "http://www.72dj.com/down/12345.htm", "text": "<html><body>no direct</body></html>" }
+      {
+        "method": "GET",
+        "url": "https://tenfiles.com/file/dead001",
+        "text": "<p>Attention! This file was removed</p>"
+      }
     ],
-    "result": { "url": "https://mp372dj.lianzhixiu.com:37373/m4adj/2026/track1.m4a", "name": "sample.mp3", "connections": 8 } },
-  { "name": "72dj.com gone", "call": "direct", "url": "http://www.72dj.com/down/99999.htm",
-    "web": [{ "method": "GET", "url": "http://www.72dj.com/play/99999.htm", "text": "<TITLE>无法找到该页</TITLE>" }],
-    "error": { "kind": "gone" } },
-  { "name": "72dj.com unknown", "call": "direct", "url": "http://www.72dj.com/down/12345.htm",
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "tenfiles.com unknown",
+    "call": "direct",
+    "url": "https://tenfiles.com/file/abc123def456",
     "web": [
-      { "method": "GET", "url": "http://www.72dj.com/play/12345.htm", "text": "<html><body>Other</body></html>" },
-      { "method": "GET", "url": "http://www.72dj.com/down/12345.htm", "text": "<html><body>Other</body></html>" }
+      {
+        "method": "GET",
+        "url": "https://tenfiles.com/file/abc123def456",
+        "text": "<html><body>Other</body></html>"
+      }
     ],
-    "error": { "kind": "error", "text": "72dj.com did not answer as expected" } }
+    "error": {
+      "kind": "error",
+      "text": "tenfiles.com did not answer as expected"
+    }
+  },
+  {
+    "name": "toplik.pl takes",
+    "call": "takes",
+    "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+    "result": true
+  },
+  {
+    "name": "toplik.pl list",
+    "call": "list",
+    "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+        "text": "<h4>sample.zip</h4><span>Rozmiar</span><span>1,5 MB</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 1572864,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "toplik.pl direct",
+    "call": "direct",
+    "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://toplik.pl/a1b2c3d4/sample.zip",
+        "text": "<h4>sample.zip</h4><form method=\"POST\" action=\"/dl/a1b2c3d4\"><input type=\"hidden\" name=\"csrf_token\" value=\"tok1\"><div class=\"cf-turnstile\" data-sitekey=\"0xTOPLIKKEY123\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://toplik.pl/dl/a1b2c3d4",
+        "form": {
+          "csrf_token": "tok1",
+          "cf-turnstile-response": "TP_TOK"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://cdn.toplik.pl/sample.zip"
+        }
+      }
+    ],
+    "captcha": "TP_TOK",
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xTOPLIKKEY123"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.toplik.pl/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "toplik.pl gone",
+    "call": "direct",
+    "url": "https://toplik.pl/deadbeef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://toplik.pl/deadbeef",
+        "text": "<div>Plik nie istnieje</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "toplik.pl unknown",
+    "call": "direct",
+    "url": "https://toplik.pl/a1b2c3d4",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://toplik.pl/a1b2c3d4",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "toplik.pl did not answer as expected"
+    }
+  },
+  {
+    "name": "upload.city takes",
+    "call": "takes",
+    "url": "https://upload.city/abc123def456/preview",
+    "result": true
+  },
+  {
+    "name": "upload.city list",
+    "call": "list",
+    "url": "https://upload.city/abc123def456/preview",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upload.city/abc123def456/file",
+        "text": "<span class=\"text-break h3\">sample.zip</span><span>(3 MB)</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "upload.city direct",
+    "call": "direct",
+    "url": "https://upload.city/abc123def456/file",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upload.city/abc123def456/file",
+        "text": "<span class=\"text-break h3\">sample.zip</span><form method=\"POST\" action=\"/abc123def456/file\"><input type=\"hidden\" name=\"method\" value=\"free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://upload.city/abc123def456/file",
+        "form": {
+          "method": "free"
+        },
+        "text": "<form id=\"down_2Form\" method=\"POST\" action=\"/abc123def456/file/step2\"><div class=\"cf-turnstile\" data-sitekey=\"0xUCKEY123456\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://upload.city/abc123def456/file/step2",
+        "form": {
+          "cf-turnstile-response": "UC_TOK"
+        },
+        "text": "<meta name=\"csrf-token\" content=\"csrf123\"><span>10</span> Seconds"
+      },
+      {
+        "method": "POST",
+        "url": "https://upload.city/abc123def456/file/generate",
+        "sent": {
+          "X-Csrf-Token": "csrf123"
+        },
+        "text": "{\"download_link\":\"https://cdn.upload.city/sample.zip\"}"
+      }
+    ],
+    "captcha": "UC_TOK",
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xUCKEY123456"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.upload.city/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    },
+    "waits": [
+      10
+    ]
+  },
+  {
+    "name": "upload.city gone",
+    "call": "direct",
+    "url": "https://upload.city/missing00001/file",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upload.city/missing00001/file",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "upload.city unknown",
+    "call": "direct",
+    "url": "https://upload.city/abc123def456/file",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upload.city/abc123def456/file",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "upload.city did not answer as expected"
+    }
+  },
+  {
+    "name": "uploadcafe.com takes",
+    "call": "takes",
+    "url": "https://uploadcafe.com/download/abc123",
+    "result": true
+  },
+  {
+    "name": "uploadcafe.com list",
+    "call": "list",
+    "url": "https://uploadcafe.com/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadcafe.com/download/abc123",
+        "text": "<script>const fileId = 42;</script><div>File Name</div><div title=\"sample.zip\">sample.zip</div><div>Size</div><div>4 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uploadcafe.com direct",
+    "call": "direct",
+    "url": "https://uploadcafe.com/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadcafe.com/download/abc123",
+        "text": "<script>const fileId = 42; const csrfToken = \"cs1\";</script><div>File Name</div><div title=\"sample.zip\">s</div><div class=\"g-recaptcha\" data-sitekey=\"CAFE_KEY\"></div><b id=\"timer-display\">8</b>"
+      },
+      {
+        "method": "POST",
+        "url": "https://uploadcafe.com/download/abc123/verify",
+        "sent": {
+          "x-csrf-token": "cs1"
+        },
+        "text": "{\"success\":true}"
+      },
+      {
+        "method": "GET",
+        "url": "https://uploadcafe.com/download/abc123/prepare",
+        "text": "<form id=\"download-form\" method=\"POST\" action=\"/download/abc123/go\"><input type=\"hidden\" name=\"t\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://uploadcafe.com/download/abc123/go",
+        "form": {
+          "t": "1"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://dl.uploadcafe.com/sample.zip"
+        }
+      }
+    ],
+    "captcha": "CAFE_TOK",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "CAFE_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://dl.uploadcafe.com/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    },
+    "waits": [
+      8
+    ]
+  },
+  {
+    "name": "uploadcafe.com gone",
+    "call": "direct",
+    "url": "https://uploadcafe.com/download/missing",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadcafe.com/download/missing",
+        "text": "<h1>File Not Found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "uploadcafe.com unknown",
+    "call": "direct",
+    "url": "https://uploadcafe.com/upload",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uploadcafe.com/upload",
+        "text": "<html><body>Upload page</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uploadcafe.com did not answer as expected"
+    }
+  },
+  {
+    "name": "getuploader.com takes",
+    "call": "takes",
+    "url": "https://ux.getuploader.com/sample_user/download/123",
+    "result": true
+  },
+  {
+    "name": "getuploader.com list",
+    "call": "list",
+    "url": "https://ux.getuploader.com/sample_user/download/123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ux.getuploader.com/sample_user/download/123",
+        "text": "<th>オリジナル</th>\n<td>sample.zip</td><th>容量</th>\n<td>2 MB</td>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "getuploader.com direct",
+    "call": "direct",
+    "url": "https://ux.getuploader.com/sample_user/download/123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ux.getuploader.com/sample_user/download/123",
+        "text": "<th>オリジナル</th>\n<td>sample.zip</td><form name=\"agree\" method=\"POST\" action=\"/sample_user/download/123\"><div class=\"g-recaptcha\" data-sitekey=\"JP_KEY\"></div><input type=\"hidden\" name=\"token\" value=\"t1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://ux.getuploader.com/sample_user/download/123",
+        "form": {
+          "token": "t1",
+          "g-recaptcha-response": "JP_TOK"
+        },
+        "text": "<a href=\"https://dlx.getuploader.com/g/sample.zip\">DL</a>"
+      }
+    ],
+    "captcha": "JP_TOK",
+    "waits": [
+      6
+    ],
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "JP_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://dlx.getuploader.com/g/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "getuploader.com gone",
+    "call": "direct",
+    "url": "https://ux.getuploader.com/sample_user/download/999",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ux.getuploader.com/sample_user/download/999",
+        "text": "<h1>404 File Not found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "getuploader.com unknown",
+    "call": "direct",
+    "url": "https://ux.getuploader.com/sample_user/download/123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://ux.getuploader.com/sample_user/download/123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "getuploader.com did not answer as expected"
+    }
+  },
+  {
+    "name": "vexfile.com takes",
+    "call": "takes",
+    "url": "https://vexfile.com/download/abc123",
+    "result": true
+  },
+  {
+    "name": "vexfile.com list",
+    "call": "list",
+    "url": "https://vexfile.com/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vexfile.com/download/abc123",
+        "text": "<div class=\"card-dt\"><h4>sample.zip</h4></div><div class=\"file-size\"><i></i>8 MB</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 8388608,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vexfile.com direct",
+    "call": "direct",
+    "url": "https://vexfile.com/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vexfile.com/download/abc123",
+        "text": "<div class=\"card-dt\"><h4>sample.zip</h4></div><a href=\"/download/abc123/step2\" class=\"generate-link blocked\">Go</a><input id=\"file_id\" value=\"99\"><script>'X-CSRF-TOKEN': 'vx1'</script><div class=\"cf-turnstile\" data-sitekey=\"0xVEXKEY12345\"></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://vexfile.com/verify-cf-captcha",
+        "sent": {
+          "X-CSRF-TOKEN": "vx1"
+        },
+        "text": "{\"success\":true}"
+      },
+      {
+        "method": "GET",
+        "url": "https://vexfile.com/download/abc123/step2",
+        "text": "<a href=\"/get/abc123/sample.zip\" class=\"generate-link\">Download</a>"
+      }
+    ],
+    "captcha": "VX_TOK",
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xVEXKEY12345"
+      }
+    ],
+    "result": {
+      "url": "https://vexfile.com/get/abc123/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "vexfile.com gone",
+    "call": "direct",
+    "url": "https://vexfile.com/download/missing",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vexfile.com/download/missing",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vexfile.com unknown",
+    "call": "direct",
+    "url": "https://vexfile.com/download/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vexfile.com/download/abc123",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "vexfile.com did not answer as expected"
+    }
+  },
+  {
+    "name": "xup.in takes",
+    "call": "takes",
+    "url": "https://xup.in/dl,12345678/sample.zip/",
+    "result": true
+  },
+  {
+    "name": "xup.in list",
+    "call": "list",
+    "url": "https://xup.in/dl,12345678/sample.zip/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xup.in/dl,12345678/sample.zip/",
+        "text": "<legend><b>Download: sample.zip</b></legend><li>File Size: 6 MB</li>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 6291456,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "xup.in direct",
+    "call": "direct",
+    "url": "https://xup.in/dl,12345678/sample.zip/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xup.in/dl,12345678/sample.zip/",
+        "text": "<legend><b>Download: sample.zip</b></legend><form method=\"POST\" action=\"/dl,12345678/\"><input name=\"vchep\" value=\"\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://xup.in/dl,12345678/",
+        "form": {
+          "vchep": "1234"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://dl.xup.in/sample.zip"
+        }
+      }
+    ],
+    "captcha": "1234",
+    "captchas": [
+      {
+        "kind": "image",
+        "image": "https://www0.xup.in/captcha.php"
+      }
+    ],
+    "result": {
+      "url": "https://dl.xup.in/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "xup.in gone",
+    "call": "direct",
+    "url": "https://xup.in/dl,999/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xup.in/dl,999/",
+        "text": "Datei existiert nicht"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "xup.in unknown",
+    "call": "direct",
+    "url": "https://xup.in/dl,12345678/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://xup.in/dl,12345678/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "xup.in did not answer as expected"
+    }
+  },
+  {
+    "name": "zerofs.link takes",
+    "call": "takes",
+    "url": "https://zerofs.link/f/abc123def4567890/",
+    "result": true
+  },
+  {
+    "name": "zerofs.link list",
+    "call": "list",
+    "url": "https://zerofs.link/f/abc123def4567890/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zerofs.link/f/abc123def4567890/",
+        "text": "<b>Name: </b></span>sample.zip<br><b>Size: </b></span>7 MB<li>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 7340032,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "zerofs.link direct",
+    "call": "direct",
+    "url": "https://zerofs.link/f/abc123def4567890/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zerofs.link/f/abc123def4567890/",
+        "text": "<b>Name: </b></span>sample.zip<script>\"X-CSRFToken\": \"zf1\"</script><div class=\"cf-turnstile\" data-sitekey=\"0xZEROKEY12345\"></div>"
+      },
+      {
+        "method": "POST",
+        "url": "https://zerofs.link/f/abc123def4567890/download",
+        "form": {
+          "csrfmiddlewaretoken": "zf1",
+          "cf-turnstile-response": "ZF_TOK",
+          "turnstile_token": "ZF_TOK"
+        },
+        "sent": {
+          "x-csrftoken": "zf1"
+        },
+        "text": "https://cdn.zerofs.link/sample.zip"
+      }
+    ],
+    "captcha": "ZF_TOK",
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xZEROKEY12345"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.zerofs.link/sample.zip",
+      "name": "sample.zip",
+      "connections": 8
+    }
+  },
+  {
+    "name": "zerofs.link gone",
+    "call": "direct",
+    "url": "https://zerofs.link/f/missing000000001/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zerofs.link/f/missing000000001/",
+        "status": 404
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "zerofs.link unknown",
+    "call": "direct",
+    "url": "https://zerofs.link/f/abc123def4567890/",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zerofs.link/f/abc123def4567890/",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "zerofs.link did not answer as expected"
+    }
+  },
+  {
+    "name": "72dj.com takes",
+    "call": "takes",
+    "url": "http://www.72dj.com/down/12345.htm",
+    "result": true
+  },
+  {
+    "name": "72dj.com list",
+    "call": "list",
+    "url": "http://www.72dj.com/down/12345.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/play/12345.htm",
+        "text": "<script>var p_n=\"sample\";</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "72dj.com direct",
+    "call": "direct",
+    "url": "http://www.72dj.com/down/12345.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/play/12345.htm",
+        "text": "<script>var p_n=\"sample\"; danceFilePath=\"2026/track1\";</script>"
+      },
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/down/12345.htm",
+        "text": "<html><body>no direct</body></html>"
+      }
+    ],
+    "result": {
+      "url": "https://mp372dj.lianzhixiu.com:37373/m4adj/2026/track1.m4a",
+      "name": "sample.mp3",
+      "connections": 8
+    }
+  },
+  {
+    "name": "72dj.com gone",
+    "call": "direct",
+    "url": "http://www.72dj.com/down/99999.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/play/99999.htm",
+        "text": "<TITLE>无法找到该页</TITLE>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "72dj.com unknown",
+    "call": "direct",
+    "url": "http://www.72dj.com/down/12345.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/play/12345.htm",
+        "text": "<html><body>Other</body></html>"
+      },
+      {
+        "method": "GET",
+        "url": "http://www.72dj.com/down/12345.htm",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "72dj.com did not answer as expected"
+    }
+  }
 ]

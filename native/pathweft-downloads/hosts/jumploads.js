@@ -48,6 +48,11 @@ host({
     const tok = res.text.match(/(?:freetoken|data-dl)\s*=\s*"([^"]+)"/)?.[1];
     if (srv && srv.toLowerCase() === "dlsize") throw pw.error("jumploads.com requires a premium account for files of this size");
     if (!srv || !tok) throw pw.error(name ? "jumploads.com did not give a download link" : "jumploads.com did not answer as expected");
+    const origin = pw.url(res.url).origin;
+    const code = await c.captchaAndWait(res.text.match(/id="freetimer"[^>]*>(\d+)</)?.[1] ?? 45, { kind: "image", image: `${origin}/captcha/php/captcha.php`, page: res.url }, "jumploads.com");
+    const checked = await pw.post(`${origin}/captcha/php/check_captcha.php`, [["captcha_code", code], ["token", tok]], { headers: { "X-Requested-With": "XMLHttpRequest", Referer: res.url } });
+    if (/^not_match$/i.test(checked.text.trim())) throw pw.error("Wrong CAPTCHA");
+    if (!/^code_match$/i.test(checked.text.trim())) throw pw.error("jumploads.com did not give a download link");
     try { srv = decodeURIComponent(srv); } catch { /* leave as-is */ }
     return { url: `${srv}download.php?accesstoken=${tok}`, headers: { Referer: res.url }, connections: 1, name };
   },

@@ -65,16 +65,13 @@ host({
     let res = await pw.get(target);
     checkErrors(res);
     const { name } = parseInfo(res.text);
-    const temp = `https://www.hulkshare.com/dl/${id}/hulkshare.mp3?d=1`;
-    const pop = await pw.get(`https://www.hulkshare.com/static.php?op=adv_video_popup&h=${encodeURIComponent(temp)}`, { follow: false, headers: { Referer: res.url } });
-    if (pop.headers.location) return { url: pw.url(pop.headers.location, pop.url).href, headers: { Referer: res.url }, connections: 1, name };
-
     if (res.text.includes('"download1"')) {
       res = await pw.post(target, [["op", "download1"], ["usr_login", ""], ["id", id], ["fname", name ?? ""], ["referer", ""], ["method_free", "Free Download"]], { headers: { Referer: res.url } });
       checkErrors(res);
     }
     const form = pw.forms(res.text).find(f => f.name === "F1");
     if (!form) throw pw.error(name ? "hulkshare.com did not give a download link" : "hulkshare.com did not answer as expected");
+    const since = Date.now();
     if (/;background:#ccc;text-align/.test(res.text)) {
       const code = await pw.captcha({ kind: "text", text: "Enter the digits shown on hulkshare.com", page: res.url });
       c.setField(form, "code", code);
@@ -87,6 +84,8 @@ host({
       if (!password) throw pw.password();
       c.setField(form, "password", password);
     }
+    const wait = res.text.match(/countdown">.*?(\d+).*?<\/span>/)?.[1] ?? res.text.match(/id="countdown_str".*?<span id=".*?">.*?(\d+).*?<\/span/)?.[1];
+    await c.waitSeconds(wait, "hulkshare.com", since);
     const r2 = await c.submitForm(form, res.url, { follow: false, headers: { Referer: res.url } });
     if (r2.headers.location) return { url: pw.url(r2.headers.location, r2.url).href, headers: { Referer: res.url }, connections: 1, name };
     if (/Wrong password/.test(r2.text)) throw pw.password();

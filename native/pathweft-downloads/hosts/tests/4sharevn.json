@@ -1,19 +1,99 @@
 [
-  { "name": "takes", "call": "takes", "url": "https://4share.vn/f/abc123def4567890", "result": true },
-  { "name": "list", "call": "list", "url": "https://4share.vn/f/abc123def4567890",
-    "web": [{ "method": "GET", "url": "https://4share.vn/f/abc123def4567890", "text": "<title>Download sample.zip | 4share.vn</title><span>Dung lượng: <b>12 MB</b></span>" }],
-    "result": { "files": [{ "name": "sample.zip", "size": 12582912, "gone": false }] } },
-  { "name": "direct", "call": "direct", "url": "https://4share.vn/f/abc123def4567890",
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://4share.vn/f/abc123def4567890",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://4share.vn/f/abc123def4567890",
     "web": [
-      { "method": "GET", "url": "https://4share.vn/f/abc123def4567890", "text": "<title>Download sample.zip | 4share.vn</title><form method=\"POST\" action=\"/f/abc123def4567890\"><input type=\"hidden\" name=\"free_download\" value=\"1\"><div class=\"g-recaptcha\" data-sitekey=\"FS_KEY\"></div></form>" },
-      { "method": "POST", "url": "https://4share.vn/f/abc123def4567890", "form": { "free_download": "1", "g-recaptcha-response": "FS_TOK" }, "status": 302, "headers": { "location": "https://sv1.4share.vn/sample.zip" } }
+      {
+        "method": "GET",
+        "url": "https://4share.vn/f/abc123def4567890",
+        "text": "<title>Download sample.zip | 4share.vn</title><span>Dung lượng: <b>12 MB</b></span>"
+      }
     ],
-    "captcha": "FS_TOK", "captchas": [{ "kind": "recaptcha2", "siteKey": "FS_KEY" }],
-    "result": { "url": "https://sv1.4share.vn/sample.zip", "name": "sample.zip", "connections": 1 } },
-  { "name": "gone", "call": "direct", "url": "https://4share.vn/f/missing000000001",
-    "web": [{ "method": "GET", "url": "https://4share.vn/f/missing000000001", "text": "<div>File không tồn tại</div>" }],
-    "error": { "kind": "gone" } },
-  { "name": "unknown", "call": "direct", "url": "https://4share.vn/f/abc123def4567890",
-    "web": [{ "method": "GET", "url": "https://4share.vn/f/abc123def4567890", "text": "<html><body>Other</body></html>" }],
-    "error": { "kind": "error", "text": "4share.vn did not answer as expected" } }
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 12582912,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://4share.vn/f/abc123def4567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://4share.vn/f/abc123def4567890",
+        "text": "<title>Download sample.zip | 4share.vn</title><form method=\"POST\" action=\"/f/abc123def4567890\"><input type=\"hidden\" name=\"free_download\" value=\"1\"><div class=\"g-recaptcha\" data-sitekey=\"FS_KEY\"></div></form><script>var counter=40;</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://4share.vn/f/abc123def4567890",
+        "form": {
+          "free_download": "1",
+          "g-recaptcha-response": "FS_TOK"
+        },
+        "status": 302,
+        "headers": {
+          "location": "https://sv1.4share.vn/sample.zip"
+        }
+      }
+    ],
+    "captcha": "FS_TOK",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "FS_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://sv1.4share.vn/sample.zip",
+      "name": "sample.zip",
+      "connections": 1
+    },
+    "waits": [
+      40
+    ]
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://4share.vn/f/missing000000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://4share.vn/f/missing000000001",
+        "text": "<div>File không tồn tại</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://4share.vn/f/abc123def4567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://4share.vn/f/abc123def4567890",
+        "text": "<html><body>Other</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "4share.vn did not answer as expected"
+    }
+  }
 ]

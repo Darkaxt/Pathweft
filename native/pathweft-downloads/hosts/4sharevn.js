@@ -51,7 +51,7 @@ host({
     if (!form) throw pw.error(name ? "4share.vn requires an account for this file" : "4share.vn did not answer as expected");
     const key = c.siteKey(res.text, "recaptcha2");
     if (!key) throw pw.error("4share.vn did not give a download link");
-    c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url }));
+    c.setField(form, "g-recaptcha-response", await c.captchaAndWait(res.text.match(/var counter=(\d+);/)?.[1] ?? 60, { kind: "recaptcha2", siteKey: key, page: res.url }, "4share.vn"));
     const r2 = await c.submitForm(form, res.url, { follow: false, headers: { Referer: res.url } });
     const loc = r2.headers.location ? pw.url(r2.headers.location, r2.url)?.href : null;
     if (!loc) throw pw.error("4share.vn did not give a download link");

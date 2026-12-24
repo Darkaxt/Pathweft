@@ -487,7 +487,7 @@
   }
  },
  {
-  "name": "uploadrar.com skips wait",
+  "name": "uploadrar.com waits the time it shows",
   "call": "direct",
   "url": "https://uploadrar.com/abc123def456",
   "web": [
@@ -505,7 +505,9 @@
     "text": "<a href=\"https://s1.uploadrar.com/d/xyz/sample.zip\">Direct Download Link</a>"
    }
   ],
-  "waits": [],
+  "waits": [
+   15
+  ],
   "result": {
    "url": "https://s1.uploadrar.com/d/xyz/sample.zip"
   }
@@ -689,7 +691,10 @@
   "result": {
    "url": "https://cdn.vinovo.to/download/xyz999?a=0&r=",
    "name": "clip.mp4"
-  }
+  },
+  "waits": [
+   3
+  ]
  },
  {
   "name": "veev.to official download with turnstile",
