@@ -129,6 +129,9 @@ struct Job {
     /// It was in the engine before; its link stopped working or the user tried it again.
     #[serde(default)]
     again: bool,
+    /// What it had of the file when its new address was asked for (DL-34).
+    #[serde(default)]
+    had: u64,
     /// The name that gave no usable address when the link was last asked for (DL-32).
     #[serde(default)]
     unresolved: String,
@@ -143,9 +146,11 @@ struct Handed {
     source: Source,
     #[serde(default)]
     note: String,
-    /// Its one fresh link has been used.
+    /// Its one fresh link has been used; one that brought more of the file earns the next (DL-34).
     #[serde(default)]
     refreshed: bool,
+    #[serde(default)]
+    had: u64,
     #[serde(skip)]
     password: Option<String>,
 }
@@ -219,7 +224,7 @@ pub struct Added {
 impl Links {
     pub fn new(rpc: RpcClient, clients: Arc<RwLock<Clients>>, settings: Arc<RwLock<Settings>>, downloads_dir: &Path, owned: OwnedGids) -> Arc<Self> {
         let file = downloads_dir.join("links.json");
-        let store = match std::fs::read(&file) {
+        let mut store = match std::fs::read(&file) {
             Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
                 // A damaged file is kept beside the new one.
                 let _ = std::fs::rename(&file, file.with_extension("damaged.json"));
@@ -228,6 +233,7 @@ impl Links {
             }),
             Err(_) => Store::default(),
         };
+        store.downloads.values_mut().for_each(Handed::after_a_start);
         let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
         links.share_owned();
         Arc::new(links)
@@ -526,7 +532,7 @@ impl Links {
                 .filter(|(k, _)| !k.ends_with("-passwd") && *k != "out")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, unresolved: String::new(), password: f.password.clone() });
+            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, unresolved: String::new(), password: f.password.clone() });
             out.ids.extend(jobs.last().map(|j| (index, j.id.clone())));
         }
         if !jobs.is_empty() {
@@ -583,8 +589,7 @@ impl Links {
         let mut changed = 0;
         let mut paused_ids = Vec::new();
         for j in self.store().jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
-            // "Resume all" leaves failed ones alone; resuming one of them tries it again.
-            if j.step == Step::Failed && (paused || id.is_none()) {
+            if j.step == Step::Failed && paused {
                 continue;
             }
             j.paused = paused;
@@ -854,7 +859,7 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, dir, unnamed: false, plain: job.plain, step: Step::Waiting,
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, unresolved: String::new(), password: None,
+                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, unresolved: String::new(), password: None,
             }
         }).collect();
         if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -966,8 +971,8 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, unresolved: String::new(), password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), password: Some("secret".into()) };
+        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]) }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();

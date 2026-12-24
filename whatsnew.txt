@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.279 | 2026-12-25 | Resume works on failed downloads
+- **Resume and Resume all start failed downloads again.** A link that has expired is asked for anew, with its CAPTCHA where the site has one, and the part already downloaded is kept.
+- After a restart of Pathweft or the PC, a download whose address has expired gets a new one by itself.
+- With several downloads selected, one that cannot be resumed is named and the others still go on.
+
 ## 1.1.278 | 2026-12-25 | A light bulb for your ambient lights
 - **A light bulb in the toolbar** while OpenRGB with the Ambient plugin runs: coloured while the lights follow the screen, plain while they are off.
 - **Its panel** has a slider for all lights and one for each light, and switches for Lights, Warm screen and Keep awake, with off until sunrise or for a time.

@@ -204,9 +204,13 @@ internal sealed partial class DownloadsClient
         [.. (await CallLinksAsync("pathweft.torboxSites", null, false, cancel)).EnumerateArray().Select(h => new TorBoxSite(Str(h, "name"), string.Join(", ", h.GetProperty("domains").EnumerateArray().Select(d => d.GetString())),
             h.GetProperty("up").GetBoolean(), h.GetProperty("stream").GetBoolean(), Str(h, "note"), ParseLong(h, "linksUsed"), ParseLong(h, "linksLimit"), ParseLong(h, "bytesUsed"), ParseLong(h, "bytesLimit")))];
 
-    // DL-26: re-add a failed download with all its original options and remove the failed entry.
-    internal async Task<string> AgainAsync(string gid, CancellationToken cancel = default) =>
-        Str(await CallLinksAsync("pathweft.again", new { gid }, true, cancel), "gid");
+    /// DL-34: Resume or Try again. A failed download asks its source for a new address and goes on with the file it has. The id it has from now on.
+    internal async Task<string> ResumeAsync(string gid, CancellationToken cancel = default) =>
+        Str(await CallLinksAsync("pathweft.resume", new { id = gid }, true, cancel), "id");
+
+    /// Everything paused or failed. What could not be started, with its name.
+    internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default) =>
+        [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

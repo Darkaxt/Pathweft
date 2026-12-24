@@ -282,7 +282,7 @@ internal static partial class DownloadsVerification
             bool notThere = await WaitUntilAsync(async () => (await Item(later))?.Status == "error", TimeSpan.FromSeconds(30));
             site.LastHeader = null;
             site.Found = true;
-            string again = notThere ? await client.AgainAsync(later) : null;
+            string again = notThere ? await client.ResumeAsync(later) : null;
             check(again != null && await WaitUntilAsync(() => Task.FromResult(Is("renamed-later.bin", site.Data)), TimeSpan.FromSeconds(20)) && site.LastHeader == "239" && await Item(later) == null, $"DL-26 Try again adds a failed download once more with its name and headers (header: {site.LastHeader})");
 
             // --- DL-28: folders by type ---

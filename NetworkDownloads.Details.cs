@@ -491,6 +491,8 @@ internal sealed partial class PerformancePanel
 #if DEBUG
     internal bool DownloadsDetailsVisibleForVerification => downloadsDetailsPane.Visibility == Visibility.Visible;
     internal void BuildDownloadsForVerification() => BuildDownloadsView();
+    /// Presses Resume or Resume all and gives the line shown under the buttons.
+    internal async Task<string> ResumeForVerification(bool all) { await RunDownloadsCommandAsync(all ? ResumeAllDownloadsAsync : ResumeSelectedAsync); return downloadsActionStatus.Text; }
     internal int ActiveDetailsTabForVerification => (int)activeDetailsTab;
     internal void SelectDetailsTabForVerification(int index) => SelectDetailsTab((DetailsTab)index);
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }

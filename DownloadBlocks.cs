@@ -101,7 +101,7 @@ internal sealed class DownloadBlocks(DownloadsClient client)
             return;
         }
         seen.TryRemove(gid, out _);
-        if (DownloadsClient.IsJob(gid)) await client.UnpauseAsync(gid); else await client.AgainAsync(gid);
+        await client.ResumeAsync(gid);
         DownloadProgressWatcher.NotifyChanged();
     }
 

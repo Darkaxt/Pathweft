@@ -460,7 +460,7 @@ impl Links {
         Ok(now)
     }
 
-    async fn engine_does(&self, method: &str, gid: &str) -> Result<(), String> {
+    pub(super) async fn engine_does(&self, method: &str, gid: &str) -> Result<(), String> {
         self.rpc.call_checked(method, vec![json!(gid)]).await.map(|_| ()).map_err(|e| match e {
             CallError::Rejected(m) => super::plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; ask for the state".into(),

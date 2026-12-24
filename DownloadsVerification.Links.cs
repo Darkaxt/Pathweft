@@ -29,6 +29,7 @@ internal static partial class DownloadsVerification
         internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
         internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
         volatile bool expired;
+        internal volatile bool Revived;
         internal volatile bool Allowed; // DL-32: the site's own server has an address
         readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
         internal int Gates(string name) => gates.GetValueOrDefault(name);
@@ -161,7 +162,7 @@ internal static partial class DownloadsVerification
             }
             bool dead = path.Contains("deadkey", StringComparison.Ordinal);
             int n = dead ? Interlocked.Increment(ref DeadPages) : Interlocked.Increment(ref FreshPages);
-            await Send(c, $"<html><a class=\"input\" href=\"{At(dead ? $"/dead/{n}/dead.bin" : $"/expire/{Math.Min(n, 2)}/fresh.bin")}\" id=\"downloadButton\">Download</a></html>");
+            await Send(c, $"<html><a class=\"input\" href=\"{At(dead ? Revived ? "/alive/dead.bin" : $"/dead/{n}/dead.bin" : $"/expire/{Math.Min(n, 2)}/fresh.bin")}\" id=\"downloadButton\">Download</a></html>");
         }
 
         async Task TorBox(HttpListenerContext c, string path, string body)
@@ -233,6 +234,35 @@ internal static partial class DownloadsVerification
     static async Task<JsonElement> ToolAsync(string tool, object args) =>
         JsonDocument.Parse(JsonSerializer.Serialize(await McpTools.Query(tool, JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement, CancellationToken.None))).RootElement;
 
+    /// DL-34: Resume and Resume all on a failed download, and what a restart of the service gives it.
+    static async Task ResumeFailedAsync(DownloadsClient client, LinksFixture web, Func<bool> whole, Action<bool, string> check)
+    {
+        var panel = new PerformancePanel { DownloadsClientInstance = client };
+        panel.BuildDownloadsForVerification();
+        async Task<bool> FailedAfter(int pages)
+        {
+            bool failed = await WaitUntilAsync(async () => web.DeadPages == pages && ((await client.ListAllAsync()) ?? []).Any(i => i.Name == "dead.bin" && i.Status == "error" && !DownloadsClient.IsJob(i.Gid)), TimeSpan.FromSeconds(30));
+            await Task.Delay(3000);
+            return failed && web.DeadPages == pages;
+        }
+        async Task<string> Press(string name)
+        {
+            await panel.RefreshDownloadsAsync();
+            var list = panel.DownloadsListForVerification;
+            list.SelectedItem = list.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Item.Name == name);
+            return list.SelectedItem == null ? name + " is not in the list" : await panel.ResumeForVerification(all: false);
+        }
+        string done = await Press("fresh.bin"), said = await Press("dead.bin");
+        check(done == "Only a paused or failed download can be resumed." && string.IsNullOrEmpty(said) && await FailedAfter(3),
+            $"DL-34 Resume on a failed download asks its page for a new address once and shows no engine text (asked {web.DeadPages} times; \"{done}\", \"{said}\")");
+        bool restarted = await client.StopAsync() && await client.StartAsync();
+        check(restarted && await FailedAfter(4), $"DL-34 after a restart of the service it is asked for once more by itself, not in a loop (asked {web.DeadPages} times)");
+        web.Revived = true;
+        await panel.RefreshDownloadsAsync();
+        said = await panel.ResumeForVerification(all: true);
+        check(string.IsNullOrEmpty(said) && await WaitUntilAsync(() => Task.FromResult(whole()), TimeSpan.FromSeconds(30)), $"DL-34 Resume all starts failed downloads too, and the file arrives whole: {said}");
+    }
+
     static string Shape(IEnumerable<ResolvedLink> links) => string.Join("; ", links.Select(l => $"{l.Package}|{l.ShownName}|{l.State}|{l.Size}"));
 
     static async Task RunLinksAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
@@ -291,6 +321,7 @@ internal static partial class DownloadsVerification
         bool gaveUp = await WaitUntilAsync(async () => web.DeadPages == 2 && (await Rows()).Any(i => i.Name == "dead.bin" && i.Status == "error"), TimeSpan.FromSeconds(30));
         await Task.Delay(5000);
         check(gaveUp && web.DeadPages == 2, $"DL-16 a link that stays dead is asked for again once, not in a loop (asked {web.DeadPages} times)");
+        await ResumeFailedAsync(client, web, () => Whole(Path.Combine(outDir, "dead.bin")), check);
 
         // --- DL-14: TorBox ---
         var saved = client.ReadSettings();

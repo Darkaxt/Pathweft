@@ -514,9 +514,9 @@ internal sealed partial class DownloadsClient
     }
 
     internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default) => IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
+    /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default) => IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default) { await PauseJobAsync(null, true, cancel); return await CallWriteAsync("aria2.pauseAll", null, cancel); }
-    internal async Task<JsonElement?> UnpauseAllAsync(CancellationToken cancel = default) { await PauseJobAsync(null, false, cancel); return await CallWriteAsync("aria2.unpauseAll", null, cancel); }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
     internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.purgeDownloadResult", null, cancel);

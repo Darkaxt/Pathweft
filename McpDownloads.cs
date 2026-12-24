@@ -276,11 +276,11 @@ internal static partial class McpTools
             if (RequireEnabledAtApply() is { } off) return off;
             try
             {
-                var r = all ? await McpDownloadsClient.UnpauseAllAsync(ct) : await McpDownloadsClient.UnpauseAsync(id, ct);
-                if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
-                var after = all ? null : await McpDownloadsClient.TellStatusAsync(id, ct);
+                string[] errors = all ? await McpDownloadsClient.ResumeAllAsync(ct) : [];
+                string now = all ? null : await McpDownloadsClient.ResumeAsync(id, ct); // a failed one gets a new id
+                var after = all ? null : await McpDownloadsClient.TellStatusAsync(now, ct);
                 bool done = after?.Status is "active" or "waiting" or "complete";
-                return new DownloadChangeWindow.Outcome(done ? "Confirmed" : "Accepted", done ? label + "." : label + " was accepted; the new state was not read back yet.", new { resumed = all ? "all" : id, status = after?.Status });
+                return new DownloadChangeWindow.Outcome(done ? "Confirmed" : "Accepted", done ? label + "." : label + " was accepted; the new state was not read back yet.", new { resumed = all ? "all" : id, id = now, status = after?.Status, errors });
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }

@@ -125,11 +125,11 @@ internal sealed partial class PerformancePanel
         }
         Tool("Add", DownloadsAddAsync);
         Tool("Add torrent", DownloadsAddTorrentAsync);
-        Tool("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
-        Tool("Resume", () => DownloadsActionSelectedAsync(async i => { var r = await DownloadsClientInstance.UnpauseAsync(i.Gid); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
+        Tool("Pause", PauseSelectedAsync);
+        Tool("Resume", ResumeSelectedAsync);
         Tool("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
         Tool("Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
-        Tool("Resume all", () => DownloadsSimpleActionAsync(async () => { var r = await DownloadsClientInstance.UnpauseAllAsync(); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
+        Tool("Resume all", ResumeAllDownloadsAsync);
         Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
         downloadsDetailsToggle = Tool("Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
         downloadsAllow = Tool("Allow in Control D", AllowBlockedDownloadAsync);
@@ -217,8 +217,8 @@ internal sealed partial class PerformancePanel
         var moveDown = Item("Move down\tAlt+Down", () => MoveSelectedQueueAsync(1, "POS_CUR"));
         var moveBottom = Item("Move to bottom", () => MoveSelectedQueueAsync(0, "POS_END"));
         menu.Items.Add(new Separator());
-        Item("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
-        Item("Resume", () => DownloadsActionSelectedAsync(async i => { var r = await DownloadsClientInstance.UnpauseAsync(i.Gid); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
+        Item("Pause", PauseSelectedAsync);
+        Item("Resume", ResumeSelectedAsync);
         var tryAgain = Item("Try again", TryAgainSelectedAsync);
         var allow = Item("Allow in Control D…", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", CopySelectedLinkAsync);
@@ -452,15 +452,36 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    async Task DownloadsActionSelectedAsync(Func<DownloadItem, Task<System.Text.Json.JsonElement?>> action)
+    Task PauseSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "active" or "waiting", "Only a download that is running or waiting can be paused.",
+        async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); });
+
+    // DL-34: a failed one starts again too. A waiting row of ours may be waiting for a time; Resume asks at once.
+    Task ResumeSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "paused" or "error" || i.Status == "waiting" && DownloadsClient.IsJob(i.Gid),
+        "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
+
+    /// Each selected row by itself: one that is refused is named, and the others still go on.
+    async Task DownloadsActionSelectedAsync(Func<DownloadItem, bool> fits, string noneFits, Func<DownloadItem, Task> action)
     {
-        var sel = SelectedDownloadRows();
-        if (sel.Length == 0) return;
-        foreach (var row in sel)
+        var selected = SelectedDownloadRows();
+        if (selected.Length == 0) return;
+        var rows = selected.Where(r => fits(r.Item)).ToArray();
+        if (rows.Length == 0) { ShowDownloadsMessage(noneFits); return; }
+        var errors = new List<string>();
+        foreach (var row in rows)
         {
-            var r = await action(row.Item);
-            if (r == null) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "The downloads service did not answer.");
+            try { await action(row.Item); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add(rows.Length == 1 ? ex.Message : $"{row.Item.Name}: {ex.Message}"); }
         }
+        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
+        DownloadProgressWatcher.NotifyChanged();
+        await RefreshDownloadsAsync();
+    }
+
+    async Task ResumeAllDownloadsAsync()
+    {
+        string[] errors = await DownloadsClientInstance.ResumeAllAsync();
+        if (errors.Length > 0) ShowDownloadsMessage(string.Join("\n", errors));
+        DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
     }
 
@@ -552,19 +573,8 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    // DL-26: Try again on failed downloads through pathweft.again (keeps all original options).
-    async Task TryAgainSelectedAsync()
-    {
-        var failed = SelectedDownloadRows().Where(r => r.Item.Status == "error").ToArray();
-        foreach (var row in failed)
-        {
-            // A row that never became a download starts its look-up, wait and CAPTCHA anew.
-            if (DownloadsClient.IsJob(row.Gid)) await DownloadsClientInstance.UnpauseAsync(row.Gid);
-            else await DownloadsClientInstance.AgainAsync(row.Gid);
-        }
-        DownloadProgressWatcher.NotifyChanged();
-        await RefreshDownloadsAsync();
-    }
+    // DL-26: Try again keeps all of the download's own options.
+    Task TryAgainSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status == "error", "Only a failed download can be tried again.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
 
     // DL-26: Copy link using ClipboardText.
     async Task CopySelectedLinkAsync()

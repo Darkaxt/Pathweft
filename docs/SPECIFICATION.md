@@ -1,7 +1,8 @@
 # Pathweft specification
 
-Version 1.239 - 2026-12-25. Owner: Darkaxt.
+Version 1.240 - 2026-12-25. Owner: Darkaxt.
 
+Spec 1.240 adds DL-34 in [DOWNLOADS.md](DOWNLOADS.md): Resume of a failed download.
 Spec 1.239 adds AMB-01 to AMB-09 in [AMBIENT.md](AMBIENT.md): the light bulb, its panel and the settings of the ambient light program.
 
 ### The rest of Lenovo Legion Toolkit (S238)
