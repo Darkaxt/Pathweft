@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://eu.docworkspace.com/d/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://eu.docworkspace.com/d/abc123",
+    "web": [{ "method": "GET", "url": "https://eu.docworkspace.com/d/abc123", "text": "<script>var d = {\"file_info\":{\"file\":{\"group_id\":1,\"id\":2,\"name\":\"sample.pdf\",\"size\":2048}}}; </script>" }],
+    "result": { "files": [{ "name": "sample.pdf", "size": 2048, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://eu.docworkspace.com/d/abc123",
+    "web": [
+      { "method": "GET", "url": "https://eu.docworkspace.com/d/abc123", "text": "<script>var d = {\"file_info\":{\"file\":{\"group_id\":1,\"id\":2,\"name\":\"sample.pdf\",\"size\":2048}}}; </script>" },
+      { "method": "GET", "url": "https://eu-drive.wps.com/api/v3/groups/1/files/2/download?isblocks=false", "text": "{\"fileinfo\":{\"url\":\"https://cdn.wps.com/sample.pdf\"}}" }
+    ],
+    "result": { "url": "https://cdn.wps.com/sample.pdf", "name": "sample.pdf", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://eu.docworkspace.com/d/missing",
+    "web": [{ "method": "GET", "url": "https://eu.docworkspace.com/d/missing", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://eu.docworkspace.com/d/abc123",
+    "web": [{ "method": "GET", "url": "https://eu.docworkspace.com/d/abc123", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "docworkspace.com did not answer as expected" } }
+]

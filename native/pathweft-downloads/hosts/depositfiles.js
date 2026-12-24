@@ -79,8 +79,9 @@ host({
     const wait = Number(res.text.match(/setTimeout\('show_url\((\d+)/)?.[1] ?? 0);
     if (wait > 120) throw pw.retry(wait, "Download limit reached");
     if (wait > 90) await c.waitSeconds(wait, "depositfiles.com");
+    const since = Date.now();
     const tok = await pw.captcha({ kind: "turnstile", siteKey: "0x4AAAAAABpm3gTLyzhq7c8b", page: res.url });
-    if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "depositfiles.com");
+    if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "depositfiles.com", since);
     const origin = pw.url(res.url).origin;
     const a1 = await pw.get(`${origin}/get_file.php?abspeed=0&fid=${encodeURIComponent(dfid)}`, { headers: { "X-Requested-With": "XMLHttpRequest", Referer: res.url } });
     if (/But currently no free download slots for/i.test(a1.text)) throw pw.retry(300, "No free slots available");

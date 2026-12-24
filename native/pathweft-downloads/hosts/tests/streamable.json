@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://streamable.com/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://streamable.com/abc123",
+    "web": [{ "method": "GET", "url": "https://streamable.com/abc123", "text": "<script>self.__next_f.push([1,\"f:{\\\"shortcode\\\":\\\"abc123\\\",\\\"width\\\":1280,\\\"title\\\":\\\"Sample | Streamable\\\",\\\"files\\\":{\\\"mp4\\\":{\\\"size\\\":2097152,\\\"url\\\":\\\"https://cdn.streamable.com/sample.mp4\\\"}}}\"])</script>" }],
+    "result": { "files": [{ "name": "Sample.mp4", "size": 2097152, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://streamable.com/abc123",
+    "web": [{ "method": "GET", "url": "https://streamable.com/abc123", "text": "<script>self.__next_f.push([1,\"f:{\\\"shortcode\\\":\\\"abc123\\\",\\\"width\\\":1280,\\\"title\\\":\\\"Sample | Streamable\\\",\\\"files\\\":{\\\"mp4\\\":{\\\"size\\\":2097152,\\\"url\\\":\\\"https://cdn.streamable.com/sample.mp4\\\"}}}\"])</script>" }],
+    "result": { "url": "https://cdn.streamable.com/sample.mp4", "name": "Sample.mp4", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://streamable.com/missing",
+    "web": [{ "method": "GET", "url": "https://streamable.com/missing", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://streamable.com/login",
+    "web": [{ "method": "GET", "url": "https://streamable.com/login", "text": "<html><body>Login</body></html>" }],
+    "error": { "kind": "error", "text": "streamable.com did not answer as expected" } }
+]

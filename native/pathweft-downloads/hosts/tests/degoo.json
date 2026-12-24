@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://cloud.degoo.com/share/abc123?ID=42", "result": true },
+  { "name": "list", "call": "list", "url": "https://cloud.degoo.com/share/abc123?ID=42",
+    "web": [{ "method": "POST", "url": "https://rest-api.degoo.com/overlay", "text": "{\"Name\":\"sample.zip\",\"Size\":1048576,\"URL\":\"https://cdn.degoo.com/sample.zip\"}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://cloud.degoo.com/share/abc123?ID=42",
+    "web": [{ "method": "POST", "url": "https://rest-api.degoo.com/overlay", "text": "{\"Name\":\"sample.zip\",\"Size\":1048576,\"URL\":\"https://cdn.degoo.com/sample.zip\"}" }],
+    "result": { "url": "https://cdn.degoo.com/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://cloud.degoo.com/share/abc123?ID=99",
+    "web": [{ "method": "POST", "url": "https://rest-api.degoo.com/overlay", "status": 400, "text": "{\"Error\":\"Not authorized!\"}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://cloud.degoo.com/share/abc123?ID=42",
+    "web": [{ "method": "POST", "url": "https://rest-api.degoo.com/overlay", "text": "{}" }],
+    "error": { "kind": "error", "text": "degoo.com did not answer as expected" } }
+]

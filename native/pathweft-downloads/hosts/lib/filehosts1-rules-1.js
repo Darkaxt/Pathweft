@@ -46,8 +46,9 @@ return {
       }
       const form = pw.forms(page.text).find(f => f.action && /^https?:\/\/\w+\.file-upload\.net\/download(?:\d+)?\.php\?/i.test(f.action));
       if (!form) throw pw.error(name ? "file-upload.net did not give a download link" : "file-upload.net did not answer as expected");
-      const key = form.html.match(/data-sitekey="([^<>"]+)"/)?.[1];
-      if (/g-recaptcha/.test(form.html) && key) {
+      if (/g-recaptcha/.test(form.html)) {
+        const key = form.html.match(/data-sitekey="([^<>"]+)"/)?.[1];
+        if (!key) throw pw.error("file-upload.net uses a check that Pathweft cannot show");
         const tok = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: page.url, invisible: true });
         c.setField(form, "g-recaptcha-response", tok);
       }
@@ -177,6 +178,8 @@ return {
       if (key) {
         const tok = await pw.captcha({ kind: "turnstile", siteKey: key, page: r1.url });
         c.setField(f2, "cf-turnstile-response", tok);
+      } else if (/cf-turnstile/i.test(r1.text)) {
+        throw pw.error("upload.city uses a check that Pathweft cannot show");
       }
       const r2 = await c.submitForm(f2, r1.url, { headers: { Origin: url.origin, Referer: r1.url } });
       const csrf = r2.text.match(/name="csrf-token" content="([^"]+)"/)?.[1];
@@ -261,15 +264,21 @@ return {
       if (c.hasField(form, "password")) {
         if (!password) throw pw.password();
         c.setField(form, "password", password);
-        const key = /g-recaptcha/.test(form.html) ? c.siteKey(res.text, "recaptcha2") : null;
-        if (key) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url }));
+        if (/g-recaptcha/.test(form.html)) {
+          const key = c.siteKey(res.text, "recaptcha2");
+          if (!key) throw pw.error("getuploader.com uses a check that Pathweft cannot show");
+          c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url }));
+        }
         res = await c.submitForm(form, res.url, { headers: { Referer: res.url } });
         form = pick(res.text);
         if (form && c.hasField(form, "password")) throw pw.password();
         if (form) res = await c.submitForm(form, res.url, { headers: { Referer: res.url } });
       } else {
-        const key = /g-recaptcha/.test(form.html) ? c.siteKey(res.text, "recaptcha2") : null;
-        if (key) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url }));
+        if (/g-recaptcha/.test(form.html)) {
+          const key = c.siteKey(res.text, "recaptcha2");
+          if (!key) throw pw.error("getuploader.com uses a check that Pathweft cannot show");
+          c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url }));
+        }
         res = await c.submitForm(form, res.url, { headers: { Referer: res.url } });
       }
       const dl = c.clean(res.text.match(/"(https?:\/\/d(?:ownload|l)(?:x|\d+)\.getuploader\.com\/[^<>"]*?)"/)?.[1]);

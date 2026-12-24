@@ -80,7 +80,8 @@ host({
       c.setField(form, "code", code);
     } else if (/\/captchas\//.test(res.text)) {
       const img = res.text.match(/(https?:\/\/[^"']+\/captchas\/[^"']+)/)?.[1];
-      if (img) c.setField(form, "code", await pw.captcha({ kind: "image", image: img, page: res.url }));
+      if (!img) throw pw.error("hulkshare.com uses a check that Pathweft cannot show");
+      c.setField(form, "code", await pw.captcha({ kind: "image", image: img, page: res.url }));
     }
     if (/<br><b>Passwor[td]:<\/b> <input/.test(res.text)) {
       if (!password) throw pw.password();

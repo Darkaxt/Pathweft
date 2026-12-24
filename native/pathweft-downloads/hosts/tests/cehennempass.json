@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://cehennempass.pw/download/abc123def456", "result": true },
+  { "name": "list", "call": "list", "url": "https://cehennempass.pw/download/abc123def456",
+    "web": [{ "method": "GET", "url": "https://cehennempass.pw/download/abc123def456", "text": "<h5>sample.mp4</h5><span>720p (50 MB)</span>" }],
+    "result": { "files": [{ "name": "sample.mp4", "size": 52428800, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://cehennempass.pw/download/abc123def456",
+    "web": [{ "method": "GET", "url": "https://cehennempass.pw/download/abc123def456", "text": "<h5>sample.mp4</h5><a href=\"/download-redirect/tok123\">DL</a>" }],
+    "result": { "url": "https://cehennempass.pw/download-redirect/tok123", "name": "sample.mp4", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://cehennempass.pw/download/missing00001",
+    "web": [{ "method": "GET", "url": "https://cehennempass.pw/download/missing00001", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://cehennempass.pw/download/abc123def456",
+    "web": [{ "method": "GET", "url": "https://cehennempass.pw/download/abc123def456", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "cehennempass.pw did not answer as expected" } }
+]

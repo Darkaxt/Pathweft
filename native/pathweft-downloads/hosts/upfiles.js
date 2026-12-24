@@ -54,6 +54,8 @@ host({
       } else if (app.hcaptcha_checkbox_site_key) {
         const tok = await pw.captcha({ kind: "hcaptcha", siteKey: String(app.hcaptcha_checkbox_site_key), page: r1.url });
         f2.push(["g-recaptcha-response", tok], ["h-captcha-response", tok]);
+      } else {
+        throw pw.error("upfiles.com uses a check that Pathweft cannot show");
       }
     }
     f2.push(["_token", csrf], ["action", "captcha"]);

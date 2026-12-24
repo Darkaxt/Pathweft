@@ -47,22 +47,25 @@ host({
     const wait = Number(freeRes.text.match(/<div id="CountDownTimer" data-timer="(\d+)"/)?.[1] ?? 60);
     const fields = [["method", "fetchDownload"]];
     if (/plugins\/cool-captcha\/captcha\.php/.test(freeRes.text)) {
+      const since = Date.now();
       const code = await pw.captcha({ kind: "image", image: `${origin}/plugins/cool-captcha/captcha.php`, page: freeRes.url });
-      if (wait > 0) await c.waitSeconds(wait, "nitroflare.com");
+      if (wait > 0) await c.waitSeconds(wait, "nitroflare.com", since);
       fields.push(["captcha", code]);
     } else if (/h-captcha|hcaptcha/i.test(freeRes.text)) {
       const key = c.siteKey(freeRes.text, "hcaptcha");
       if (!key) throw pw.error("nitroflare.com did not give a download link");
       if (wait > 90) await c.waitSeconds(wait, "nitroflare.com");
+      const since = Date.now();
       const tok = await pw.captcha({ kind: "hcaptcha", siteKey: key, page: freeRes.url });
-      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "nitroflare.com");
+      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "nitroflare.com", since);
       fields.push(["g-recaptcha-response", tok], ["h-captcha-response", tok]);
     } else {
       const key = c.siteKey(freeRes.text, "recaptcha2");
       if (!key) throw pw.error("nitroflare.com did not give a download link");
       if (wait > 90) await c.waitSeconds(wait, "nitroflare.com");
+      const since = Date.now();
       const tok = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: freeRes.url });
-      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "nitroflare.com");
+      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "nitroflare.com", since);
       fields.push(["captcha", tok], ["g-recaptcha-response", tok]);
     }
 

@@ -49,8 +49,9 @@ host({
     const wait = Number(data.wait_sec ?? 0);
     if (data.captcha_needed === true) {
       if (wait > 90) await c.waitSeconds(wait, "filecat.net");
+      const since = Date.now();
       const tok = await pw.captcha({ kind: "recaptcha2", siteKey: "6LfFS28UAAAAAIaK3SXWYWZ_iPK-zfOr-NmZaY0f", page: "https://filecat.net/" });
-      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "filecat.net");
+      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "filecat.net", since);
       r = await pw.post("https://api.filecat.net/dwnldreq", null, { json: { id: data.id, file_uid: id, captcha_token: tok }, headers: hdr });
       data = checkApi(r);
     } else if (wait > 0) {

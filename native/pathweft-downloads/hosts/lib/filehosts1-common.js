@@ -76,13 +76,11 @@ function parseJson(text, siteName) {
   try { return JSON.parse(text); } catch { throw pw.error(`${siteName} did not answer as expected`); }
 }
 
-async function waitSeconds(seconds, why) {
+async function waitSeconds(seconds, why, since) {
   let left = Math.ceil(Number(seconds) || 0);
-  while (left > 0) {
-    const step = Math.min(left, 600);
-    await pw.wait(step, why);
-    left -= step;
-  }
+  if (since != null) left -= Math.floor((Date.now() - since) / 1000);
+  if (left > 600) throw pw.retry(left, why);
+  if (left > 0) await pw.wait(left, why);
 }
 
 return { row, clean, checkRes, listRes, setField, hasField, formAction, buildGetUrl, submitForm, siteKey, parseJson, waitSeconds };

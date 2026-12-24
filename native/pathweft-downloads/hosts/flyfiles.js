@@ -44,9 +44,11 @@ host({
     const key = res.text.match(/'sitekey'\s*:\s*'([^']+)'/)?.[1];
     if (capImg) {
       fields.push(["captcha_value", await pw.captcha({ kind: "image", image: pw.url(capImg, res.url).href, page: res.url })]);
-    } else if (/ReCaptchaDownload/.test(res.text) && key) {
+    } else if (/ReCaptchaDownload/.test(res.text)) {
+      if (!key) throw pw.error("flyfiles.net uses a check that Pathweft cannot show");
       fields.push(["g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: key, page: res.url })]);
-    } else if (/Hu?CaptchaDownload/.test(res.text) && key) {
+    } else if (/Hu?CaptchaDownload/.test(res.text)) {
+      if (!key) throw pw.error("flyfiles.net uses a check that Pathweft cannot show");
       fields.push(["h-captcha-response", await pw.captcha({ kind: "hcaptcha", siteKey: key, page: res.url })]);
     } else if (!name) {
       throw pw.error("flyfiles.net did not answer as expected");

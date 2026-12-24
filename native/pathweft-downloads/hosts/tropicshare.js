@@ -48,12 +48,13 @@ host({
     }
     const uid = String(data.uid ?? "");
     const qs = [];
+    const since = Date.now();
     if (capReq) {
       const code = (await pw.captcha({ kind: "image", image: `${origin}/captcha.php?download_uid=${encodeURIComponent(uid)}`, page: res.url })).trim().toUpperCase();
       qs.push(`download-captcha=${encodeURIComponent(code)}`);
     }
     qs.push(`uid=${encodeURIComponent(uid)}`);
-    if (wait > 0) await c.waitSeconds(wait, "tropicshare.com");
+    if (wait > 0) await c.waitSeconds(wait, "tropicshare.com", since);
     return { url: `${origin}/files/download/?${qs.join("&")}`, headers: { Referer: res.url }, connections: 1, name };
   },
 });

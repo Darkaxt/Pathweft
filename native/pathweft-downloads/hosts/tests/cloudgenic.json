@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef/sample.zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef/sample.zip",
+    "web": [{ "method": "GET", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef/sample.zip", "text": "<title>Download sample.zip</title>" }],
+    "result": { "files": [{ "name": "sample.zip", "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef/sample.zip",
+    "web": [{ "method": "GET", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef/sample.zip", "text": "<title>Download sample.zip</title><script>window.location.href = \"https://cdn.cloudgenic.net/sample.zip\";</script>" }],
+    "result": { "url": "https://cdn.cloudgenic.net/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef",
+    "web": [{ "method": "GET", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef", "text": "<i class=\"fa fa-exclamation\"></i>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef",
+    "web": [{ "method": "GET", "url": "https://cloudgenic.net/file/0123456789abcdef0123456789abcdef", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "cloudgenic.net did not answer as expected" } }
+]

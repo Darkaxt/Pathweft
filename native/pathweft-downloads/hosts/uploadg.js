@@ -43,9 +43,10 @@ host({
     const key = data?.settings?.ads?.turnstile_site_key;
     const xsrf = pw.cookie(res.url, "XSRF-TOKEN");
     if (!key || !xsrf || !link?.id || !entry?.hash) throw pw.error("uploadg.com did not give a download link");
+    const since = Date.now();
     const tok = await pw.captcha({ kind: "turnstile", siteKey: String(key), page: res.url });
     const wait = Number(data?.settings?.ads?.download_countdown_seconds ?? 0);
-    if (wait > 0) await c.waitSeconds(wait, "uploadg.com");
+    if (wait > 0) await c.waitSeconds(wait, "uploadg.com", since);
     const vr = await pw.post(`${url.origin}/api/v1/turnstile/verify`, null, {
       json: { token: tok },
       headers: { Accept: "application/json", "x-xsrf-token": xsrf, Referer: res.url },

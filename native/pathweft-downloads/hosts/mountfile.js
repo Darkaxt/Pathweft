@@ -52,14 +52,16 @@ host({
     if (/<div id="(\w+)".+grecaptcha\.render\(\s*'\1',/.test(r2.text) || /g-recaptcha/.test(r2.text)) {
       const key = c.siteKey(r2.text, "recaptcha2");
       if (!key) throw pw.error("mountfile.net did not give a download link");
+      const since = Date.now();
       const tok = await pw.captcha({ kind: "recaptcha2", siteKey: key, page: r2.url });
-      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "mountfile.net");
+      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "mountfile.net", since);
       r2 = await pw.post(r2.url, [["free", "Get download link"], ["hash", id], ["g-recaptcha-response", tok]], { headers: { Referer: r2.url } });
     } else if (/h-captcha|hcaptcha\.com/i.test(r2.text)) {
       const key = c.siteKey(r2.text, "hcaptcha");
       if (!key) throw pw.error("mountfile.net did not give a download link");
+      const since = Date.now();
       const tok = await pw.captcha({ kind: "hcaptcha", siteKey: key, page: r2.url });
-      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "mountfile.net");
+      if (wait > 0 && wait <= 90) await c.waitSeconds(wait, "mountfile.net", since);
       r2 = await pw.post(r2.url, [["free", "Get download link"], ["hash", id], ["g-recaptcha-response", tok], ["h-captcha-response", tok]], { headers: { Referer: r2.url } });
     } else {
       throw pw.error("mountfile.net did not give a download link");

@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://vidguard.to/d/abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://vidguard.to/d/abc123",
+    "web": [{ "method": "GET", "url": "https://vidguard.to/d/abc123", "text": "<h4>Download sample</h4><span>Download<br />12 MB</span>" }],
+    "result": { "files": [{ "name": "sample.mp4", "size": 12582912, "gone": false }] } },
+  { "name": "direct unsupported captcha", "call": "direct", "url": "https://vidguard.to/d/abc123",
+    "web": [{ "method": "GET", "url": "https://vidguard.to/d/abc123", "text": "<h4>Download sample</h4>" }],
+    "error": { "kind": "error", "text": "vidguard.to uses a check that Pathweft cannot show" } },
+  { "name": "gone", "call": "direct", "url": "https://vidguard.to/d/missing",
+    "web": [{ "method": "GET", "url": "https://vidguard.to/d/missing", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "list", "url": "https://vidguard.to/d/abc123",
+    "web": [{ "method": "GET", "url": "https://vidguard.to/d/abc123", "text": "<html><body>Other</body></html>" }],
+    "result": { "files": [{ "name": null, "size": null, "gone": false }] } }
+]
