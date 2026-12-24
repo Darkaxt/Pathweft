@@ -209,6 +209,34 @@ fn fold_hash(name: &str) -> u64 {
     h
 }
 
+/// The stored children of one folder by folded name. A Linux share can hold
+/// names that differ only in case, so one folded name can have several.
+type Children = HashMap<String, Vec<(u32, Rec, String)>>;
+
+/// Each listed entry with the stored child it stands for: the one with exactly its
+/// name, else one left over that differs only in case (a rename). What stays
+/// in `old` was not listed.
+fn pair(old: &mut Children, listed: Vec<Entry>) -> Vec<(Entry, Option<(u32, Rec, String)>)> {
+    let mut exactly = |e: &Entry| {
+        let same_name = old.get_mut(&fold(&e.name))?;
+        let i = same_name.iter().position(|(_, _, name)| *name == e.name)?;
+        Some(same_name.swap_remove(i))
+    };
+    let mut paired: Vec<_> = listed
+        .into_iter()
+        .map(|e| {
+            let found = exactly(&e);
+            (e, found)
+        })
+        .collect();
+    for (e, found) in &mut paired {
+        if found.is_none() {
+            *found = old.get_mut(&fold(&e.name)).and_then(Vec::pop);
+        }
+    }
+    paired
+}
+
 /// Hands out a key for a new entry: one freed by `Store::recycle_keys`
 /// first (lowest first), else the next sequential key.
 fn take_key(pool: &mut Vec<u32>, next: &mut u32) -> u32 {
@@ -248,13 +276,13 @@ pub fn reconcile(
     let resolved: Vec<u32> = {
         let s = store.read().unwrap();
         let wanted: HashSet<u64> = targets.iter().flat_map(|t| t.split('\\')).filter(|p| !p.is_empty()).map(fold_hash).collect();
-        let mut dirs: HashMap<(u32, String), u32> = HashMap::new();
+        let mut dirs: HashMap<(u32, String), Vec<u32>> = HashMap::new();
         if !wanted.is_empty() {
             for (r, rec) in s.recs.iter().enumerate() {
                 if rec.live() && rec.is_dir() && r as u32 != s.root {
                     let name = s.name(r as u32);
                     if wanted.contains(&fold_hash(name)) {
-                        dirs.insert((rec.parent, fold(name)), r as u32);
+                        dirs.entry((rec.parent, fold(name))).or_default().push(r as u32);
                     }
                 }
             }
@@ -265,7 +293,8 @@ pub fn reconcile(
             let mut found = true;
             for part in t.split('\\').filter(|p| !p.is_empty()) {
                 match dirs.get(&(cur, fold(part))) {
-                    Some(&r) => cur = r,
+                    // Of names that differ only in case, the one written like this.
+                    Some(same_name) => cur = *same_name.iter().find(|&&r| s.name(r) == part).unwrap_or(&same_name[0]),
                     None => {
                         found = false;
                         break;
@@ -322,12 +351,12 @@ pub fn relist(
         }
         resolved.sort_by_key(|(_, p, _)| (p.matches('\\').count(), p.clone()));
         let wanted: HashSet<u32> = resolved.iter().map(|(r, _, _)| *r).collect();
-        let mut children: HashMap<u32, HashMap<String, (u32, Rec, String)>> = HashMap::new();
+        let mut children: HashMap<u32, Children> = HashMap::new();
         for (r, rec) in s.recs.iter().enumerate() {
             let r = r as u32;
             if rec.live() && r != s.root && wanted.contains(&rec.parent) {
                 let name = s.name(r).to_string();
-                children.entry(rec.parent).or_default().insert(name.to_lowercase(), (r, *rec, name));
+                children.entry(rec.parent).or_default().entry(fold(&name)).or_default().push((r, *rec, name));
             }
         }
         (resolved, children, s.key_count(), s.idle_keys())
@@ -355,9 +384,9 @@ pub fn relist(
         applied.folders += 1;
         let before = applied.added + applied.removed + applied.updated;
         let mut old = children.remove(&dir).unwrap_or_default();
-        for mut e in listed {
+        for (mut e, stored) in pair(&mut old, listed) {
             e.parent = dir;
-            match old.remove(&e.name.to_lowercase()) {
+            match stored {
                 Some((r, rec, name)) if rec.is_dir() == is_dir(&e) => {
                     if !same(&rec, &name, &e) {
                         if rec.is_dir() {
@@ -408,7 +437,7 @@ pub fn relist(
                 });
             }
         }
-        for (_, (r, rec, _)) in old {
+        for (r, rec, _) in old.into_values().flatten() {
             removed.push(r);
             if rec.is_dir() {
                 gone.insert(r);
@@ -774,6 +803,41 @@ mod tests {
         assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
         let a = run(&store, &fs, &changed);
         assert_eq!((a.added, a.removed, a.updated), (0, 0, 0), "listed again, nothing is new");
+    }
+
+    /// Found on the installed service (2026-12-24): on a Linux share, one of
+    /// two names that differ only in case was added again at every look.
+    #[test]
+    fn names_that_differ_only_in_case_are_separate_entries() {
+        let mut fs = Fs::new();
+        fs.insert("R:".into(), vec![dir("Lib"), dir("lib"), file("Makefile", 1, 1), file("makefile", 2, 1)]);
+        fs.insert(r"R:\Lib".into(), vec![file("upper.txt", 3, 1)]);
+        fs.insert(r"R:\lib".into(), vec![file("lower.txt", 4, 1)]);
+        let store = RwLock::new(build(&fs));
+        let a = run(&store, &fs, &["Makefile"]);
+        assert_eq!((a.added, a.removed, a.updated), (0, 0, 0), "nothing changed");
+
+        // Each folder of the pair is found by its own name.
+        fs.insert(r"R:\Lib".into(), vec![file("upper.txt", 30, 2)]);
+        fs.insert(r"R:\lib".into(), vec![file("lower.txt", 40, 2)]);
+        for changed in [r"Lib\upper.txt", r"lib\lower.txt"] {
+            let a = run(&store, &fs, &[changed]);
+            assert_eq!((a.added, a.removed, a.updated), (0, 0, 1), "{changed}");
+        }
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+
+        // A new name beside its twin, listed before it, leaves the twin alone.
+        fs.insert("R:".into(), vec![dir("Lib"), dir("lib"), file("MAKEFILE", 9, 3), file("Makefile", 1, 1)]);
+        let a = run(&store, &fs, &["MAKEFILE"]);
+        assert_eq!((a.added, a.removed, a.updated), (0, 0, 1), "makefile became MAKEFILE");
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+
+        // Copies left in a saved index by the earlier service go away.
+        let copy = store.read().unwrap().key_count();
+        store.write().unwrap().set(copy, Some(&file("Makefile", 1, 1)));
+        let a = run(&store, &fs, &["Makefile"]);
+        assert_eq!((a.added, a.removed, a.updated), (0, 1, 0));
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
     }
 
     #[test]

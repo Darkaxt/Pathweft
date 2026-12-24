@@ -89,7 +89,8 @@ seeds the schedule when it is believable (after 2000, not in the future); a chec
 that finds a change resets the folder to 15 minutes; a subfolder whose entry
 changed is checked at once (owner, 2026-11-18: "make it learn how often a branch
 is updated and refresh that path ... by a minimum of 15 minutes and a maximun of 6
-hours").
+hours"). Names in one folder that differ only in case (a Linux share) are separate
+entries, and listing such a folder again without a change changes nothing.
 An open file that grows produces no notification on
 Google Drive (measured 2026-12-24), so a folder where a file was added or changed
 size, or where a scan finds a file modified since 10 minutes before it started, is also

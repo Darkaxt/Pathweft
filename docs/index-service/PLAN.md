@@ -47,7 +47,7 @@ is recorded in SPEC.md.
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274, corrected in 1.1.276 |
 | IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
 | IS17 | PLANNED (download measured; the pass itself waits for IS16's installed check) | – | – | IS17 record below |
-| IS18 folders a scan could not list | PLANNED: keep what the previous tree had below them, and list them again soon | – | – | end of the IS15 record |
+| IS18 names that differ only in case | ACTIVE: verified on private instances; installed check after the next release | IDX-03 | unit tests, replay beside the released service, installed check | IS18 record |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
@@ -177,9 +177,39 @@ root while it was scanned, so the correction itself was only exercised by the
 replay above. Right after the Google Drive scan its 80 files changed last all had
 their exact size.
 
-Found on the way (IS18): two scans of a network share could not list 11 and 12
-folders, and the new tree had some 500 entries fewer than the one before; after
-the first of them the count was back within three hours.
+Found on the way (IS18): on a network share a new tree had fewer entries than the
+one before it. The first reading, that folders the scan could not list had lost
+their contents, was wrong: see the IS18 record.
+
+## IS18 record (2026-12-24): names that differ only in case
+
+Cause: `relist` kept the stored children of a folder by lower-cased name, one per
+name. A Linux share can hold names that differ only in case. Of such a pair the listing renamed the one kept and added the other
+again, at every look ("1 added, 0 removed, 1 updated" in the log), and nothing
+removed the copies until the next full scan. `reconcile` could also take the wrong
+folder of a pair.
+
+Source: `pair` in `watch.rs` gives each listed entry the stored child with exactly
+its name, then one left over that differs only in case (a rename); all others go,
+so copies in a saved index go too. The path lookup prefers the exact name. A scan
+logs the folders it could not list by Win32 error.
+
+The folders a scan could not list: of all folders without entries in the index,
+listed again as the owner, nine failed (six "path not found", three "access
+denied") and two had gained one entry each. No contents are lost, so nothing is
+kept from the previous tree.
+
+Known limit: a search limited to a folder (`parent:` or a path) takes one folder of
+such a pair.
+
+Gate (ticket fa8ea2a6, renewed from 1f5545be): attempts 1 (63 library, 68 service,
+3 ignored) and 2 (release build) passed. Replayed side by side on a case-sensitive
+local folder holding `Makefile`, `makefile` and a file changed six times: the
+released service (1.1.277) ended with seven copies of `Makefile`, this one with the
+three files on disk; after `makefile` was deleted, eight copies against one.
+
+Not verified: a network share (the replay was on a local folder) and the installed
+service. Installed check: on the share, no duplicate paths some hours after a scan.
 
 ## IS16 record (2026-12-24): archive contents
 
