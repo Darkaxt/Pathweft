@@ -373,6 +373,8 @@ internal static partial class DownloadsVerification
             foreach (string target in new[] { DownloadsSecrets.ProxyTarget, DownloadsSecrets.SiteTarget("127.0.0.1") })
                 try { DownloadsSecrets.Remove(target); } catch (System.ComponentModel.Win32Exception) { }
             client.WriteSettings(before);
+            // The service reads a changed file within 2 s; until then the unusable proxy above still refuses every link.
+            await WaitUntilAsync(async () => !(await client.StateAsync()).Refused.ContainsKey("proxy"), TimeSpan.FromSeconds(6));
         }
     }
 }

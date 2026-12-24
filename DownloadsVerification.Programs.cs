@@ -17,7 +17,7 @@ internal static partial class DownloadsVerification
         string slow = $"http://127.0.0.1:{fixturePort}/slow.bin";
         async Task<(int Exit, JsonObject Say)> Raw(byte[] request, DownloadProgramsCommand from = null)
         {
-            var (exit, text) = await (from ?? command).AnswerAsync(request);
+            var (exit, text) = await (from ?? command).AnswerAsync(request).WaitAsync(TimeSpan.FromSeconds(60)); // a review that is not answered must not stop the checks
             return (exit, JsonNode.Parse(text)!.AsObject());
         }
         Task<(int Exit, JsonObject Say)> Ask(object request) => Raw(JsonSerializer.SerializeToUtf8Bytes(request));
