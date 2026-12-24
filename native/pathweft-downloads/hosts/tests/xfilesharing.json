@@ -1,0 +1,210 @@
+[
+  { "name": "takes ordinary video site", "call": "takes", "url": "https://abstream.to/abc123def456", "result": true },
+  { "name": "takes non-file page", "call": "takes", "url": "https://abstream.to/login", "result": false },
+  { "name": "takes larhu play.php", "call": "takes", "url": "https://larhu.website/play.php?id=abc123def456", "result": true },
+  { "name": "takes streamwish /f/", "call": "takes", "url": "https://streamwish.com/f/abc123def456", "result": true },
+  { "name": "takes filemoon /e/", "call": "takes", "url": "https://filemoon.sx/e/abc123def456", "result": true },
+  { "name": "takes dood /d/", "call": "takes", "url": "https://dood.re/d/abc123def456", "result": true },
+  { "name": "takes vidmoly /w/", "call": "takes", "url": "https://vidmoly.me/w/abc123def456", "result": true },
+
+  {
+    "name": "list abstream.to scanInfo",
+    "call": "list",
+    "url": "https://abstream.to/abc123def456",
+    "web": [{ "method": "GET", "url": "https://abstream.to/abc123def456", "text": "<h1 class=\"h5\">Sample Clip.mp4</h1><span>120 MB</span>" }],
+    "result": { "files": [{ "name": "Sample Clip.mp4", "size": 125829120, "gone": false }] }
+  },
+  {
+    "name": "list youwatch.org ROT13 title and http",
+    "call": "list",
+    "url": "https://youwatch.org/abc123def456",
+    "web": [{ "method": "GET", "url": "http://youwatch.org/abc123def456", "text": "<h3 id=\"title\">Grfg.mp4</h3><script>$(\"#title\").text(vrot($(\"#title\").text()));</script>" }],
+    "result": { "files": [{ "name": "Test.zc4", "gone": false }] }
+  },
+  {
+    "name": "list vidoza.net curFileName",
+    "call": "list",
+    "url": "https://vidoza.net/abc123def456",
+    "web": [{ "method": "GET", "url": "https://vidoza.net/abc123def456", "text": "<script>var curFileName = \"movie_hd.mp4\";</script>" }],
+    "result": { "files": [{ "name": "movie_hd.mp4", "gone": false }] }
+  },
+  {
+    "name": "list bigwarp.pro offline empty file_code",
+    "call": "list",
+    "url": "https://bigwarp.pro/abc123def456",
+    "web": [{ "method": "GET", "url": "https://bigwarp.pro/abc123def456", "text": "<input name=\"file_code\" value=\"\">" }],
+    "result": { "files": [{ "gone": true }] }
+  },
+  {
+    "name": "list streamvid.net offline not-found-text",
+    "call": "list",
+    "url": "https://streamvid.net/abc123def456",
+    "web": [{ "method": "GET", "url": "https://streamvid.net/abc123def456", "text": "<div class=\"not-found-text\">Gone</div>" }],
+    "result": { "files": [{ "gone": true }] }
+  },
+
+  {
+    "name": "direct xfs-video official old download_video picks best quality",
+    "call": "direct",
+    "url": "https://filehd.cc/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://filehd.cc/abc123def456", "text": "<h2>Download File sample.mp4</h2><a onclick=\"download_video('abc123def456','n','hashN')\">Normal</a><a onclick=\"download_video('abc123def456','o','hashO')\">Original</a>" },
+      { "method": "GET", "url": "https://filehd.cc/dl?op=download_orig&id=abc123def456&mode=o&hash=hashO", "text": "<a href=\"https://cdn.filehd.cc/files/1/abc123def456/sample.mp4\">Direct Download Link</a>" }
+    ],
+    "waits": [5],
+    "result": { "url": "https://cdn.filehd.cc/files/1/abc123def456/sample.mp4", "name": "sample.mp4" }
+  },
+  {
+    "name": "direct xfs-video official new /d/ with download_orig captcha",
+    "call": "direct",
+    "url": "https://streamhide.to/e/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://streamhide.to/d/abc123def456", "text": "<a href=\"/d/abc123def456_n\">Normal</a><a href=\"/d/abc123def456_h\">High</a>" },
+      { "method": "GET", "url": "https://streamhide.to/d/abc123def456_h", "text": "<form method=\"POST\" action=\"/d/abc123def456_h\"><input name=\"op\" value=\"download_orig\"><div class=\"g-recaptcha\" data-sitekey=\"KEY1\"></div></form>" },
+      { "method": "POST", "url": "https://streamhide.to/d/abc123def456_h", "form": { "op": "download_orig", "g-recaptcha-response": "TOK1" }, "text": "<a href=\"https://cdn.streamhide.to/d/xyz/video.mp4\">Direct Download Link</a>" }
+    ],
+    "captcha": "TOK1",
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "KEY1" }],
+    "waits": [5],
+    "result": { "url": "https://cdn.streamhide.to/d/xyz/video.mp4" }
+  },
+  {
+    "name": "direct xfs-video player sources picks highest quality",
+    "call": "direct",
+    "url": "https://vidoza.net/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://vidoza.net/abc123def456", "text": "<script>var curFileName=\"clip.mp4\"; sources: [{src: 'https://cdn.vidoza.net/360.mp4', res: '360'}, {src: 'https://cdn.vidoza.net/1080.mp4', res: '1080'}]</script>" }
+    ],
+    "result": { "url": "https://cdn.vidoza.net/1080.mp4", "name": "clip.mp4" }
+  },
+  {
+    "name": "direct xfs-video packed script on embed page",
+    "call": "direct",
+    "url": "https://uqload.vc/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://uqload.vc/abc123def456", "text": "<html><body>watch</body></html>" },
+      { "method": "GET", "url": "https://uqload.vc/embed-abc123def456.html", "text": "<script>eval(function(p,a,c,k,e,d){return p}('0:[\"1://2.3/4.5\"]',6,6,'sources|https|cdn|uqload|vid|mp4'.split('|'),0,{}))</script>" }
+    ],
+    "result": { "url": "https://cdn.uqload/vid.mp4" }
+  },
+  {
+    "name": "direct xfs-video HLS only throws stream error",
+    "call": "direct",
+    "url": "https://vidshar.org/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://vidshar.org/abc123def456", "text": "<script>sources: [{file: 'https://cdn.vidshar.org/master.m3u8'}]</script>" }
+    ],
+    "error": { "kind": "error", "text": "vidshar.org only streams this video" }
+  },
+  {
+    "name": "direct ani-stream.com base64 playlist JSON",
+    "call": "direct",
+    "url": "https://ani-stream.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://ani-stream.com/abc123def456", "text": "<a href=\"/abc123def456\">ep1.mp4</a><script src=\"data:text/javascript;base64,eyJwbGF5bGlzdCI6W3sic291cmNlcyI6W3sic3JjIjoiaHR0cHM6Ly9jZG4uYW5pLXN0cmVhbS5jb20vNzIwLm1wNCIsInJlcyI6NzIwfV19XX0=\"></script>" }
+    ],
+    "result": { "url": "https://cdn.ani-stream.com/720.mp4", "name": "ep1.mp4" }
+  },
+  {
+    "name": "direct dood.re iframe and pass_md5",
+    "call": "direct",
+    "url": "https://dood.re/d/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://dood.re/d/abc123def456", "text": "<meta name=\"og:title\" content=\"Demo - DoodStream\"><iframe src=\"/e/abc123def456\"></iframe>" },
+      { "method": "GET", "url": "https://dood.re/e/abc123def456", "text": "<script>$.get('/pass_md5/12345/abc'); var u = '?a=1&token=tok999';</script>" },
+      { "method": "GET", "url": "https://dood.re/pass_md5/12345/abc", "sent": { "X-Requested-With": "XMLHttpRequest" }, "text": "https://cdn.dood.re/video/" }
+    ],
+    "result": { "name": "Demo" }
+  },
+  {
+    "name": "direct filemoon.sx /download/ with recaptcha2",
+    "call": "direct",
+    "url": "https://filemoon.sx/e/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://filemoon.sx/e/abc123def456", "text": "<h3>MoonClip.mp4</h3>" },
+      { "method": "GET", "url": "https://filemoon.sx/d/abc123def456", "text": "<a href=\"/download/abc123def456\">Download</a>" },
+      { "method": "GET", "url": "https://filemoon.sx/download/abc123def456", "text": "<form></form>" },
+      { "method": "POST", "url": "https://filemoon.sx/download/abc123def456", "form": { "b": "download", "file_code": "abc123def456", "g-recaptcha-response": "TOK_FM" }, "text": "<div>Your download link</div><a href=\"https://cdn.filemoon.sx/v/moon.mp4\">DL</a>" }
+    ],
+    "captcha": "TOK_FM",
+    "captchas": [{ "kind": "recaptcha2", "siteKey": "6LdiBGAgAAAAAIQm_arJfGYrzjUNP_TCwkvPlv8k" }],
+    "result": { "url": "https://cdn.filemoon.sx/v/moon.mp4", "name": "MoonClip.mp4" }
+  },
+  {
+    "name": "direct media.cm custom official download",
+    "call": "direct",
+    "url": "https://media.cm/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://media.cm/d/abc123def456", "text": "<Title>Download Sample.mp4</Title><a href=\"https://media.cm/d/abc123def456_h\"><i data-feather=\"download\"></i></a>" },
+      { "method": "GET", "url": "https://media.cm/d/abc123def456_h", "text": "<div>This download link will be available for your IP-address next 8 hours</div><a href=\"https://cdn.media.cm/sample.mp4\">DL</a>" }
+    ],
+    "result": { "url": "https://cdn.media.cm/sample.mp4", "name": "Sample.mp4" }
+  },
+  {
+    "name": "direct myqloud.org data-vmode official download",
+    "call": "direct",
+    "url": "https://myqloud.org/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://myqloud.org/abc123def456", "text": "<div data-vmode=\"h\" data-hash=\"h123\"></div>" },
+      { "method": "GET", "url": "https://myqloud.org/dl?op=download_orig_pre&id=abc123def456&mode=h&hash=h123", "text": "<a href=\"https://cdn.myqloud.org/d/abc/v.mp4\">Direct Download Link</a>" }
+    ],
+    "result": { "url": "https://cdn.myqloud.org/d/abc/v.mp4" }
+  },
+  {
+    "name": "direct savefiles.com #F1 form sets file_code",
+    "call": "direct",
+    "url": "https://savefiles.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://savefiles.com/abc123def456", "text": "<form id=\"F1\" method=\"POST\" action=\"/dl\"><input name=\"file_code\" value=\"\"></form>" },
+      { "method": "POST", "url": "https://savefiles.com/dl", "form": { "file_code": "abc123def456" }, "text": "<a href=\"https://cdn.savefiles.com/d/xyz/vid.mp4\">Direct Download Link</a>" }
+    ],
+    "result": { "url": "https://cdn.savefiles.com/d/xyz/vid.mp4" }
+  },
+  {
+    "name": "direct voe.sx mp4 source",
+    "call": "direct",
+    "url": "https://voe.sx/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://voe.sx/abc123def456", "text": "<div class=\"player-title\">My Video - VOE | Content Delivery Network (CDN) & Video Cloud</div><script>var sources = {'mp4': 'https://cdn.voe.sx/vid.mp4'};</script>" }
+    ],
+    "result": { "url": "https://cdn.voe.sx/vid.mp4", "name": "My Video" }
+  },
+  {
+    "name": "direct darkibox.com custom wait and error",
+    "call": "direct",
+    "url": "https://darkibox.com/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://darkibox.com/abc123def456", "text": "<form method=\"POST\" action=\"/abc123def456\"><input name=\"op\" value=\"download2\"><span>7</span> seconds</span></form>" },
+      { "method": "POST", "url": "https://darkibox.com/abc123def456", "form": { "op": "download2" }, "text": "<div>You are not able to download Files</div>" }
+    ],
+    "waits": [7],
+    "error": { "kind": "error", "text": "You are not able to download files" }
+  },
+  {
+    "name": "direct cloudvideo.tv encoding retry error",
+    "call": "direct",
+    "url": "https://cloudvideo.tv/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://cloudvideo.tv/d/abc123def456", "text": "<div>Index page here</div>" }
+    ],
+    "error": { "kind": "retry", "seconds": 300 }
+  },
+  {
+    "name": "direct hotlink.cc premium only error",
+    "call": "direct",
+    "url": "https://hotlink.cc/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://hotlink.cc/abc123def456", "text": "<div>This is video preview, full video is available only for Premium</div>" }
+    ],
+    "error": { "kind": "error", "text": "This file is only available for premium users" }
+  },
+  {
+    "name": "direct streamwish.com hls2 stream-only error",
+    "call": "direct",
+    "url": "https://streamwish.com/f/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://streamwish.com/f/abc123def456", "text": "<script>var links={\"hls2\":\"https://cdn.streamwish.com/master.m3u8\"};</script>" }
+    ],
+    "error": { "kind": "error", "text": "streamwish.com only streams this video" }
+  }
+]
