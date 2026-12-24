@@ -51,6 +51,8 @@ archive, the checksum and the flags of each entry found. Whether a result exists
 - Ruling: names as 7-Zip decodes them: UTF-8 when marked, the Unicode extra field, otherwise the PC's OEM code page.
   Cost if wrong: an old foreign zip shows wrong letters, as it does in the pane.
 - Ruling: only the first volume's change is watched (IDX-22), so a volume added later is found when the first changes.
+- Ruling: an archive the pane refuses to open (one path twice, a path that leads outside, links) is still searched:
+  its files are found, and Enter says why it cannot be opened. Cost if wrong: a result that only informs.
 - Ruling: split sets (.001) can be searched but not entered: the pane has never opened them and says so.
 
 ## Review focus

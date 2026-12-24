@@ -212,7 +212,8 @@ public partial class MainWindow
     {
         string At(string name) => Path.Combine(root, name);
         byte[] report = ArchiveText("needle report"), other = ArchiveText("needle second");
-        MakeZip(At("found.zip"), ("docs/", null), ("docs/needle.txt", report), ("docs/twice.txt", report), ("docs/twice.txt", other));
+        MakeZip(At("found.zip"), ("docs/", null), ("docs/needle.txt", report));
+        MakeZip(At("double.zip"), ("docs/twice.txt", report), ("docs/twice.txt", other));
         MakeZip(At("gone.zip"), ("needle.txt", report)); string gone = At("gone.zip"); File.Delete(gone);
         File.WriteAllText(At("needle-disk.txt"), "on the disk");
         string target = At("target"); Directory.CreateDirectory(target);
@@ -223,7 +224,7 @@ public partial class MainWindow
             if (asked != "only") hits.Add(new JsonObject { ["path"] = At("needle-disk.txt"), ["visible"] = true, ["folder"] = false, ["size"] = 11, ["modified"] = 133700000000000000L, ["attributes"] = 32 });
             if (asked is not ("only" or "include")) return hits;
             hits.Add(ArchiveHit(At("found.zip"), "docs/needle.txt", 1, report)); hits.Add(ArchiveHit(At("found.zip"), "docs/", 0, null, folder: true));
-            hits.Add(ArchiveHit(At("found.zip"), "docs/twice.txt", 2, report)); hits.Add(ArchiveHit(At("found.zip"), "docs/twice.txt", 3, other));
+            hits.Add(ArchiveHit(At("double.zip"), "docs/twice.txt", 0, report)); hits.Add(ArchiveHit(At("double.zip"), "docs/twice.txt", 1, other));
             hits.Add(ArchiveHit(At("comic.cbz"), "page1.txt", 0, ArchiveText("page one"))); hits.Add(ArchiveHit(gone, "needle.txt", 0, report));
             return hits;
         };
@@ -264,12 +265,17 @@ public partial class MainWindow
         check(refusals.All(r => r.Contains("lies inside found.zip")) && File.Exists(At("needle-disk.txt")) && File.ReadAllBytes(At("found.zip")).SequenceEqual(before), "ARCS-06: Delete, Move, Cut, Rename and Edit are refused with a reason, and touch nothing, also for a mixed selection: " + string.Join(" / ", refusals));
         Select(disk, hit); Transfer(false);
         bool copied = await ArchiveUntil(() => File.Exists(Path.Combine(target, "needle.txt")) && File.Exists(Path.Combine(target, "needle-disk.txt")), 20);
-        check(copied && File.ReadAllBytes(Path.Combine(target, "needle.txt")).SequenceEqual(report) && File.Exists(At("needle-disk.txt")), "ARCS-06: Copy to the other pane takes the file from the archive and the one beside it: " + Status.Text);
+        check(copied && File.ReadAllBytes(Path.Combine(target, "needle.txt")).SequenceEqual(report) && File.Exists(At("needle-disk.txt")), "ARCS-06: Copy to the other pane takes the file from the archive and the one beside it: " + lastArchiveJob?.ErrorSummary);
 
         string opened = null; ArchiveConsumerForVerification = path => { opened = path; return null; };
         Select(hit); Left.OpenSelected();
         await ArchiveUntil(() => opened != null, 15);
         check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message);
+
+        // the pane opens no archive that holds one path twice, and says so
+        var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();
+        await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);
+        check(opened == null && twice.Message?.StartsWith("Could not open archive entry: ") == true, "ARCS-06: a result in an archive the pane cannot open says why: " + twice.Message);
 
         var same = SameChecksum(hit); Left.ApplySearchRequest(same); await Left.SearchCompletion;
         check(((string)service.LastQuery["query"]).Contains($"crc32:{Crc(report)}") && ((string)service.LastQuery["query"]).Contains("size:" + report.Length) && (string)service.LastQuery["archives"] == "include" && SameChecksum(folder) == null,
