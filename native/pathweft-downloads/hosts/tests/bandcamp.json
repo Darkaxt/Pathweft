@@ -1,0 +1,77 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://artist.bandcamp.com/track/my-song",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://artist.bandcamp.com/track/my-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://artist.bandcamp.com/track/my-song",
+        "text": "<!-- track id 55 --><script data-tralbum=\"{&quot;artist&quot;:&quot;Band&quot;,&quot;trackinfo&quot;:[{&quot;id&quot;:55,&quot;title&quot;:&quot;My Song&quot;,&quot;duration&quot;:100,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t4.bcbits.com/stream/55.mp3&quot;}}]}\"></script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Band - My Song.mp3",
+          "size": 1638400,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://artist.bandcamp.com/track/my-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://artist.bandcamp.com/track/my-song",
+        "text": "<!-- track id 55 --><script data-tralbum=\"{&quot;artist&quot;:&quot;Band&quot;,&quot;trackinfo&quot;:[{&quot;id&quot;:55,&quot;title&quot;:&quot;My Song&quot;,&quot;duration&quot;:100,&quot;file&quot;:{&quot;mp3-128&quot;:&quot;https://t4.bcbits.com/stream/55.mp3&quot;}}]}\"></script>"
+      }
+    ],
+    "result": {
+      "url": "https://t4.bcbits.com/stream/55.mp3",
+      "name": "Band - My Song.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://artist.bandcamp.com/track/missing",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://artist.bandcamp.com/track/missing",
+        "text": "<h2>Sorry, that something isn't here.</h2>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://artist.bandcamp.com/track/my-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://artist.bandcamp.com/track/my-song",
+        "text": "<html><body>Unexpected</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Bandcamp did not answer as expected"
+    }
+  }
+]

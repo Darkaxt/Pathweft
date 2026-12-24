@@ -1,0 +1,87 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://streamflash.sx/watch.php?v=abc123",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://streamflash.sx/watch.php?v=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://streamflash.sx/watch.php?v=abc123",
+        "text": "<h5 style=\"color: #e0e0e0; font-weight: 500;\">My Video</h5><script>const videoId = 55;</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Video.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://streamflash.sx/watch.php?v=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://streamflash.sx/watch.php?v=abc123",
+        "text": "<h5 style=\"color: #e0e0e0; font-weight: 500;\">My Video</h5><a href=\"download_page.php?video_id=abc123\">"
+      },
+      {
+        "method": "GET",
+        "url": "https://streamflash.sx/download_page.php?video_id=abc123",
+        "text": "<form method=\"post\" action=\"download.php\"><input name=\"video_id\" value=\"abc123\"></form>"
+      }
+    ],
+    "result": {
+      "url": "https://streamflash.sx/download.php",
+      "name": "My Video.mp4",
+      "method": "POST",
+      "body": [
+        [
+          "video_id",
+          "abc123"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://streamflash.sx/watch.php?v=missing",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://streamflash.sx/watch.php?v=missing",
+        "text": "<div>This video was deleted</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "no download offered",
+    "call": "direct",
+    "url": "https://streamflash.sx/watch.php?v=abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://streamflash.sx/watch.php?v=abc123",
+        "text": "<html><body>Unexpected</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "The uploader does not offer this video as a download"
+    }
+  }
+]

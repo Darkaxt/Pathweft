@@ -1,0 +1,81 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.livemixtapes.com/mixtape/test-tape",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.livemixtapes.com/mixtape/test-tape",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.livemixtapes.com/mixtape/test-tape",
+        "text": "<title>Test Tape</title><img src='/images/share/777'>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Test Tape.zip",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.livemixtapes.com/mixtape/test-tape",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.livemixtapes.com/mixtape/test-tape",
+        "text": "<title>Test Tape</title><img src='/images/share/777'>"
+      },
+      {
+        "method": "POST",
+        "url": "https://api.livemixtapes.com/v3/mixtapes/777/download",
+        "text": "{\"download_url\":\"https://cdn.livemixtapes.com/777.zip\"}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.livemixtapes.com/777.zip",
+      "name": "Test Tape.zip",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.livemixtapes.com/mixtape/missing",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.livemixtapes.com/mixtape/missing",
+        "text": "<div>This mixtape is no longer available for download.</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.livemixtapes.com/mixtape/test-tape",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.livemixtapes.com/mixtape/test-tape",
+        "text": "<html><body>Unexpected</body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "LiveMixtapes page did not contain a download id"
+    }
+  }
+]

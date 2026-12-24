@@ -1,0 +1,98 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.newgrounds.com/audio/listen/12345",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.newgrounds.com/audio/listen/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/audio/listen/12345",
+        "text": "<meta property=\"og:title\" content=\"Cool Track\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Cool Track_12345.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.newgrounds.com/audio/listen/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/audio/listen/12345",
+        "text": "<meta property=\"og:title\" content=\"Cool Track\">"
+      }
+    ],
+    "result": {
+      "url": "https://www.newgrounds.com/audio/download/12345",
+      "name": "Cool Track_12345.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.newgrounds.com/audio/listen/99999",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/audio/listen/99999",
+        "text": "<div>This entry was removed</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.newgrounds.com/portal/view/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/portal/view/12345",
+        "text": "<html><body>Unexpected</body></html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/portal/video/12345",
+        "text": "<html>Unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Newgrounds did not give a download link"
+    }
+  },
+  {
+    "name": "rate limit",
+    "call": "direct",
+    "url": "https://www.newgrounds.com/portal/view/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.newgrounds.com/portal/view/12345",
+        "status": 429,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 120
+    }
+  }
+]

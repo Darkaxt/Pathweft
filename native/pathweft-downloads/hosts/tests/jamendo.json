@@ -1,0 +1,76 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.jamendo.com/track/123456",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.jamendo.com/track/123456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.jamendo.com/api/tracks?id%5B%5D=123456",
+        "text": "[{\"id\":123456,\"name\":\"Chill Beat\",\"status\":{},\"download\":{\"mp3\":\"https://mp3d.jamendo.com/123456.mp3\"}}]"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Chill Beat.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.jamendo.com/track/123456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.jamendo.com/api/tracks?id%5B%5D=123456",
+        "text": "[{\"id\":123456,\"name\":\"Chill Beat\",\"status\":{},\"download\":{\"mp3\":\"https://mp3d.jamendo.com/123456.mp3\"}}]"
+      }
+    ],
+    "result": {
+      "url": "https://mp3d.jamendo.com/123456.mp3",
+      "name": "Chill Beat.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.jamendo.com/track/999999",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.jamendo.com/api/tracks?id%5B%5D=999999",
+        "text": "[]"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.jamendo.com/track/123456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.jamendo.com/api/tracks?id%5B%5D=123456",
+        "text": "<html>Unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Jamendo did not answer as expected"
+    }
+  }
+]

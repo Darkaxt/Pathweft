@@ -1,0 +1,2513 @@
+[
+  {
+    "name": "bitchute takes",
+    "call": "takes",
+    "url": "https://www.bitchute.com/video/abc123",
+    "result": true
+  },
+  {
+    "name": "bitchute list",
+    "call": "list",
+    "url": "https://www.bitchute.com/video/abc123",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta9/video",
+        "text": "{\"video_name\":\"Sample\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sample.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "bitchute direct",
+    "call": "direct",
+    "url": "https://www.bitchute.com/video/abc123",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta9/video",
+        "text": "{\"video_name\":\"Sample\"}"
+      },
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta/video/media",
+        "text": "{\"media_url\":\"https://seed.bitchute.com/abc123.mp4\"}"
+      }
+    ],
+    "result": {
+      "url": "https://seed.bitchute.com/abc123.mp4",
+      "name": "Sample.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bitchute gone",
+    "call": "direct",
+    "url": "https://www.bitchute.com/video/abc123",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta9/video",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "bitchute unknown",
+    "call": "direct",
+    "url": "https://www.bitchute.com/video/abc123",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta9/video",
+        "text": "not json"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "BitChute did not answer as expected"
+    }
+  },
+  {
+    "name": "clyp takes",
+    "call": "takes",
+    "url": "https://clyp.it/abc123",
+    "result": true
+  },
+  {
+    "name": "clyp list",
+    "call": "list",
+    "url": "https://clyp.it/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://api.clyp.it/abc123/playlist",
+        "text": "{\"AudioFiles\":[{\"Title\":\"Clip\",\"SecureMp3Url\":\"https://a.clyp.it/abc123.mp3\"}]}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Clip.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "clyp direct",
+    "call": "direct",
+    "url": "https://clyp.it/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://api.clyp.it/abc123/playlist",
+        "text": "{\"AudioFiles\":[{\"Title\":\"Clip\",\"SecureMp3Url\":\"https://a.clyp.it/abc123.mp3\"}]}"
+      }
+    ],
+    "result": {
+      "url": "https://a.clyp.it/abc123.mp3",
+      "name": "Clip.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "clyp gone",
+    "call": "direct",
+    "url": "https://clyp.it/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://api.clyp.it/abc123/playlist",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "clyp unknown",
+    "call": "direct",
+    "url": "https://clyp.it/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://api.clyp.it/abc123/playlist",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Clyp.it did not give a download link"
+    }
+  },
+  {
+    "name": "coub takes",
+    "call": "takes",
+    "url": "https://coub.com/view/abc12",
+    "result": true
+  },
+  {
+    "name": "coub list",
+    "call": "list",
+    "url": "https://coub.com/view/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://coub.com/api/v2/coubs/abc12",
+        "text": "{\"title\":\"Loop\",\"created_at\":\"2024-01-02T00:00:00Z\",\"file_versions\":{\"share\":{\"default\":\"https://cdn.coub.com/abc12.%{type}\"}}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "2024-01-02_Loop.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "coub direct",
+    "call": "direct",
+    "url": "https://coub.com/view/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://coub.com/api/v2/coubs/abc12",
+        "text": "{\"title\":\"Loop\",\"created_at\":\"2024-01-02T00:00:00Z\",\"file_versions\":{\"share\":{\"default\":\"https://cdn.coub.com/abc12.%{type}\"}}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.coub.com/abc12.mp4",
+      "name": "2024-01-02_Loop.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "coub gone",
+    "call": "direct",
+    "url": "https://coub.com/view/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://coub.com/api/v2/coubs/abc12",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "coub unknown",
+    "call": "direct",
+    "url": "https://coub.com/view/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://coub.com/api/v2/coubs/abc12",
+        "text": "not json"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Coub did not answer as expected"
+    }
+  },
+  {
+    "name": "cracked takes",
+    "call": "takes",
+    "url": "https://www.cracked.com/video_12345_funny-clip.html",
+    "result": true
+  },
+  {
+    "name": "cracked list",
+    "call": "list",
+    "url": "https://www.cracked.com/video_12345_funny-clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.cracked.com/video_12345_funny-clip.html",
+        "text": "<meta name=og:name content=\"Funny Clip\"><video src=\"https://cdn.cracked.com/12345.mp4\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Funny Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "cracked direct",
+    "call": "direct",
+    "url": "https://www.cracked.com/video_12345_funny-clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.cracked.com/video_12345_funny-clip.html",
+        "text": "<meta name=og:name content=\"Funny Clip\"><video src=\"https://cdn.cracked.com/12345.mp4\">"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.cracked.com/12345.mp4",
+      "name": "Funny Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "cracked gone",
+    "call": "direct",
+    "url": "https://www.cracked.com/video_12345_funny-clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.cracked.com/video_12345_funny-clip.html",
+        "text": "<title> - Funny Videos | Cracked.com</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "cracked unknown",
+    "call": "direct",
+    "url": "https://www.cracked.com/video_12345_funny-clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.cracked.com/video_12345_funny-clip.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Cracked did not give a download link"
+    }
+  },
+  {
+    "name": "bild takes",
+    "call": "takes",
+    "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+    "result": true
+  },
+  {
+    "name": "bild list",
+    "call": "list",
+    "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+        "text": "window._videoJSON={\"title\":\"News\",\"headline\":\"Clip\",\"src\":\"https://cdn.bild.de/1.mp4\",\"type\":\"video/mp4\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "News - Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "bild direct",
+    "call": "direct",
+    "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+        "text": "window._videoJSON={\"title\":\"News\",\"headline\":\"Clip\",\"src\":\"https://cdn.bild.de/1.mp4\",\"type\":\"video/mp4\"}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.bild.de/1.mp4",
+      "name": "News - Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "bild gone",
+    "call": "direct",
+    "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "bild unknown",
+    "call": "direct",
+    "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.bild.de/video/clip/news-123456.bild.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Bild.de did not give a download link"
+    }
+  },
+  {
+    "name": "gaskrank takes",
+    "call": "takes",
+    "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+    "result": true
+  },
+  {
+    "name": "gaskrank list",
+    "call": "list",
+    "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+        "text": "<script>\"https://movies.gaskrank.tv/fast.mp4\"</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "fast lap.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "gaskrank direct",
+    "call": "direct",
+    "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+        "text": "<script>\"https://movies.gaskrank.tv/fast.mp4\"</script>"
+      }
+    ],
+    "result": {
+      "url": "https://movies.gaskrank.tv/fast.mp4",
+      "name": "fast lap.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gaskrank gone",
+    "call": "direct",
+    "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "gaskrank unknown",
+    "call": "direct",
+    "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.gaskrank.tv/tv/racing/fast-lap.htm",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Gaskrank.tv did not give a download link"
+    }
+  },
+  {
+    "name": "ivoox takes",
+    "call": "takes",
+    "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+    "result": true
+  },
+  {
+    "name": "ivoox list",
+    "call": "list",
+    "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+        "text": "<meta property=\"og:title\" content=\"Episode 1 en iVoox\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Episode 1.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "ivoox direct",
+    "call": "direct",
+    "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+        "text": "<meta property=\"og:title\" content=\"Episode 1 en iVoox\"><a href=\"listen_mn_12345_1.mp3\">play</a>"
+      }
+    ],
+    "result": {
+      "url": "https://www.ivoox.com/listen_mn_12345_1.mp3",
+      "name": "Episode 1.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "ivoox gone",
+    "call": "direct",
+    "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "ivoox unknown",
+    "call": "direct",
+    "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.ivoox.com/podcast-audios-mp3_rf_12345_1.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "iVoox did not give a download link"
+    }
+  },
+  {
+    "name": "likee takes",
+    "call": "takes",
+    "url": "https://likee.video/@user1/video/123456789",
+    "result": true
+  },
+  {
+    "name": "likee list",
+    "call": "list",
+    "url": "https://likee.video/@user1/video/123456789",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.like-video.com/likee-activity-flow-micro/videoApi/getVideoInfo",
+        "text": "{\"data\":{\"videoList\":[{\"nickname\":\"user1\",\"title\":\"Dance\",\"videoUrl\":\"https://cdn.likee.video/v_4.mp4\"}]}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "@user1 - Dance.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "likee direct",
+    "call": "direct",
+    "url": "https://likee.video/@user1/video/123456789",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.like-video.com/likee-activity-flow-micro/videoApi/getVideoInfo",
+        "text": "{\"data\":{\"videoList\":[{\"nickname\":\"user1\",\"title\":\"Dance\",\"videoUrl\":\"https://cdn.likee.video/v_4.mp4\"}]}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.likee.video/v.mp4",
+      "name": "@user1 - Dance.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "likee gone",
+    "call": "direct",
+    "url": "https://likee.video/@user1/video/123456789",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.like-video.com/likee-activity-flow-micro/videoApi/getVideoInfo",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "likee unknown",
+    "call": "direct",
+    "url": "https://likee.video/@user1/video/123456789",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.like-video.com/likee-activity-flow-micro/videoApi/getVideoInfo",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Likee did not give a download link"
+    }
+  },
+  {
+    "name": "lololyrics takes",
+    "call": "takes",
+    "url": "https://www.lololyrics.com/free-12345",
+    "result": true
+  },
+  {
+    "name": "lololyrics list",
+    "call": "list",
+    "url": "https://www.lololyrics.com/free-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.lololyrics.com/free-12345",
+        "text": "<meta property=\"og:title\" content=\"Free Track (Download)\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Track.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "lololyrics direct",
+    "call": "direct",
+    "url": "https://www.lololyrics.com/free-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.lololyrics.com/free-12345",
+        "text": "<meta property=\"og:title\" content=\"Free Track (Download)\"><a href=\"/ftdownload.php?download&id=12345\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://www.lololyrics.com/ftdownload.php?download&id=12345",
+      "name": "Track.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "lololyrics gone",
+    "call": "direct",
+    "url": "https://www.lololyrics.com/free-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.lololyrics.com/free-12345",
+        "text": "<div class=\"head_error\">Not found</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "lololyrics unknown",
+    "call": "direct",
+    "url": "https://www.lololyrics.com/free-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.lololyrics.com/free-12345",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Lololyrics did not give a download link"
+    }
+  },
+  {
+    "name": "mixupload takes",
+    "call": "takes",
+    "url": "https://mixupload.org/track/dj-set-123",
+    "result": true
+  },
+  {
+    "name": "mixupload list",
+    "call": "list",
+    "url": "https://mixupload.org/track/dj-set-123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mixupload.org/track/dj-set-123",
+        "text": "<div id=\"pl_track555\"></div>"
+      },
+      {
+        "method": "GET",
+        "url": "http://mixupload.org/player/getTrackInfo/555",
+        "text": "{\"artist\":\"DJ\",\"title\":\"Set\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "DJ - Set.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "mixupload direct",
+    "call": "direct",
+    "url": "https://mixupload.org/track/dj-set-123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mixupload.org/track/dj-set-123",
+        "text": "<div id=\"pl_track555\"></div>"
+      },
+      {
+        "method": "GET",
+        "url": "http://mixupload.org/player/getTrackInfo/555",
+        "text": "{\"artist\":\"DJ\",\"title\":\"Set\"}"
+      }
+    ],
+    "result": {
+      "url": "http://mixupload.org/player/play/555/0/track.mp3",
+      "name": "DJ - Set.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mixupload gone",
+    "call": "direct",
+    "url": "https://mixupload.org/track/dj-set-123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mixupload.org/track/dj-set-123",
+        "text": "<h1>Page not found</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "mixupload unknown",
+    "call": "direct",
+    "url": "https://mixupload.org/track/dj-set-123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://mixupload.org/track/dj-set-123",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "MixUpload did not give a download link"
+    }
+  },
+  {
+    "name": "mojevideo takes",
+    "call": "takes",
+    "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+    "result": true
+  },
+  {
+    "name": "mojevideo list",
+    "call": "list",
+    "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+        "text": "<title>My Clip</title><script>rvid=99;vHash=['h1'];vEx='123';</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "mojevideo direct",
+    "call": "direct",
+    "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+        "text": "<title>My Clip</title><script>rvid=99;vHash=['h1'];vEx='123';</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cache01.mojevideo.sk/securevideos69/99.mp4?md5=h1&expires=123",
+      "name": "My Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "mojevideo gone",
+    "call": "direct",
+    "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "mojevideo unknown",
+    "call": "direct",
+    "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.mojevideo.sk/video/abc12/my_clip.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "MojeVideo did not give a download link"
+    }
+  },
+  {
+    "name": "primemusic takes",
+    "call": "takes",
+    "url": "https://www.primemusic.ru/Media-page-12345.html",
+    "result": true
+  },
+  {
+    "name": "primemusic list",
+    "call": "list",
+    "url": "https://www.primemusic.ru/Media-page-12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-page-12345.html",
+        "text": "<h2>Слушать Track .mp3</h2><b>Размер:</b> 4 MB</span>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Track.mp3",
+          "size": 4194304,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "primemusic direct",
+    "call": "direct",
+    "url": "https://www.primemusic.ru/Media-page-12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-page-12345.html",
+        "text": "<h2>Слушать Track .mp3</h2>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-download-12345.html",
+        "text": "<a class=\"download_link\" href=\"https://dl.primemusic.ru/12345.mp3\">DL</a>"
+      }
+    ],
+    "result": {
+      "url": "https://dl.primemusic.ru/12345.mp3",
+      "name": "Track.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "primemusic gone",
+    "call": "direct",
+    "url": "https://www.primemusic.ru/Media-page-12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-page-12345.html",
+        "text": "<h1 class=\"radio_title\">Композиция не найдена</h1>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "primemusic unknown",
+    "call": "direct",
+    "url": "https://www.primemusic.ru/Media-page-12345.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-page-12345.html",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.primemusic.ru/Media-download-12345.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "PrimeMusic did not give a download link"
+    }
+  },
+  {
+    "name": "puls4 takes",
+    "call": "takes",
+    "url": "https://www.puls4.com/show/video-12345",
+    "result": true
+  },
+  {
+    "name": "puls4 list",
+    "call": "list",
+    "url": "https://www.puls4.com/show/video-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.puls4.com/api/video/single/12345?version=v4",
+        "text": "{\"title\":\"Show\",\"broadcast_date\":\"2024-01-01\",\"files\":{\"h3\":{\"url\":\"https://cdn.puls4.com/12345.mp4\"}}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "2024-01-01_puls4_Show.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "puls4 direct",
+    "call": "direct",
+    "url": "https://www.puls4.com/show/video-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.puls4.com/api/video/single/12345?version=v4",
+        "text": "{\"title\":\"Show\",\"broadcast_date\":\"2024-01-01\",\"files\":{\"h3\":{\"url\":\"https://cdn.puls4.com/12345.mp4\"}}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.puls4.com/12345.mp4",
+      "name": "2024-01-01_puls4_Show.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "puls4 gone",
+    "call": "direct",
+    "url": "https://www.puls4.com/show/video-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.puls4.com/api/video/single/12345?version=v4",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "puls4 unknown",
+    "call": "direct",
+    "url": "https://www.puls4.com/show/video-12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.puls4.com/api/video/single/12345?version=v4",
+        "text": "not json at all here"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Puls4 did not answer as expected"
+    }
+  },
+  {
+    "name": "rtl takes",
+    "call": "takes",
+    "url": "https://www.rtl.de/videos/clip-123.html",
+    "result": true
+  },
+  {
+    "name": "rtl list",
+    "call": "list",
+    "url": "https://www.rtl.de/videos/clip-123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.rtl.de/videos/clip-123.html",
+        "text": "{\"headline1\":\"News\",\"mp4url\":\"https://cdn.rtl.de/123.mp4\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "News.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "rtl direct",
+    "call": "direct",
+    "url": "https://www.rtl.de/videos/clip-123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.rtl.de/videos/clip-123.html",
+        "text": "{\"headline1\":\"News\",\"mp4url\":\"https://cdn.rtl.de/123.mp4\"}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.rtl.de/123.mp4",
+      "name": "News.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "rtl gone",
+    "call": "direct",
+    "url": "https://www.rtl.de/videos/clip-123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.rtl.de/videos/clip-123.html",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "rtl unknown",
+    "call": "direct",
+    "url": "https://www.rtl.de/videos/clip-123.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.rtl.de/videos/clip-123.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "RTL did not give a download link"
+    }
+  },
+  {
+    "name": "reverbnation takes",
+    "call": "takes",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "result": true
+  },
+  {
+    "name": "reverbnation list",
+    "call": "list",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+        "text": "var config = {\"PRIMARY_SONG\":{\"name\":\"Hit\",\"url\":\"https://cdn.reverbnation.com/12345.mp3\"}};"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Hit.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "reverbnation direct",
+    "call": "direct",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+        "text": "var config = {\"PRIMARY_SONG\":{\"name\":\"Hit\",\"url\":\"https://cdn.reverbnation.com/12345.mp3\"}};"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.reverbnation.com/12345.mp3",
+      "name": "Hit.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "reverbnation gone",
+    "call": "direct",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "reverbnation unknown",
+    "call": "direct",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "ReverbNation did not give a download link"
+    }
+  },
+  {
+    "name": "sledujteto takes",
+    "call": "takes",
+    "url": "https://www.sledujteto.cz/file/123/my-video.html",
+    "result": true
+  },
+  {
+    "name": "sledujteto list",
+    "call": "list",
+    "url": "https://www.sledujteto.cz/file/123/my-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sledujteto.cz/file/123/my-video.html",
+        "text": "<meta property=\"og:title\" content=\"My Video\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Video.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sledujteto direct",
+    "call": "direct",
+    "url": "https://www.sledujteto.cz/file/123/my-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sledujteto.cz/file/123/my-video.html",
+        "text": "<meta property=\"og:title\" content=\"My Video\"><script>init(123, 'https://s1.sledujteto.cz')</script>"
+      },
+      {
+        "method": "POST",
+        "url": "https://s1.sledujteto.cz/services/add-file-link",
+        "text": "{\"hash\":\"h999\"}"
+      }
+    ],
+    "result": {
+      "url": "https://s1.sledujteto.cz/player/index/sledujteto/h999",
+      "name": "My Video.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sledujteto gone",
+    "call": "direct",
+    "url": "https://www.sledujteto.cz/file/123/my-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sledujteto.cz/file/123/my-video.html",
+        "text": "<div>Tento soubor již neexistuje</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sledujteto unknown",
+    "call": "direct",
+    "url": "https://www.sledujteto.cz/file/123/my-video.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.sledujteto.cz/file/123/my-video.html",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Sledujteto did not give a download link"
+    }
+  },
+  {
+    "name": "soundclick takes",
+    "call": "takes",
+    "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345",
+    "result": true
+  },
+  {
+    "name": "soundclick list",
+    "call": "list",
+    "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345&popup=true",
+        "text": "<div id=\"sclkArtist_songInfo_title\">Beat</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Beat.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "soundclick direct",
+    "call": "direct",
+    "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345&popup=true",
+        "text": "<div id=\"sclkArtist_songInfo_title\">Beat</div>"
+      }
+    ],
+    "result": {
+      "url": "https://www.soundclick.com/utils_download/download_songDeliver.cfm?songID=12345&ppID=0&selectLevel=160",
+      "name": "Beat.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "soundclick gone",
+    "call": "direct",
+    "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345&popup=true",
+        "text": "<title>Error</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "soundclick unknown",
+    "call": "direct",
+    "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.soundclick.com/music/songInfo.cfm?songID=12345&popup=true",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "SoundClick did not answer as expected"
+    }
+  },
+  {
+    "name": "suno takes",
+    "call": "takes",
+    "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+    "result": true
+  },
+  {
+    "name": "suno list",
+    "call": "list",
+    "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+        "text": "<title>AI Song | Suno</title><meta property=\"og:audio\" content=\"https://cdn.suno.ai/song.mp3\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "AI Song.mp3",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "suno direct",
+    "call": "direct",
+    "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+        "text": "<title>AI Song | Suno</title><meta property=\"og:audio\" content=\"https://cdn.suno.ai/song.mp3\">"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.suno.ai/song.mp3",
+      "name": "AI Song.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "suno gone",
+    "call": "direct",
+    "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "suno unknown",
+    "call": "direct",
+    "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://suno.com/song/01234567-89ab-cdef-0123-456789abcdef",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Suno did not give a download link"
+    }
+  },
+  {
+    "name": "tmz takes",
+    "call": "takes",
+    "url": "https://www.tmz.com/videos/0-abc123",
+    "result": true
+  },
+  {
+    "name": "tmz list",
+    "call": "list",
+    "url": "https://www.tmz.com/videos/0-abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tmz.com/videos/0-abc123",
+        "text": "<meta property=\"og:title\" content=\"TMZ Clip\"><meta name=\"VideoURL\" content=\"https://cdn.tmz.com/clip.mp4\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "TMZ Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "tmz direct",
+    "call": "direct",
+    "url": "https://www.tmz.com/videos/0-abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tmz.com/videos/0-abc123",
+        "text": "<meta property=\"og:title\" content=\"TMZ Clip\"><meta name=\"VideoURL\" content=\"https://cdn.tmz.com/clip.mp4\">"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.tmz.com/clip.mp4",
+      "name": "TMZ Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tmz gone",
+    "call": "direct",
+    "url": "https://www.tmz.com/videos/0-abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tmz.com/videos/0-abc123",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "tmz unknown",
+    "call": "direct",
+    "url": "https://www.tmz.com/videos/0-abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tmz.com/videos/0-abc123",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "TMZ did not give a download link"
+    }
+  },
+  {
+    "name": "tokyvideo takes",
+    "call": "takes",
+    "url": "https://www.tokyvideo.com/video/my-clip",
+    "result": true
+  },
+  {
+    "name": "tokyvideo list",
+    "call": "list",
+    "url": "https://www.tokyvideo.com/video/my-clip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tokyvideo.com/video/my-clip",
+        "text": "<meta property=\"og:title\" content=\"My Clip\"><source src=\"https://cdn.tokyvideo.com/clip.mp4\" type=\"video/mp4\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "tokyvideo direct",
+    "call": "direct",
+    "url": "https://www.tokyvideo.com/video/my-clip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tokyvideo.com/video/my-clip",
+        "text": "<meta property=\"og:title\" content=\"My Clip\"><source src=\"https://cdn.tokyvideo.com/clip.mp4\" type=\"video/mp4\">"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.tokyvideo.com/clip.mp4",
+      "name": "My Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tokyvideo gone",
+    "call": "direct",
+    "url": "https://www.tokyvideo.com/video/my-clip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tokyvideo.com/video/my-clip",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "tokyvideo unknown",
+    "call": "direct",
+    "url": "https://www.tokyvideo.com/video/my-clip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tokyvideo.com/video/my-clip",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Tokyvideo did not give a download link"
+    }
+  },
+  {
+    "name": "tvigle takes",
+    "call": "takes",
+    "url": "https://cloud.tvigle.ru/video/12345",
+    "result": true
+  },
+  {
+    "name": "tvigle list",
+    "call": "list",
+    "url": "https://cloud.tvigle.ru/video/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/bff/updateAppToken",
+        "text": "{\"token\":\"tok1\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/video/12345/",
+        "text": "{\"name\":\"Movie\",\"content_id\":777}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Movie.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "tvigle direct",
+    "call": "direct",
+    "url": "https://cloud.tvigle.ru/video/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/bff/updateAppToken",
+        "text": "{\"token\":\"tok1\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/video/12345/",
+        "text": "{\"name\":\"Movie\",\"content_id\":777}"
+      },
+      {
+        "method": "GET",
+        "url": "https://cloud.tvigle.ru/api/play/video/777/",
+        "text": "{\"playlist\":{\"items\":[{\"videos\":{\"mp4\":{\"720p\":\"https://cdn.tvigle.ru/777.mp4\"}}}]}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.tvigle.ru/777.mp4",
+      "name": "Movie.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "tvigle gone",
+    "call": "direct",
+    "url": "https://cloud.tvigle.ru/video/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/bff/updateAppToken",
+        "text": "{\"token\":\"tok1\"}"
+      },
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/video/12345/",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "tvigle unknown",
+    "call": "direct",
+    "url": "https://cloud.tvigle.ru/video/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.tvigle.ru/api/bff/updateAppToken",
+        "text": "not json"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Tvigle did not answer as expected"
+    }
+  },
+  {
+    "name": "videopress takes",
+    "call": "takes",
+    "url": "https://videopress.com/v/abc12345",
+    "result": true
+  },
+  {
+    "name": "videopress list",
+    "call": "list",
+    "url": "https://videopress.com/v/abc12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://public-api.wordpress.com/rest/v1.1/videos/abc12345",
+        "text": "{\"title\":\"WP Clip\",\"original\":\"https://videos.files.wordpress.com/abc12345/clip.mp4\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "WP Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "videopress direct",
+    "call": "direct",
+    "url": "https://videopress.com/v/abc12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://public-api.wordpress.com/rest/v1.1/videos/abc12345",
+        "text": "{\"title\":\"WP Clip\",\"original\":\"https://videos.files.wordpress.com/abc12345/clip.mp4\"}"
+      }
+    ],
+    "result": {
+      "url": "https://videos.files.wordpress.com/abc12345/clip.mp4",
+      "name": "WP Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "videopress gone",
+    "call": "direct",
+    "url": "https://videopress.com/v/abc12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://public-api.wordpress.com/rest/v1.1/videos/abc12345",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "videopress unknown",
+    "call": "direct",
+    "url": "https://videopress.com/v/abc12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://public-api.wordpress.com/rest/v1.1/videos/abc12345",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "VideoPress did not give a download link"
+    }
+  },
+  {
+    "name": "sapo takes",
+    "call": "takes",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "result": true
+  },
+  {
+    "name": "sapo list",
+    "call": "list",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890",
+        "text": "<div class=\"tit\">Sapo Clip</div>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Sapo Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "sapo direct",
+    "call": "direct",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890",
+        "text": "<div class=\"tit\">Sapo Clip</div>"
+      },
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890/rss2?hide_comments=true",
+        "text": "<sapo:videoFile>https://rd3.videos.sapo.pt/clip.mp4</sapo:videoFile>"
+      }
+    ],
+    "result": {
+      "url": "https://rd3.videos.sapo.pt/clip.mp4",
+      "name": "Sapo Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "sapo gone",
+    "call": "direct",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "sapo unknown",
+    "call": "direct",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890/rss2?hide_comments=true",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Videos.sapo did not give a download link"
+    }
+  },
+  {
+    "name": "myspace takes",
+    "call": "takes",
+    "url": "https://myspace.com/user1/video/my-clip/12345",
+    "result": true
+  },
+  {
+    "name": "myspace list",
+    "call": "list",
+    "url": "https://myspace.com/user1/video/my-clip/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://myspace.com/user1/video/my-clip/12345",
+        "text": "<meta property=\"og:title\" content=\"My Clip Video by user1\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "My Clip.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "myspace direct",
+    "call": "direct",
+    "url": "https://myspace.com/user1/video/my-clip/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://myspace.com/user1/video/my-clip/12345",
+        "text": "<meta property=\"og:title\" content=\"My Clip Video by user1\">\"mp4StreamUrl\":\"https://cdn.myspace.com/12345.mp4\""
+      }
+    ],
+    "result": {
+      "url": "https://cdn.myspace.com/12345.mp4",
+      "name": "My Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "myspace gone",
+    "call": "direct",
+    "url": "https://myspace.com/user1/video/my-clip/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://myspace.com/user1/video/my-clip/12345",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "myspace unknown",
+    "call": "direct",
+    "url": "https://myspace.com/user1/video/my-clip/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://myspace.com/user1/video/my-clip/12345",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "MySpace did not give a download link"
+    }
+  },
+  {
+    "name": "vidyard takes",
+    "call": "takes",
+    "url": "https://share.vidyard.com/watch/abc123",
+    "result": true
+  },
+  {
+    "name": "vidyard list",
+    "call": "list",
+    "url": "https://share.vidyard.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://play.vidyard.com/player/abc123.json",
+        "text": "{\"payload\":{\"chapters\":[{\"name\":\"Demo\",\"sources\":{\"mp4\":[{\"profile\":\"hd\",\"url\":\"https://cdn.vidyard.com/abc123.mp4\"}]}}]}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Demo.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vidyard direct",
+    "call": "direct",
+    "url": "https://share.vidyard.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://play.vidyard.com/player/abc123.json",
+        "text": "{\"payload\":{\"chapters\":[{\"name\":\"Demo\",\"sources\":{\"mp4\":[{\"profile\":\"hd\",\"url\":\"https://cdn.vidyard.com/abc123.mp4\"}]}}]}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.vidyard.com/abc123.mp4",
+      "name": "Demo.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vidyard gone",
+    "call": "direct",
+    "url": "https://share.vidyard.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://play.vidyard.com/player/abc123.json",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vidyard unknown",
+    "call": "direct",
+    "url": "https://share.vidyard.com/watch/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://play.vidyard.com/player/abc123.json",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Vidyard did not give a download link"
+    }
+  },
+  {
+    "name": "vizey takes",
+    "call": "takes",
+    "url": "https://vizey.co/e/abcdefghij12",
+    "result": true
+  },
+  {
+    "name": "vizey list",
+    "call": "list",
+    "url": "https://vizey.co/e/abcdefghij12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vizey.co/api/videos/public?id=abcdefghij12&noCount=true",
+        "text": "{\"success\":true,\"video\":{\"filename\":\"clip.mp4\",\"size\":2048,\"url\":\"https://cdn.vizey.co/clip.mp4\"}}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "clip.mp4",
+          "size": 2048,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "vizey direct",
+    "call": "direct",
+    "url": "https://vizey.co/e/abcdefghij12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vizey.co/api/videos/public?id=abcdefghij12&noCount=true",
+        "text": "{\"success\":true,\"video\":{\"filename\":\"clip.mp4\",\"size\":2048,\"url\":\"https://cdn.vizey.co/clip.mp4\"}}"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.vizey.co/clip.mp4",
+      "name": "clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "vizey gone",
+    "call": "direct",
+    "url": "https://vizey.co/e/abcdefghij12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vizey.co/api/videos/public?id=abcdefghij12&noCount=true",
+        "text": "{\"success\":false}"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "vizey unknown",
+    "call": "direct",
+    "url": "https://vizey.co/e/abcdefghij12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://vizey.co/api/videos/public?id=abcdefghij12&noCount=true",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Vizey did not give a download link"
+    }
+  },
+  {
+    "name": "webmshare takes",
+    "call": "takes",
+    "url": "https://webmshare.com/abc12",
+    "result": true
+  },
+  {
+    "name": "webmshare list",
+    "call": "list",
+    "url": "https://webmshare.com/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://webmshare.com/abc12",
+        "text": "<meta property=\"og:title\" content=\"Loop — webmshare\"><a href=\"/play/abc12\">play</a>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Loop.webm",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "webmshare direct",
+    "call": "direct",
+    "url": "https://webmshare.com/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://webmshare.com/abc12",
+        "text": "<meta property=\"og:title\" content=\"Loop — webmshare\"><a href=\"/play/abc12\">play</a>"
+      }
+    ],
+    "result": {
+      "url": "https://webmshare.com/download-webm/abc12",
+      "name": "Loop.webm",
+      "connections": 1
+    }
+  },
+  {
+    "name": "webmshare gone",
+    "call": "direct",
+    "url": "https://webmshare.com/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://webmshare.com/abc12",
+        "status": 404,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "webmshare unknown",
+    "call": "direct",
+    "url": "https://webmshare.com/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://webmshare.com/abc12",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Webmshare did not answer as expected"
+    }
+  },
+  {
+    "name": "wistia takes",
+    "call": "takes",
+    "url": "https://fast.wistia.net/embed/iframe/abc123",
+    "result": true
+  },
+  {
+    "name": "wistia list",
+    "call": "list",
+    "url": "https://fast.wistia.net/embed/iframe/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fast.wistia.com/embed/medias/abc123.jsonp",
+        "text": "Wistia.iframeInit({\"media\":{\"name\":\"Intro\",\"assets\":[{\"type\":\"mp4_video\",\"size\":5000,\"url\":\"https://embed.wistia.com/abc123.mp4\"}]}});"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Intro.mp4",
+          "size": 5000,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "wistia direct",
+    "call": "direct",
+    "url": "https://fast.wistia.net/embed/iframe/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fast.wistia.com/embed/medias/abc123.jsonp",
+        "text": "Wistia.iframeInit({\"media\":{\"name\":\"Intro\",\"assets\":[{\"type\":\"mp4_video\",\"size\":5000,\"url\":\"https://embed.wistia.com/abc123.mp4\"}]}});"
+      }
+    ],
+    "result": {
+      "url": "https://embed.wistia.com/abc123.mp4",
+      "name": "Intro.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "wistia gone",
+    "call": "direct",
+    "url": "https://fast.wistia.net/embed/iframe/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fast.wistia.com/embed/medias/abc123.jsonp",
+        "text": "Wistia.iframeInit({\"error\":true});"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "wistia unknown",
+    "call": "direct",
+    "url": "https://fast.wistia.net/embed/iframe/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://fast.wistia.com/embed/medias/abc123.jsonp",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Wistia did not answer as expected"
+    }
+  },
+  {
+    "name": "yapfiles takes",
+    "call": "takes",
+    "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html",
+    "result": true
+  },
+  {
+    "name": "yapfiles list",
+    "call": "list",
+    "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html?hq=1&adlt=1",
+        "text": "<title>ЯП файлы - Clip</title>размер: 2.5 Мб<br>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Clip.mp4",
+          "size": 2621440,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "yapfiles direct",
+    "call": "direct",
+    "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html?hq=1&adlt=1",
+        "text": "<title>ЯП файлы - Clip</title><a href=\"?token=xyz\">play</a>"
+      }
+    ],
+    "result": {
+      "url": "https://www.yapfiles.ru/files/12345/0123456789abcdef0123456789abcdef.mp4?hq=1&token=xyz",
+      "name": "Clip.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "yapfiles gone",
+    "call": "direct",
+    "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html?hq=1&adlt=1",
+        "text": "<img src=\"/404.gif\">"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "yapfiles unknown",
+    "call": "direct",
+    "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.yapfiles.ru/show/12345/0123456789abcdef0123456789abcdef.mp4.html?hq=1&adlt=1",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Yapfiles did not answer as expected"
+    }
+  },
+  {
+    "name": "zaycev takes",
+    "call": "takes",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "result": true
+  },
+  {
+    "name": "zaycev list",
+    "call": "list",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/pages/100/12345.shtml",
+        "text": "<img alt=\"Song\" placeholder=\"/track.svg\"><meta content=\"3 MB\" itemProp=\"contentSize\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Song.mp3",
+          "size": 3145728,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "zaycev direct",
+    "call": "direct",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/pages/100/12345.shtml",
+        "text": "<img alt=\"Song\" placeholder=\"/track.svg\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://zaycev.net/api/external/track/filezmeta/",
+        "text": "{\"tracks\":[{\"download\":\"tok1\"}]}"
+      },
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/api/external/track/download/tok1",
+        "text": "https://cdn.zaycev.net/12345.mp3"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.zaycev.net/12345.mp3",
+      "name": "Song.mp3",
+      "connections": 1
+    }
+  },
+  {
+    "name": "zaycev gone",
+    "call": "direct",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/pages/100/12345.shtml",
+        "text": "<div>Данная композиция заблокирована</div>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "zaycev unknown",
+    "call": "direct",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/pages/100/12345.shtml",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "POST",
+        "url": "https://zaycev.net/api/external/track/filezmeta/",
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Zaycev.net did not give a download link"
+    }
+  },
+  {
+    "name": "animegg takes",
+    "call": "takes",
+    "url": "https://www.animegg.org/embed/12345",
+    "result": true
+  },
+  {
+    "name": "animegg list",
+    "call": "list",
+    "url": "https://www.animegg.org/embed/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.animegg.org/embed/12345",
+        "text": "<meta property=\"og:title\" content=\"Ep 1\">"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "Ep 1.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "animegg direct",
+    "call": "direct",
+    "url": "https://www.animegg.org/embed/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.animegg.org/embed/12345",
+        "text": "<meta property=\"og:title\" content=\"Ep 1\"><script>videoSources = [{\"file\":\"https://cdn.animegg.org/ep1.mp4\",\"label\":\"720p\"}];</script>"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.animegg.org/ep1.mp4",
+      "name": "Ep 1.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "animegg gone",
+    "call": "direct",
+    "url": "https://www.animegg.org/embed/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.animegg.org/embed/12345",
+        "text": "<img src=\"animegg-unavailable.jpg\">"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "animegg unknown",
+    "call": "direct",
+    "url": "https://www.animegg.org/embed/12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.animegg.org/embed/12345",
+        "text": "<html>other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Animegg did not give a download link"
+    }
+  },
+  {
+    "name": "bitchute not in this country",
+    "call": "direct",
+    "url": "https://www.bitchute.com/video/abc123",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://api.bitchute.com/api/beta9/video",
+        "status": 403,
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "BitChute does not show this video in your country"
+    }
+  },
+  {
+    "name": "coub private",
+    "call": "direct",
+    "url": "https://coub.com/view/abc12",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://coub.com/api/v2/coubs/abc12",
+        "status": 403,
+        "text": "{}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Coub keeps this video private"
+    }
+  },
+  {
+    "name": "sapo private",
+    "call": "direct",
+    "url": "https://videos.sapo.pt/abcdefghij1234567890",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://videos.sapo.pt/abcdefghij1234567890",
+        "text": "Est&aacute; a tentar aceder a um v&iacute;deo privado."
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Videos.sapo keeps this video private"
+    }
+  },
+  {
+    "name": "reverbnation listening only",
+    "call": "direct",
+    "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.reverbnation.com/band/song/12345-hit-song",
+        "text": "var config = {\"PRIMARY_SONG\":{\"name\":\"Hit\",\"access\":\"streaming_only\",\"url\":\"https://cdn.reverbnation.com/1.mp3\"}};"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "The artist offers this song only for listening"
+    }
+  },
+  {
+    "name": "zaycev not offered",
+    "call": "direct",
+    "url": "https://zaycev.net/pages/100/12345.shtml",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://zaycev.net/pages/100/12345.shtml",
+        "text": "<html>ok</html>"
+      },
+      {
+        "method": "POST",
+        "url": "https://zaycev.net/api/external/track/filezmeta/",
+        "text": "{\"tracks\":[{\"download\":false,\"streaming\":\"s1\"}]}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Zaycev.net does not offer this track as a download"
+    }
+  },
+  {
+    "name": "puls4 ordinary page",
+    "call": "takes",
+    "url": "https://www.puls4.com/programm",
+    "result": false
+  },
+  {
+    "name": "rtl ordinary page",
+    "call": "takes",
+    "url": "https://www.rtl.de/news/wetter-heute.html",
+    "result": false
+  },
+  {
+    "name": "sport.de ordinary page",
+    "call": "takes",
+    "url": "https://www.sport.de/fussball/",
+    "result": false
+  },
+  {
+    "name": "clyp page of its own",
+    "call": "takes",
+    "url": "https://clyp.it/about",
+    "result": false
+  },
+  {
+    "name": "webmshare page of its own",
+    "call": "takes",
+    "url": "https://webmshare.com/terms",
+    "result": false
+  }
+]

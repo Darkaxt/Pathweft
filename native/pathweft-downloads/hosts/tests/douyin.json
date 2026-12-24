@@ -1,0 +1,109 @@
+[
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://www.douyin.com/video/700123456789",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://www.douyin.com/video/700123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/700123456789",
+        "text": "<a href=\"/video/700123456789\"></a><script id=\"RENDER_DATA\" type=\"application/json\">{\"app\":{\"statusCode\":0,\"detail\":{\"authorInfo\":{\"nickname\":\"user1\"},\"createTime\":1700000000,\"video\":{\"playApi\":\"https://v.douyin.com/play.mp4\"}}}}</script>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "2023-11-14_user1_700123456789.mp4",
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct",
+    "call": "direct",
+    "url": "https://www.douyin.com/video/700123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/700123456789",
+        "text": "<a href=\"/video/700123456789\"></a><script id=\"RENDER_DATA\" type=\"application/json\">{\"app\":{\"statusCode\":0,\"detail\":{\"authorInfo\":{\"nickname\":\"user1\"},\"createTime\":1700000000,\"video\":{\"playApi\":\"https://v.douyin.com/play.mp4\"}}}}</script>"
+      }
+    ],
+    "result": {
+      "url": "https://v.douyin.com/play.mp4",
+      "name": "2023-11-14_user1_700123456789.mp4",
+      "connections": 1
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://www.douyin.com/video/700123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/700123456789",
+        "status": 404,
+        "text": "Not found"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://www.douyin.com/video/700123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/700123456789",
+        "text": "<html>/video/700123456789 other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Douyin did not give a download link"
+    }
+  },
+  {
+    "name": "browser check",
+    "call": "direct",
+    "url": "https://www.douyin.com/video/123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/123456789",
+        "text": "<script>window.TTGCaptcha.init()</script>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Douyin uses a check that Pathweft cannot show"
+    }
+  },
+  {
+    "name": "page without the video is not gone",
+    "call": "direct",
+    "url": "https://www.douyin.com/video/123456789",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://www.douyin.com/video/123456789",
+        "text": "<html></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Douyin did not give a download link"
+    }
+  }
+]
