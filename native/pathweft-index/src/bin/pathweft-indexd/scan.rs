@@ -9,13 +9,13 @@ use crate::log::{info, warning};
 use crate::sched::{self, Growing, Schedule};
 use crate::security::LocalSd;
 use crate::state::{Service, Slot};
-use crate::watch::{self, Applied, Watcher};
+use crate::watch::{self, Applied, Pending, Watcher};
 use pathweft_index::ffi::*;
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY, ATTR_REPARSE};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 /// The store's root name: the path without a trailing separator (`H:`).
@@ -334,8 +334,29 @@ enum Work {
     Growing(Vec<u32>),
 }
 
+/// Re-lists the folders behind `work` as the owner and applies the difference
+/// to `store`. `None` when the owner cannot be impersonated.
+fn bring_up_to_date(store: &RwLock<Store>, slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
+    let _bg = Background::begin();
+    let Some(_imp) = Impersonation::begin(token) else {
+        warning!("{}: cannot impersonate the folder's owner: error {}", slot.name, last_error());
+        return None;
+    };
+    let mut list = |p: &str| {
+        let mut v = Vec::new();
+        list_dir(p, |e| v.push(e)).ok().map(|_| v)
+    };
+    let mut sub = |k: u32, p: &str, next: &mut u32, sink: &mut dyn FnMut(u32, Entry)| {
+        let _ = walk(k, p, next, slot, sink);
+    };
+    Some(match work {
+        Work::Paths(paths) => watch::reconcile(store, &paths, &mut list, &mut sub),
+        Work::Folders(keys) | Work::Growing(keys) => watch::relist(store, &keys, &mut list, &mut sub),
+    })
+}
+
 /// Re-lists the folders behind `work` and applies the difference to the
-/// store (SPEC IDX-03). `None` when the owner cannot be impersonated.
+/// slot's store (SPEC IDX-03). `None` when the owner cannot be impersonated.
 fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
     let t = Instant::now();
     let store = slot.store();
@@ -344,24 +365,7 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
         Work::Folders(_) => " (found by a scheduled check)",
         Work::Growing(_) => " (found while following growing files)",
     };
-    let applied = {
-        let _bg = Background::begin();
-        let Some(_imp) = Impersonation::begin(token) else {
-            warning!("{}: cannot impersonate the folder's owner: error {}", slot.name, last_error());
-            return None;
-        };
-        let mut list = |p: &str| {
-            let mut v = Vec::new();
-            list_dir(p, |e| v.push(e)).ok().map(|_| v)
-        };
-        let mut sub = |k: u32, p: &str, next: &mut u32, sink: &mut dyn FnMut(u32, Entry)| {
-            let _ = walk(k, p, next, slot, sink);
-        };
-        match work {
-            Work::Paths(paths) => watch::reconcile(&store, &paths, &mut list, &mut sub),
-            Work::Folders(keys) | Work::Growing(keys) => watch::relist(&store, &keys, &mut list, &mut sub),
-        }
-    };
+    let applied = bring_up_to_date(&store, slot, token, work)?;
     // Records of deleted entries are reset and their keys given out again
     // (I4): a folder root that churns no longer grows until a rescan.
     if store.read().unwrap().needs_reclaim() {
@@ -396,12 +400,12 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
     Some(applied)
 }
 
-/// A file modified this recently before the end of a scan may still be growing.
+/// A file modified this recently before a scan started, or since, may still be growing.
 const GROWING_SECS: u64 = 10 * 60;
 
-/// Plans every folder of a freshly scanned store, and follows those with a
-/// file that may still be growing.
-fn plan_all(slot: &Slot, root: &FolderRoot) -> (Schedule, Growing) {
+/// Plans every folder of a store whose scan started at `since` (Unix
+/// seconds), and follows those with a file that may still be growing.
+fn plan_all(slot: &Slot, root: &FolderRoot, since: u64) -> (Schedule, Growing) {
     // IDX-03: a folder's checks are 15 minutes to rescan_minutes apart, so
     // rescan_minutes below 15 means 15 (B17).
     let max = root.rescan_minutes.max(15) as u64 * 60;
@@ -414,7 +418,7 @@ fn plan_all(slot: &Slot, root: &FolderRoot) -> (Schedule, Growing) {
     for (r, rec) in s.recs.iter().enumerate() {
         if r as u32 != s.root && rec.live() && rec.is_dir() && rec.attrs & ATTR_REPARSE == 0 {
             plan.add(r as u32, sched::change_time(rec.mtime, now), now);
-        } else if rec.live() && !rec.is_dir() && sched::change_time(rec.mtime, now) + GROWING_SECS >= now {
+        } else if rec.live() && !rec.is_dir() && sched::change_time(rec.mtime, now) + GROWING_SECS >= since {
             recent.insert(rec.parent);
         }
     }
@@ -477,6 +481,109 @@ fn start_watcher(slot: &Arc<Slot>, token: &Handle, watcher: &mut Option<Watcher>
         }
     }
 }
+
+/// The watcher stopped with error `e`: it is started again after `WATCHER_RETRY`.
+fn watcher_stopped(slot: &Slot, e: String, watcher: &mut Option<Watcher>, tried: &mut Instant, error: &mut Option<String>) {
+    warning!("{}: change notifications stopped ({e}); changes are picked up by scheduled checks until watching works again", slot.name);
+    *watcher = None;
+    *tried = Instant::now();
+    *error = Some(e);
+}
+
+/// Rounds in which a new tree takes over changes made while it was scanned.
+/// What arrives after the last one is applied once the tree is installed.
+const CATCH_UP_ROUNDS: usize = 3;
+
+/// Runs `scan` on its own thread. With `follow`, the slot already answers
+/// from an earlier tree, and that tree is kept current meanwhile (SPEC
+/// IDX-03): a scan of a busy cloud drive can take an hour. The same changes
+/// are then applied to the new tree, since the scan may have listed their
+/// folders before they happened. Returns the new tree and what it still lacks.
+fn scan_and_follow(
+    slot: &Slot,
+    root: &FolderRoot,
+    token: &Handle,
+    watcher: Option<&Watcher>,
+    follow: bool,
+    scan: impl FnOnce() -> Result<Store, String> + Send,
+) -> (Result<Store, String>, Pending) {
+    let missed: Mutex<HashSet<String>> = Mutex::default();
+    let take = || std::mem::take(&mut *missed.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut left = Pending::default();
+    let scanned = || {
+        let store = {
+            let _bg = Background::begin();
+            let Some(_imp) = Impersonation::begin(token) else {
+                return Err(format!("cannot impersonate the folder's owner: error {}", last_error()));
+            };
+            RwLock::new(scan()?)
+        };
+        for _ in 0..CATCH_UP_ROUNDS {
+            let paths = take();
+            if paths.is_empty() || slot.stopping() {
+                break;
+            }
+            bring_up_to_date(&store, slot, token, Work::Paths(paths.into_iter().collect()));
+        }
+        Ok(store.into_inner().unwrap_or_else(PoisonError::into_inner))
+    };
+    let result = std::thread::scope(|threads| {
+        let scanner = threads.spawn(|| {
+            let r = scanned();
+            slot.poke();
+            r
+        });
+        let mut hot = if follow { plan_all(slot, root, sched::now()).1 } else { Growing::default() };
+        while follow && !scanner.is_finished() && !slot.stopping() {
+            let due = hot.due(sched::now(), GROWING_BATCH);
+            if !due.is_empty() {
+                let a = apply(slot, token, Work::Growing(due.clone())).unwrap_or_default();
+                // No notification names these, so the new tree needs them too.
+                missed.lock().unwrap_or_else(PoisonError::into_inner).extend(changed_paths(slot, &a));
+                hot.learn(&due, &a, sched::now());
+            }
+            if let Some(w) = watcher.filter(|w| w.has_pending()) {
+                // Let a burst of changes settle into one pass.
+                std::thread::sleep(Duration::from_millis(500));
+                let p = w.take();
+                left.overflow |= p.overflow;
+                left.failed = p.failed.or(left.failed.take());
+                if !p.paths.is_empty() {
+                    missed.lock().unwrap_or_else(PoisonError::into_inner).extend(p.paths.iter().cloned());
+                    if let Some(a) = apply(slot, token, Work::Paths(p.paths.into_iter().collect())) {
+                        hot.learn(&[], &a, sched::now());
+                    }
+                }
+            } else if slot.refresh.load(Ordering::Relaxed) {
+                // `wait` returns at once while a rescan is asked for.
+                std::thread::sleep(Duration::from_millis(500));
+            } else {
+                slot.wait(Duration::from_secs(1));
+            }
+        }
+        scanner.join().unwrap_or_else(|_| Err("the scan stopped unexpectedly".into()))
+    });
+    left.paths = take();
+    (result, left)
+}
+
+/// A path inside each folder whose listing differed in the pass `a`,
+/// relative to the root, as a notification would name it.
+fn changed_paths(slot: &Slot, a: &Applied) -> Vec<String> {
+    let store = slot.store();
+    let s = store.read().unwrap();
+    let mut path = String::new();
+    let mut out = Vec::new();
+    for &(k, _) in a.listed.iter().filter(|(_, changed)| *changed) {
+        if k == s.root {
+            out.push("*".to_string());
+        } else if s.full_path(k, &mut path) {
+            out.push(format!("{}\\*", path[s.name(s.root).len()..].trim_start_matches('\\')));
+        }
+    }
+    out
+}
+
 /// Folders checked per pass, so notifications are not held up for long.
 const CHECK_BATCH: usize = 256;
 /// Folders with growing files listed per pass; these passes come first.
@@ -523,13 +630,11 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
         slot.set_state(if have_tree { "scanning" } else { "loading" });
         slot.refresh.store(false, Ordering::Relaxed);
         let t = Instant::now();
-        let result = {
-            let _bg = Background::begin();
-            match Impersonation::begin(&token) {
-                Some(_imp) => scan(&root, &slot, &token),
-                None => Err(format!("cannot impersonate the folder's owner: error {}", last_error())),
-            }
-        };
+        let since = sched::now();
+        let (result, left) = scan_and_follow(&slot, &root, &token, watcher.as_ref(), have_tree, || scan(&root, &slot, &token));
+        if let Some(e) = left.failed {
+            watcher_stopped(&slot, e, &mut watcher, &mut watcher_tried, &mut watcher_error);
+        }
         match result {
             Ok(store) => {
                 let ms = t.elapsed().as_millis() as u64;
@@ -558,14 +663,23 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 continue;
             }
         }
-        let (mut plan, mut hot) = plan_all(&slot, &root);
+        let (mut plan, mut hot) = plan_all(&slot, &root, since);
         info!(
             "{}: {} folders scheduled, {} checked at least hourly",
             slot.name,
             plan.len(),
             plan.checked_within(3600, sched::now())
         );
-        // The first pass applies what changed while the scan ran.
+        if left.overflow {
+            warning!("{}: too many changes while scanning for the notification buffer; scheduled checks pick them up", slot.name);
+        }
+        if !left.paths.is_empty() {
+            if let Some(a) = apply(&slot, &token, Work::Paths(left.paths.into_iter().collect())) {
+                learn(&mut plan, &a, false);
+                hot.learn(&[], &a, sched::now());
+            }
+        }
+        // The first pass applies what else changed while the scan ran.
         let mut during_scan = true;
         let mut hour = Instant::now();
         let (mut checked, mut found) = (0usize, 0usize);
@@ -610,10 +724,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                         }
                     }
                     if let Some(e) = p.failed {
-                        warning!("{}: change notifications stopped ({e}); changes are picked up by scheduled checks until watching works again", slot.name);
-                        watcher = None;
-                        watcher_tried = Instant::now();
-                        watcher_error = Some(e);
+                        watcher_stopped(&slot, e, &mut watcher, &mut watcher_tried, &mut watcher_error);
                     }
                     during_scan = false;
                     continue;
@@ -708,10 +819,89 @@ mod tests {
         let root = FolderRoot { path: "R:\\".into(), owner: String::new(), rescan_minutes: 360 };
         let slot = Slot::new(0, "R:".into(), Kind::Folder(root.clone()));
         slot.install(s);
-        let (_, hot) = plan_all(&slot, &root);
+        let (_, hot) = plan_all(&slot, &root, now);
         let first = hot.next_due().unwrap();
         assert!((now + 5..=now + 8).contains(&first), "first look after {} s", first - now);
         assert_eq!(hot.due(first, 64), vec![1]);
+    }
+
+    // IDX-03: after a scan that took an hour, a file modified while it ran counts as recent.
+    #[test]
+    fn a_long_scan_still_follows_files_modified_while_it_ran() {
+        let now = sched::now();
+        let mtime = (now - 3000 + 11_644_473_600) * 10_000_000;
+        let mut s = Store::new(0, "R:", 8);
+        s.set(1, Some(&Entry { parent: 0, name: "a.part".into(), size: 1, mtime, ctime: 1, attrs: 0x20, sec: 0 }));
+        let root = FolderRoot { path: "R:\\".into(), owner: String::new(), rescan_minutes: 360 };
+        let slot = Slot::new(0, "R:".into(), Kind::Folder(root.clone()));
+        slot.install(s);
+        assert!(plan_all(&slot, &root, now).1.next_due().is_none());
+        assert!(plan_all(&slot, &root, now - 3600).1.next_due().is_some());
+    }
+
+    /// A folder root on disk with `sub\old.bin` (1 byte), scanned into a slot.
+    fn scanned_root(test: &str) -> (PathBuf, FolderRoot, Slot, Handle) {
+        let dir = std::env::temp_dir().join(format!("pwidx03-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join("old.bin"), b"1").unwrap();
+        let path = dir.to_string_lossy().to_string();
+        let root = FolderRoot { path: path.clone(), owner: String::new(), rescan_minutes: 360 };
+        let slot = Slot::new(0, path, Kind::Folder(root.clone()));
+        let token = own_token();
+        slot.install(scan(&root, &slot, &token).unwrap());
+        (dir, root, slot, token)
+    }
+
+    fn size_of(s: &Store, name: &str) -> Option<u64> {
+        (0..s.recs.len() as u32).find(|&r| s.recs[r as usize].live() && s.name(r) == name).map(|r| s.recs[r as usize].size)
+    }
+
+    /// Waits until the tree the slot answers from has `name` at `size`.
+    fn answers(slot: &Slot, name: &str, size: u64) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(20) {
+            if size_of(&slot.store().read().unwrap(), name) == Some(size) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    // IDX-03: a change notified while a scan runs shows at once, and the new tree has it although
+    // the scan had already passed its folder.
+    #[test]
+    fn changes_show_while_a_scan_runs_and_reach_the_new_tree() {
+        let (dir, root, slot, token) = scanned_root("follow");
+        let slot = Arc::new(slot);
+        let watcher = Watcher::start(&slot.name, &token, slot.clone()).unwrap();
+        let (result, left) = scan_and_follow(&slot, &root, &token, Some(&watcher), true, || {
+            let passed = scan(&root, &slot, &token)?;
+            std::fs::write(dir.join("sub").join("new.bin"), b"123").unwrap();
+            assert!(answers(&slot, "new.bin", 3), "the answering tree is kept current during the scan");
+            assert_eq!(size_of(&passed, "new.bin"), None);
+            Ok(passed)
+        });
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(size_of(&result.unwrap(), "new.bin"), Some(3));
+        assert!(!left.overflow && left.failed.is_none());
+    }
+
+    // IDX-03: growth without any notification is found during a scan, and handed on to the new tree.
+    #[test]
+    fn growing_files_are_followed_while_a_scan_runs() {
+        let (dir, root, slot, token) = scanned_root("growing");
+        let (result, left) = scan_and_follow(&slot, &root, &token, None, true, || {
+            let passed = scan(&root, &slot, &token)?;
+            std::fs::write(dir.join("sub").join("old.bin"), b"12345").unwrap();
+            assert!(answers(&slot, "old.bin", 5), "growing files are followed during the scan");
+            Ok(passed)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        // Found just before the scan ended, it is either in the new tree or handed back to be applied to it.
+        assert!(size_of(&result.unwrap(), "old.bin") == Some(5) || left.paths.contains("sub\\*"), "left: {:?}", left.paths);
     }
 
     // IDX-20: listing several folders at once finds exactly what the one-at-a-time walk finds,
