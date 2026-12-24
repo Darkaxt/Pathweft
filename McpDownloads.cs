@@ -359,12 +359,13 @@ internal sealed class DownloadChangeWindow : Window
         // Confirmed = read back; Accepted = the service took it, not read back; Partly applied; Unknown; Not applied.
         internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
-    /// PROG-08: what the owner may allow beside this one change; off until he turns it on.
-    internal sealed class Permission(string text) { internal string Text => text; internal bool Given; }
+    /// PROG-08: what the owner may allow beside this one change, off until he turns it on, and the folder it holds for.
+    internal sealed class Permission(string text, string[] folders, string folder) { internal string Text => text; internal string[] Folders => folders; internal string Folder = folder; internal bool Given; }
     readonly Func<CancellationToken, Task<Outcome>> applyAction;
     readonly CheckBox allow;
+    readonly ComboBox allowFolder;
     CancellationToken expiry;
-    readonly StackPanel result = new();
+    readonly StackPanel result = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
     readonly Button cancel = new() { Content = "Cancel", MinHeight = 34, MinWidth = 92, IsCancel = true, IsDefault = true };
     internal Outcome Result { get; private set; }
@@ -374,7 +375,8 @@ internal sealed class DownloadChangeWindow : Window
     internal bool AllowsForVerification => allow != null;
     internal string OriginForVerification { get; private set; }
     internal string[] RowsForVerification { get; private set; }
-    internal void AllowForVerification() { if (allow != null) allow.IsChecked = true; }
+    internal string[] FoldersForVerification => allowFolder == null ? [] : [allowFolder.IsVisible || allowFolder.Visibility == Visibility.Visible ? "shown" : "hidden", (string)allowFolder.SelectedItem, .. allowFolder.Items.Cast<string>()];
+    internal void AllowForVerification(string folder = null) { if (allow != null) allow.IsChecked = true; if (folder != null) allowFolder.SelectedItem = folder; }
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
     internal Task ExpireAndApplyForVerification() { expiry = new CancellationToken(true); ApplyNow(); return Applying; }
 #endif
@@ -416,13 +418,19 @@ internal sealed class DownloadChangeWindow : Window
         {
             allow = new CheckBox { Content = new TextBlock { Text = permission.Text, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 14, 0, 0) };
             System.Windows.Automation.AutomationProperties.SetName(allow, permission.Text);
-            allow.Checked += (_, _) => permission.Given = true;
-            allow.Unchecked += (_, _) => permission.Given = false;
+            // The folder, with everything in it: shown once the switch is on.
+            allowFolder = new ComboBox { ItemsSource = permission.Folders, SelectedItem = permission.Folder, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed, ToolTip = "This folder and everything in it" };
+            allowFolder.SetResourceReference(StyleProperty, "PreviewClipCombo");
+            System.Windows.Automation.AutomationProperties.SetName(allowFolder, "Folder the program may use, with everything in it");
+            allowFolder.SelectionChanged += (_, _) => permission.Folder = (string)allowFolder.SelectedItem;
+            allow.Checked += (_, _) => { permission.Given = true; allowFolder.Visibility = Visibility.Visible; };
+            allow.Unchecked += (_, _) => { permission.Given = false; allowFolder.Visibility = Visibility.Collapsed; };
             bottom.Children.Add(allow);
+            bottom.Children.Add(allowFolder);
         }
         bottom.Children.Add(result);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
-        apply.Style = cancel.Style = Application.Current?.TryFindResource("JobAction") as Style;
+        McpReview.Style(apply, cancel);
         apply.Click += (_, _) => ApplyNow();
         cancel.Click += (_, _) => Close();
         buttons.Children.Add(apply); buttons.Children.Add(cancel);
@@ -456,7 +464,7 @@ internal sealed class DownloadChangeWindow : Window
     async Task ApplyAsync()
     {
         apply.IsEnabled = false;
-        if (allow != null) allow.IsEnabled = false;
+        if (allow != null) allow.IsEnabled = allowFolder.IsEnabled = false;
         try
         {
             // #226: the request expired (no answer in time, or the caller left): nothing is dispatched.
@@ -470,7 +478,6 @@ internal sealed class DownloadChangeWindow : Window
         }
         result.Children.Clear();
         result.Children.Add(MaintenanceDialogParts.Callout(Result.State + ": " + Result.Detail, Result.Tone));
-        apply.Visibility = Visibility.Collapsed;
-        cancel.Content = "Close";
+        McpReview.Finish(this, apply, cancel, Result.State is "Confirmed" or "Accepted");
     }
 }

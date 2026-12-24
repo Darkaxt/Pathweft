@@ -199,10 +199,23 @@ internal sealed partial class PerformancePanel
         captchaPanel.Show(await DownloadsClientInstance.CaptchasAsync());
     }
 
-    void ShowDownloadsCardText(string text, bool captcha)
+    void ShowDownloadsCardText(string text, bool captcha, bool failed)
     {
         downloadsCardText.Text = captcha ? DownloadsClient.CaptchaNote : text;
-        downloadsCardText.SetResourceReference(TextBlock.ForegroundProperty, captcha ? "TransferWarn" : "Muted");
+        downloadsCardText.SetResourceReference(TextBlock.ForegroundProperty, captcha || failed ? "TransferWarn" : "Muted");
+    }
+
+    /// What the downloads do, in one line: "3.2 MB/s · 2 failed", "12 failed · 2 waiting", "Idle" when nothing is left to do.
+    internal static string DownloadsLine(IReadOnlyCollection<DownloadItem> items)
+    {
+        if (items.Count == 0) return "No downloads";
+        long speed = items.Sum(i => i.DownloadSpeed);
+        var parts = new List<string>();
+        if (speed > 0) parts.Add(FmtSpeed(speed));
+        void Count(string status, string word) { int n = items.Count(i => i.Status == status); if (n > 0) parts.Add($"{n} {word}"); }
+        Count("error", "failed");
+        if (speed == 0) { Count("waiting", "waiting"); Count("paused", "paused"); }
+        return parts.Count == 0 ? "Idle" : string.Join(" · ", parts);
     }
 
 #if DEBUG

@@ -166,7 +166,7 @@ internal sealed class ControlDChangeWindow : Window
         }
         body.Children.Add(result);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
-        apply.Style=cancel.Style=(owner?.TryFindResource("JobAction")??Application.Current?.TryFindResource("JobAction")) as Style;
+        McpReview.Style(apply,cancel);
         apply.Click+=(_,_)=>ApplyNow();cancel.Click+=(_,_)=>Close();
         buttons.Children.Add(apply);buttons.Children.Add(cancel);body.Children.Add(buttons);
         Refresh();
@@ -217,6 +217,6 @@ internal sealed class ControlDChangeWindow : Window
         result.Children.Remove(working);
         Outcome=outcome;
         notice=MaintenanceDialogParts.Callout(outcome.State+": "+outcome.Detail,outcome.Tone);result.Children.Add(notice);
-        apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
+        McpReview.Finish(this,apply,cancel,outcome.Confirmed);
     }
 }

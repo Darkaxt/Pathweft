@@ -11,6 +11,10 @@
 - **Recording**: leave out programs or the local network, choose how long history is kept, and clear a period.
 - **VirusTotal** for the programs that start with Windows, with your own key. Only a file's hash is sent, never the file.
 - **Snooze notices** for 1, 3 or 12 hours, 1 day, 7 days or 1 month.
+- **Allowing a program to download** now holds for its next downloads too. A program that makes a new folder for each job was asked about every time; the window now offers the folder above, and you can choose another.
+- **Apply closes the window** when the change went through: downloads, firewall, Control D and cooler. It stays open only to say what went wrong.
+- **Downloads says what is stuck**: "12 failed · 2 waiting" instead of Idle, and a notice when a download fails while you are elsewhere.
+- **DataNodes**: its check is shown again. The downloads failed with "Wrong CAPTCHA" although you were never asked. Update hosts brings this to 1.1.275 too.
 
 ## 1.1.275 | 2026-12-24 | Search inside archives
 - **Search inside zip, 7z and rar archives** without unpacking them. Switch on a drive, Google Drive or one folder in Settings → File index → Files inside archives; everything is off at first. Pathweft reads each archive's own list in the background, and only that list: names, sizes, dates and checksums.

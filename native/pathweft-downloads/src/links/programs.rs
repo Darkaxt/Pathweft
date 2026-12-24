@@ -93,6 +93,8 @@ struct Live {
     state: &'static str,
     speed: u64,
     note: String,
+    /// When a waiting file is tried again by itself (Unix seconds), 0 when that is not set.
+    retry_at: u64,
 }
 
 pub struct Programs {
@@ -243,7 +245,8 @@ impl Book {
             states.push(state);
             let error = if state == "waiting" { "" } else { &i.error };
             json!({ "number": n + 1, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
-                "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": live.and_then(|l| text(&l.note)) })
+                "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": live.and_then(|l| text(&l.note)),
+                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at) })
         }).collect();
         let state = ["uncertain", "needs_owner", "downloading", "waiting", "paused", "failed", "cancelled"].into_iter().find(|w| states.contains(w)).unwrap_or("complete");
         json!({ "id": s.id, "key": s.key, "program": s.program, "name": s.name, "folder": s.folder, "created": s.created, "state": state, "files": files })
@@ -283,7 +286,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), note: String::new() }, name, path, size: number("totalLength"), done: number("completedLength"), error }
+    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, size: number("totalLength"), done: number("completedLength"), error }
 }
 
 impl Programs {
@@ -346,7 +349,7 @@ impl Links {
         for j in self.store().jobs.iter().filter(|j| ids.contains(&j.id)) {
             let failed = j.step == Step::Failed;
             let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
-            let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() } };
+            let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
             seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
         }
         if ids.iter().any(|i| !i.starts_with("job-")) {
@@ -560,6 +563,16 @@ mod tests {
         assert_eq!((first.id.as_str(), again.book().view(&first, &HashMap::new())["state"].as_str()), (id.as_str(), Some("uncertain")));
         assert!(again.open_ids(None, true).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_file_says_when_it_is_tried_again() {
+        let mut b = Book::default();
+        let id = b.begin(order("p1", "k", "f"), &links(2));
+        b.added(&id, &[(0, "job-1".into()), (1, "job-2".into())], &[]);
+        let live = |state| Live { state, note: "Wait".into(), retry_at: 1_800_000_000, ..Default::default() };
+        let v = b.view(&b.submissions[0], &HashMap::from([("job-1".into(), live("waiting")), ("job-2".into(), live("needs_owner"))]));
+        assert_eq!((v["state"].as_str(), v["files"][0]["retry_at"].as_u64(), v["files"][1]["retry_at"].is_null()), (Some("needs_owner"), Some(1_800_000_000), true));
     }
 
     fn p_first(p: &Programs) -> Submission {

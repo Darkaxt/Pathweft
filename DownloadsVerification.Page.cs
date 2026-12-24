@@ -175,6 +175,7 @@ internal static partial class DownloadsVerification
             var hostsDrawn = Drawn(view.HostsListForVerification).ToArray();
             check(hostsDrawn.Contains("Many sites") && hostsDrawn.Contains("293") && view.HostsListForVerification.ActualHeight <= 260, "HOST-03: the table is drawn within its height: " + string.Join(", ", hostsDrawn.Take(8)));
             await ProgramsSectionAsync(client, settings, view, check);
+            await ReviewWindowAsync(Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } captures ? captures : client.DownloadsDir, check);
             await view.UpdateHostsAsync();
             check(view.HostsStatusForVerification == "2 host files updated.", "HOST-03: Update hosts says how many changed");
             bool offAtFirst = view.HostsDailyForVerification.IsChecked == false;

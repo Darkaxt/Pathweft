@@ -157,7 +157,7 @@ internal static class StartupPrograms
             using var tasks = new MaintenanceStartup.TaskSession();
             tasks.Each((task, com) =>
             {
-                if (!MaintenanceStartup.Relevant(task, com, out _)) return;
+                if (!MaintenanceStartup.Relevant(task, com, out string _)) return;
                 if (!(bool)task.Enabled) return;
                 dynamic definition = com.Own(task.Definition);
                 dynamic actions = com.Own(definition.Actions);

@@ -154,13 +154,13 @@ internal static class NetworkListPlanVerification
 
     static void CheckDataPlanPeriod(Action<bool, string> check)
     {
-        check(DataPlan.Period(new(2026, 1, 1), 1) == (new(2026, 1, 1), new(2026, 2, 1)), "DataPlan.Period handles startDay 1");
-        check(DataPlan.Period(new(2026, 3, 30), 31) == (new(2026, 2, 28), new(2026, 3, 31)), "DataPlan.Period clamps startDay 31 to Feb 28 in non-leap year");
-        check(DataPlan.Period(new(2024, 2, 29), 31) == (new(2024, 2, 29), new(2024, 3, 31)), "DataPlan.Period handles Feb 29 in leap year");
-        check(DataPlan.Period(new(2024, 2, 28), 31) == (new(2024, 1, 31), new(2024, 2, 29)), "DataPlan.Period before leap-year Feb 29 stays in Jan 31..Feb 29");
-        check(DataPlan.Period(new(2026, 3, 31), 31) == (new(2026, 3, 31), new(2026, 4, 30)), "DataPlan.Period clamps Apr 31 to Apr 30");
-        check(DataPlan.Period(new(2026, 12, 20), 15) == (new(2026, 12, 15), new(2027, 1, 15)), "DataPlan.Period rolls over from December to January");
-        check(DataPlan.Period(new(2027, 1, 5), 15) == (new(2026, 12, 15), new(2027, 1, 15)), "DataPlan.Period in early January starts in previous December");
+        check(DataPlan.Period(new DateOnly(2026, 1, 1), 1) == (new DateOnly(2026, 1, 1), new DateOnly(2026, 2, 1)), "DataPlan.Period handles startDay 1");
+        check(DataPlan.Period(new DateOnly(2026, 3, 30), 31) == (new DateOnly(2026, 2, 28), new DateOnly(2026, 3, 31)), "DataPlan.Period clamps startDay 31 to Feb 28 in non-leap year");
+        check(DataPlan.Period(new DateOnly(2024, 2, 29), 31) == (new DateOnly(2024, 2, 29), new DateOnly(2024, 3, 31)), "DataPlan.Period handles Feb 29 in leap year");
+        check(DataPlan.Period(new DateOnly(2024, 2, 28), 31) == (new DateOnly(2024, 1, 31), new DateOnly(2024, 2, 29)), "DataPlan.Period before leap-year Feb 29 stays in Jan 31..Feb 29");
+        check(DataPlan.Period(new DateOnly(2026, 3, 31), 31) == (new DateOnly(2026, 3, 31), new DateOnly(2026, 4, 30)), "DataPlan.Period clamps Apr 31 to Apr 30");
+        check(DataPlan.Period(new DateOnly(2026, 12, 20), 15) == (new DateOnly(2026, 12, 15), new DateOnly(2027, 1, 15)), "DataPlan.Period rolls over from December to January");
+        check(DataPlan.Period(new DateOnly(2027, 1, 5), 15) == (new DateOnly(2026, 12, 15), new DateOnly(2027, 1, 15)), "DataPlan.Period in early January starts in previous December");
     }
 
     static void CheckDataPlanUsed(Action<bool, string> check)

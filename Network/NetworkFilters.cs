@@ -166,7 +166,7 @@ internal sealed partial class PerformancePanel
         if (icon != null) line.Children.Add(new Image { Source = icon, Width = 16, Height = 14, Margin = new(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
         line.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, ToolTip = name });
         var button = new Button { Content = line, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 28, Margin = new(0, 0, 6, 0) };
-        button.SetResourceReference(StyleProperty, "Ghost"); button.SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
+        button.SetResourceReference(StyleProperty, "Ghost"); button.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
         AutomationProperties.SetName(button, name); AutomationProperties.SetItemStatus(button, on ? "On" : "Off");
         button.Click += (_, _) => { toggle(); NetworkFiltersChanged(); };
         return button;

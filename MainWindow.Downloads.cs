@@ -61,8 +61,9 @@ public partial class MainWindow
     {
         if (grabWait != null) return;
         grabEvent = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
-        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => { _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); }), null, -1, false);
+        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => { _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); _ = TellFailedAsync(client, true); }), null, -1, false);
         Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); };
+        _ = TellFailedAsync(client, false);
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
         DownloadUnpack.StartShared(client, this);
     }
@@ -78,6 +79,19 @@ public partial class MainWindow
         foreach (var ask in asks)
             if (captchasTold.Add(ask.Id) && !PerformancePanel.DownloadsInView)
                 Notices.ScreenNotice.Show("downloads", ask.Host, "Asks for a CAPTCHA: Network, Downloads");
+    }
+
+    static readonly HashSet<string> failedTold = new(StringComparer.Ordinal);
+
+    /// A download that stopped with an error is told once; those that had failed before Pathweft started are not.
+    async Task TellFailedAsync(DownloadsClient client, bool tell)
+    {
+        if (!client.Enabled) return;
+        var failed = (await client.ListAllAsync() ?? []).Where(i => i.Status == "error" && DownloadsClient.IsJob(i.Gid)).ToArray();
+        failedTold.RemoveWhere(id => failed.All(i => i.Gid != id));
+        var fresh = failed.Where(i => failedTold.Add(i.Gid)).ToArray();
+        if (tell && fresh.Length > 0 && !PerformancePanel.DownloadsInView)
+            Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].ErrorMessage + ": Network, Downloads");
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)

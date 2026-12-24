@@ -184,12 +184,12 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         long size = files.Sum(l => l.Size ?? 0);
         var rows = new List<string> { "Folder: " + ask.Folder };
         // A junction in the path: say where the files really go.
-        if (DownloadsAgent.ResolveRealDirectory(ask.Folder) is { } real && !string.Equals(Path.TrimEndingDirectorySeparator(real), ask.Folder, StringComparison.OrdinalIgnoreCase)) rows[0] += " (it leads to " + Path.TrimEndingDirectorySeparator(real) + ")";
+        if (DownloadsAgent.ResolveRealDirectory(ask.Folder) is { } real && Path.TrimEndingDirectorySeparator(Plain(real)) is var there && !string.Equals(there, ask.Folder, StringComparison.OrdinalIgnoreCase)) rows[0] += " (it leads to " + there + ")";
         if (size > 0) rows.Add("Together: " + MainWindow.Fmt(size) + (files.Any(l => l.Size == null) ? " and files of unknown size" : ""));
         rows.AddRange(files.Select(l => (l.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + l.ShownName + "  (" + l.Url + ")"));
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
-        var allow = new DownloadChangeWindow.Permission($"Allow {order.Name} to download into this folder without asking");
+        var allow = new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", AllowedPrograms.Around(ask.Folder), AllowedPrograms.Lasting(ask.Folder));
 
         ProgramAnswer taken = null; string newKey = null; Exception failed = null;
         await ReviewAsync(ask, files.Length == 1 ? $"{order.Name}: add download?" : $"{order.Name}: add {files.Length} downloads?", rows, why, allow, async cancel =>
@@ -199,7 +199,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
                 if (allowed != null) Still(ask);
                 if (allow.Given)
                 {
-                    var (program, key) = programs.Allow(allowed, order.Name, caller.Path, ask.Folder);
+                    var (program, key) = programs.Allow(allowed, order.Name, caller.Path, allow.Folder);
                     (order, newKey) = (order with { Program = program.Id, Name = program.Name }, key);
                 }
                 taken = await client.ProgramAddAsync(order, id, numbers, cancel);
@@ -216,6 +216,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (taken.Refused != null) throw new Refusal(Refused, "refused", taken.Refused, taken.Message).Give(given);
         return Told(taken).Also("program", given);
     }
+
+    /// Windows gives a folder's real path as \\?\D:\… or \\?\UNC\server\….
+    static string Plain(string real) => real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + real[8..] : real.StartsWith(@"\\?\", StringComparison.Ordinal) ? real[4..] : real;
 
     async Task<JsonObject> StatusAsync(Request ask, AllowedProgram allowed)
     {

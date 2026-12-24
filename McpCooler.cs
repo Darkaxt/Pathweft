@@ -411,7 +411,7 @@ internal sealed class CoolerChangeWindow : Window
         if(!localOnly&&info.State!="connected")result.Children.Add(MaintenanceDialogParts.Callout("The cooler is not under Pathweft's control now ("+CoolerClient.StateText(info.State)+"); the settings are saved and apply when it is.","Muted"));
         body.Children.Add(result);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
-        apply.Style=cancel.Style=Application.Current?.TryFindResource("JobAction") as Style;
+        McpReview.Style(apply,cancel);
         apply.Click+=(_,_)=>ApplyNow();cancel.Click+=(_,_)=>Close();
         buttons.Children.Add(apply);buttons.Children.Add(cancel);body.Children.Add(buttons);
         AuxiliaryWindows.Prepare(this,surface);
@@ -432,7 +432,7 @@ internal sealed class CoolerChangeWindow : Window
         Result=await applyChange();
         result.Children.Remove(working);
         result.Children.Add(MaintenanceDialogParts.Callout(Result.State+": "+Result.Detail,Result.Tone));
-        apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
+        McpReview.Finish(this,apply,cancel,Result.State is "Confirmed" or "Accepted");
     }
 
     internal static async Task<Outcome> SendAndReadBack(Func<Task<CoolerAnswer>> send, Func<Task<CoolerInfo>> readback,

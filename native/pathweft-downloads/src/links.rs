@@ -252,8 +252,14 @@ impl Links {
     }
 
     fn edit(&self, id: &str, change: impl FnOnce(&mut Job)) {
-        if let Some(j) = self.store().jobs.iter_mut().find(|j| j.id == id) {
+        let failed = self.store().jobs.iter_mut().find(|j| j.id == id).is_some_and(|j| {
+            let before = j.step == Step::Failed;
             change(j);
+            !before && j.step == Step::Failed
+        });
+        // An open Pathweft tells the user.
+        if let Some(event) = self.ask_event.get().filter(|_| failed) {
+            crate::win::signal_event(event);
         }
     }
 

@@ -329,8 +329,9 @@ internal sealed partial class PerformancePanel
         string sched = await GetScheduleBadgeAsync();
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
         downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
-        string speed = stat.DownloadSpeed > 0 ? FmtSpeed(stat.DownloadSpeed) : (total == 0 ? "No downloads" : "Idle");
-        ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? speed : $"{speed} · {sched}", (await DownloadsClientInstance.CaptchasAsync()).Length > 0);
+        var items = total == 0 ? [] : await DownloadsClientInstance.ListAllAsync() ?? [];
+        string line = total > 0 && items.Count == 0 ? "Idle" : DownloadsLine(items);
+        ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? line : $"{line} · {sched}", (await DownloadsClientInstance.CaptchasAsync()).Length > 0, items.Any(i => i.Status == "error"));
     }
 
     async Task<string> GetScheduleBadgeAsync()
@@ -412,10 +413,9 @@ internal sealed partial class PerformancePanel
         }
 
         int active = items.Count(i => i.Status == "active");
-        long totalDown = items.Sum(i => i.DownloadSpeed);
         downloadsCardValue.Text = active > 0 ? $"{active} active" : $"{items.Count}";
-        string speed = totalDown > 0 ? FmtSpeed(totalDown) : (items.Count == 0 ? "No downloads" : "Idle");
-        ShowDownloadsCardText(string.IsNullOrEmpty(schedBadge) ? speed : $"{speed} · {schedBadge}", items.Any(i => i.ModuleNote == DownloadsClient.CaptchaNote));
+        string line = DownloadsLine(items);
+        ShowDownloadsCardText(string.IsNullOrEmpty(schedBadge) ? line : $"{line} · {schedBadge}", items.Any(i => i.ModuleNote == DownloadsClient.CaptchaNote), items.Any(i => i.Status == "error"));
         await RefreshCaptchasAsync(items);
 
         await RefreshDownloadDetailsAsync();

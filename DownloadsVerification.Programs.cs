@@ -76,6 +76,24 @@ internal static partial class DownloadsVerification
             check(second.Exit == 1 && Of(second.Say, "state") == "needs_owner" && once.Exit == 0 && once.Say["program"] == null && reviews == 2 && await Reaches(onceId, "complete") && Whole(staging, "one.bin") && Whole(staging, "two.bin") && list.List().Length == 0,
                 $"PROG-08 a second request while the review is open opens no other one; Apply adds this one submission only: {second.Say.ToJsonString()} {once.Say.ToJsonString()}");
 
+            // --- PROG-09: a program that makes a new folder for each job ---
+            string jobs = Path.Combine(profile, "programs-jobs"), job = Path.Combine(jobs, "0123456789abcdef", ".work", "a1b2c3d4e5f60718293a");
+            string[] offered = null;
+            DownloadChangeWindow.ShownForVerification = w => { reviews++; w.AllowForVerification(); offered = w.FoldersForVerification; return w.ApplyForVerification(); };
+            var jobOne = await Ask(Submit("job-1", [web.At("/programs/one.bin")], folder: job));
+            string jobKey = jobOne.Say["program"]?["key"]?.ToString();
+            int jobAsked = reviews;
+            var jobTwo = await Ask(Submit("job-2", [web.At("/programs/two.bin")], jobKey, folder: Path.Combine(jobs, "0a1b2c3d4e5f60718293", ".work", "x")));
+            check(jobOne.Exit == 0 && jobTwo.Exit == 0 && reviews == jobAsked && offered[0] == "shown" && offered[1] == jobs && offered[2] == job && offered.Contains(Path.GetDirectoryName(job)) && list.List() is [{ } pj] && pj.Folders.SequenceEqual([jobs]),
+                "PROG-09 the folder offered is the one above a job's own, so the next job is not asked about: " + string.Join(" | ", offered ?? []) + " " + jobTwo.Say.ToJsonString());
+            check(AllowedPrograms.Lasting(@"D:\Staging\set-42") == @"D:\Staging\set-42" && AllowedPrograms.Around(@"D:\Staging\set-42").SequenceEqual([@"D:\Staging\set-42", @"D:\Staging"])
+                && AllowedPrograms.Around(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "x")).Length == 2 && AllowedPrograms.Lasting(@"D:\a1b2c3d4e5f60718293a") == @"D:\a1b2c3d4e5f60718293a",
+                "PROG-09 an ordinary folder is offered as it is; a drive, Windows and the user's own folder are never offered");
+            var narrow = new AllowedPrograms(Path.Combine(profile, "allowed-narrow.json"));
+            var (one, _) = narrow.Allow(null, "Example", "x.exe", job);
+            check(narrow.Allow(one, "Example", "x.exe", jobs).Program.Folders.SequenceEqual([jobs]), "PROG-09 a wider folder takes the place of those inside it");
+            list.Remove(list.List()[0].Id);
+
             // --- PROG-09, PROG-10: allowed ---
             DownloadChangeWindow.ShownForVerification = w => { reviews++; w.AllowForVerification(); return w.ApplyForVerification(); };
             var allowed = await Ask(Submit("set-2", [web.At("/programs/three.bin")]));
@@ -167,6 +185,40 @@ internal static partial class DownloadsVerification
         string text = await p.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(60));
         await p.WaitForExitAsync();
         check(p.ExitCode == 0 && text.Trim().Split('\n').Length == 1 && JsonNode.Parse(text)?["state"]?.ToString() == "ok", $"PROG-01 the command answers one line when another program starts it (exit {p.ExitCode}): {text[..Math.Min(200, text.Length)]}");
+    }
+
+    /// The review as it is drawn, off the screen: the app's own buttons, the folder under the switch, gone after Apply unless something failed.
+    static async Task ReviewWindowAsync(string pictures, Action<bool, string> check)
+    {
+        foreach (bool good in new[] { true, false })
+        {
+            DownloadChangeWindow w = null;
+            bool closed = false, during = true;
+            string folder = @"D:\Staging\0123456789abcdef\.work\a1b2c3d4e5f60718293a";
+            DownloadChangeWindow.ShownForVerification = async shown =>
+            {
+                w = shown;
+                w.ShowActivated = false; w.ShowInTaskbar = false; w.Topmost = false; w.WindowStartupLocation = System.Windows.WindowStartupLocation.Manual; w.Left = w.Top = -10000;
+                w.Closed += (_, _) => closed = true;
+                HiddenTrialPresentation.Prepare(w);
+                w.Show();
+                w.AllowForVerification();
+                await w.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (good) await Picture(w, Path.Combine(pictures, "downloads-program-review.png"));
+                await w.ApplyForVerification();
+                during = closed;
+                await w.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            };
+            var allow = new DownloadChangeWindow.Permission("Allow Example to download without asking", AllowedPrograms.Around(folder), AllowedPrograms.Lasting(folder));
+            var said = await DownloadChangeWindow.Ask("Downloads for a program — Pathweft", "Example: add 2 downloads?", ["Started by made-up.exe", "Folder: " + folder, "1.2 GB  set.part1.rar"],
+                _ => Task.FromResult(new DownloadChangeWindow.Outcome(good ? "Confirmed" : "Not applied", good ? "Added 2 downloads." : "The service did not answer.", null)), CancellationToken.None, "Asked by a program that calls itself Example", allow);
+            check(!during && closed == good && said.State == (good ? "Confirmed" : "Not applied") && allow.Given && allow.Folder == @"D:\Staging", $"PROG-08 Apply closes the review when it went through and leaves it open when it did not: {good} {closed} {allow.Folder}");
+            if (!closed) w.Close();
+        }
+        DownloadChangeWindow.ShownForVerification = null;
+        DownloadItem Row(string status, long speed = 0) => new("g" + status, "x", status, 0, 0, speed, 0, "", [], "", "", false, "");
+        check(PerformancePanel.DownloadsLine([Row("error"), Row("error"), Row("waiting")]) == "2 failed · 1 waiting" && PerformancePanel.DownloadsLine([Row("complete")]) == "Idle" && PerformancePanel.DownloadsLine([]) == "No downloads"
+            && PerformancePanel.DownloadsLine([Row("active", 2048), Row("error"), Row("waiting")]) is var busy && busy.EndsWith("/s · 1 failed"), "DL-13 the card says what failed and what waits instead of Idle");
     }
 
     /// Settings, Downloads: the section shows only while a program is allowed.

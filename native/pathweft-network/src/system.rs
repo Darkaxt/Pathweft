@@ -156,12 +156,16 @@ fn query(log: &str, xpath: &str, newest_first: bool, most: usize) -> Result<Vec<
         }
         let events: Vec<EvtHandle> = events[..n as usize].iter().map(|h| EvtHandle(*h)).collect();
         for e in &events {
-            let (mut used, mut count) = (0u32, 0u32);
-            let mut render = |buf: &mut Vec<u16>| unsafe { EvtRender(0, e.0, EvtRenderEventXml, (buf.len() * 2) as u32, buf.as_mut_ptr() as *mut c_void, &mut used, &mut count) != 0 };
-            let mut ok = render(&mut buf);
+            // Whether it fitted, and the bytes it needs.
+            let render = |buf: &mut Vec<u16>| {
+                let (mut used, mut count) = (0u32, 0u32);
+                let ok = unsafe { EvtRender(0, e.0, EvtRenderEventXml, (buf.len() * 2) as u32, buf.as_mut_ptr() as *mut c_void, &mut used, &mut count) != 0 };
+                (ok, used)
+            };
+            let (mut ok, used) = render(&mut buf);
             if !ok && used as usize > buf.len() * 2 && used < 4 << 20 {
                 buf.resize(used as usize / 2 + 1, 0);
-                ok = render(&mut buf);
+                ok = render(&mut buf).0;
             }
             if ok {
                 out.extend(parse_entry(&from_wide(&buf)));

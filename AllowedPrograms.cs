@@ -30,6 +30,35 @@ internal sealed class AllowedPrograms(string file)
         return [.. (JsonSerializer.Deserialize<AllowedProgram[]>(File.ReadAllText(file)) ?? []).Where(p => p is { Id.Length: > 0, KeyHash.Length: 64 })];
     }
 
+    /// The folders the owner can choose from when he allows a program that asked for this one: the folder and those around
+    /// it, narrowest first, without a drive's root, Windows, the programs, the user's own folder and the like.
+    internal static string[] Around(string folder)
+    {
+        var all = new List<string> { folder };
+        for (string up = Path.GetDirectoryName(folder); up != null && Path.GetDirectoryName(up) != null && !Broad(up); up = Path.GetDirectoryName(up)) all.Add(up);
+        return [.. all];
+    }
+
+    /// The one to offer: programs give each job a folder of its own ("0123456789abcdef", ".work\a1b2…"), and those of the next job are
+    /// new, so the folder above the first such name.
+    internal static string Lasting(string folder)
+    {
+        var around = Around(folder);
+        for (int i = around.Length - 1; i > 0; i--)
+            if (ForOneJob(Path.GetFileName(around[i - 1]))) return around[i];
+        return folder;
+    }
+
+    static bool ForOneJob(string name) => name.StartsWith('.') || Guid.TryParse(name, out _) || name.Length >= 12 && name.All(char.IsAsciiHexDigit) && name.Any(char.IsAsciiDigit);
+
+    static bool Broad(string folder)
+    {
+        var special = new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData,
+            Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.Startup, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments }.Select(Environment.GetFolderPath).Append(Path.GetTempPath());
+        string inside = Path.TrimEndingDirectorySeparator(folder) + "\\";
+        return special.Any(s => s.Length > 0 && (Path.TrimEndingDirectorySeparator(s) + "\\").StartsWith(inside, StringComparison.OrdinalIgnoreCase));
+    }
+
     internal AllowedProgram ByKey(string key) => string.IsNullOrEmpty(key) ? null : List().FirstOrDefault(p => CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(p.KeyHash), Encoding.ASCII.GetBytes(Hash(key))));
 
     static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
@@ -46,7 +75,7 @@ internal sealed class AllowedPrograms(string file)
             if (known != null && at < 0) throw new IOException("The program was removed from the list meanwhile.");
             var was = at < 0 ? new AllowedProgram("prog-" + Random(12), name, exe, "", [], DateTime.UtcNow) : list[at];
             if (known == null) { key = "pwp_" + Random(32); was = was with { KeyHash = Hash(key) }; }
-            allowed = was.Covers(folder) ? was : was with { Folders = [.. was.Folders ?? [], folder] };
+            allowed = was.Covers(folder) ? was : was with { Folders = [.. (was.Folders ?? []).Where(f => !DownloadsAgent.IsInsideAgentFolder(f, folder, out _)), folder] };
             if (at < 0) list.Add(allowed); else list[at] = allowed;
         });
         return (allowed, key);

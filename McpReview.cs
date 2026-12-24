@@ -64,6 +64,21 @@ internal static class McpReview
     }
 
     // The chip that says who asked for the change.
+    // The buttons of a review: Apply is the accent one. The styles are the app's, so they are there without a main window.
+    internal static void Style(Button apply,Button cancel)
+    {
+        apply.SetResourceReference(FrameworkElement.StyleProperty,"DialogPrimary");cancel.SetResourceReference(FrameworkElement.StyleProperty,"DialogSecondary");
+    }
+
+    // Apply was the owner's last word: a change that went through closes its window (owner, 2026-12-24). Anything else
+    // stays with what happened and Close.
+    internal static void Finish(Window window,Button apply,Button cancel,bool done)
+    {
+        apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
+        // After the caller's task has ended: a window whose change still runs does not close.
+        if(done&&window.IsVisible)window.Dispatcher.BeginInvoke(window.Close);
+    }
+
     internal static FrameworkElement Origin(string text)
     {
         var panel=new WrapPanel{Margin=new(0,0,0,8)};
@@ -156,7 +171,7 @@ internal sealed class FirewallChangeWindow : Window
         else if(!target.Block)result.Children.Add(MaintenanceDialogParts.Callout("Other rules in Windows Defender Firewall can still block this program.","Muted"));
         body.Children.Add(result);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
-        apply.Style=cancel.Style=Application.Current?.TryFindResource("JobAction") as Style;
+        McpReview.Style(apply,cancel);
         apply.Click+=(_,_)=>ApplyNow();cancel.Click+=(_,_)=>Close();
         buttons.Children.Add(apply);buttons.Children.Add(cancel);body.Children.Add(buttons);
         AuxiliaryWindows.Prepare(this,surface);
@@ -177,7 +192,7 @@ internal sealed class FirewallChangeWindow : Window
         Result=await Change(target,client);
         result.Children.Remove(working);
         result.Children.Add(MaintenanceDialogParts.Callout(Result.State+": "+Result.Detail,Result.Tone));
-        apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
+        McpReview.Finish(this,apply,cancel,Result.State=="Confirmed");
     }
 
     // Whether Pathweft's rule for the app and direction is present, from protect_list.
