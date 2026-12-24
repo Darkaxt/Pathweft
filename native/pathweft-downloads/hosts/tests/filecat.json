@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filecat.net/f/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://filecat.net/f/abc123def",
+    "web": [{ "method": "GET", "url": "https://api.filecat.net/file/abc123def", "text": "{\"name\":\"sample.zip\",\"size\":2097152,\"premonly\":false}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 2097152, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filecat.net/f/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://api.filecat.net/file/abc123def", "text": "{\"name\":\"sample.zip\",\"size\":2097152,\"premonly\":false}" },
+      { "method": "GET", "url": "https://api.filecat.net/app", "text": "{}" },
+      { "method": "POST", "url": "https://api.filecat.net/dwnldreq", "text": "{\"id\":42,\"wait_sec\":10,\"captcha_needed\":true}" },
+      { "method": "POST", "url": "https://api.filecat.net/dwnldreq", "text": "{\"link\":\"https://cdn.filecat.net/sample.zip\"}" }
+    ],
+    "captcha": "FC_TOK", "waits": [10], "captchas": [{ "kind": "recaptcha2", "siteKey": "6LfFS28UAAAAAIaK3SXWYWZ_iPK-zfOr-NmZaY0f" }],
+    "result": { "url": "https://cdn.filecat.net/sample.zip", "name": "sample.zip", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://filecat.net/f/missing01",
+    "web": [{ "method": "GET", "url": "https://api.filecat.net/file/missing01", "status": 400 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filecat.net/f/abc123def",
+    "web": [{ "method": "GET", "url": "https://api.filecat.net/file/abc123def", "text": "{}" }],
+    "error": { "kind": "error", "text": "filecat.net did not answer as expected" } }
+]

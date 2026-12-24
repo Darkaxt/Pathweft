@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789", "result": true },
+  { "name": "list", "call": "list", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789",
+    "web": [{ "method": "GET", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789", "text": "<script>window.bootstrapData = {\"loaders\":{\"shareableLinkPage\":{\"link\":{\"id\":5,\"entry\":{\"name\":\"sample.zip\",\"file_size\":2097152,\"hash\":\"h1\"}}}}};</script>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 2097152, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789",
+    "web": [
+      { "method": "GET", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789", "setCookies": { "XSRF-TOKEN": "xs1" }, "text": "<script>window.bootstrapData = {\"loaders\":{\"shareableLinkPage\":{\"link\":{\"id\":5,\"entry\":{\"name\":\"sample.zip\",\"file_size\":2097152,\"hash\":\"h1\"}}}},\"settings\":{\"ads\":{\"turnstile_site_key\":\"0xUGKEY12345\",\"download_countdown_seconds\":5}}};</script>" },
+      { "method": "POST", "url": "https://uploadg.com/api/v1/turnstile/verify", "sent": { "x-xsrf-token": "xs1" }, "text": "{\"success\":true}" }
+    ],
+    "captcha": "UG_TOK", "waits": [5], "captchas": [{ "kind": "turnstile", "siteKey": "0xUGKEY12345" }],
+    "result": { "url": "https://uploadg.com/api/v1/file-entries/download/h1?shareable_link=5&password=null", "name": "sample.zip", "connections": 8 } },
+  { "name": "gone", "call": "direct", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789",
+    "web": [{ "method": "GET", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789",
+    "web": [{ "method": "GET", "url": "https://uploadg.com/drive/s/0123456789abcdefghij0123456789", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "uploadg.com did not answer as expected" } }
+]

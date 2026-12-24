@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://copycase.com/file/abc123def4567890", "result": true },
+  { "name": "list", "call": "list", "url": "https://copycase.com/file/abc123def4567890",
+    "web": [{ "method": "GET", "url": "https://copycase.com/api/v1/files/abc123def4567890", "text": "{\"data\":{\"name\":\"sample.zip\",\"size\":1048576,\"status\":\"active\"}}" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://copycase.com/file/abc123def4567890",
+    "web": [
+      { "method": "GET", "url": "https://copycase.com/api/v1/files/abc123def4567890", "text": "{\"data\":{\"name\":\"sample.zip\",\"size\":1048576,\"status\":\"active\"}}" },
+      { "method": "POST", "url": "https://copycase.com/api/v1/files/abc123def4567890/download", "text": "{\"redirect\":\"https://cdn.copycase.com/sample.zip\"}" }
+    ],
+    "result": { "url": "https://cdn.copycase.com/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://copycase.com/file/missing000000001",
+    "web": [{ "method": "GET", "url": "https://copycase.com/api/v1/files/missing000000001", "text": "{\"data\":{\"name\":\"x\",\"size\":1,\"status\":\"deleted\"}}" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://copycase.com/file/abc123def4567890",
+    "web": [{ "method": "GET", "url": "https://copycase.com/api/v1/files/abc123def4567890", "text": "{}" }],
+    "error": { "kind": "error", "text": "copycase.com did not answer as expected" } }
+]

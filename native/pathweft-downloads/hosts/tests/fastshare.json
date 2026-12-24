@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://fastshare.cloud/123456/sample.zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://fastshare.cloud/123456/sample.zip",
+    "web": [{ "method": "GET", "url": "https://fastshare.cloud/123456/sample.zip", "text": "<h1 title=\"sample.zip\">sample.zip</h1><strong>Size :</strong>7 MB<" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 7340032, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://fastshare.cloud/123456/sample.zip",
+    "web": [
+      { "method": "GET", "url": "https://fastshare.cloud/123456/sample.zip", "text": "<h1 title=\"sample.zip\">sample.zip</h1><img src=\"/securimage_show.php?sid=abc123\"><form action=\"/free/123456\"></form>" },
+      { "method": "POST", "url": "https://fastshare.cloud/free/123456", "form": { "code": "ABCD" }, "status": 302, "headers": { "location": "https://dl.fastshare.cloud/sample.zip" } }
+    ],
+    "captcha": "ABCD", "captchas": [{ "kind": "image", "image": "https://fastshare.cloud/securimage_show.php?sid=abc123" }],
+    "result": { "url": "https://dl.fastshare.cloud/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://fastshare.cloud/999999/missing",
+    "web": [{ "method": "GET", "url": "https://fastshare.cloud/999999/missing", "text": "<div>Soubor byl smazán</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://fastshare.cloud/123456/sample.zip",
+    "web": [{ "method": "GET", "url": "https://fastshare.cloud/123456/sample.zip", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "fastshare.cloud did not answer as expected" } }
+]

@@ -1,0 +1,15 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://modsfire.com/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://modsfire.com/abc123def",
+    "web": [{ "method": "GET", "url": "https://modsfire.com/abc123def", "text": "<a href=\"/download/abc123def\">DL</a><div class=\"name-file\">sample.zip - 8 MB</div>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 8388608, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://modsfire.com/abc123def",
+    "web": [{ "method": "GET", "url": "https://modsfire.com/abc123def", "text": "<a href=\"/download/abc123def\">DL</a><div class=\"name-file\">sample.zip - 8 MB</div>" }],
+    "result": { "url": "https://modsfire.com/d/abc123def", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://modsfire.com/missing01",
+    "web": [{ "method": "GET", "url": "https://modsfire.com/missing01", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://modsfire.com/register",
+    "web": [{ "method": "GET", "url": "https://modsfire.com/register", "text": "<html><body>Register</body></html>" }],
+    "error": { "kind": "error", "text": "modsfire.com did not answer as expected" } }
+]

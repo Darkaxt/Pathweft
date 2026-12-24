@@ -1,0 +1,23 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://filesmonster.com/download.php?id=abc123", "result": true },
+  { "name": "list", "call": "list", "url": "https://filesmonster.com/download.php?id=abc123",
+    "web": [{ "method": "GET", "url": "https://filesmonster.com/download.php?id=abc123", "text": "<a class=\"link premium\" href=\"/buy\"><span class=\"filename\">sample.zip</span></a><span class=\"size\">10 MB</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://filesmonster.com/download.php?id=abc123",
+    "web": [
+      { "method": "GET", "url": "https://filesmonster.com/download.php?id=abc123", "text": "<a class=\"link premium\" href=\"/buy\"><span class=\"filename\">sample.zip</span></a><a href=\"https://filesmonster.com/dl/abc123/free/1/\">Free</a>" },
+      { "method": "POST", "url": "https://filesmonster.com/dl/abc123/free/1/", "text": "<form method=\"POST\" action=\"/dl/abc123/free/1/\"><div class=\"g-recaptcha\" data-sitekey=\"FM_KEY\"></div><input type=\"submit\" name=\"submitbtn\" value=\"Go\"></form>" },
+      { "method": "POST", "url": "https://filesmonster.com/dl/abc123/free/1/", "form": { "g-recaptcha-response": "FM_TOK" }, "text": "<script>reserve_ticket('/dl/abc123/free/ticket/');</script>" },
+      { "method": "GET", "url": "https://filesmonster.com/dl/abc123/free/ticket/", "text": "{\"dlcode\":\"code99\"}" },
+      { "method": "GET", "url": "https://filesmonster.com/dl/abc123/free/2/code99/", "text": "<span id='sec'>15</span><script>get_link('/dl/abc123/free/get/code99');</script>" },
+      { "method": "GET", "url": "https://filesmonster.com/dl/abc123/free/get/code99", "text": "{\"url\":\"https://cdn.filesmonster.com/sample.zip\"}" }
+    ],
+    "captcha": "FM_TOK", "waits": [15], "captchas": [{ "kind": "recaptcha2", "siteKey": "FM_KEY" }],
+    "result": { "url": "https://cdn.filesmonster.com/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://filesmonster.com/download.php?id=missing",
+    "web": [{ "method": "GET", "url": "https://filesmonster.com/download.php?id=missing", "text": "<p>File not found</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://filesmonster.com/download.php?id=abc123",
+    "web": [{ "method": "GET", "url": "https://filesmonster.com/download.php?id=abc123", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "filesmonster.com did not answer as expected" } }
+]

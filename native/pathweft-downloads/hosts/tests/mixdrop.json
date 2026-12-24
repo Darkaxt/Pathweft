@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://mixdrop.co/f/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://mixdrop.co/f/abc123def",
+    "web": [{ "method": "GET", "url": "https://mixdrop.ag/f/abc123def", "text": "<img src=\"imgs/icon-file.png\" /> <span title=\"sample.mp4\">sample.mp4</span>12 MB</div>" }],
+    "result": { "files": [{ "name": "sample.mp4", "size": 12582912, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://mixdrop.ag/f/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://mixdrop.ag/f/abc123def", "text": "<img src=\"imgs/icon-file.png\" /> <span title=\"sample.mp4\">sample.mp4</span>12 MB</div><meta name=\"csrf\" content=\"cs1\"><div data-cf-key=\"0xMDKEY12345\"></div>" },
+      { "method": "POST", "url": "https://mixdrop.ag/f/abc123def", "form": { "a": "genticket", "csrf": "cs1", "token": "MD_TOK" }, "text": "{\"url\":\"https://cdn.mixdrop.ag/sample.mp4\"}" }
+    ],
+    "captcha": "MD_TOK", "captchas": [{ "kind": "turnstile", "siteKey": "0xMDKEY12345" }],
+    "result": { "url": "https://cdn.mixdrop.ag/sample.mp4", "name": "sample.mp4", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://mixdrop.ag/f/missing01",
+    "web": [{ "method": "GET", "url": "https://mixdrop.ag/f/missing01", "text": "<img src=\"/imgs/illustration-notfound.png\">" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://mixdrop.ag/f/abc123def",
+    "web": [{ "method": "GET", "url": "https://mixdrop.ag/f/abc123def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "mixdrop.ag did not answer as expected" } }
+]

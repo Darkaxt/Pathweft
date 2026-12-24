@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://alfafile.net/file/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://alfafile.net/file/abc123def",
+    "web": [{ "method": "GET", "url": "https://alfafile.net/file/abc123def", "text": "<span id=\"st_file_name\" title=\"sample.zip\">sample.zip</span><span class=\"size\">9 MB</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 9437184, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://alfafile.net/file/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://alfafile.net/file/abc123def", "text": "<span id=\"st_file_name\" title=\"sample.zip\">sample.zip</span>" },
+      { "method": "GET", "url": "https://alfafile.net/download/start_timer/abc123def", "text": "{\"html\":\">10<span>s</span>\",\"timer\":10,\"redirect_url\":\"/download/captcha/abc123def\"}" },
+      { "method": "GET", "url": "https://alfafile.net/download/captcha/abc123def", "text": "<form method=\"POST\" action=\"/download/captcha/abc123def\"><div class=\"cf-turnstile\" data-sitekey=\"0xAFKEY12345\"></div><input type=\"submit\" name=\"go\" value=\"send\"></form>" },
+      { "method": "POST", "url": "https://alfafile.net/download/captcha/abc123def", "form": { "cf-turnstile-response": "AF_TOK" }, "text": "<a href=\"https://dl1.alfafile.net/dl/sample.zip\" class=\"big_button\"><span>Download</span></a>" }
+    ],
+    "captcha": "AF_TOK", "waits": [10], "captchas": [{ "kind": "turnstile", "siteKey": "0xAFKEY12345" }],
+    "result": { "url": "https://dl1.alfafile.net/dl/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://alfafile.net/file/missing01",
+    "web": [{ "method": "GET", "url": "https://alfafile.net/file/missing01", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://alfafile.net/file/abc123def",
+    "web": [{ "method": "GET", "url": "https://alfafile.net/file/abc123def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "alfafile.net did not answer as expected" } }
+]

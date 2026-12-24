@@ -1,0 +1,18 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://xingyaodisk.com/fs/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://xingyaodisk.com/fs/abc123def",
+    "web": [{ "method": "GET", "url": "https://xingyaodisk.com/fs/abc123def", "text": "<div>文件下载:sample.zip</div><span class=\"h4\">5M</span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://xingyaodisk.com/fs/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://xingyaodisk.com/fs/abc123def", "text": "<div>文件下载:sample.zip</div><script>add_ref(88);</script>" },
+      { "method": "POST", "url": "https://xingyaodisk.com/ajax.php", "form": { "action": "load_down_addr5", "file_id": "88" }, "text": "true|<a href=\"https://dl1.xingyaodisk.com/dl2.php?id=88\">DL</a>" }
+    ],
+    "result": { "url": "https://dl1.xingyaodisk.com/dl2.php?id=88", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://xingyaodisk.com/fs/missing01",
+    "web": [{ "method": "GET", "url": "https://xingyaodisk.com/fs/missing01", "text": "<title>文件已经被删除</title>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://xingyaodisk.com/fs/abc123def",
+    "web": [{ "method": "GET", "url": "https://xingyaodisk.com/fs/abc123def", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "xingyaodisk.com did not answer as expected" } }
+]

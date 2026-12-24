@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://mountfile.net/abc123def456", "result": true },
+  { "name": "list", "call": "list", "url": "https://mountfile.net/abc123def456",
+    "web": [{ "method": "GET", "url": "https://mountfile.net/abc123def456", "text": "<h2 style=\"margin:0\">sample.zip</h2><div class=\"comment\">10 MB</div>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 10485760, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://mountfile.net/abc123def456",
+    "web": [
+      { "method": "GET", "url": "https://mountfile.net/abc123def456", "text": "<h2 style=\"margin:0\">sample.zip</h2><div class=\"comment\">10 MB</div>" },
+      { "method": "POST", "url": "https://mountfile.net/abc123def456", "form": { "free": "Slow download", "hash": "abc123def456" }, "text": "<script>var sec = 20;</script><div class=\"h-captcha\" data-sitekey=\"MF_KEY\"></div>" },
+      { "method": "POST", "url": "https://mountfile.net/abc123def456", "form": { "free": "Get download link", "hash": "abc123def456", "h-captcha-response": "MF_TOK" }, "text": "<a href=\"https://d1.mountfile.net/get/sample.zip\">DL</a>" }
+    ],
+    "captcha": "MF_TOK", "waits": [20], "captchas": [{ "kind": "hcaptcha", "siteKey": "MF_KEY" }],
+    "result": { "url": "https://d1.mountfile.net/get/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://mountfile.net/missing00001",
+    "web": [{ "method": "GET", "url": "https://mountfile.net/missing00001", "text": "<p>File not found</p>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://mountfile.net/abc123def456",
+    "web": [{ "method": "GET", "url": "https://mountfile.net/abc123def456", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "mountfile.net did not answer as expected" } }
+]

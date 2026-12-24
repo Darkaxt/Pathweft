@@ -1,0 +1,19 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://tropicshare.com/files/12345", "result": true },
+  { "name": "list", "call": "list", "url": "https://tropicshare.com/files/12345",
+    "web": [{ "method": "GET", "url": "https://tropicshare.com/files/12345", "text": "<h2>sample.zip<span style=\"float: right;font-size: 12px;\">File size: 6 MB</span></h2>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 6291456, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://tropicshare.com/files/12345",
+    "web": [
+      { "method": "GET", "url": "https://tropicshare.com/files/12345", "text": "<h2>sample.zip<span style=\"float: right;font-size: 12px;\">File size: 6 MB</span></h2><div fileid=\"12345\"></div><count>15</count><img src=\"/captcha.php?download_uid=u1\">" },
+      { "method": "POST", "url": "https://tropicshare.com/files/time/", "form": { "id": "12345" }, "text": "{\"response\":{\"status\":\"success\"},\"uid\":\"u99\"}" }
+    ],
+    "captcha": "ABC123", "waits": [15], "captchas": [{ "kind": "image", "image": "https://tropicshare.com/captcha.php?download_uid=u99" }],
+    "result": { "url": "https://tropicshare.com/files/download/?download-captcha=ABC123&uid=u99", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://tropicshare.com/files/99999",
+    "web": [{ "method": "GET", "url": "https://tropicshare.com/files/99999", "text": "<span>File size: </span>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://tropicshare.com/files/12345",
+    "web": [{ "method": "GET", "url": "https://tropicshare.com/files/12345", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "tropicshare.com did not answer as expected" } }
+]

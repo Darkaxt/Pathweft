@@ -1,0 +1,20 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.edisk.cz/stahni/12345/sample.zip.html", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.edisk.cz/stahni/12345/sample.zip.html",
+    "web": [{ "method": "GET", "url": "https://www.edisk.cz/download/12345/sample.zip.html", "text": "<h1>sample.zip (3 MB)</h1>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 3145728, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.edisk.cz/stahni/12345/sample.zip.html",
+    "web": [
+      { "method": "GET", "url": "https://www.edisk.cz/download/12345/sample.zip.html", "text": "<h1>sample.zip (3 MB)</h1><script>data.filesId = 12345;</script>" },
+      { "method": "POST", "url": "https://www.edisk.cz/ajax/generatecaptcha", "text": "{\"captcha\":\"/captcha/123.png\"}" },
+      { "method": "POST", "url": "https://www.edisk.cz/download/12345/sample.zip.html", "text": "{\"redirect\":\"https://dl.edisk.cz/sample.zip\"}" }
+    ],
+    "captcha": "ABCD", "captchas": [{ "kind": "image", "image": "https://www.edisk.cz/captcha/123.png" }],
+    "result": { "url": "https://dl.edisk.cz/sample.zip", "name": "sample.zip", "connections": 2 } },
+  { "name": "gone", "call": "direct", "url": "https://www.edisk.cz/stahni/99999/missing.zip.html",
+    "web": [{ "method": "GET", "url": "https://www.edisk.cz/download/99999/missing.zip.html", "text": "<div id=\"error_msg\">This file does not exist</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.edisk.cz/stahni/12345/sample.zip.html",
+    "web": [{ "method": "GET", "url": "https://www.edisk.cz/download/12345/sample.zip.html", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "edisk.cz did not answer as expected" } }
+]

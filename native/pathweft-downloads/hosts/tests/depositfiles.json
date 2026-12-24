@@ -1,0 +1,24 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://depositfiles.com/files/abc123def", "result": true },
+  { "name": "list", "call": "list", "url": "https://depositfiles.com/files/abc123def",
+    "web": [{ "method": "GET", "url": "https://depositfiles.com/de/files/abc123def", "text": "Dateiname: <b title=\"sample.zip\">sample.zip</b><span>Datei Grösse: <b>5 MB</b></span>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 5242880, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://depositfiles.com/files/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://depositfiles.com/de/files/abc123def", "text": "Dateiname: <b title=\"sample.zip\">sample.zip</b>" },
+      { "method": "POST", "url": "https://depositfiles.com/de/files/abc123def", "form": { "gateway_result": "1", "asm": "0" }, "text": "<script>var fid = 'f99'; setTimeout('show_url(30)', 1000);</script>" },
+      { "method": "GET", "url": "https://depositfiles.com/get_file.php?abspeed=0&fid=f99", "text": "ok" },
+      { "method": "GET", "url": "https://depositfiles.com/get_file.php?fid=f99&g-recaptcha-response=null&cf-turnstile-response=DF_TOK", "text": "<a href=\"https://fileshare1.depositfiles.com/auth-123/sample.zip\">DL</a>" }
+    ],
+    "captcha": "DF_TOK", "waits": [30], "captchas": [{ "kind": "turnstile", "siteKey": "0x4AAAAAABpm3gTLyzhq7c8b" }],
+    "result": { "url": "https://fileshare1.depositfiles.com/auth-123/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://depositfiles.com/files/missing01",
+    "web": [{ "method": "GET", "url": "https://depositfiles.com/de/files/missing01", "text": "<div class=\"no_download_msg\">Not found</div>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://depositfiles.com/files/abc123def",
+    "web": [
+      { "method": "GET", "url": "https://depositfiles.com/de/files/abc123def", "text": "<html><body>Other</body></html>" },
+      { "method": "POST", "url": "https://depositfiles.com/de/files/abc123def", "text": "<html><body>Other</body></html>" }
+    ],
+    "error": { "kind": "error", "text": "depositfiles.com did not answer as expected" } }
+]
