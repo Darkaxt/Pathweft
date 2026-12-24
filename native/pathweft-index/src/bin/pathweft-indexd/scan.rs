@@ -6,12 +6,13 @@
 
 use crate::config::FolderRoot;
 use crate::log::{info, warning};
-use crate::sched::{self, Schedule};
+use crate::sched::{self, Growing, Schedule};
 use crate::security::LocalSd;
 use crate::state::{Service, Slot};
 use crate::watch::{self, Applied, Watcher};
 use pathweft_index::ffi::*;
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY, ATTR_REPARSE};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
@@ -326,10 +327,11 @@ pub fn forget(svc: &Service, slot: &Slot, root: &FolderRoot) {
 const SAVE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// What to bring up to date: changed paths from the watcher, or folders
-/// (store keys) whose scheduled check is due.
+/// (store keys) whose scheduled check is due or whose files may be growing.
 enum Work {
     Paths(Vec<String>),
     Folders(Vec<u32>),
+    Growing(Vec<u32>),
 }
 
 /// Re-lists the folders behind `work` and applies the difference to the
@@ -337,7 +339,11 @@ enum Work {
 fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
     let t = Instant::now();
     let store = slot.store();
-    let scheduled = matches!(work, Work::Folders(_));
+    let how = match work {
+        Work::Paths(_) => "",
+        Work::Folders(_) => " (found by a scheduled check)",
+        Work::Growing(_) => " (found while following growing files)",
+    };
     let applied = {
         let _bg = Background::begin();
         let Some(_imp) = Impersonation::begin(token) else {
@@ -353,7 +359,7 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
         };
         match work {
             Work::Paths(paths) => watch::reconcile(&store, &paths, &mut list, &mut sub),
-            Work::Folders(keys) => watch::relist(&store, &keys, &mut list, &mut sub),
+            Work::Folders(keys) | Work::Growing(keys) => watch::relist(&store, &keys, &mut list, &mut sub),
         }
     };
     // Records of deleted entries are reset and their keys given out again
@@ -383,19 +389,24 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
             applied.removed,
             applied.updated,
             t.elapsed().as_millis(),
-            if scheduled { " (found by a scheduled check)" } else { "" }
+            how
         );
         slot.health.lock().unwrap_or_else(PoisonError::into_inner).applied += total;
     }
     Some(applied)
 }
 
-/// Plans every folder of a freshly scanned store.
-fn plan_all(slot: &Slot, root: &FolderRoot) -> Schedule {
+/// A file modified this recently before the end of a scan may still be growing.
+const GROWING_SECS: u64 = 10 * 60;
+
+/// Plans every folder of a freshly scanned store, and follows those with a
+/// file that may still be growing.
+fn plan_all(slot: &Slot, root: &FolderRoot) -> (Schedule, Growing) {
     // IDX-03: a folder's checks are 15 minutes to rescan_minutes apart, so
     // rescan_minutes below 15 means 15 (B17).
     let max = root.rescan_minutes.max(15) as u64 * 60;
     let mut plan = Schedule::new(MIN_CHECK_SECS, max);
+    let mut recent: HashSet<u32> = HashSet::new();
     let now = sched::now();
     let store = slot.store();
     let s = store.read().unwrap();
@@ -403,9 +414,16 @@ fn plan_all(slot: &Slot, root: &FolderRoot) -> Schedule {
     for (r, rec) in s.recs.iter().enumerate() {
         if r as u32 != s.root && rec.live() && rec.is_dir() && rec.attrs & ATTR_REPARSE == 0 {
             plan.add(r as u32, sched::change_time(rec.mtime, now), now);
+        } else if rec.live() && !rec.is_dir() && sched::change_time(rec.mtime, now) + GROWING_SECS >= now {
+            recent.insert(rec.parent);
         }
     }
-    plan
+    // Once per folder, however many recent files it has.
+    let mut hot = Growing::default();
+    for k in recent {
+        hot.saw(k, false, now);
+    }
+    (plan, hot)
 }
 
 /// Feeds the outcome of a pass back into the schedule.
@@ -461,6 +479,8 @@ fn start_watcher(slot: &Arc<Slot>, token: &Handle, watcher: &mut Option<Watcher>
 }
 /// Folders checked per pass, so notifications are not held up for long.
 const CHECK_BATCH: usize = 256;
+/// Folders with growing files listed per pass; these passes come first.
+const GROWING_BATCH: usize = 64;
 
 /// Worker thread body for one folder slot.
 pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
@@ -538,7 +558,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 continue;
             }
         }
-        let mut plan = plan_all(&slot, &root);
+        let (mut plan, mut hot) = plan_all(&slot, &root);
         info!(
             "{}: {} folders scheduled, {} checked at least hourly",
             slot.name,
@@ -559,6 +579,14 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 watcher_tried = Instant::now();
                 start_watcher(&slot, &token, &mut watcher, &mut watcher_error);
             }
+            // Before the notifications, so constant changes elsewhere cannot
+            // hold these up; their growing gaps keep them from doing the same.
+            let due = hot.due(sched::now(), GROWING_BATCH);
+            if !due.is_empty() {
+                let a = apply(&slot, &token, Work::Growing(due.clone())).unwrap_or_default();
+                learn(&mut plan, &a, false);
+                hot.learn(&due, &a, sched::now());
+            }
             if let Some(w) = &watcher {
                 if during_scan || w.has_pending() {
                     if !during_scan {
@@ -578,6 +606,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                     if !p.paths.is_empty() {
                         if let Some(a) = apply(&slot, &token, Work::Paths(p.paths.into_iter().collect())) {
                             learn(&mut plan, &a, false);
+                            hot.learn(&[], &a, sched::now());
                         }
                     }
                     if let Some(e) = p.failed {
@@ -598,6 +627,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                         checked += a.listed.len();
                         found += a.listed.iter().filter(|(_, c)| *c).count();
                         learn(&mut plan, &a, true);
+                        hot.learn(&[], &a, sched::now());
                     }
                     None => {
                         // Not impersonated: try these again later.
@@ -629,7 +659,8 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 checked = 0;
                 found = 0;
             }
-            let wait = plan.next_due().map_or(60, |t| t.saturating_sub(sched::now())).clamp(1, if watcher.is_some() { 5 } else { 60 });
+            let next = plan.next_due().into_iter().chain(hot.next_due()).min();
+            let wait = next.map_or(60, |t| t.saturating_sub(sched::now())).clamp(1, if watcher.is_some() { 5 } else { 60 });
             slot.wait(Duration::from_secs(wait));
         }
     }
@@ -658,6 +689,29 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    // IDX-03: a folder with several files still being written when a scan ends
+    // is looked at again after the first, short gap; older files do not count.
+    #[test]
+    fn a_scan_follows_folders_with_recently_modified_files() {
+        let now = sched::now();
+        let filetime = |unix: u64| (unix + 11_644_473_600) * 10_000_000;
+        let entry = |parent, name: &str, attrs, mtime| Entry { parent, name: name.into(), size: 1, mtime: filetime(mtime), ctime: 1, attrs, sec: 0 };
+        let mut s = Store::new(0, "R:", 8);
+        s.set(1, Some(&entry(0, "In", ATTR_DIRECTORY, now)));
+        s.set(2, Some(&entry(0, "Old", ATTR_DIRECTORY, now)));
+        for k in 3..7 {
+            s.set(k, Some(&entry(1, &format!("{k}.part"), 0x20, now - 30)));
+        }
+        s.set(7, Some(&entry(2, "done.bin", 0x20, now - GROWING_SECS - 60)));
+        let root = FolderRoot { path: "R:\\".into(), owner: String::new(), rescan_minutes: 360 };
+        let slot = Slot::new(0, "R:".into(), Kind::Folder(root.clone()));
+        slot.install(s);
+        let (_, hot) = plan_all(&slot, &root);
+        let first = hot.next_due().unwrap();
+        assert!((now + 5..=now + 8).contains(&first), "first look after {} s", first - now);
+        assert_eq!(hot.due(first, 64), vec![1]);
     }
 
     // IDX-20: listing several folders at once finds exactly what the one-at-a-time walk finds,

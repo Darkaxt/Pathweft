@@ -176,6 +176,9 @@ pub struct Applied {
     /// Existing subfolders whose own entry changed (for example a new
     /// modified time), so their contents probably changed too.
     pub touched_dirs: Vec<u32>,
+    /// Folders where a file changed size (`true`) or was only added
+    /// (`false`): a file there may still be growing.
+    pub growing: HashMap<u32, bool>,
 }
 
 fn is_dir(e: &Entry) -> bool {
@@ -362,6 +365,8 @@ pub fn relist(
                             if e.attrs & ATTR_REPARSE != 0 {
                                 linked.insert(r);
                             }
+                        } else if rec.size != e.size {
+                            applied.growing.insert(dir, true);
                         }
                         updates.push((r, e));
                         applied.updated += 1;
@@ -380,6 +385,9 @@ pub fn relist(
             }
             let k = take_key(&mut pool, &mut next);
             let sub = descend(&e).then(|| format!("{path}\\{}", e.name));
+            if !is_dir(&e) {
+                applied.growing.entry(dir).or_insert(false);
+            }
             adds.push((k, e));
             applied.added += 1;
             if let Some(sub) = sub {
@@ -392,6 +400,9 @@ pub fn relist(
                     let key = take_key(&mut pool, &mut next);
                     keys.insert(n, key);
                     entry.parent = parent;
+                    if !is_dir(&entry) {
+                        applied.growing.entry(parent).or_insert(false);
+                    }
                     adds.push((key, entry));
                     applied.added += 1;
                 });
@@ -603,6 +614,64 @@ mod tests {
         let a = run(&store, &fs, &["TOP.txt"]);
         assert_eq!(a.updated, 1);
         assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+    }
+
+    // IDX-03: a file that grows while it is open produces no notification
+    // (Google Drive); the followed folder catches up and is then left alone.
+    #[test]
+    fn a_growing_file_is_followed_without_notifications() {
+        use crate::sched::Growing;
+        let mut fs = sample();
+        let store = RwLock::new(build(&fs));
+        let mut hot = Growing::default();
+        // The only notification: a new folder with a new, empty file.
+        fs.insert("R:".into(), vec![dir("Docs"), file("top.txt", 10, 1), dir("In")]);
+        fs.insert(r"R:\In".into(), vec![file("big.part", 0, 1)]);
+        let t = 1_000_000u64;
+        let a = run(&store, &fs, &["In", r"In\big.part"]);
+        hot.learn(&[], &a, t);
+        let folder = key(&store.read().unwrap(), "In");
+        assert_eq!(a.growing, HashMap::from([(folder, false)]));
+        let (mut written, mut listings, mut behind_since) = (0u64, 0, t);
+        for now in t + 1..t + 1200 {
+            if now <= t + 600 {
+                written = (now - t) * 1000;
+                fs.insert(r"R:\In".into(), vec![file("big.part", written, now)]);
+            }
+            let due = hot.due(now, 64);
+            if !due.is_empty() {
+                assert_eq!(due, vec![folder], "quiet folders are never listed");
+                let a = relist_keys(&store, &fs, &due);
+                hot.learn(&due, &a, now);
+                listings += 1;
+            }
+            let s = store.read().unwrap();
+            assert_eq!(s.get(folder).unwrap().size, s.get(key(&s, "big.part")).unwrap().size);
+            if s.get(folder).unwrap().size == written {
+                behind_since = now;
+            }
+            assert!(now - behind_since <= 30, "behind for {} s", now - behind_since);
+        }
+        assert_eq!(hot.next_due(), None, "given up once quiet");
+        assert!(listings <= 30, "{listings} listings in 20 minutes");
+    }
+
+    #[test]
+    fn only_added_or_resized_files_mark_a_folder_as_growing() {
+        let mut fs = sample();
+        let store = RwLock::new(build(&fs));
+        let (root, docs) = {
+            let s = store.read().unwrap();
+            (s.root, key(&s, "Docs"))
+        };
+        // A new date, a removed file and a new empty folder: nothing grows.
+        fs.insert("R:".into(), vec![dir("Docs"), dir("Empty")]);
+        fs.insert(r"R:\Empty".into(), vec![]);
+        fs.insert(r"R:\Docs".into(), vec![dir("Old"), file("a.txt", 100, 5)]);
+        assert!(relist_keys(&store, &fs, &[root, docs]).growing.is_empty());
+        // A resized file counts more than an added one.
+        fs.insert(r"R:\Docs".into(), vec![file("0.txt", 1, 5), dir("Old"), file("a.txt", 101, 5), file("b.txt", 1, 5)]);
+        assert_eq!(relist_keys(&store, &fs, &[docs]).growing, HashMap::from([(docs, true)]));
     }
 
     fn key(s: &Store, name: &str) -> u32 {
