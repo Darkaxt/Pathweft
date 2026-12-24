@@ -1,7 +1,7 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
+use super::{Store, Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
