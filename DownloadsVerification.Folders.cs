@@ -119,12 +119,12 @@ internal static partial class DownloadsVerification
         check(savedAsFile && ((await client.ListAllAsync())?.Count(i => i.IsTorrent) ?? 0) == torrentsBefore,
             "DL-11 a direct link to a .torrent is saved as a file; no torrent starts without review");
         // The same when the site first answers 403 and the link is added again through Byparr (audit issue 251).
-        await McpTools.Query("download_add", JsonDocument.Parse(JsonSerializer.Serialize(new { url = $"http://127.0.0.1:{fixturePort}/protected.torrent" })).RootElement, CancellationToken.None);
-        string retried = Path.Combine(agentDir, "protected.torrent");
+        await McpTools.Query("download_add", JsonDocument.Parse(JsonSerializer.Serialize(new { url = $"http://127.0.0.1:{fixturePort}/guarded.torrent" })).RootElement, CancellationToken.None);
+        string retried = Path.Combine(agentDir, "guarded.torrent");
         bool retriedAsFile = await WaitUntilAsync(() => Task.FromResult(File.Exists(retried) && new FileInfo(retried).Length == linkedTorrent.Length && !File.Exists(retried + ".aria2")), TimeSpan.FromSeconds(20));
         await Task.Delay(1000);
         var rows = await client.ListAllAsync();
-        check(retriedAsFile && rows.Any(i => i.Name.Contains("protected.torrent") && i.ModuleNote.Contains("Through Byparr")) && rows.Count(i => i.IsTorrent) == torrentsBefore,
+        check(retriedAsFile && rows.Any(i => i.Name.Contains("guarded.torrent") && i.ModuleNote.Contains("Through Byparr")) && rows.Count(i => i.IsTorrent) == torrentsBefore,
             $"DL-11 a .torrent link retried through Byparr is still saved as a file: {retriedAsFile}, torrents {torrentsBefore} to {rows.Count(i => i.IsTorrent)}");
 
         // Switch on: magnet add queues a review.

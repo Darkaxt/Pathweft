@@ -501,13 +501,14 @@ internal static partial class DownloadsVerification
                 {
                     string path = ctx.Request.Url?.AbsolutePath ?? "/";
                     if (path == "/always403.bin") { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
-                    if (path is "/protected.bin" or "/protected.torrent")
+                    if (path == "/protected.bin")
                     {
                         string cookie = ctx.Request.Headers["Cookie"] ?? "";
                         if (!cookie.Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     }
                     // Open when it is looked up, behind the bot check when it is downloaded.
-                    if (path == "/guarded.bin" && ctx.Request.HttpMethod != "HEAD" && !(ctx.Request.Headers["Cookie"] ?? "").Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
+                    if ((path is "/guarded.bin" or "/guarded.torrent") && ctx.Request.HttpMethod == "HEAD") { ctx.Response.ContentLength64 = path == "/guarded.bin" ? data128k.Length : linkedTorrent.Length; ctx.Response.Close(); return; }
+                    if ((path is "/guarded.bin" or "/guarded.torrent") && !(ctx.Request.Headers["Cookie"] ?? "").Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
                     if (path is "/slow.bin" or "/pane.bin")
                     {

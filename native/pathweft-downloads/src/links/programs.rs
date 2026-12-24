@@ -11,9 +11,12 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const KEPT: usize = 1000;
+/// How long a file must be in no list before it counts as finished or removed: the engine moves one between its lists
+/// while it is paused or renewed, and several looks fall into that moment.
+const GONE_AFTER: Duration = Duration::from_secs(5);
 pub const MAX_FILES: usize = 256;
 const CUT_OFF: &str = "Pathweft was interrupted while adding this file; look at the list of downloads before submitting it again";
 
@@ -44,9 +47,9 @@ struct Item {
     state: State,
     #[serde(default)]
     error: String,
-    /// Not in any list at the last look; one more and it counts as removed.
+    /// Since when it is in no list.
     #[serde(skip)]
-    missing: bool,
+    missing: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,7 +134,7 @@ impl Book {
             i.id = new.to_string();
             i.state = State::Open;
             i.error.clear();
-            i.missing = false;
+            i.missing = None;
             found = true;
         }
         if !found && self.adding.is_some() {
@@ -151,7 +154,7 @@ impl Book {
             path: String::new(),
             state: State::Uncertain,
             error: CUT_OFF.into(),
-            missing: false,
+            missing: None,
         }).collect();
         // Old ones make room, never one with a file that is still to come.
         while self.submissions.len() >= KEPT {
@@ -183,20 +186,18 @@ impl Book {
 
     /// Takes over what the lists say about the files that were asked for; tells what each does now, and whether something
     /// changed that must be written down.
-    fn look(&mut self, asked: &HashSet<String>, seen: &HashMap<String, Seen>) -> (HashMap<String, Live>, bool) {
+    fn look(&mut self, asked: &HashSet<String>, seen: &HashMap<String, Seen>, at: Instant) -> (HashMap<String, Live>, bool) {
         let (mut lives, mut changed) = (HashMap::new(), false);
         for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()) {
             // One that was renewed since the lists were read has another id now.
             if !matches!(i.state, State::Open | State::Failed) || !asked.contains(&i.id) {
                 continue;
             }
-            let Some(at) = seen.get(&i.id) else {
-                let whole = i.size > 0 && whole(&i.path, i.size);
-                if !i.missing && !whole {
-                    i.missing = true;
+            let Some(has) = seen.get(&i.id) else {
+                if at.duration_since(*i.missing.get_or_insert(at)) < GONE_AFTER {
                     continue;
                 }
-                if whole {
+                if i.size > 0 && whole(&i.path, i.size) {
                     (i.state, i.done) = (State::Complete, i.size);
                     i.error.clear();
                     changed = true;
@@ -207,22 +208,22 @@ impl Book {
                 }
                 continue;
             };
-            i.missing = false;
-            i.done = at.done;
-            let state = match at.live.state {
+            i.missing = None;
+            i.done = has.done;
+            let state = match has.live.state {
                 "complete" => State::Complete,
                 "cancelled" => State::Cancelled,
                 "failed" => State::Failed,
                 _ => State::Open,
             };
-            let name = if at.name.is_empty() { &i.name } else { &at.name };
-            let size = if at.size > 0 { at.size } else { i.size };
-            if (state, &at.path, name, size, &at.error) != (i.state, &i.path, &i.name, i.size, &i.error) {
+            let name = if has.name.is_empty() { &i.name } else { &has.name };
+            let size = if has.size > 0 { has.size } else { i.size };
+            if (state, &has.path, name, size, &has.error) != (i.state, &i.path, &i.name, i.size, &i.error) {
                 let name = name.clone();
-                (i.state, i.path, i.name, i.size, i.error) = (state, at.path.clone(), name, size, at.error.clone());
+                (i.state, i.path, i.name, i.size, i.error) = (state, has.path.clone(), name, size, has.error.clone());
                 changed = true;
             }
-            lives.insert(i.id.clone(), at.live.clone());
+            lives.insert(i.id.clone(), has.live.clone());
         }
         (lives, changed)
     }
@@ -355,7 +356,7 @@ impl Links {
                 }
             }
         }
-        let (lives, changed) = self.programs.book().look(&ids, &seen);
+        let (lives, changed) = self.programs.book().look(&ids, &seen, Instant::now());
         if changed {
             let _ = self.programs.save();
         }
@@ -573,7 +574,7 @@ mod tests {
         b.added(&id, &[(0, "job-1".into()), (1, "g9".into())], &[(2, "No URI".into(), false)]);
         let states: Vec<_> = b.submissions[0].items.iter().map(|i| (i.id.clone(), i.state)).collect();
         assert_eq!(states, [("g2".into(), State::Open), ("g9".into(), State::Open), (String::new(), State::Failed)]);
-        b.look(&ids(&["g2", "g9"]), &HashMap::from([("g2".into(), seen("failed", "")), ("g9".into(), seen("downloading", ""))]));
+        b.look(&ids(&["g2", "g9"]), &HashMap::from([("g2".into(), seen("failed", "")), ("g9".into(), seen("downloading", ""))]), Instant::now());
         assert_eq!(b.submissions[0].items[0].state, State::Failed);
         assert!(b.follow("g2", "g3"));
         assert_eq!((b.submissions[0].items[0].id.as_str(), b.submissions[0].items[0].state), ("g3", State::Open));
@@ -587,12 +588,23 @@ mod tests {
         let id = b.begin(order("p1", "k", "f"), &links(2));
         b.added(&id, &[(0, "g1".into()), (1, "g2".into())], &[]);
         let all = ids(&["g1", "g2"]);
-        b.look(&all, &HashMap::from([("g1".into(), seen("downloading", &file.to_string_lossy())), ("g2".into(), seen("downloading", r"D:\nowhere\2.bin"))]));
-        // One look without it can fall between two lists.
-        b.look(&all, &HashMap::new());
-        assert_eq!((b.submissions[0].items[0].state, b.submissions[0].items[1].state), (State::Complete, State::Open));
-        b.look(&all, &HashMap::new());
-        assert_eq!(b.submissions[0].items[1].state, State::Cancelled);
+        let both = HashMap::from([("g1".into(), seen("downloading", &file.to_string_lossy())), ("g2".into(), seen("downloading", r"D:\nowhere\2.bin"))]);
+        let states = |b: &Book| (b.submissions[0].items[0].state, b.submissions[0].items[1].state);
+        let start = Instant::now();
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        b.look(&all, &both, start);
+        // Any number of looks can fall between two lists while one is paused.
+        for ms in [10, 12, 14, 4000] {
+            b.look(&all, &HashMap::new(), after(ms));
+            assert_eq!(states(&b), (State::Open, State::Open));
+        }
+        // It was there after all: the time starts again.
+        b.look(&all, &both, after(4500));
+        b.look(&all, &HashMap::new(), after(9000));
+        b.look(&all, &HashMap::new(), after(13_900));
+        assert_eq!(states(&b), (State::Open, State::Open));
+        b.look(&all, &HashMap::new(), after(14_000));
+        assert_eq!(states(&b), (State::Complete, State::Cancelled));
         assert_eq!(b.view(&b.submissions[0], &HashMap::new())["state"], "cancelled");
         let _ = std::fs::remove_file(&file);
     }
