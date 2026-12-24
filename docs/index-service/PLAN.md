@@ -46,7 +46,7 @@ is recorded in SPEC.md.
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274 (v1.1.274 = 320a888); read-only check after the owner installs |
 | IS16 | ACTIVE (built and verified; the check of the installed service, its folder permissions included, and Pathweft's worker remain) | – | – | IS16 record below |
-| IS17 | PLANNED (after IS16) | – | – | – |
+| IS17 | PLANNED (download measured; the pass itself waits for IS16's installed check) | – | – | IS17 record below |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
 [the archive](../plan-archive/INDEX-SERVICE-PLAN-ARCHIVE.md).
@@ -203,3 +203,22 @@ reference lister, a million entries of real zip files):
 Not verified: a worker that lists 7z and rar; an archive scope on Google Drive
 (IS17); a real Tresorit root (the refusal is tested with a network path only);
 the installed service and its folder's permissions.
+
+## IS17 record (2026-12-24): what listing on Google Drive downloads
+
+Ten archives of 3 to 900 MB, none in Google Drive's cache as far as known, each
+listed twice with 7-Zip's command line while the PC's received bytes were
+counted (nothing else was downloading):
+- first listing: 1 to 3.5 s and 3 to 8 MB for 7z and zip, 11 to 12 MB for rar,
+  whatever the size of the archive (0.4 % of the largest, all of the smallest);
+- second listing: at most 0.35 s and 0.7 MB, from the cache.
+
+So an archive up to about 5 MB is downloaded whole and a larger one costs about
+5 MB. The existing order (smallest first, after the local volumes, one at a
+time) stands. RAR's quick-open records are not worth reading for their own sake:
+rar files are too few on this drive.
+
+Not measured: the application's own lister, which may read in other places than
+7-Zip's command line, a long run, and any limit Google sets on many small
+downloads. The first real pass should be paused after a few hundred archives and
+its download compared with this.
