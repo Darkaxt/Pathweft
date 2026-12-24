@@ -44,7 +44,7 @@ Input and output are UTF-8; a request is at most 1 MB. A submission can take a f
 | `unavailable` | 4 | Downloads is off, or the service does not answer. Nothing was done. |
 | `uncertain` | 5 | The answer of the service was lost. Send the same request again, with the same key: it is not added twice. |
 
-`reason`: `not_allowed` (the key is not, or no longer, on the list, or the submission is another program's), `key_used` (the key belongs to other links or another folder), `links_gone` (gone, or no file behind them; with `links`), `nothing_found`, `not_supported`, `too_many`, `unknown_submission`, `not_added`.
+`reason`: `not_allowed` (the key is not, or no longer, on the list, or the submission is another program's), `key_used` (the key belongs to other links or another folder), `links_gone` (gone, no file behind them, or they could not be looked up, for example because the proxy cannot be used; with `links`, whose `detail` says which), `nothing_found`, `not_supported`, `too_many`, `unknown_submission`, `not_added`.
 
 ### Requests
 
