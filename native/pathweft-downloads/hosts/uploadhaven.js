@@ -25,8 +25,8 @@ host({
     if (!id) throw pw.gone();
     const headers = password && /^https?:\/\//i.test(password) ? { Referer: password } : {};
     const res = await pw.get(url.href, { headers });
-    if (res.gone || !res.url.includes(id)) return c.row(url, null, null, true);
-    if (res.status >= 400) return c.row(url, null, null, false);
+    if (res.gone || c.goneAddress(res, id)) return c.row(url, null, null, true);
+    if (res.status >= 400 || !res.url.includes(id)) return c.row(url, null, null, false);
     if (/>\s*Hotlink protection active/i.test(res.text)) return c.row(url, id, null, false);
     const info = scanInfo(res.text);
     if (!info.name && !info.size && !pw.forms(res.text).some(f => f.id === "form-join" || f.id === "form-download")) {
@@ -41,8 +41,9 @@ host({
     if (referer && !/^https?:\/\//i.test(referer)) referer = `https://${referer.replace(/^\/+/, "")}`;
     const headers = referer ? { Referer: referer } : {};
     let res = await pw.get(url.href, { headers });
-    if (res.gone || !res.url.includes(id)) throw pw.gone();
+    if (res.gone || c.goneAddress(res, id)) throw pw.gone();
     c.checkStatus(res, "UploadHaven");
+    if (!res.url.includes(id)) throw pw.error("UploadHaven did not answer as expected");
     if (/>\s*Hotlink protection active/i.test(res.text)) throw pw.password();
     const info = scanInfo(res.text);
     const form = pw.forms(res.text).find(f => f.id === "form-join" || f.id === "form-download");

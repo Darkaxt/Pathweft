@@ -19,6 +19,5 @@ host(family({
     ["vexfile.com", { connections: 8 }],
     ["xup.in xup.to", { connections: 1 }],
     ["zerofs.link", { connections: 8 }],
-    ["72dj.com", { http: true, connections: 8 }],
   ],
 }));

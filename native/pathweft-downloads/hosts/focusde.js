@@ -85,7 +85,6 @@ host({
     return {
       url: info.dllink,
       name: info.name,
-      size: info.size,
       headers: {
         Referer: "https://videoplayer.focus.de/",
         "Accept-Encoding": "identity;q=1, *;q=0",

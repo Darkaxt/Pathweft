@@ -1,18 +1,142 @@
 [
-  { "name": "takes", "call": "takes", "url": "https://imx.to/i/abc123", "result": true },
-  { "name": "list", "call": "list", "url": "https://imx.to/i/abc123",
-    "web": [{ "method": "GET", "url": "https://imx.to/i/abc123", "status": 200, "text": "<title>IMX.to / sample.jpg</title><div>File size<span>2 MB</span></div><img src=\"https://i.imx.to/u/i/2026/01/01/abc123.jpg\" >" }],
-    "result": { "files": [{ "name": "sample.jpg", "size": 2097152, "gone": false }] } },
-  { "name": "direct with continue form", "call": "direct", "url": "https://imx.to/i/abc123",
+  {
+    "name": "takes",
+    "call": "takes",
+    "url": "https://imx.to/i/abc123",
+    "result": true
+  },
+  {
+    "name": "list",
+    "call": "list",
+    "url": "https://imx.to/i/abc123",
     "web": [
-      { "method": "GET", "url": "https://imx.to/i/abc123", "status": 200, "text": "<form method=\"POST\"><input type=\"hidden\" name=\"imgContinue\" value=\"Continue\"></form>" },
-      { "method": "POST", "url": "https://imx.to/i/abc123", "form": { "imgContinue": "Continue" }, "status": 200, "text": "<title>IMX.to / sample.jpg</title><img src=\"https://i.imx.to/u/i/2026/01/01/abc123.jpg\" >" }
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/abc123",
+        "status": 200,
+        "text": "<title>IMX.to / sample.jpg</title><div>File size<span>2 MB</span></div><img src=\"https://i.imx.to/u/i/2026/01/01/abc123.jpg\" >"
+      }
     ],
-    "result": { "url": "https://i.imx.to/u/i/2026/01/01/abc123.jpg", "name": "sample.jpg" } },
-  { "name": "gone", "call": "direct", "url": "https://imx.to/i/dead123",
-    "web": [{ "method": "GET", "url": "https://imx.to/i/dead123", "status": 404, "text": "Not Found" }],
-    "error": { "kind": "gone" } },
-  { "name": "unknown", "call": "direct", "url": "https://imx.to/i/unk123",
-    "web": [{ "method": "GET", "url": "https://imx.to/i/unk123", "status": 200, "text": "<html>Other</html>" }],
-    "error": { "kind": "error", "text": "IMX.to did not give a download link" } }
+    "result": {
+      "files": [
+        {
+          "name": "sample.jpg",
+          "size": 2097152,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct with continue form",
+    "call": "direct",
+    "url": "https://imx.to/i/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/abc123",
+        "status": 200,
+        "text": "<form method=\"POST\"><input type=\"hidden\" name=\"imgContinue\" value=\"Continue\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://imx.to/i/abc123",
+        "form": {
+          "imgContinue": "Continue"
+        },
+        "status": 200,
+        "text": "<title>IMX.to / sample.jpg</title><img src=\"https://i.imx.to/u/i/2026/01/01/abc123.jpg\" >"
+      }
+    ],
+    "result": {
+      "url": "https://i.imx.to/u/i/2026/01/01/abc123.jpg",
+      "name": "sample.jpg"
+    }
+  },
+  {
+    "name": "gone",
+    "call": "direct",
+    "url": "https://imx.to/i/dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/dead123",
+        "status": 404,
+        "text": "Not Found"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown",
+    "call": "direct",
+    "url": "https://imx.to/i/unk123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/unk123",
+        "status": 200,
+        "text": "<html>Other</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "IMX.to did not give a download link"
+    }
+  },
+  {
+    "name": "imx sent to another page",
+    "call": "direct",
+    "url": "https://imx.to/i/dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/dead123",
+        "finalUrl": "https://imx.to/login",
+        "text": "<html>Log in</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "IMX.to did not answer as expected"
+    }
+  },
+  {
+    "name": "imx list sent to another page",
+    "call": "list",
+    "url": "https://imx.to/i/dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/dead123",
+        "finalUrl": "https://imx.to/login",
+        "text": "<html>Log in</html>"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "imx sent to its error page",
+    "call": "direct",
+    "url": "https://imx.to/i/dead123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://imx.to/i/dead123",
+        "finalUrl": "https://imx.to/404",
+        "text": "x"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  }
 ]

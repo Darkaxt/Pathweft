@@ -15,7 +15,7 @@ host(family({
   create: site => site,
   sites: [
     ["apkmirror.com", rules["apkmirror.com"]],
-    ["cnet.com", rules["cnet.com"]],
+    ["download.cnet.com", rules["cnet.com"]],
     ["coolrom.com coolrom.com.au", rules["coolrom.com"]],
     ["5mod-file.ru", rules["5mod-file.ru"]],
     ["forum.xda-developers.com", rules["forum.xda-developers.com"]],
@@ -25,7 +25,6 @@ host(family({
     ["groovesharing.com groovestreams.com 01files.me", rules["groovesharing.com"]],
     ["hyperfileshare.com", rules["hyperfileshare.com"]],
     ["issuu.com", rules["issuu.com"]],
-    ["microsoft.com windowsupdate.com", rules["microsoft.com"]],
     ["modthesims.info modthesims.com modthesims2.info modthesims2.com", rules["modthesims.info"]],
     ["studfiles.net studfile.net studfiles.ru", rules["studfiles.net"]],
     ["subscene.com", rules["subscene.com"]],

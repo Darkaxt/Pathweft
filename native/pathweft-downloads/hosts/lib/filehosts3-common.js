@@ -95,7 +95,13 @@ function jsonParse(text, name) {
   try { return JSON.parse(text); } catch { throw pw.error(`${name} did not answer as expected`); }
 }
 
+// The site's own address for a missing file; any other page it leads to says nothing about the file (HOST-11).
+function goneAddress(res, id) {
+  return !res.url.includes(id) && /\/(?:404|410|error|not[-_]?found|deleted|removed)\b/i.test(res.url);
+}
+
 return {
+  goneAddress,
   row,
   fieldValue,
   setField,

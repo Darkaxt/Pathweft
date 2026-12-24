@@ -1,10 +1,6 @@
 {
- "revision": 13,
+ "revision": 14,
  "files": [
-  {
-   "path": "10drives.js",
-   "sha256": "d2413ef7d94ab3067bf38ca0bd1859a505079ee302d602aa6e9cd6815fc8deaa"
-  },
   {
    "path": "1fichier.js",
    "sha256": "e3161be9c172bd5ae4c09bbdeb3c0ee99e3bda3f11cc3831fa3ba8e9b71c69ea"
@@ -27,7 +23,7 @@
   },
   {
    "path": "animeultime.js",
-   "sha256": "d0047a7c945d9824d0d0b6ebb993d2c26e23fd9684a9015095db1295d2aac90b"
+   "sha256": "56c46fe1f9db8cd3dcb1cea99960253bd12f225729ca7fdb3621e09baf262ef4"
   },
   {
    "path": "anonservices.js",
@@ -47,7 +43,7 @@
   },
   {
    "path": "bandcamp.js",
-   "sha256": "458c2bdf06b15432ba29001022801c7b0c0dca3b0f13e6511979ffc2f557cf38"
+   "sha256": "950cdf8d2e6b77119a207f639cc129a75652282807f30e23965b4122890871a1"
   },
   {
    "path": "batoto.js",
@@ -59,7 +55,7 @@
   },
   {
    "path": "chip.js",
-   "sha256": "f7dfe3f2528f23886399128699a52178214ab6248ab252a6cbe15d3fb7e1ffac"
+   "sha256": "36017e70f2c1799e15f23b791861c9e20b41f49a5e3e9d6184186c92b03ddd1d"
   },
   {
    "path": "chomikuj.js",
@@ -159,7 +155,7 @@
   },
   {
    "path": "expfile.js",
-   "sha256": "7fffcf432c9e0397663d498541e8399b8b8c0c57c1c1f785ead2d6d1cbe466ab"
+   "sha256": "97274da21ed390471152bb9c96dea2b6ca8087aa133eb25082722bb91b8590a4"
   },
   {
    "path": "fastshare.js",
@@ -187,7 +183,7 @@
   },
   {
    "path": "filehosts1.js",
-   "sha256": "824be441910dbb587dd25bf123520bedacff923a965e96acadc51bbf7cbee124"
+   "sha256": "384a0dd4ef4e3be0f3389d2b29fd8fec9a97fda7712158d5ca9bb764cc1cc445"
   },
   {
    "path": "filehosts2.js",
@@ -203,7 +199,7 @@
   },
   {
    "path": "filehosts5.js",
-   "sha256": "ae6ad883d9647025214b1b1c060b848832b9c4f7f7da52f41a07d8c86b84acd4"
+   "sha256": "8c86eb857a3345bbb7da9b24f95b21eb95f301ebe077a8458d08eeb606658bc0"
   },
   {
    "path": "filekeeper.js",
@@ -239,7 +235,7 @@
   },
   {
    "path": "focusde.js",
-   "sha256": "9806af92b180fabdf7e6e8353b3ff6711efd44954754b06a148ca0fe8a4aff77"
+   "sha256": "693826b6abd87edc8a4685b6b3f6dc07d1dbdef6a6d3f6a9b4d1282ad2e418b1"
   },
   {
    "path": "fourshared.js",
@@ -259,7 +255,7 @@
   },
   {
    "path": "googlephotos.js",
-   "sha256": "c3c497135bd30c5e6564bf05f868e38b3857511199db1c22a8a02e8377af169f"
+   "sha256": "4e73a7ee0fc9625652df00efa9111feb9f8d4740df5675e2dec7558dc27cf8fe"
   },
   {
    "path": "grabitshare.js",
@@ -275,7 +271,7 @@
   },
   {
    "path": "hulkshare.js",
-   "sha256": "fe8dcb44a48a34546b859d098e0e56ddf446db276d104a43acccb859978a136a"
+   "sha256": "90712be18fbea7f36e0aced728fb1745e7103eedd6ddd3627d2964d5473e8134"
   },
   {
    "path": "imagehosts.js",
@@ -291,7 +287,7 @@
   },
   {
    "path": "imx.js",
-   "sha256": "450e2d0db20bf9c848c4c575d1aedbbe167e73aa0576518b2af5c6d6d2882bd1"
+   "sha256": "bb318f61ba67d365f64b36253be2847d3486cde1f5d6f24d6e3fabd358dd9478"
   },
   {
    "path": "jamendo.js",
@@ -431,7 +427,7 @@
   },
   {
    "path": "streamflash.js",
-   "sha256": "6609b6fd4fcc81fa3d5e31a9ab2dcc7f2208bb2c2bb8ed11a88ddac6a2436c7d"
+   "sha256": "e7cd6a3ee629c6bd29ca43345d3e4a7492cc95051869d039d8790eea348056c0"
   },
   {
    "path": "streamtape.js",
@@ -475,7 +471,7 @@
   },
   {
    "path": "uploadhaven.js",
-   "sha256": "e5fd1258f17c04f15971894df778513fa70550f6903c6e0429cd12fe65f50a6c"
+   "sha256": "fefcc92aeaf365c0d5d8eafa330a96ccd2a78b6f3c1ebad87935c415c378d4f4"
   },
   {
    "path": "videomediaset.js",
@@ -547,11 +543,11 @@
   },
   {
    "path": "lib/filehosts1-common.js",
-   "sha256": "ac864491e4e04e292ecd113b4c283e1f34352a92324a90ee37e52bfaf9b6617b"
+   "sha256": "90cee468427d83a9eaf2a98f099bf164f33007d19a38c12cdf98e412db46f900"
   },
   {
    "path": "lib/filehosts1-rules-1.js",
-   "sha256": "32a776cad0df0cd9ad309e34babe3e1c78f010985a40b550fb0d60634e172fb7"
+   "sha256": "ce995b2faba203c3e41af51e53b875a0427c3de0215f912d62b1c8960c609f98"
   },
   {
    "path": "lib/filehosts2-common.js",
@@ -563,7 +559,7 @@
   },
   {
    "path": "lib/filehosts3-common.js",
-   "sha256": "a219fee31d28258f25722b7cb672c0ba1e3c28a73ff14799395d73e6e862c522"
+   "sha256": "62e3d52f004a1014568ef538fe34b668b65ff11e9384547e4b9248c8c96c9b2a"
   },
   {
    "path": "lib/filehosts3-rules-1.js",
@@ -575,7 +571,7 @@
   },
   {
    "path": "lib/filehosts3-rules-3.js",
-   "sha256": "5021755d50e1b15dff87d837e3f042dbb796ccee4ff0a3d2fbf850c64be60748"
+   "sha256": "ce09d68ac943b4098e8fd7609b29fc792a1501fb3d7fd95c059501faf8bbff1e"
   },
   {
    "path": "lib/filehosts3-rules-4.js",
@@ -583,19 +579,19 @@
   },
   {
    "path": "lib/filehosts4-rules-1.js",
-   "sha256": "798d2ba3476cdd697b9f8436958830fae4d69d757d445de54f5979697cb813f8"
+   "sha256": "9a49ef73819dfe9c58d2eac6a2bae16e2cb291950d01783a31a147e462562b1e"
   },
   {
    "path": "lib/filehosts4-rules-2.js",
-   "sha256": "cb5816de3af51f4c8e2c48cb3cbef9c4c42d7d4b0f234d74601be0294022acde"
+   "sha256": "cadf816b516e99b594f493c5872d1aa31f77e3f105238793d22eab4eb5c7d5f5"
   },
   {
    "path": "lib/filehosts4-rules-3.js",
-   "sha256": "9f48a5c5a3ab5768eb4d0c6a52bc87ba01ee0f47b8d0397a74e736fe7d98ea29"
+   "sha256": "3b49daebca741e2c5a7d0995a58374e9735fdbf88ab6a5a7cd607db5b6453373"
   },
   {
    "path": "lib/filehosts5-rules-1.js",
-   "sha256": "64458b6b60989adf741d4beb8bc1b6abd8d15b95005eea0a49ba70a71310b10f"
+   "sha256": "089129d840dd836e4fddce78254859129108e81c60dcca515994dd937c4bc7d8"
   },
   {
    "path": "lib/filehosts5-rules-2.js",

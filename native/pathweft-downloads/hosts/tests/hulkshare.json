@@ -34,7 +34,7 @@
       {
         "method": "GET",
         "url": "https://www.hulkshare.com/abc123def456",
-        "text": "<script>fileName = \"sample.mp3\";</script><form name=\"F1\" method=\"POST\" action=\"/abc123def456\"><div style=\"width:80px;background:#ccc;text-align:center\">1234</div><input name=\"code\" value=\"\"></form><span id=\"countdown\">Wait 12 s</span>"
+        "text": "<script>fileName = \"sample.mp3\";</script><form name=\"F1\" method=\"POST\" action=\"/abc123def456\"><div style=\"width:80px;background:#ccc;text-align:center\"><span style='position:absolute;padding-left:26px;padding-top:4px;'>&#50;</span><span style='position:absolute;padding-left:7px;padding-top:4px;'>&#49;</span><span style='position:absolute;padding-left:63px;padding-top:4px;'>&#52;</span><span style='position:absolute;padding-left:45px;padding-top:4px;'>&#51;</span></div><input name=\"code\" value=\"\"></form><span id=\"countdown\">Wait 12 s</span>"
       },
       {
         "method": "POST",
@@ -51,7 +51,8 @@
     "captcha": "1234",
     "captchas": [
       {
-        "kind": "text"
+        "kind": "text",
+        "text": "1234"
       }
     ],
     "result": {

@@ -294,17 +294,16 @@ return {
       const id = url.path.match(/^\/([A-Za-z0-9]+)\.jpg$/i)?.[1];
       const dl = `https://i.snipboard.io/${id}.jpg`;
       const res = await pw.get(dl, { headersOnly: true });
-      const gone = res.gone || res.status === 403;
+      if (!res.ok && !res.gone) return c.row(url.href, null, null, false);
       const len = res.headers["content-length"] ? Number(res.headers["content-length"]) : null;
-      return c.listRes(res, url.href, gone ? null : `${id}.jpg`, len, () => gone);
+      return c.listRes(res, url.href, `${id}.jpg`, len);
     },
     async direct(url) {
       const id = url.path.match(/^\/([A-Za-z0-9]+)\.jpg$/i)?.[1];
       const dl = `https://i.snipboard.io/${id}.jpg`;
       const res = await pw.get(dl, { headersOnly: true });
-      if (res.status === 403) throw pw.gone();
       c.checkRes(res, "snipboard.io");
-      if (!String(res.headers["content-type"] ?? "").includes("image")) throw pw.error("snipboard.io did not answer as expected");
+      if (!res.ok || !String(res.headers["content-type"] ?? "").includes("image")) throw pw.error("snipboard.io did not answer as expected");
       return { url: dl, headers: { Referer: "https://snipboard.io/" }, connections: 1, name: `${id}.jpg` };
     },
   },
@@ -360,10 +359,10 @@ return {
       const name = url.path.match(/^\/[A-Za-z0-9]+\/([^/?#]+)$/)?.[1];
       const res = await pw.get(url.href);
       const size = res.text.match(/th>\s*File Size\s*<\/th><td>([^<]+)<\/td>/i)?.[1];
-      return c.listRes(res, url.href, size ? decodeURIComponent(name) : null, size);
+      return c.listRes(res, url.href, size ? c.decode(name) : null, size);
     },
     async direct(url) {
-      const name = decodeURIComponent(url.path.match(/^\/[A-Za-z0-9]+\/([^/?#]+)$/)?.[1] ?? "");
+      const name = c.decode(url.path.match(/^\/[A-Za-z0-9]+\/([^/?#]+)$/)?.[1] ?? "");
       const res = await pw.get(url.href);
       c.checkRes(res, "temp.sh");
       const form = pw.forms(res.text).find(f => /Click here to download/i.test(f.html));
@@ -432,7 +431,7 @@ return {
   "trainbit.com": {
     takes(url) { return /^\/files\/(\d+)\/([^/]+)$/.test(url.path); },
     async list(url) {
-      const name = decodeURIComponent(url.path.match(/^\/files\/\d+\/([^/]+)$/)?.[1] ?? "");
+      const name = c.decode(url.path.match(/^\/files\/\d+\/([^/]+)$/)?.[1] ?? "");
       const res = await pw.get(url.href);
       const gone = res.gone || />\s*Desired file is removed|Desired folder owner account is disabled/i.test(res.text);
       const size = res.text.match(/span class="badge badge-success\s*mb-3">([^<>"]+)<\/span>/)?.[1] ??
@@ -440,7 +439,7 @@ return {
       return c.listRes(res, url.href, size ? name : null, size, () => gone);
     },
     async direct(url) {
-      const name = decodeURIComponent(url.path.match(/^\/files\/\d+\/([^/]+)$/)?.[1] ?? "");
+      const name = c.decode(url.path.match(/^\/files\/\d+\/([^/]+)$/)?.[1] ?? "");
       const res = await pw.get(url.href);
       c.checkRes(res, "trainbit.com", r => />\s*Desired file is removed|Desired folder owner account is disabled/i.test(r.text));
       const form = pw.forms(res.text).find(f => f.id === "form1") ?? pw.forms(res.text)[0];
@@ -458,13 +457,13 @@ return {
   "transfer.sh": {
     takes(url) { return /^\/([A-Za-z0-9]{5,})\/([^/]+)$/.test(url.path); },
     async list(url) {
-      const name = decodeURIComponent(url.path.match(/^\/[A-Za-z0-9]{5,}\/([^/]+)$/)?.[1] ?? "");
+      const name = c.decode(url.path.match(/^\/[A-Za-z0-9]{5,}\/([^/]+)$/)?.[1] ?? "");
       const res = await pw.get(url.href);
       const size = res.text.match(/size\s*:\s*<b>([0-9,]+)<\/b>\s*bytes/)?.[1];
       return c.listRes(res, url.href, size ? name : null, size ? Number(size.replace(/,/g, "")) : null);
     },
     async direct(url) {
-      const name = decodeURIComponent(url.path.match(/^\/[A-Za-z0-9]{5,}\/([^/]+)$/)?.[1] ?? "");
+      const name = c.decode(url.path.match(/^\/[A-Za-z0-9]{5,}\/([^/]+)$/)?.[1] ?? "");
       const res = await pw.get(url.href);
       c.checkRes(res, "transfer.sh");
       const dl = res.text.match(/href="(https?:\/\/[^"]+)"[^>]*>\s*download/i)?.[1];

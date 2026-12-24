@@ -4209,5 +4209,110 @@
       "kind": "error",
       "text": "yourupload.com did not answer as expected"
     }
+  },
+  {
+    "name": "upclouds.to other error",
+    "call": "direct",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{\"error\":{\"code\":\"RATE_LIMITED\"},\"message\":\"Too many requests\"}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "upclouds.to did not answer as expected"
+    }
+  },
+  {
+    "name": "upclouds.to list other error",
+    "call": "list",
+    "url": "https://upclouds.to/s/sample-abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://upclouds.to/backend/public/api/v1/s/sample-abcdef",
+        "text": "{\"error\":{\"code\":\"RATE_LIMITED\"},\"message\":\"Too many requests\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "uplodash.com other error",
+    "call": "direct",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{\"message\":\"Too many requests\"}"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "uplodash.com did not answer as expected"
+    }
+  },
+  {
+    "name": "uplodash.com list other error",
+    "call": "list",
+    "url": "https://uplodash.com/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://uplodash.com/token/abc123",
+        "text": "{\"message\":\"Too many requests\"}"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "snipboard.io refused",
+    "call": "direct",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "status": 403
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "snipboard.io did not answer as expected"
+    }
+  },
+  {
+    "name": "snipboard.io list refused",
+    "call": "list",
+    "url": "https://snipboard.io/abc123.jpg",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://i.snipboard.io/abc123.jpg",
+        "status": 403
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "gone": false
+        }
+      ]
+    }
   }
 ]

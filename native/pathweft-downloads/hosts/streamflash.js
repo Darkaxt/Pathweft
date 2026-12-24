@@ -43,7 +43,13 @@ host({
       const form = forms.find(f => c.getField(f, "video_id") !== null || c.getField(f, "v") !== null);
       if (!form) throw pw.error("Streamflash download form not found");
       const action = form.action ? (form.action.startsWith("http") ? form.action : `https://streamflash.sx/${form.action.replace(/^\//, "")}`) : `https://streamflash.sx/${official}`;
-      return { url: action, name, method: (form.method || "POST").toUpperCase(), body: form.fields };
+      // The service asks the file's address with GET: only an address the form leads to can be downloaded
+      const sent = await pw.post(action, form.fields, { follow: false, headersOnly: true, headers: { Referer: dRes.url } });
+      if (sent.status === 403) throw pw.error("Downloads are not allowed for this video");
+      c.checkStatus(sent);
+      const to = sent.headers.location ? pw.url(sent.headers.location, sent.url)?.href : null;
+      if (!to) throw pw.error("Streamflash did not give a download link");
+      return { url: to, name, headers: { Referer: dRes.url }, connections: 1 };
     }
     throw pw.error("The uploader does not offer this video as a download");
   },

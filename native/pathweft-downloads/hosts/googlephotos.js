@@ -60,7 +60,7 @@ host({
       }
       if (!dllink) {
         const m = res.text.match(/u003d(https%3A%2F%2F[^"]*?mp4)[^",]*?(?:hd720|medium|small)(?:"|,)/i)?.[1];
-        if (m) dllink = decodeURIComponent(m);
+        if (m) try { dllink = decodeURIComponent(m); } catch { dllink = m; }
       }
     } else {
       dllink = findPhotoUrl(res.text);

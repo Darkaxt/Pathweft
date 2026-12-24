@@ -66,6 +66,8 @@ async function run(file, test) {
   if (test.call === "takes") { const on = h.domains.some(d => url.host === d || url.host.endsWith("." + d)) && (h.takes?.(url) ?? true); if (on !== test.result) throw new Error(`takes: ${on}`); return; }
   let got, error = null;
   try { got = await h[test.call](url, test.password ?? null); } catch (e) { if (!e.refusal) throw e; error = e.refusal; }
+  const extra = test.call === "direct" && got ? Object.keys(got).filter(k => !["url", "headers", "connections", "name"].includes(k)) : []; // all the service reads
+  if (extra.length) throw new Error(`direct gives ${extra}, which the service ignores`);
   if (!within({ error, got: test.error ? null : got }, { error: test.error ?? null, got: test.error ? null : test.result })) throw new Error(`got ${JSON.stringify(error ?? got)}`);
   if (left.length) throw new Error(`${left.length} request(s) not made, next ${left[0].url}`);
   if (test.waits && JSON.stringify(waits) !== JSON.stringify(test.waits)) throw new Error(`waits ${waits}`);

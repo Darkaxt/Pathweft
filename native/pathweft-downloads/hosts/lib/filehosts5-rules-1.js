@@ -272,21 +272,4 @@ return {
       return { url: String(data.url), headers: { Referer: url.href }, connections: 4, name };
     },
   },
-
-  // MicrosoftCom.java
-  "microsoft.com": {
-    takes(url) { return (/^download\.microsoft\.com$/i.test(url.host) && url.path.startsWith("/download/")) || /^download\.windowsupdate\.com$/i.test(url.host); },
-    async list(url) {
-      const res = await pw.get(url.href, { headersOnly: true });
-      const len = res.headers["content-length"] ? Number(res.headers["content-length"]) : null;
-      const name = decodeURIComponent(url.path.split("/").pop() || "");
-      return c.listRes(res, url.href, res.ok ? name : null, len);
-    },
-    async direct(url) {
-      const res = await pw.get(url.href, { headersOnly: true });
-      c.checkRes(res, "microsoft.com");
-      if (!res.ok || /text\/html/i.test(res.headers["content-type"] ?? "")) throw pw.error("microsoft.com did not answer as expected");
-      return { url: url.href, headers: {}, connections: 4, name: decodeURIComponent(url.path.split("/").pop() || "") || null };
-    },
-  },
 };

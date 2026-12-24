@@ -36,8 +36,8 @@ host({
     const id = fid(url);
     if (!id) throw pw.gone();
     const res = await pw.get(`https://imx.to/i/${id}`);
-    if (res.gone || !res.url.includes(id)) return c.row(url, null, null, true);
-    if (res.status >= 400) return c.row(url, null, null, false);
+    if (res.gone || c.goneAddress(res, id)) return c.row(url, null, null, true);
+    if (res.status >= 400 || !res.url.includes(id)) return c.row(url, null, null, false);
     const info = scanInfo(res.text, id);
     if (!findDllink(res.text) && !pw.forms(res.text).some(f => c.fieldValue(f, "imgContinue") !== null) && !info.size) {
       return c.row(url, null, null, false);
@@ -48,8 +48,9 @@ host({
     const id = fid(url);
     if (!id) throw pw.gone();
     let res = await pw.get(`https://imx.to/i/${id}`);
-    if (res.gone || !res.url.includes(id)) throw pw.gone();
+    if (res.gone || c.goneAddress(res, id)) throw pw.gone();
     c.checkStatus(res, "IMX.to");
+    if (!res.url.includes(id)) throw pw.error("IMX.to did not answer as expected");
     const cont = pw.forms(res.text).find(f => c.fieldValue(f, "imgContinue") !== null);
     if (cont) {
       const action = cont.action ? c.absUrl(cont.action, res.url) : res.url;

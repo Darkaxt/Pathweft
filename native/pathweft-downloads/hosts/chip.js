@@ -61,7 +61,7 @@ host({
     let getfile = null;
     for (const d of [...decoded, res.text]) {
       const m = d.match(/url=(https%3A%2F%2F(?:www\.)?chip\.de%2Fdownloads%2Fgetfile%2F[^"&\\]*deliver%3Dweb[^"&\\]*)/i);
-      if (m) { getfile = decodeURIComponent(m[1]); break; }
+      if (m) { try { getfile = decodeURIComponent(m[1]); } catch { getfile = m[1]; } break; }
     }
     if (!getfile) throw pw.error(name ? "chip.de did not give a download link" : "chip.de did not answer as expected");
     const r2 = await pw.get(getfile, { headers: { Referer: res.url } });

@@ -41,9 +41,16 @@ host({
     const fn = res.text.match(/<h2>\s*文件名：([^<]+)<\/h2>/i)?.[1];
     const name = fn ? pw.unescape(fn).trim() : null;
 
-    const ajax = await pw.post(`${url.origin}/ajax.php`, { action: "load_down_addr1", file_id: id }, {
-      headers: { "X-Requested-With": "XMLHttpRequest", Referer: res.url },
-    });
+    // The page's own steps for a visitor: the wait, the picture, then the address
+    const xhr = { "X-Requested-With": "XMLHttpRequest", Referer: res.url };
+    let time; try { time = JSON.parse((await pw.get(`${url.origin}/ajax.php?action=load_time`, { headers: xhr })).text).waittime; } catch {}
+    if (!(Number(time) >= 0)) throw pw.error(name ? "Expfile did not give a download link" : "Expfile did not answer as expected");
+    if (Number(time) >= 180) throw pw.retry(Number(time), "Download limit reached");
+    if (Number(time) > 0) await pw.wait(Number(time), "Expfile free download wait");
+    const code = await pw.captcha({ kind: "image", image: `${url.origin}/imagecode.php`, page: res.url });
+    const checked = await pw.post(`${url.origin}/ajax.php`, { action: "check_code", code }, { headers: xhr });
+    if (/^false$/i.test(checked.text.trim())) throw pw.error("Wrong CAPTCHA");
+    const ajax = await pw.post(`${url.origin}/ajax.php`, { action: "load_down_addr1", file_id: id }, { headers: xhr });
     c.checkStatus(ajax);
     let dllink = ajax.text.match(/(cd\.php[^"']+)/)?.[1]
       ?? ajax.text.match(/true\|(https?:\/\/[^<>"]+)/)?.[1];

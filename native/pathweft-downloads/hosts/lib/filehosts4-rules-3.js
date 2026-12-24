@@ -1,6 +1,11 @@
 // Rules 3 for filehosts4.js. After JDownloader's hoster plugins (https://jdownloader.org).
 const c = use("filehosts1-common");
 
+// An API's error means a missing file only in its own words (HOST-11): a limit or maintenance answers with an error too.
+function missing(...words) {
+  return words.some(w => /not[ _-]?found|does not exist|no longer|deleted|removed|expired/i.test(String(w ?? "")));
+}
+
 return {
   // TransfilesRu.java
   "transfiles.ru": {
@@ -119,7 +124,7 @@ return {
       if (res.gone) return c.row(url.href, null, null, true);
       if (res.status >= 500) return c.row(url.href, null, null, false);
       let data; try { data = JSON.parse(res.text); } catch { return c.row(url.href, null, null, false); }
-      if (data?.error) return c.row(url.href, null, null, true);
+      if (data?.error) return c.row(url.href, null, null, missing(data.error.code, data.message));
       return c.row(url.href, data?.data?.original_name ?? null, typeof data?.data?.size_bytes === "number" ? data.data.size_bytes : null, false);
     },
     async direct(url) {
@@ -127,7 +132,7 @@ return {
       const res = await pw.get(`https://upclouds.to/backend/public/api/v1/s/${id}`);
       c.checkRes(res, "upclouds.to");
       const meta = c.parseJson(res.text, "upclouds.to");
-      if (meta?.error) throw pw.gone();
+      if (meta?.error && missing(meta.error.code, meta.message)) throw pw.gone();
       const name = meta?.data?.original_name ?? null;
       if (!name) throw pw.error("upclouds.to did not answer as expected");
       const r2 = await pw.get(`https://upclouds.to/backend/public/api/v1/s/${id}/download`, { headers: { Referer: url.href } });
@@ -172,7 +177,7 @@ return {
       const dl = res.text.match(/id="viewing">Просмотр <a href="(http:\/\/[^<>"]*?)"/)?.[1] ??
         res.text.match(/"(http:\/\/(?:www\.)?uploads\.ru\/i\/[^<>"]*?)"/)?.[1] ??
         res.text.match(/"(http:\/\/s\d+\.uploads\.ru\/[^<>"]*?)"/)?.[1];
-      return c.listRes(res, url.href, dl ? decodeURIComponent(dl.split("/").pop()) : null, null);
+      return c.listRes(res, url.href, dl ? c.decode(dl.split("/").pop()) : null, null);
     },
     async direct(url) {
       const res = await pw.get(url.href);
@@ -181,7 +186,7 @@ return {
         res.text.match(/"(http:\/\/(?:www\.)?uploads\.ru\/i\/[^<>"]*?)"/)?.[1] ??
         res.text.match(/"(http:\/\/s\d+\.uploads\.ru\/[^<>"]*?)"/)?.[1];
       if (!dl) throw pw.error("uploads.ru did not answer as expected");
-      return { url: c.clean(dl), headers: { Referer: res.url }, connections: 1, name: decodeURIComponent(dl.split("/").pop()) };
+      return { url: c.clean(dl), headers: { Referer: res.url }, connections: 1, name: c.decode(dl.split("/").pop()) };
     },
   },
 
@@ -194,7 +199,7 @@ return {
       if (r1.gone) return c.row(url.href, null, null, true);
       if (r1.status >= 500) return c.row(url.href, null, null, false);
       let d1; try { d1 = JSON.parse(r1.text); } catch { return c.row(url.href, null, null, false); }
-      if (d1?.message) return c.row(url.href, null, null, true);
+      if (d1?.message || !d1?.token) return c.row(url.href, null, null, missing(d1?.message));
       const r2 = await pw.get(`https://uplodash.com/d/${id}?token=${encodeURIComponent(d1.token)}`);
       let d2; try { d2 = JSON.parse(r2.text); } catch { return c.row(url.href, null, null, false); }
       return c.row(url.href, d2?.name ?? null, d2?.size != null ? Number(d2.size) : null, false);
@@ -204,7 +209,7 @@ return {
       const r1 = await pw.get(`https://uplodash.com/token/${id}`);
       c.checkRes(r1, "uplodash.com");
       const d1 = c.parseJson(r1.text, "uplodash.com");
-      if (d1?.message) throw pw.gone();
+      if (missing(d1?.message)) throw pw.gone();
       if (!d1?.token) throw pw.error("uplodash.com did not answer as expected");
       const r2 = await pw.get(`https://uplodash.com/d/${id}?token=${encodeURIComponent(d1.token)}`);
       const d2 = c.parseJson(r2.text, "uplodash.com");
@@ -341,7 +346,7 @@ return {
     async list(url) {
       const res = await pw.get(url.href);
       const name = res.text.match(/<title>Download ([^<>"]+) - Volafile\.org Live Filesharing & Chat<\/title>/)?.[1] ??
-        decodeURIComponent(url.path.split("/").pop());
+        c.decode(url.path.split("/").pop());
       return c.listRes(res, url.href, name, null);
     },
     async direct(url) {

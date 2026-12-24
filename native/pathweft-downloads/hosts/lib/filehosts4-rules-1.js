@@ -9,7 +9,7 @@ return {
       const res = await pw.get(url.href);
       const gone = res.gone || /The file you are trying to access is no longer available publicly|non-valid ADrive/i.test(res.text) || res.url === "https://www.adrive.com/login";
       const dl = res.text.match(/"(https?:\/\/[^"]+\/public\/view\/[^<>"]+)/)?.[1];
-      return c.listRes(res, url.href, dl ? decodeURIComponent(dl.split("/").pop()) : null, null, () => gone);
+      return c.listRes(res, url.href, dl ? c.decode(dl.split("/").pop()) : null, null, () => gone);
     },
     async direct(url) {
       const res = await pw.get(url.href);
@@ -342,7 +342,7 @@ return {
       pw.setCookie(url.href, "USER_SELECTED_LANG", "en");
       const res = await pw.get(url.href);
       const dl = res.text.match(/rel="image_src" href="(https?[^"]+)/)?.[1];
-      const name = dl ? decodeURIComponent(dl.split("/").pop()) : null;
+      const name = dl ? c.decode(dl.split("/").pop()) : null;
       return c.listRes(res, url.href, name, null);
     },
     async direct(url) {
@@ -351,7 +351,7 @@ return {
       c.checkRes(res, "imgbank.cz");
       const dl = res.text.match(/rel="image_src" href="(https?[^"]+)/)?.[1];
       if (!dl) throw pw.error("imgbank.cz did not answer as expected");
-      return { url: dl, headers: { Referer: res.url }, connections: 1, name: decodeURIComponent(dl.split("/").pop()) };
+      return { url: dl, headers: { Referer: res.url }, connections: 1, name: c.decode(dl.split("/").pop()) };
     },
   },
 

@@ -40,8 +40,8 @@ function makeNippyRule(siteName) {
       const id = nippyId(url);
       if (!id) throw pw.gone();
       const res = await pw.get(url.href);
-      if (res.gone || !res.url.includes(id)) return c.row(url, null, null, true);
-      if (res.status >= 400) return c.row(url, null, null, false);
+      if (res.gone || c.goneAddress(res, id)) return c.row(url, null, null, true);
+      if (res.status >= 400 || !res.url.includes(id)) return c.row(url, null, null, false);
       const name = c.cleanName(res.text.match(/li>Name:\s*([^<>"]*?)<\/li>/i)?.[1]);
       const size = pw.size(res.text.match(/li>Size:\s*([^<>"]*?)<\/li>/i)?.[1]);
       if (!name && !size && !/\/d\/[a-z0-9]+\/[a-z0-9]+/i.test(res.text)) return c.row(url, null, null, false);
@@ -51,8 +51,9 @@ function makeNippyRule(siteName) {
       const id = nippyId(url);
       if (!id) throw pw.gone();
       const res = await pw.get(url.href);
-      if (res.gone || !res.url.includes(id)) throw pw.gone();
+      if (res.gone || c.goneAddress(res, id)) throw pw.gone();
       c.checkStatus(res, siteName);
+      if (!res.url.includes(id)) throw pw.error(`${siteName} did not answer as expected`);
       const name = c.cleanName(res.text.match(/li>Name:\s*([^<>"]*?)<\/li>/i)?.[1]) ?? id;
       const dl = res.text.match(/(\/d\/[a-z0-9]+\/[a-z0-9]+)/i)?.[1];
       if (!dl) {
@@ -80,8 +81,8 @@ return {
       const id = filetransferId(url);
       if (!id) throw pw.gone();
       const res = await pw.get(url.href);
-      if (res.gone || !res.url.includes(id)) return c.row(url, null, null, true);
-      if (res.status >= 400) return c.row(url, null, null, false);
+      if (res.gone || c.goneAddress(res, id)) return c.row(url, null, null, true);
+      if (res.status >= 400 || !res.url.includes(id)) return c.row(url, null, null, false);
       let title = c.cleanName(res.text.match(/<title>([^<>"]+)\s*-\s*FileTransfer\.io<\/title>/i)?.[1]);
       if (title && /^Data package deleted$/i.test(title)) return c.row(url, null, null, true);
       if (/>\s*(?:The data package cannot be downloaded anymore, it was deleted from the server|This data package cannot be downloaded anymore because)/i.test(res.text)) {
@@ -98,8 +99,9 @@ return {
       const id = filetransferId(url);
       if (!id) throw pw.gone();
       const res = await pw.get(url.href);
-      if (res.gone || !res.url.includes(id)) throw pw.gone();
+      if (res.gone || c.goneAddress(res, id)) throw pw.gone();
       c.checkStatus(res, "FileTransfer");
+      if (!res.url.includes(id)) throw pw.error("FileTransfer did not answer as expected");
       let title = c.cleanName(res.text.match(/<title>([^<>"]+)\s*-\s*FileTransfer\.io<\/title>/i)?.[1]);
       if (title && /^Data package deleted$/i.test(title)) throw pw.gone();
       if (/>\s*(?:The data package cannot be downloaded anymore, it was deleted from the server|This data package cannot be downloaded anymore because)/i.test(res.text)) throw pw.gone();

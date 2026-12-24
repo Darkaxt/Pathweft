@@ -73,7 +73,10 @@ host({
     if (!form) throw pw.error(name ? "hulkshare.com did not give a download link" : "hulkshare.com did not answer as expected");
     const since = Date.now();
     if (/;background:#ccc;text-align/.test(res.text)) {
-      const code = await pw.captcha({ kind: "text", text: "Enter the digits shown on hulkshare.com", page: res.url });
+      const digits = [...res.text.matchAll(/<span style=.position:absolute;padding-left:(\d+)px;padding-top:\d+px;.>(&#\d+;)<\/span>/gi)];
+      if (!digits.length || digits.length > 16) throw pw.error("Could not read text CAPTCHA");
+      digits.sort((a, b) => Number(a[1]) - Number(b[1]));
+      const code = await pw.captcha({ kind: "text", text: digits.map(m => pw.unescape(m[2])).join(""), page: res.url });
       c.setField(form, "code", code);
     } else if (/\/captchas\//.test(res.text)) {
       const img = res.text.match(/(https?:\/\/[^"']+\/captchas\/[^"']+)/)?.[1];

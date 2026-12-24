@@ -19,8 +19,10 @@ Owner (2026-12-23): "Why can you not wire in support for all JDownlader domains?
 | HOST-11 | Honesty about what was tried. Each site is read as JDownloader's plugin reads it; the list of sites tried for real, with date and result, stands in DOWNLOADS-JDOWNLOADER.md. A site that no longer matches says so on the row and saves nothing. |
 | HOST-12 | The remaining sites of JDownloader's plugins that exist and give a visitor a file in one piece (S249): large ones as a host file each, small ones in table files (`filehosts1` to `filehosts5`, `imagehosts`, `picturehosts`, `mediahosts`). A site stays out when every file needs an account or a paid plan, when it only streams in pieces, when it is gone, or when the way to its files is a check that a user would have to pass and Pathweft cannot show. |
 
-Ruling (2026-12-24): no script fills a site's CAPTCHA, anti-spam or bot check with a value of its own, also where JDownloader does; the site then ends in "<site> uses a check that Pathweft cannot show" or stays out (edisk.cz, upstore.net, upfile.vn).
+Ruling (2026-12-24): no script fills a site's CAPTCHA, anti-spam or bot check with a value of its own, also where JDownloader does; the site then ends in "<site> uses a check that Pathweft cannot show" or stays out (edisk.cz, upstore.net, upfile.vn, 10drives.com, 72dj.com).
 Ruling (2026-12-24): some old sites write a CAPTCHA's digits into the page as text, which JDownloader reads by itself. Pathweft shows them and the user types them (HOST-05); the shared script answered them itself up to 1.1.271.
+Ruling (2026-12-24): not a check, and so sent as the page sends it: a cookie or field that only answers the page's question about age, ad blocking or a button pressed (`adb`, `has_js`, `human` before the CAPTCHA that follows, `allow-download`, `isAdult`), and a value the page hands every visitor in its text to send back (Uploadgig). A cookie worked out to show that a browser ran the page's script is a check.
+Ruling (2026-12-24): Primeplus' client name and secret (`pp_web_app`) are taken to be its web page's own, as the name says (not checked on the live page); they stay, as the key LiveMixtapes' page sends for every visitor. Keys that exist only inside a program do not.
 
 No account logins. Mega stays with TorBox.
 

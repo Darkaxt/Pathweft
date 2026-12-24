@@ -8,6 +8,11 @@ function clean(s) {
   return s == null ? null : pw.unescape(String(s)).trim() || null;
 }
 
+// A name out of an address; a stray % leaves it as it is.
+function decode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 function checkRes(res, siteName, isGone) {
   if (res.gone || (isGone && isGone(res))) throw pw.gone();
   if (res.status >= 500) throw pw.retry(300, `Server error ${res.status}`);
@@ -92,4 +97,4 @@ async function captchaAndWait(seconds, spec, why) {
   return answer;
 }
 
-return { captchaAndWait, row, clean, checkRes, listRes, setField, hasField, formAction, buildGetUrl, submitForm, siteKey, parseJson, waitSeconds };
+return { captchaAndWait, row, clean, decode, checkRes, listRes, setField, hasField, formAction, buildGetUrl, submitForm, siteKey, parseJson, waitSeconds };

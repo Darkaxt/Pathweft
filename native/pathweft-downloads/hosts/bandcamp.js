@@ -47,6 +47,6 @@ host({
     if (info.gone) throw pw.gone();
     if (info.unknown) throw pw.error("Bandcamp did not answer as expected");
     if (!info.direct) throw pw.error("Bandcamp requires purchasing this track");
-    return { url: info.direct, name: info.name, size: info.size, connections: 1 };
+    return { url: info.direct, name: info.name, connections: 1 };
   },
 });

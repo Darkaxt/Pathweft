@@ -45,7 +45,7 @@ host({
     const { fid, html, name, size } = info;
     const direct = html.match(new RegExp(`(/ddl/${fid}/orig/[^/#"]+)"`))?.[1];
     if (direct) {
-      return { url: `https://www.anime-ultime.net${direct}`, name: name || `${fid}.mp4`, size, connections: 1 };
+      return { url: `https://www.anime-ultime.net${direct}`, name: name || `${fid}.mp4`, connections: 1 };
     }
     const headers = {
       Accept: "application/json, text/javascript, */*; q=0.01",
@@ -67,6 +67,6 @@ host({
       dllink = d2?.link;
       if (!dllink) throw pw.retry(60, "Anime-Ultime says the wait was too short");
     }
-    return { url: dllink, name: name || `${fid}.mp4`, size, connections: 1 };
+    return { url: dllink, name: name || `${fid}.mp4`, connections: 1 };
   },
 });
