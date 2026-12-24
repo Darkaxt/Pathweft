@@ -33,7 +33,8 @@ function siteKey(html) {
 }
 
 async function waitAndCaptcha(waitSec, captchaOpts, why) {
-  const w = Math.max(0, Math.min(600, Math.ceil(Number(waitSec) || 0)));
+  const w = Math.max(0, Math.ceil(Number(waitSec) || 0));
+  if (w > 600) throw pw.retry(w, "Download limit reached");
   if (!captchaOpts) {
     if (w > 0) await pw.wait(w, why);
     return null;

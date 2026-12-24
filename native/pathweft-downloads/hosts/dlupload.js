@@ -54,6 +54,8 @@ host({
     if (sk) {
       const token = await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: page2.url });
       c.setField(form, "g-recaptcha-response", token);
+    } else if (/g-recaptcha|recaptcha|h-captcha|cf-turnstile/i.test(form.html)) {
+      throw pw.error("DLUpload uses a check that Pathweft cannot show");
     }
     pw.setCookie(page2.url, "RedirectCookies", "FilePage3");
     const action = pw.url(form.action, page2.url)?.href ?? page2.url;

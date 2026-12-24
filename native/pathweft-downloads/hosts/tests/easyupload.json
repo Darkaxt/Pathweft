@@ -12,5 +12,8 @@
   ], "error": { "kind": "gone" } },
   { "name": "unknown page", "call": "direct", "url": "https://easyupload.io/abc123def456", "web": [
     { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<html>unexpected</html>" }
-  ], "error": { "kind": "error", "text": "Easyupload did not give a download link" } }
+  ], "error": { "kind": "error", "text": "Easyupload did not give a download link" } },
+  { "name": "missing captcha site key", "call": "direct", "url": "https://easyupload.io/abc123def456", "web": [
+    { "method": "GET", "url": "https://easyupload.io/abc123def456", "text": "<h4>sample.zip</h4><script>url: \"https://easyupload.io/action.php\"</script>" }
+  ], "error": { "kind": "error", "text": "Easyupload uses a check that Pathweft does not pass" } }
 ]

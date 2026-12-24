@@ -71,7 +71,7 @@ host({
     });
     const infoData = parseKsharedJson(infoRes, "Kshared");
     const info = infoData?.file;
-    if (!info) throw pw.gone();
+    if (!info) throw pw.error("Kshared did not answer as expected");
     if (/^premium$/i.test(String(info.locked ?? ""))) throw pw.error("This file is available for Premium users only");
     if (info.hasPassword && !password) throw pw.password();
     const name = info.name ? pw.unescape(String(info.name)).trim() : null;

@@ -51,6 +51,7 @@ host({
       if (!form) throw pw.error("DatPiff did not give a download link");
       const sk = c.siteKey(form.html) ?? c.siteKey(res.text);
       if (sk) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
+      else if (/g-recaptcha|recaptcha|h-captcha|cf-turnstile/i.test(form.html)) throw pw.error("DatPiff uses a check that Pathweft cannot show");
       const post = await pw.post(pw.url(form.action || res.url, res.url)?.href ?? res.url, form.fields, { follow: false, headers: { Referer: res.url } });
       c.checkStatus(post);
       const loc = post.headers.location ? pw.url(post.headers.location, post.url)?.href : null;
@@ -74,7 +75,8 @@ host({
     if (!form) throw pw.error("DatPiff did not give a download link");
     if (/g-recaptcha|recaptcha/i.test(form.html)) {
       const sk = c.siteKey(form.html) ?? c.siteKey(res.text);
-      if (sk) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
+      if (!sk) throw pw.error("DatPiff uses a check that Pathweft cannot show");
+      c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
     }
     const post = await pw.post(pw.url(form.action || res.url, res.url)?.href ?? res.url, form.fields, { follow: false, headers: { Referer: res.url } });
     c.checkStatus(post);

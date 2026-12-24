@@ -85,7 +85,8 @@ host({
     const sub = evalCalc(calcExpr);
     if (sub === null) throw pw.error("Uploadgig did not give a download link");
 
-    if (waitSec > 0) await pw.wait(Math.min(waitSec, 600), "Uploadgig free download wait");
+    if (waitSec > 600) throw pw.retry(waitSec, "Download limit reached");
+    if (waitSec > 0) await pw.wait(waitSec, "Uploadgig free download wait");
     return { url: `${sp}id=${rawId - sub}&${q}`, headers: { Referer: res.url }, connections: 1, name };
   },
 });

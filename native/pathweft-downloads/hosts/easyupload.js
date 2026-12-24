@@ -5,13 +5,6 @@ function fid(url) {
   return (url?.path ?? "").match(/^\/([A-Za-z0-9\-_]+)$/)?.[1] ?? null;
 }
 
-function genToken() {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  let out = "";
-  for (let i = 0; i < 32; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
-}
-
 function isOffline(res) {
   return res.gone || /File not found|File has expired|This file does not exist/i.test(res.text);
 }
@@ -56,9 +49,8 @@ host({
     }
 
     const sk = c.siteKey(res.text);
-    const capToken = sk
-      ? await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url })
-      : genToken();
+    if (!sk) throw pw.error("Easyupload uses a check that Pathweft does not pass");
+    const capToken = await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url });
 
     const post = await pw.post(action, {
       type: "download-token",

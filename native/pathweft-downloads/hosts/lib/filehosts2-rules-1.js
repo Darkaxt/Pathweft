@@ -36,6 +36,8 @@ return {
         const w = await pw.get(`${url.origin}/t/${fid}/download-widget?captcha_token=${encodeURIComponent(token)}`, { headers: { Referer: res.url } });
         c.checkStatus(w);
         body = w.text;
+      } else if (/h-captcha|hcaptcha|g-recaptcha|cf-turnstile/i.test(res.text)) {
+        throw pw.error("hshop.erista.me uses a check that Pathweft cannot show");
       }
       const dllink = body.match(new RegExp(`href\\s*=\\s*"(https?://download\\d+\\.erista\\.me/content/${fid}\\?token=[a-f0-9]+)"\\s*>\\s*Direct Download`))?.[1];
       if (!dllink) throw pw.error("hshop.erista.me did not give a download link");
@@ -71,6 +73,8 @@ return {
       if (sk) {
         const token = await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url });
         c.setField(form, "g-recaptcha-response", token);
+      } else if (/g-recaptcha|recaptcha|h-captcha|cf-turnstile/i.test(form.html)) {
+        throw pw.error("fstore.biz uses a check that Pathweft cannot show");
       }
       const action = pw.url(form.action || res.url, res.url)?.href ?? res.url;
       const res2 = await pw.post(action, form.fields, { headers: { Referer: res.url } });
@@ -155,10 +159,9 @@ return {
       if (c.getField(form, "doc_type") === null && res.text.includes("doc_type")) c.setField(form, "doc_type", "docx");
       if (/g-recaptcha|recaptcha/i.test(form.html)) {
         const sk = c.siteKey(form.html) ?? c.siteKey(res.text);
-        if (sk) {
-          const token = await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url, invisible: true });
-          c.setField(form, "g-recaptcha-response", token);
-        }
+        if (!sk) throw pw.error("gigabaza.ru uses a check that Pathweft cannot show");
+        const token = await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url, invisible: true });
+        c.setField(form, "g-recaptcha-response", token);
       }
       const action = pw.url(form.action || res.url, res.url)?.href ?? res.url;
       const post = await pw.post(action, form.fields, { follow: false, headers: { Referer: res.url } });
@@ -205,7 +208,8 @@ return {
         if (form) {
           if (/google\.com\/recaptcha\//i.test(form.html)) {
             const sk = c.siteKey(form.html) ?? c.siteKey(dlPage.text);
-            if (sk) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: dlPage.url }));
+            if (!sk) throw pw.error("filehorse.com uses a check that Pathweft cannot show");
+            c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: dlPage.url }));
           }
           const action = pw.url(form.action || dlPage.url, dlPage.url)?.href ?? dlPage.url;
           const post = await pw.post(action, form.fields, { headers: { Referer: dlPage.url } });

@@ -46,7 +46,8 @@ host({
     if (!form) throw pw.error("MegaGames did not give a download link");
     if (/recaptcha/i.test(form.html)) {
       const sk = c.siteKey(form.html) ?? c.siteKey(res.text);
-      if (sk) c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
+      if (!sk) throw pw.error("MegaGames uses a check that Pathweft cannot show");
+      c.setField(form, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
     }
     const post = await pw.post(pw.url(form.action || res.url, res.url)?.href ?? res.url, form.fields, { headers: { Referer: res.url } });
     c.checkStatus(post);

@@ -75,7 +75,8 @@ host({
     if (!/^started$/i.test(String(tData.state ?? "")) || !tData.sid) throw pw.retry(60, `Timer error: ${tData.state ?? "unknown"}`);
 
     const waitSec = Number(secs) + 1;
-    if (waitSec > 0) await pw.wait(Math.min(waitSec, 600), "RapidGator free download wait");
+    if (waitSec > 600) throw pw.retry(waitSec, "Download limit reached");
+    if (waitSec > 0) await pw.wait(waitSec, "RapidGator free download wait");
 
     const dlUrl = pw.url(`/download/AjaxGetDownloadLink?sid=${encodeURIComponent(tData.sid)}`, res.url)?.href;
     const aRes = await pw.get(dlUrl, { headers: xhr });

@@ -56,6 +56,9 @@ host({
     if (!dlForm) throw pw.error("FlashFiles did not give a download link");
 
     const sk = c.siteKey(dlForm.html) ?? c.siteKey(res2.text);
+    if (!sk && /g-recaptcha|recaptcha|h-captcha|cf-turnstile/i.test(dlForm.html)) {
+      throw pw.error("FlashFiles uses a check that Pathweft cannot show");
+    }
     const token = await c.waitAndCaptcha(waitSec, sk ? { kind: "recaptcha2", siteKey: sk, page: res2.url } : null, "FlashFiles free download wait");
     if (token) c.setField(dlForm, "g-recaptcha-response", token);
 

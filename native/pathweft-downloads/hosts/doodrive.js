@@ -51,7 +51,8 @@ host({
     if (!step1) throw pw.error("DooDrive did not give a download link");
     if (/g-recaptcha|recaptcha-submit/i.test(step1.html)) {
       const sk = c.siteKey(step1.html) ?? c.siteKey(res.text);
-      if (sk) c.setField(step1, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
+      if (!sk) throw pw.error("DooDrive uses a check that Pathweft cannot show");
+      c.setField(step1, "g-recaptcha-response", await pw.captcha({ kind: "recaptcha2", siteKey: sk, page: res.url }));
     }
     res = await pw.post(pw.url(step1.action || res.url, res.url)?.href ?? res.url, step1.fields, { headers: { Referer: res.url } });
     c.checkStatus(res);

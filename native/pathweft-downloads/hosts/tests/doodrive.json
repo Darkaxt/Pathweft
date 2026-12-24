@@ -1,17 +1,116 @@
 [
-  { "name": "takes doodrive url", "call": "takes", "url": "https://doodrive.com/f/abc123def456", "result": true },
-  { "name": "list file", "call": "list", "url": "https://doodrive.com/f/abc123def456", "web": [
-    { "method": "GET", "url": "https://doodrive.com/f/abc123def456", "text": "<h1 class=\"uk-h4 uk-margin-small uk-text-truncate\">sample.zip</h1>Download (10.5 MB)" }
-  ], "result": { "files": [{ "name": "sample.zip", "size": 11010048, "gone": false }] } },
-  { "name": "direct full free path", "call": "direct", "url": "https://doodrive.com/f/abc123def456", "web": [
-    { "method": "GET", "url": "https://doodrive.com/f/abc123def456", "text": "<h1 class=\"uk-h4 uk-margin-small uk-text-truncate\">sample.zip</h1><form method=\"POST\" action=\"/step1\"><input type=\"hidden\" name=\"f\" value=\"abc123def456\"><div class=\"g-recaptcha\" data-sitekey=\"DD_RC\"></div></form>" },
-    { "method": "POST", "url": "https://doodrive.com/step1", "form": { "f": "abc123def456", "g-recaptcha-response": "TOK_DD" }, "text": "<form method=\"POST\" action=\"/step2\"><input type=\"hidden\" name=\"data\" value=\"D1\"></form>" },
-    { "method": "POST", "url": "https://doodrive.com/step2", "form": { "data": "D1" }, "text": "<a href=\"https://dl.doodrive.com/d/tok99/sample.zip\">Download</a>" }
-  ], "captcha": "TOK_DD", "captchas": [{ "kind": "recaptcha2", "siteKey": "DD_RC" }], "result": { "url": "https://dl.doodrive.com/d/tok99/sample.zip", "name": "sample.zip" } },
-  { "name": "gone file", "call": "direct", "url": "https://doodrive.com/f/dead000", "web": [
-    { "method": "GET", "url": "https://doodrive.com/f/dead000", "text": "<title>File Not Found</title>" }
-  ], "error": { "kind": "gone" } },
-  { "name": "unknown page", "call": "direct", "url": "https://doodrive.com/f/abc123def456", "web": [
-    { "method": "GET", "url": "https://doodrive.com/f/abc123def456", "text": "<html>unexpected</html>" }
-  ], "error": { "kind": "error", "text": "DooDrive did not give a download link" } }
+  {
+    "name": "takes doodrive url",
+    "call": "takes",
+    "url": "https://doodrive.com/f/abc123def456",
+    "result": true
+  },
+  {
+    "name": "list file",
+    "call": "list",
+    "url": "https://doodrive.com/f/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://doodrive.com/f/abc123def456",
+        "text": "<h1 class=\"uk-h4 uk-margin-small uk-text-truncate\">sample.zip</h1>Download (10.5 MB)"
+      }
+    ],
+    "result": {
+      "files": [
+        {
+          "name": "sample.zip",
+          "size": 11010048,
+          "gone": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "direct full free path",
+    "call": "direct",
+    "url": "https://doodrive.com/f/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://doodrive.com/f/abc123def456",
+        "text": "<h1 class=\"uk-h4 uk-margin-small uk-text-truncate\">sample.zip</h1><form method=\"POST\" action=\"/step1\"><input type=\"hidden\" name=\"f\" value=\"abc123def456\"><div class=\"g-recaptcha\" data-sitekey=\"DD_RC\"></div></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://doodrive.com/step1",
+        "form": {
+          "f": "abc123def456",
+          "g-recaptcha-response": "TOK_DD"
+        },
+        "text": "<form method=\"POST\" action=\"/step2\"><input type=\"hidden\" name=\"data\" value=\"D1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://doodrive.com/step2",
+        "form": {
+          "data": "D1"
+        },
+        "text": "<a href=\"https://dl.doodrive.com/d/tok99/sample.zip\">Download</a>"
+      }
+    ],
+    "captcha": "TOK_DD",
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "DD_RC"
+      }
+    ],
+    "result": {
+      "url": "https://dl.doodrive.com/d/tok99/sample.zip",
+      "name": "sample.zip"
+    }
+  },
+  {
+    "name": "gone file",
+    "call": "direct",
+    "url": "https://doodrive.com/f/dead000",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://doodrive.com/f/dead000",
+        "text": "<title>File Not Found</title>"
+      }
+    ],
+    "error": {
+      "kind": "gone"
+    }
+  },
+  {
+    "name": "unknown page",
+    "call": "direct",
+    "url": "https://doodrive.com/f/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://doodrive.com/f/abc123def456",
+        "text": "<html>unexpected</html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DooDrive did not give a download link"
+    }
+  },
+  {
+    "name": "captcha without site key",
+    "call": "direct",
+    "url": "https://doodrive.com/f/abc123",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://doodrive.com/f/abc123",
+        "text": "<form method=\"POST\"><input type=\"hidden\" name=\"f\" value=\"abc123\"><div class=\"g-recaptcha\"></div></form>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "DooDrive uses a check that Pathweft cannot show"
+    }
+  }
 ]

@@ -44,7 +44,8 @@ host({
     if (waitMin) throw pw.retry(Number(waitMin) * 60, `Wait ${waitMin} minutes before next download`);
 
     const waitSec = Number(res.text.match(/id="wait_input"[^>]*>(\d+)<\/span>/)?.[1] ?? 30);
-    if (waitSec > 0) await pw.wait(Math.min(waitSec, 600), "DuFile free download wait");
+    if (waitSec > 600) throw pw.retry(waitSec, "Download limit reached");
+    if (waitSec > 0) await pw.wait(waitSec, "DuFile free download wait");
 
     const downRes = await pw.get(`${url.origin}/down/${id}.html`, { headers: { Referer: res.url } });
     c.checkStatus(downRes);

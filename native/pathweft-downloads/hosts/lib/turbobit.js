@@ -21,7 +21,11 @@ function create({ id, name, version = 1, domains, mainDomain, needHtmlEnding = t
     c.checkStatus(res);
     let data;
     try { data = JSON.parse(res.text); } catch { throw pw.error(`${name} did not answer as expected`); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw pw.error(`${name} did not answer as expected`);
+    if (Array.isArray(data)) {
+      if (data.length === 0) return {};
+      throw pw.error(`${name} did not answer as expected`);
+    }
+    if (!data || typeof data !== "object") throw pw.error(`${name} did not answer as expected`);
     const errKey = data.error_name ? String(data.error_name) : null;
     const msg = data.message ? String(data.message) : null;
     if (!errKey && !msg) return data;
@@ -99,7 +103,8 @@ function create({ id, name, version = 1, domains, mainDomain, needHtmlEnding = t
       });
       const delayMap = checkV2(capPost);
       const waitSec = Number(delayMap.delay ?? 0);
-      if (waitSec > 0) await pw.wait(Math.min(waitSec, 600), `${name} free download wait`);
+      if (waitSec > 600) throw pw.retry(waitSec, "Download limit reached");
+      if (waitSec > 0) await pw.wait(waitSec, `${name} free download wait`);
 
       const prepRes = await pw.post(`${apiBase}/api/download/free/prepare`, null, {
         json: { fileId: idStr },
