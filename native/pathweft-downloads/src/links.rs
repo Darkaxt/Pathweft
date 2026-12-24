@@ -20,7 +20,9 @@ use tokio::sync::{Notify, oneshot, watch};
 use url::Url;
 
 mod engine;
+mod programs;
 use engine::merge_plan_options;
+pub use programs::{Order, moved};
 
 pub(crate) struct PendingCaptcha {
     pub id: String,
@@ -165,6 +167,8 @@ pub struct Links {
     again: Mutex<HashSet<String>>,
     /// Magnet child GIDs that have already been started once (DL-24).
     started_gids: Mutex<HashSet<String>>,
+    /// What other programs submitted (docs/DOWNLOADS-PROGRAMS.md).
+    programs: Arc<programs::Programs>,
     /// Jobs currently resolving `direct` in their own task (HOST-04, HOST-05): job id -> cancel tx.
     in_flight: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Pending user CAPTCHAs (HOST-05).
@@ -202,6 +206,8 @@ pub struct Plan {
 pub struct Added {
     pub gids: Vec<String>,
     pub jobs: Vec<String>,
+    /// Link number and the id it got.
+    pub ids: Vec<(usize, String)>,
     /// Link number, message, and whether it may have been added all the same.
     pub errors: Vec<(usize, String, bool)>,
 }
@@ -218,7 +224,7 @@ impl Links {
             }),
             Err(_) => Store::default(),
         };
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
         links.share_owned();
         Arc::new(links)
     }
@@ -484,6 +490,7 @@ impl Links {
                                 let _ = self.rpc.change_position(&gid, next_pos, "POS_SET").await;
                                 next_pos += 1;
                             }
+                            out.ids.push((index, gid.clone()));
                             out.gids.push(gid);
                         }
                         Err(CallError::Rejected(e)) => out.errors.push((index, plain_error(&e), false)),
@@ -508,6 +515,7 @@ impl Links {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, password: f.password.clone() });
+            out.ids.extend(jobs.last().map(|j| (index, j.id.clone())));
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).
@@ -620,6 +628,7 @@ impl Links {
                     torbox_at = Instant::now();
                 }
                 self.hand_over().await;
+                self.follow_programs().await;
                 if pruned.elapsed() >= Duration::from_secs(600) {
                     self.forget_gone().await;
                     pruned = Instant::now();

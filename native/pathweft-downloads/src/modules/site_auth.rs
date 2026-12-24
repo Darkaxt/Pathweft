@@ -219,6 +219,7 @@ impl SiteAuthModule {
 
         match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
             Ok(new_gid) => {
+                crate::links::moved(gid, &new_gid);
                 let _ = ctx.rpc.remove_download_result(gid).await;
                 self.retried_gids.insert(new_gid.clone());
                 self.reserved_urls.remove(&uri);

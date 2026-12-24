@@ -169,7 +169,7 @@ internal static class CommandLine
     // --- the console ---
 
     /// The redirected stream, else the console Pathweft was started from; a program with a window has none by itself.
-    static TextWriter Open(int which, string console)
+    internal static TextWriter Open(int which, string console)
     {
         IntPtr handle = GetStdHandle(which);
         if (handle != IntPtr.Zero && handle != new IntPtr(-1) && GetFileType(handle) != 0)

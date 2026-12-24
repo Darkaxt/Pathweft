@@ -89,7 +89,7 @@ internal static class McpReview
         ControlDChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
         FirewallChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
         CoolerChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
-        DownloadChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
+        DownloadChangeWindow.ShownForVerification=window=>{if(mode=="allow")window.AllowForVerification();return apply||mode=="allow"?window.ApplyForVerification():Task.CompletedTask;};
     }
 #endif
 }

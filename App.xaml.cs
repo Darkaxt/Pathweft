@@ -38,6 +38,8 @@ static class Program
         {Environment.ExitCode=PerformanceMcp.Run().GetAwaiter().GetResult();return;}
         if(CommandLine.Handles(args))
         {Environment.ExitCode=CommandLine.Run(args);return;}
+        if(DownloadProgramsCommand.Handles(args))
+        {Environment.ExitCode=DownloadProgramsCommand.Run();return;}
         if(args.Length==4&&args[0]=="--performance-io-worker")
         {Environment.ExitCode=PerformanceIoWorker.Run(args[1],int.Parse(args[2]),long.Parse(args[3])).GetAwaiter().GetResult();return;}
         if(args.Length is 2 or 3&&args[0]=="--content-index-worker")

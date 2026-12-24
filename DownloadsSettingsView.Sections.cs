@@ -693,6 +693,7 @@ internal sealed partial class DownloadsSettingsView
             agentBox.IsChecked = s.Agent.Enabled;
             agentDirBox.Text = DownloadsAgent.EffectiveDir(s);
 
+            ShowPrograms();
             LoadEngineFieldsFromDisk();
             UpdateVisibility();
         }

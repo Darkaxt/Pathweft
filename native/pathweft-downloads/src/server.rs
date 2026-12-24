@@ -1,7 +1,7 @@
 //! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
 //! envelope, and Click'n'Load's port (DL-17).
 
-use crate::links::{Links, Plan};
+use crate::links::{Links, Order, Plan};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Sessions};
@@ -175,6 +175,25 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            "pathweft.programFind" => self.links.program_find(&order(p)?).await,
+            "pathweft.programAdd" => {
+                let id = text("id").unwrap_or_default();
+                let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
+                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p)?);
+                // In a task of its own: a caller that goes away must not leave it half added.
+                let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
+                self.sessions.cancel(&id);
+                r
+            }
+            "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
+                Some(id) => self.links.program_status(&id).await,
+                None => Ok(json!({ "refused": "unknown_submission", "message": "Pathweft has no such submission." })),
+            },
+            "pathweft.programChange" => {
+                let files: Vec<usize> = p["files"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &files).await
+            }
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;
@@ -211,6 +230,16 @@ impl Api {
 }
 
 const UNKNOWN: &str = "Unknown method";
+
+/// Who submits what (docs/DOWNLOADS-PROGRAMS.md).
+fn order(p: &Value) -> Result<Order, String> {
+    let text = |name: &str| p[name].as_str().unwrap_or("").trim().to_string();
+    let o = Order { program: text("program"), name: text("name"), key: text("key"), fingerprint: text("fingerprint"), folder: PathBuf::from(text("folder")) };
+    if o.name.is_empty() || o.key.is_empty() || o.fingerprint.is_empty() || !o.folder.is_absolute() {
+        return Err("A submission needs a name, a key and a full folder path".into());
+    }
+    Ok(o)
+}
 
 async fn rpc(State(api): State<Arc<Api>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     // A web page can post here without asking: only this envelope with the secret is answered, and never to a page.

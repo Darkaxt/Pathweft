@@ -206,7 +206,7 @@ internal static partial class McpTools
     }
 
     /// No resolver of Pathweft's own: only TorBox could fetch it.
-    static bool OnlyTorBox(ResolvedLink l) => l.TorBox != "no" && l.State == "unknown" && l.Size == null;
+    internal static bool OnlyTorBox(ResolvedLink l) => l.TorBox != "no" && l.State == "unknown" && l.Size == null;
 
     /// DL-13: the same list the Add box shows, read-only.
     static async Task<object> FindDownloadLinks(Arguments arguments, CancellationToken cancel)
@@ -359,7 +359,10 @@ internal sealed class DownloadChangeWindow : Window
         // Confirmed = read back; Accepted = the service took it, not read back; Partly applied; Unknown; Not applied.
         internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
+    /// PROG-08: what the owner may allow beside this one change; off until he turns it on.
+    internal sealed class Permission(string text) { internal string Text => text; internal bool Given; }
     readonly Func<CancellationToken, Task<Outcome>> applyAction;
+    readonly CheckBox allow;
     CancellationToken expiry;
     readonly StackPanel result = new();
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
@@ -368,13 +371,17 @@ internal sealed class DownloadChangeWindow : Window
     internal Task Applying { get; private set; } = Task.CompletedTask;
 #if DEBUG
     internal static Func<DownloadChangeWindow, Task> ShownForVerification;
+    internal bool AllowsForVerification => allow != null;
+    internal string OriginForVerification { get; private set; }
+    internal string[] RowsForVerification { get; private set; }
+    internal void AllowForVerification() { if (allow != null) allow.IsChecked = true; }
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
     internal Task ExpireAndApplyForVerification() { expiry = new CancellationToken(true); ApplyNow(); return Applying; }
 #endif
 
-    internal static async Task<Outcome> Ask(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction, CancellationToken cancel)
+    internal static async Task<Outcome> Ask(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction, CancellationToken cancel, string origin = null, Permission permission = null)
     {
-        var window = new DownloadChangeWindow(title, heading, rows, applyAction) { expiry = cancel };
+        var window = new DownloadChangeWindow(title, heading, rows, applyAction, origin ?? McpReview.Asked, permission) { expiry = cancel };
 #if DEBUG
         if (ShownForVerification != null) { await ShownForVerification(window); await window.Applying; return window.Result; }
 #endif
@@ -384,9 +391,12 @@ internal sealed class DownloadChangeWindow : Window
         return window.Result;
     }
 
-    DownloadChangeWindow(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction)
+    DownloadChangeWindow(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction, string origin, Permission permission)
     {
         this.applyAction = applyAction;
+#if DEBUG
+        (OriginForVerification, RowsForVerification) = (origin, rows);
+#endif
         Title = title; Width = 540; MinWidth = 380;
         MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 40);
         SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
@@ -397,11 +407,19 @@ internal sealed class DownloadChangeWindow : Window
 
         var top = new StackPanel();
         top.Children.Add(new TextBlock { Text = heading, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        top.Children.Add(McpReview.Origin(McpReview.Asked));
+        top.Children.Add(McpReview.Origin(origin));
         DockPanel.SetDock(top, Dock.Top);
         body.Children.Add(top);
 
         var bottom = new StackPanel();
+        if (permission != null)
+        {
+            allow = new CheckBox { Content = new TextBlock { Text = permission.Text, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 14, 0, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(allow, permission.Text);
+            allow.Checked += (_, _) => permission.Given = true;
+            allow.Unchecked += (_, _) => permission.Given = false;
+            bottom.Children.Add(allow);
+        }
         bottom.Children.Add(result);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         apply.Style = cancel.Style = Application.Current?.TryFindResource("JobAction") as Style;
@@ -438,6 +456,7 @@ internal sealed class DownloadChangeWindow : Window
     async Task ApplyAsync()
     {
         apply.IsEnabled = false;
+        if (allow != null) allow.IsEnabled = false;
         try
         {
             // #226: the request expired (no answer in time, or the caller left): nothing is dispatched.

@@ -333,7 +333,7 @@ internal sealed class ActivityRecorder
         int bytes=(ushort)Marshal.ReadInt16(entry,56);IntPtr text=Marshal.ReadIntPtr(entry,64);
         return bytes>0&&text!=IntPtr.Zero?Marshal.PtrToStringUni(text,bytes/2):"System";
     }
-    static string FullPath(int pid)
+    internal static string FullPath(int pid)
     {
         IntPtr process=OpenProcess(0x1000,false,pid);if(process==IntPtr.Zero)return null;
         try{var text=new StringBuilder(1024);int size=text.Capacity;return QueryFullProcessImageName(process,0,text,ref size)?text.ToString(0,size):null;}

@@ -196,6 +196,7 @@ impl Links {
                 s.downloads.remove(gid);
                 s.downloads.insert(new_gid.clone(), Handed { refreshed: true, ..h });
             }
+            self.programs.moved(gid, &new_gid);
             self.share_owned();
             let _ = self.save();
             let _ = self.rpc.save_session().await;
@@ -250,6 +251,7 @@ impl Links {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost".into(),
         })?;
+        self.programs.moved(gid, &new_gid);
         let _ = self.rpc.remove_download_result(gid).await;
         let _ = self.rpc.save_session().await;
         Ok(new_gid)
@@ -265,6 +267,7 @@ impl Links {
             s.downloads.remove(gid);
             s.jobs.push(Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: 0, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, password: h.password });
         }
+        self.programs.moved(gid, &id);
         let _ = self.save();
         let _ = self.rpc.remove_download_result(gid).await;
         self.share_owned();
@@ -284,8 +287,9 @@ impl Links {
         {
             let mut s = self.store();
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid, Handed { source: source.clone(), note: note.into(), refreshed: job.again, password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note: note.into(), refreshed: job.again, password: job.password.clone() });
         }
+        self.programs.moved(&job.id, &gid);
         self.share_owned();
     }
 
@@ -560,6 +564,7 @@ impl Links {
                 Ok(new) => {
                     let _ = self.rpc.remove_download_result(gid).await;
                     let note = if h.note.is_empty() { "Fresh link".into() } else { format!("{}, fresh link", h.note) };
+                    self.programs.moved(gid, &new);
                     let mut s = self.store();
                     s.downloads.remove(gid);
                     s.downloads.insert(new, Handed { note, refreshed: true, ..h });

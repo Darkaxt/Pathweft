@@ -119,6 +119,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         BuildSitesSection();
         BuildUnpackSection();
         BuildAgentSection();
+        BuildProgramsSection();
         BuildAdvancedSection();
 
         LoadFromDisk();

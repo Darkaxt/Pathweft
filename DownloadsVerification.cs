@@ -372,6 +372,8 @@ internal static partial class DownloadsVerification
                 catch (Exception ex) { Check(false, "The option checks stopped: " + ex); }
                 return true;
             }, CancellationToken.None);
+            try { await RunProgramsAsync(client, links, profile, fixturePort, byparrPort, Check); }
+            catch (Exception ex) { Check(false, "The checks of other programs stopped: " + ex); }
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }

@@ -493,6 +493,7 @@ impl ByparrModule {
         self.tracker.mark_handled(gid);
         let (key, note, replaces) = match outcome {
             Ok(new_gid) => {
+                crate::links::moved(gid, &new_gid);
                 let _ = ctx.rpc.remove_download_result(gid).await;
                 self.tracker.record_retry(gid, &new_gid);
                 self.tracker.release_url(&uri);

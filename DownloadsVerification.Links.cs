@@ -27,7 +27,7 @@ internal static partial class DownloadsVerification
         readonly HttpListener listener = new();
         readonly string realTarget = TorBoxKey.Target, realSecrets = DownloadsSecrets.TargetPrefix;
         internal readonly string Secrets = "Pathweft/Downloads/Test/" + Guid.NewGuid().ToString("N") + "/";
-        internal int FreshPages, DeadPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
+        internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
         volatile bool expired;
         internal bool KeySeenElsewhere, TorBoxDown;
         internal readonly List<string> Created = [];
@@ -132,7 +132,7 @@ internal static partial class DownloadsVerification
                 else try { await SendFile(c, 40 * 1024); } catch (IOException) { expired = true; throw; }
             }
             else if (path == "/expire/2/fresh.bin") { if (c.Request.Headers["Range"] is { } r && r.StartsWith("bytes=", StringComparison.Ordinal) && int.TryParse(r[6..].Split('-')[0], out int at)) SecondRangeStart = Math.Max(SecondRangeStart, at); await SendFile(c); }
-            else if (path.StartsWith("/dead/", StringComparison.Ordinal)) await Send(c, "expired", 403);
+            else if (path.StartsWith("/dead/", StringComparison.Ordinal) || path == "/renewed/1/fresh.bin") await Send(c, "expired", 403);
             else await SendFile(c);
         }
 
@@ -142,6 +142,12 @@ internal static partial class DownloadsVerification
             {
                 string key = c.Request.QueryString["quick_key"];
                 await Send(c, JsonSerializer.Serialize(new { response = new { result = "Success", file_info = new { quickkey = key, filename = key == "deadkey" ? "dead.bin" : "fresh.bin", size = Data.Length.ToString(), privacy = "public" } } }));
+                return;
+            }
+            if (path.Contains("programkey", StringComparison.Ordinal))
+            {
+                // Its first address no longer works, the next one does.
+                await Send(c, $"<html><a class=\"input\" href=\"{At($"/renewed/{Interlocked.Increment(ref ProgramPages)}/fresh.bin")}\" id=\"downloadButton\">Download</a></html>");
                 return;
             }
             bool dead = path.Contains("deadkey", StringComparison.Ordinal);
