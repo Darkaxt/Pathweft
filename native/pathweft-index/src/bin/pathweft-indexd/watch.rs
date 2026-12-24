@@ -750,6 +750,32 @@ mod tests {
         assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
     }
 
+    /// Found on the installed service (2026-12-24): while the scan at start
+    /// ran, a folder of the saved tree got the same files again and again.
+    #[test]
+    fn a_loaded_tree_takes_changes_in_the_right_places() {
+        let mut fs = sample();
+        let store = RwLock::new(build(&fs));
+        // Deleted entries leave gaps in the keys of the saved tree.
+        fs.insert(r"R:\Docs\Old".into(), vec![]);
+        fs.insert(r"R:".into(), vec![dir("Docs"), file("top.txt", 10, 1), dir("Pictures"), dir("Music")]);
+        fs.insert(r"R:\Music".into(), vec![file("m.mp3", 9, 1)]);
+        run(&store, &fs, &[r"Docs\Old\x.bin", "Music"]);
+        let image = store.read().unwrap().export();
+        let store = RwLock::new(Store::import("R:", &image).unwrap());
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+
+        fs.insert(r"R:\Music".into(), vec![file("m.mp3", 12, 2), file("new.mp3", 5, 2), dir("Live")]);
+        fs.insert(r"R:\Music\Live".into(), vec![file("l.mp3", 7, 2)]);
+        fs.insert(r"R:\Pictures".into(), vec![file("p.jpg", 3, 2)]);
+        let changed = [r"Music\m.mp3", r"Pictures\p.jpg"];
+        let a = run(&store, &fs, &changed);
+        assert_eq!((a.added, a.removed, a.updated), (4, 0, 1));
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+        let a = run(&store, &fs, &changed);
+        assert_eq!((a.added, a.removed, a.updated), (0, 0, 0), "listed again, nothing is new");
+    }
+
     #[test]
     fn keys_of_deleted_entries_are_given_out_again() {
         let mut fs = sample();
