@@ -561,7 +561,10 @@ impl Web for RealWeb {
             if !out.ok() && out.header("cf-mitigated") == Some("challenge") {
                 return Err("The site wants to check your browser first".into());
             }
-            if req.read == Read::Page || req.read == Read::PageOrHeaders && is_page(&out) {
+            // A form may answer with the file itself: it is the engine that downloads it.
+            let file = out.header("content-disposition").is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
+                && out.header("content-length").and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > MAX_PAGE);
+            if req.read == Read::Page && !file || req.read == Read::PageOrHeaders && is_page(&out) {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| describe(&e))? {
                     let room = MAX_PAGE - out.body.len();
                     out.body.extend_from_slice(&chunk[..chunk.len().min(room)]);

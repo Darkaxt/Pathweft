@@ -57,7 +57,6 @@ const SITES = [
   ["sqzfile.com"],
   ["sundryfiles.com", { connections: 8 }],
   ["syncs.online"],
-  ["thotdrive.com", { connections: 8 }],
   ["truefile.cc", { connections: 8 }],
   ["udrop.com", { connections: 8 }],
   ["ultimbox.org", { old: "ultimbox.com", connections: 8 }],

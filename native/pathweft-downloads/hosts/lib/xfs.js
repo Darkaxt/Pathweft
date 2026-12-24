@@ -71,7 +71,7 @@ function scanGenericFileSize(html) {
   return unitMatch ? unitMatch[1] : null;
 }
 
-function scanInfo(html, url, id) {
+function scanInfo(html, url, id, noSize) {
   const text = String(html ?? "");
   const quotedId = id ? escapeRegex(id) : null;
   let filename = text.match(/name="fname"[^>]*value="([^"]+)"/i)?.[1] ?? null;
@@ -146,7 +146,7 @@ function scanInfo(html, url, id) {
   }
 
   const cleanName = filename ? pw.unescape(filename).trim() : null;
-  const parsedSize = filesizeStr ? pw.size(pw.unescape(filesizeStr)) : null;
+  const parsedSize = !noSize && filesizeStr ? pw.size(pw.unescape(filesizeStr)) : null;
   return { name: cleanName || null, size: parsedSize };
 }
 
@@ -371,6 +371,16 @@ function filenameFromDisposition(res) {
   try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
 }
 
+/** A video site often leaves the file's ending out of its names. */
+function videoName(name) {
+  return !name || /\.(?:mp4|mkv|avi|mov|webm|wmv|flv|m4v|mpe?g|m2?ts|ogv|3gp|mp3|m4a|zip|rar|7z|iso|srt|\d{3})$/i.test(name) ? name : name + ".mp4";
+}
+
+/** The answer of a site's own address, which has to be JSON. */
+function json(res, site) {
+  try { return JSON.parse(res.text); } catch { throw pw.error(`${site} did not answer as expected`); }
+}
+
 function create(opts) {
   const domains = opts.domains ?? [];
   // What a site may do its own way (docs/DOWNLOADS-HOSTS.md, "The shared scripts"). Each gets the shared way as its last argument.
@@ -379,9 +389,12 @@ function create(opts) {
   const doIsPasswordProtected = (html, form) => (opts.isPasswordProtected ? opts.isPasswordProtected(html, form, isPasswordProtected) : isPasswordProtected(html, form));
   const address = (url, id) => (opts.address ? opts.address(url, id) : url.href);
   const hostHeaders = url => (opts.headers ? opts.headers(url) : {});
+  // JDownloader's isVideohosterEmbedHTML: the page offers its own player for this file.
+  const showsPlayer = (html, id) => new RegExp(`\\/(?:embed-|e\\/)${escapeRegex(id)}`, "i").test(html ?? "");
   const doScanInfo = (html, url, id) => {
-    const base = scanInfo(html, url, id);
-    return opts.scanInfo ? opts.scanInfo(html, url, id, base) : base;
+    const base = scanInfo(html, url, id, opts.noSize);
+    const info = opts.scanInfo ? opts.scanInfo(html, url, id, base) : base;
+    return opts.video || showsPlayer(html, id) ? { name: videoName(info.name), size: info.size } : info;
   };
   const doRegexWaittime = html => (opts.regexWaittime ? opts.regexWaittime(html, regexWaittime) : regexWaittime(html));
   const doFindForm1 = html => (opts.findFormDownload1 ? opts.findFormDownload1(html, findFormDownload1) : findFormDownload1(html));
@@ -389,7 +402,7 @@ function create(opts) {
   const doHandleCaptcha = (html, form, pageUrl) => (opts.handleCaptcha ? opts.handleCaptcha(html, form, pageUrl, handleCaptcha) : handleCaptcha(html, form, pageUrl));
   const doGetDllink = (html, currentUrl) => (opts.getDllink ? opts.getDllink(html, currentUrl, h => getDllink(h, currentUrl, domains)) : getDllink(html, currentUrl, domains));
   // A video site gives its file behind a "download" step or only in its player.
-  const video = async (res, url, id) => (opts.video ? use("xfs-video").link(res, url, id, { opts, getDllink: doGetDllink, submit: submitForm, captcha: doHandleCaptcha, headers: hostHeaders(url) }) : null);
+  const video = async (res, url, id, last) => (opts.video || (last ? showsPlayer(res.text, id) : /download_video\(/i.test(res.text ?? "")) ? use("xfs-video").link(res, url, id, { opts, getDllink: doGetDllink, submit: submitForm, captcha: doHandleCaptcha, headers: hostHeaders(url) }) : null);
   const doIsPremiumOnly = res => (opts.isPremiumOnly ? opts.isPremiumOnly(res, isPremiumOnly) : isPremiumOnly(res));
   const doCheckErrors = res => (opts.checkErrors ? opts.checkErrors(res, r => checkErrors(r, doIsPremiumOnly)) : checkErrors(res, doIsPremiumOnly));
 
@@ -397,7 +410,8 @@ function create(opts) {
     const action = form.action ? (pw.url(form.action, currentUrl)?.href ?? currentUrl) : currentUrl;
     const headers = Object.assign({ Referer: currentUrl }, extraHeaders);
     if (form.method === "GET") {
-      return pw.get(action, { headers });
+      const query = form.fields.map(f => `${encodeURIComponent(f[0])}=${encodeURIComponent(f[1] ?? "")}`).join("&");
+      return pw.get(query ? `${action.split("?")[0]}?${query}` : action, { headers });
     }
     return pw.post(action, form.fields, { headers });
   }
@@ -423,7 +437,9 @@ function create(opts) {
     },
 
     async direct(url, password) {
-      return opts.direct ? opts.direct(url, password, () => this.directShared(url, password)) : this.directShared(url, password);
+      if (!opts.direct) return this.directShared(url, password);
+      const file = await opts.direct(url, password, () => this.directShared(url, password));
+      return opts.video ? Object.assign({}, file, { name: videoName(file.name) }) : file;
     },
 
     async listShared(url) {
@@ -529,6 +545,8 @@ function create(opts) {
       }
 
       doCheckErrors(res);
+      const played = opts.video ? null : await video(res, url, id, true);
+      if (played) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, played);
       throw pw.error(`${opts.name} did not give a download link`);
     },
   };
@@ -550,4 +568,5 @@ return {
   fieldValue,
   setField,
   removeField,
+  json,
 };

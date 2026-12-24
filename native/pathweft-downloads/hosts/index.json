@@ -1,5 +1,5 @@
 {
- "revision": 7,
+ "revision": 9,
  "files": [
   {
    "path": "1fichier.js",
@@ -35,31 +35,35 @@
   },
   {
    "path": "xfilesharing.js",
-   "sha256": "ff785ec7c477ad4b47106526d9fb4d4bfbf0a6282191fb2ada2fb999433ee34a"
+   "sha256": "102539193a2fd48ca131edf2b46cc8e3f292bddbbac8cc5f53015154cd7c5513"
   },
   {
    "path": "yetishare.js",
-   "sha256": "9bdc08fb6114a40941e12752684203e91a57389c1e7da814af6077a382735dcc"
+   "sha256": "34480faf4a5446fcef51215cbd60befa2f22f673d593a5bc4438910aa228d3d4"
   },
   {
    "path": "lib/family.js",
-   "sha256": "197cda17fbcf417b39074c815ff6022454acc1d80a047e35a28cc9b7bb7f7040"
+   "sha256": "eafa990653092cca5f9dc4c22c0e7005157bec69da46b1674ed7d1a1c24abff9"
   },
   {
    "path": "lib/xfs-rules-files.js",
-   "sha256": "0e356a65e9797ffcd9c0f5ad407f680472f31a8d754f5b38839a7875d8a5c173"
+   "sha256": "4f6cb534414217d1c78bb6ab73bf7463da8443cd6f1f500f6e982d8fe48c5877"
+  },
+  {
+   "path": "lib/xfs-rules-files2.js",
+   "sha256": "61506902ddbf2317b210a5afb8a6da1c4bfc15bdaf8cbff76fe09035bb0c3e4f"
   },
   {
    "path": "lib/xfs-rules-video.js",
-   "sha256": "8665d19011a465ed71d81a18cfbcee73d0c9c9cc633a11130fd7c0e84e72bcda"
+   "sha256": "f24bcda98bfb06f408702613c45d7b021c34a8ddae268c8ce7c7294dac6d3c49"
   },
   {
    "path": "lib/xfs-video.js",
-   "sha256": "4a639c2f9c2b29720cefd422973492325d2410f16ce952c085391342d5a45773"
+   "sha256": "73ee54bdb245e8250283d5844bb3f44a1ba6c3dd2ccca5d58fb399f55a7a6969"
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "bf8737dcb414cd98a1d2671d0ecc72d0e9433c0abc928a73ee9b1c82549190b7"
+   "sha256": "d12b741ad76fc5ac47442ce5b48e129a0df70e5f9754c621ddd407b744dc431e"
   },
   {
    "path": "lib/yeti-rules.js",

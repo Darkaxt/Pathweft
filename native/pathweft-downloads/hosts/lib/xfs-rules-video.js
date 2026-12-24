@@ -72,6 +72,17 @@ return {
     },
   },
 
+  "cloudvideo.tv": {
+    embed: true,
+    isOffline(res, base) {
+      return /class="error-title">\s*404|>\s*You may have mistyped the address/i.test(res.text ?? "") || base(res);
+    },
+    checkErrors(res, base) {
+      if (/>\s*Index page here/i.test(res.text ?? "")) throw pw.retry(300, "Video is still being encoded or broken");
+      base(res);
+    },
+  },
+
   "darkibox.com": {
     scanInfo(html, url, id, base) {
       const m = html.match(/<h3 [^>]*>\s*Download\s*([^<]*?)\s*<\/h\d+>/i)?.[1];
@@ -134,18 +145,7 @@ return {
       const pr = await pw.get(pw.url(pass, res.url).href, { headers: { Referer: res.url, "X-Requested-With": "XMLHttpRequest" } });
       const baseUrl = String(pr.text ?? "").trim();
       if (!/^https?:\/\//i.test(baseUrl)) throw pw.error("dood.re did not give a download link");
-      return { url: `${baseUrl}0123456789?token=${tok}&expiry=${Date.now()}`, headers: { Referer: res.url }, connections: 2, name: info.name };
-    },
-  },
-
-  "drop.download": {
-    scanInfo(html, url, id, base) {
-      if (base.size) return base;
-      const sz = html.match(/\(\s*(\d+(?:\.\d+)?(?: |&nbsp;)?(?:KB|MB|GB|B))/i)?.[1];
-      return { name: base.name, size: sz ? pw.size(pw.unescape(sz)) : null };
-    },
-    isOffline(res, base) {
-      return />\s*Not allowed/i.test(res.text ?? "") || base(res);
+      return { url: `${baseUrl}?token=${tok}&expiry=${Date.now()}`, headers: { Referer: res.url }, connections: 2, name: info.name };
     },
   },
 
@@ -175,6 +175,7 @@ return {
       if (!id) throw pw.gone();
       let res = await pw.get(url.href);
       if (this.isOffline(res, () => res.gone)) throw pw.gone();
+      this.checkErrors(res, () => {});
       const info = this.scanInfo(res.text, url, id, { name: null, size: null });
       if (!res.url.includes(`/download/${id}`)) {
         if (!res.url.includes(`/d/${id}`)) res = await pw.get(`${url.origin}/d/${id}`, { headers: { Referer: res.url } });
@@ -191,6 +192,7 @@ return {
   },
 
   "gamovideo.com": {
+    noSize: true,
     fuid(url, base) {
       return url.path.match(/^\/(?:embed-)?([a-z0-9]{12,})(?:\/|$)/i)?.[1] ?? base(url);
     },
@@ -311,6 +313,7 @@ return {
   },
 
   "myqloud.org": {
+    noSize: true,
     isPremiumOnly(res, base) {
       return />\s*Only Premium users can download files/i.test(res.text ?? "") || base(res);
     },
@@ -353,9 +356,7 @@ return {
   },
 
   "savefiles.com": {
-    scanInfo(html, url, id, base) {
-      return { name: base.name, size: null };
-    },
+    noSize: true,
     checkErrors(res, base) {
       base(res);
       const err = res.text?.match(/class="alert alert-danger">([^<]+)</i)?.[1];
@@ -423,6 +424,7 @@ return {
   },
 
   "streamwish.com": {
+    noSize: true,
     noReport: true,
     officialPrefix: "f",
     fuid(url, base) {
@@ -457,6 +459,7 @@ return {
   },
 
   "supervideo.cc": {
+    noSize: true,
     officialWait: 2,
     fuid(url, base) {
       return url.path.match(/^\/(?:d|e|v)\/([a-z0-9]{12})/i)?.[1] ?? base(url);
@@ -474,17 +477,19 @@ return {
   },
 
   "upstream.to": {
+    noSize: true,
     embed: true,
     isOffline(res, base) {
       return /\/image-404\.png"/i.test(res.text ?? "") || base(res);
     },
   },
 
-  "uqload.vc": { embed: true },
+  "uqload.vc": { embed: true, noSize: true },
 
   "vedbam.xyz": { embed: true },
 
   "vidmoly.me": {
+    noSize: true,
     embed: true,
     noReport: true,
     fuid(url, base) {
@@ -517,7 +522,7 @@ return {
     },
   },
 
-  "vidoba.org": { embed: true },
+  "vidoba.org": { embed: true, noSize: true },
 
   "vidoza.net": {
     embed: true,
