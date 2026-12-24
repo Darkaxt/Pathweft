@@ -2,7 +2,7 @@
 //! Downloads `index.json` and any changed files into a temporary directory, verifies every
 //! SHA-256 hash before writing, and swaps `<data_dir>/hosts-update` atomically.
 
-use super::load::{built_in_file, built_in_revision, revision};
+use super::load::{built_in_file, current_revision, revision};
 use crate::resolver::web::{Req, Web};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -86,7 +86,7 @@ pub async fn update_hosts(
         .map_err(|_| "Host updates index.json could not be read".to_string())?;
 
     let target_dir = data_dir.join("hosts-update");
-    let there = std::fs::read(target_dir.join("index.json")).map_or(0, |b| revision(&b)).max(built_in_revision());
+    let there = current_revision(data_dir);
     if revision(&index_resp.body) <= there {
         return Ok(UpdateSummary { updated: 0, total: index.files.len() });
     }

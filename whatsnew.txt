@@ -4,6 +4,7 @@
 ## 1.1.279 | 2026-12-25 | Resume works on failed downloads
 - **Resume and Resume all start failed downloads again.** A link that has expired is asked for anew, with its CAPTCHA where the site has one, and the part already downloaded is kept.
 - After a restart of Pathweft or the PC, a download whose address has expired gets a new one by itself.
+- Downloads that failed at a site start once more by themselves after an update with corrected site files, this one included. Answer the CAPTCHAs that appear.
 - With several downloads selected, one that cannot be resumed is named and the others still go on.
 
 ## 1.1.278 | 2026-12-25 | A light bulb for your ambient lights

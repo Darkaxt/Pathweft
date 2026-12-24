@@ -638,6 +638,28 @@ impl Links {
 /// next to nothing with it is not asked without end.
 const ENOUGH: u64 = 8 << 20;
 
+impl Store {
+    /// DL-34: what failed at a site is tried once more when the site files are newer than those it failed with. How many that is.
+    pub(super) fn newer_hosts(&mut self, revision: u64) -> usize {
+        if revision <= self.hosts {
+            return 0;
+        }
+        self.hosts = revision;
+        let failed = self.jobs.iter_mut().filter(|j| j.step == Step::Failed && matches!(j.work, Work::File { source: Source::Host { .. } }));
+        failed.map(Job::anew).count()
+    }
+}
+
+impl Job {
+    /// A failed one starts from the beginning.
+    pub(super) fn anew(&mut self) {
+        self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
+        (self.after, self.tries, self.since) = (0, 0, now());
+        self.unresolved.clear();
+        self.note.clear();
+    }
+}
+
 impl Handed {
     /// DL-34: addresses rarely outlive a restart, so each start of the service may ask once more.
     pub(super) fn after_a_start(&mut self) {
@@ -772,6 +794,17 @@ mod tests {
         h.after_a_start();
         assert!(h.may_refresh(0) && !h.settled());
         assert_eq!((done(&json!({ "completedLength": "42" })), done(&json!({}))), (42, 0));
+    }
+
+    #[test]
+    fn newer_site_files_start_failed_downloads_once() {
+        let failed = |id: &str| Job { id: id.into(), step: Step::Failed, note: "Wrong CAPTCHA".into(), tries: 1, ..a_job() };
+        let torbox = Job { work: Work::File { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 } }, ..failed("job-2") };
+        let mut s = Store { jobs: vec![failed("job-1"), torbox, Job { paused: true, ..a_job() }], hosts: 14, ..Default::default() };
+        assert_eq!(s.newer_hosts(16), 1);
+        assert!(s.jobs[0].step == Step::Waiting && s.jobs[0].note.is_empty() && s.jobs[0].tries == 0 && s.jobs[1].step == Step::Failed && s.jobs[2].paused);
+        s.jobs[0].step = Step::Failed;
+        assert_eq!((s.newer_hosts(16), s.newer_hosts(15), s.hosts), (0, 0, 16));
     }
 
     #[test]

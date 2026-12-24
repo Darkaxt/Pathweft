@@ -169,6 +169,11 @@ pub fn revision(index: &[u8]) -> u64 {
     serde_json::from_slice::<serde_json::Value>(index).ok().and_then(|v| v["revision"].as_u64()).unwrap_or(0)
 }
 
+/// The revision of the site files in use: the built-in ones or a newer update.
+pub fn current_revision(data_dir: &Path) -> u64 {
+    std::fs::read(data_dir.join("hosts-update").join("index.json")).map_or(0, |b| revision(&b)).max(built_in_revision())
+}
+
 pub fn built_in_revision() -> u64 {
     EMBEDDED_HOSTS.get_file("index.json").map_or(0, |f| revision(f.contents()))
 }

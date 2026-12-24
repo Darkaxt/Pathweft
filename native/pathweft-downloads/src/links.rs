@@ -161,6 +161,9 @@ struct Store {
     jobs: Vec<Job>,
     #[serde(default)]
     downloads: BTreeMap<String, Handed>,
+    /// The revision of the site files its failures were met with.
+    #[serde(default)]
+    hosts: u64,
 }
 
 pub struct Links {
@@ -234,6 +237,10 @@ impl Links {
             Err(_) => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
+        let again = store.newer_hosts(crate::resolver::ext::load::current_revision(downloads_dir));
+        if again > 0 {
+            tracing::info!("Newer site files: {again} failed downloads are asked for again");
+        }
         let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
         links.share_owned();
         Arc::new(links)
@@ -595,15 +602,11 @@ impl Links {
             j.paused = paused;
             if paused {
                 paused_ids.push(j.id.clone());
+            } else if j.step == Step::Failed {
+                j.anew();
             } else {
-                j.after = 0;
-                j.tries = 0;
+                (j.after, j.tries) = (0, 0);
                 j.unresolved.clear();
-                if j.step == Step::Failed {
-                    j.step = if j.remote.is_some() { Step::Fetching } else { Step::Waiting };
-                    j.since = now();
-                    j.note.clear();
-                }
             }
             changed += 1;
         }
@@ -973,7 +976,7 @@ mod tests {
     fn the_store_keeps_no_password() {
         let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, password: Some("secret".into()) };
-        let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]) }).unwrap();
+        let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1 }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();
         assert_eq!((back.jobs[0].step, back.jobs[0].remote, back.downloads["g1"].refreshed), (Step::Adding, Some(3), true));
