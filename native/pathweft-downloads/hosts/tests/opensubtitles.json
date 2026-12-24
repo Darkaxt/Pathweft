@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.opensubtitles.org/en/subtitles/123456/sample-movie", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.opensubtitles.org/en/subtitles/123456/sample-movie",
+    "web": [{ "method": "GET", "url": "https://www.opensubtitles.org/subtitles/123456/sample-movie", "text": "<a href=\"/en/download/sub/123456\"><span itemprop=\"name\">Sample Movie</span></a> 4096 Bytes" }],
+    "result": { "files": [{ "name": "123456_Sample Movie.zip", "size": 4096, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.opensubtitles.org/en/subtitles/123456/sample-movie",
+    "web": [
+      { "method": "GET", "url": "https://www.opensubtitles.org/subtitles/123456/sample-movie", "text": "<a href=\"/en/download/sub/123456\"><span itemprop=\"name\">Sample Movie</span></a> 4096 Bytes" },
+      { "method": "GET", "url": "https://dl.opensubtitles.org/en/download/sub/123456", "status": 200 }
+    ],
+    "result": { "url": "https://dl.opensubtitles.org/en/download/sub/123456", "name": "123456_Sample Movie.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.opensubtitles.org/en/subtitles/999999/missing",
+    "web": [{ "method": "GET", "url": "https://www.opensubtitles.org/subtitles/999999/missing", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.opensubtitles.org/en/subtitles/123456/sample-movie",
+    "web": [
+      { "method": "GET", "url": "https://www.opensubtitles.org/subtitles/123456/sample-movie", "text": "<html><body>Other</body></html>" },
+      { "method": "GET", "url": "https://dl.opensubtitles.org/en/download/sub/123456", "status": 403 }
+    ],
+    "error": { "kind": "error", "text": "opensubtitles.org did not answer as expected" } }
+]

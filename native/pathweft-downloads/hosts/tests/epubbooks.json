@@ -1,0 +1,14 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.epubbooks.com/downloads/12345", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.epubbooks.com/downloads/12345",
+    "result": { "files": [{ "name": "12345.epub", "size": null, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.epubbooks.com/downloads/12345",
+    "web": [{ "method": "POST", "url": "https://www.epubbooks.com/downloads", "text": "{\"id\":98765}" }],
+    "result": { "url": "https://www.epubbooks.com/downloads/98765/file", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.epubbooks.com/downloads/99999",
+    "web": [{ "method": "POST", "url": "https://www.epubbooks.com/downloads", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.epubbooks.com/downloads/12345",
+    "web": [{ "method": "POST", "url": "https://www.epubbooks.com/downloads", "text": "<html><body>Other</body></html>" }],
+    "error": { "kind": "error", "text": "epubbooks.com did not answer as expected" } }
+]

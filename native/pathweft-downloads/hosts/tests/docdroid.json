@@ -1,0 +1,99 @@
+[
+ {
+  "name": "takes",
+  "call": "takes",
+  "url": "https://www.docdroid.net/abc123/sample-pdf",
+  "result": true
+ },
+ {
+  "name": "list",
+  "call": "list",
+  "url": "https://www.docdroid.net/abc123/sample-pdf",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.docdroid.net/api/document/abc123",
+    "text": "{\"data\":{\"filename\":\"sample.pdf\",\"allow_download\":true}}"
+   }
+  ],
+  "result": {
+   "files": [
+    {
+     "name": "sample.pdf",
+     "size": null,
+     "gone": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "direct",
+  "call": "direct",
+  "url": "https://www.docdroid.net/abc123/sample-pdf",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.docdroid.net/api/document/abc123",
+    "text": "{\"data\":{\"filename\":\"sample.pdf\",\"allow_download\":true,\"links\":[{\"rel\":\"download\",\"uri\":\"https://www.docdroid.net/file/download/abc123/sample.pdf\"}]}}"
+   }
+  ],
+  "result": {
+   "url": "https://www.docdroid.net/file/download/abc123/sample.pdf",
+   "name": "sample.pdf",
+   "connections": 2
+  }
+ },
+ {
+  "name": "gone",
+  "call": "direct",
+  "url": "https://www.docdroid.net/missing1",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.docdroid.net/api/document/missing1",
+    "status": 404
+   }
+  ],
+  "error": {
+   "kind": "gone"
+  }
+ },
+ {
+  "name": "unknown",
+  "call": "direct",
+  "url": "https://www.docdroid.net/abc123",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.docdroid.net/api/document/abc123",
+    "text": "<html><body>Other</body></html>"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "docdroid.net did not answer as expected"
+  }
+ },
+ {
+  "name": "an ordinary page is not a file: login",
+  "call": "takes",
+  "url": "https://www.docdroid.net/login",
+  "result": false
+ },
+ {
+  "name": "download switched off by its owner",
+  "call": "direct",
+  "url": "https://www.docdroid.net/abc123X",
+  "web": [
+   {
+    "method": "GET",
+    "url": "https://www.docdroid.net/api/document/abc123X",
+    "text": "{\"data\":{\"filename\":\"a.pdf\",\"allow_download\":false,\"links\":[{\"rel\":\"download\",\"uri\":\"https://www.docdroid.net/file/download/abc123X/a.pdf\"}]}}"
+   }
+  ],
+  "error": {
+   "kind": "error",
+   "text": "This document is not downloadable"
+  }
+ }
+]

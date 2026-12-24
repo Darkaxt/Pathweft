@@ -1,0 +1,21 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://webshare.cz/#/file/abc123def4/sample-zip", "result": true },
+  { "name": "list", "call": "list", "url": "https://webshare.cz/#/file/abc123def4/sample-zip",
+    "web": [{ "method": "POST", "url": "https://webshare.cz/api/file_info/", "text": "<response><status>OK</status><name>sample.zip</name><size>1048576</size><password>0</password></response>" }],
+    "result": { "files": [{ "name": "sample.zip", "size": 1048576, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://webshare.cz/#/file/abc123def4/sample-zip",
+    "web": [
+      { "method": "POST", "url": "https://webshare.cz/api/file_info/", "text": "<response><status>OK</status><name>sample.zip</name><size>1048576</size><password>0</password></response>" },
+      { "method": "POST", "url": "https://webshare.cz/api/file_link/", "text": "<response><status>OK</status><link>https://dl.webshare.cz/sample.zip</link></response>" }
+    ],
+    "result": { "url": "https://dl.webshare.cz/sample.zip", "name": "sample.zip", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://webshare.cz/#/file/missing123",
+    "web": [{ "method": "POST", "url": "https://webshare.cz/api/file_info/", "text": "<response><status>FATAL</status><code>FILE_INFO_FATAL_1</code><message>File not found.</message></response>" }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://webshare.cz/#/file/abc123def4/sample-zip",
+    "web": [
+      { "method": "POST", "url": "https://webshare.cz/api/file_info/", "text": "<html><body>Other</body></html>" },
+      { "method": "POST", "url": "https://webshare.cz/api/file_link/", "text": "<html><body>Other</body></html>" }
+    ],
+    "error": { "kind": "error", "text": "webshare.cz did not answer as expected" } }
+]

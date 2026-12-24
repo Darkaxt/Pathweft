@@ -1,0 +1,22 @@
+[
+  { "name": "takes", "call": "takes", "url": "https://www.old-games.com/getfile/12345", "result": true },
+  { "name": "list", "call": "list", "url": "https://www.old-games.com/getfile/12345",
+    "web": [{ "method": "GET", "url": "https://www.old-games.com/getfile/12345", "text": "<title>Retro Game (Download, 15 MB)</title>" }],
+    "result": { "files": [{ "name": "12345_Retro Game", "size": 15728640, "gone": false }] } },
+  { "name": "direct", "call": "direct", "url": "https://www.old-games.com/getfile/12345",
+    "web": [
+      { "method": "GET", "url": "https://www.old-games.com/getfile/12345", "text": "<title>Retro Game (Download, 15 MB)</title>" },
+      { "method": "GET", "url": "https://www.old-games.com/getfree/12345", "text": "<script>var count = 5;</script><a href=\"https://dl1.old-games.com/files/retro.zip\">DOWNLOAD</a>" }
+    ],
+    "waits": [5],
+    "result": { "url": "https://dl1.old-games.com/files/retro.zip", "name": "12345_Retro Game", "connections": 1 } },
+  { "name": "gone", "call": "direct", "url": "https://www.old-games.com/getfile/99999",
+    "web": [{ "method": "GET", "url": "https://www.old-games.com/getfile/99999", "status": 404 }],
+    "error": { "kind": "gone" } },
+  { "name": "unknown", "call": "direct", "url": "https://www.old-games.com/getfile/12345",
+    "web": [
+      { "method": "GET", "url": "https://www.old-games.com/getfile/12345", "text": "<html><body>Other</body></html>" },
+      { "method": "GET", "url": "https://www.old-games.com/getfree/12345", "text": "<html><body>Other</body></html>" }
+    ],
+    "error": { "kind": "error", "text": "old-games.com did not answer as expected" } }
+]
