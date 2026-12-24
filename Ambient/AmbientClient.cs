@@ -162,7 +162,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
             {
                 try
                 {
-                    if (process.SessionId != session || Packages.RunningApps.ImagePath(process.Id) is not { } image) continue;
+                    if (process.SessionId != session || RunningApps.ImagePath(process.Id) is not { } image) continue;
                     if (FindRecord(Path.GetDirectoryName(image), process.Id) is { } found) return found;
                 }
                 catch (InvalidOperationException) { } // ended meanwhile
