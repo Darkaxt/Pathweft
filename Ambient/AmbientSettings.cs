@@ -26,7 +26,7 @@ internal sealed class AmbientSettings : ContentControl
     ];
     static readonly Choice[] Modes =
     [
-        new("automatic", "While a program is maximised or fullscreen"), new("indefinite", "Always"), new("expiration", "Until a time…"), new("off", "Off"),
+        new("automatic", "While a program fills the screen"), new("indefinite", "Always"), new("expiration", "Until a time…"), new("off", "Off"),
     ];
 
     readonly StackPanel page = new();
@@ -134,6 +134,7 @@ internal sealed class AmbientSettings : ContentControl
     void Pick(Panel to, string key, string label, Choice[] choices, Func<AmbientState, string> read, Action<string> chosen)
     {
         var box = new ComboBox { Width = 242, ItemsSource = choices, DisplayMemberPath = nameof(Choice.Name) };
+        box.SetResourceReference(StyleProperty, "PreviewClipCombo");
         Bind(key, box, label, s => { if (!box.IsDropDownOpen) box.SelectedItem = choices.FirstOrDefault(c => c.Id == read(s)); });
         box.SelectionChanged += (_, _) => { if (!filling && box.SelectedItem is Choice c) chosen(c.Id); };
         to.Children.Add(Row(label, box));
@@ -237,8 +238,8 @@ internal sealed class AmbientSettings : ContentControl
             (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionDuration"] = TimeSpan.FromMinutes(Math.Round(v)).ToString("hh\\:mm\\:ss")));
         Option(screenOptions, "IsConfigurationSmoothingEnabled", "Smooth changes");
         Option(screenOptions, "IsPauseWhenFullScreenEnabled", "Pause in fullscreen programs");
-        var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new(12, 5, 12, 5), Margin = new(0, 4, 0, 0) };
-        preview.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
+        preview.SetResourceReference(StyleProperty, "Tab");
         Bind("preview", preview, "Preview of a day on the screen", s => preview.Content = s.Screen.Preview ? "Stop the preview" : "Preview a day");
         preview.Click += (_, _) => Send("preview", c => c.ScreenAsync("preview"));
         screenOptions.Children.Add(preview);
