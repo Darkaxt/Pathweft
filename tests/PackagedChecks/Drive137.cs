@@ -38,20 +38,22 @@ sealed partial class PackageProbe
         Call(panelType,panel,"SetFolder",root);
         await(Task)panelType.GetField("mapping",Flags).GetValue(panel);
         await owner.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        // A read that a newer one replaced ends without a graph: wait for the last one.
+        async Task Read(){Task last;do{last=(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);await last;}while(last!=panelType.GetField("historyQuery",Flags).GetValue(panel));}
         var range=(ComboBox)panelType.GetField("range",Flags).GetValue(panel);range.SelectedIndex=1;
         Call(panelType,panel,"Select",3);Call(panelType,panel,"Refresh");
         // MONITOR-36: the drive graph is read from history (the saved and in-memory samples) with its window.
-        await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);
+        await Read();
         var chart=(FrameworkElement)panelType.GetField("analysisGraph",Flags).GetValue(panel);
-        Check(((Array)chart.GetType().GetField("drive",Flags).GetValue(chart)).Length>0,
-            "Delivered Drive I/O selection wires the current device channels into its existing investigation");
+        Check(chart.GetType().GetField("drive",Flags).GetValue(chart) is Array{Length:>0},
+            "Delivered Drive I/O selection wires the current device channels into its existing investigation"+(chart.GetType().GetField("drive",Flags).GetValue(chart) is Array{Length:>0}?"":": "+panelType.GetField("historyText",Flags).GetValue(panel)));
         range.SelectedIndex=3;
-        await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);
+        await Read();
         var moment=(DateTimeOffset)Get(channels.GetValue(channels.Length-1),"Time");
         Call(chart.GetType(),chart,"ChooseMoment",moment);
-        await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);
-        Check(((Array)chart.GetType().GetField("drive",Flags).GetValue(chart)).Length>0,
-            "Delivered historical moment selection preserves both drive tracks");
+        await Read();
+        Check(chart.GetType().GetField("drive",Flags).GetValue(chart) is Array{Length:>0},
+            "Delivered historical moment selection preserves both drive tracks"+(chart.GetType().GetField("drive",Flags).GetValue(chart) is Array{Length:>0}?"":": "+panelType.GetField("historyText",Flags).GetValue(panel)));
         Call(chart.GetType(),chart,"SetDrive",channels);
         chart.Measure(new Size(820,340));chart.Arrange(new Rect(0,0,820,340));chart.UpdateLayout();
         var image=new RenderTargetBitmap(820,340,96,96,PixelFormats.Pbgra32);image.Render(chart);
