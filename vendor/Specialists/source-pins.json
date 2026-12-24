@@ -1,5 +1,5 @@
 [
-  {"id":"BouncyCastle.Cryptography","version":"2.6.2","repo":"bcgit/bc-csharp","revision":"b4f2f6ad76bcd1f11f365ee50cc7447fbce79077","license":"MIT"},
+  {"id":"BouncyCastle.Cryptography","version":"2.7.0","repo":"bcgit/bc-csharp","revision":"4007498b13582d90ee1eda5d9920c324428b98b3","license":"MIT"},
   {"id":"CsvHelper","version":"33.1.0","repo":"JoshClose/CsvHelper","revision":"5dad8b8b1d8b074f8353cfd482e939db788a8927","license":"Apache-2.0"},
   {"id":"ELFSharp","version":"2.17.3","repo":"konrad-kruczynski/elfsharp","revision":"892ddfc054939c4ffe70830bf5873d4ac8fc3b96","license":"MIT"},
   {"id":"LiteDB","version":"5.0.21","repo":"mbdavid/LiteDB","revision":"391cc9318c5be6e56cb71b3ce14b1ed9cb324763","license":"MIT"},
