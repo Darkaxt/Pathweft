@@ -241,7 +241,7 @@ async function handleCaptcha(html, form, pageUrl) {
   // Digits written into the page: the user types them like any other CAPTCHA (HOST-05)
   if (/;background:#ccc;text-align/i.test(scope) || /;background:#ccc;text-align/i.test(full)) {
     const letters = [...full.matchAll(/<span style=.position:absolute;padding-left:(\d+)px;padding-top:\d+px;.>(&#\d+;)<\/span>/gi)];
-    if (!letters.length) throw pw.error("Could not read text CAPTCHA");
+    if (!letters.length || letters.length > 16) throw pw.error("Could not read text CAPTCHA");
     letters.sort((a, b) => Number(a[1]) - Number(b[1]));
     const code = await pw.captcha({ kind: "text", text: letters.map(m => pw.unescape(m[2])).join(""), page: pageUrl });
     setField(form, "code", code);
@@ -381,7 +381,8 @@ function json(res, site) {
   try { return JSON.parse(res.text); } catch { throw pw.error(`${site} did not answer as expected`); }
 }
 
-function create(opts) {
+/** The steps of one site: the shared ones, or its own. */
+function steps(opts) {
   const domains = opts.domains ?? [];
   // What a site may do its own way (docs/DOWNLOADS-HOSTS.md, "The shared scripts"). Each gets the shared way as its last argument.
   const doFuid = url => (opts.fuid ? opts.fuid(url, fuid) : fuid(url));
@@ -425,129 +426,138 @@ function create(opts) {
     return name ? pw.unescape(name).trim() : null;
   }
 
+  return { opts, address, hostHeaders, video, submitForm, nameFromReport, fuid: doFuid, isOffline: doIsOffline, isPasswordProtected: doIsPasswordProtected, scanInfo: doScanInfo, regexWaittime: doRegexWaittime,
+    findForm1: doFindForm1, findForm2: doFindForm2, handleCaptcha: doHandleCaptcha, getDllink: doGetDllink, checkErrors: doCheckErrors };
+}
+
+/** What `list` answers for a page of one file. */
+function row(url, name, size, gone = false) {
+  return { package: null, files: [{ page: url.href, name, size, folder: [], gone }], folders: [], links: [] };
+}
+
+/** The name and size on the file's page. */
+async function listShared(site, url) {
+  const id = site.fuid(url);
+  if (!id) throw pw.gone();
+  const res = await pw.get(site.address(url, id), { headers: site.hostHeaders(url) });
+  if (isDirectDownloadResponse(res)) {
+    const name = filenameFromDisposition(res) ?? (url.parts.length >= 2 ? url.parts[1] : null);
+    const len = res.headers?.["content-length"];
+    const size = len && /^\d+$/.test(len) ? Number(len) : null;
+    return row(url, name, size);
+  }
+  if (site.isOffline(res)) {
+    return row(url, null, null, true);
+  }
+  const info = site.scanInfo(res.text, url, id);
+  if (!info.name) info.name = await site.nameFromReport(url, id);
+  return row(url, info.name, info.size);
+}
+
+/** From the file's page to its address: the steps, the wait and the CAPTCHA. */
+async function directShared(site, url, password) {
+  const { opts } = site;
+  const id = site.fuid(url);
+  if (!id) throw pw.gone();
+  const baseHeaders = site.hostHeaders(url);
+  let res = await pw.get(site.address(url, id), { headers: baseHeaders });
+
+  if (isDirectDownloadResponse(res)) {
+    return {
+      url: res.url,
+      headers: Object.assign({ Referer: url.href }, baseHeaders),
+      connections: opts.connections ?? 1,
+      name: filenameFromDisposition(res),
+    };
+  }
+
+  if (site.isOffline(res)) throw pw.gone();
+  const info = site.scanInfo(res.text, url, id);
+
+  let dllink = site.getDllink(res.text, res.url);
+  if (dllink) {
+    return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+  }
+
+  const direct = await site.video(res, url, id);
+  if (direct) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, direct);
+
+  site.checkErrors(res);
+
+  const form1 = site.findForm1(res.text);
+  if (form1) {
+    const wait1 = Number(site.regexWaittime(res.text) ?? 0);
+    if (wait1 > 0) await pw.wait(wait1, `${opts.name}: ${wait1} s`);
+    res = await site.submitForm(form1, res.url, baseHeaders);
+    if (isDirectDownloadResponse(res)) {
+      return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+    }
+    site.checkErrors(res);
+    dllink = site.getDllink(res.text, res.url);
+    if (dllink) {
+      return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+    }
+  }
+
+  let form2 = site.findForm2(res.text, res.url, id);
+  if (form2) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const waitStr = site.regexWaittime(res.text);
+      const waitSeconds = waitStr ? Number(waitStr) : 0;
+      const long = waitSeconds > 90; // an answer to a CAPTCHA lasts about two minutes
+
+      if (site.isPasswordProtected(res.text, form2)) {
+        if (!password) throw pw.password();
+        setField(form2, "password", password);
+      }
+
+      if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
+      const t0 = Date.now();
+      await site.handleCaptcha(res.text, form2, res.url);
+
+      if (waitSeconds > 0 && !long) {
+        const elapsed = Math.floor((Date.now() - t0) / 1000);
+        const remaining = waitSeconds - elapsed;
+        if (remaining > 0) await pw.wait(remaining, `${opts.name}: ${remaining} s`);
+      }
+
+      res = await site.submitForm(form2, res.url, baseHeaders);
+      if (isDirectDownloadResponse(res)) {
+        return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+      }
+      site.checkErrors(res);
+      dllink = site.getDllink(res.text, res.url);
+      if (dllink) {
+        return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+      }
+      form2 = site.findForm2(res.text, res.url, id);
+      if (!form2) break;
+    }
+  }
+
+  site.checkErrors(res);
+  const played = opts.video ? null : await site.video(res, url, id, true);
+  if (played) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, played);
+  throw pw.error(`${opts.name} did not give a download link`);
+}
+
+function create(opts) {
+  const site = steps(opts);
   return {
     id: opts.id,
     name: opts.name,
     version: opts.version ?? 1,
-    domains,
-    takes: opts.takes ?? (url => doFuid(url) !== null),
+    domains: opts.domains ?? [],
+    takes: opts.takes ?? (url => site.fuid(url) !== null),
 
     async list(url, password) {
-      return opts.list ? opts.list(url, password, () => this.listShared(url)) : this.listShared(url);
+      return opts.list ? opts.list(url, password, () => listShared(site, url)) : listShared(site, url);
     },
 
     async direct(url, password) {
-      if (!opts.direct) return this.directShared(url, password);
-      const file = await opts.direct(url, password, () => this.directShared(url, password));
+      if (!opts.direct) return directShared(site, url, password);
+      const file = await opts.direct(url, password, () => directShared(site, url, password));
       return opts.video ? Object.assign({}, file, { name: videoName(file.name) }) : file;
-    },
-
-    async listShared(url) {
-      const id = doFuid(url);
-      if (!id) throw pw.gone();
-      const res = await pw.get(address(url, id), { headers: hostHeaders(url) });
-      if (isDirectDownloadResponse(res)) {
-        const name = filenameFromDisposition(res) ?? (url.parts.length >= 2 ? url.parts[1] : null);
-        const len = res.headers?.["content-length"];
-        const size = len && /^\d+$/.test(len) ? Number(len) : null;
-        return { package: null, files: [{ page: url.href, name, size, folder: [], gone: false }], folders: [], links: [] };
-      }
-      if (doIsOffline(res)) {
-        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-      }
-      const info = doScanInfo(res.text, url, id);
-      if (!info.name) info.name = await nameFromReport(url, id);
-      return {
-        package: null,
-        files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }],
-        folders: [],
-        links: [],
-      };
-    },
-
-    async directShared(url, password) {
-      const id = doFuid(url);
-      if (!id) throw pw.gone();
-      const baseHeaders = hostHeaders(url);
-      let res = await pw.get(address(url, id), { headers: baseHeaders });
-
-      if (isDirectDownloadResponse(res)) {
-        return {
-          url: res.url,
-          headers: Object.assign({ Referer: url.href }, baseHeaders),
-          connections: opts.connections ?? 1,
-          name: filenameFromDisposition(res),
-        };
-      }
-
-      if (doIsOffline(res)) throw pw.gone();
-      const info = doScanInfo(res.text, url, id);
-
-      let dllink = doGetDllink(res.text, res.url);
-      if (dllink) {
-        return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
-      }
-
-      const direct = await video(res, url, id);
-      if (direct) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, direct);
-
-      doCheckErrors(res);
-
-      const form1 = doFindForm1(res.text);
-      if (form1) {
-        const wait1 = Number(doRegexWaittime(res.text) ?? 0);
-        if (wait1 > 0) await pw.wait(wait1, `${opts.name}: ${wait1} s`);
-        res = await submitForm(form1, res.url, baseHeaders);
-        if (isDirectDownloadResponse(res)) {
-          return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
-        }
-        doCheckErrors(res);
-        dllink = doGetDllink(res.text, res.url);
-        if (dllink) {
-          return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
-        }
-      }
-
-      let form2 = doFindForm2(res.text, res.url, id);
-      if (form2) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const waitStr = doRegexWaittime(res.text);
-          const waitSeconds = waitStr ? Number(waitStr) : 0;
-          const long = waitSeconds > 90; // an answer to a CAPTCHA lasts about two minutes
-
-          if (doIsPasswordProtected(res.text, form2)) {
-            if (!password) throw pw.password();
-            setField(form2, "password", password);
-          }
-
-          if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
-          const t0 = Date.now();
-          await doHandleCaptcha(res.text, form2, res.url);
-
-          if (waitSeconds > 0 && !long) {
-            const elapsed = Math.floor((Date.now() - t0) / 1000);
-            const remaining = waitSeconds - elapsed;
-            if (remaining > 0) await pw.wait(remaining, `${opts.name}: ${remaining} s`);
-          }
-
-          res = await submitForm(form2, res.url, baseHeaders);
-          if (isDirectDownloadResponse(res)) {
-            return { url: res.url, headers: Object.assign({ Referer: url.href }, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
-          }
-          doCheckErrors(res);
-          dllink = doGetDllink(res.text, res.url);
-          if (dllink) {
-            return { url: dllink, headers: Object.assign({ Referer: res.url }, baseHeaders), connections: opts.connections ?? 1, name: info.name };
-          }
-          form2 = doFindForm2(res.text, res.url, id);
-          if (!form2) break;
-        }
-      }
-
-      doCheckErrors(res);
-      const played = opts.video ? null : await video(res, url, id, true);
-      if (played) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, played);
-      throw pw.error(`${opts.name} did not give a download link`);
     },
   };
 }

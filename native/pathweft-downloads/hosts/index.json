@@ -1,5 +1,5 @@
 {
- "revision": 9,
+ "revision": 10,
  "files": [
   {
    "path": "1fichier.js",
@@ -15,7 +15,7 @@
   },
   {
    "path": "krakenfiles.js",
-   "sha256": "5a66455d1f077fd638adcc6458e3bd54d1344b7cce77a02486edaff4602aa4a2"
+   "sha256": "61e43d3c9065d232c67ffbc1b062740f0a5c7ca7217a118e0af0ba46642c6e61"
   },
   {
    "path": "multiup.js",
@@ -23,27 +23,27 @@
   },
   {
    "path": "sendspace.js",
-   "sha256": "b4b8dd0ed990b23e786fb023b11bcca7ccf00c6290cc9c37afd20f9012bdd83b"
+   "sha256": "0e85a7cb97bfb0158bd467a9932957a819e4b31e4a06d896b6190d541334bef9"
   },
   {
    "path": "ufile.js",
-   "sha256": "f2ad988db9c2c74a74c691d6997300208a9f7a950e4fe45e58dea804c2626ea9"
+   "sha256": "38e44b51eeb0e7776a098ce1f90a34bf80482bb1206e8ca54638f08ebcce353e"
   },
   {
    "path": "vikingfile.js",
-   "sha256": "148950ea8e7a0e6aa0e1407d997ad3cdf5ea9aec134168bac27273602b75384c"
+   "sha256": "36113d6b7aadfec05e571add7902fca2059e51a6916a6ff7f79dddafc19e5a94"
   },
   {
    "path": "xfilesharing.js",
-   "sha256": "102539193a2fd48ca131edf2b46cc8e3f292bddbbac8cc5f53015154cd7c5513"
+   "sha256": "c1b7ce9570d8978b7a744a450e195df91fd51ee2c528509b2aeb1ed72e12db3f"
   },
   {
    "path": "yetishare.js",
-   "sha256": "34480faf4a5446fcef51215cbd60befa2f22f673d593a5bc4438910aa228d3d4"
+   "sha256": "816ec0fbcd5a5d5aa3abb2ac14fc2a1c112834ceb2bd6f73914df0e8311c8372"
   },
   {
    "path": "lib/family.js",
-   "sha256": "eafa990653092cca5f9dc4c22c0e7005157bec69da46b1674ed7d1a1c24abff9"
+   "sha256": "172e13550ddd9c721ddc4efb74722eab02ed389f335d6690b83644731d98413f"
   },
   {
    "path": "lib/xfs-rules-files.js",
@@ -63,15 +63,15 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "d12b741ad76fc5ac47442ce5b48e129a0df70e5f9754c621ddd407b744dc431e"
+   "sha256": "3f9aac4c9ed9dbe00ea44c89c57dfc17e348995cce6f35384dc104a508c4a67c"
   },
   {
    "path": "lib/yeti-rules.js",
-   "sha256": "0e93e38d4aee80d8a40dcf891458ab3e0196e0db92680593ed006996d318678a"
+   "sha256": "d6a39f10162b437d8005d88d6fb655b55b6340ba03913ab30f4fdbc4d85c12ba"
   },
   {
    "path": "lib/yeti.js",
-   "sha256": "7726d6f9e3d204d2480068dee8815a6441491d526d8996b9c914a542f53bbc4f"
+   "sha256": "90aae177ff18c55410053e5e6136488c42682c31da2c0461f3daf64bc9161a8f"
   }
  ]
 }

@@ -91,5 +91,8 @@
       }
     ],
     "error": { "kind": "retry", "seconds": 5401 }
-  }
+  },
+  {"name": "an unknown page is not a missing file", "call": "list", "url": "https://www.sendspace.com/file/abc123", "web": [{"method": "GET", "url": "https://www.sendspace.com/file/abc123", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "result": {"files": [{"page": "https://www.sendspace.com/file/abc123", "name": null, "gone": false}]}},
+  {"name": "an unknown page says so", "call": "direct", "url": "https://www.sendspace.com/file/abc123", "web": [{"method": "GET", "url": "https://www.sendspace.com/file/abc123", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "error": {"kind": "error", "text": "Sendspace did not answer as expected"}},
+  {"name": "a server error is tried again", "call": "direct", "url": "https://www.sendspace.com/file/abc123", "web": [{"method": "GET", "url": "https://www.sendspace.com/file/abc123", "status": 502, "text": ""}], "error": {"kind": "retry", "seconds": 300}}
 ]

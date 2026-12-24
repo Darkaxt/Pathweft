@@ -15,6 +15,11 @@ function parseJson(text) {
   return data;
 }
 
+/** An answer about this file; for a file that is not there the site gives an empty list. */
+function isFile(data, id) {
+  return !!data && !Array.isArray(data) && String(data.hash ?? "").toLowerCase() === id.toLowerCase();
+}
+
 host({
   id: "krakenfiles",
   name: "KrakenFiles",
@@ -33,8 +38,8 @@ host({
       return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
     }
     const data = parseJson(res.text);
-    if (!data || Array.isArray(data) || String(data.hash ?? "").toLowerCase() !== id.toLowerCase()) {
-      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
+    if (!isFile(data, id)) {
+      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: Array.isArray(data) }], folders: [], links: [] };
     }
     const name = data.title ? pw.unescape(String(data.title)).trim() : null;
     const size = data.size ? pw.size(String(data.size)) : null;
@@ -47,7 +52,8 @@ host({
     const infoRes = await pw.get(`https://krakenfiles.com/json/${id}`);
     if (infoRes.gone) throw pw.gone();
     const info = parseJson(infoRes.text);
-    if (!info || Array.isArray(info) || String(info.hash ?? "").toLowerCase() !== id.toLowerCase()) throw pw.gone();
+    if (Array.isArray(info)) throw pw.gone();
+    if (!isFile(info, id)) throw pw.error("KrakenFiles did not answer as expected");
     const name = info.title ? pw.unescape(String(info.title)).trim() : null;
 
     const pageRes = await pw.get(url.href);

@@ -89,7 +89,7 @@ host({
       const cd = res.headers?.["content-disposition"] ?? "";
       const ct = (res.headers?.["content-type"] ?? "").toLowerCase();
       if (res.gone || (!/attachment/i.test(cd) && ct.includes("text/html"))) {
-        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
+        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: res.gone }], folders: [], links: [] };
       }
       const m = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
       const len = res.headers?.["content-length"];
@@ -108,9 +108,6 @@ host({
       return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: false }], folders: [], links: [] };
     }
     const info = parseInfo(res.text);
-    if (!info.name) {
-      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-    }
     return { package: null, files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }], folders: [], links: [] };
   },
 
@@ -122,6 +119,7 @@ host({
     }
     let res = await pw.get(target, { headers: { "User-Agent": UA } });
     if (res.gone || isOfflineHtml(res.text)) throw pw.gone();
+    if (res.status >= 500) throw pw.retry(300, `Server error ${res.status}`);
 
     const secForm = findSecurityForm(res.text);
     if (secForm) {
@@ -154,7 +152,7 @@ host({
       res.text.match(/<a id="download_button" href="(https?:\/\/[^"]+)"/i)?.[1] ??
       res.text.match(/"(https?:\/\/fs\d+n\d+\.sendspace\.com\/dl\/[a-z0-9]+\/[a-z0-9]+\/[a-z0-9]+\/[^"]+)"/i)?.[1] ??
       null;
-    if (!dllink) throw pw.error("Sendspace did not give a download link");
+    if (!dllink) throw pw.error(info.name ? "Sendspace did not give a download link" : "Sendspace did not answer as expected");
     return { url: pw.unescape(dllink), headers: { "User-Agent": UA, Referer: res.url }, connections: 1, name: info.name };
   },
 });

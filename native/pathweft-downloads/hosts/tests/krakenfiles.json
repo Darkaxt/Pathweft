@@ -102,5 +102,7 @@
     ],
     "captchas": [{ "kind": "turnstile", "siteKey": "KF_TS_KEY" }],
     "error": { "kind": "error", "text": "Wrong CAPTCHA" }
-  }
+  },
+  {"name": "another answer is not a missing file", "call": "list", "url": "https://krakenfiles.com/view/abc123def4/file.html", "web": [{"method": "GET", "url": "https://krakenfiles.com/json/abc123def4", "status": 200, "text": "{\"title\":\"x\"}"}], "result": {"files": [{"page": "https://krakenfiles.com/view/abc123def4/file.html", "name": null, "gone": false}]}},
+  {"name": "another answer says so", "call": "direct", "url": "https://krakenfiles.com/view/abc123def4/file.html", "web": [{"method": "GET", "url": "https://krakenfiles.com/json/abc123def4", "status": 200, "text": "{\"title\":\"x\"}"}], "error": {"kind": "error", "text": "KrakenFiles did not answer as expected"}}
 ]

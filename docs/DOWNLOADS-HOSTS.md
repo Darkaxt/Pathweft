@@ -69,7 +69,9 @@ host({
 
 Members of `lib/xfs.js`: `fuid(url, base)`, `address(url, id)`, `headers(url)`, `takes(url)`, `list(url, password, base)`, `direct(url, password, base)`, `scanInfo(html, url, id, base)` (`base` is the shared result), `isOffline(res, base)`, `isPremiumOnly(res, base)`, `checkErrors(res, base)`, `regexWaittime(html, base)`, `isPasswordProtected(html, form, base)`, `findFormDownload1(html, base)`, `findFormDownload2(html, url, id, base)`, `handleCaptcha(html, form, pageUrl, base)`, `getDllink(html, currentUrl, base)`, `noReport: true` (the site has no "report this file" page to read a name from), `noSize: true` (the page shows a size that is not the file's). For `video: true` also `videoLink(html, address)` (the address in the player), `officialVideo(res, url, id, site)` (the site's own download step), `embed: true` (the player is on `/embed-<id>.html`), `noEmbedReferer`, `officialWait` (seconds) and `officialPrefix`.
 
-Members of `lib/yeti.js`: `fuid`, `headers`, `scanInfo`, `isOffline`, `checkErrors`, `regexWaittime`, `getContinueLink(html, address, base)`, `beforeCaptchaSubmit(html, form)`, `postRequest(res, headers)`, `infoPage: false` (the site has no `~i` page), `fileDetailsPath` and `noReferer`.
+Members of `lib/yeti.js`: `fuid`, `headers`, `scanInfo`, `isFilePage(res, continueLink, base)` (the page leads to a file), `checkErrors`, `regexWaittime`, `getContinueLink(html, address, base)`, `postRequest(res, headers)`, `infoPage: false` (the site has no `~i` page), `fileDetailsPath` and `noReferer`.
+
+A file counts as gone only when the site says so: 404 or 410, its error address, or its own words. A server error is tried again and any other page ends in "<site> did not answer as expected", where JDownloader takes such a page for a missing file (HOST-11).
 
 ## Tests
 

@@ -36,9 +36,6 @@ host({
       return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
     }
     const info = parseInfo(res.text);
-    if (!info.name && !info.size && !/class="download"/i.test(res.text)) {
-      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-    }
     return { package: null, files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }], folders: [], links: [] };
   },
 
@@ -48,7 +45,8 @@ host({
     const res = await pw.get(url.href);
     if (isOffline(res)) throw pw.gone();
     const info = parseInfo(res.text);
-    if (!info.name && !info.size && !/class="download"/i.test(res.text)) throw pw.gone();
+    if (res.status >= 500) throw pw.retry(300, `Server error ${res.status}`);
+    if (!info.name && !info.size && !/class="download"/i.test(res.text)) throw pw.error("Ufile did not answer as expected");
 
     if (/>\s*Premium Access Only/i.test(res.text)) {
       if (/The hosting period for this file has now expired,\s*only paid users can download it/i.test(res.text)) {

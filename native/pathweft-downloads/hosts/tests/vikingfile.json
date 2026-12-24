@@ -71,5 +71,9 @@
       "name": "sample.zip",
       "connections": 8
     }
-  }
+  },
+  {"name": "a page instead of the answer is not a missing file", "call": "list", "url": "https://vikingfile.com/f/AbCdEf1234", "web": [{"method": "POST", "url": "https://vikingfile.com/api/check-file", "status": 502, "text": "<html>"}], "result": {"files": [{"page": "https://vikingfile.com/f/AbCdEf1234", "name": null, "gone": false}]}},
+  {"name": "another answer is not a missing file", "call": "list", "url": "https://vikingfile.com/f/AbCdEf1234", "web": [{"method": "POST", "url": "https://vikingfile.com/api/check-file", "status": 200, "text": "{\"error\":\"busy\"}"}], "result": {"files": [{"page": "https://vikingfile.com/f/AbCdEf1234", "name": null, "gone": false}]}},
+  {"name": "an unknown page says so", "call": "direct", "url": "https://vikingfile.com/f/AbCdEf1234", "web": [{"method": "GET", "url": "https://vikingfile.com/f/AbCdEf1234", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "error": {"kind": "error", "text": "VikingFile did not answer as expected"}},
+  {"name": "a server error is tried again", "call": "direct", "url": "https://vikingfile.com/f/AbCdEf1234", "web": [{"method": "GET", "url": "https://vikingfile.com/f/AbCdEf1234", "status": 502, "text": ""}], "error": {"kind": "retry", "seconds": 300}}
 ]

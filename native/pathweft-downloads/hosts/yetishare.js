@@ -50,7 +50,7 @@ const SITES = [
   ["qqupload.com"],
   ["rapidshare.io", { connections: 8 }],
   ["rapidstone.com"],
-  ["sbupload.com usersdownload.com", { connections: 8 }],
+  ["sbupload.com", { connections: 8 }],
   ["shareplace.org", { old: "shareplace.com" }],
   ["sharewith.click"],
   ["sharing.wtf filesharing.io", { old: "dirrtyshar.es" }],

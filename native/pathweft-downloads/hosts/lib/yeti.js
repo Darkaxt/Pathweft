@@ -1,6 +1,8 @@
 // Shared YetiShare helper. After JDownloader's YetiShareCore.java (https://jdownloader.org).
 
-const RESERVED_PATHS = /^(?:folder|shared|account|upgrade|faq|register)$/i;
+const RESERVED_PATHS = /^(?:folder|shared|account|upgrade|faq|register|login|terms|contact|index|error)$/i;
+
+const GONE_TEXTS = "File not found|File has been removed|Archivo se ha eliminado|Nie znaleziono pliku|Plik został usunięty|Dosya bulunamadı|Dosya kaldırıldı|Fichier introuvable";
 
 function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -205,7 +207,7 @@ function checkErrors(res) {
   const url = res?.url ?? "";
   const err = getErrorMsgURL(res);
   if (err) {
-    if (/File not found|File has been removed|Archivo se ha eliminado|Nie znaleziono pliku|Plik został usunięty|Plik nie jest publicznie|Dosya bulunamadı|Dosya kaldırıldı|Fichier introuvable/i.test(err)) {
+    if (new RegExp(`${GONE_TEXTS}|Plik nie jest publicznie`, "i").test(err)) {
       throw pw.gone();
     }
     if (/File is not publicly available|Ten plik jest za duży|Aby pobierać pliki tego rozmiaru|must register for a premium|must be a .* user to download/i.test(err)) {
@@ -246,15 +248,36 @@ function checkErrors(res) {
   if (res.status === 403) throw pw.retry(300, "Server error 403");
 }
 
-function isOfflineWebsite(res, continueLink) {
-  if (!res) return false;
-  if (res.gone) return true;
-  const html = res.text ?? "";
-  if (pw.forms(html).some(f => fieldValue(f, "filePassword") !== null)) return false;
-  const hasInternalId = /showFileInformation\((\d+)/i.test(html);
-  const isFilePage = /class="downloadPageTable(?:V2)?"|class="download-timer"/i.test(html);
-  const isErrPage = /\/(?:error|index)\.html/i.test(res.url ?? "");
-  return (!isFilePage || isErrPage) && !continueLink && !hasInternalId;
+function isErrorAddress(res) {
+  return /\/(?:error|index)\.html/i.test(res?.url ?? "");
+}
+
+/** A page that leads to a file: a download table or timer, a next step, or the file's password. */
+function isFilePage(res, continueLink) {
+  const html = res?.text ?? "";
+  if (continueLink || /showFileInformation\((\d+)/i.test(html)) return true;
+  if (pw.forms(html).some(f => fieldValue(f, "filePassword") !== null)) return true;
+  return /class="downloadPageTable(?:V2)?"|class="download-timer"/i.test(html) && !isErrorAddress(res);
+}
+
+/** The site says that the file is not there. JDownloader takes every unknown page for that; here such a page is an error (HOST-11). */
+function isOfflineWebsite(res) {
+  return res.gone || isErrorAddress(res) || new RegExp(`>\\s*(?:Error:\\s*)?(?:${GONE_TEXTS})`, "i").test(res.text ?? "");
+}
+
+function checkFilePage(site, res, continueLink) {
+  if (!res.gone && site.isFilePage(res, continueLink)) return;
+  if (isOfflineWebsite(res)) throw pw.gone();
+  if (res.status >= 500) throw pw.retry(300, `Server error ${res.status}`);
+  throw pw.error(`${site.opts.name} did not answer as expected`);
+}
+
+/** The kind of refusal a step ends in, or null. */
+function refusal(step) {
+  try { step(); return null; } catch (e) {
+    if (!e.refusal) throw e;
+    return e.refusal.kind;
+  }
 }
 
 async function handleCaptcha(html, form, pageUrl) {
@@ -288,10 +311,8 @@ async function handleCaptcha(html, form, pageUrl) {
   return false;
 }
 
-function create(opts) {
-  const domains = opts.domains ?? [];
-  const useInfoPage = opts.infoPage !== false;
-  const fileDetailsPath = opts.fileDetailsPath ?? "/account/ajax/file_details";
+/** The steps of one site: the shared ones, or its own. */
+function steps(opts) {
   const doFuid = url => (opts.fuid ? opts.fuid(url, fuid) : fuid(url));
   const hostHeaders = url => (opts.headers ? opts.headers(url) : {});
   const doScanInfo = (html, url, id, isInfo) => {
@@ -301,7 +322,7 @@ function create(opts) {
   const doGetContinueLink = (html, url) => (opts.getContinueLink ? opts.getContinueLink(html, url, () => getContinueLink(html)) : getContinueLink(html));
   const doRegexWaittime = html => (opts.regexWaittime ? opts.regexWaittime(html, regexWaittime) : regexWaittime(html));
   const doCheckErrors = res => (opts.checkErrors ? opts.checkErrors(res, checkErrors) : checkErrors(res));
-  const doIsOffline = (res, cont) => (opts.isOffline ? opts.isOffline(res, cont, isOfflineWebsite) : isOfflineWebsite(res, cont));
+  const doIsFilePage = (res, cont) => (opts.isFilePage ? opts.isFilePage(res, cont, isFilePage) : isFilePage(res, cont));
 
   async function postProcess(res, headers) {
     return opts.postRequest ? opts.postRequest(res, headers) : res;
@@ -328,159 +349,165 @@ function create(opts) {
     return opts.noReferer ? Object.assign({}, baseHeaders) : Object.assign({ Referer: referer }, baseHeaders);
   }
 
+  return { opts, hostHeaders, reqGet, reqPost, doWait, makeHeaders, fuid: doFuid, scanInfo: doScanInfo, getContinueLink: doGetContinueLink, regexWaittime: doRegexWaittime, checkErrors: doCheckErrors, isFilePage: doIsFilePage };
+}
+
+/** What `list` answers for a page of one file. */
+function row(url, name, size, gone = false) {
+  return { package: null, files: [{ page: url.href, name, size, folder: [], gone }], folders: [], links: [] };
+}
+
+/** The name and size on the info page, or on the file's own page. */
+async function list(site, url) {
+  const id = site.fuid(url);
+  if (!id) throw pw.gone();
+  const headers = site.hostHeaders(url);
+  if (site.opts.infoPage !== false) {
+    const res = await site.reqGet(`${url.origin}/${id}~i`, headers);
+    const err = getErrorMsgURL(res);
+    if (!err || !/File is not publicly available|Plik nie jest publicznie/i.test(err)) {
+      const refused = refusal(() => site.checkErrors(res));
+      if (refused) return row(url, null, null, refused === "gone");
+      if (isOfflineWebsite(res) || />\s*Status\s*:?\s*<\/[^>]*>\s*<[^>]*>\s*(?:Deleted|Usunięto|Usunięty|Silindi|Çöp)\s*<\//i.test(res.text)) {
+        return row(url, null, null, true);
+      }
+      // Sent to some other page (a login, the front page): the file's own page says more.
+      if (res.status < 500 && res.url.includes("~i")) {
+        const info = site.scanInfo(res.text, url, id, true);
+        return row(url, info.name, info.size);
+      }
+    }
+  }
+  const res = await site.reqGet(url.href, headers);
+  if (isDirectDownloadResponse(res)) {
+    const len = res.headers?.["content-length"];
+    return row(url, filenameFromDisposition(res), len && /^\d+$/.test(len) ? Number(len) : null);
+  }
+  const refused = refusal(() => {
+    site.checkErrors(res);
+    checkFilePage(site, res, site.getContinueLink(res.text, res.url));
+  });
+  if (refused) return row(url, null, null, refused === "gone");
+  const info = site.scanInfo(res.text, url, id, false);
+  return row(url, info.name, info.size);
+}
+
+/** From the file's page to its address: up to eight pages of waits and CAPTCHAs. */
+async function direct(site, url, password) {
+  const { opts } = site;
+  const detailsPath = opts.fileDetailsPath ?? "/account/ajax/file_details";
+  const id = site.fuid(url);
+  if (!id) throw pw.gone();
+  const baseHeaders = site.hostHeaders(url);
+  let res = await site.reqGet(url.href, baseHeaders);
+  if (isDirectDownloadResponse(res)) {
+    return { url: res.url, headers: site.makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) };
+  }
+  site.checkErrors(res);
+  const firstCont = site.getContinueLink(res.text, res.url);
+  checkFilePage(site, res, firstCont);
+  const info = site.scanInfo(res.text, url, id, false);
+
+  // Old YetiShare password form
+  const oldPwForm = pw.forms(res.text).find(f => fieldValue(f, "filePassword") !== null);
+  if (oldPwForm) {
+    if (!password) throw pw.password();
+    setField(oldPwForm, "filePassword", password);
+    const action = oldPwForm.action ? (pw.url(oldPwForm.action, res.url)?.href ?? res.url) : res.url;
+    res = await site.reqPost(action, oldPwForm.fields, site.makeHeaders(res.url, baseHeaders));
+    if (isDirectDownloadResponse(res)) {
+      return { url: res.url, headers: site.makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+    }
+    if (pw.forms(res.text).some(f => fieldValue(f, "filePassword") !== null)) throw pw.password();
+    site.checkErrors(res);
+  }
+
+  // Pre-download loop
+  let captchaAttempts = 0;
+  for (let page = 0; page < 8; page++) {
+    const t0 = Date.now();
+    let continueLink = null;
+    const internalId = res.text.match(/showFileInformation\((\d+)/i)?.[1];
+    if (internalId) {
+      const detailsUrl = pw.url(detailsPath, res.url)?.href ?? `${url.origin}${detailsPath}`;
+      const detailsRes = await site.reqPost(detailsUrl, [["u", internalId], ["p", "true"]], site.makeHeaders(res.url, baseHeaders));
+      let html = detailsRes.text;
+      try { const j = JSON.parse(detailsRes.text); if (j?.html) html = String(j.html); } catch { /* raw html */ }
+      const pwForm = pw.forms(html).find(f => f.id === "folderPasswordForm" || fieldValue(f, "folderPassword") !== null);
+      if (pwForm) {
+        if (!password) throw pw.password();
+        setField(pwForm, "folderPassword", password);
+        const pwAction = pwForm.action ? (pw.url(pwForm.action, res.url)?.href ?? res.url) : res.url;
+        const pwRes = await site.reqPost(pwAction, pwForm.fields, site.makeHeaders(res.url, baseHeaders));
+        let ok = false;
+        try { ok = JSON.parse(pwRes.text)?.success === true; } catch { /* ignore */ }
+        if (!ok) throw pw.password();
+        const d2 = await site.reqPost(detailsUrl, [["u", internalId], ["p", "true"]], site.makeHeaders(res.url, baseHeaders));
+        try { const j = JSON.parse(d2.text); if (j?.html) html = String(j.html); } catch { html = d2.text; }
+      }
+      res = Object.assign({}, res, { text: html });
+      continueLink = site.getContinueLink(html, res.url);
+      if (!continueLink && new RegExp(`triggerFileDownload\\(${internalId}\\b`).test(html)) {
+        const directUrl = `${url.origin}/account/direct_download/${internalId}`;
+        return { url: directUrl, headers: site.makeHeaders(res.url, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+      }
+    } else {
+      continueLink = site.getContinueLink(res.text, res.url);
+    }
+
+    const continueForm = getContinueForm(res.text, continueLink);
+    if (!continueForm && !continueLink) {
+      site.checkErrors(res);
+      if (/^https?:\/\/[^/]+\/?$/i.test(res.url)) throw pw.error("This file is only available for premium users");
+      throw pw.error(`${opts.name} did not give a download link`);
+    }
+
+    if (isDownloadlink(continueLink)) {
+      await site.doWait(res.text, t0);
+      const resolved = pw.url(continueLink, res.url)?.href ?? continueLink;
+      return { url: resolved, headers: site.makeHeaders(res.url, baseHeaders), connections: opts.connections ?? 1, name: info.name };
+    }
+
+    let didCaptcha = false;
+    if (!continueForm) {
+      await site.doWait(res.text, t0);
+      const nextUrl = pw.url(continueLink, res.url)?.href ?? continueLink;
+      res = await site.reqGet(nextUrl, site.makeHeaders(res.url, baseHeaders));
+    } else {
+      const waitSeconds = Number(site.regexWaittime(res.text) ?? 0);
+      const long = waitSeconds > 90;
+      if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
+      const tc = Date.now();
+      didCaptcha = await handleCaptcha(res.text, continueForm, res.url);
+      if (!long) await site.doWait(res.text, tc);
+      const action = continueForm.action ? (pw.url(continueForm.action, res.url)?.href ?? res.url) : res.url;
+      res = await site.reqPost(action, continueForm.fields, site.makeHeaders(res.url, baseHeaders));
+    }
+
+    if (isDirectDownloadResponse(res)) {
+      return { url: res.url, headers: site.makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
+    }
+    site.checkErrors(res);
+    if (didCaptcha) {
+      captchaAttempts++;
+      if (captchaAttempts >= 3) throw pw.error("Wrong CAPTCHA");
+    }
+  }
+
+  site.checkErrors(res);
+  throw pw.error(`${opts.name} did not give a download link`);
+}
+
+function create(opts) {
+  const site = steps(opts);
   return {
     id: opts.id,
     name: opts.name,
     version: opts.version ?? 1,
-    domains,
-    takes: opts.takes ?? (url => doFuid(url) !== null),
-
-    async list(url) {
-      const id = doFuid(url);
-      if (!id) throw pw.gone();
-      const headers = hostHeaders(url);
-      if (useInfoPage) {
-        const res = await reqGet(`${url.origin}/${id}~i`, headers);
-        const err = getErrorMsgURL(res);
-        if (!err || !/File is not publicly available|Plik nie jest publicznie/i.test(err)) {
-          try {
-            doCheckErrors(res);
-          } catch (e) {
-            if (e.refusal?.kind === "gone") {
-              return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-            }
-            return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: false }], folders: [], links: [] };
-          }
-          if (res.gone || !res.url.includes("~i") || />\s*Status\s*:?\s*<\/[^>]*>\s*<[^>]*>\s*(?:Deleted|Usunięto|Usunięty|Silindi|Çöp)\s*<\//i.test(res.text)) {
-            return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-          }
-          const info = doScanInfo(res.text, url, id, true);
-          return { package: null, files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }], folders: [], links: [] };
-        }
-      }
-      const res = await reqGet(url.href, headers);
-      if (isDirectDownloadResponse(res)) {
-        const len = res.headers?.["content-length"];
-        return { package: null, files: [{ page: url.href, name: filenameFromDisposition(res), size: len && /^\d+$/.test(len) ? Number(len) : null, folder: [], gone: false }], folders: [], links: [] };
-      }
-      try {
-        doCheckErrors(res);
-      } catch (e) {
-        if (e.refusal?.kind === "gone") {
-          return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-        }
-        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: false }], folders: [], links: [] };
-      }
-      if (doIsOffline(res, doGetContinueLink(res.text, res.url))) {
-        return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
-      }
-      const info = doScanInfo(res.text, url, id, false);
-      return { package: null, files: [{ page: url.href, name: info.name, size: info.size, folder: [], gone: false }], folders: [], links: [] };
-    },
-
-    async direct(url, password) {
-      const id = doFuid(url);
-      if (!id) throw pw.gone();
-      const baseHeaders = hostHeaders(url);
-      let res = await reqGet(url.href, baseHeaders);
-      if (isDirectDownloadResponse(res)) {
-        return { url: res.url, headers: makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) };
-      }
-      doCheckErrors(res);
-      const firstCont = doGetContinueLink(res.text, res.url);
-      if (doIsOffline(res, firstCont)) throw pw.gone();
-      const info = doScanInfo(res.text, url, id, false);
-
-      // Old YetiShare password form
-      const oldPwForm = pw.forms(res.text).find(f => fieldValue(f, "filePassword") !== null);
-      if (oldPwForm) {
-        if (!password) throw pw.password();
-        setField(oldPwForm, "filePassword", password);
-        const action = oldPwForm.action ? (pw.url(oldPwForm.action, res.url)?.href ?? res.url) : res.url;
-        res = await reqPost(action, oldPwForm.fields, makeHeaders(res.url, baseHeaders));
-        if (isDirectDownloadResponse(res)) {
-          return { url: res.url, headers: makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
-        }
-        if (pw.forms(res.text).some(f => fieldValue(f, "filePassword") !== null)) throw pw.password();
-        doCheckErrors(res);
-      }
-
-      // Pre-download loop
-      let captchaAttempts = 0;
-      for (let page = 0; page < 8; page++) {
-        const t0 = Date.now();
-        let continueLink = null;
-        const internalId = res.text.match(/showFileInformation\((\d+)/i)?.[1];
-        if (internalId) {
-          const detailsUrl = pw.url(fileDetailsPath, res.url)?.href ?? `${url.origin}${fileDetailsPath}`;
-          const detailsRes = await reqPost(detailsUrl, [["u", internalId], ["p", "true"]], makeHeaders(res.url, baseHeaders));
-          let html = detailsRes.text;
-          try { const j = JSON.parse(detailsRes.text); if (j?.html) html = String(j.html); } catch { /* raw html */ }
-          const pwForm = pw.forms(html).find(f => f.id === "folderPasswordForm" || fieldValue(f, "folderPassword") !== null);
-          if (pwForm) {
-            if (!password) throw pw.password();
-            setField(pwForm, "folderPassword", password);
-            const pwAction = pwForm.action ? (pw.url(pwForm.action, res.url)?.href ?? res.url) : res.url;
-            const pwRes = await reqPost(pwAction, pwForm.fields, makeHeaders(res.url, baseHeaders));
-            let ok = false;
-            try { ok = JSON.parse(pwRes.text)?.success === true; } catch { /* ignore */ }
-            if (!ok) throw pw.password();
-            const d2 = await reqPost(detailsUrl, [["u", internalId], ["p", "true"]], makeHeaders(res.url, baseHeaders));
-            try { const j = JSON.parse(d2.text); if (j?.html) html = String(j.html); } catch { html = d2.text; }
-          }
-          res = Object.assign({}, res, { text: html });
-          continueLink = doGetContinueLink(html, res.url);
-          if (!continueLink && new RegExp(`triggerFileDownload\\(${internalId}\\b`).test(html)) {
-            const directUrl = `${url.origin}/account/direct_download/${internalId}`;
-            return { url: directUrl, headers: makeHeaders(res.url, baseHeaders), connections: opts.connections ?? 1, name: info.name };
-          }
-        } else {
-          continueLink = doGetContinueLink(res.text, res.url);
-        }
-
-        const continueForm = getContinueForm(res.text, continueLink);
-        if (!continueForm && !continueLink) {
-          doCheckErrors(res);
-          if (/^https?:\/\/[^/]+\/?$/i.test(res.url)) throw pw.error("This file is only available for premium users");
-          throw pw.error(`${opts.name} did not give a download link`);
-        }
-
-        if (isDownloadlink(continueLink)) {
-          await doWait(res.text, t0);
-          const resolved = pw.url(continueLink, res.url)?.href ?? continueLink;
-          return { url: resolved, headers: makeHeaders(res.url, baseHeaders), connections: opts.connections ?? 1, name: info.name };
-        }
-
-        let didCaptcha = false;
-        if (!continueForm) {
-          await doWait(res.text, t0);
-          const nextUrl = pw.url(continueLink, res.url)?.href ?? continueLink;
-          res = await reqGet(nextUrl, makeHeaders(res.url, baseHeaders));
-        } else {
-          const waitSeconds = Number(doRegexWaittime(res.text) ?? 0);
-          const long = waitSeconds > 90;
-          if (long) await pw.wait(waitSeconds, `${opts.name}: ${waitSeconds} s`);
-          const tc = Date.now();
-          didCaptcha = await handleCaptcha(res.text, continueForm, res.url);
-          if (opts.beforeCaptchaSubmit) opts.beforeCaptchaSubmit(res.text, continueForm);
-          if (!long) await doWait(res.text, tc);
-          const action = continueForm.action ? (pw.url(continueForm.action, res.url)?.href ?? res.url) : res.url;
-          res = await reqPost(action, continueForm.fields, makeHeaders(res.url, baseHeaders));
-        }
-
-        if (isDirectDownloadResponse(res)) {
-          return { url: res.url, headers: makeHeaders(url.href, baseHeaders), connections: opts.connections ?? 1, name: filenameFromDisposition(res) ?? info.name };
-        }
-        doCheckErrors(res);
-        if (didCaptcha) {
-          captchaAttempts++;
-          if (captchaAttempts >= 3) throw pw.error("Wrong CAPTCHA");
-        }
-      }
-
-      doCheckErrors(res);
-      throw pw.error(`${opts.name} did not give a download link`);
-    },
+    domains: opts.domains ?? [],
+    takes: opts.takes ?? (url => site.fuid(url) !== null),
+    list: url => list(site, url),
+    direct: (url, password) => direct(site, url, password),
   };
 }
 
@@ -494,7 +521,7 @@ return {
   getDllink,
   isDownloadlink,
   checkErrors,
-  isOfflineWebsite,
+  isFilePage,
   fieldValue,
   setField,
 };

@@ -358,5 +358,13 @@
       }
     ],
     "error": { "kind": "retry", "seconds": 301 }
-  }
+  },
+  {"name": "does not take a site's login page", "call": "takes", "url": "https://bowfile.com/login", "result": false},
+  {"name": "takes a link with a user name and a port", "call": "direct", "url": "https://user@bowfile.com:8443/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123", "status": 404, "text": ""}], "error": {"kind": "gone"}},
+  {"name": "an unknown page is not a missing file", "call": "list", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123~i", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>", "finalUrl": "https://bowfile.com/login"}, {"method": "GET", "url": "https://bowfile.com/abc123", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "result": {"files": [{"page": "https://bowfile.com/abc123", "name": null, "gone": false}]}},
+  {"name": "a server error is not a missing file", "call": "list", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123~i", "status": 502, "text": ""}, {"method": "GET", "url": "https://bowfile.com/abc123", "status": 502, "text": ""}], "result": {"files": [{"page": "https://bowfile.com/abc123", "name": null, "gone": false}]}},
+  {"name": "the error page is a missing file", "call": "list", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123~i", "status": 200, "text": "", "finalUrl": "https://bowfile.com/error.html"}], "result": {"files": [{"page": "https://bowfile.com/abc123", "name": null, "gone": true}]}},
+  {"name": "an unknown page says so", "call": "direct", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "error": {"kind": "error", "text": "bowfile.com did not answer as expected"}},
+  {"name": "a server error is tried again", "call": "direct", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123", "status": 502, "text": ""}], "error": {"kind": "retry", "seconds": 300}},
+  {"name": "the site's own words for a missing file", "call": "direct", "url": "https://bowfile.com/abc123", "web": [{"method": "GET", "url": "https://bowfile.com/abc123", "status": 200, "text": "<h2>File has been removed.</h2>"}], "error": {"kind": "gone"}}
 ]

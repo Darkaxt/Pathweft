@@ -25,11 +25,10 @@ host({
     const id = fid(url);
     if (!id) throw pw.gone();
     const res = await pw.post("https://vikingfile.com/api/check-file", [["hash[]", id]]);
-    let items;
-    try { items = JSON.parse(res.text); } catch { throw pw.error("VikingFile did not give a valid API response"); }
-    const data = Array.isArray(items) ? items[0] : null;
-    if (!data || data.exist !== true) {
-      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: true }], folders: [], links: [] };
+    let data = null;
+    try { data = JSON.parse(res.text)?.[0]; } catch { /* a page instead of the answer */ }
+    if (data?.exist !== true) {
+      return { package: null, files: [{ page: url.href, name: null, size: null, folder: [], gone: res.gone || data?.exist === false }], folders: [], links: [] };
     }
     return {
       package: null,
@@ -44,9 +43,10 @@ host({
     if (!id) throw pw.gone();
     const res = await pw.get(pageUrl(url));
     if (res.gone) throw pw.gone();
+    if (res.status >= 500) throw pw.retry(300, `Server error ${res.status}`);
     const name = res.text.match(/id="filename"[^>]*>([^<]+)</i)?.[1];
     const siteKey = res.text.match(/sitekey\s*:\s*'([^']+)'/i)?.[1];
-    if (!siteKey) throw pw.error("VikingFile did not give a download link");
+    if (!siteKey) throw pw.error(name ? "VikingFile did not give a download link" : "VikingFile did not answer as expected");
 
     const token = await pw.captcha({ kind: "turnstile", siteKey, page: res.url });
     const postRes = await pw.post(res.url, [["cf-turnstile-response", token]], { headers: { Referer: res.url } });

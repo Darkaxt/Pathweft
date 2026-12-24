@@ -84,5 +84,8 @@
       }
     ],
     "error": { "kind": "error", "text": "The hosting period for this file has now expired. Only paid users can download it." }
-  }
+  },
+  {"name": "an unknown page is not a missing file", "call": "list", "url": "https://ufile.io/abc123def", "web": [{"method": "GET", "url": "https://ufile.io/abc123def", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "result": {"files": [{"page": "https://ufile.io/abc123def", "name": null, "gone": false}]}},
+  {"name": "an unknown page says so", "call": "direct", "url": "https://ufile.io/abc123def", "web": [{"method": "GET", "url": "https://ufile.io/abc123def", "status": 200, "text": "<html><h1>Welcome</h1><a href='/login'>Log in</a></html>"}], "error": {"kind": "error", "text": "Ufile did not answer as expected"}},
+  {"name": "a server error is tried again", "call": "direct", "url": "https://ufile.io/abc123def", "web": [{"method": "GET", "url": "https://ufile.io/abc123def", "status": 500, "text": ""}], "error": {"kind": "retry", "seconds": 300}}
 ]

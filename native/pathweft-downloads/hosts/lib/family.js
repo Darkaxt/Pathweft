@@ -35,7 +35,7 @@ function family({ id, name, version, create, sites, rules = [] }) {
     site.host ??= create(Object.assign({}, site.options, { id, name: site.main, version, domains: [...site.domains, ...site.old] }));
     let host = site.old.includes(domain) ? site.main : url.host;
     if (site.options.www && !host.startsWith("www.") && site.domains.includes(host)) host = "www." + host;
-    const href = (site.options.http ? "http://" : "https://") + host + url.href.slice(url.origin.length);
+    const href = (site.options.http ? "http://" : "https://") + host + url.href.slice(url.href.indexOf("/", url.href.indexOf("//") + 2)); // without a user name or a port
     return { host: site.host, url: href === url.href ? url : pw.url(href) };
   }
   return {

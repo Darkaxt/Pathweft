@@ -127,7 +127,7 @@ const SITES = [
   ["megadb.net", { connections: 8 }],
   ["megaupto.com", { connections: 8 }],
   ["metaraid.io"],
-  ["mexa.sh mexashare.com mx-sh.net", { old: "mexashare" }],
+  ["mexa.sh mexashare.com mx-sh.net"],
   ["micloudfiles.com"],
   ["miravd.com miravid.club", { connections: 8 }],
   ["mixloads.com"],

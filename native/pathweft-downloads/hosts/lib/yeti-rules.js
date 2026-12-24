@@ -28,9 +28,8 @@ return {
       }
       return base();
     },
-    isOffline(res, cont, base) {
-      if (/triggerFreeDownload|>\s*Direct URL/i.test(res?.text ?? "")) return false;
-      return base(res, cont);
+    isFilePage(res, cont, base) {
+      return /triggerFreeDownload|>\s*Direct URL/i.test(res?.text ?? "") || base(res, cont);
     },
   },
   "1filesharing.com": {
@@ -98,19 +97,13 @@ return {
       return res;
     },
   },
-  "mediafile.cc": {
-    beforeCaptchaSubmit(html, form) {
-      if (yeti.fieldValue(form, "adcopy_challenge") !== null && /g-recaptcha-response/i.test(html) && yeti.fieldValue(form, "g-recaptcha-response") === null) {
-        yeti.setField(form, "g-recaptcha-response", "1");
-      }
-    },
-  },
   "pobieraj.net": {
     fuid(url) {
       const m = (url?.path ?? "").match(/^\/([A-Za-z0-9-]+)(?:\/|$)/);
       if (!m || /^(?:folder|shared|account|upgrade|faq|register)$/i.test(m[1])) return null;
       return m[1];
     },
+    // The page carries two reCAPTCHA keys; this one is not the download's.
     async postRequest(res) {
       const text = String(res.text ?? "")
         .replaceAll("6Leb_JEkAAAAAJJco-pJGYa-Vwax_i95EcHsOLIS", "")
