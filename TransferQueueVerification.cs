@@ -134,7 +134,7 @@ public partial class MainWindow
             var card = await Offered();
             check(card.DoneFiles == 2 && card.Title.StartsWith("Interrupted: copy of album") && card.CompletedFilesText == "2 file(s) had arrived" && card.ContinueText == "Continue", "TRANSFER-22: the card says what it was and how far it came: " + card.Title + ", " + card.CompletedFilesText);
             check(PreviewChildren<ProgressBar>(transfersWindow).Where(b => ReferenceEquals(b.DataContext, card)).All(b => !b.IsVisible) && !card.HasStats, "An interrupted card has no progress bar and no figures of a run");
-            await S1Verification.Snapshot(transfersWindow, root, "transfers-interrupted");
+            await S1Verification.Snapshot(transfersWindow, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? root, "transfers-interrupted");
             done = await GoOn(card);
             check(done.Successful && done.EarlierFiles == 2 && done.CopiedFiles == 2 && done.TotalFiles == 4 && done.Conflicts.Count == 0
                 && Directory.GetFiles(album, "*", SearchOption.AllDirectories).All(f => Same(f, Path.Combine(target, Path.GetRelativePath(Path.GetDirectoryName(album), f)))) && Clean(),
@@ -177,7 +177,7 @@ public partial class MainWindow
             Job stopped;
             using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None)) { stopped = Submit(new() { busy }, target, false); await stopped.Completion; await Settle(); }
             check(stopped.Phase == Phase.Failed && stopped.CopiedFiles == 1 && stopped.CanContinue, "One file in use fails the transfer, the other arrives: " + stopped.ErrorSummary);
-            await S1Verification.Snapshot(transfersWindow, root, "transfers-try-again");
+            await S1Verification.Snapshot(transfersWindow, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? root, "transfers-try-again");
             Click(stopped, "TransferContinue");
             again = jobs.Single(j => j != stopped); await again.Completion; await Settle();
             check(again.Successful && again.CopiedFiles == 1 && again.EarlierFiles == 1 && Same(locked, Path.Combine(target, "busy", "b.bin")) && Clean(), "TRANSFER-24: Try again copies only the missing file: " + again.ErrorDetail);

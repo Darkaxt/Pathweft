@@ -16,7 +16,7 @@ internal static partial class DownloadsVerification
     {
         string folder = Path.Combine(client.DownloadsDir, "hosts"), outDir = Path.Combine(profile, "blocked-out");
         Directory.CreateDirectory(folder); Directory.CreateDirectory(outDir);
-        File.WriteAllText(Path.Combine(folder, "blocked.js"), $$"""
+        File.WriteAllText(Path.Combine(folder, "blockedfixture.js"), $$"""
             // Made up for the checks.
             host({
               id: "blockedfixture", name: "Blocked fixture", version: 1, domains: ["{{AskingHost}}"],
@@ -48,12 +48,12 @@ internal static partial class DownloadsVerification
             ControlDDecision Said(long ago, string endpoint, string name, int action, string trigger, string value) => new((now - ago) * 1000, endpoint, $"{name}.{BlockedNames}", "A", action, trigger, value, "", "", "fixtureprofile");
             using (var store = ControlDStore.Open())
             {
-                store.Save((0, "fixturehome", now - 3600, now + 1), [Said(20, "fixturehome", "ads", 0, "filter", "ads_small"), Said(400, "fixturehome", "ads", 1, "default", ""), Said(20, "fixturehome", "bad", 0, "filter", "malware"),
+                store.Save((0, "fixturehome", now - 3600, now + 1), [Said(20, "fixturehome", "ads", 0, "filter", "ads_small"), Said(400, "fixturehome", "ads", 1, "default", ""), Said(20, "fixturehome", "mal", 0, "filter", "malware"),
                     Said(20, "fixturehome", "fine", 1, "default", ""), Said(300, "fixturehome", "fine", 0, "filter", "ads_small"), Said(20, "fixturehome", "slow", 0, "service", "example_social"), Said(20, "fixturehome", "plain", 0, "filter", "nrd")], false, now);
                 store.Save((0, "fixturephone", now - 3600, now + 1), [Said(20, "fixturephone", "none", 0, "filter", "ads_small")], false, now);
             }
             check(await WaitUntilAsync(async () => (await client.HostsAsync()).Any(h => h.Id == "blockedfixture"), TimeSpan.FromSeconds(15)), "DL-32 the made-up site is there");
-            string[] names = ["ads", "bad", "fine", "none", "slow"];
+            string[] names = ["ads", "mal", "fine", "none", "slow"];
             var (id, found) = await DownloadAdds.LookAsync(client, [string.Join("\n", names.Select(n => $"https://{AskingHost}/f/{n}"))], null);
             await client.AddResolvedAsync(id, found.Links, outDir, subfolders: false, torBox: false);
             string plain = await client.AddUriAsync($"http://plain.{BlockedNames}/plain.bin", new() { ["dir"] = outDir, ["max-tries"] = "1" });
@@ -64,9 +64,9 @@ internal static partial class DownloadsVerification
             DownloadRow Row(string name) => rows.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Name == name + ".bin");
             string Text(string name) => Row(name)?.StatusText ?? "";
             async Task<bool> Until(Func<bool> there, int seconds = 30) => await WaitUntilAsync(async () => { await panel.RefreshDownloadsAsync(); return there(); }, TimeSpan.FromSeconds(seconds));
-            bool shown = await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("bad").StartsWith("Blocked", StringComparison.Ordinal) && Text("slow").StartsWith("Blocked", StringComparison.Ordinal) && Row("fine")?.Item.Status == "error" && Row("none")?.Item.Status == "error");
+            bool shown = await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("mal").StartsWith("Blocked", StringComparison.Ordinal) && Text("slow").StartsWith("Blocked", StringComparison.Ordinal) && Row("fine")?.Item.Status == "error" && Row("none")?.Item.Status == "error");
             string all = string.Join("; ", names.Append("plain").Select(n => $"{n}: {Text(n)}"));
-            check(shown && Text("ads") == "Blocked by Control D (Filter: Ads small)" && Text("bad") == "Blocked by Control D as malware (Filter: Malware)", "DL-32 a blocked name is named on the row with its filter, malware too: " + all);
+            check(shown && Text("ads") == "Blocked by Control D (Filter: Ads small)" && Text("mal") == "Blocked by Control D as malware (Filter: Malware)", "DL-32 a blocked name is named on the row with its filter, malware too: " + all);
             check(Text("fine").StartsWith("Error: ", StringComparison.Ordinal) && Text("none").StartsWith("Error: ", StringComparison.Ordinal) && !all.Contains(BlockedNames), "DL-32 a name that was allowed last, or that only another device was refused, keeps its error: " + all);
             check(await Until(() => Row("slow")?.Item.Status == "paused") && web.Gates("slow") <= 2, $"DL-32 a row the site told to come back waits instead: {Row("slow")?.Item.Status}, asked {web.Gates("slow")}");
             check(await Until(() => Text("plain") == "Blocked by Control D (Filter: New Registered Domains)", 60), "DL-32 a plain link of the engine too: " + Text("plain"));
@@ -81,7 +81,7 @@ internal static partial class DownloadsVerification
             check(await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal)), "DL-32 and with it on it says what blocks it again");
 
             HiddenTrialPresentation.Prepare(window);
-            var page = (FrameworkElement)rows.Parent; (page.Parent as Panel)?.Children.Remove(page); window.Content = page; window.Show();
+            var page = (FrameworkElement)rows.Parent; (page.Parent as Panel)?.Children.Remove(page); window.Content = new Grid { Background = MainWindow.Tint(), Children = { page } }; window.Show();
             rows.SelectedItem = Row("ads"); await panel.RefreshDownloadsAsync();
             check(panel.AllowShownForVerification, "DL-32 a blocked row offers Allow");
             await Picture(window, Path.Combine(Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures, "downloads-blocked.png"));
@@ -91,8 +91,8 @@ internal static partial class DownloadsVerification
             (int Do, int Status, int? Group, string Comment) rule; lock (fake.Rules) fake.Rules.TryGetValue("ads." + BlockedNames, out rule);
             check(reviews == 1 && fake.Writes == 1 && rule is { Do: 1, Status: 1 } && Text("ads") == "Allowed in Control D, waiting for the new address" && web.Gates("ads") == 1, $"DL-32 Allow opens the review for that name, and the row waits for its address: {reviews}, {fake.Writes}, {Text("ads")}, {web.Gates("ads")}");
             string arrived = Path.Combine(outDir, "ads.bin");
-            check(await Until(() => File.Exists(arrived) && !File.Exists(arrived + ".aria2") && File.ReadAllBytes(arrived).AsSpan().SequenceEqual(web.Data), 40) && web.Gates("ads") == 2 && Text("bad").StartsWith("Blocked", StringComparison.Ordinal),
-                $"DL-32 the download goes on by itself and arrives, the other blocked ones stay: {Text("ads")}, asked {web.Gates("ads")}, {Text("bad")}");
+            check(await Until(() => File.Exists(arrived) && !File.Exists(arrived + ".aria2") && File.ReadAllBytes(arrived).AsSpan().SequenceEqual(web.Data), 40) && web.Gates("ads") == 2 && Text("mal").StartsWith("Blocked", StringComparison.Ordinal),
+                $"DL-32 the download goes on by itself and arrives, the other blocked ones stay: {Text("ads")}, asked {web.Gates("ads")}, {Text("mal")}");
         }
         finally
         {
@@ -102,7 +102,7 @@ internal static partial class DownloadsVerification
             ControlDApi.TokenTarget = realTarget; ControlDApi.ApiBase = realApi; ControlDApi.AnalyticsBase = realAnalytics; ControlDCollector.Manual = realManual;
             Settings.ControlD = realOn; Settings.ControlDEndpoint = realEndpoint;
             foreach (var row in (await client.ListAllAsync() ?? []).Where(i => i.Dir?.TrimEnd('\\').Equals(outDir, StringComparison.OrdinalIgnoreCase) == true)) await client.RemoveAndDeleteAsync(row.Gid, false);
-            File.Delete(Path.Combine(folder, "blocked.js"));
+            File.Delete(Path.Combine(folder, "blockedfixture.js"));
         }
     }
 }
