@@ -39,11 +39,11 @@ internal sealed class NetworkRecordingPage : ContentControl
     readonly StackPanel serviceClear = new();
     readonly CheckBox excludeLocalBox = new() { Content = "Leave out traffic inside the local network", Margin = new(0, 3, 0, 6) };
     readonly StackPanel excludedList = new() { Margin = new(0, 0, 0, 4) };
-    readonly Button addExcludedButton = new() { Content = "Leave out a program…", Padding = new(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 2, 0, 6) };
+    readonly Button addExcludedButton = new() { Content = "Leave out a program…", MaxWidth = 240, Padding = new(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 2, 0, 6) };
     readonly TextBlock leftOutSinceText = new() { Margin = new(0, 0, 0, 8), Visibility = Visibility.Collapsed };
     readonly CheckBox reverseDnsBox = new() { Content = "Read device names by reverse DNS", Margin = new(0, 4, 0, 10) };
     readonly HistoryField[] historyFields;
-    readonly Button resetHistoryButton = new() { Content = "Use the standard values", Padding = new(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 6) };
+    readonly Button resetHistoryButton = new() { Content = "Use the standard values", MaxWidth = 240, Padding = new(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 6) };
     readonly TextBlock sizeInUseText = new() { Margin = new(0, 0, 0, 10), Visibility = Visibility.Collapsed };
     readonly ComboBox clearPeriodCombo = new();
     readonly ComboBox clearProgramCombo = new() { DisplayMemberPath = "Name" };

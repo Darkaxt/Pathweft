@@ -434,7 +434,7 @@ mod tests {
             assert_eq!(f.count(&format!("SELECT COUNT(*) FROM {t}")), 0, "{t}");
         }
         assert_eq!(f.count("SELECT COUNT(*) FROM gaps"), 0);
-        assert_eq!(f.count("SELECT value FROM meta WHERE key = 'deleted_through'"), 3);
+        assert_eq!(f.count("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'deleted_through'"), 3);
         // recording goes on
         f.write(&[(now + 5, a, 9)]);
         assert_eq!(f.sum("month", a), 9);

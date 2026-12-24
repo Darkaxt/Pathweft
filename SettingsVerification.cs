@@ -24,7 +24,7 @@ public partial class MainWindow
             [
                 "General:Appearance", "General:Layout", "General:Windows", "General:Start menu", "General:Notices",
                 "Files:Browsing", "Files:Previews", "Files:Transfers", "Files:File index", "Files:Tags and history",
-                "Internet:Downloads", "Internet:Network monitor", "Internet:Control D",
+                "Internet:Downloads", "Internet:Network monitor", "Internet:Network alerts", "Internet:Network recording", "Internet:Network protect", "Internet:Control D",
                 "Hardware:Thermals", "Hardware:Laptop", "Hardware:Lights",
                 "Automation:Actions", "Automation:Automation",
                 "Pathweft:Data and reset", "Pathweft:About",

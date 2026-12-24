@@ -1105,7 +1105,7 @@ internal sealed class FakeNetworkService(string name)
             "health"=>new{v=1,ok=true,runtime=new{session=new{running=true,callbacks=123456L,callback_max_us=850L,delivery_lag_max_ms=40L,losses=new{events=0L,realtime_buffers=0L,log_buffers=0L}},pending_rows=12L,
                 writer=new{last_write=Minute(now),rows_written=4321L,new_apps=3L,errors=0L,last_error=(string)null}},
                 store=new{used_bytes=52_428_800L,file_bytes=60_817_408L,bytes_per_day_estimate=3_500_000L,apps=(long)Apps.Count,hosts=812L,names=640L,
-                    tiers=new{fine=new{from=Minute(now.AddDays(-14)),to=Minute(now)},minute=new{from=Minute(now.AddHours(-48)),to=Minute(now)},hour=new{from=Minute(now.AddDays(-90)),to=Minute(now)},day=new{from="20260101",to="20261207"},month=new{from="202601",to="202612"},day_hosts=new{from=(string)null,to=(string)null}}},
+                    tiers=new{fine=new{from=Minute(now.AddDays(-14)),to=Minute(now)},minute=new{from=Minute(now.AddHours(-48)),to=Minute(now)},hour=new{from=Minute(now.AddDays(-90)),to=Minute(now)},day=new{from="2026-01-01",to="2026-12-07"},month=new{from="2026-01",to="2026-12"},day_hosts=new{from=(string)null,to=(string)null}}},
                 retention=new{fine_days=14,minute_hours=48,hour_days=90,day_days=730,top_hosts_days=90,top_hosts_per_app=20,size_cap_mb=1024}},
             "protect_list"=>ListRules(),
             "protect_enable"=>Enable((bool)request["on"]),

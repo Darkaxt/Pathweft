@@ -152,7 +152,9 @@ internal static class VirusTotalVerification
 
             // No file under any profile folder contains the API key.
             bool keyLeaked = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-                .Any(f => File.ReadAllText(f).Contains(testKey, StringComparison.Ordinal));
+                .Any(f => Shared(f).Contains(testKey, StringComparison.Ordinal));
+            // Pathweft keeps some of these files open while the check runs.
+            static string Shared(string f) { using var reader = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return reader.ReadToEnd(); }
             check(!keyLeaked, "No file under the profile folder contains the VirusTotal key");
         }
         finally

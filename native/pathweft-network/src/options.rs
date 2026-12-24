@@ -168,7 +168,8 @@ mod tests {
         let c = db();
         let o = Options::load(&c);
         assert_eq!(o, Options::default());
-        assert!(events::KINDS.iter().all(|k| !o.on(k)));
+        // a data plan and Ask to connect have switches of their own
+        assert!(events::KINDS.iter().all(|k| o.on(k) == matches!(*k, "data_plan" | "ask_connect")));
         assert_eq!(serde_json::to_value(o.retention(&Retention::default())).unwrap(), serde_json::to_value(Retention::default()).unwrap());
     }
 

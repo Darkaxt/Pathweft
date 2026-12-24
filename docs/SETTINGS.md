@@ -29,6 +29,7 @@ Until 1.1.264 the window was one flat list of 15 pages in the order they were bu
 | | Tags and history | Recent folders, operation history, tags, ratings and comments |
 | Internet | Downloads | DOWNLOADS.md, DL-18 |
 | | Network monitor | The network service's state and figures, Protect |
+| | Network alerts, Network recording, Network protect | NETWORK-PARITY.md, NET-81 to NET-99 |
 | | Control D | As before |
 | Hardware | Thermals | As before, and the hardware service at the end |
 | | Laptop, Lights | As before |

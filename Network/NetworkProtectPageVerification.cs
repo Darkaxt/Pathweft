@@ -98,7 +98,7 @@ internal static class NetworkProtectPageVerification
         server.SetResponse(HashOf(malFile), 200, ReportJson(4, 0, 56, 10));
 
         var clock = new DateTimeOffset(2026, 7, 1, 10, 0, 0, TimeSpan.Zero);
-        using var vtClient = new VirusTotalClient(vtProfile, server.BaseAddress, () => clock, (_, _) => Task.CompletedTask);
+        using var vtClient = new VirusTotalClient(vtProfile, server.BaseAddress, () => clock, (delay, _) => { clock += delay; return Task.CompletedTask; });
         using var runner = new VirusTotalRunner(_ => [cleanFile, malFile], vtClient, () => clock);
 
         var found = new List<VirusTotalResult>();
@@ -166,7 +166,7 @@ internal static class NetworkProtectPageVerification
         vtServer.SetResponse(HashOf(malFile), 200, ReportJson(5, 0, 50, 5));
 
         var clock = new DateTimeOffset(2026, 7, 2, 10, 0, 0, TimeSpan.Zero);
-        using var vtClient = new VirusTotalClient(vtProfile, vtServer.BaseAddress, () => clock, (_, _) => Task.CompletedTask);
+        using var vtClient = new VirusTotalClient(vtProfile, vtServer.BaseAddress, () => clock, (delay, _) => { clock += delay; return Task.CompletedTask; });
         using var runner = new VirusTotalRunner(_ => [cleanFile, notFoundFile, failedFile, suspFile, malFile], vtClient, () => clock);
 
         VirusTotalKey.Remove();
