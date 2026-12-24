@@ -45,7 +45,7 @@ is recorded in SPEC.md.
 | IS13 | COMPLETE | – | – | IS13 record below; released in Pathweft 1.1.221, checked installed 2026-12-23 on the 1.1.263 service build |
 | IS14 | COMPLETE | – | – | IS14 record below; released in Pathweft 1.1.272 (v1.1.272 = dd70754); installed check passed |
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274 (v1.1.274 = 320a888); read-only check after the owner installs |
-| IS16 | ACTIVE (built and verified; the check of the installed service, its folder permissions included, and Pathweft's worker remain) | – | – | IS16 record below |
+| IS16 | ACTIVE (released in Pathweft 1.1.275, v1.1.275 = b2032f6; the read-only check of the installed service, its folder permissions included, remains) | – | – | IS16 record below |
 | IS17 | PLANNED (after IS16) | – | – | – |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
