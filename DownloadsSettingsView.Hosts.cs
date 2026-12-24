@@ -69,7 +69,7 @@ internal sealed partial class DownloadsSettingsView
         hostsList.ItemsSource = hosts
             .OrderBy(h => h.Problem != null ? 0 : h.Origin == "folder" ? 1 : 2)
             .ThenBy(h => string.IsNullOrEmpty(h.Name) ? h.Id : h.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(h => new HostRow(string.IsNullOrEmpty(h.Name) ? h.Id : h.Name, h.Sites > 1 ? h.Sites.ToString("N0") : "", h.Script ? h.Version.ToString() : "", h.Problem ?? OriginText(h.Origin), h.Problem != null))
+            .Select(h => new HostRow(string.IsNullOrEmpty(h.Name) ? h.Id : h.Name, h.Sites > 1 ? h.Sites.ToString("N0") : null, h.Script ? h.Version.ToString() : null, h.Problem ?? OriginText(h.Origin), h.Problem != null))
             .ToArray();
         hostsList.Visibility = hosts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -77,7 +77,7 @@ internal sealed partial class DownloadsSettingsView
     /// One line of the table: a site, or a family of sites with their number.
     sealed record HostRow(string Name, string Sites, string Version, string From, bool Damaged)
     {
-        public string AccessibleName => string.Join(", ", new[] { Name, Sites.Length > 0 ? Sites + " sites" : "", Version.Length > 0 ? "version " + Version : "", From }.Where(t => t.Length > 0));
+        public string AccessibleName => string.Join(", ", new[] { Name, Sites != null ? Sites + " sites" : "", Version != null ? "version " + Version : "", From }.Where(t => t.Length > 0));
     }
 
     static DataTemplate HostCell(string property, string red = null)

@@ -203,6 +203,8 @@ public partial class MainWindow
             clock.Restart();
             inside = Left.Items.Count(e => PaneView.ArchiveOf(e.Path) != null);
             check(clock.ElapsedMilliseconds < 1200 && inside == 150, $"CORE-54: with 60 ms for each answer it waits {clock.ElapsedMilliseconds} ms");
+            var nested = PaneView.ArchiveOf(Path.Combine(many, "game 001.7z", "inside.zip"));
+            check(nested?.Inner == "inside.zip" && nested?.Archive.EndsWith("game 001.7z") == true, $"CORE-54: while the drive is not asked again, an archive inside an archive is still a part of the outer one ({nested})");
             string named = Directory.CreateDirectory(Path.Combine(many, "a folder.zip")).FullName;
             await Task.Delay(1100);
             bool first = PaneView.IsVirtual(named), again = PaneView.IsVirtual(named);

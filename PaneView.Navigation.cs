@@ -207,13 +207,19 @@ public partial class PaneView : UserControl
     {
         if (string.IsNullOrEmpty(path)) return null;
         path = path.TrimEnd('\\');
+        (string, string)? assumed = null;
         for (var at = path; at != null && at.Length > 3; at = System.IO.Path.GetDirectoryName(at))
         {
             string inner = at.Length == path.Length ? "" : path[(at.Length + 1)..].Replace('\\', '/');
             if (Archive.NestedCopy(at) is { } copy) return (copy, inner); // an archive inside an archive, once opened
-            if (Archive.IsArchiveName(at) && ArchiveThere(at)) return (at, inner);
+            if (!Archive.IsArchiveName(at)) continue;
+            switch (ArchiveThere(at))
+            {
+                case true: return (at, inner);
+                case null: assumed = (at, inner); break; // nothing lies below a file: an archive further up is the one on disk
+            }
         }
-        return null;
+        return assumed;
     }
 
     // CORE-50: asked at every change of the view shown; a drive that does not answer leaves it an archive.
@@ -224,15 +230,16 @@ public partial class PaneView : UserControl
     static readonly ConcurrentDictionary<string, long> notAsked = new(StringComparer.OrdinalIgnoreCase);
     // Folders with an archive's name, as last answered: they stay folders while their drive is not asked.
     static readonly ConcurrentDictionary<string, bool> namedLikeOne = new(StringComparer.OrdinalIgnoreCase);
-    static bool ArchiveThere(string path)
+    /// Whether it is a file; null when the drive was not asked or did not answer in time, and it is taken for one.
+    static bool? ArchiveThere(string path)
     {
         if (confirmed is var last && last.Path == path && Environment.TickCount64 - last.At < 1000) return true;
         if (Dispatcher.FromThread(Thread.CurrentThread) == null) return File.Exists(path); // a worker waits for the real answer
         string drive = System.IO.Path.GetPathRoot(path) ?? "";
-        if (notAsked.TryGetValue(drive, out long until) && Environment.TickCount64 < until) return !namedLikeOne.ContainsKey(path);
+        if (notAsked.TryGetValue(drive, out long until) && Environment.TickCount64 < until) return namedLikeOne.ContainsKey(path) ? false : null;
         notAsked[drive] = long.MaxValue;
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        bool there = BrowsedPath.Ask(() =>
+        bool? there = BrowsedPath.Ask<bool?>(() =>
         {
             try
             {
@@ -241,8 +248,8 @@ public partial class PaneView : UserControl
                 return file;
             }
             finally { notAsked[drive] = clock.ElapsedMilliseconds > 5 ? Environment.TickCount64 + 1000 : 0; }
-        }, !namedLikeOne.ContainsKey(path));
-        if (there) confirmed = new(path, Environment.TickCount64);
+        }, namedLikeOne.ContainsKey(path) ? false : null);
+        if (there == true) confirmed = new(path, Environment.TickCount64);
         return there;
     }
 
