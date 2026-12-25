@@ -51,6 +51,21 @@ Breakdown logged by the service on load (60ac4b6 and later):
 Records are 40 bytes (size, modified, created as 64-bit; parent, name offset,
 attributes, security ID as 32-bit).
 
+### With archive contents (installed 1.1.283, 2026-12-25)
+
+Archive search (from 1.1.280) keeps the names inside archives in memory too. Read from the installed service after
+3.7 hours, while its first pass over the archives was still running:
+
+| Part | Private memory |
+|---|---|
+| Names of files and folders | 836 MB (838 MB before archive search) |
+| Names inside archives | 468 MB, about 81 bytes per entry |
+| Everything else | 96 MB (22 to 27 MB in 1.1.267 and 1.1.273) |
+| Total | 1,400 MB (865 MB in 1.1.273); working set 1,354 MB, peak commit 1,638 MB |
+
+The table above compares with Everything without archive contents, which Everything does not have; this one is no
+comparison. Why "everything else" grew by about 70 MB is not established. It did not move over 45 seconds.
+
 ## Initial index time (NTFS, MFT read, four volumes in parallel)
 
 | Build / conditions | C: | D: | E: | G: |
