@@ -98,8 +98,8 @@ async fn a_file_is_no_page_for_a_script() {
         fn user_agent(&self, _: &str) -> String { USER_AGENT.into() }
     }
     let src = r#"host({ id: "t", name: "T", version: 1, domains: ["a.example"], async list(u) { const r = await pw.post(u.href, { op: "download2" }); return { package: `${r.file} ${r.text.length}`, files: [] }; } });"#;
-    let url = Url::parse("https://a.example/1").unwrap();
-    let ask = |kind, body| async { let web = Answers(kind, body); run_call("t", "T", src, Arc::default(), CallKind::List, &web, &url, None, None, Limits::default()).await };
+    let url = &Url::parse("https://a.example/1").unwrap();
+    let ask = |kind, body| async move { let web = Answers(kind, body); run_call("t", "T", src, Arc::default(), CallKind::List, &web, url, None, None, Limits::default()).await };
     let mut rar = vec![0xF1u8; crate::resolver::web::MAX_PAGE];
     // What the scripts were given before: as text it is more than they may hold.
     let err = ask("text/html", rar.clone()).await.unwrap_err();
