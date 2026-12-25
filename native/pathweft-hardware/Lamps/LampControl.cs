@@ -516,6 +516,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                     id = m.Id,
                     name = m.Descriptor.Name,
                     kind = m.Descriptor.Attributes.Kind,
+                    vendor = m.Descriptor.VendorId,
                     lamps = m.Descriptor.Attributes.LampCount,
                     on = cfg.On,
                     connected = m.Connected,

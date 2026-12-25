@@ -25,6 +25,8 @@ internal sealed partial class LaptopControl : IScreenLights
         }
     }
 
+    public bool IsKeyboard => true;
+
     public (int Columns, int Rows)? ScreenWanted
     {
         get

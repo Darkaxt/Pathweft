@@ -25,6 +25,7 @@ internal sealed class LightScreen : IDisposable
     readonly Func<bool> displayOn;
     readonly NetworkClient pipe;
     readonly Thread worker;
+    bool keyboardTaken; // AMB-22: the light engine drives the keyboard; owned by the worker
 
     internal LightScreen(Func<object, CancellationToken, Task<JsonElement?>> send = null, Func<int, int, byte[]> read = null, Func<bool> displayOn = null)
     {
@@ -35,7 +36,7 @@ internal sealed class LightScreen : IDisposable
             send = (fields, cancel) => pipe.RequestAsync("lights_screen", fields, cancel);
         }
         this.send = send;
-        this.read = read ?? ReadScreen;
+        this.read = read ?? ReadColours;
         this.displayOn = displayOn ?? DisplayPower.IsOn;
         worker = new Thread(Run) { IsBackground = true, Name = "Screen colours", Priority = ThreadPriority.BelowNormal };
         worker.Start();
@@ -91,6 +92,7 @@ internal sealed class LightScreen : IDisposable
         var cancel = stop.Token;
         while (!cancel.IsCancellationRequested)
         {
+            if (pipe != null) keyboardTaken = Ambient.AmbientEngine.HasKeyboard(engine);
             Request wanted = displayOn() ? Send(null, null) : null;
             ThermalsSettings.Values strength = null;
             long readAt = 0;
@@ -123,7 +125,9 @@ internal sealed class LightScreen : IDisposable
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(5));
-            object fields = colours == null ? null : new { columns = of.Columns, rows = of.Rows, colours = Convert.ToBase64String(colours) };
+            string text = colours == null ? null : Convert.ToBase64String(colours);
+            object fields = text == null ? keyboardTaken ? new { keyboard = false } : null
+                : keyboardTaken ? new { keyboard = false, columns = of.Columns, rows = of.Rows, colours = text } : new { columns = of.Columns, rows = of.Rows, colours = text };
             return send(fields, limit.Token).GetAwaiter().GetResult() is { } answer ? Parse(answer) : null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException) { return null; }
@@ -167,6 +171,15 @@ internal sealed class LightScreen : IDisposable
     {
         double x = 255 * (1 - Math.Abs(hue / 60 % 2 - 1));
         return hue switch { < 60 => (255, x, 0), < 120 => (x, 255, 0), < 180 => (0, 255, x), < 240 => (0, x, 255), < 300 => (x, 0, 255), _ => (255, 0, x) };
+    }
+
+    static readonly Ambient.AmbientClient engine = new(Ambient.AmbientEngine.Find);
+
+    /// AMB-35: the light engine is the only reader of the screen while it runs.
+    byte[] ReadColours(int columns, int rows)
+    {
+        var colours = Ambient.AmbientEngine.Grid(engine, columns, rows, out bool runs, out keyboardTaken);
+        return runs ? colours : ReadScreen(columns, rows);
     }
 
     /// The main display as columns by rows colours, or null when Windows does not let it be read now.

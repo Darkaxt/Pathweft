@@ -1,0 +1,131 @@
+#if DEBUG
+using System.IO;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace FileExplorer.Ambient;
+
+/// The same fake as Pathweft's own engine answers: a light map, a picture, the lights' own effects and network lights, all made up.
+internal sealed partial class FakeLightProgram
+{
+    internal const string Generation = "1:1";
+    static string picture;
+
+    /// Which light has been opened for its effects, and what a chosen effect says when it is done.
+    internal int Looks;
+    internal string EffectError;
+    /// What the network search finds.
+    internal JsonArray Found = [];
+
+    /// l1 on the network, l2 on the network and not connected, l3 a keyboard, l4 a mouse, l5 the laptop's keyboard; more are strips.
+    internal void MakeOwn(int count = 5)
+    {
+        SetLights(count);
+        Picture(); // drawn here, not on a thread of the pipe
+        Change(s =>
+        {
+            var levels = (JsonArray)s["intensity"]["devices"];
+            JsonArray layout = [], lights = [], online = [], colours = [], used = [];
+            for (int i = 0; i < count; i++)
+            {
+                string id = "l" + (i + 1), name = i switch { 3 => "Desk mouse", 4 => "Laptop keyboard", _ => levels[i].Text("name") };
+                levels[i]["name"] = name;
+                int leds = i == 3 ? 3 : 8;
+                layout.Add((JsonNode)MapEntry(id, name, i, leds));
+                bool there = i != 1;
+                online.Add(there);
+                colours.Add((JsonNode)new JsonArray([.. Enumerable.Range(0, leds).Select(n => (JsonNode)new JsonArray(40 + 25 * n, 90 + 10 * i % 120, 220 - 20 * n))]));
+                used.Add(layout[i]["regions"].DeepClone());
+                lights.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = id, ["vendor"] = i switch { 2 => 0x1234, 3 => 0x046D, 4 => 0x4321, _ => null }, ["kind"] = i switch { 2 or 4 => "keyboard", 3 => "mouse", _ => "network" },
+                    ["shared"] = i == 4, ["effects"] = i < 4, ["effect"] = null, ["online"] = there, ["error"] = null,
+                    ["network"] = i switch
+                    {
+                        0 => new JsonObject { ["kind"] = "govee", ["address"] = "192.0.2.7", ["model"] = "H0000", ["sections"] = null },
+                        1 => new JsonObject { ["kind"] = "nanoleaf", ["address"] = "192.0.2.8", ["model"] = "NL00", ["sections"] = 8 },
+                        _ => null,
+                    },
+                });
+            }
+            (s["layout"], s["default_layout"], s["lights"], s["online"], s["colors"], s["effective_regions"], s["test_mode"]) = (layout, layout.DeepClone(), lights, online, colours, used, "none");
+            var settings = (JsonObject)s["settings"];
+            (settings["fullscreen_profiles"], settings["smoothing_mode"]) = (new JsonObject { ["player.exe"] = new JsonObject { ["l1"] = 40 } }, "time");
+            var screen = (JsonObject)s["screen"];
+            (screen["cycle_seconds"], screen["cycle_state"]) = (75600, "night");
+            screen["cycle_times"] = new JsonObject { ["sunrise_start"] = 26400, ["sunrise_end"] = 28800, ["sunset_start"] = 59400, ["sunset_end"] = 61800 };
+        });
+    }
+
+    static JsonObject MapEntry(string id, string name, int at, int leds)
+    {
+        // rows around the edges of the picture, one inside the other
+        double depth = 0.06, far = 0.02 + at % 5 * 0.09;
+        var regions = Enumerable.Range(0, leds).Select(n => (double)n / leds).Select(p => (JsonNode)new JsonArray(p, far, p + 1.0 / leds, far + depth));
+        var groups = leds < 8 ? new JsonArray(Group("0", "All", 0, leds)) : new JsonArray(Group("0", "Left half", 0, leds / 2), Group("1", "Right half", leds / 2, leds - leds / 2));
+        return new()
+        {
+            ["id"] = id, ["name"] = name, ["enabled"] = true, ["regions"] = new JsonArray([.. regions]), ["led_names"] = new JsonArray([.. Enumerable.Range(1, leds).Select(n => (JsonNode)$"Light {n}")]),
+            ["groups"] = groups, ["a_later_value"] = new JsonObject { ["y"] = 2.5 },
+        };
+    }
+
+    static JsonNode Group(string id, string name, int first, int count) => new JsonObject { ["id"] = id, ["name"] = name, ["first"] = first, ["count"] = count, ["enabled"] = true };
+
+    static string Picture()
+    {
+        if (picture != null) return picture;
+        var drawing = new DrawingVisual();
+        using (var dc = drawing.RenderOpen())
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x20, 0x40, 0x70), Color.FromRgb(0x90, 0x50, 0x30), 30), null, new Rect(0, 0, 320, 180));
+        var bitmap = new RenderTargetBitmap(320, 180, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(drawing);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(bitmap));
+        using var to = new MemoryStream();
+        png.Save(to);
+        return picture = Convert.ToBase64String(to.ToArray());
+    }
+
+    JsonNode Snapshot(JsonObject request)
+    {
+        if (!request.Yes("preview") || State["lights"] == null) return State;
+        var all = (JsonObject)State.DeepClone();
+        bool known = request.Text("preview_generation") == Generation;
+        (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(), Generation, "");
+        return all;
+    }
+
+    /// Null: not one of the own engine's commands.
+    JsonObject AnswerOwn(string command, JsonObject request, Func<JsonNode, JsonObject> good, Func<string, JsonObject> bad)
+    {
+        if (State["lights"] is not JsonArray lights) return null;
+        JsonNode Light(string id) => lights.FirstOrDefault(l => l.Text("id") == id);
+        switch (command, request.Text("action"))
+        {
+            case ("identify" or "identify_all", _): return good(null);
+            case ("preview_standby", _): State["test_mode"] = "standby"; return good(null);
+            case ("stop_test", _): State["test_mode"] = "none"; return good(null);
+            case ("awake", "intervals"): State["status"]["awake"]["intervals"] = request["intervals"].DeepClone(); return good(State["status"]["awake"]);
+            case ("hardware", _):
+                if (Light(request.Text("device")) is not { } light) return bad("unknown light");
+                if (((JsonArray)State["layout"]).First(l => l.Text("id") == request.Text("device")).Yes("enabled")) return bad("the light follows the screen; switch it off for that first");
+                if (request["effect"] is { } effect) light["effect"] = effect.DeepClone();
+                bool open = ++Looks > 1; // it takes a moment
+                return good(new JsonObject
+                {
+                    ["online"] = open, ["chosen"] = light["effect"]?.DeepClone(), ["busy"] = false, ["error"] = light["effect"] == null ? null : EffectError,
+                    ["effects"] = !open ? null : new JsonArray(
+                        new JsonObject { ["id"] = "stored", ["name"] = "As stored in the light", ["speed"] = false, ["brightness"] = 0, ["colours"] = 0, ["random"] = false, ["directions"] = new JsonArray() },
+                        new JsonObject { ["id"] = "slow_wave", ["name"] = "Slow wave", ["speed"] = true, ["brightness"] = 3, ["colours"] = 2, ["random"] = true, ["directions"] = new JsonArray("left", "out") }),
+                });
+            case ("network", "find"): return good(new JsonObject { ["found"] = Found.DeepClone() });
+            case ("network", "add"): return request.Text("address") == "192.0.2.99" ? bad("no light answers at this address") : good(new JsonObject { ["id"] = "new" });
+            case ("network", "remove"): foreach (var gone in lights.Where(l => l.Text("id") == request.Text("device")).ToArray()) lights.Remove(gone); return good(null);
+            default: return null;
+        }
+    }
+}
+#endif

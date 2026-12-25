@@ -80,7 +80,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true} or {GameBalance:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On||Tuning.ModePlansHost.Wanted||Tuning.GraphicsTuneHost.Wanted;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true} or {GameBalance:true} or {Ambient:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On||Tuning.ModePlansHost.Wanted||Tuning.GraphicsTuneHost.Wanted;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -162,7 +162,7 @@ public static class Agent
     {
         get{using var key=Registry.CurrentUser.OpenSubKey(StartupKey);return key?.GetValue(RunValue) as string==Command(Environment.ProcessPath);}
     }
-    internal static void StopForUpdate(){if(OwnsStartup)StopOwned();}
+    internal static void StopForUpdate(){if(OwnsStartup)StopOwned();Ambient.AmbientEngine.End();}
     static void StopOwned()
     {
         using var process=OwnedProcess();
@@ -180,6 +180,7 @@ public static class Agent
         if(current!=null && current!=Command(Environment.ProcessPath))
             throw new InvalidOperationException("Another Pathweft copy owns the Pathweft helper; its settings were left unchanged.");
         StopOwned();
+        Ambient.AmbientEngine.End(); // AMB-10: after the helper, which would start it again
         run?.DeleteValue(RunValue,false);
     }
 
@@ -222,6 +223,7 @@ public static class Agent
         bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
         Thermals.LaptopFnHold.Use(thermals.FnHold);
         Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
+        Ambient.AmbientEngine.Use(thermals.Ambient); // AMB-10
         GraphicsCards.KeepAwakeHost.Use(thermals); // GPU-03
         Tuning.ModePlansHost.Use(Tuning.ModePlansHost.Wanted); // TUNE-02
         var planWatcher = new Thermals.ThermalsSettingsWatcher(() => Tuning.ModePlansHost.Use(Tuning.ModePlansHost.Wanted), "power-plans.json");
@@ -249,6 +251,7 @@ public static class Agent
             var latest = Thermals.ThermalsSettings.Read();
             Thermals.LaptopFnHold.Use(latest.FnHold); // LN-13
             Thermals.LightScreen.Use(latest.LightScreen);
+            Ambient.AmbientEngine.Use(latest.Ambient);
             GraphicsCards.KeepAwakeHost.Use(latest); // GPU-03
             Thermals.GameBalance.Use(latest.GameBalance);
             Automations.BrightnessSync.Use(latest.SyncBrightness);
@@ -286,6 +289,7 @@ public static class Agent
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.LightScreen.Use(false);
+            Ambient.AmbientEngine.Leave();
             GraphicsCards.KeepAwakeHost.Stop();
             Thermals.GameBalance.Use(false);
             Automations.BrightnessSync.Use(false);

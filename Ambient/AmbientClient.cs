@@ -1,5 +1,6 @@
 // AMB-01, AMB-07 (docs/AMBIENT.md): the light program is OpenRGB with the OpenRGB-Ambient plugin (OfficeControlServer.h, protocol 1).
-// It publishes a pipe and a token in office-control.json beside its folder; one JSON object a line, answered with
+// Pathweft's own engine (docs/AMBILIGHT.md, native/pathweft-lights) speaks the same and is asked first when it runs.
+// OpenRGB publishes a pipe and a token in office-control.json beside its folder; one JSON object a line, answered with
 // {"id","ok","result"} or {"id","ok":false,"error"}.
 using System.Diagnostics;
 using System.IO;
@@ -82,7 +83,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
         }
     }
 
-    static string Sentence(string text) => char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' ? "" : ".");
+    internal static string Sentence(string text) => char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' ? "" : ".");
 
     internal async Task<AmbientState> StateAsync()
         => await AskAsync(new() { ["command"] = "snapshot" }).ConfigureAwait(false) is { } root ? AmbientState.Parse(root) : null;
@@ -124,10 +125,12 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
     internal Task KeepDisplayAsync(bool on) => AskAsync(new() { ["command"] = "awake", ["action"] = "display", ["enabled"] = on });
 
     /// AMB-07: one key of the output settings; the rest, the light map included, goes back exactly as it was just read.
-    internal Task SaveOutputAsync(string key, JsonNode value) => SaveAsync(state =>
+    internal Task SaveOutputAsync(string key, JsonNode value) => SaveOutputAsync(settings => settings[key] = value?.DeepClone());
+
+    internal Task SaveOutputAsync(Action<JsonObject> change) => SaveAsync(state =>
     {
         var settings = (JsonObject)state.Settings.DeepClone();
-        settings[key] = value?.DeepClone();
+        change(settings);
         return new() { ["command"] = "save", ["revision"] = state.Revision, ["settings"] = settings, ["layout"] = state.Layout.DeepClone() };
     });
 
@@ -138,15 +141,72 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
         return new() { ["command"] = "screen", ["action"] = "save", ["revision"] = state.Screen.Revision, ["settings"] = settings };
     });
 
-    async Task SaveAsync(Func<AmbientState, JsonObject> make)
+    /// AMB-26: the light map a page has edited, begun on the map `from`. The settings go back as they are now; a map that was
+    /// changed elsewhere since then is not overwritten.
+    internal Task SaveMapAsync(JsonNode from, JsonArray layout) => SaveWithAsync(async state =>
+    {
+        if (!JsonNode.DeepEquals(state.Layout, from)) throw new InvalidOperationException("The light map was changed elsewhere. Discard your changes to see it.");
+        await AmbientOwner.TakeAsync(state, layout.Where(l => l.Yes("enabled", true)).Select(l => l.Text("id")).Where(id => !state.Follows(id))).ConfigureAwait(false);
+        return new() { ["command"] = "save", ["revision"] = state.Revision, ["settings"] = state.Settings.DeepClone(), ["layout"] = layout.DeepClone() };
+    }, needed: true);
+
+    /// AMB-22: whether a light follows the screen. Pathweft's own effect on it lets go before it does.
+    internal Task EnableLightAsync(string device, bool on) => SaveWithAsync(async state =>
+    {
+        var layout = state.Layout.DeepClone();
+        if ((layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == device) is not JsonObject light) throw new InvalidOperationException("This light is not in the light map.");
+        if (on) await AmbientOwner.TakeAsync(state, [device]).ConfigureAwait(false);
+        light["enabled"] = on;
+        return new() { ["command"] = "save", ["revision"] = state.Revision, ["settings"] = state.Settings.DeepClone(), ["layout"] = layout };
+    }, needed: true);
+
+    /// What a light can show by itself. Asked again and again, it stays open for that; an effect is shown at once.
+    internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null)
+    {
+        var request = new JsonObject { ["command"] = "hardware", ["device"] = device };
+        if (effect != null) request["effect"] = effect;
+        return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientEffects.Parse(root) : throw new InvalidOperationException(NotAnswering);
+    }
+
+    internal async Task<AmbientFound[]> FindLightsAsync()
+        => await AskAsync(new() { ["command"] = "network", ["action"] = "find" }).ConfigureAwait(false) is { } root ? AmbientFound.Parse(root) : throw new InvalidOperationException(NotAnswering);
+
+    internal Task AddLightAsync(string kind, string address, int sections)
+    {
+        var request = new JsonObject { ["command"] = "network", ["action"] = "add", ["kind"] = kind, ["address"] = address };
+        if (sections > 0) request["sections"] = sections;
+        return AskAsync(request);
+    }
+
+    internal Task RemoveLightAsync(string id) => AskAsync(new() { ["command"] = "network", ["action"] = "remove", ["device"] = id });
+
+    internal Task IntervalsAsync(IEnumerable<AmbientInterval> all) => AskAsync(new()
+    {
+        ["command"] = "awake", ["action"] = "intervals", ["intervals"] = new JsonArray([.. all.Select(i => (JsonNode)new JsonObject { ["label"] = i.Label, ["seconds"] = i.Seconds })]),
+    });
+
+    /// The standby effect on the lights; it ends by itself when no page asks any more.
+    internal Task PreviewStandbyAsync(bool on) => AskAsync(new() { ["command"] = on ? "preview_standby" : "stop_test" });
+
+    /// AMB-28: device null: all lights, for two seconds.
+    internal Task IdentifyAsync(string device)
+        => AskAsync(device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device });
+
+    Task SaveAsync(Func<AmbientState, JsonObject> make, bool needed = false) => SaveWithAsync(state => Task.FromResult(make(state)), needed);
+
+    async Task SaveWithAsync(Func<AmbientState, Task<JsonObject>> make, bool needed)
     {
         await saving.WaitAsync().ConfigureAwait(false);
         try
         {
             for (int attempt = 0; ; attempt++)
             {
-                if (await StateAsync().ConfigureAwait(false) is not { } state) return;
-                try { await AskAsync(make(state)).ConfigureAwait(false); return; }
+                if (await StateAsync().ConfigureAwait(false) is not { } state)
+                {
+                    if (needed) throw new InvalidOperationException(NotAnswering); // the draft must not look saved
+                    return;
+                }
+                try { await AskAsync(await make(state).ConfigureAwait(false)).ConfigureAwait(false); return; }
                 catch (InvalidOperationException error) when (attempt == 0 && error.Message.Contains("changed in another", StringComparison.OrdinalIgnoreCase)) { }
             }
         }
@@ -156,6 +216,12 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
     static AmbientEndpoint FindRunning()
     {
         if (Settings.Profile != null) return null; // a test copy never touches the real lights
+        return AmbientEngine.Find() ?? FindOpenRgb()?.At;
+    }
+
+    /// The OpenRGB light program in this session: how to talk to it, its settings folder and its program's.
+    internal static (AmbientEndpoint At, string Folder, string Program)? FindOpenRgb()
+    {
         int session = Process.GetCurrentProcess().SessionId;
         foreach (var process in Process.GetProcessesByName("OpenRGB"))
             using (process)
@@ -163,7 +229,8 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
                 try
                 {
                     if (process.SessionId != session || RunningApps.ImagePath(process.Id) is not { } image) continue;
-                    if (FindRecord(Path.GetDirectoryName(image), process.Id) is { } found) return found;
+                    string program = Path.GetDirectoryName(image);
+                    if (FindRecord(program, process.Id, out string folder) is { } found) return (found, folder, program);
                 }
                 catch (InvalidOperationException) { } // ended meanwhile
             }
@@ -171,8 +238,11 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
     }
 
     /// The record of this process: in the program's folder, a folder beside it (its state folder), or OpenRGB's own settings folder.
-    internal static AmbientEndpoint FindRecord(string programFolder, int pid)
+    internal static AmbientEndpoint FindRecord(string programFolder, int pid) => FindRecord(programFolder, pid, out _);
+
+    static AmbientEndpoint FindRecord(string programFolder, int pid, out string settings)
     {
+        settings = null;
         IEnumerable<string> Places()
         {
             yield return programFolder;
@@ -180,19 +250,26 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
             if (Path.GetDirectoryName(programFolder) is not { } beside) yield break;
             foreach (string folder in Directory.EnumerateDirectories(beside).Take(200)) yield return folder;
         }
-        try { return Places().Select(folder => ReadRecord(Path.Combine(folder, "office-control.json"), pid)).FirstOrDefault(r => r != null); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+        try
+        {
+            foreach (string folder in Places())
+                if (ReadRecord(Path.Combine(folder, "office-control.json"), "OpenRGBOffice-") is { } record && record.Pid == pid) { settings = folder; return record; }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return null;
     }
 
-    static AmbientEndpoint ReadRecord(string file, int pid)
+    /// kind: how the names of its pipes begin.
+    internal static AmbientEndpoint ReadRecord(string file, string kind)
     {
         try
         {
             if (new FileInfo(file) is not { Exists: true, Length: < 4096 }) return null;
             var record = JsonNode.Parse(File.ReadAllText(file));
             string pipe = record.Text("endpoint"), token = record.Text("token");
-            return record.Whole("pid", 0) == pid && record.Whole("protocol", 0) == 1 && token is { Length: > 0 }
-                && pipe != null && pipe.StartsWith($"OpenRGBOffice-{pid}-", StringComparison.Ordinal) ? new(pipe, token, pid) : null;
+            long pid = record.Whole("pid", 0);
+            return pid is > 0 and <= int.MaxValue && record.Whole("protocol", 0) == 1 && token is { Length: > 0 }
+                && pipe != null && pipe.StartsWith($"{kind}{pid}-", StringComparison.Ordinal) ? new(pipe, token, (int)pid) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }

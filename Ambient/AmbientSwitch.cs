@@ -1,0 +1,141 @@
+// AMB-10, AMB-24 (docs/AMBILIGHT.md): the switch for Pathweft's own light engine in Settings, Lights. It is offered on a PC with a USB
+// light the engine knows. While the OpenRGB light program answers, which drives the same lights, the change-over from it is offered in
+// its place, and afterwards the way back (AMB-32, AmbientMove.cs).
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using FileExplorer.Thermals;
+
+namespace FileExplorer.Ambient;
+
+internal sealed class AmbientSwitch : StackPanel
+{
+    const string Waits = "The OpenRGB light program runs. Pathweft's ambient lights begin when it ends.";
+
+    readonly CheckBox box = new() { Content = "Ambient lights", Margin = new(0, 4, 0, 6), ToolTip = "Lights show the colours of the screen; the warm screen and keep awake come with them" };
+    readonly TextBlock said = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed };
+    readonly Button over = Command("Change over from the OpenRGB light program"), back = Command("Back to the OpenRGB light program");
+    readonly Action changed;
+    AmbientOld old;
+    string before;
+    bool busy;
+
+    internal bool Offered => Visibility == Visibility.Visible;
+
+    internal AmbientSwitch(Action changed)
+    {
+        this.changed = changed;
+        Visibility = Visibility.Collapsed;
+        AutomationProperties.SetName(box, "Ambient lights");
+        said.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
+        Children.Add(box); Children.Add(over); Children.Add(back); Children.Add(said);
+        box.Click += async (_, _) => await SetAsync(box.IsChecked == true);
+        over.Click += async (_, _) =>
+        {
+            if (AmbientMove.HasSettings) OverMenu().IsOpen = true;
+            else await OverAsync(import: true);
+        };
+        back.Click += async (_, _) => await DoAsync(() => AmbientMove.BackAsync(before));
+    }
+
+    static Button Command(string text)
+    {
+        var button = new Button { Content = text, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = double.PositiveInfinity, Margin = new(0, 2, 0, 6), Visibility = Visibility.Collapsed }; // the style ends at 140, these captions do not
+        button.SetResourceReference(StyleProperty, "Tab");
+        return button;
+    }
+
+    /// The engine has settings of its own from an earlier time: they are not replaced without being asked.
+    ContextMenu OverMenu()
+    {
+        var menu = new ContextMenu { PlacementTarget = over, Placement = PlacementMode.Bottom };
+        foreach (var (text, import) in new[] { ("With its light map and settings", true), ("With the settings Pathweft has", false) })
+        {
+            var item = new MenuItem { Header = text };
+            item.Click += async (_, _) => await OverAsync(import);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    internal Task OverAsync(bool import) => DoAsync(() => AmbientMove.OverAsync(old, import));
+
+#if DEBUG
+    internal CheckBox BoxForVerification => box;
+    internal Button OverForVerification => over;
+    internal Button BackForVerification => back;
+    internal string SaidForVerification => said.Visibility == Visibility.Visible ? said.Text : null;
+#endif
+
+    /// state: what the light program that runs has answered, or null.
+    internal async Task OfferAsync(AmbientState state)
+    {
+        if (busy) return;
+        bool on = ThermalsSettings.Read().Ambient, other = state is { Own: false };
+        var there = on && !other ? null : await AmbientEngine.ThereAsync();
+        old = other && there != null ? await AmbientMove.FindAsync() : null;
+        before = await AmbientMove.BeforeAsync();
+        if (busy) return;
+        bool offered = on || !other && there is { Any: true };
+        box.IsChecked = on;
+        Show(box, offered); Show(over, old != null); Show(back, before != null && old == null);
+        Show(this, offered || old != null || before != null);
+        // both can be on when the other one was started by hand: the engine waits
+        if (on && other) Say(Waits);
+        else if (said.Text == Waits) Show(said, false);
+    }
+
+    static void Show(UIElement part, bool shown) => part.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+
+    void Say(string text)
+    {
+        said.Text = text;
+        Show(said, true);
+    }
+
+    /// AMB-22: Pathweft's own effects let go of what will follow the screen, and the helper follows the setting.
+    internal static async Task UseAsync(bool on)
+    {
+        if (on)
+        {
+            var follow = (await AmbientEngine.ThereAsync().ConfigureAwait(false))?.Follow ?? [];
+            await AmbientOwner.TakeAsync(lamp => follow.Contains((lamp.Vendor, lamp.Kind)), follow.Length > 0).ConfigureAwait(false);
+        }
+        ThermalsSettings.Set(ThermalsSettings.AmbientKey, on);
+        if (Settings.Profile == null) // a test profile never registers the helper
+            try { await Agent.ApplyAsync(Environment.ProcessPath).ConfigureAwait(false); }
+            catch { ThermalsSettings.Set(ThermalsSettings.AmbientKey, !on); throw; }
+    }
+
+    async Task SetAsync(bool on)
+    {
+        if (!await DoAsync(() => UseAsync(on))) box.IsChecked = !on;
+    }
+
+    /// False: it was not done, and why is said.
+    async Task<bool> DoAsync(Func<Task> what)
+    {
+        if (busy) return false;
+        busy = true;
+        IsEnabled = false;
+        Show(said, false);
+        try
+        {
+            await what();
+            return true;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException or InvalidOperationException or Win32Exception)
+        {
+            Say(error.Message);
+            return false;
+        }
+        finally
+        {
+            (busy, IsEnabled) = (false, true);
+            changed();
+        }
+    }
+}

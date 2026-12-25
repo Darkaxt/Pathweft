@@ -354,6 +354,13 @@ internal sealed class KeyboardLightsWindow : Window
 
     async Task CommitProfileAsync(List<KeyboardLightEffect> next)
     {
+        try { await Ambient.AmbientOwner.GiveUpKeyboardAsync(Ambient.AmbientClient.Shared); } // AMB-22: one writer
+        catch (InvalidOperationException error)
+        {
+            Say(error.Message, "RiskHigh");
+            await LoadProfileAsync(activeProfile);
+            return;
+        }
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var answer = await KeyboardLightsClient.WriteProfileAsync(activeProfile, [.. next], revision, cancel.Token);
         if (answer == null)

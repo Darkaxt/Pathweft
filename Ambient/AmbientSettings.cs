@@ -10,8 +10,13 @@ using System.Windows.Threading;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientSettings : ContentControl
+/// Which sections a copy of the rows shows: all in Settings, two on the Day and night tab.
+[Flags]
+internal enum AmbientParts { Output = 1, Night = 2, Screen = 4, Awake = 8, All = 15 }
+
+internal sealed partial class AmbientSettings : ContentControl
 {
+    readonly StackPanel[] parts;
     internal sealed record Choice(string Id, string Name);
 
     static readonly Choice[] Strategies =
@@ -30,7 +35,7 @@ internal sealed class AmbientSettings : ContentControl
     ];
 
     readonly StackPanel page = new();
-    readonly WrapPanel notes = new() { Margin = new(0, 6, 0, 6) };
+    readonly WrapPanel notes = new() { Margin = new(0, 6, 0, 6), Visibility = Visibility.Collapsed };
     readonly StackPanel output = new(), night = new(), nightRows = new(), screen = new(), screenOptions = new(), clock = new(), place = new(), awake = new();
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly Dictionary<string, DispatcherTimer> later = [];
@@ -39,7 +44,8 @@ internal sealed class AmbientSettings : ContentControl
     readonly Dictionary<string, FrameworkElement> controls = [];
     string[] nightIds = [];
     string problem;
-    bool filling, reading, lampsOn;
+    bool filling, reading;
+    Thermals.LampDeviceInfo[] lampsOn = [];
     volatile bool wantsPlace; // by place was chosen before there was one
     int changes;
 
@@ -50,18 +56,21 @@ internal sealed class AmbientSettings : ContentControl
     internal string[] NotesForVerification => notes.Children.OfType<FrameworkElement>().Select(n => AutomationProperties.GetName(n) is { Length: > 0 } s ? s : ((n as Border)?.Child as TextBlock)?.Text ?? "").ToArray();
     internal bool QuietForVerification => later.Count == 0 && sending.Count == 0;
     internal Func<string, string> AskTimeForVerification;
-    internal Func<Task<bool>> LampsForVerification;
 #endif
 
-    internal AmbientSettings()
+    internal AmbientSettings(AmbientParts show = AmbientParts.All)
     {
+        parts = [.. new[] { (AmbientParts.Output, output), (AmbientParts.Night, night), (AmbientParts.Screen, screen), (AmbientParts.Awake, awake) }.Where(p => show.HasFlag(p.Item1)).Select(p => p.Item2)];
         Focusable = false;
         Content = page;
         AutomationProperties.SetName(this, "Lights that follow the screen");
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
-        BuildOutput(); BuildNight(); BuildScreen(); BuildAwake();
+        bool all = show == AmbientParts.All;
+        BuildOutput(); BuildNight(); BuildScreen(all); BuildAwake();
         page.Children.Add(notes);
-        foreach (var part in new[] { output, night, screen, awake }) page.Children.Add(part);
+        foreach (var part in parts) page.Children.Add(part);
+        if (all) BuildNetwork();
+        else if (parts[0].Children[0] is TextBlock first) first.Margin = new(0, 0, 0, 6); // nothing stands above it
         Visibility = Visibility.Collapsed;
         poll.Tick += (_, _) => _ = RefreshAsync();
         // The parent's visibility: this control hides itself while there is no light program, and still has to look for it.
@@ -114,7 +123,7 @@ internal sealed class AmbientSettings : ContentControl
         return box;
     }
 
-    FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Func<AmbientClient, double, Task> write)
+    FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Func<AmbientClient, double, Task> write, Func<AmbientState, bool> when = null)
     {
         var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, Width = 180, VerticalAlignment = VerticalAlignment.Center };
         var value = new TextBlock { Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
@@ -128,16 +137,19 @@ internal sealed class AmbientSettings : ContentControl
         };
         var row = Row(label, new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, value } });
         to.Children.Add(row);
+        if (when != null) bindings.Add((key, s => row.Visibility = when(s) ? Visibility.Visible : Visibility.Collapsed));
         return row;
     }
 
-    void Pick(Panel to, string key, string label, Choice[] choices, Func<AmbientState, string> read, Action<string> chosen)
+    FrameworkElement Pick(Panel to, string key, string label, Choice[] choices, Func<AmbientState, string> read, Action<string> chosen)
     {
         var box = new ComboBox { Width = 242, ItemsSource = choices, DisplayMemberPath = nameof(Choice.Name) };
         box.SetResourceReference(StyleProperty, "PreviewClipCombo");
         Bind(key, box, label, s => { if (!box.IsDropDownOpen) box.SelectedItem = choices.FirstOrDefault(c => c.Id == read(s)); });
         box.SelectionChanged += (_, _) => { if (!filling && box.SelectedItem is Choice c) chosen(c.Id); };
-        to.Children.Add(Row(label, box));
+        var row = Row(label, box);
+        to.Children.Add(row);
+        return row;
     }
 
     /// Written when the field is left or on Enter; a text that is no value goes back to the stored one.
@@ -165,12 +177,18 @@ internal sealed class AmbientSettings : ContentControl
         Range(output, "fullscreen", "Level in fullscreen programs", 0, 100, 1, Percent, s => s.Levels.Fullscreen, (c, v) => c.FullscreenLevelAsync((int)v));
         Range(output, "saturation", "Colour strength", 0, 250, 5, Percent, s => Out(s, "saturation", 1) * 100, (c, v) => c.SaveOutputAsync("saturation", Math.Round(v) / 100));
         Range(output, "brightness", "Brightness", 0, 200, 5, Percent, s => Out(s, "brightness", 1) * 100, (c, v) => c.SaveOutputAsync("brightness", Math.Round(v) / 100));
-        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), (c, v) => c.SaveOutputAsync("smoothing_ms", (int)v));
+        BuildSmoothing();
+        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), (c, v) => c.SaveOutputAsync("smoothing_ms", (int)v), s => !s.Own || !Shares(s));
         Range(output, "fps", "Updates per second", 1, 60, 1, v => $"{v:0}", s => Out(s, "fps", 15), (c, v) => c.SaveOutputAsync("fps", (int)v));
         Pick(output, "strategy", "Colour of a light", Strategies, s => s.Settings.Text("strategy"), id => Send("strategy", c => c.SaveOutputAsync("strategy", id)));
+        BuildSampling();
         Pick(output, "standby", "When the picture stands still", Standby, s => s.Settings.Text("standby"), id => Send("standby", c => c.SaveOutputAsync("standby", id)));
+        BuildStandby();
         Check(output, "black_bar_detect", "Leave out black bars around a film", s => s.Settings.Yes("black_bar_detect"), (c, on) => c.SaveOutputAsync("black_bar_detect", on));
         Check(output, "follow_display_brightness", "Dim with the display", s => s.Settings.Yes("follow_display_brightness", true), (c, on) => c.SaveOutputAsync("follow_display_brightness", on));
+        BuildReadyMade();
+        BuildPrograms();
+        output.Children.Add(programs);
     }
 
     void BuildNight()
@@ -199,7 +217,7 @@ internal sealed class AmbientSettings : ContentControl
         }
     }
 
-    void BuildScreen()
+    void BuildScreen(bool all)
     {
         const string byClock = "IsManualSunriseSunsetEnabled";
         static JsonObject Part(JsonObject settings, string name) => settings[name] as JsonObject ?? (JsonObject)(settings[name] = new JsonObject());
@@ -238,12 +256,14 @@ internal sealed class AmbientSettings : ContentControl
             (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionDuration"] = TimeSpan.FromMinutes(Math.Round(v)).ToString("hh\\:mm\\:ss")));
         Option(screenOptions, "IsConfigurationSmoothingEnabled", "Smooth changes");
         Option(screenOptions, "IsPauseWhenFullScreenEnabled", "Pause in fullscreen programs");
+        if (all) { BuildScreenDetails(); BuildLeftOut(); }
         var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
         preview.SetResourceReference(StyleProperty, "Tab");
         Bind("preview", preview, "Preview of a day on the screen", s => preview.Content = s.Screen.Preview ? "Stop the preview" : "Preview a day");
         preview.Click += (_, _) => Send("preview", c => c.ScreenAsync("preview"));
         screenOptions.Children.Add(preview);
         screen.Children.Add(screenOptions);
+        if (all) { BuildShortcuts(); screen.Children.Add(shortcuts); }
         bindings.Add(("", s =>
         {
             screenOptions.Visibility = s.Screen.Managed ? Visibility.Visible : Visibility.Collapsed;
@@ -265,6 +285,7 @@ internal sealed class AmbientSettings : ContentControl
         bindings.Add(("", s => { state.Text = s.Awake.Say; until.Visibility = s.Awake.Mode is "interval" or "expiration" ? Visibility.Visible : Visibility.Collapsed; }));
         var display = Check(awake, "display", "Keep the screen on too", s => s.Awake.KeepDisplay || s.Awake.Mode == "automatic", (c, on) => c.KeepDisplayAsync(on));
         bindings.Add(("", s => display.IsEnabled = s.Awake.Mode is not ("automatic" or "off")));
+        BuildIntervals();
     }
 
     void ChooseAwake(string mode)
@@ -308,6 +329,7 @@ internal sealed class AmbientSettings : ContentControl
         catch (InvalidOperationException error) { problem = error.Message; }
         finally { sending.Remove(key); changes++; }
         await RefreshAsync();
+        if (problem != null) notes.BringIntoView();
     }
 
     internal async Task RefreshAsync()
@@ -327,34 +349,34 @@ internal sealed class AmbientSettings : ContentControl
         ShowState(unreachable);
     }
 
-    async Task LookAtLampsAsync()
+    async Task LookAtLampsAsync() => lampsOn = await AmbientOwner.LampsOnAsync();
+
+    /// AMB-08, AMB-22: the own engine tells which light it is; of the OpenRGB light program's lights that is not known.
+    string TwoWriters()
     {
-        try
-        {
-#if DEBUG
-            if (LampsForVerification != null) { lampsOn = await LampsForVerification(); return; }
-#endif
-            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            lampsOn = await Thermals.LampsClient.StatusAsync(cancel.Token) is { } lamps && lamps.Devices.Any(d => d.On);
-        }
-        catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { lampsOn = false; }
+        if (lampsOn.Length == 0) return null;
+        if (!State.Own) return "Pathweft's own effects are on too. A light that both set flickers: turn one of the two off for it.";
+        string[] both = [.. State.Levels.Lights.Where(l => State.Follows(l.Id) && State.Device(l.Id) is { } d && lampsOn.Any(p => AmbientOwner.Same(p, d))).Select(l => l.Name)];
+        return both.Length == 0 ? null : $"Pathweft's own effects set {string.Join(" and ", both)} too, so it flickers: turn one of the two off for it.";
     }
 
     void ShowState(string unreachable = null)
     {
         Visibility = State != null || unreachable != null ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var part in new[] { output, night, screen, awake }) part.Visibility = State == null ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var part in parts) part.Visibility = State == null ? Visibility.Collapsed : Visibility.Visible;
         notes.Children.Clear();
+        notes.Visibility = Visibility.Collapsed;
         void Note(string text, string tone)
         {
             if (string.IsNullOrEmpty(text)) return;
             var chip = PerformanceDetailBar.Chip(text, tone);
             ((TextBlock)chip.Child).TextWrapping = TextWrapping.Wrap;
             notes.Children.Add(chip);
+            notes.Visibility = Visibility.Visible;
         }
         Note(problem ?? unreachable, "RiskHigh");
-        if (State == null) return;
-        if (lampsOn) Note("Pathweft's own effects are on too. A light that both set flickers: turn one of the two off for it.", "TransferWarn");
+        if (State == null) { network.Visibility = Visibility.Collapsed; return; }
+        Note(TwoWriters(), "TransferWarn");
         if (State.Screen.Lights.Active) Note("Lights: " + State.LightsSay.ToLowerInvariant(), "Accent");
         if (State.Screen.Managed && State.Screen.Pause.Active) Note("Warm screen: " + State.Screen.Say.ToLowerInvariant(), "Accent");
         Note(State.Screen.Error, "TransferWarn");
@@ -364,6 +386,7 @@ internal sealed class AmbientSettings : ContentControl
         {
             if (!State.Levels.Lights.Select(l => l.Id).SequenceEqual(nightIds)) BuildNightRows(State.Levels.Lights);
             night.Visibility = nightIds.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var list in lists) list(State);
             foreach (var (key, show) in bindings) if (!later.ContainsKey(key) && !sending.Contains(key)) show(State);
         }
         finally { filling = false; }

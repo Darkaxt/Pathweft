@@ -262,6 +262,9 @@ internal sealed class LampsView : ContentControl
         enable.Click += async (_, _) =>
         {
             if (filling) return;
+            if (enable.IsChecked == true)
+                try { await Ambient.AmbientOwner.GiveUpAsync(Ambient.AmbientClient.Shared, d); } // AMB-22: one writer
+                catch (InvalidOperationException ex) { ShowResult(ex.Message, "RiskHigh"); await RefreshAsync(); return; }
             await SendSetAsync(new { id = d.Id, on = enable.IsChecked == true }, effects: true);
             await RefreshAsync();
         };

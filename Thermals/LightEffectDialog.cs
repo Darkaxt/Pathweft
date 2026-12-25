@@ -17,7 +17,8 @@ internal sealed class LightEffectDialog : Window
     readonly ComboBox dirCombo = new() { DisplayMemberPath = "Name", Width = 180 };
     readonly CheckBox randomBox = new() { Content = "Random colours", Margin = new(0, 4, 0, 4) };
     readonly CheckBox boostBox = new() { Content = "Stronger colours", Margin = new(0, 4, 0, 4) };
-    readonly Grid speedRow, dirRow, coloursRow;
+    readonly Grid speedRow, dirRow, coloursRow, levelRow;
+    readonly Slider levelSlider = new() { Minimum = 1, Width = 180, SmallChange = 1, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel swatchesPanel = new() { Orientation = Orientation.Horizontal };
     readonly StackPanel boostPanel = new() { Margin = new(0, 4, 0, 6) };
     readonly Slider floorSlider, targetSlider, whiteSlider, brightSlider;
@@ -61,6 +62,8 @@ internal sealed class LightEffectDialog : Window
         dirRow = Row("Direction", dirCombo); panel.Children.Add(dirRow);
         panel.Children.Add(randomBox);
         coloursRow = Row("Colours", swatchesPanel); panel.Children.Add(coloursRow);
+        levelRow = Row("Brightness", levelSlider); panel.Children.Add(levelRow);
+        AutomationProperties.SetName(levelSlider, "Effect brightness");
         panel.Children.Add(boostBox);
 
         var set = ThermalsSettings.Read();
@@ -133,6 +136,7 @@ internal sealed class LightEffectDialog : Window
             if (now?.Colours is { Length: > 0 }) colours.AddRange(now.Colours.Take(8));
             else colours.Add("FFFFFF");
             RefreshVisibility(now?.Direction);
+            if (now is { Brightness: > 0 }) levelSlider.Value = Math.Min(now.Brightness, levelSlider.Maximum);
         }
         finally { filling = false; }
     }
@@ -153,16 +157,26 @@ internal sealed class LightEffectDialog : Window
         randomBox.Visibility = k.Random ? Visibility.Visible : Visibility.Collapsed;
         bool showColours = k.Colours != LightColours.None && !(k.Random && randomBox.IsChecked == true);
         coloursRow.Visibility = showColours ? Visibility.Visible : Visibility.Collapsed;
-        if (showColours) RebuildSwatches(k.Colours == LightColours.Several);
+        if (showColours) RebuildSwatches(k.Colours);
+        levelRow.Visibility = k.Brightness > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (k.Brightness > 0 && levelSlider.Maximum != k.Brightness)
+        {
+            // another scale: the same share of it, the full level at first
+            double share = levelSlider.IsLoaded ? levelSlider.Value / levelSlider.Maximum : 1;
+            levelSlider.Maximum = k.Brightness;
+            levelSlider.LargeChange = Math.Max(1, k.Brightness / 10);
+            levelSlider.Value = Math.Max(1, Math.Round(share * k.Brightness));
+        }
         boostBox.Visibility = k.Boost ? Visibility.Visible : Visibility.Collapsed;
         boostPanel.Visibility = k.Boost && boostBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void RebuildSwatches(bool multi)
+    void RebuildSwatches(LightColours takes)
     {
+        bool multi = takes == LightColours.Several;
         swatchesPanel.Children.Clear();
-        if (colours.Count == 0) colours.Add("FFFFFF");
-        int count = multi ? colours.Count : 1;
+        while (colours.Count < (takes == LightColours.Two ? 2 : 1)) colours.Add("FFFFFF");
+        int count = multi ? colours.Count : takes == LightColours.Two ? 2 : 1;
         for (int i = 0; i < count; i++)
         {
             int idx = i;
@@ -183,7 +197,7 @@ internal sealed class LightEffectDialog : Window
             var add = new Button { Content = "+", Width = 24, Height = 24, Margin = new(2, 0, 0, 0), Padding = new(0) };
             add.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(add, "Add colour");
-            add.Click += (_, _) => { colours.Add("FFFFFF"); RebuildSwatches(true); };
+            add.Click += (_, _) => { colours.Add("FFFFFF"); RebuildSwatches(takes); };
             swatchesPanel.Children.Add(add);
         }
         if (multi && colours.Count > 1)
@@ -191,7 +205,7 @@ internal sealed class LightEffectDialog : Window
             var rem = new Button { Content = "-", Width = 24, Height = 24, Margin = new(4, 0, 0, 0), Padding = new(0) };
             rem.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(rem, "Remove colour");
-            rem.Click += (_, _) => { colours.RemoveAt(colours.Count - 1); RebuildSwatches(true); };
+            rem.Click += (_, _) => { colours.RemoveAt(colours.Count - 1); RebuildSwatches(takes); };
             swatchesPanel.Children.Add(rem);
         }
     }
@@ -202,14 +216,14 @@ internal sealed class LightEffectDialog : Window
         int speed = k.Speed && speedCombo.SelectedItem is Item s ? int.Parse(s.Id, CultureInfo.InvariantCulture) : 0;
         string dir = k.Directions is { Length: > 0 } && dirCombo.SelectedItem is Item d ? d.Id : null;
         bool rand = k.Random && randomBox.IsChecked == true;
-        string[] cols = k.Colours == LightColours.None || rand ? [] : k.Colours == LightColours.One ? [colours[0]] : [.. colours];
+        string[] cols = k.Colours == LightColours.None || rand ? [] : k.Colours == LightColours.One ? [colours[0]] : k.Colours == LightColours.Two ? [colours[0], colours[1]] : [.. colours];
         bool boost = k.Boost && boostBox.IsChecked == true;
         if (boost)
         {
             string Of(Slider s) => ((int)s.Value).ToString(CultureInfo.InvariantCulture);
             ThermalsSettings.Set((ThermalsSettings.BoostFloorKey, Of(floorSlider)), (ThermalsSettings.BoostTargetKey, Of(targetSlider)), (ThermalsSettings.BoostWhiteKey, Of(whiteSlider)), (ThermalsSettings.BoostBrightKey, Of(brightSlider)));
         }
-        result = new(k.Id, speed, dir, cols, rand, boost);
+        result = new(k.Id, speed, dir, cols, rand, boost, k.Brightness > 0 ? (int)levelSlider.Value : 0);
     }
 
     internal static LightEffectChoice Choose(Window owner, string title, LightEffectKind[] kinds, LightEffectChoice now)
@@ -223,6 +237,9 @@ internal sealed class LightEffectDialog : Window
     {
         typeCombo.SelectedItem = typeCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == id);
     }
+    internal bool LevelForVerification => levelRow.Visibility == Visibility.Visible;
+    internal int SwatchesForVerification => swatchesPanel.Children.Count;
+    internal LightEffectChoice ResultForVerification() { BuildResult(); return result; }
     internal (bool Speed, bool Direction, bool Colours, bool Random, bool Boost) VisibleForVerification =>
         (speedRow.Visibility == Visibility.Visible, dirRow.Visibility == Visibility.Visible, coloursRow.Visibility == Visibility.Visible,
          randomBox.Visibility == Visibility.Visible, boostBox.Visibility == Visibility.Visible);

@@ -72,7 +72,7 @@ internal static class LampsClient
     }
 }
 
-internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error);
+internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error, int Vendor = 0);
 
 internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness, int Speed, bool Smooth)
 {
@@ -91,7 +91,8 @@ internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness,
                     d.TryGetProperty("lamps", out var l) && l.TryGetInt32(out int lc) ? lc : 0,
                     d.TryGetProperty("on", out var o) && o.ValueKind == JsonValueKind.True,
                     d.TryGetProperty("connected", out var c) && c.ValueKind == JsonValueKind.True,
-                    d.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null));
+                    d.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null,
+                    d.TryGetProperty("vendor", out var v) && v.TryGetInt32(out int vendor) ? vendor : 0));
             }
         }
         int brightness = root.TryGetProperty("brightness", out var b) && b.TryGetInt32(out int bv) ? bv : 100;

@@ -1,0 +1,371 @@
+# The keys of the supported keyboards: where each light is (row by row, by its number) and its name.
+# From the controllers of https://github.com/CalcProgrammer1/OpenRGB (GPL-2.0-or-later), by way of Darkaxt/OpenRGB at 3b7f97cd.
+[corsair grid]
+- - - 119 107 8 - - - - - - - - - - - - - - 16 - - -
+113 0 - 10 18 28 36 - 46 55 64 74 - 84 93 102 6 15 24 33 26 35 44 53
+114 1 11 19 29 37 47 56 65 75 85 94 - 103 7 25 - 42 51 60 62 72 82 91
+115 2 - 12 20 30 38 - 48 57 66 76 86 95 104 70 80 34 43 52 9 17 27 100
+116 3 - 13 21 31 39 - 49 58 67 77 87 96 105 98 112 - - - 45 54 63 -
+117 4 111 22 32 40 50 - 59 - 68 78 88 97 106 61 - - 81 - 73 83 92 109
+118 5 14 23 - - - - 41 - - - - 69 79 89 71 90 99 108 101 - 110 -
+[corsair names]
+Escape
+`
+Tab
+Caps Lock
+Left Shift
+Left Control
+F12
+=
+Windows Lock
+Number Pad 7
+F1
+1
+Q
+A
+Left Windows
+Print Screen
+Media Mute
+Number Pad 8
+F2
+2
+W
+S
+Z
+Left Alt
+Scroll Lock
+Backspace
+Media Stop
+Number Pad 9
+F3
+3
+E
+D
+X
+Pause/Break
+Delete
+Media Previous
+F4
+4
+R
+F
+C
+Space
+Insert
+End
+Media Play/Pause
+Number Pad 4
+F5
+5
+T
+G
+V
+Home
+Page Down
+Media Next
+Number Pad 5
+F6
+6
+Y
+H
+B
+Page Up
+Right Shift
+Num Lock
+Number Pad 6
+F7
+7
+U
+J
+N
+Right Alt
+]
+Right Control
+Number Pad /
+Number Pad 1
+F8
+8
+I
+K
+M
+Right Windows
+\ (ANSI)
+Up Arrow
+Number Pad *
+Number Pad 2
+F9
+9
+O
+L
+,
+Menu
+Left Arrow
+Number Pad -
+Number Pad 3
+F10
+0
+P
+;
+.
+Enter
+Down Arrow
+Number Pad +
+Number Pad 0
+F11
+-
+[
+'
+/
+Brightness
+Right Arrow
+Number Pad Enter
+Number Pad .
+/ (ISO)
+\ (ISO)
+Macro G1
+Macro G2
+Macro G3
+Macro G4
+Macro G5
+Macro G6
+Preset
+Light Bar 1
+Light Bar 2
+Light Bar 3
+Light Bar 4
+Light Bar 5
+Light Bar 6
+Light Bar 7
+Light Bar 8
+Light Bar 9
+Light Bar 10
+Light Bar 11
+Light Bar 12
+Light Bar 13
+Light Bar 14
+Light Bar 15
+Light Bar 16
+Light Bar 17
+Light Bar 18
+Light Bar 19
+[qmk grid]
+0 1 2 3 4 5 6 7 8 9 10 11 12 - 13 14 15 16 17 18 19
+20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40
+41 42 43 44 45 46 47 48 49 50 51 52 53 - 54 55 56 57 58 59 -
+60 61 62 63 64 65 66 67 68 69 70 71 72 73 - - - 74 75 76 77
+78 79 80 81 82 83 84 85 86 87 88 89 90 - - 91 - 92 93 94 -
+95 96 97 - - 98 - - - 99 100 101 102 - 103 104 105 106 107 - 108
+[qmk names]
+Esc
+F1
+F2
+F3
+F4
+F5
+F6
+F7
+F8
+F9
+F10
+F11
+F12
+Print Screen
+Scroll Lock
+Pause
+Previous Track
+Play/Pause
+Next Track
+Stop
+`
+1
+2
+3
+4
+5
+6
+7
+8
+9
+0
+-
++
+Backspace
+Insert
+Home
+Page Up
+Num Lock
+Num /
+Num *
+Num -
+Tab
+Q
+W
+E
+R
+T
+Y
+U
+I
+O
+P
+[
+]
+Delete
+End
+Page Down
+Num 7
+Num 8
+Num 9
+Caps Lock
+A
+S
+D
+F
+G
+H
+J
+K
+L
+;
+'
+ISO #
+Enter
+Num 4
+Num 5
+Num 6
+Num +
+Left Shift
+ISO <
+Z
+X
+C
+V
+B
+N
+M
+,
+.
+/
+Right Shift
+Up
+Num 1
+Num 2
+Num 3
+Left Ctrl
+Left Windows
+Left Alt
+Space
+Right Alt
+Right Windows
+Fn
+Right Ctrl
+Left
+Down
+Right
+Num 0
+Num .
+Num Enter
+[lenovo names]
+1 Escape
+2 F1
+3 F2
+4 F3
+5 F4
+6 F5
+7 F6
+8 F7
+9 F8
+10 F9
+11 F10
+12 F11
+13 F12
+14 Insert
+15 Print Screen
+16 Delete
+17 Home
+18 End
+19 Page Up
+20 Page Down
+22 `
+23 1
+24 2
+25 3
+26 4
+27 5
+28 6
+29 7
+30 8
+31 9
+32 0
+33 -
+34 =
+56 Backspace
+38 Num Lock
+39 Number Pad /
+40 Number Pad *
+41 Number Pad -
+64 Tab
+66 Q
+67 W
+68 E
+69 R
+70 T
+71 Y
+72 U
+73 I
+74 O
+75 P
+76 [
+77 ]
+78 \ (ANSI)
+79 Number Pad 7
+80 Number Pad 8
+81 Number Pad 9
+85 Caps Lock
+109 A
+110 S
+88 D
+89 F
+90 G
+113 H
+114 J
+91 K
+92 L
+93 ;
+95 '
+119 Enter
+121 Number Pad 4
+123 Number Pad 5
+124 Number Pad 6
+104 Number Pad +
+106 Left Shift
+130 Z
+131 X
+111 C
+112 V
+135 B
+136 N
+115 M
+116 ,
+117 .
+118 /
+141 Right Shift
+142 Number Pad 1
+144 Number Pad 2
+146 Number Pad 3
+127 Left Control
+128 Left Fn
+150 Left Windows
+151 Left Alt
+152 Space
+154 Right Alt
+155 Right Control
+157 Up Arrow
+163 Number Pad 0
+165 Number Pad .
+167 Number Pad Enter
+156 Left Arrow
+159 Down Arrow
+161 Right Arrow
+78 ISO < >
+168 ISO #

@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientPage : Border
+internal sealed partial class AmbientPage : Border
 {
     const string AllLights = "\0all"; // no light has this id
     internal static readonly int[] PauseMinutes = [1, 5, 15, 30, 60, 180, 360, 720, 1440];
@@ -73,7 +73,10 @@ internal sealed class AmbientPage : Border
         settings.Click += (_, _) => openSettings();
         DockPanel.SetDock(settings, Dock.Right);
         head.Children.Add(settings);
-        var title = Words("Lights", 18);
+        drafts = new() { Focusable = false, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(drafts, Dock.Right);
+        head.Children.Add(drafts);
+        title = Words("Lights", 18);
         title.FontWeight = FontWeights.SemiBold;
         head.Children.Add(title);
 
@@ -95,7 +98,8 @@ internal sealed class AmbientPage : Border
             levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
         };
         DockPanel.SetDock(head, Dock.Top);
-        Child = new DockPanel { Children = { head, scroll } };
+        Child = new DockPanel { Children = { head, host } };
+        BuildTabs(scroll);
 
         poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
         IsVisibleChanged += (_, _) =>
@@ -110,6 +114,7 @@ internal sealed class AmbientPage : Border
     {
         refused = unreachable = null;
         State = known;
+        if (known == null && tab != AmbientTab.Map) Select(AmbientTab.Lights);
         ShowState();
     }
 
@@ -353,6 +358,10 @@ internal sealed class AmbientPage : Border
             screenSwitch.State.Text = State.Screen.Say;
             awakeSwitch.State.Text = State.Awake.Say;
         }
+        // the light program has gone: the first tab says so; a draft of the map stays where it is
+        else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && MapTab is { Changed: true })) Select(AmbientTab.Lights);
+        ShowCards();
+        DevicesTab?.Show(State);
         string text = refused ?? unreachable ?? (State == null ? "The light program is not running." : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;

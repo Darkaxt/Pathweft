@@ -13,6 +13,8 @@ internal interface IScreenLights
     (int Columns, int Rows)? ScreenWanted { get; }
     /// The effect asks for stronger colours, which the helper computes.
     bool ScreenBoost => false;
+    /// AMB-22: the keyboard is left out while Pathweft's light engine drives it.
+    bool IsKeyboard => false;
     /// Three bytes (red, green, blue) per position, row by row from the top left. Newer colours replace ones not shown yet.
     void ScreenFrame(int columns, int rows, byte[] colours);
     /// No more colours come: the device gets its own effect back.
@@ -27,6 +29,7 @@ internal sealed class ScreenColours : IDisposable
     private readonly Timer watch;
     private readonly object sync = new();
     private long last;
+    private bool withoutKeyboard;
 
     public ScreenColours(params IScreenLights[] lights)
     {
@@ -34,17 +37,20 @@ internal sealed class ScreenColours : IDisposable
         watch = new(_ => { lock (sync) if (last != 0 && Stopwatch.GetElapsedTime(last) >= Silence) End(); }, null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
     }
 
+    private bool Mine(IScreenLights l) => !(Volatile.Read(ref withoutKeyboard) && l.IsKeyboard);
+
     /// The largest grid any of them can use.
     private (int Columns, int Rows)? Wanted()
     {
         (int Columns, int Rows)? all = null;
         foreach (var l in lights)
-            if (l.ScreenWanted is { } w) all = (Math.Max(all?.Columns ?? 1, w.Columns), Math.Max(all?.Rows ?? 1, w.Rows));
+            if (Mine(l) && l.ScreenWanted is { } w) all = (Math.Max(all?.Columns ?? 1, w.Columns), Math.Max(all?.Rows ?? 1, w.Rows));
         return all is { } a ? (Math.Min(a.Columns, MaxColumns), Math.Min(a.Rows, MaxRows)) : null;
     }
 
     public object Dispatch(JsonElement r)
     {
+        LeaveKeyboard(r.TryGetProperty("keyboard", out var with) && with.ValueKind == JsonValueKind.False);
         if (r.TryGetProperty("colours", out var text) && text.ValueKind == JsonValueKind.String)
         {
             int Size(string name, int max) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n >= 1 && n <= max ? n : throw new RequestException($"{name} is 1 to {max}");
@@ -52,11 +58,22 @@ internal sealed class ScreenColours : IDisposable
             if (!text.TryGetBytesFromBase64(out byte[] colours) || colours.Length != columns * rows * 3) throw new RequestException("colours must be three bytes per position");
             lock (sync)
             {
-                foreach (var l in lights) if (l.ScreenWanted != null) l.ScreenFrame(columns, rows, colours);
+                foreach (var l in lights) if (Mine(l) && l.ScreenWanted != null) l.ScreenFrame(columns, rows, colours);
                 last = Stopwatch.GetTimestamp();
             }
         }
-        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows, boost = lights.Any(l => l.ScreenWanted != null && l.ScreenBoost) } : null };
+        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows, boost = lights.Any(l => Mine(l) && l.ScreenWanted != null && l.ScreenBoost) } : null };
+    }
+
+    /// Each request says it anew, so a sender that ends leaves nothing behind.
+    private void LeaveKeyboard(bool leave)
+    {
+        lock (sync)
+        {
+            if (leave == withoutKeyboard) return;
+            Volatile.Write(ref withoutKeyboard, leave);
+            if (leave) foreach (var l in lights) if (l.IsKeyboard) l.ScreenEnded();
+        }
     }
 
     private void End()

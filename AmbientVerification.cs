@@ -24,6 +24,16 @@ public partial class MainWindow
             await VerifyAmbientPage(check);
             await VerifyAmbientSettings(check);
             await VerifyAmbientTiles(check);
+            VerifyAmbientMapModel(check);
+            VerifyAmbientCanvas(check);
+            await VerifyAmbientMapTab(check);
+            await VerifyAmbientTabs(check);
+            await VerifyAmbientDevices(check);
+            await VerifyAmbientLooks(check);
+            await VerifyAmbientLists(check);
+            await VerifyAmbientSwitch(check);
+            await VerifyAmbientMove(check);
+            await VerifyAmbientEngine(root, check);
         }
         finally
         {
@@ -229,7 +239,7 @@ public partial class MainWindow
             bool listed = settings.LightsListedForVerification;
             settings.SelectLights();
             var page = settings.AmbientForVerification;
-            page.LampsForVerification = () => Task.FromResult(true);
+            AmbientOwner.LampsForVerification = () => [new("d1", "Desk mouse", "mouse", 8, true, true, null, 0x1234)];
             settings.ShowPage(SettingsWindow.SettingsPage.Appearance); settings.SelectLights(); // looked at once each time the page opens
             async Task Settled() { await AmbientUntil(() => page.QuietForVerification); await page.RefreshAsync(); await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle); }
             bool filled = await AmbientUntil(() => page is { IsVisible: true, State: not null });
@@ -292,7 +302,7 @@ public partial class MainWindow
             settings.SelectLights(); fake.Dispose(); await Settled();
             check(await AmbientUntil(() => !page.IsVisible), "AMB-06 the part goes when the light program has ended");
         }
-        finally { settings.Close(); }
+        finally { AmbientOwner.LampsForVerification = null; settings.Close(); }
     }
 }
 #endif

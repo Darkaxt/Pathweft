@@ -111,6 +111,8 @@ public partial class MainWindow : Window
     internal const string PreviewRequest = "?preview=";
     /// THERM-06: the taskbar readout (Pathweft helper) asks for "?thermals=settings" or "?thermals=page".
     internal const string ThermalsRequest = "?thermals=";
+    /// AMB-29: the light engine's shortcut that shows the Lights page, passed on by the Pathweft helper.
+    internal const string LightsRequest = "?lights=page";
     internal static string SearchRequestFor(string text, FileExplorer.Search.SearchMatchOptions match) =>
         match == FileExplorer.Search.SearchMatchOptions.None ? SearchRequest + text : MatchedSearchRequest + (int)match + ";" + text;
 
@@ -140,6 +142,11 @@ public partial class MainWindow : Window
         {
             var what = path[ThermalsRequest.Length..];
             Dispatcher.BeginInvoke(() => OpenThermals(what), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            return;
+        }
+        if (path == LightsRequest)
+        {
+            Dispatcher.BeginInvoke(() => { if (Mode != SpecialMode.Lights) _ = ModeClick(SpecialMode.Lights); }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             return;
         }
         // at a first start the window is shown first, so the preview opens over it

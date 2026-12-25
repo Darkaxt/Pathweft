@@ -21,8 +21,8 @@ public partial class MainWindow
     // stay; a card opens its view in the main pane and Back returns to the files with the cards kept;
     // the button again leads back to the folder statistics. While only the cards show, the
     // toolbar works as in plain browsing (another mode's button switches modes); while a mode's view
-    // replaces the files, every other toolbar command is disabled (ShowAnalysis). Lights has no cards:
-    // its button opens the page at once, and the button or Back to files leads back.
+    // replaces the files, every other toolbar command is disabled (ShowAnalysis). Lights opens its
+    // page at once, with its four tabs as cards under it, and the button or Back to files leads back.
     internal enum SpecialMode{None,Performance,Network,Maintenance,Lights}
     static readonly SpecialMode[] SpecialModes={SpecialMode.Performance,SpecialMode.Network,SpecialMode.Maintenance,SpecialMode.Lights};
     SpecialMode Mode=>maintenanceVisible?SpecialMode.Maintenance:lightsVisible?SpecialMode.Lights:active==null?SpecialMode.None

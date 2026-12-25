@@ -1,0 +1,4 @@
+# As for the network service: the C runtime is linked in, so a PC without the Visual C++ runtime can start the program.
+# Cargo reads this file when it runs from this folder.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

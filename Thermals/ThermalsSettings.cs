@@ -12,7 +12,7 @@ internal static class ThermalsSettings
     internal const string FileName = "thermals.txt";
     internal static string FilePath => Path.Combine(Settings.Dir, FileName);
     static readonly object gate = new();
-    internal const string FnHoldKey = "fnhold", LightScreenKey = "lightscreen", KeyLayoutKey = "keylayout", BoostFloorKey = "boostfloor", BoostTargetKey = "boosttarget", BoostWhiteKey = "boostwhite", BoostBrightKey = "boostbright";
+    internal const string FnHoldKey = "fnhold", LightScreenKey = "lightscreen", AmbientKey = "ambient", KeyLayoutKey = "keylayout", BoostFloorKey = "boostfloor", BoostTargetKey = "boosttarget", BoostWhiteKey = "boostwhite", BoostBrightKey = "boostbright";
     internal const string HwinfoKey = "hwinfo", BatterySinceStartKey = "batterysincestart", WarrantyStartKey = "warrantystart", WarrantyEndKey = "warrantyend";
     internal const string KeepAwakeKey = "keepawake", KeepAwakeBatteryKey = "keepawakebattery", KeepAwakePinKey = "keepawakepin";
     internal const string ExcludedRatesKey = "excludedrates", SyncBrightnessKey = "syncbrightness", GameBalanceKey = "gamebalance";
@@ -45,7 +45,9 @@ internal static class ThermalsSettings
         bool KeepAwake = false, bool KeepAwakeBattery = false, string KeepAwakePin = "",
         string ExcludedRates = "", bool SyncBrightness = false,
         // MODE-01: the helper reports the running game to the service (a copy of the service's own switch).
-        bool GameBalance = false)
+        bool GameBalance = false,
+        // AMB-10: Pathweft's own ambient light engine runs.
+        bool Ambient = false)
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -91,7 +93,8 @@ internal static class ThermalsSettings
             map.TryGetValue(KeepAwakePinKey, out var pin) && pin is "lowest" or "highest" ? pin : "",
             map.TryGetValue(ExcludedRatesKey, out var exRates) ? exRates : "",
             Bool(SyncBrightnessKey, false),
-            Bool(GameBalanceKey, false));
+            Bool(GameBalanceKey, false),
+            Bool(AmbientKey, false));
         // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
         string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }

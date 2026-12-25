@@ -124,6 +124,21 @@ public partial class MainWindow
         string[] eight = ["FF0000", "FF8000", "FFE000", "00C000", "00C0C0", "0060FF", "8000FF", "FFFFFF"];
         var full = new LightEffectDialog(null, "Edit effect", KeyboardLightsClient.AllKinds, new("colour_wave", 2, "right", eight, false, false));
         RenderThemeCaptures((FrameworkElement)full.Content, 380, 320, "lights-dialog-colours");
+
+        // AMB-28: a light's own effects come with a brightness of their own scale and up to two colours.
+        var kinds = Ambient.AmbientEffects.Parse(System.Text.Json.Nodes.JsonNode.Parse("""
+            {"online":true,"busy":false,"chosen":{"id":"slow_wave","speed":3,"brightness":2,"direction":"out","colours":["FF0000","00FF00"]},"effects":[
+              {"id":"stored","name":"As stored in the light","speed":false,"brightness":0,"colours":0,"random":false,"directions":[]},
+              {"id":"slow_wave","name":"Slow wave","speed":true,"brightness":3,"colours":2,"random":true,"directions":["left","out"]}]}
+            """));
+        var own = new LightEffectDialog(null, "Effect", kinds.Kinds, Ambient.AmbientEffects.Choice(kinds.Chosen));
+        var chosen = own.ResultForVerification();
+        bool level = own.LevelForVerification && own.SwatchesForVerification == 2;
+        RenderThemeCaptures((FrameworkElement)own.Content, 380, 320, "lights-dialog-own");
+        own.SelectTypeForVerification("stored");
+        check(level && chosen is { Type: "slow_wave", Speed: 3, Direction: "out", Brightness: 2, Random: false } && chosen.Colours.SequenceEqual(["FF0000", "00FF00"]) && !own.LevelForVerification && own.ResultForVerification() is { Type: "stored", Brightness: 0, Colours.Length: 0 }
+              && Ambient.AmbientEffects.Write(chosen).ToJsonString() == kinds.Chosen.ToJsonString(),
+            "AMB-28 the effect dialog has a brightness and two colours where the light has them, and gives back what it was opened with: " + chosen);
     }
 
     async Task VerifyKeyboardLightsWindowAsync(Action<bool, string> check)

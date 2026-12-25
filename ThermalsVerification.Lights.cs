@@ -243,6 +243,18 @@ public partial class MainWindow
         check(sentBitmap && starts == 1 && bitmap == expectedA1,
             $"LN-14 screen frames send D0 start once and A1 with key colours and RGB average on extra lights: starts={starts} {bitmap}");
 
+        // AMB-22: while the light engine drives the keyboard, the service lets go of it at once and asks for no colours.
+        int letMark = t.Log.Length;
+        var left = await t.Ask("lights_screen", new { keyboard = false });
+        bool letGo = await UntilTrue(() => Task.FromResult(t.Log[letMark..].Contains("hid 07D0C0030202")), 1500);
+        await t.Ask("lights_screen", new { keyboard = false, columns = 2, rows = 1, colours = Convert.ToBase64String(frame) });
+        await Task.Delay(300);
+        bool quiet = !t.Log[letMark..].Any(l => l.StartsWith("hid 07A1", StringComparison.Ordinal));
+        bool asksAgain = (await t.Ask("lights_screen")).GetProperty("wanted").ValueKind == JsonValueKind.Object;
+        check(left.GetProperty("wanted").ValueKind == JsonValueKind.Null && letGo && quiet && asksAgain, "AMB-22 the keyboard is left to the light engine while it drives it, and shows the screen again afterwards");
+        await t.Ask("lights_screen", new { columns = 2, rows = 1, colours = Convert.ToBase64String(frame) });
+        await UntilTrue(() => Task.FromResult(t.Log[letMark..].Any(l => l.StartsWith("hid 07A1", StringComparison.Ordinal))), 4000);
+
         // Silence for 2 seconds sends D0 stop.
         int stopMark = t.Log.Length;
         bool stoppedOnSilence = await UntilTrue(() => Task.FromResult(t.Log[stopMark..].Contains("hid 07D0C0030202")), 5000);

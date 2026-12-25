@@ -9,7 +9,7 @@ namespace FileExplorer.Ambient;
 
 /// The checks' own light program: the pipe, the token and the answers of OpenRGB-Ambient's OfficeControlServer.h with made-up
 /// lights. It drives nothing.
-internal sealed class FakeLightProgram : IDisposable
+internal sealed partial class FakeLightProgram : IDisposable
 {
     readonly CancellationTokenSource stop = new();
     readonly string token = Guid.NewGuid().ToString("N");
@@ -100,12 +100,13 @@ internal sealed class FakeLightProgram : IDisposable
         lock (gate)
         {
             string command = request.Text("command");
-            if (command == "snapshot") { Snapshots++; return Good(State); }
+            if (command == "snapshot") { Snapshots++; return Good(Snapshot(request)); }
             if (Meanwhile is { } other) { Meanwhile = null; other(State); }
             request.Remove("id"); request.Remove("token");
             Requests.Enqueue(request.ToJsonString());
             if (Refuse is { } why) { Refuse = null; return Bad(why); }
             if (Silent) { Silent = false; return null; }
+            if (AnswerOwn(command, request, Good, Bad) is { } own) return own;
             var screen = (JsonObject)State["screen"];
             var awake = (JsonObject)State["status"]["awake"];
             switch (command, request.Text("action") ?? request.Text("target"))

@@ -65,6 +65,8 @@ public partial class MainWindow
             var area = (Grid)StatsRow.Parent;
             Grid.SetRow(lightsPage, 0);
             area.Children.Add(lightsPage);
+            Grid.SetRow(lightsPage.Cards, 1);
+            area.Children.Add(lightsPage.Cards);
             void Inset() => lightsPage.CaptionInset = CaptionButtons.ActualWidth + 8;
             CaptionButtons.SizeChanged += (_, _) => Inset();
             Inset();

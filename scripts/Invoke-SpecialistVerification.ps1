@@ -15,6 +15,8 @@ param(
     [string]$HardwareService,
     # DL: the built downloads service (pathweft-downloadd.exe) for the downloads scenario.
     [string]$DownloadsService,
+    # AMB: the light engine's test program (cargo test, lib) for the lights scenario; its lights and displays are pretended.
+    [string]$LightsEngine,
     [switch]$WithoutMediaInfo
 )
 $ErrorActionPreference='Stop'
@@ -67,6 +69,7 @@ if($Scenario -in 'thermals','lights'){
     $start.Environment['PATHWEFT_VERIFY_THRM_PIPE']='THRM-Verify-'+$id
     $start.Environment['PATHWEFT_VERIFY_HARDWARE_DATA']=Join-Path $run 'hardware-data'
 }
+if($LightsEngine){$start.Environment['PATHWEFT_VERIFY_LIGHTS_EXE']=(Resolve-Path -LiteralPath $LightsEngine).Path}
 if($Scenario -eq 'other-pcs'){
     if(!$HardwareService -or !(Test-Path -LiteralPath $HardwareService -PathType Leaf)){throw 'The published hardware service (pathweft-hardwared.exe) is required.'}
     $start.Environment['PATHWEFT_VERIFY_HARDWARE_EXE']=[IO.Path]::GetFullPath($HardwareService)
