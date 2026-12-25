@@ -5,7 +5,7 @@ use super::{Store, Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_o
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
-use crate::resolver::web::RealWeb;
+use crate::resolver::web::{RealWeb, Req, Web};
 use crate::resolver::{host_by_id, text};
 use crate::rpc_client::CallError;
 use async_trait::async_trait;
