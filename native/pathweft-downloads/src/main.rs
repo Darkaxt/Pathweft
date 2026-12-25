@@ -7,6 +7,8 @@
 
 #[cfg(test)]
 mod engine_queue_tests;
+#[cfg(test)]
+mod log_tests;
 mod folders;
 mod links;
 mod modules;
@@ -773,7 +775,7 @@ fn main() {
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(4) // some file work runs on them: a drive that is slow for a moment must not hold them all
                 .enable_all()
                 .build()
                 .expect("failed to create Tokio runtime");
@@ -789,5 +791,6 @@ fn main() {
         .join()
         .unwrap_or(1);
 
+    aria2_core::log::close();
     std::process::exit(exit_code);
 }

@@ -157,15 +157,21 @@ internal sealed partial class DownloadsClient
         return new(ids.Count + errors.Count, ids, errors, unknown, 0);
     }
 
-    async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes)> ReadJobsAsync(CancellationToken cancel)
+    async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes, string Error)> ReadJobsAsync(CancellationToken cancel)
     {
         var jobs = new List<DownloadItem>();
         var notes = new Dictionary<string, string>(StringComparer.Ordinal);
         int port = ResolverPort();
-        if (port == 0 || ReadRpcInfo() is not { } info) return (jobs, notes);
+        if (port == 0 || ReadRpcInfo() is not { } info) return (jobs, notes, null);
         JsonElement r;
-        try { r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { }], cancel)).Value; }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return (jobs, notes); }
+        try
+        {
+#if DEBUG
+            if (SilentForVerification?.Invoke("pathweft.jobs") == true) throw new TaskCanceledException();
+#endif
+            r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { }], cancel)).Value;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return (jobs, notes, Reason(ex)); }
         ClickNLoadProblem = Str(r, "clicknload");
         foreach (var j in r.GetProperty("jobs").EnumerateArray())
         {
@@ -175,7 +181,7 @@ internal sealed partial class DownloadsClient
                 Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved")));
         }
         foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
-        return (jobs, notes);
+        return (jobs, notes, null);
     }
 
     /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).

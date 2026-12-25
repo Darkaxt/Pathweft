@@ -120,6 +120,7 @@ internal static class DownloadProgressWatcher
         Interlocked.Increment(ref RpcPollCountForVerification);
 #endif
         var result = await Client.ListAllPagedAsync(cancel, allowRestart: false);
+        if (result is { Complete: false }) return; // DL-43: the bars stay as they are until the next look
         var next = new Dictionary<string, DownloadItem>(StringComparer.OrdinalIgnoreCase);
         if (result != null)
         {

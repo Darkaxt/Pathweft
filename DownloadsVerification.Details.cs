@@ -74,6 +74,18 @@ internal static partial class DownloadsVerification
         bool overviewOk = panel.DownloadsDetailsVisibleForVerification
             && panel.OverviewFolderForVerification.Equals(outDir, StringComparison.OrdinalIgnoreCase)
             && panel.OverviewSourceForVerification == url;
+        // DL-43: a list the service gave only in part changes no row, says so, and the line goes with the next whole answer.
+        int rowsBefore = panel.DownloadsListForVerification.Items.Count;
+        client.SilentForVerification = method => method == "aria2.tellStopped";
+        await panel.RefreshDownloadsAsync();
+        string slow = panel.DownloadsMessageForVerification;
+        int rowsMeanwhile = panel.DownloadsListForVerification.Items.Count;
+        client.SilentForVerification = method => method == "pathweft.jobs";
+        bool jobsMissing = await client.ListAllPagedAsync() is { Complete: false };
+        client.SilentForVerification = null;
+        await panel.RefreshDownloadsAsync();
+        check(rowsBefore > 0 && rowsMeanwhile == rowsBefore && slow.Contains("no answer within 5 seconds", StringComparison.Ordinal) && jobsMissing && panel.DownloadsMessageForVerification.Length == 0,
+            $"DL-43 a list that came only in part leaves the {rowsBefore} rows, and its line goes with the next answer: {slow}");
         panel.SelectDetailsTabForVerification(1); // Files tab
         await panel.RefreshDownloadsAsync();
         await panel.RefreshDownloadsAsync();

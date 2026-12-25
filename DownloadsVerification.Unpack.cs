@@ -148,6 +148,12 @@ internal static partial class DownloadsVerification
             await unpack2.CheckOnceAsync();
             check(recycled.Count == recycledCount && !Directory.Exists(Path.Combine(outDir, "sample (2)")),
                 "DL-29 restart does not unpack already-handled archives again");
+            client.SilentForVerification = method => method == "aria2.tellStopped";
+            await unpack2.CheckOnceAsync();
+            client.SilentForVerification = null;
+            await unpack2.CheckOnceAsync();
+            check(recycled.Count == recycledCount && !Directory.Exists(Path.Combine(outDir, "sample (2)")),
+                "DL-43 after a list that came only in part nothing is unpacked again");
 
             // 7. Off -> finish new archive -> On again -> not touched
             cfg.Unpack.Enabled = false;

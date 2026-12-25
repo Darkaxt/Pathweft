@@ -16,6 +16,15 @@ Stage S260. Two requests of the owner, 2026-12-25:
 | DL-39 | Finish times. The downloads service writes down when each file finished, with its name, size and folder, also while Pathweft is closed; at most the last 1,000, kept in the service's own files, never in diagnostics. Files finished before this version have no time. Acceptance: a finished download is there after a restart of the service, once. |
 | NET-100 | On the graph. The Traffic Monitor's graph and the navigator under it show a mark in the download colour for each finished file; close ones share one mark with their count, apart from the marks of network events. A click opens the card with name, size and time. Shown when no app filter is set or the filter is the downloads service. Acceptance: two files finished in the shown range give marks at their times, and the card says which. |
 
+## When the disk or the service is slow
+
+The owner's list said "List incomplete: The request was canceled due to the configured HttpClient.Timeout of 5 seconds elapsing" (2026-12-25). Measured the same day: with other programs writing up to 1 GB/s to the drive, a small write waited up to 10 seconds, and two services that share only the drive went on in the same instant.
+
+| ID | Requirement |
+|---|---|
+| DL-42 | A drive that makes writes wait does not stop the downloads service. The log file is written by a thread of its own; the engine and its answers go on. Acceptance (service test): with a log write held, a thousand further lines are taken at once, and all are written once it goes on. |
+| DL-43 | A list that came only in part changes nothing: the page keeps its rows and says in plain words that the list is as last read, and the line goes with the next whole answer; Unpack when finished and the bars in folders wait for a whole list. Before, the missing rows disappeared, the line stayed until a button was pressed, and Unpack forgot what it had unpacked. Acceptance (downloads scenario): one part of the list unanswered, then answered. |
+
 ## Rulings
 
 - Ruling: the other mirrors are not asked before they are needed, beyond the look at name and size that Add download makes anyway - the owner wants no added requests in the download path - a dead mirror is found only when it is its turn.

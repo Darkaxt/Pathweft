@@ -279,6 +279,13 @@ internal sealed partial class DownloadsClient
         return null;
     }
 
+    static string Reason(Exception ex) => ex is TaskCanceledException ? $"no answer within {Http.Timeout.TotalSeconds:0} seconds" : ex.Message;
+
+#if DEBUG
+    /// Methods the service is taken not to answer in time.
+    internal Func<string, bool> SilentForVerification;
+#endif
+
     async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
     {
         var info = ReadRpcInfo();
@@ -289,6 +296,9 @@ internal sealed partial class DownloadsClient
         }
         try
         {
+#if DEBUG
+            if (SilentForVerification?.Invoke(method) == true) throw new TaskCanceledException();
+#endif
             var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
             LastError = null;
             recoveryAttempts = 0;
@@ -297,7 +307,7 @@ internal sealed partial class DownloadsClient
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
-            LastError = ex.Message;
+            LastError = Reason(ex);
             return (null, true);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
@@ -337,7 +347,7 @@ internal sealed partial class DownloadsClient
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException)
         {
-            LastError = "Unknown outcome: " + ex.Message;
+            LastError = "Unknown outcome: " + Reason(ex);
             throw new DownloadUncertainOutcomeException("The downloads service reply was lost or unreadable; the outcome is unknown.", ex);
         }
         if (CheckpointMethods.Contains(method)) await CheckpointSessionAsync(info.Value.Port, info.Value.Secret);
@@ -472,7 +482,8 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var (jobs, notes) = await ReadJobsAsync(cancel);
+        var (jobs, notes, jobsError) = await ReadJobsAsync(cancel);
+        if (jobsError != null) { complete = false; error ??= jobsError; }
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
         list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));

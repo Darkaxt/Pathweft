@@ -353,6 +353,8 @@ internal sealed partial class PerformancePanel
         return null;
     }
 
+    string downloadsWaitingLine;
+
     internal async Task RefreshDownloadsAsync()
     {
         if (!DownloadsShown) return;
@@ -368,7 +370,15 @@ internal sealed partial class PerformancePanel
             return;
         }
         downloadsStoppedBanner.Visibility = Visibility.Collapsed;
-        if (!result.Complete) ShowDownloadsMessage("List incomplete: " + result.Error);
+        if (!result.Complete)
+        {
+            // DL-43: half a list changes nothing; the rows stay as last read, and the line goes with the next whole answer.
+            downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + result.Error + ").";
+            ShowDownloadsMessage(downloadsWaitingLine);
+            return;
+        }
+        if (downloadsWaitingLine != null && downloadsActionStatus.Text == downloadsWaitingLine) ShowDownloadsMessage(null);
+        downloadsWaitingLine = null;
 
         Dictionary<string, string> stateNotes = null;
         string schedBadge = null;
@@ -686,6 +696,7 @@ internal sealed partial class PerformancePanel
     internal static Action<string> CopyLinkForVerification;
     internal Button DownloadsCardForVerification => downloadsCard;
     internal ListView DownloadsListForVerification => downloadsList;
+    internal string DownloadsMessageForVerification => downloadsActionStatus.Text;
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;
     internal bool DownloadsStoppedShownForVerification => downloadsStoppedBanner.Visibility == Visibility.Visible;

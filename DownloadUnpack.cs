@@ -201,7 +201,7 @@ internal sealed class DownloadUnpack
             }
 
             var list = await client.ListAllPagedAsync(cancel, allowRestart: false);
-            if (list == null) return;
+            if (list is not { Complete: true }) return; // DL-43: a download missing from half a list would be forgotten and unpacked again
 
             var allGids = new HashSet<string>(list.Items.Select(i => i.Gid), StringComparer.Ordinal);
 

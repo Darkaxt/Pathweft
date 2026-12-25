@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.285 | 2026-12-25 | Downloads on a busy drive
+- **The Downloads list keeps answering while the drive is busy.** One slow write to its log file could stop the whole downloads service for seconds.
+- **The list no longer loses rows for a moment** when the service answers only in part, and the yellow line that says so goes away by itself.
+- **Unpack when finished** no longer unpacks downloads a second time after such a moment.
+
 ## 1.1.284 | 2026-12-25 | FileKeeper downloads, columns that fit
 - **FileKeeper downloads no longer fail with "out of memory".** When the site answers with the file itself, Pathweft no longer tries to read it as a page. Press Resume on the failed rows. If the site gives the file no address of its own, the row now says that.
 - **A double-click on a column's edge fits the column at once**, Name included, and the width is kept. Before, Name stretched over the pane instead of fitting its text, and other columns went back to their old width later. To let Name fill the pane again, right-click the header and choose Name fills the pane.

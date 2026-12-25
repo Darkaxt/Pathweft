@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::Level;
+use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::{
     EnvFilter,
     fmt::{self, format::FmtSpan},
@@ -184,6 +185,23 @@ pub fn level_filter(level: Level) -> EnvFilter {
     filter
 }
 
+/// Writes the waiting lines and ends the log. The process calls it last: lines still in the queue are lost otherwise.
+pub fn close() {
+    drop(FILE_LOG.lock().ok().and_then(|mut log| log.take()));
+}
+
+static FILE_LOG: Mutex<Option<WorkerGuard>> = Mutex::new(None);
+
+/// A log file written by a thread of its own. Threads that log only put the line in a queue: when the disk makes a
+/// write wait, the engine and its RPC server go on. When 128,000 lines wait, further ones are dropped.
+pub fn in_background(file: Box<dyn Write + Send>) -> NonBlocking {
+    let (writer, guard) = tracing_appender::non_blocking(file);
+    if let Ok(mut log) = FILE_LOG.lock() {
+        *log = Some(guard);
+    }
+    writer
+}
+
 /// Initialize the logging subsystem with optional file output.
 ///
 /// Sets up `tracing-subscriber` with console output and optionally writes to a
@@ -243,7 +261,7 @@ pub fn init_logging(
             .with_span_events(FmtSpan::CLOSE)
             .with_target(false)
             .with_ansi(false)
-            .with_writer(Mutex::new(file_writer))
+            .with_writer(in_background(file_writer))
             .with_filter(file_filter);
 
         let _ = tracing_subscriber::registry()
