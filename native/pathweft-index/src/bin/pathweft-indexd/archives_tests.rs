@@ -373,6 +373,30 @@ fn outcomes() {
     assert_eq!(a.status().unwrap()["outcomes"]["unreadable"], 1);
 }
 
+/// Found on the installed service (2026-12-25): the index had a wrong size for
+/// one archive, which was listed again at once, for ever, before all others.
+#[test]
+fn a_stale_archive_does_not_hold_up_the_queue() {
+    let (a, sr) = ready();
+    let first = |a: &ArchiveStore| a.next(1, 1).unwrap().0.first().map(|v| (v["path"].as_str().unwrap().to_string(), v["id"].as_i64().unwrap(), v["lease"].as_str().unwrap().to_string()));
+    let (path, id, l) = first(&a).unwrap();
+    assert_eq!(path, r"Q:\Other\d.zip");
+    // On disk it has 7000 bytes; the index says 10.
+    a.begin(id, &l, 1, at(7000)).unwrap();
+    assert_eq!(a.commit(&commit(id, &l, 0, at(7000), "complete"), Some(at(10))).unwrap(), "stale");
+    let rest: Vec<String> = std::iter::from_fn(|| first(&a)).map(|(p, ..)| p).collect();
+    assert_eq!(rest, [r"Q:\Docs\b.7z", r"Q:\Docs\a.zip", r"Q:\Docs\c.rar"]);
+    reconcile(&a, &sr);
+    assert!(first(&a).is_none(), "nothing changed: it waits");
+    // The index catches up: at once.
+    sr.store.write().unwrap().set(34, Some(&file(21, "d.zip", 7000, false, 7)));
+    reconcile(&a, &sr);
+    assert!(first(&a).is_none() && info(&a, &path)["state"] == "current", "the listing was right all along");
+    sr.store.write().unwrap().set(34, Some(&file(21, "d.zip", 7001, false, 7)));
+    reconcile(&a, &sr);
+    assert_eq!(first(&a).unwrap().0, path);
+}
+
 #[test]
 fn an_archive_that_changes_while_read_is_stale() {
     let (a, sr) = ready();
@@ -383,6 +407,8 @@ fn an_archive_that_changes_while_read_is_stale() {
         a.begin(id, &l, 1, at(100)).unwrap();
         a.put(id, &l, 0, vec![plain("x", 1)]).unwrap();
         assert_eq!(a.commit(&commit(id, &l, 1, after, "complete"), Some(present)).unwrap(), "stale");
+        // Its ten minutes pass.
+        lock(&a.conn).execute("UPDATE archives SET retry = 0", []).unwrap();
     }
     // What was read before the change does not match the file afterwards.
     sr.store.write().unwrap().set(30, Some(&file(20, "a.zip", 101, false, 7)));
