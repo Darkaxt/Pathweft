@@ -26,6 +26,8 @@ Ruling (2026-12-25): an answer given long after the question goes to the site as
 
 Ruling (2026-12-25): only Cloudflare's visible box runs out of sight (HOST-14), because Cloudflare itself decides there whether a click is needed and says so. Nothing is clicked or filled in for the user. A box that waits for Continue still waits for it.
 
+HOST-06, DataNodes: the owner downloaded several real files with 1.1.280 on 2026-12-25, with Cloudflare's check in the panel. A real 1Fichier download has not been confirmed.
+
 Ruling (2026-12-25): with the check of HOST-13 also went "The site sent a page instead of the file"; a script that knows such a page refuses it before it gives an address (Google Drive's does). The look at the name (DL-13, DL-32) stays: it asks DNS only, not the site.
 
 Ruling (2026-12-25): DataNodes gets the request its own page sends, with the page's `X-Dn-Dl` header, address and fields; that header is the same for everybody and answers no check. When the site asks for a reload, Pathweft starts over once, as the page does, with a new CAPTCHA for the user; after that the row shows the site's words.
