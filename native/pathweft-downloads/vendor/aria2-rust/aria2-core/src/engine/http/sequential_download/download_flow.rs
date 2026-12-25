@@ -490,6 +490,29 @@ impl SequentialDownloader {
                 return Ok(());
             }
 
+            // Pathweft DL-40: without a checkpoint the offset was only the size
+            // of the file on disk. The server has nothing from there on, so that
+            // size was reserved space or another file's: start from the beginning.
+            if status_code == 416
+                && Self::resume_requested(&effective_resume_state)
+                && effective_resume_state.control_file.is_none()
+            {
+                tracing::info!(
+                    offset = effective_resume_state.start_offset,
+                    "Nothing to resume from this offset, starting over"
+                );
+                drop(response);
+                self.empty_output().await?;
+                effective_resume_state = ResumeState {
+                    existing_length: 0,
+                    control_file: None,
+                    start_offset: 0,
+                    should_resume: false,
+                    is_complete: false,
+                };
+                continue;
+            }
+
             if !status.is_success() && status_code != 206 {
                 if status_code == 404 {
                     return Err(self.classify_file_not_found());
@@ -514,6 +537,22 @@ impl SequentialDownloader {
                 .download_response_body(response, &current_uri, &effective_resume_state)
                 .await;
         }
+    }
+
+    async fn empty_output(&self) -> Result<()> {
+        let emptied = async {
+            let file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(&self.output_path)
+                .await?;
+            file.set_len(0).await
+        };
+        emptied.await.map_err(|error: std::io::Error| {
+            Aria2Error::FileIo(format!(
+                "Failed to empty {}: {error}",
+                self.output_path.display()
+            ))
+        })
     }
 
     pub(in crate::engine::http::sequential_download) fn resume_requested(

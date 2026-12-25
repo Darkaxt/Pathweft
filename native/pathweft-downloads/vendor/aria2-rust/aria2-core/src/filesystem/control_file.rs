@@ -7,6 +7,10 @@ mod persistence;
 /// Block size of an in-flight piece's bitfield, as in aria2.
 const IN_FLIGHT_BLOCK_LENGTH: u64 = 16 * 1024;
 
+/// Pathweft DL-40: a piece length is 32 bits, so a file over 4 GiB cannot be
+/// one piece. Its checkpoint uses pieces of this size instead.
+const LARGE_FILE_PIECE_LENGTH: u32 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlFileInFlightPiece {
     pub index: u32,
@@ -144,7 +148,8 @@ impl ControlFile {
             }
             Ok(control_file)
         } else {
-            let piece_length = piece_length_for(total_length, num_pieces)?;
+            let piece_length =
+                piece_length_for(total_length, num_pieces).unwrap_or(LARGE_FILE_PIECE_LENGTH);
             Self::new_with_piece_length(ctrl_path, total_length, piece_length)
         }
     }

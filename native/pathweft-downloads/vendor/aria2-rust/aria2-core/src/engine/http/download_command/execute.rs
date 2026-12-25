@@ -293,6 +293,19 @@ impl DownloadCommand {
             }
         };
 
+        // Pathweft DL-40: a full-size file without a checkpoint can be space
+        // that was only reserved. The progress kept in the session says how
+        // much was written; a little less than that is trusted.
+        if resume_state.is_complete && resume_state.control_file.is_none() {
+            let reached = self.group.recover().completed_length();
+            if reached > 0 && reached < total_length {
+                resume_state.is_complete = false;
+                resume_state.start_offset = reached.saturating_sub(16 * 1024 * 1024);
+                resume_state.should_resume = resume_state.start_offset > 0;
+                resume_state.existing_length = resume_state.start_offset;
+            }
+        }
+
         // When resuming from a paused state, never short-circuit as "complete" --
         // the file on disk may be a preallocated sparse file that matches
         // total_length but hasn't actually been fully written. A download that
@@ -364,9 +377,10 @@ impl DownloadCommand {
             // though no response bytes have been written. Persist an empty
             // sequential checkpoint before allocation so a pause during the
             // first request cannot later mistake the preallocated file for a
-            // completed download.
+            // completed download. Pathweft DL-40: the same for a file that goes
+            // on without a checkpoint, with the part it already has.
             if total_length > 0
-                && !resume_state.should_resume
+                && (!resume_state.should_resume || resume_state.control_file.is_none())
                 && !self.should_use_concurrent(total_length, supports_range, split)
             {
                 let control_path = crate::filesystem::control_file::ControlFile::
@@ -387,7 +401,17 @@ impl DownloadCommand {
                 .await
                 {
                     Ok(mut control_file) => {
-                        control_file.record_completed_prefix(0);
+                        let on_disk = resume_state.should_resume
+                            && crate::filesystem::durability::sync_existing_payload(
+                                &self.output_path,
+                            )
+                            .await
+                            .is_ok();
+                        control_file.record_completed_prefix(if on_disk {
+                            resume_state.start_offset
+                        } else {
+                            0
+                        });
                         if let Err(error) = control_file.save().await {
                             warn!(
                                 path = %control_path.display(),

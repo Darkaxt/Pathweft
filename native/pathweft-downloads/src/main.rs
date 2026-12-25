@@ -11,6 +11,8 @@ mod modules;
 mod options;
 mod proxy_sync;
 mod resolver;
+#[cfg(test)]
+mod resume_tests;
 mod rpc_client;
 mod schedule;
 mod server;
