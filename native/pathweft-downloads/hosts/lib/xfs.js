@@ -411,7 +411,7 @@ function steps(opts) {
 
   async function submitForm(form, currentUrl, extraHeaders) {
     const action = form.action ? (pw.url(form.action, currentUrl)?.href ?? currentUrl) : currentUrl;
-    const headers = Object.assign({ Referer: currentUrl }, extraHeaders);
+    const headers = Object.assign({ Referer: currentUrl }, extraHeaders, form.headers);
     if (form.method === "GET") {
       const query = form.fields.map(f => `${encodeURIComponent(f[0])}=${encodeURIComponent(f[1] ?? "")}`).join("&");
       return pw.get(query ? `${action.split("?")[0]}?${query}` : action, { headers });

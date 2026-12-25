@@ -23,9 +23,11 @@ internal static partial class DownloadsVerification
             // Made up for the checks.
             host({
               id: "fixture", name: "Fixture host", version: 1, domains: ["{{AskingHost}}"],
-              async list(url) { return { package: null, files: [{ page: url.href, name: url.path.endsWith("hang") ? "hang.bin" : "asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
+              async list(url) { return { package: null, files: [{ page: url.href, name: url.path.endsWith("named") ? null : url.path.endsWith("asked") || url.path.endsWith("1") ? "asked.bin" : url.path.split("/").pop() + ".bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
               async direct(url) {
                 if (url.path.endsWith("hang")) await new Promise(() => {});
+                const single = ["once", "named"].find(n => url.path.endsWith("/" + n));
+                if (single) return { url: (await pw.get("https://{{AskingHost}}/" + single)).text.trim(), headers: {}, connections: 1, name: null };
                 const text = await pw.captcha({ kind: "image", page: url.href, image: "https://{{AskingHost}}/picture.png" });
                 const answer = await pw.post("https://{{AskingHost}}/answer", { text });
                 if (!answer.ok) throw pw.error("Fixture host did not take the answer");
@@ -67,6 +69,14 @@ internal static partial class DownloadsVerification
         await client.AddResolvedAsync(hangId, hang.Links, outDir, subfolders: false, torBox: false);
         bool ended = await WaitUntilAsync(async () => (row = ((await client.ListAllAsync()) ?? []).FirstOrDefault(i => i.Name == "hang.bin"))?.Status == "error", TimeSpan.FromSeconds(30));
         check(ended && (row.ErrorMessage + row.ModuleNote).Contains("took too long", StringComparison.Ordinal), $"HOST-01 a host file that waits for nothing is stopped and says so: {row?.Status} {row?.ErrorMessage}{row?.ModuleNote}");
+
+        var (onceId, once) = await DownloadAdds.LookAsync(client, [$"https://{AskingHost}/f/named\nhttps://{AskingHost}/f/once"], null);
+        await client.AddResolvedAsync(onceId, once.Links, outDir, subfolders: false, torBox: false);
+        bool Arrived(string name) => Path.Combine(outDir, name) is var file && File.Exists(file) && !File.Exists(file + ".aria2") && File.ReadAllBytes(file).AsSpan().SequenceEqual(web.Data);
+        bool single = await WaitUntilAsync(() => Task.FromResult(Arrived("from-answer.bin") && Arrived("once.bin")), TimeSpan.FromSeconds(60));
+        var rows = string.Join("; ", ((await client.ListAllAsync()) ?? []).Where(i => i.Dir?.TrimEnd('\\') == outDir).Select(i => $"{i.Name} {i.Status} {i.ErrorMessage}{i.ModuleNote}"));
+        check(single && web.Gates("/named/1/f") == 1 && web.Gates("/named") == 1, $"HOST-13 an address that works for one request is the download's own, which also takes its name from that answer: {web.Gates("/named/1/f")} requests; {rows}");
+        check(web.Gates("/once/2/f") == 1 && web.Gates("/once") == 2 && web.OnceStart > 0, $"HOST-13 one cut off on the way goes on with a new address where it stopped: from {web.OnceStart}, {web.Gates("/once")} addresses, {web.Gates("/once/2/f")} requests");
 
         pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures;
         await CaptchaLineAsync(pictures, check);

@@ -1,5 +1,9 @@
-// DataNodes. After JDownloader's hoster/DatanodesTo.java (https://jdownloader.org).
+// DataNodes. After JDownloader's hoster/DatanodesTo.java (https://jdownloader.org) and the site's own DownloadCountdown script.
 const xfs = use("xfs");
+
+// The site's answer {"reload": …}, or one that is no JSON: its page loads itself again and starts over, once.
+const AGAIN = {};
+const attr = (html, name) => pw.unescape(html.match(new RegExp(`<download-countdown[^>]*?\\s:?${name}="([^"]*)"`, "i"))?.[1] ?? "");
 
 function findForm1(html, base) {
   const form = pw.forms(html).find(f => f.id === "downloadForm");
@@ -48,15 +52,21 @@ function findForm2(html, url, id, base) {
     fields.push(
       ["referer", referer],
       ["method_free", freeMethod],
-      ["method_premium", ""],
+      ["method_premium", attr(text, "premium-method")],
     );
+    const box = captchaHtml ? pw.unescape(captchaHtml) : "";
+    for (const field of pw.forms(`<form>${box}</form>`)[0]?.fields ?? []) {
+      if (!fields.some(f => f[0] === field[0])) fields.push(field);
+    }
+    if (attr(text, "has-password") === "true") fields.push(["password", ""]);
     return {
       action: null,
       method: "POST",
       id: null,
       name: null,
       fields,
-      html: captchaHtml ? pw.unescape(captchaHtml) : "",
+      headers: { Referer: url, Origin: "https://datanodes.to", "X-Dn-Dl": "1" },
+      html: box,
     };
   }
   return null;
@@ -65,7 +75,7 @@ function findForm2(html, url, id, base) {
 host(xfs.create({
   id: "datanodes",
   name: "DataNodes",
-  version: 2,
+  version: 3,
   domains: ["datanodes.to"],
 
   // Bypasses DataNodes referer protection.
@@ -114,7 +124,26 @@ host(xfs.create({
     if (/>\s*Not allowed from domain you/i.test(res?.text ?? "")) {
       throw pw.error("Not allowed from domain you're coming from");
     }
-    base(res);
+    const text = String(res?.text ?? "").trim();
+    if (attr(text, "size-gated") === "true") throw pw.error(`Free downloads cover files up to ${attr(text, "gate-limit")} GB`);
+    if (!res?.ok || /<\w/.test(text)) return base(res);
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* no JSON */ }
+    if (data?.url) return;
+    if (!data?.error) throw AGAIN;
+    base(Object.assign({}, res, { text: `>${data.error}<` })); // a limit with its time, a wrong password
+    throw pw.error(String(data.error));
+  },
+
+  async direct(url, password, base) {
+    for (let turn = 0; ; turn++) {
+      try {
+        return await base();
+      } catch (e) {
+        if (e !== AGAIN) throw e;
+        if (turn > 0) throw pw.error("The robot check did not go through");
+      }
+    }
   },
 
   getDllink(html, currentUrl, base) {

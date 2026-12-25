@@ -403,7 +403,7 @@ impl RealWeb {
     pub async fn refuse_private(&self, address: &str) -> Result<(), String> {
         let url = Url::parse(address).map_err(|_| "Not a usable address".to_string())?;
         let public = self.is_public(&url).await;
-        if public != Some(true) && !is_private_host(&url) && self.note_if_unresolved(&url).await && (public.is_some() || self.clients.proxied) {
+        if public != Some(true) && !is_private_host(&url) && self.note_if_unresolved(&url).await {
             return Err("The site could not be reached".into());
         }
         match public {

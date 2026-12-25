@@ -33,6 +33,7 @@ internal static partial class DownloadsVerification
         internal volatile bool Allowed; // DL-32: the site's own server has an address
         readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
         internal int Gates(string name) => gates.GetValueOrDefault(name);
+        internal int OnceStart = -1; // HOST-13: where the second one-time address was asked to begin
         internal bool KeySeenElsewhere, TorBoxDown;
         internal readonly List<string> Created = [];
 
@@ -116,6 +117,7 @@ internal static partial class DownloadsVerification
                 case AskingHost:
                     if (path == "/picture.png") { byte[] png = Convert.FromBase64String(AskedPicture); c.Response.ContentType = "image/png"; c.Response.ContentLength64 = png.Length; await c.Response.OutputStream.WriteAsync(png); }
                     else if (path == "/answer") await Send(c, body == "text=AB12" ? At("/files/asked.bin") : "wrong", body == "text=AB12" ? 200 : 403, "text/plain");
+                    else if (path is "/once" or "/named") await Send(c, At($"{path}/{gates.AddOrUpdate(path, 1, (_, n) => n + 1)}/f"), kind: "text/plain");
                     else if (path.StartsWith("/gate/", StringComparison.Ordinal))
                     {
                         string name = path["/gate/".Length..]; gates.AddOrUpdate(name, 1, (_, n) => n + 1);
@@ -134,6 +136,14 @@ internal static partial class DownloadsVerification
             };
             if (page != null) await Send(c, page);
             else if (path.Contains("gone", StringComparison.Ordinal)) await Send(c, "<p>Not found</p>", 404);
+            else if (path.StartsWith("/once/", StringComparison.Ordinal) || path.StartsWith("/named/", StringComparison.Ordinal))
+            {
+                // One request of any kind, then the address is used up, as 1Fichier's are. The first of /once is cut off on the way.
+                if (gates.AddOrUpdate(path, 1, (_, n) => n + 1) > 1) { await Send(c, "used up", 410); return; }
+                if (path == "/once/2/f" && c.Request.Headers["Range"] is { } from && int.TryParse(from["bytes=".Length..].Split('-')[0], out int start)) OnceStart = start;
+                if (path.StartsWith("/named/", StringComparison.Ordinal)) c.Response.AddHeader("Content-Disposition", "attachment; filename=\"from-answer.bin\"");
+                await SendFile(c, path == "/once/1/f" ? 40 * 1024 : int.MaxValue);
+            }
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
             else if (path == "/expire/1/fresh.bin") 
             {

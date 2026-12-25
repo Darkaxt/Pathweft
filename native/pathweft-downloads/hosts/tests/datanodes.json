@@ -13,7 +13,9 @@
       {
         "method": "GET",
         "url": "https://datanodes.to/abc123def456",
-        "sent": { "Referer": "https://datanodes.to/users" },
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
         "status": 200,
         "text": "<file-actions link=\"https://datanodes.to/abc123def456/release.7z\"></file-actions><span>250 MB</span>"
       }
@@ -41,7 +43,9 @@
       {
         "method": "GET",
         "url": "https://datanodes.to/gone00000001",
-        "sent": { "Referer": "https://datanodes.to/users" },
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
         "status": 404,
         "text": "Not Found"
       }
@@ -69,14 +73,20 @@
       {
         "method": "GET",
         "url": "https://datanodes.to/abc123def456",
-        "sent": { "Referer": "https://datanodes.to/users" },
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
         "status": 200,
         "text": "<file-actions link=\"https://datanodes.to/abc123def456/release.7z\"></file-actions><form id=\"downloadForm\" method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download1\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><button name=\"method_free\" value=\"Free Download\"></button></form>"
       },
       {
         "method": "POST",
         "url": "https://datanodes.to/abc123def456",
-        "form": { "op": "download1", "id": "abc123def456", "method_free": "Free Download" },
+        "form": {
+          "op": "download1",
+          "id": "abc123def456",
+          "method_free": "Free Download"
+        },
         "status": 200,
         "text": "<download-countdown countdown=\"10\" rand=\"rnd42\" dl-token=\"tok77\" referer=\"https://datanodes.to/users\" free-method=\"Free Download &gt;&gt;\" captcha-html=\"&lt;div class=&quot;g-recaptcha&quot; data-sitekey=&quot;DN_SITE_KEY&quot;&gt;&lt;/div&gt;\"></download-countdown><input name=\"g-recaptcha-response\">"
       },
@@ -98,8 +108,15 @@
       }
     ],
     "captcha": "DN_TOKEN",
-    "waits": [10],
-    "captchas": [{ "kind": "recaptcha2", "siteKey": "DN_SITE_KEY" }],
+    "waits": [
+      10
+    ],
+    "captchas": [
+      {
+        "kind": "recaptcha2",
+        "siteKey": "DN_SITE_KEY"
+      }
+    ],
     "result": {
       "url": "https://cdn.datanodes.to/d/abc/release.7z",
       "name": "release.7z",
@@ -178,12 +195,20 @@
       {
         "method": "POST",
         "url": "https://datanodes.to/abc123def456",
-        "form": { "op": "download2", "g_captch__a": "1", "id": "abc123def456", "rand": "r1", "method_free": "Free" },
+        "form": {
+          "op": "download2",
+          "g_captch__a": "1",
+          "id": "abc123def456",
+          "rand": "r1",
+          "method_free": "Free"
+        },
         "status": 200,
         "text": "{\"url\":\"https://cdn.datanodes.to/d/xyz/file.bin\\n\"}"
       }
     ],
-    "waits": [5],
+    "waits": [
+      5
+    ],
     "captchas": [],
     "result": {
       "url": "https://cdn.datanodes.to/d/xyz/file.bin",
@@ -285,6 +310,380 @@
     "error": {
       "kind": "error",
       "text": "DataNodes did not give a download link"
+    }
+  },
+  {
+    "name": "the request is the page's own, with every field of the box",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;&lt;input type=&quot;hidden&quot; name=&quot;box_id&quot; value=&quot;b7&quot;&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN",
+          "box_id": "b7",
+          "dl_token": "tok80"
+        },
+        "status": 200,
+        "text": "{\"url\":\"https%3A%2F%2Fcdn.datanodes.to%2Fd%2Fabc%2Frelease.7z\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.datanodes.to/d/abc/release.7z",
+      "connections": 1
+    }
+  },
+  {
+    "name": "the site asks for a reload: once more with a new check",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN",
+          "dl_token": "tok80"
+        },
+        "status": 200,
+        "text": "{\"reload\":1}"
+      },
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok81\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN",
+          "dl_token": "tok81"
+        },
+        "status": 200,
+        "text": "{\"url\":\"https%3A%2F%2Fcdn.datanodes.to%2Fd%2Fabc%2Frelease.7z\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5,
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      },
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.datanodes.to/d/abc/release.7z",
+      "connections": 1
+    }
+  },
+  {
+    "name": "a second reload ends it",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN"
+        },
+        "status": 200,
+        "text": "{\"reload\":1}"
+      },
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN"
+        },
+        "status": 200,
+        "text": "{\"reload\":1}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5,
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      },
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "The robot check did not go through"
+    }
+  },
+  {
+    "name": "the site's own words are shown",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN"
+        },
+        "status": 200,
+        "text": "{\"error\":\"This file is temporarily unavailable\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "This file is temporarily unavailable"
+    }
+  },
+  {
+    "name": "a limit in the site's answer waits",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN"
+        },
+        "status": 200,
+        "text": "{\"error\":\"You have to wait 10 minutes till next download\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "text": "You have to wait 10 minutes till next download",
+      "seconds": 601
+    }
+  },
+  {
+    "name": "a password goes with the request",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "password": "pw1",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-password=\"true\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      },
+      {
+        "method": "POST",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "X-Dn-Dl": "1",
+          "Referer": "https://datanodes.to/abc123def456",
+          "Origin": "https://datanodes.to"
+        },
+        "form": {
+          "op": "download2",
+          "cf-turnstile-response": "DN_TOKEN",
+          "password": "pw1"
+        },
+        "status": 200,
+        "text": "{\"url\":\"https%3A%2F%2Fcdn.datanodes.to%2Fd%2Fabc%2Frelease.7z\"}"
+      }
+    ],
+    "captcha": "DN_TOKEN",
+    "waits": [
+      5
+    ],
+    "captchas": [
+      {
+        "kind": "turnstile",
+        "siteKey": "0xDN_KEY"
+      }
+    ],
+    "result": {
+      "url": "https://cdn.datanodes.to/d/abc/release.7z",
+      "connections": 1
+    }
+  },
+  {
+    "name": "a password is asked for first",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :has-password=\"true\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      }
+    ],
+    "error": {
+      "kind": "password"
+    }
+  },
+  {
+    "name": "a file over the free limit says so",
+    "call": "direct",
+    "url": "https://datanodes.to/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://datanodes.to/abc123def456",
+        "sent": {
+          "Referer": "https://datanodes.to/users"
+        },
+        "status": 200,
+        "text": "<download-countdown :countdown=\"5\"\n code=\"abc123def456\" referer=\"https://datanodes.to/users\" rand=\"rnd45\" free-method=\"Free Download &gt;&gt;\" premium-method=\"\" :size-gated=\"true\" gate-limit=\"5\" :has-captcha=\"true\"\n captcha-html=\"&lt;div class=&quot;cf-turnstile&quot; data-sitekey=&quot;0xDN_KEY&quot;&gt;&lt;/div&gt;\" dl-token=\"tok80\" name=\"release.7z\"></download-countdown>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "Free downloads cover files up to 5 GB"
     }
   }
 ]

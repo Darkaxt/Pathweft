@@ -5,7 +5,7 @@ use super::{Store, Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_o
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
-use crate::resolver::web::{RealWeb, Req, Web, is_page};
+use crate::resolver::web::RealWeb;
 use crate::resolver::{host_by_id, text};
 use crate::rpc_client::CallError;
 use async_trait::async_trait;
@@ -356,9 +356,12 @@ impl Links {
         }
     }
 
-    fn engine_options(&self, dir: &Path, name: &str, plain: bool, direct: &Direct, web: &RealWeb, source: &Source) -> Map<String, Value> {
+    /// Without a name the engine takes the one the site's answer gives.
+    fn engine_options(&self, dir: &Path, name: Option<&str>, plain: bool, direct: &Direct, web: &RealWeb, source: &Source) -> Map<String, Value> {
         let mut o = options(dir, plain);
-        o.insert("out".into(), json!(name));
+        if let Some(name) = name {
+            o.insert("out".into(), json!(name));
+        }
         let own_agent = direct.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.clone());
         let mut headers: Vec<String> = direct.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("user-agent")).map(|(n, v)| format!("{n}: {v}")).collect();
         if matches!(source, Source::Host { .. }) {
@@ -373,6 +376,10 @@ impl Links {
         if let Some(n) = direct.connections {
             let n = u32::from(n).min(self.settings().connections_per_server).max(1).to_string();
             o.insert("max-connection-per-server".into(), json!(n));
+            // HOST-13: some addresses work for one request only, so it is the download's own.
+            if n == "1" {
+                o.insert("use-head".into(), json!("false"));
+            }
             o.insert("split".into(), json!(n));
         }
         o
@@ -461,34 +468,8 @@ impl Links {
                 return;
             }
         };
-        let answer = if host || job.unnamed {
-            let answer = web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() }).await;
-            // DL-32: the engine would find no address either.
-            if let (true, Err(_), Some(name)) = (host, &answer, web.unresolved()) {
-                let why = NotGiven { message: "The file's server could not be reached".into(), retry: None, unresolved: Some(name) };
-                self.edit(&job_id, |j| not_given(j, why, host));
-                let _ = self.save();
-                return;
-            }
-            answer.ok()
-        } else {
-            None
-        };
-        if host && answer.as_ref().is_some_and(|a| a.ok() && is_page(a)) && !job.name.to_ascii_lowercase().contains(".htm") {
-            self.edit(&job_id, |j| {
-                j.step = Step::Failed;
-                j.note = "The site sent a page instead of the file".into();
-            });
-            let _ = self.save();
-            return;
-        }
         if job.unnamed {
-            let wanted = direct
-                .name
-                .clone()
-                .or_else(|| answer.as_ref().and_then(text::name_from_answer))
-                .map(|n| text::safe_name(&n));
-            if let Some(n) = wanted {
+            if let Some(n) = direct.name.as_deref().map(text::safe_name) {
                 let mut s = self.store();
                 let mut taken = s
                     .jobs
@@ -500,6 +481,7 @@ impl Links {
                 if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job_id) {
                     j.name = job.name.clone();
                     j.unnamed = false;
+                    job.unnamed = false;
                 }
             }
         }
@@ -521,7 +503,7 @@ impl Links {
             });
             return;
         }
-        let mut o = self.engine_options(&job.dir, &job.name, job.plain, &direct, &web, source);
+        let mut o = self.engine_options(&job.dir, (!job.unnamed).then_some(job.name.as_str()), job.plain, &direct, &web, source);
         if !job.options.is_empty() {
             let existing_headers: Vec<String> = o
                 .remove("header")
@@ -600,7 +582,7 @@ impl Links {
                     let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
                     let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
                     let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
-                    let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, name, plain, &direct, &web, &h.source));
+                    let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, Some(name), plain, &direct, &web, &h.source));
                     self.rpc.add_uri(&[direct.url.clone()], &o).await.map_err(|e| match e { CallError::Rejected(e) => plain_error(&e), CallError::Uncertain(_) => "the engine's answer was lost".into() })
                 }
                 Err(e) => Err(e.message),

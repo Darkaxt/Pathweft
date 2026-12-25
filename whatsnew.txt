@@ -1,7 +1,9 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
-## 1.1.280 | 2026-12-25 | Folder patterns, and a page for the lights
+## 1.1.280 | 2026-12-25 | 1Fichier and DataNodes downloads, folder patterns, a page for the lights
+- **1Fichier downloads no longer end in "410 Gone".** Pathweft looked at each address before downloading, and 1Fichier's work only once. Now only the download opens it, for every site.
+- **DataNodes** is asked the way its own page asks, and if it still refuses, the row shows the site's own words. Failed DataNodes downloads start again by themselves after the update.
 - **Folder patterns for allowed programs.** Settings → Downloads → Allowed programs → Add pattern… takes a folder name with *, for example D:\Staging\Job-*, so a program that makes a new folder each time is asked about once.
 - **The light bulb opens its own page** in the main window, like Performance, Network and Maintenance, in place of the small panel. Back to files or Esc leads back.
 - **Search inside archives needs no switch any more.** Every drive of this PC in the file index is followed, and Google Drive when it is in it. Pathweft now reads the archive lists of all of them in the background, this PC's drives first; on Google Drive about 5 MB are downloaded for each archive, once. Settings → File index → Files inside archives shows the progress and pauses a drive.

@@ -1,5 +1,5 @@
 {
- "revision": 16,
+ "revision": 17,
  "files": [
   {
    "path": "1fichier.js",
@@ -79,7 +79,7 @@
   },
   {
    "path": "datanodes.js",
-   "sha256": "2f3785e3c2ded5b9ce526057661ffce941ce0e308781f5321037e5e3987a2472"
+   "sha256": "e176fed469910a395564d799eff300a474f0c4af31bd0e3b336eab215b49c481"
   },
   {
    "path": "datpiff.js",
@@ -667,7 +667,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "be74789fbc29d1e247010db02669e50e25620672348115760410d970828055a6"
+   "sha256": "bdd0c5c1b46b0509a36dc844cee2e90eb04b586fb7794e306b62fa4c7d4e3e32"
   },
   {
    "path": "lib/yeti-rules.js",
