@@ -13,6 +13,8 @@ internal sealed class AmbientPage : Border
 {
     const string AllLights = "\0all"; // no light has this id
     internal static readonly int[] PauseMinutes = [1, 5, 15, 30, 60, 180, 360, 720, 1440];
+    internal static readonly (string Label, string Name, double Delta)[] ScreenSteps =
+        [("Warmer", "temperature_offset", -100), ("Cooler", "temperature_offset", 100), ("Brighter", "brightness_offset", 0.05), ("Dimmer", "brightness_offset", -0.05)];
 
     internal sealed class LevelRow
     {
@@ -248,7 +250,7 @@ internal sealed class AmbientPage : Border
         if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(c => c.ManageScreenAsync(true)))); return menu; }
         AddPause(menu, "screen", screen.Pause.Active, "Turn on");
         menu.Items.Add(new Separator());
-        foreach (var (text, name, delta) in new[] { ("Warmer", "temperature_offset", -100.0), ("Cooler", "temperature_offset", 100.0), ("Brighter", "brightness_offset", 0.05), ("Dimmer", "brightness_offset", -0.05) })
+        foreach (var (text, name, delta) in ScreenSteps)
         {
             var item = Item(text, () => Run(c => c.OffsetAsync(name, delta)));
             item.StaysOpenOnClick = true; // several steps in a row

@@ -18,7 +18,10 @@ internal sealed record QuickControlTile(
     bool Unavailable,
     string UnavailableReason,
     Func<CancellationToken, Task> ToggleAsync,
-    QuickControlChoice[] Choices = null)
+    QuickControlChoice[] Choices = null,
+    QuickControlLevel[] Levels = null,
+    QuickControlTime Time = null,
+    string Says = null) // beside the name while its choices are open: what they change step by step
 {
     internal bool HasChevron => Choices is { Length: > 0 };
 }
@@ -41,6 +44,7 @@ internal static class QuickControlsConfig
         "laptop.mode", "laptop.preset", "laptop.charging", "laptop.graphics", "laptop.overdrive", "laptop.keyboard", "laptop.fn_lock", "laptop.win_key", "laptop.touchpad",
         "sound.microphone", "sound.speakers",
         "display.rate", "display.off",
+        "ambient.lights", "ambient.screen", "ambient.awake",
     ];
 
     internal static QuickControlsLayout Read()
@@ -95,7 +99,9 @@ internal sealed record QuickControlsSnapshot(
     bool HasMicrophone = false,
     bool MicrophoneMuted = false,
     bool HasSpeakers = false,
-    bool SpeakersMuted = false);
+    bool SpeakersMuted = false,
+    Ambient.AmbientState Ambient = null,
+    bool AmbientSilent = false);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -140,6 +146,7 @@ internal sealed partial class QuickControlsController
 
         await RefreshProtectAsync(cancel);
         var laptop = await RefreshLaptopAsync(cancel);
+        await RefreshAmbientAsync();
 
         var thermals = ThermalsSettings.Read();
         bool hasControlDToken = ControlDHasTokenProvider?.Invoke() ?? ControlDApi.HasToken;
@@ -155,7 +162,7 @@ internal sealed partial class QuickControlsController
             return (hm, mm, hs, sm);
         }, cancel).ConfigureAwait(false);
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted, ambient, ambientSilent);
         return Current;
     }
 
@@ -215,6 +222,7 @@ internal sealed partial class QuickControlsController
 
         if (s != null) AddLaptopTiles(all, s);
         if (s != null) AddSoundTiles(all, s);
+        if (s != null) AddAmbientTiles(all, s);
         AddAutomationTiles(all);
 
         // Order according to layout.Order, appending any new tiles in their natural order.

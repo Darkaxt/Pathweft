@@ -23,6 +23,7 @@ public partial class MainWindow
             await VerifyAmbientBulb(check);
             await VerifyAmbientPage(check);
             await VerifyAmbientSettings(check);
+            await VerifyAmbientTiles(check);
         }
         finally
         {

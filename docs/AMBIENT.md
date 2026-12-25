@@ -15,6 +15,7 @@ Owner (2026-12-23): "Since you have integrated mouse lights in the tool, maybe w
 | AMB-07 | A change writes one setting only. Everything else the light program has stored (light map, fullscreen levels per program, shortcuts, excluded programs, values Pathweft does not know) stays as it is, also when its own window changed something a moment before. |
 | AMB-08 | One writer. Pathweft writes no colour to a light the light program drives. When Pathweft's own effects are on for a device while the light program runs, the Lights page says that a light both of them set will flicker, and that one of the two should let go of it. |
 | AMB-09 | Cost. Pathweft asks for the state once a second while the Lights page of the main window or of Settings is visible and never otherwise, apart from one look when its window is activated, at most every 15 seconds. The screen is read only by the light program. |
+| AMB-30 | Quick controls (owner, 2026-12-25: "Pathweft already has a widget with toggles so our current context menu could expand into it"). Three tiles, each a switch with an arrow to its choices. Ambient lights: on or off; the arrow has the level of all lights and of each connected light as sliders, and off until turned on, until sunrise or for a time. Warm screen: on or off; the arrow has the same times, warmer, cooler, brighter, dimmer, and back to the schedule. Keep awake: on or off; the arrow has automatic, the intervals, until a time, always, and the screen kept on. The second line says what a tile is doing when that is more than on or off. The tiles are there only while the light program runs, come after the tiles of a saved layout, and can be hidden and ordered like the others. |
 
 Later, in this order: the light map, levels per fullscreen program, shortcuts and excluded programs in Settings (S254); then Pathweft installs, starts and updates the light program and its own tray icon goes (S255). Until then its own window and tray icon stay.
 
@@ -28,6 +29,9 @@ Later, in this order: the light map, levels per fullscreen program, shortcuts an
 - Ruling: sliders in Settings cover 1,000 to 10,000 K, the light program allows 500 to 20,000 - values outside are shown at the end of the slider and stay stored until the slider is moved.
 - Ruling: the page has no cards under the files, as the other three have - everything it shows fits on the page - so its button opens the page at once.
 - Ruling: only OpenRGB processes of the same session are looked at, and the token is sent only after Windows names that same process as the pipe's owner - another program could otherwise put a record beside it and collect the token.
+- Ruling: keep awake switched on by a click on its tile is automatic - the light program keeps no earlier mode - always and the times are one arrow away.
+- Ruling: a click on the tile of dark lights removes whatever keeps them dark: off in Settings, a pause, or level 0, then at the last level seen, else 100 - a switch that stays off after a click is a fault.
+- Ruling: Quick controls wait at most half a second for the light program - the other tiles must not wait - a later answer is shown a second later.
 
 ## Safety of the checks
 
@@ -40,3 +44,4 @@ The checks use a fake light program: a pipe of their own with made-up lights. Th
 - No lights connected at all; twenty lights on a low screen.
 - The light program's own window saves settings between Pathweft's read and its save.
 - Two Pathweft windows open at once.
+- Quick controls: a state read before a change arrives after it; a choice is clicked, or the panel closed, while a slider is still sending; the light program hangs or restarts while the choices are open; a time typed in another regional format.

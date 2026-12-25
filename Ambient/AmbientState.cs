@@ -29,11 +29,11 @@ internal sealed record AmbientLevels(double All, double Fullscreen, double? Nigh
             .DistinctBy(d => d.Id).ToArray());
 }
 
-/// Until: null while off without an end.
-internal sealed record AmbientPause(bool Active, DateTime? Until)
+/// Until: null while off without an end. Sunrise: it ends at sunrise, whenever that is.
+internal sealed record AmbientPause(bool Active, DateTime? Until, bool Sunrise = false)
 {
     internal static AmbientPause Parse(JsonNode pause, bool active)
-        => new(active, active && pause.Whole("until", 0) is > 0 and < 253402300799000 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : null);
+        => new(active, active && pause.Whole("until", 0) is > 0 and < 253402300799000 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : null, active && pause.Text("kind") == "sunrise");
 
     internal string Say(string on) => !Active ? on : Until is { } t ? "Off until " + AmbientState.When(t) : "Off";
 }

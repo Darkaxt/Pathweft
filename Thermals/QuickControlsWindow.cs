@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 namespace FileExplorer.Thermals;
 
-internal sealed class QuickControlsWindow : Window
+internal sealed partial class QuickControlsWindow : Window
 {
     const int PageSize = 6; // 3 columns x 2 rows
 
@@ -88,6 +88,8 @@ internal sealed class QuickControlsWindow : Window
     internal string ActiveChevronTileId => activeChevronTileId;
 #if DEBUG
     internal object BodyForVerification => bodyHost.Content;
+    internal bool BusyForVerification => busy;
+    internal bool LevelsSentForVerification => levelsSending.IsCompleted;
     internal Slider BrightnessSliderForVerification => brightnessSlider;
     internal bool BrightnessVisibleForVerification => brightnessSection.Visibility == Visibility.Visible;
 #endif
@@ -205,7 +207,7 @@ internal sealed class QuickControlsWindow : Window
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { liveTimer.Start(); _ = RefreshAsync(); }
-            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = false; }
+            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = false; said = null; }
         };
         PreviewKeyDown += (_, e) =>
         {
@@ -260,7 +262,7 @@ internal sealed class QuickControlsWindow : Window
         var snap = controller.Current;
         currentTiles = controller.BuildTiles(snap, layout, includeHidden: false);
         footerText.Text = QuickControlsController.FormatFooter(snap);
-        statusText.Text = controller.LastError ?? "";
+        statusText.Text = controller.LastError ?? said ?? "";
         statusText.Visibility = string.IsNullOrEmpty(statusText.Text) ? Visibility.Collapsed : Visibility.Visible;
         if (live && (editMode || activeChevronTileId != null)) return;
 
@@ -280,7 +282,7 @@ internal sealed class QuickControlsWindow : Window
             var tile = currentTiles.FirstOrDefault(t => t.Id == activeChevronTileId);
             if (tile is { HasChevron: true })
             {
-                titleText.Text = tile.Label;
+                titleText.Text = tile.Says == null ? tile.Label : $"{tile.Label}: {tile.Says}";
                 pageDots.Visibility = Visibility.Collapsed;
                 sliderSection.Visibility = Visibility.Collapsed;
                 bodyHost.Content = BuildChoicesView(tile);
@@ -416,6 +418,7 @@ internal sealed class QuickControlsWindow : Window
     FrameworkElement BuildChoicesView(QuickControlTile tile)
     {
         var list = new StackPanel();
+        foreach (var level in tile.Levels ?? []) list.Children.Add(LevelRow(level));
         foreach (var choice in tile.Choices ?? [])
         {
             var mark = Icon("\uE73E", 12);
@@ -436,7 +439,11 @@ internal sealed class QuickControlsWindow : Window
             row.Click += (_, _) => _ = RunTileActionAsync(apply);
             list.Children.Add(row);
         }
-        return new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Margin = new Thickness(14, 8, 14, 12) };
+        if (tile.Time != null) list.Children.Add(TimeRow(tile.Time));
+        var view = new ScrollViewer { Content = list, Tag = tile.Id, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Margin = new Thickness(14, 8, 14, 12) };
+        // after a choice the list stays where it was scrolled to
+        if (bodyHost.Content is ScrollViewer before && Equals(before.Tag, tile.Id)) view.ScrollToVerticalOffset(before.VerticalOffset);
+        return view;
     }
 
     FrameworkElement BuildEditView(QuickControlsSnapshot snap)
@@ -554,20 +561,17 @@ internal sealed class QuickControlsWindow : Window
     async Task RunTileActionAsync(Func<CancellationToken, Task> action)
     {
         if (busy || action == null) return;
-        busy = true;
+        busy = true; said = null;
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await levelsSending;
             try { await refreshing; } catch (Exception) { } // a failed tick is reported by its own refresh, not by this action
             await action(limit.Token);
             await RefreshAsync(limit.Token);
             if (activeChevronTileId != null) Render();
         }
-        catch (Exception ex)
-        {
-            statusText.Text = ex.Message;
-            statusText.Visibility = Visibility.Visible;
-        }
+        catch (Exception ex) { Say(ex.Message); }
         finally { busy = false; }
     }
 

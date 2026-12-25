@@ -1,0 +1,183 @@
+#if DEBUG
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using FileExplorer.Ambient;
+using FileExplorer.Thermals;
+
+namespace FileExplorer;
+
+// AMB-30 (docs/AMBIENT.md): the tiles of Quick controls, against FakeLightProgram only.
+public partial class MainWindow
+{
+    async Task VerifyAmbientTiles(Action<bool, string> check)
+    {
+        AmbientClient.UseForVerification(() => null);
+        var controller = new QuickControlsController
+        {
+            CoolerStatusAsync = _ => Task.FromResult<CoolerInfo>(null), ProtectStatusAsync = _ => Task.FromResult<bool?>(null),
+            ControlDHasTokenProvider = () => false, ReadingProvider = () => HardwareReading.Empty, BatteryProvider = () => (null, false),
+        };
+        QuickControlsConfig.SaveLayout(["pathweft.alerts", "pathweft.readout"], []); // saved before these tiles existed
+        var panel = new QuickControlsWindow(null, controller);
+        HiddenTrialPresentation.Prepare(panel);
+        var patience = QuickControlsController.AmbientPatience;
+        try
+        {
+            QuickControlTile Tile(string id) => panel.VisibleTiles.FirstOrDefault(t => t.Id == id);
+            string[] Shown() => panel.VisibleTiles.Select(t => t.Id).Where(id => id.StartsWith("ambient.", StringComparison.Ordinal)).ToArray();
+            await panel.RefreshAsync();
+            check(Shown().Length == 0, "AMB-30 no light program, no tiles");
+
+            using var fake = new FakeLightProgram();
+            AmbientClient.UseForVerification(() => fake.Endpoint);
+            QuickControlsController.AmbientPatience = TimeSpan.FromSeconds(5);
+            await panel.RefreshAsync();
+            var ids = panel.VisibleTiles.Select(t => t.Id).ToList();
+            check(Shown().SequenceEqual(["ambient.lights", "ambient.screen", "ambient.awake"]) && ids[0] == "pathweft.alerts" && ids.IndexOf("ambient.lights") > ids.IndexOf("pathweft.readout"),
+                "AMB-30 the three tiles come after those of a saved layout: " + string.Join(", ", ids));
+            check(Tile("ambient.lights") is { Active: true, Subtitle: "On" } && Tile("ambient.screen") is { Active: true, Subtitle: "5200 K, 95%" } && Tile("ambient.awake") is { Active: true, Subtitle: "Automatic" }
+                && fake.Take().Length == 0, "AMB-30 the tiles show the state and looking changes nothing");
+
+            // a click on a tile: one request each way
+            async Task<string> Toggle(string id) { fake.Take(); await Tile(id).ToggleAsync(default); await panel.RefreshAsync(); return string.Join(" ", fake.Take()); }
+            string off = await Toggle("ambient.lights");
+            check(off == """{"command":"screen","action":"pause","target":"lighting","mode":"forever"}""" && Tile("ambient.lights") is { Active: false, Subtitle: "Off" }, "AMB-30 a click turns the lights off: " + off);
+            string on = await Toggle("ambient.lights");
+            check(on == """{"command":"screen","action":"pause","target":"lighting","mode":"enable"}""" && Tile("ambient.lights").Active, "AMB-30 and on: " + on);
+            fake.Change(s => { s["intensity"]["master"] = 0; s["settings"]["enabled"] = false; });
+            await panel.RefreshAsync();
+            check(Tile("ambient.lights") is { Active: false, Subtitle: "Off in Settings" }, "AMB-30 lights switched off in Settings say so");
+            await Toggle("ambient.lights");
+            check(Tile("ambient.lights").Active && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "80" && fake.Read(s => s["settings"]["a_later_setting"]["x"]).ToJsonString() == "[1,2.5]",
+                "AMB-30 a click lights them again whatever kept them dark, at the level they had");
+            await Toggle("ambient.screen");
+            check(Tile("ambient.screen") is { Active: false, Subtitle: "Off" }, "AMB-30 a click turns the warm screen off");
+            await Toggle("ambient.screen");
+            string sleep = await Toggle("ambient.awake");
+            check(Tile("ambient.screen").Active && sleep == """{"command":"awake","action":"mode","mode":"off"}""" && Tile("ambient.awake") is { Active: false, Subtitle: "Off" }, "AMB-30 and on; keep awake goes off: " + sleep);
+            await Toggle("ambient.awake");
+            check(Tile("ambient.awake") is { Active: true, Subtitle: "Automatic" }, "AMB-30 keep awake comes back as automatic");
+            fake.Change(s => s["screen"]["managed"] = false);
+            await panel.RefreshAsync();
+            check(Tile("ambient.screen") is { Active: false, HasChevron: false, Subtitle: "Not used" }, "AMB-30 a warm screen that is not used has no choices");
+            await Toggle("ambient.screen");
+            check(Tile("ambient.screen") is { Active: true, HasChevron: true }, "AMB-30 a click puts it into use");
+
+            await VerifyAmbientChoices(panel, fake, Tile, check);
+
+            // hidden and ordered like the others
+            QuickControlsConfig.SaveLayout(["ambient.awake", "pathweft.alerts"], ["ambient.screen"]);
+            await panel.RefreshAsync();
+            check(panel.VisibleTiles[0].Id == "ambient.awake" && Tile("ambient.screen") == null, "AMB-30 the tiles can be ordered and hidden");
+
+            // a program that does not answer holds up neither the panel nor the other tiles
+            QuickControlsController.AmbientPatience = TimeSpan.FromMilliseconds(100);
+            AmbientClient.ReplyTimeout = TimeSpan.FromSeconds(2);
+            fake.AnswerDelay = 3000;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await panel.RefreshAsync();
+            long took = clock.ElapsedMilliseconds;
+            check(took < 1500 && Tile("ambient.awake") != null, $"AMB-30 a slow light program does not hold up the panel: {took} ms");
+            await AmbientUntil(() => { _ = panel.RefreshAsync(); return Tile("ambient.awake") is { Unavailable: true }; });
+            check(Tile("ambient.awake") is { Unavailable: true, UnavailableReason: AmbientClient.NotAnswering } && Tile("pathweft.alerts") is { Unavailable: false }, "AMB-30 a light program that does not answer leaves its tiles unavailable");
+            fake.Dispose();
+            QuickControlsController.AmbientPatience = TimeSpan.FromSeconds(5);
+            await AmbientUntil(() => { _ = panel.RefreshAsync(); return Shown().Length == 0; });
+            check(Shown().Length == 0, "AMB-30 the tiles go when the light program ends");
+        }
+        finally
+        {
+            QuickControlsController.AmbientPatience = patience;
+            ThermalsSettings.Set((QuickControlsConfig.OrderKey, null), (QuickControlsConfig.HiddenKey, null));
+            panel.Close();
+        }
+    }
+
+    async Task VerifyAmbientChoices(QuickControlsWindow panel, FakeLightProgram fake, Func<string, QuickControlTile> tile, Action<bool, string> check)
+    {
+        QuickControlsConfig.SaveLayout(["ambient.lights", "ambient.screen", "ambient.awake", "pathweft.alerts"], []);
+        fake.Change(s => { s["screen"]["temperature_offset"] = 0; s["screen"]["brightness_offset"] = 0; });
+        panel.Chrome.WorkForVerification = new(0, 0, 1920, 1032);
+        await panel.RefreshAsync();
+        panel.Chrome.Show(new(1500, 1036, 220, 40));
+        async Task Laid() { await panel.RefreshAsync(); await Dispatcher.InvokeAsync(panel.UpdateLayout, DispatcherPriority.ApplicationIdle); }
+        T[] All<T>() where T : DependencyObject => PreviewChildren<T>(panel.Content as DependencyObject).ToArray();
+        Button Named(string name) => All<Button>().FirstOrDefault(b => AutomationProperties.GetName(b) == name);
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        void Picture(string name) => LaptopPicture((FrameworkElement)panel.Content, (int)panel.ActualWidth, (int)Math.Ceiling(panel.ActualHeight), name, panel.Chrome.Skin.Tint);
+        async Task Open(string label) { Click(Named(label + " choices")); await Laid(); }
+        async Task Back() { Click(Named("Back to quick controls")); await Laid(); }
+        async Task<string> Pick(string name)
+        {
+            fake.Take(); Click(Named(name));
+            await AmbientUntil(() => !fake.Requests.IsEmpty); await AmbientUntil(() => !panel.BusyForVerification); await Laid();
+            return string.Join(" ", fake.Take());
+        }
+        await Laid();
+        check(panel.VisibleTiles.GroupBy(t => t.Glyph).Where(g => g.Any(t => t.Id.StartsWith("ambient.", StringComparison.Ordinal))).All(g => g.Count() == 1), "AMB-30 no other tile has the same icon");
+        Picture("quick-ambient");
+
+        // the lights: a slider for all and one for each connected light, the newest value only, then the times
+        await Open("Ambient lights");
+        var sliders = ((StackPanel)((ScrollViewer)panel.BodyForVerification).Content).Children.OfType<DockPanel>().Select(row => row.Children.OfType<Slider>().Single()).ToArray();
+        check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
+        Picture("quick-ambient-lights");
+        fake.Take(); fake.AnswerDelay = 60;
+        for (int level = 79; level >= 20; level--) sliders[0].Value = level;
+        sliders[2].Value = 33;
+        await AmbientUntil(() => fake.Read(s => s["intensity"]["master"]).ToJsonString() == "20" && fake.Read(s => s["intensity"]["devices"][2]["value"]).ToJsonString() == "33");
+        await AmbientUntil(() => panel.LevelsSentForVerification);
+        fake.AnswerDelay = 0;
+        var sent = fake.Take();
+        check(sent.Length <= 3 && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "20" && fake.Read(s => s["intensity"]["devices"][2]["value"]).ToJsonString() == "33", $"AMB-30 a dragged slider sends only its newest value: {sent.Length} requests");
+        fake.Refuse = "no such light";
+        sliders[1].Value = 5;
+        await AmbientUntil(() => panel.LevelsSentForVerification); await Laid();
+        var again = All<Slider>().First(s => AutomationProperties.GetName(s) == "Desk lamp level");
+        check(again.Value == 90 && All<TextBlock>().Any(t => t.IsVisible && t.Text == "No such light."), $"AMB-30 a refused level goes back and says why: {again.Value}");
+        string hour = await Pick("Off for 1 hour");
+        check(hour == """{"command":"screen","action":"pause","target":"lighting","mode":"duration","minutes":60}""" && tile("ambient.lights") is { Active: false } dark && dark.Subtitle.StartsWith("Off until ", StringComparison.Ordinal), "AMB-30 off for an hour, and the tile says until when: " + hour);
+        await Pick("Off until sunrise");
+        check(tile("ambient.lights").Choices.Single(c => c.Selected).Id == "sunrise", "AMB-30 off until sunrise is marked");
+        await Pick("On");
+        check(tile("ambient.lights") is { Active: true }, "AMB-30 On ends the pause");
+        await Back();
+
+        // the warm screen: steps in a row, the list stays open and where it was
+        await Open("Warm screen");
+        Picture("quick-ambient-screen");
+        check(Named("Back to the schedule") == null, "AMB-30 no way back to the schedule while nothing was changed");
+        string steps = await Pick("Warmer") + await Pick("Dimmer");
+        check(steps == """{"command":"screen","action":"offset","name":"temperature_offset","delta":-100}{"command":"screen","action":"offset","name":"brightness_offset","delta":-0.05}""" && panel.ActiveChevronTileId == "ambient.screen" && Named("Back to the schedule") != null,
+            "AMB-30 steps one after another: " + steps);
+        var list = (ScrollViewer)panel.BodyForVerification;
+        list.ScrollToVerticalOffset(60); await Laid();
+        await Pick("Back to the schedule");
+        check(Named("Back to the schedule") == null && ((ScrollViewer)panel.BodyForVerification).VerticalOffset == 60, "AMB-30 back to the schedule, and the list stays where it was scrolled to: " + ((ScrollViewer)panel.BodyForVerification).VerticalOffset);
+        await Back();
+
+        // keep awake
+        await Open("Keep awake");
+        check(Named("Keep the screen on too") == null && tile("ambient.awake").Choices.Single(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
+        string span = await Pick("For 2 hours"), kept = await Pick("Keep the screen on too");
+        check(span == """{"command":"awake","action":"mode","mode":"interval","seconds":7200}""" && kept == """{"command":"awake","action":"display","enabled":true}""" && tile("ambient.awake").Subtitle.StartsWith("Until ", StringComparison.Ordinal), $"AMB-30 awake for a time with the screen on: {span} {kept}");
+        await Laid(); ((ScrollViewer)panel.BodyForVerification).ScrollToEnd(); await Laid();
+        Picture("quick-ambient-awake");
+        var box = All<TextBox>().Single();
+        box.Text = "soon"; fake.Take(); Click(Named("Until: set")); await Laid();
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Type a time", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
+        All<TextBox>().Single().Text = DateTime.Now.AddMinutes(-5).ToString("t");
+        await Pick("Until: set");
+        long until = fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>();
+        check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(until) - DateTimeOffset.Now is { TotalHours: > 22 and < 25 }, "AMB-30 a time that has passed today is tomorrow's");
+        var noon = new DateTime(2026, 1, 1, 12, 0, 0);
+        check(QuickControlTime.Next("18:30", noon) == noon.AddHours(6.5) && QuickControlTime.Next("06:00", noon) == noon.AddHours(18) && QuickControlTime.Next("", noon) == null, "AMB-30 times typed on a clock");
+        await Pick("Automatic, by maximised programs");
+        await Back();
+    }
+}
+#endif
