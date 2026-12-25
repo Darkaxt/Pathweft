@@ -201,7 +201,7 @@ internal sealed class AmbientPage : Border
         };
         var caption = Words(name, 12);
         caption.Width = 96;
-        row.State.SetResourceReference(TextBlock.ForegroundProperty, "Palette.A8B4C4");
+        row.State.SetResourceReference(TextBlock.ForegroundProperty, "Palette.B4BFCE");
         DockPanel.SetDock(row.Menu, Dock.Right); DockPanel.SetDock(caption, Dock.Left);
         row.Root.Children.Add(row.Menu); row.Root.Children.Add(caption); row.Root.Children.Add(row.State);
         switches.Children.Add(row.Root);

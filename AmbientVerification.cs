@@ -151,6 +151,7 @@ public partial class MainWindow
             await Settled();
             var (all, desk, keys) = (panel.RowForVerification(null), panel.RowForVerification("l1"), panel.RowForVerification("l3"));
             check(all.Slider.Value == 80 && desk.Value.Text == "90" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2").Root.Visibility == Visibility.Collapsed, "AMB-03 one slider for all lights and one for each connected light, with its level");
+            check(panel.SwitchesForVerification.All(s => s.State.Foreground is System.Windows.Media.SolidColorBrush { Color: { R: > 120, G: > 120, B: > 120 } }), "AMB-04 the states are readable on the dark page");
             Picture("ambient-page");
 
             fake.Take(); fake.AnswerDelay = 120;
