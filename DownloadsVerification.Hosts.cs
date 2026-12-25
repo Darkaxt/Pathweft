@@ -10,6 +10,7 @@ namespace FileExplorer;
 internal static partial class DownloadsVerification
 {
     const string AskingHost = "captcha-fixture.example";
+    const string OtherHost = "other-fixture.example";
     const string AskedPicture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
     static async Task RunHostsAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
@@ -22,10 +23,11 @@ internal static partial class DownloadsVerification
         File.WriteAllText(Path.Combine(folder, "fixture.js"), $$"""
             // Made up for the checks.
             host({
-              id: "fixture", name: "Fixture host", version: 1, domains: ["{{AskingHost}}"],
+              id: "fixture", name: "Fixture host", version: 1, domains: ["{{AskingHost}}", "{{OtherHost}}"],
               async list(url) { return { package: null, files: [{ page: url.href, name: url.path.endsWith("named") ? null : url.path.endsWith("asked") || url.path.endsWith("1") ? "asked.bin" : url.path.split("/").pop() + ".bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
               async direct(url) {
                 if (url.path.endsWith("hang")) await new Promise(() => {});
+                if (url.path.endsWith("/free")) return { url: (await pw.get("https://{{AskingHost}}/named")).text.trim(), headers: {}, connections: 1, name: "free.bin" };
                 const single = ["once", "named"].find(n => url.path.endsWith("/" + n));
                 if (single) return { url: (await pw.get("https://{{AskingHost}}/" + single)).text.trim(), headers: {}, connections: 1, name: null };
                 const text = await pw.captcha({ kind: "image", page: url.href, image: "https://{{AskingHost}}/picture.png" });
@@ -77,6 +79,17 @@ internal static partial class DownloadsVerification
         var rows = string.Join("; ", ((await client.ListAllAsync()) ?? []).Where(i => i.Dir?.TrimEnd('\\') == outDir).Select(i => $"{i.Name} {i.Status} {i.ErrorMessage}{i.ModuleNote}"));
         check(single && web.Gates("/named/1/f") == 1 && web.Gates("/named") == 1, $"HOST-13 an address that works for one request is the download's own, which also takes its name from that answer: {web.Gates("/named/1/f")} requests; {rows}");
         check(web.Gates("/once/2/f") == 1 && web.Gates("/once") == 2 && web.OnceStart > 0, $"HOST-13 one cut off on the way goes on with a new address where it stopped: from {web.OnceStart}, {web.Gates("/once")} addresses, {web.Gates("/once/2/f")} requests");
+
+        // One place for downloads, and a CAPTCHA nobody answers.
+        int places = client.ReadSettings().MaxConcurrent; client.UpdateSettings(s => s.MaxConcurrent = 1);
+        var (heldId, held) = await DownloadAdds.LookAsync(client, [$"https://{AskingHost}/f/held\nhttps://{AskingHost}/f/next\nhttps://{OtherHost}/f/free"], null);
+        await Task.Delay(2500); // the service reads a changed settings file within 2 s
+        await client.AddResolvedAsync(heldId, held.Links, outDir, subfolders: false, torBox: false);
+        bool free = await WaitUntilAsync(() => Task.FromResult(Arrived("free.bin")), TimeSpan.FromSeconds(40));
+        var open = await client.CaptchasAsync();
+        check(free && open is [{ File: "held.bin" }], $"HOST-15 a CAPTCHA that waits for the user holds no place: another site's file arrives meanwhile, and its own site is not asked for the next one: {free} {string.Join(",", open.Select(o => o.File))}");
+        foreach (var i in ((await client.ListAllAsync()) ?? []).Where(i => i.Name is "held.bin" or "next.bin")) await client.PauseAsync(i.Gid);
+        client.UpdateSettings(s => s.MaxConcurrent = places);
 
         pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures;
         await CaptchaLineAsync(pictures, check);

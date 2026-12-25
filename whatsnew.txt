@@ -3,6 +3,7 @@
 
 ## 1.1.281 | 2026-12-25 | CAPTCHAs only when they need you
 - **The CAPTCHA panel no longer opens for nothing.** Cloudflare's check, the one DataNodes uses, runs by itself out of sight, also while you are elsewhere in Pathweft. The panel comes only if it asks for a click.
+- **A CAPTCHA that does need you waits for you.** The download no longer fails after 5 minutes, and other downloads go on meanwhile.
 - **The panel is as small as the CAPTCHA** and grows only while a picture question is open.
 - **The small graph window** is opened from the Traffic Monitor's graph, beside Pause, instead of a lone button on every network page.
 - The downloads service no longer writes a log line for every packet of a fast download, which was about 25 MB a minute.

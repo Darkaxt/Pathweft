@@ -48,7 +48,7 @@ internal static partial class DownloadsVerification
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
                 credential = Credential, clicknload = ClickPort, secrets = Secrets,
-                routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port }
+                routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port, [OtherHost] = Port }
             }));
         }
 

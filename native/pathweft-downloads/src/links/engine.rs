@@ -18,8 +18,6 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use url::Url;
 
-const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
-
 /// A job's place in `Links::in_flight`, given back however its hand-over ends.
 struct Flight {
     links: Arc<Links>,
@@ -112,14 +110,12 @@ impl DirectHooks for JobHooks {
             crate::win::signal_event(event);
         }
 
+        // HOST-15: it waits as long as it takes; only the user ends it.
         let res = tokio::select! {
             ans = rx => match ans {
                 Ok(Some(token)) => Ok(token),
                 _ => Err(Refusal::Other("The CAPTCHA was not answered".into())),
             },
-            _ = tokio::time::sleep(CAPTCHA_TIMEOUT) => {
-                Err(Refusal::Other("The CAPTCHA was not answered".into()))
-            }
             _ = cancel.changed() => {
                 Err(Refusal::Other("Cancelled".into()))
             }
@@ -128,6 +124,12 @@ impl DirectHooks for JobHooks {
         self.links.edit(&self.job_id, |j| j.note.clear());
         res
     }
+}
+
+/// The site a file is asked from.
+fn site(job: &Job) -> Option<String> {
+    let Work::File { source: Source::Host { page, .. } } = &job.work else { return None };
+    Url::parse(page).ok()?.host_str().map(str::to_owned)
 }
 
 async fn cancelled(cancel: &mut watch::Receiver<bool>) {
@@ -406,7 +408,9 @@ impl Links {
             return;
         }
         let (Ok(active), Ok(waiting)) = (self.rpc.tell_active().await, self.rpc.tell_waiting_all().await) else { return };
-        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.len();
+        // HOST-15: one that waits for the user holds no place; meanwhile its site is not asked for the next one.
+        let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
+        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.difference(&asking).count();
         let limit = self.settings().max_concurrent.max(1) as usize;
         if busy >= limit {
             return;
@@ -414,7 +418,8 @@ impl Links {
         let mut to_start = Vec::new();
         {
             let s = self.store();
-            for j in s.jobs.iter().filter(|j| ready(j)) {
+            let asked: HashSet<String> = s.jobs.iter().filter(|j| asking.contains(&j.id)).filter_map(site).collect();
+            for j in s.jobs.iter().filter(|j| ready(j) && site(j).is_none_or(|s| !asked.contains(&s))) {
                 if busy + to_start.len() >= limit {
                     break;
                 }

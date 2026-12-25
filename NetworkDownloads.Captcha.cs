@@ -75,7 +75,7 @@ internal sealed class CaptchaPanel : Border
         if (ask?.Kind is "image" or "text") return new(340, 260);
         if (question) return new(430, 640);
         bool button = ask is { Invisible: true } or { Kind: "recaptcha3" };
-        double box = ask?.Kind == "turnstile" ? 65 + (button ? 44 : 0) : button ? 40 : 78;
+        double box = ask?.Kind == "turnstile" ? 69 + (button ? 44 : 0) : button ? 40 : 80;
         return new(304 + 24 + 2, box + 24 + 42 + 2); // the page's edges, the header, the border
     }
 

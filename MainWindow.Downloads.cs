@@ -66,6 +66,7 @@ public partial class MainWindow
         Preview.CaptchaQuiet.Changed += Checked;
         Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); Preview.CaptchaQuiet.Changed -= Checked; Preview.CaptchaQuiet.Stop(); };
         _ = TellFailedAsync(client, false);
+        _ = TellCaptchasAsync(client); // asked while Pathweft was closed
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
         DownloadUnpack.StartShared(client, this);
     }
