@@ -27,9 +27,9 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
     /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
     internal bool Wanted => State != "offline";
     /// The files these links lead to: a mirror counts only when its file's own link is not among them.
-    internal static IEnumerable<T> Files<T>(IEnumerable<T> all, Func<T, ResolvedLink> link) => all.GroupBy(x => link(x) is { Name: { } n } l ? (l.Folder + "\\" + n).ToLowerInvariant() : null)
+    internal static IEnumerable<T> FilesOf<T>(IEnumerable<T> all, Func<T, ResolvedLink> link) => all.GroupBy(x => link(x) is { Name: { } n } l ? (l.Folder + "\\" + n).ToLowerInvariant() : null)
         .SelectMany(g => g.Any(x => !link(x).Mirror) ? g.Where(x => !link(x).Mirror) : g.Take(1));
-    internal static ResolvedLink[] Files(IEnumerable<ResolvedLink> all) => [.. Files(all, l => l)];
+    internal static ResolvedLink[] FilesOf(IEnumerable<ResolvedLink> all) => [.. FilesOf(all, l => l)];
     internal string ShownName => (Folder.Length > 0 ? Folder + "\\" : "") + (Name ?? Url);
 }
 internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links)

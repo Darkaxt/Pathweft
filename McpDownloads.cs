@@ -185,7 +185,7 @@ internal static partial class McpTools
         // DL-13: what the links lead to, looked at before anybody is asked.
         var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, list, torrent, null, cancel);
         var wanted = found.Links.Where(l => l.Wanted).ToArray();
-        var files = ResolvedLink.Files(wanted);
+        var files = ResolvedLink.FilesOf(wanted);
         if (files.Length == 0) throw new InvalidOperationException("Nothing to download: " + (found.Links.FirstOrDefault()?.Detail ?? found.Note ?? "no links found"));
         // Without a review nothing goes through TorBox, and a page cannot bring a whole site.
         if (direct && files.Length <= 64 && wanted.All(l => DownloadsAgent.IsDirectScheme(l.Url) && l.Host != null && !OnlyTorBox(l)))
