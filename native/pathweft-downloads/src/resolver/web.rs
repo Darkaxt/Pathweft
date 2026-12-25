@@ -104,6 +104,15 @@ impl Resp {
     pub fn gone(&self) -> bool {
         matches!(self.status, 404 | 410)
     }
+    /// A file rather than something to read: by its headers, or by its first bytes when a site calls everything a page.
+    pub fn is_file(&self) -> bool {
+        if self.header("content-disposition").is_some_and(|d| d.to_ascii_lowercase().contains("attachment")) {
+            return true;
+        }
+        let kind = self.header("content-type").unwrap_or("").to_ascii_lowercase();
+        let read = ["text/", "json", "xml", "javascript", "mpegurl", "image/", "x-www-form-urlencoded"];
+        !kind.is_empty() && !read.iter().any(|r| kind.contains(r)) || !kind.contains("image/") && self.body.iter().take(512).any(|b| *b == 0)
+    }
 }
 
 /// What the resolvers see of the network; the unit tests answer it from recorded pages.
@@ -605,7 +614,7 @@ impl Web for RealWeb {
                 return Err("The site wants to check your browser first".into());
             }
             // A form may answer with the file itself: it is the engine that downloads it.
-            let file = out.header("content-disposition").is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
+            let file = out.is_file()
                 && out.header("content-length").and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > MAX_PAGE);
             if req.read == Read::Page && !file || req.read == Read::PageOrHeaders && is_page(&out) {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| describe(&e))? {

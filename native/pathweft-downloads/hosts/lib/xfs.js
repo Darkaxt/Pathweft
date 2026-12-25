@@ -357,6 +357,7 @@ function checkErrors(res, isPremiumFn) {
 }
 
 function isDirectDownloadResponse(res) {
+  if (res.file) return true;
   const cd = res.headers?.["content-disposition"] ?? "";
   if (/attachment/i.test(cd)) return true;
   const ct = (res.headers?.["content-type"] ?? "").toLowerCase();
@@ -416,7 +417,10 @@ function steps(opts) {
       const query = form.fields.map(f => `${encodeURIComponent(f[0])}=${encodeURIComponent(f[1] ?? "")}`).join("&");
       return pw.get(query ? `${action.split("?")[0]}?${query}` : action, { headers });
     }
-    return pw.post(action, form.fields, { headers });
+    const res = await pw.post(action, form.fields, { headers });
+    // The address alone gives the page again: the file came only as the answer to the form.
+    if (res.url === pw.url(action)?.href && isDirectDownloadResponse(res)) throw pw.error(`${opts.name} sent the file as the answer to its form, and Pathweft downloads files only from an address of their own`);
+    return res;
   }
 
   /** The name on the "report this file" page, for a site that does not show it on the file's own page. */

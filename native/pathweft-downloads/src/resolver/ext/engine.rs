@@ -772,9 +772,17 @@ fn fail(text: impl Into<String>) -> String {
     json!({ "fail": text.into() }).to_string()
 }
 
+/// More of a file than this is not handed to a script: as text it takes many times its size (HOST-16).
+const FILE_TEXT: usize = 1024 * 1024;
+
 fn page_json(resp: &Resp) -> String {
+    let file = resp.is_file();
+    if file {
+        tracing::debug!(status = resp.status, kind = resp.header("content-type"), length = resp.header("content-length"), read = resp.body.len(), "a site answered its script with a file");
+    }
+    let text = if file && (resp.cut || resp.body.len() > FILE_TEXT) { String::new() } else { resp.text() };
     let headers: Map<String, Json> = resp.headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), Json::String(v.clone()))).collect();
-    json!({ "status": resp.status, "ok": resp.ok(), "gone": resp.gone(), "url": resp.url, "headers": headers, "text": resp.text() }).to_string()
+    json!({ "status": resp.status, "ok": resp.ok(), "gone": resp.gone(), "url": resp.url, "headers": headers, "file": file, "text": text }).to_string()
 }
 
 const PW_SHIM: &str = r#"
@@ -860,6 +868,7 @@ fn format_caught(ctx: &Ctx<'_>, err: CaughtError<'_>, clock: &ComputeClock) -> S
         return reason.to_string();
     }
     match err {
+        CaughtError::Exception(ex) if ex.message().as_deref() == Some("out of memory") => "The site's answer was too large to read".into(),
         CaughtError::Exception(ex) => ex.message().unwrap_or_else(|| format!("{ex}")),
         CaughtError::Value(v) => value_message(ctx, &v),
         CaughtError::Error(e) => e.to_string(),

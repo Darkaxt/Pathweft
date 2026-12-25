@@ -182,5 +182,72 @@
       "kind": "error",
       "text": "FileKeeper did not give a download link"
     }
+  },
+  {
+    "name": "the form gives the file from its own address",
+    "call": "direct",
+    "url": "https://filekeeper.io/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.io/abc123def456",
+        "status": 200,
+        "text": "<form name=\"F1\" method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download2\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><input type=\"hidden\" name=\"rand\" value=\"r99\"><input type=\"hidden\" name=\"method_free\" value=\"Free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.io/abc123def456",
+        "form": {
+          "op": "download2",
+          "id": "abc123def456",
+          "rand": "r99"
+        },
+        "status": 200,
+        "text": "",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "finalUrl": "https://fs1.filekeeper.io/d/tok/file.bin"
+      }
+    ],
+    "waits": [],
+    "captchas": [],
+    "result": {
+      "url": "https://fs1.filekeeper.io/d/tok/file.bin",
+      "connections": 1
+    }
+  },
+  {
+    "name": "the form gives the file as the answer to the form",
+    "call": "direct",
+    "url": "https://filekeeper.io/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.io/abc123def456",
+        "status": 200,
+        "text": "<form name=\"F1\" method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download2\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><input type=\"hidden\" name=\"rand\" value=\"r99\"><input type=\"hidden\" name=\"method_free\" value=\"Free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.io/abc123def456",
+        "form": {
+          "op": "download2",
+          "id": "abc123def456",
+          "rand": "r99"
+        },
+        "status": 200,
+        "text": "",
+        "headers": {
+          "content-type": "application/octet-stream"
+        }
+      }
+    ],
+    "waits": [],
+    "captchas": [],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper sent the file as the answer to its form, and Pathweft downloads files only from an address of their own"
+    }
   }
 ]

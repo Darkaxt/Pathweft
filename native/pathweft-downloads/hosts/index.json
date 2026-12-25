@@ -1,5 +1,5 @@
 {
- "revision": 17,
+ "revision": 18,
  "files": [
   {
    "path": "1fichier.js",
@@ -667,7 +667,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "bdd0c5c1b46b0509a36dc844cee2e90eb04b586fb7794e306b62fa4c7d4e3e32"
+   "sha256": "9b29e59cb127ef4641528ba8795a7d5650ae0e0d19162c1eaed8bd2cd869c97b"
   },
   {
    "path": "lib/yeti-rules.js",

@@ -83,6 +83,34 @@ async fn script_limits_stop_loops_memory_and_requests() {
     assert!(err.to_string().contains("more than 60 requests"), "got: {err}");
 }
 
+/// HOST-16: a form answered with the file itself.
+#[tokio::test]
+async fn a_file_is_no_page_for_a_script() {
+    struct Answers(&'static str, Vec<u8>);
+    #[async_trait]
+    impl Web for Answers {
+        async fn send(&self, req: Req) -> Result<Resp, String> {
+            Ok(Resp { status: 200, url: req.url, headers: vec![("content-type".into(), self.0.into())], body: self.1.clone(), cut: true })
+        }
+        fn cookie(&self, _: &str, _: &str) -> Option<String> { None }
+        fn set_cookie(&self, _: &str, _: &str, _: &str) {}
+        fn cookie_header(&self, _: &str) -> Option<String> { None }
+        fn user_agent(&self, _: &str) -> String { USER_AGENT.into() }
+    }
+    let src = r#"host({ id: "t", name: "T", version: 1, domains: ["a.example"], async list(u) { const r = await pw.post(u.href, { op: "download2" }); return { package: `${r.file} ${r.text.length}`, files: [] }; } });"#;
+    let url = Url::parse("https://a.example/1").unwrap();
+    let ask = |kind, body| async { let web = Answers(kind, body); run_call("t", "T", src, Arc::default(), CallKind::List, &web, &url, None, None, Limits::default()).await };
+    let mut rar = vec![0xF1u8; crate::resolver::web::MAX_PAGE];
+    // What the scripts were given before: as text it is more than they may hold.
+    let err = ask("text/html", rar.clone()).await.unwrap_err();
+    assert_eq!(err.to_string(), "The site's answer was too large to read");
+    assert_eq!(ask("application/octet-stream", rar.clone()).await.unwrap()["package"], "true 0");
+    // Called a page, but its first bytes say what it is.
+    rar[..8].copy_from_slice(b"Rar!\x1a\x07\x01\x00");
+    assert_eq!(ask("text/html", rar).await.unwrap()["package"], "true 0");
+    assert_eq!(ask("text/html; charset=utf-8", b"<html>a page</html>".to_vec()).await.unwrap()["package"], "false 19");
+}
+
 #[test]
 fn registry_replaces_builtin_respects_versions_and_skips_damaged() {
     let dir = temp_dir("registry");

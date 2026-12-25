@@ -98,7 +98,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         return new JsonObject
         {
             ["version"] = typeof(DownloadProgramsCommand).Assembly.GetName().Version?.ToString(3), ["allowed"] = allowed != null,
-            ["folders"] = Array(allowed?.Folders ?? []), ["max_files"] = MaxLinks, ["schemes"] = Array(Schemes),
+            ["folders"] = Array(allowed?.Folders ?? []), ["max_files"] = MaxLinks, ["mirrors"] = true, ["schemes"] = Array(Schemes),
             ["hosts"] = new JsonArray([.. hosts.Where(h => string.IsNullOrEmpty(h.Problem)).Select(h => new JsonObject { ["name"] = h.Name, ["sites"] = h.Sites })]),
         };
     }

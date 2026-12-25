@@ -1,6 +1,10 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.284 | 2026-12-25 | FileKeeper downloads
+- **FileKeeper downloads no longer fail with "out of memory".** When the site answers with the file itself, Pathweft no longer tries to read it as a page. Press Resume on the failed rows. If the site gives the file no address of its own, the row now says that.
+- A program that hands over links can ask whether mirrors are supported.
+
 ## 1.1.283 | 2026-12-25 | Download mirrors, finished downloads on the graph
 - **Several links of one file are one download.** Paste them together or add them one after another: with the same name and folder they become mirrors, and when a site no longer has the file or fails, the next one starts by itself. Sites that make you wait or show a CAPTCHA come last.
 - Links whose site tells the file's name only later are recognised then, and the extra row disappears. Two files of one name with different sizes are both kept.

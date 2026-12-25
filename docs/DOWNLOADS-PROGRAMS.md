@@ -63,12 +63,14 @@ Every request may carry `"program": {"name": "Example", "key": "pwp_…"}`; `sub
 {"protocol":1,"request":"pause","program":{"name":"Example","key":"pwp_…"},"submission":"sub-…","files":[1]}
 ```
 
+`"mirrors":true` in the answer to `capabilities` (1.1.284; mirrors work from 1.1.283): several links of one file in one submission are one file with mirrors ([DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md), DL-35). The name without case, the folder and the size must agree; a space and an underscore differ. `files` lists files, not links. A gone link refuses the submission also when it would have been a mirror: send mirrors with `"partial":true` and check that every file expected is in the answer.
+
 A share or a page can hold many files: `find` gives each with its own `url`, and submitting those takes exactly the files chosen. `resume` and `cancel` look like `pause`; without `files` they mean the whole submission. `status` by the submission's `key` needs the program's own key; without one, ask by `submission`.
 
 ### Answers
 
 ```json
-{"protocol":1,"state":"ok","version":"1.1.274","folders":["D:\\Staging"],"allowed":true,"max_files":256,"schemes":["http","https","ftp"],"hosts":[{"name":"MediaFire","sites":1}]}
+{"protocol":1,"state":"ok","version":"1.1.274","folders":["D:\\Staging"],"allowed":true,"max_files":256,"mirrors":true,"schemes":["http","https","ftp"],"hosts":[{"name":"MediaFire","sites":1}]}
 {"protocol":1,"state":"ok","files":[{"url":"https://files.example/set.part1.rar","name":"set.part1.rar","folder":null,"size":1048576,"found":"online","host":"Direct link","detail":null}],"note":null}
 {"protocol":1,"state":"ok","repeated":false,"program":{"name":"Example","key":"pwp_…"},"submission":{"id":"sub-…","key":"set-42","folder":"D:\\Staging\\set-42","created":1798070400,"state":"downloading","files":[{"number":1,"url":"https://files.example/set.part1.rar","name":"set.part1.rar","state":"downloading","size":1048576,"done":524288,"speed":131072,"path":"D:\\Staging\\set-42\\set.part1.rar","error":null,"note":null}]}}
 {"protocol":1,"state":"refused","reason":"links_gone","message":"Nothing was added: 1 of 2 links is gone.","links":[{"url":"https://files.example/set.part2.rar","name":null,"detail":"HTTP 404"}]}
