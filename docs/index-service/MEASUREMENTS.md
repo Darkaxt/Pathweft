@@ -53,7 +53,7 @@ attributes, security ID as 32-bit).
 
 ### With archive contents (installed 1.1.283, 2026-12-25)
 
-Archive search (from 1.1.280) keeps the names inside archives in memory too. Read from the installed service after
+Archive search (from 1.1.275) keeps the names inside archives in memory too. Read from the installed service after
 3.7 hours, while its first pass over the archives was still running:
 
 | Part | Private memory |
