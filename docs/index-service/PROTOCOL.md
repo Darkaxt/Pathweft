@@ -248,7 +248,8 @@ Replies:
 - `archive_begin`: `{"ok":true,"limits":{"entries":200000,"path_bytes":67108864,"batch":5000,"path_chars":32767}}`.
 - `archive_put`: `{"ok":true,"entries":N}`, the number accepted so far.
 - `archive_commit`: `{"ok":true,"state":"current"}`, or `stale` when the archive
-  changed while it was read (it is handed out again).
+  changed while it was read or the index has another size or time for it (it is
+  handed out again after 10 minutes, or once the index sees it change).
 - `archive_scopes`: as `content_scopes`, plus `"paused"`. The service keeps the list
   itself: every indexed volume and local folder root. `archive_scope_add` and
   `archive_scope_remove`, up to 1.1.277, are gone (`bad request: unknown variant`).

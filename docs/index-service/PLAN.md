@@ -47,7 +47,8 @@ is recorded in SPEC.md.
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274, corrected in 1.1.276 |
 | IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
 | IS17 | PLANNED (download measured; the pass starts by itself with IS19) | – | – | IS17 record below |
-| IS19 archives everywhere | ACTIVE: verified on a private instance; the application's settings page and the installed check are left | IDX-22 | unit tests, private console instance, installed check | IS19 record |
+| IS20 one archive held up all others | ACTIVE: unit tests and release build passed; installed check after the next release | IDX-02, IDX-23 | unit tests, installed check | IS20 record |
+| IS19 archives everywhere | ACTIVE: released in 1.1.280; roots right on the installed service, the pass stopped (IS20) | IDX-22 | unit tests, private console instance, installed check | IS19 record |
 | IS18 names that differ only in case | ACTIVE: verified on private instances; installed check after the next release | IDX-03 | unit tests, replay beside the released service, installed check | IS18 record |
 
 The records of IS1 to IS13, FIX1 and IDX-03 named above are in
@@ -181,6 +182,38 @@ their exact size.
 Found on the way (IS18): on a network share a new tree had fewer entries than the
 one before it. The first reading, that folders the scan could not list had lost
 their contents, was wrong: see the IS18 record.
+
+## IS20 record (2026-12-25): one archive held up all others
+
+Installed check of 1.1.280 (read-only): every NTFS volume and local folder root,
+Google Drive included, had its scope without being asked; the network share and
+Tresorit had none. The pass then stopped after about a tenth of the archives, with
+the worker busy: one archive was handed out and listed again about every two seconds.
+
+What had been listed was right: of 45 small zip, 7z and rar files compared with
+7-Zip, 43 had the same paths, sizes and CRC32s, and two rar files the same paths and
+sizes with a BLAKE2sp checksum in place of the CRC32. Less than one in a hundred was
+unreadable.
+
+Cause: the index had 0 bytes for that finished download of 7 GB, with the right
+modified time. Its listing never matched the index, so it was stale, and a stale
+archive was due again at once. With the smallest first, a size of 0 put it before
+all others.
+
+Correction:
+- a stale archive waits 10 minutes, or until the index sees it change;
+- a changed file whose record reads as empty or without a name is read again after
+  10 seconds and after 2 minutes.
+
+Not proven: why the size was 0. The file has thousands of fragments, so its size is
+found through an attribute list outside its record, which may not have been on disk
+yet when it was read. 50 fragmented files of my own (300 to 12,000 fragments, some
+renamed and dated at once) all got the right size. Of some 9,000 recently changed
+files compared, no other finished file was wrong.
+
+Gate (ticket 4310df02, renewed from abf8414a): attempts 1 (63 library, 71 service, 3
+ignored) and 2 (release build) passed. The second look is tested as a schedule only;
+reading a real volume needs the installed service.
 
 ## IS19 record (2026-12-24): archives follow the name index
 

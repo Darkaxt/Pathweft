@@ -8,7 +8,7 @@ use crate::log::{info, warning};
 use crate::state::{Service, Slot};
 use pathweft_index::ffi::*;
 use pathweft_index::mft::{self, AttrList, RecordInfo, Run};
-use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
+use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY, ATTR_REPARSE};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
@@ -433,9 +433,46 @@ fn record_offset(extents: &[(u64, Vec<Run>)], record: u64, rs: u64, cluster: u64
 /// subtree.
 const UNATTACHED_GRACE: Duration = Duration::from_secs(30);
 
+/// When a changed file whose record read as empty or incomplete is read again.
+const LOOKS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(120)];
+const MAX_LOOKS: usize = 50_000;
+
+/// Changed files whose record had no size, or no name, when it was read. Most
+/// are empty, but a finished download of 7 GB was once left at 0 bytes, and
+/// no further journal record comes to correct that (2026-12-25).
+#[derive(Default)]
+struct Doubtful(HashMap<u64, (Instant, usize)>);
+
+impl Doubtful {
+    /// Notes a changed record as read now, or lets it go.
+    fn note(&mut self, frn: u64, entry: Option<&Entry>, now: Instant) {
+        if entry.is_some_and(|e| e.size > 0 || e.attrs & (ATTR_DIRECTORY | ATTR_REPARSE) != 0) {
+            self.0.remove(&frn);
+        } else if self.0.len() < MAX_LOOKS {
+            self.0.insert(frn, (now + LOOKS[0], 1));
+        }
+    }
+
+    /// The records due for another look; each comes up `LOOKS.len()` times.
+    fn due(&mut self, now: Instant) -> Vec<u64> {
+        let mut out = Vec::new();
+        self.0.retain(|&frn, (at, next)| {
+            if *at > now {
+                return true;
+            }
+            out.push(frn);
+            let again = LOOKS.get(*next).map(|d| now + *d);
+            *next += 1;
+            *at = again.unwrap_or(*at);
+            again.is_some()
+        });
+        out
+    }
+}
+
 /// Re-reads changed records and applies them in one write-locked batch.
 /// Records left without a path to the root are noted in `unattached`.
-fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>, unattached: &mut HashMap<u32, Instant>) -> Result<u64, String> {
+fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>, unattached: &mut HashMap<u32, Instant>, mut doubtful: Option<&mut Doubtful>) -> Result<u64, String> {
     let mut seen = HashSet::new();
     let mut changes: Vec<(u32, Option<Entry>)> = Vec::new();
     for &frn in frns {
@@ -445,7 +482,11 @@ fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>, unattached:
         let entry = match vol.fetch_record(frn, buf)? {
             Some(mut info) => {
                 vol.complete(frn, &mut info, buf)?;
-                entry_of(&info)
+                let entry = entry_of(&info);
+                if let Some(d) = &mut doubtful {
+                    d.note(frn, entry.as_ref(), Instant::now());
+                }
+                entry
             }
             None => None,
         };
@@ -563,6 +604,7 @@ fn follow(svc: &Service, slot: &Slot, loaded: &mut bool) -> Result<(), String> {
         let mut buf = vec![0u8; USN_BUFFER];
         let mut rec_buf = Vec::new();
         let mut unattached: HashMap<u32, Instant> = HashMap::new();
+        let mut doubtful = Doubtful::default();
         let mut checked = Instant::now();
         let mut ready = false;
         let reason = loop {
@@ -574,7 +616,7 @@ fn follow(svc: &Service, slot: &Slot, loaded: &mut bool) -> Result<(), String> {
             }
             match vol.read_journal(j, &mut buf) {
                 Ok((next, frns)) => {
-                    let applied = apply(&vol, slot, &frns, &mut rec_buf, &mut unattached)?;
+                    let applied = apply(&vol, slot, &frns, &mut rec_buf, &mut unattached, Some(&mut doubtful))?;
                     let idle = next == j.next;
                     j.next = next;
                     {
@@ -588,6 +630,7 @@ fn follow(svc: &Service, slot: &Slot, loaded: &mut bool) -> Result<(), String> {
                             slot.set_state("ready");
                             ready = true;
                         }
+                        apply(&vol, slot, &doubtful.due(Instant::now()), &mut rec_buf, &mut unattached, None)?;
                         drop_unattached(slot, &mut unattached);
                         compact(slot);
                         slot.wait(POLL);
@@ -678,6 +721,26 @@ pub fn local_ntfs_letters() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_file_that_reads_as_empty_is_read_again() {
+        let entry = |size, attrs| Entry { parent: 5, name: "a.rar".into(), size, mtime: 1, ctime: 1, attrs, sec: 0 };
+        let (mut d, t) = (Doubtful::default(), Instant::now());
+        d.note(1, Some(&entry(0, 0x20)), t);
+        d.note(2, None, t);
+        d.note(3, Some(&entry(9, 0x20)), t);
+        d.note(4, Some(&entry(0, ATTR_DIRECTORY)), t);
+        d.note(5, Some(&entry(0, ATTR_REPARSE)), t);
+        assert!(d.due(t).is_empty());
+        let mut first = d.due(t + LOOKS[0]);
+        first.sort();
+        assert_eq!(first, [1, 2]);
+        assert!(d.due(t + LOOKS[0]).is_empty());
+        // A later journal record showed its size.
+        d.note(2, Some(&entry(7, 0x20)), t);
+        assert_eq!(d.due(t + LOOKS[0] + LOOKS[1]), [1]);
+        assert!(d.0.is_empty(), "an empty file is not read for ever");
+    }
 
     #[test]
     fn record_offsets_follow_vcns_not_extent_order() {

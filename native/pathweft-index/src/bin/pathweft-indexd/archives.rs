@@ -45,6 +45,9 @@ const RECONCILE: Duration = Duration::from_secs(60);
 const MISPLACED: Duration = Duration::from_secs(5);
 /// An archive in use by another program is handed out again after this.
 const BUSY_SECS: u64 = 3600;
+/// So is one whose listing did not match the name index, unless the index
+/// sees it change first: one such file must not hold up those behind it.
+const STALE_SECS: u64 = 600;
 const FILETIME_SEC: u64 = 10_000_000;
 
 pub const MAX_ENTRIES: u64 = 200_000;
@@ -682,10 +685,11 @@ impl ArchiveStore {
                     _ => STALE,
                 };
                 // Read while it changed: no stamp it could match later.
+                let retry = if state == STALE { now() + STALE_SECS * FILETIME_SEC } else { 0 };
                 let at = if steady { (b.read.size as i64, b.read.modified as i64) } else { (-1, -1) };
                 tx.execute(
-                    "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = 0 WHERE id = ?1",
-                    params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, now() as i64, b.version],
+                    "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11 WHERE id = ?1",
+                    params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, now() as i64, b.version, retry as i64],
                 )
                 .map_err(db)?;
                 state

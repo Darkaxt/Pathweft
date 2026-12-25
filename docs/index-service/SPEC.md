@@ -438,7 +438,8 @@ three formats store a checksum and a time for nearly every file.
   when the lease ends, when it is begun again and at start.
 - `archive_commit` replaces the previous entries in one transaction. The archive
   is current if the stamps before and after reading and the index's present
-  stamp are equal, otherwise stale.
+  stamp are equal, otherwise stale. A stale one is handed out again after 10
+  minutes, or as soon as the index sees it change, so it cannot hold up the rest.
 - With nothing to hand out, `archive_next` answers an empty list and the seconds
   until the next archive is due, so the worker need not poll.
 - Outcomes: `complete`; `partial` with the number of entries skipped;
