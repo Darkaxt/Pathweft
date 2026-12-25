@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.282 | 2026-12-25 | Start menu blur, renames that wait, archive search
+- **The Start menu gets its blur back after a graphics driver update.** It lost its blurred background until Pathweft was started again; now each opening puts it on anew, and the panels by the clock do the same.
+- **A rename that has to wait shows it.** Google Drive can hold a rename for a minute or more. The row now shows the new name dimmed, and the status line says which drive it is waiting for.
+- **Search inside archives goes on past a busy archive.** One archive that kept changing, or could not be read yet, stopped the reading of all others; now it is tried again later.
+- **Quick controls** have arrows above and below the page dots, as Windows' own panel has.
+
 ## 1.1.281 | 2026-12-25 | CAPTCHAs only when they need you
 - **The CAPTCHA panel no longer opens for nothing.** Cloudflare's check, the one DataNodes uses, runs by itself out of sight, also while you are elsewhere in Pathweft. The panel comes only if it asks for a click.
 - **A CAPTCHA that does need you waits for you.** The download no longer fails after 5 minutes, and other downloads go on meanwhile.

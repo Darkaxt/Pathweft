@@ -1,6 +1,6 @@
 # Mirrors and finished downloads
 
-Stage S259. Two requests of the owner, 2026-12-25:
+Stage S260. Two requests of the owner, 2026-12-25:
 
 - "How does the mirror capability works? The idea is to add multiple urls for the same file and move to the first available"
 - "Could you update this graph to add another event that represents when each file finish downloading?"
