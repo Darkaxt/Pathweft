@@ -33,8 +33,9 @@ public partial class MainWindow
         Left.SetSort("Name",false);
     }
     // COLS-10: a double-click on a column's edge fits the column at once, and the width stays when the folder is read again.
-    internal async Task VerifyColumnFit(string root,Action<bool,string> check)
+    internal async Task VerifyColumnFit(string root,Action<bool,string> report)
     {
+        var faults=new List<string>();void check(bool passed,string criterion){if(passed)report(true,criterion);else faults.Add(criterion);}
         string folder=System.IO.Path.Combine(root,"fit-columns"),other=System.IO.Path.Combine(root,"fit-other");
         System.IO.Directory.CreateDirectory(folder);System.IO.Directory.CreateDirectory(other);
         string longest="A made-up file with a rather long name [0100000000000000][v0][Base][Extra].nsp";
@@ -73,6 +74,7 @@ public partial class MainWindow
         Double(Edge("Date modified"));
         check(Settings.ColumnWidths.ContainsKey("Name")||Math.Abs(Left.NameColumn.ActualWidth+modified.ActualWidth-before)<1.5,$"COLS-10: Name takes the room the fitted column gives back in the same step ({before:0.#}, {Left.NameColumn.ActualWidth+modified.ActualWidth:0.#})");
         Settings.ColumnWidths.Remove("Name");Settings.ColumnWidths.Remove("Modified");
+        if(faults.Count>0)report(false,string.Join(" | ",faults));
     }
 }
 #endif
