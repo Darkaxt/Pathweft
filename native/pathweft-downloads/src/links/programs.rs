@@ -388,21 +388,30 @@ impl Links {
         let Some(links) = links.into_iter().collect::<Option<Vec<Found>>>().filter(|l| !l.is_empty()) else {
             return Ok(refused("not_added", "The list of links is no longer kept; send the request again."));
         };
-        if links.len() > MAX_FILES {
+        // PROG: mirrors serve the file they belong to; they are no files of their own.
+        let files: Vec<Found> = links.iter().filter(|f| !f.mirror).cloned().collect();
+        if files.is_empty() || files.len() > MAX_FILES {
             return Ok(refused("too_many", "These links lead to more than 256 files."));
         }
         if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_))) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
         }
         let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), ..Default::default() };
-        let id = self.programs.book().begin(o, &links);
+        let id = self.programs.book().begin(o, &files);
         if let Err(e) = self.programs.save() {
             let mut b = self.programs.book();
             b.submissions.retain(|s| s.id != id);
             b.adding = None;
             return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
         }
-        let added = self.add(links.into_iter().map(Some).enumerate().collect(), plan).await;
+        let mut number = 0;
+        let numbered = links.into_iter().map(|f| {
+            // A mirror has no number: what it answers belongs to its file.
+            let n = if f.mirror { usize::MAX } else { number };
+            number += usize::from(!f.mirror);
+            (n, Some(f))
+        });
+        let added = self.add(numbered.collect(), plan).await;
         self.programs.book().added(&id, &added.ids, &added.errors);
         let _ = self.programs.save();
         self.after_change(&id).await

@@ -1,0 +1,494 @@
+//! One file by several addresses (docs/DOWNLOADS-MIRRORS.md): which one is asked next, and links that turn out to be the same file.
+
+use super::engine::NotGiven;
+use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key, unique};
+use crate::resolver::text::same_size;
+use crate::resolver::{Found, Kind, host_by_id};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use url::Url;
+
+/// What a site wants before it gives the file (DL-36); an address that wants less goes first.
+pub(super) const WAIT: u8 = 1;
+pub(super) const CAPTCHA: u8 = 2;
+/// Its wait was sat out and it wants another.
+const AGAIN: u8 = 3;
+
+/// Options that belong to one address: they do not go to another site, and are there again when it is its turn once more.
+const ITS_OWN: [&str; 9] = ["header", "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Mirror {
+    source: Source,
+    #[serde(default)]
+    rank: u8,
+    /// The wait it starts with, in seconds.
+    #[serde(default)]
+    wait: u64,
+    /// Not before this time (seconds since 1970).
+    #[serde(default)]
+    after: u64,
+    /// It gave no file this round.
+    #[serde(default)]
+    ended: bool,
+    #[serde(default)]
+    said: String,
+    #[serde(default)]
+    own: Map<String, Value>,
+    #[serde(skip)]
+    password: Option<String>,
+}
+
+impl Mirror {
+    fn new(source: Source, password: Option<String>) -> Self {
+        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), password }
+    }
+
+    /// What a job brings to the download it turned out to belong to.
+    pub fn from_job(j: &Job) -> Vec<Self> {
+        match &j.work {
+            Work::File { source } if !j.mirrors.several() => vec![Self::new(source.clone(), j.password.clone())],
+            _ => j.mirrors.list.clone(),
+        }
+    }
+
+    pub fn of(f: &Found) -> Option<Self> {
+        let source = match &f.kind {
+            Kind::Direct => Source::Direct { url: f.url.clone(), referer: f.referer.clone(), cookie: f.cookie.clone() },
+            Kind::Host(host) => Source::Host { host: host.to_string(), page: f.url.clone() },
+            _ => return None,
+        };
+        Some(Self::new(source, f.password.clone()))
+    }
+}
+
+/// The addresses of one file in the order they were given, and the one in use. Empty for a download with one address.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Mirrors {
+    #[serde(default)]
+    list: Vec<Mirror>,
+    #[serde(default)]
+    at: usize,
+}
+
+impl Mirrors {
+    pub fn several(&self) -> bool {
+        self.list.len() > 1
+    }
+
+    /// Takes in more addresses beside the one in use; gives the first that was not known.
+    pub fn add(&mut self, current: Mirror, more: Vec<Mirror>) -> Option<usize> {
+        if self.list.is_empty() {
+            self.list.push(current);
+        }
+        let mut first = None;
+        for m in more {
+            if self.list.iter().any(|k| same_address(&k.source, &m.source)) {
+                continue;
+            }
+            first = first.or(Some(self.list.len()));
+            self.list.push(m);
+        }
+        if !self.several() {
+            *self = Self::default();
+        }
+        first
+    }
+
+    /// The one to ask now: what wants nothing, then the shortest wait, then a CAPTCHA; the one in use stays when equal.
+    pub fn next(&self, now: u64) -> Option<usize> {
+        let open = self.list.iter().enumerate().filter(|(_, m)| !m.ended);
+        open.min_by_key(|(i, m)| (m.rank, m.wait + m.after.saturating_sub(now), *i != self.at, *i)).map(|(i, _)| i)
+    }
+
+    /// The one in use wants something first; whether another goes before it. One that was chosen knowing that is not left again.
+    fn wants(&mut self, rank: u8, wait: u64, now: u64) -> Option<usize> {
+        let at = self.at;
+        let m = self.list.get_mut(at).filter(|m| m.rank < rank)?;
+        (m.rank, m.wait) = (rank, wait);
+        self.next(now).filter(|to| *to != at)
+    }
+
+    /// The one in use gave no file.
+    pub fn ended(&mut self, said: String) {
+        if let Some(m) = self.list.get_mut(self.at) {
+            (m.ended, m.said) = (true, said);
+        }
+    }
+
+    /// The one in use names a time.
+    fn later(&mut self, said: String, seconds: u64, now: u64) {
+        if let Some(m) = self.list.get_mut(self.at) {
+            m.rank = if m.rank >= WAIT { AGAIN } else { WAIT };
+            (m.wait, m.after, m.said) = (0, now + seconds, said);
+        }
+    }
+
+    /// Whether one of them is a page of a supported site.
+    pub fn at_a_site(&self) -> bool {
+        self.list.iter().any(|m| matches!(m.source, Source::Host { .. }))
+    }
+
+    /// All may be asked again.
+    pub fn restart(&mut self) {
+        for m in &mut self.list {
+            (m.rank, m.wait, m.after, m.ended) = (0, 0, 0, false);
+            m.said.clear();
+        }
+    }
+
+    /// What each said.
+    pub fn words(&self) -> String {
+        let mut all: Vec<&str> = Vec::new();
+        for m in &self.list {
+            if !m.said.is_empty() && !all.contains(&m.said.as_str()) {
+                all.push(&m.said);
+            }
+        }
+        all.join("; ")
+    }
+
+    /// "Mirror 2 of 3", empty for a download with one address.
+    pub fn place(&self) -> String {
+        if self.several() { format!("Mirror {} of {}", self.at + 1, self.list.len()) } else { String::new() }
+    }
+}
+
+fn same_address(a: &Source, b: &Source) -> bool {
+    match (a, b) {
+        (Source::Direct { url: a, .. }, Source::Direct { url: b, .. }) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The site's name as the rows show it.
+pub(super) fn site_name(source: &Source) -> String {
+    let (host, address) = match source {
+        Source::Host { host, page } => (host_by_id(host), page),
+        Source::Direct { url, .. } => (None, url),
+        Source::TorBox { .. } => return "TorBox".into(),
+    };
+    let Ok(url) = Url::parse(address) else { return "The site".into() };
+    match host {
+        Some(h) => h.name_at(&url).to_string(),
+        None => url.host_str().unwrap_or("The site").to_string(),
+    }
+}
+
+/// The engine's codes for an address that does not work, as against a full disk or a file that cannot be written: not found, slow,
+/// network, no resume, name, protocol, redirects, sign-in, service.
+pub(super) fn address_failed(d: &Value) -> bool {
+    matches!(d["errorCode"].as_str().and_then(|c| c.parse::<u32>().ok()), Some(2..=6 | 8 | 19 | 21..=24 | 29))
+}
+
+/// Folder and name of a download in the engine's list.
+pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
+    let path = PathBuf::from(d["files"][0]["path"].as_str().filter(|p| !p.is_empty())?);
+    Some((path.parent()?.to_path_buf(), path.file_name()?.to_str()?.to_string()))
+}
+
+impl Job {
+    /// Asks this address next. What belongs to the last one stays with it.
+    pub(super) fn go_to(&mut self, to: usize) {
+        let mut own = Map::new();
+        for k in ITS_OWN {
+            own.extend(self.options.remove(k).map(|v| (k.to_string(), v)));
+        }
+        if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
+            m.own = own;
+        }
+        self.mirrors.at = to;
+        let Some(m) = self.mirrors.list.get(to) else { return };
+        self.options.extend(m.own.clone());
+        if self.again {
+            // DL-37: a site that does not go on where the last one stopped sends the file from its beginning.
+            self.options.insert("always-resume".into(), json!("false"));
+        }
+        self.work = Work::File { source: m.source.clone() };
+        self.password = m.password.clone();
+        self.step = Step::Waiting;
+        (self.after, self.note) = if m.after > now() { (m.after, m.said.clone()) } else { (0, String::new()) };
+        (self.tries, self.turned) = (0, true);
+        self.unresolved.clear();
+    }
+
+    /// The address in use gave no link: the next one's turn, or the end of the round.
+    pub(super) fn next_mirror(&mut self, why: NotGiven) {
+        match why.retry {
+            Some(s) => self.mirrors.later(why.message, s.max(5), now()),
+            None => self.mirrors.ended(why.message),
+        }
+        match self.mirrors.next(now()) {
+            Some(to) => self.go_to(to),
+            None => {
+                self.step = Step::Failed;
+                self.note = self.mirrors.words();
+                self.unresolved = why.unresolved.unwrap_or_default();
+            }
+        }
+    }
+
+    /// It wants a wait or a CAPTCHA first; whether another address goes before it.
+    pub(super) fn put_back(&mut self, rank: u8, wait: u64) -> bool {
+        match self.mirrors.wants(rank, wait, now()) {
+            Some(to) => {
+                self.go_to(to);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl Handed {
+    /// A page in place of the file: far less than the site's own word for its size. Only told of a download that has another address.
+    pub(super) fn not_the_file(&self, got: u64) -> bool {
+        self.mirrors.several() && self.size > 0 && got < self.size / 2
+    }
+}
+
+/// The download a file belongs to.
+enum Same {
+    Job(usize),
+    Download(String),
+    Done(String),
+}
+
+impl Store {
+    /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
+    fn same(&self, all: &[Value], key: &str, size: u64, not: &str) -> Option<Same> {
+        let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && same_size(j.size, size)) {
+            return Some(Same::Job(i));
+        }
+        let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        // One the engine's list does not have is gone, unless it was handed over after the list was read.
+        let new = self.downloads.iter().find(|(gid, h)| {
+            h.key == key && same_size(h.size, size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+        });
+        if let Some((gid, _)) = new {
+            return Some(Same::Download(gid.clone()));
+        }
+        all.iter().find_map(|d| {
+            let gid = d["gid"].as_str()?;
+            let path = d["files"][0]["path"].as_str()?;
+            let handed = self.downloads.get(gid);
+            let there = match handed {
+                Some(h) if !h.key.is_empty() => h.key == key,
+                _ => key_of(path) == key,
+            };
+            let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
+            let size_of = match total(d) { 0 => handed.map_or(0, |h| h.size), n => n };
+            if !there || !web || !same_size(size_of, size) {
+                return None;
+            }
+            match d["status"].as_str()? {
+                "complete" => Path::new(path).exists().then(|| Same::Done(gid.into())),
+                "removed" => None,
+                _ => (handed.is_some() || d["files"][0]["uris"][0]["uri"].is_string()).then(|| Same::Download(gid.into())),
+            }
+        })
+    }
+}
+
+impl Links {
+    /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
+    /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
+    pub(super) async fn join(&self, all: &[Value], key: &str, size: u64, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
+        let mut first = None;
+        let mut failed = None;
+        let mut plain = false;
+        let from = learned.as_ref().map(|(j, _)| j.id.clone());
+        let id = {
+            let mut s = self.store();
+            let mine = from.as_ref().map(|id| s.jobs.iter().position(|j| j.id == *id));
+            if mine == Some(None) {
+                return from; // removed meanwhile
+            }
+            let found = s.same(all, key, size, from.as_deref().unwrap_or("")).filter(|f| from.is_some() || !matches!(f, Same::Done(_)));
+            let Some(found) = found else {
+                if let Some((job, name)) = learned {
+                    let mut taken = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
+                    job.name = unique(&mut taken, &job.dir, name);
+                    job.unnamed = false;
+                    if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job.id) {
+                        (j.name, j.unnamed) = (job.name.clone(), false);
+                    }
+                }
+                return None;
+            };
+            let id = match found {
+                Same::Done(gid) => gid,
+                Same::Job(i) => {
+                    let j = &mut s.jobs[i];
+                    if let Work::File { source } = &j.work {
+                        first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
+                    }
+                    if j.size == 0 {
+                        j.size = size;
+                    }
+                    match first {
+                        _ if j.step != Step::Failed => {}
+                        Some(to) => j.go_to(to),
+                        None => j.anew(),
+                    }
+                    j.id.clone()
+                }
+                Same::Download(gid) => {
+                    let d = all.iter().find(|d| d["gid"] == gid.as_str());
+                    failed = d.filter(|d| d["status"] == "error").cloned();
+                    plain = !s.downloads.contains_key(&gid);
+                    if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
+                        let source = Source::Direct { url: url.into(), referer: None, cookie: None };
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
+                    }
+                    if let Some(h) = s.downloads.get_mut(&gid) {
+                        first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
+                        if first.is_some() {
+                            // Another address: what was given up may go on.
+                            (h.refreshed, h.had) = (false, 0);
+                            h.note = h.mirrors.place();
+                        } else if plain {
+                            s.downloads.remove(&gid);
+                        }
+                    }
+                    gid
+                }
+            };
+            if let Some(from) = &from {
+                s.jobs.retain(|j| j.id != *from);
+            }
+            id
+        };
+        if let Some(from) = &from {
+            tracing::info!("A download has the file of another in the list and becomes its mirror");
+            self.programs.moved(from, &id);
+        }
+        if plain && first.is_some() {
+            // The page it came from goes with its address.
+            let referer = self.rpc.get_option(&id).await.ok().and_then(|o| super::engine::typed_header(&o, "referer"));
+            if let Some(Mirror { source: Source::Direct { referer: r, .. }, .. }) = self.store().downloads.get_mut(&id).and_then(|h| h.mirrors.list.first_mut()) {
+                *r = referer;
+            }
+        }
+        self.share_owned();
+        let _ = self.save();
+        self.wake.notify_one();
+        let Some(d) = failed else { return Some(id) };
+        // One that had failed goes on with the new address, or once more with the one it has.
+        let handed = self.store().downloads.get(&id).cloned();
+        match (first, handed, folder_and_name(&d)) {
+            (Some(to), Some(h), Some((dir, name))) => {
+                let options = self.kept_options(&id).await;
+                Some(self.back_to_waiting(&id, h, super::engine::done(&d), &dir, &name, options, Some(to)).await)
+            }
+            _ => Some(self.try_again(&id).await.unwrap_or(id)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn direct(n: u32) -> Mirror {
+        Mirror::new(Source::Direct { url: format!("https://s{n}.example/f.zip"), referer: None, cookie: None }, None)
+    }
+
+    fn three() -> Mirrors {
+        let mut m = Mirrors::default();
+        assert_eq!(m.add(direct(0), vec![direct(1), direct(0), direct(2)]), Some(1));
+        m
+    }
+
+    fn job(mirrors: Mirrors) -> Job {
+        let mut j: Job = serde_json::from_value(json!({ "id": "job-1", "work": { "kind": "file", "source": { "kind": "direct", "url": "https://s0.example/f.zip" } }, "name": "f.zip", "dir": "D:\\Out" })).unwrap();
+        j.mirrors = mirrors;
+        j
+    }
+
+    fn at(j: &Job) -> usize {
+        j.mirrors.at
+    }
+
+    #[test]
+    fn one_address_is_no_mirror_and_none_is_taken_twice() {
+        let mut m = Mirrors::default();
+        assert!(m.add(direct(0), vec![direct(0)]).is_none() && !m.several() && m == Mirrors::default() && m.place().is_empty());
+        assert_eq!((three().list.len(), three().place().as_str()), (3, "Mirror 1 of 3"));
+    }
+
+    #[test]
+    fn a_gone_one_is_passed_over_and_all_gone_names_each() {
+        let mut j = job(three());
+        j.next_mirror("A: gone".to_string().into());
+        assert!(at(&j) == 1 && j.step == Step::Waiting && j.turned);
+        j.next_mirror("B: refused".to_string().into());
+        j.next_mirror("C: gone".to_string().into());
+        assert!(j.step == Step::Failed && j.note == "A: gone; B: refused; C: gone");
+        // A restart of the service between two does not try one twice; Resume starts with the first.
+        let mut j: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(j.mirrors.next(now()), None);
+        j.anew();
+        assert!(at(&j) == 0 && j.step == Step::Waiting && j.note.is_empty() && j.mirrors.next(now()) == Some(0));
+    }
+
+    #[test]
+    fn nothing_goes_before_a_wait_and_a_wait_before_a_captcha() {
+        let mut j = job(three());
+        assert!(j.put_back(CAPTCHA, 0) && at(&j) == 1);
+        assert!(j.put_back(WAIT, 60) && at(&j) == 2);
+        assert!(j.put_back(WAIT, 90) && at(&j) == 1, "the shorter wait");
+        assert!(!j.put_back(WAIT, 95), "it was chosen for its wait");
+        j.next_mirror("B: gone".to_string().into());
+        assert_eq!(at(&j), 2);
+        j.next_mirror("C: gone".to_string().into());
+        assert!(at(&j) == 0 && !j.put_back(CAPTCHA, 0));
+    }
+
+    #[test]
+    fn a_site_that_names_a_time_is_asked_then_and_after_that_last() {
+        let mut j = job(three());
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        assert!(at(&j) == 1 && j.after == 0);
+        assert!(j.put_back(CAPTCHA, 0) && at(&j) == 2);
+        assert!(j.put_back(CAPTCHA, 0) && at(&j) == 0);
+        assert!(j.after >= now() + 290 && j.note == "A: one at a time");
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        assert!(at(&j) == 1 && j.after == 0, "its wait brought nothing");
+    }
+
+    #[test]
+    fn typed_headers_stay_with_their_address() {
+        let mut j = job(three());
+        j.options = Map::from_iter([("header".to_string(), json!("Cookie: a=1")), ("max-download-limit".to_string(), json!("5"))]);
+        j.go_to(1);
+        assert!(!j.options.contains_key("header") && j.options["max-download-limit"] == "5" && !j.options.contains_key("always-resume"));
+        j.again = true;
+        j.go_to(0);
+        assert_eq!((j.options["header"].as_str(), j.options["always-resume"].as_str()), (Some("Cookie: a=1"), Some("false")));
+    }
+
+    #[test]
+    fn the_same_file_is_found_wherever_it_is() {
+        let key = path_key(Path::new("D:\\Out"), "f.zip");
+        let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
+        let mut s = Store::default();
+        assert!(s.same(&[], &key, 5, "").is_none() && s.same(&[row("g", "removed", "5")], &key, 5, "").is_none());
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, 0, ""), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, 6, "").is_none(), "two sizes are two files");
+        assert!(s.same(&[row("g", "complete", "5")], &key, 5, "").is_none(), "its file is gone");
+        s.jobs.push(job(Mirrors::default()));
+        assert!(matches!(s.same(&[], &key, 5, ""), Some(Same::Job(0))) && s.same(&[], &key, 5, "job-1").is_none());
+        s.jobs[0].unnamed = true;
+        assert!(s.same(&[], &key, 5, "").is_none());
+    }
+
+    #[test]
+    fn only_faults_of_the_address_move_on() {
+        let failed = |code: &str| address_failed(&json!({ "errorCode": code }));
+        assert!(failed("3") && failed("22") && failed("8") && failed("19") && !failed("9") && !failed("15") && !failed("28") && !failed("0"));
+        assert!(!address_failed(&json!({})));
+    }
+}

@@ -30,6 +30,10 @@ impl Drop for Scratch {
 
 /// A site that sends FILE from the asked offset on, or 416 when nothing is there. It notes the offsets it was asked for.
 async fn site() -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
+    site_of(FILE).await
+}
+
+async fn site_of(file: &'static [u8]) -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -47,11 +51,11 @@ async fn site() -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
             let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
             let from = request.split_once("range: bytes=").and_then(|(_, r)| r.split('-').next()).and_then(|n| n.parse::<usize>().ok());
             log.lock().unwrap().push(from);
-            let n = FILE.len();
+            let n = file.len();
             let (head, body) = match from {
-                None => ("200 OK".to_string(), FILE),
-                Some(f) if f < n => (format!("206 Partial Content\r\nContent-Range: bytes {f}-{}/{n}", n - 1), &FILE[f..]),
-                Some(_) => (format!("416 Range Not Satisfiable\r\nContent-Range: bytes */{n}"), &FILE[..0]),
+                None => ("200 OK".to_string(), file),
+                Some(f) if f < n => (format!("206 Partial Content\r\nContent-Range: bytes {f}-{}/{n}", n - 1), &file[f..]),
+                Some(_) => (format!("416 Range Not Satisfiable\r\nContent-Range: bytes */{n}"), &file[..0]),
             };
             let _ = s.write_all(format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
             let _ = s.write_all(body).await;
@@ -115,6 +119,29 @@ async fn reserved_space_is_not_a_finished_file() {
     download(&s.0, &address, Some((2, 8))).await;
     assert_eq!(std::fs::read(s.0.join("file.rar")).unwrap(), FILE);
     assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+/// DL-37: the next mirror's file has another size than what is there, or the same.
+#[tokio::test]
+async fn a_mirror_goes_on_only_with_the_same_file() {
+    ready();
+    let whole: &'static [u8] = (0..40_000u32).map(|n| (n % 251) as u8).collect::<Vec<_>>().leak();
+    for total in [60_000usize, 40_000] {
+        let s = Scratch::new(&format!("mirror-{total}"));
+        let file = s.0.join("file.rar");
+        let mut had = whole[..20_000].to_vec();
+        had.resize(total, 0);
+        std::fs::write(&file, &had).unwrap();
+        let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), total as u64, 1).await.unwrap();
+        c.record_completed_prefix(20_000);
+        c.save().await.unwrap();
+        let (address, asked) = site_of(whole).await;
+        download(&s.0, &address, None).await;
+        assert!(std::fs::read(&file).unwrap() == whole, "{total}: the file is not the site's");
+        let asked = asked.lock().unwrap();
+        assert!(asked[0].is_some_and(|n| n > 0), "it did not try to go on");
+        assert_eq!(asked[1..], if total == whole.len() { vec![] } else { vec![None] });
+    }
 }
 
 #[tokio::test]

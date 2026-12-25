@@ -98,6 +98,14 @@ pub struct Found {
     order: Vec<u32>,
 }
 
+impl Found {
+    /// The name of a file that is there, for comparing (DL-35); a name that was only read off an address does not count.
+    pub fn file_name(&self) -> Option<String> {
+        let one = self.state == State::Online && matches!(self.kind, Kind::Direct | Kind::Host(_) | Kind::TorBoxOnly);
+        self.name.as_deref().filter(|_| one).map(|n| text::safe_name(n).to_lowercase())
+    }
+}
+
 /// Something still to be looked at.
 #[derive(Debug, Clone, Default)]
 struct Item {
@@ -718,10 +726,10 @@ fn arrange(found: &mut Vec<Found>) {
     for f in found.iter_mut().filter(|f| f.package.is_none()) {
         if let Some(b) = base(f).filter(|b| sets.get(&b.to_lowercase()).is_some_and(|n| *n > 1)) { f.package = Some(b); }
     }
-    let mut met: HashSet<(String, u64, Vec<String>)> = HashSet::new();
-    for f in found.iter_mut().filter(|f| f.state != State::Offline) {
-        if let (Some(n), Some(s)) = (&f.name, f.size) {
-            f.mirror = !met.insert((n.to_lowercase(), s, f.folder.clone()));
+    let mut met = text::SameFiles::default();
+    for (n, f) in found.iter_mut().enumerate() {
+        if let Some(file) = f.file_name() {
+            f.mirror = met.meet(format!("{}\\{file}", f.folder.join("\\").to_lowercase()), f.size, n).is_some();
         }
     }
 }
@@ -851,6 +859,21 @@ pub mod tests {
         let l = &v["packages"][0]["links"];
         assert_eq!((l[0]["mirror"].as_bool(), l[1]["mirror"].as_bool(), l[1]["host"].as_str()), (Some(false), Some(true), Some("Pixeldrain")));
         assert_eq!(v["packages"][1]["links"][0]["detail"], "No files found on this page");
+    }
+
+    #[test]
+    fn mirrors_are_told_by_name_folder_and_size() {
+        let f = |name: &str, size: Option<u64>, state: State, folder: &str, n: u32| Found { url: format!("https://a.example/{n}"), name: Some(name.into()), size, state, folder: vec![folder.into()], order: vec![n], ..Default::default() };
+        let mut l = vec![
+            f("a.zip", Some(5), State::Online, "x", 0),
+            f("A.zip", None, State::Online, "X", 1),
+            f("a.zip", Some(6), State::Online, "x", 2),
+            f("a.zip", Some(5), State::Unknown, "x", 3),
+            f("a.zip", Some(5), State::Online, "y", 4),
+        ];
+        arrange(&mut l);
+        assert_eq!(l.iter().map(|f| f.mirror).collect::<Vec<_>>(), [false, true, false, false, false]);
+        assert_eq!(crate::links::separate(&l.into_iter().map(Some).enumerate().collect::<Vec<_>>()), 4);
     }
 
     #[tokio::test]

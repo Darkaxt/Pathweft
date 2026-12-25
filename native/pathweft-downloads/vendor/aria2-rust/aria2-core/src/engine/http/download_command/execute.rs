@@ -293,6 +293,26 @@ impl DownloadCommand {
             }
         };
 
+        // Pathweft DL-37: what is there is of a file of another size, from
+        // another address of this download. Nothing of it fits.
+        let of_another_size = resume_state.control_file.as_ref().is_some_and(|kept| {
+            total_length > 0 && kept.total_length() > 0 && kept.total_length() != total_length
+        });
+        if of_another_size {
+            info!(total_length, "The file has another size here, starting over");
+            if let Err(error) = self.prepare_fresh_download().await {
+                self.release_output_path().await;
+                return Err(error);
+            }
+            resume_state = crate::filesystem::resume_helper::ResumeState {
+                existing_length: 0,
+                control_file: None,
+                start_offset: 0,
+                should_resume: false,
+                is_complete: false,
+            };
+        }
+
         // Pathweft DL-40: a full-size file without a checkpoint can be space
         // that was only reserved. The progress kept in the session says how
         // much was written; a little less than that is trusted.

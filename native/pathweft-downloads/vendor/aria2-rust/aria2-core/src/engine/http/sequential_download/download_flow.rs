@@ -9,6 +9,7 @@ use crate::filesystem::disk_writer::DiskWriter;
 use crate::filesystem::resume_helper::{ResumeHelper, ResumeState};
 use crate::http::conditional_get::SimpleDateTime;
 use crate::http::response::is_redirect_status;
+use crate::http::response_processor::range::parse_content_range_value;
 use crate::http::skip_response::{MAX_REDIRECT_COUNT, RedirectType};
 use crate::request::request_group::ActiveConnectionGuard;
 use crate::util::rwlock_ext::RwLockRecover;
@@ -502,6 +503,41 @@ impl SequentialDownloader {
                     "Nothing to resume from this offset, starting over"
                 );
                 drop(response);
+                self.empty_output().await?;
+                effective_resume_state = ResumeState {
+                    existing_length: 0,
+                    control_file: None,
+                    start_offset: 0,
+                    should_resume: false,
+                    is_complete: false,
+                };
+                continue;
+            }
+
+            // Pathweft DL-37: the size was not known before this answer, and it is
+            // not the size of what is there: that came from another address.
+            let kept_total = effective_resume_state
+                .control_file
+                .as_ref()
+                .map_or(0, ControlFile::total_length);
+            let sent_total = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(parse_content_range_value)
+                .map_or(0, |(_, _, total)| total);
+            if status_code == 206
+                && Self::resume_requested(&effective_resume_state)
+                && kept_total > 0
+                && sent_total > 0
+                && kept_total != sent_total
+            {
+                tracing::info!(kept_total, sent_total, "Another file size, starting over");
+                drop(response);
+                let control_path = ControlFile::control_path_for(&self.output_path);
+                crate::filesystem::durability::remove_file(&control_path)
+                    .await
+                    .map_err(|error| Aria2Error::FileIo(error.to_string()))?;
                 self.empty_output().await?;
                 effective_resume_state = ResumeState {
                     existing_length: 0,

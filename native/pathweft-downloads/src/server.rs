@@ -1,7 +1,7 @@
 //! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
 //! envelope, and Click'n'Load's port (DL-17).
 
-use crate::links::{Links, Order, Plan};
+use crate::links::{Links, Order, Plan, separate};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Sessions};
@@ -136,8 +136,9 @@ impl Api {
                 }
                 let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
                 let options: Map<String, Value> = p["options"].as_object().cloned().unwrap_or_default();
+                let links = session.take(&chosen);
                 if !options.is_empty() {
-                    if options.contains_key("out") && chosen.len() > 1 {
+                    if options.contains_key("out") && separate(&links) > 1 {
                         return Err("File name (out) can only be set for a single link".into());
                     }
                     let errs = crate::options::check_options(&options, "download");
@@ -162,7 +163,7 @@ impl Api {
                 if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
                     return Err("The folder must be a full path".into());
                 }
-                let a = self.links.add(session.take(&chosen), plan).await;
+                let a = self.links.add(links, plan).await;
                 // The list has done its work; one with a link that failed stays for another try.
                 if a.errors.is_empty() {
                     self.sessions.cancel(&id);
@@ -198,6 +199,7 @@ impl Api {
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
                 Ok(v)
             }
+            "pathweft.finished" => Ok(self.links.finished(p["since"].as_u64().unwrap_or(0))),
             "pathweft.unresolved" => {
                 let gids = p["gids"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
                 Ok(self.links.unresolved(gids).await)

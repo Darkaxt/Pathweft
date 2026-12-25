@@ -18,7 +18,7 @@ impl DownloadCommand {
     /// This operation belongs to the command-generation seam: the protocol
     /// downloader reports `CannotResume`, while the command decides whether
     /// the failure means "try another mirror" or "start from byte zero".
-    async fn prepare_fresh_download(&mut self) -> Result<()> {
+    pub(super) async fn prepare_fresh_download(&mut self) -> Result<()> {
         let control_path =
             crate::filesystem::control_file::ControlFile::control_path_for(&self.output_path);
         let control_file_removed = crate::filesystem::durability::remove_file(&control_path)

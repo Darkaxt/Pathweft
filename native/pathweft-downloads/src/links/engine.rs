@@ -1,7 +1,8 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::{Store, Handed, Job, Links, PendingCaptcha, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
+use super::mirrors::{CAPTCHA, Mirror, WAIT, address_failed, folder_and_name, site_name};
+use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, key_of, now, options, path_key, plain_error};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
@@ -11,8 +12,8 @@ use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
@@ -35,11 +36,29 @@ struct JobHooks {
     links: Arc<Links>,
     job_id: String,
     cancel: watch::Receiver<bool>,
+    /// Told when another address of the file goes first (DL-36).
+    turned: watch::Sender<bool>,
+}
+
+impl JobHooks {
+    /// The site wants this much before it gives the file: an address that wants less is asked instead.
+    fn another_first(&self, rank: u8, wait: u64) -> bool {
+        let mut another = false;
+        self.links.edit(&self.job_id, |j| another = !j.paused && j.put_back(rank, wait));
+        if another {
+            let _ = self.links.save();
+            let _ = self.turned.send(true);
+        }
+        another
+    }
 }
 
 #[async_trait]
 impl DirectHooks for JobHooks {
     async fn wait(&self, host_name: &str, seconds: u32, _why: Option<&str>) -> Result<(), Refusal> {
+        if seconds > 0 && self.another_first(WAIT, u64::from(seconds)) {
+            return Err(Refusal::Other("Another mirror goes first".into()));
+        }
         let mut cancel = self.cancel.clone();
         for remaining in (1..=seconds).rev() {
             if *cancel.borrow() {
@@ -66,6 +85,9 @@ impl DirectHooks for JobHooks {
         let mut cancel = self.cancel.clone();
         if *cancel.borrow() {
             return Err(Refusal::Other("Cancelled".into()));
+        }
+        if self.another_first(CAPTCHA, 0) {
+            return Err(Refusal::Other("Another mirror goes first".into()));
         }
         let image_data = if spec.kind == "image" {
             if let Some(img_url) = spec.image.as_deref() {
@@ -140,10 +162,10 @@ async fn cancelled(cancel: &mut watch::Receiver<bool>) {
 
 /// Why a source gave no link: the text for the row, when to ask again, and the name that has no usable address (DL-32).
 #[derive(Default)]
-struct NotGiven {
-    message: String,
-    retry: Option<u64>,
-    unresolved: Option<String>,
+pub(super) struct NotGiven {
+    pub(super) message: String,
+    pub(super) retry: Option<u64>,
+    pub(super) unresolved: Option<String>,
 }
 
 impl From<String> for NotGiven {
@@ -154,7 +176,11 @@ impl From<String> for NotGiven {
 
 /// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
 /// (HOST-04); other sources get ten tries.
-fn not_given(j: &mut Job, NotGiven { message, retry, unresolved }: NotGiven, host: bool) {
+fn not_given(j: &mut Job, why: NotGiven, host: bool) {
+    if j.mirrors.several() {
+        return j.next_mirror(why);
+    }
+    let NotGiven { message, retry, unresolved } = why;
     j.note = message;
     j.unresolved = unresolved.unwrap_or_default();
     if !(host && retry.is_some()) {
@@ -222,24 +248,18 @@ impl Links {
         if status["status"] != "error" {
             return Err("Only a failed download can be tried again".into());
         }
-        let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
-        let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
+        let mut o = self.kept_options(gid).await;
 
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
         let handed = self.store().downloads.get(gid).cloned();
         if let Some(h) = handed {
-            let path = status["files"][0]["path"]
-                .as_str()
-                .map(PathBuf::from)
-                .ok_or_else(|| "The download's file path is unknown".to_string())?;
-            let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
-                return Err("The download's file path is unknown".into());
-            };
-            return Ok(self.back_to_waiting(gid, h, done(&status), dir, name, preserved_download_options(&old_opts, &global_opts)).await);
+            let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
+            // Its mirrors get a new round.
+            let first = h.mirrors.several().then_some(0);
+            return Ok(self.back_to_waiting(gid, h, done(&status), &dir, &name, o, first).await);
         }
 
-        let mut o = preserved_download_options(&old_opts, &global_opts);
         let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             let mut magnet = format!("magnet:?xt=urn:btih:{info_hash}");
             if let Some(name) = status["bittorrent"]["info"]["name"].as_str().filter(|s| !s.is_empty()) {
@@ -294,14 +314,23 @@ impl Links {
     }
 
     /// A download asks for its new link as a waiting row again, where a wait, a CAPTCHA (HOST-04, HOST-05) or an error is shown,
-    /// and goes on with the file it has. Gives the row's id.
-    async fn back_to_waiting(&self, gid: &str, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>) -> String {
+    /// and goes on with the file it has: at the same address, or at another of its mirrors. Gives the row's id.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn back_to_waiting(&self, gid: &str, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> String {
         let id = super::new_id();
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
         {
             let mut s = self.store();
             s.downloads.remove(gid);
-            s.jobs.push(Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: 0, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, unresolved: String::new(), password: h.password });
+            let mut job = Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+            if let Some(to) = mirror {
+                if to == 0 {
+                    job.anew();
+                } else {
+                    job.go_to(to);
+                }
+            }
+            s.jobs.push(job);
         }
         self.programs.moved(gid, &id);
         let _ = self.save();
@@ -312,6 +341,12 @@ impl Links {
         id
     }
 
+    /// What was set for this download alone.
+    pub(super) async fn kept_options(&self, gid: &str) -> Map<String, Value> {
+        let own = self.rpc.get_option(gid).await.unwrap_or_default();
+        preserved_download_options(&own, &self.rpc.get_global_option().await.unwrap_or_default())
+    }
+
     pub(super) async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {
         let wanted = path_key(dir, name);
         Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
@@ -319,11 +354,18 @@ impl Links {
 
     pub(super) fn handed(&self, job: &Job, gid: String) {
         let Work::File { source } = &job.work else { return };
-        let note = if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else if job.again { "Fresh link" } else { "" };
+        // Another mirror has its own fresh link still to come.
+        let fresh = job.again && !job.turned;
         {
             let mut s = self.store();
+            // Mirrors may have come to it while it was handed over (DL-38).
+            let mirrors = s.jobs.iter().find(|j| j.id == job.id).map_or_else(|| job.mirrors.clone(), |j| j.mirrors.clone());
+            let place = mirrors.place();
+            let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if fresh { "Fresh link" } else { "" }];
+            let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+            let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note: note.into(), refreshed: job.again, had: job.had, password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
         }
         self.programs.moved(&job.id, &gid);
         self.share_owned();
@@ -349,6 +391,10 @@ impl Links {
                 })?;
                 web.refuse_private(&direct.url).await.map_err(|e| NotGiven { message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
                 Ok((direct, web))
+            }
+            Source::Direct { url, referer, cookie } => {
+                let headers = [("Referer", referer), ("Cookie", cookie)].into_iter().filter_map(|(n, v)| Some((n.to_string(), v.clone()?))).collect();
+                Ok((Direct { url: url.clone(), headers, ..Default::default() }, web))
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or_else(|| "TorBox has no key in Settings".to_string())?;
@@ -449,17 +495,24 @@ impl Links {
         let Work::File { source } = &work else {
             return;
         };
+        let (turned, mut turned_rx) = watch::channel(false);
         let hooks: Arc<dyn DirectHooks> = Arc::new(JobHooks {
             links: Arc::clone(self),
             job_id: job_id.clone(),
             cancel: cancel_rx.clone(),
+            turned,
         });
         // Pause and Remove end it wherever it is, also a script that waits for nothing.
         let answer = tokio::select! {
             biased;
             _ = cancelled(&mut cancel_rx) => None,
+            _ = cancelled(&mut turned_rx) => return,
             answer = self.direct(source, job.password.as_deref(), Some(hooks)) => Some(answer),
         };
+        // The site gave up in the same moment as it was put behind another mirror.
+        if *turned_rx.borrow() {
+            return;
+        }
         let host = matches!(source, Source::Host { .. });
         let (direct, web) = match answer {
             Some(Ok(d)) => d,
@@ -475,18 +528,12 @@ impl Links {
         };
         if job.unnamed {
             if let Some(n) = direct.name.as_deref().map(text::safe_name) {
-                let mut s = self.store();
-                let mut taken = s
-                    .jobs
-                    .iter()
-                    .filter(|j| j.id != job_id)
-                    .map(|j| path_key(&j.dir, &j.name))
-                    .collect();
-                job.name = unique(&mut taken, &job.dir, &n);
-                if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job_id) {
-                    j.name = job.name.clone();
-                    j.unnamed = false;
-                    job.unnamed = false;
+                // DL-38: now its name is known, it may be a file that is in the list already.
+                let there = self.everything().await.unwrap_or_default();
+                let (key, size) = (path_key(&job.dir, &n), job.size);
+                let mine = Mirror::from_job(&job);
+                if self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {
+                    return;
                 }
             }
         }
@@ -531,15 +578,18 @@ impl Links {
                 }
                 Ok(gid)
             }
-            Err(CallError::Rejected(e)) => Err(plain_error(&e)),
+            Err(CallError::Rejected(e)) => Err((plain_error(&e), true)),
             Err(CallError::Uncertain(_)) => match self.find_download(&job.dir, &job.name).await {
                 Ok(Some(gid)) => Ok(gid),
-                _ => Err("The engine's answer was lost; look at the list before trying again".into()),
+                _ => Err(("The engine's answer was lost; look at the list before trying again".into(), false)),
             },
         };
         match outcome {
             Ok(gid) => self.handed(&job, gid),
-            Err(e) => self.edit(&job_id, |j| {
+            Err((e, refused)) => self.edit(&job_id, |j| {
+                if refused && j.mirrors.several() {
+                    return j.next_mirror(format!("{}: {e}", site_name(source)).into());
+                }
                 j.step = Step::Failed;
                 j.note = e;
             }),
@@ -556,30 +606,42 @@ impl Links {
         let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.
         for d in stopped.iter().filter(|d| d["status"] == "complete") {
-            if let Some(h) = self.store().downloads.get_mut(d["gid"].as_str().unwrap_or("")) { h.settle(); }
+            let gid = d["gid"].as_str().unwrap_or("");
+            let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
+            if h.not_the_file(done(d)) && self.next_address(d, h, "sent something else in place of the file").await {
+                continue;
+            }
+            if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
         }
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
             let had = done(d);
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
+            let message = d["errorMessage"].as_str().unwrap_or("");
+            let expired = matches!(http_status(message), Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
+            // DL-36: with nothing more to come from this address it is the next one's turn.
+            if h.mirrors.several() && address_failed(d) && !(expired && h.may_refresh(had)) {
+                let said = http_status(message).map_or_else(|| message.trim_start_matches("Recoverable error: ").to_string(), |s| format!("HTTP {s}"));
+                self.next_address(d, h, &said).await;
+                continue;
+            }
             if !h.may_refresh(had) {
                 if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
                 continue;
             }
-            if !matches!(http_status(d["errorMessage"].as_str().unwrap_or("")), Some(401 | 403 | 404 | 410)) {
+            if !expired {
                 continue;
             }
-            let Some(path) = d["files"][0]["path"].as_str().map(PathBuf::from) else { continue };
-            let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { continue };
+            let Some((dir, name)) = folder_and_name(d) else { continue };
+            let (dir, name) = (dir.as_path(), name.as_str());
             // Its one try is used up before it is made: a crash cannot turn into a second one.
             if let Some(h) = self.store().downloads.get_mut(gid) { (h.refreshed, h.had) = (true, had); }
             if self.save().is_err() {
                 continue;
             }
-            if may_ask(&h.source) {
-                let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
-                let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
-                self.back_to_waiting(gid, h, had, dir, name, preserved_download_options(&old_opts, &global_opts)).await;
+            if may_ask(&h.source) || h.mirrors.several() {
+                let options = self.kept_options(gid).await;
+                self.back_to_waiting(gid, h, had, dir, name, options, None).await;
                 continue;
             }
             let outcome = match self.direct(&h.source, h.password.as_deref(), None).await {
@@ -609,6 +671,32 @@ impl Links {
         }
     }
 
+    /// DL-36: the address this download was fetched from is done with; the next of its mirrors goes on. False when none is left.
+    async fn next_address(&self, d: &Value, mut h: Handed, said: &str) -> bool {
+        let gid = d["gid"].as_str().unwrap_or("");
+        h.mirrors.ended(format!("{}: {said}", site_name(&h.source)));
+        let next = h.mirrors.next(now());
+        // Written down before it is asked: a crash does not try one twice.
+        if let Some(kept) = self.store().downloads.get_mut(gid) {
+            kept.mirrors = h.mirrors.clone();
+            if next.is_none() {
+                kept.note = h.mirrors.words();
+                kept.settle();
+            }
+        }
+        let _ = self.save();
+        let (Some(to), Some((dir, name))) = (next, folder_and_name(d)) else { return false };
+        let had = if d["status"] == "complete" {
+            let _ = std::fs::remove_file(dir.join(&name));
+            0
+        } else {
+            done(d)
+        };
+        let options = self.kept_options(gid).await;
+        self.back_to_waiting(gid, h, had, &dir, &name, options, Some(to)).await;
+        true
+    }
+
     pub(super) async fn forget_gone(&self) {
         let Ok(all) = self.everything().await else { return };
         let there: HashSet<&str> = all.iter().filter_map(|d| d["gid"].as_str()).collect();
@@ -632,7 +720,7 @@ impl Store {
             return 0;
         }
         self.hosts = revision;
-        let failed = self.jobs.iter_mut().filter(|j| j.step == Step::Failed && matches!(j.work, Work::File { source: Source::Host { .. } }));
+        let failed = self.jobs.iter_mut().filter(|j| j.step == Step::Failed && (j.mirrors.at_a_site() || matches!(j.work, Work::File { source: Source::Host { .. } })));
         failed.map(Job::anew).count()
     }
 }
@@ -644,6 +732,10 @@ impl Job {
         (self.after, self.tries, self.since) = (0, 0, now());
         self.unresolved.clear();
         self.note.clear();
+        if self.mirrors.several() {
+            self.mirrors.restart();
+            self.go_to(0);
+        }
     }
 }
 
@@ -662,13 +754,13 @@ impl Handed {
         (self.refreshed, self.had) = (true, u64::MAX);
     }
 
-    fn settled(&self) -> bool {
+    pub(super) fn settled(&self) -> bool {
         self.refreshed && self.had == u64::MAX
     }
 }
 
 /// What the engine has of a download, in bytes.
-fn done(d: &Value) -> u64 {
+pub(super) fn done(d: &Value) -> u64 {
     d["completedLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
@@ -676,16 +768,24 @@ fn may_ask(source: &Source) -> bool {
     matches!(source, Source::Host { host, .. } if host_by_id(host).is_some_and(|h| h.may_ask()))
 }
 
+/// The lines of a `header` option.
+fn lines(v: Option<Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(s)) => s.lines().map(str::to_string).collect(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A header a download was given, by its name in small letters.
+pub(super) fn typed_header(options: &BTreeMap<String, Value>, name: &str) -> Option<String> {
+    let given = lines(options.get("header").cloned());
+    given.iter().find_map(|l| l.split_once(':').filter(|(n, _)| n.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
+}
+
 /// A download's own options with what its source gives now on top. Headers typed for it stay; one the source gives again, and an
 /// old cookie, do not.
 fn with_own_options(mut own: Map<String, Value>, fresh: Map<String, Value>) -> Map<String, Value> {
-    let lines = |v: Option<Value>| -> Vec<String> {
-        match v {
-            Some(Value::String(s)) => s.lines().map(str::to_string).collect(),
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-            _ => Vec::new(),
-        }
-    };
     let name = |line: &str| line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
     let old = lines(own.remove("header"));
     own.extend(fresh);
@@ -739,7 +839,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -772,7 +872,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());
