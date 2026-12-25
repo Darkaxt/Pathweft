@@ -100,7 +100,10 @@ async fn a_file_is_no_page_for_a_script() {
     let src = r#"host({ id: "t", name: "T", version: 1, domains: ["a.example"], async list(u) { const r = await pw.post(u.href, { op: "download2" }); return { package: `${r.file} ${r.text.length}`, files: [] }; } });"#;
     let url = &Url::parse("https://a.example/1").unwrap();
     let ask = |kind, body| async move { let web = Answers(kind, body); run_call("t", "T", src, Arc::default(), CallKind::List, &web, url, None, None, Limits::default()).await };
-    let mut rar = vec![0xF1u8; crate::resolver::web::MAX_PAGE];
+    // Mixed bytes, as in a packed file, and no NUL where the kind is read from.
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rar: Vec<u8> = std::iter::repeat_with(|| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 32) as u8 }).take(crate::resolver::web::MAX_PAGE).collect();
+    rar[..512].fill(0xF1);
     // What the scripts were given before: as text it is more than they may hold.
     let err = ask("text/html", rar.clone()).await.unwrap_err();
     assert_eq!(err.to_string(), "The site's answer was too large to read");
