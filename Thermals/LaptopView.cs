@@ -110,11 +110,19 @@ internal sealed partial class LaptopView : ContentControl
     static Grid Row(string label, FrameworkElement control, string tip = null)
     {
         var row = new Grid { Margin = new(0, 2, 0, 4), ToolTip = tip };
+        row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
+        row.Children.Add(control);
+        if (control is WrapPanel)
+        {
+            // Under its label: an Auto column would give it all the width it asks for, so it never wrapped and left the label none.
+            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            Grid.SetRow(control, 1);
+            return row;
+        }
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
         Grid.SetColumn(control, 1);
-        row.Children.Add(control);
         return row;
     }
 

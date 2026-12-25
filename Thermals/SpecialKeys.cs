@@ -1,6 +1,6 @@
 // KEY-01 (docs/TOOLKIT.md): special laptop keys in Pathweft's helper. Reads LENOVO_UTILITY_EVENT numbers from the hardware
 // service's laptop_keys request only while the switch is on, detects double presses within 500 ms, runs built-in actions or
-// chosen automations, and leaves keys alone while Lenovo Hotkeys runs. Ported from Lenovo Legion Toolkit
+// chosen automations, and leaves keys alone while Lenovo Hotkeys or the toolkit runs. Ported from Lenovo Legion Toolkit
 // (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b): Lib/Listeners/SpecialKeyListener.cs,
 // Lib/Enums.cs (SpecialKey), Lib/SoftwareDisabler/FnKeysDisabler.cs.
 using System.Diagnostics;
@@ -107,15 +107,21 @@ internal static class SpecialKeys
 
     internal static string KeyName(int key) => KnownNames.TryGetValue(key, out var name) ? name : $"Key #{key}";
 
-    internal static string DefaultDescription(int key) => key switch
+    /// What Pathweft can do itself, for any key and for one press or two; Key is the one that does it by default.
+    internal static readonly (string Id, string Name, int Key)[] BuiltIns =
+    [
+        ("do:refresh_rate", "Next refresh rate", FnR),
+        ("do:snip", "Screen snip", FnPrtSc),
+        ("do:microphone", "Toggle microphone", FnF4),
+        ("do:airplane_mode", "Toggle airplane mode", FnF8),
+        ("do:touchpad", "Toggle touchpad", FnF8Touchpad),
+    ];
+
+    internal static string DefaultDescription(int key)
     {
-        FnR or FnR2 => "Next refresh rate",
-        FnPrtSc or FnPrtSc2 => "Screen snip",
-        FnF4 => "Mute or unmute microphone",
-        FnF8 => "Toggle airplane mode",
-        FnF8Touchpad => "Toggle touchpad",
-        _ => "Nothing",
-    };
+        int usual = key switch { FnR2 => FnR, FnPrtSc2 => FnPrtSc, _ => key };
+        return BuiltIns.FirstOrDefault(b => b.Key == usual).Name ?? "Nothing";
+    }
 
     sealed class PendingPress(int key, string single)
     {
@@ -131,27 +137,31 @@ internal static class SpecialKeys
     static SpecialKeyStore.Contents cachedStore = new(false, []);
     static PendingPress pending;
     static long lastSeq;
-    static bool hotkeysCached;
-    static long hotkeysCheckedAt;
+    static string otherCached;
+    static long otherCheckedAt;
 
 #if DEBUG
-    internal static bool? HotkeysRunningForVerification;
+    /// "" for none.
+    internal static string OtherProgramForVerification;
     internal static Action<string> ActionForVerification;
     internal static string PipeNameForVerification;
     internal static void ReloadForVerification() { lock (Sync) cachedStore = SpecialKeyStore.Read(); }
 #endif
 
-    internal static bool IsLenovoHotkeysRunning()
+    /// The running program that answers these keys itself, or null. With two of them a key would act twice.
+    internal static string OtherProgram()
     {
 #if DEBUG
-        if (HotkeysRunningForVerification is { } fake) return fake;
+        if (OtherProgramForVerification is { } fake) return fake.Length == 0 ? null : fake;
 #endif
         long now = Environment.TickCount64;
-        if (now - hotkeysCheckedAt < 2000) return hotkeysCached;
-        bool running = CheckLenovoHotkeysProcess();
-        hotkeysCached = running;
-        hotkeysCheckedAt = now;
-        return running;
+        if (now - otherCheckedAt < 2000) return otherCached;
+        var toolkit = Process.GetProcessesByName("Lenovo Legion Toolkit");
+        foreach (var p in toolkit) p.Dispose();
+        string other = CheckLenovoHotkeysProcess() ? "Lenovo Hotkeys" : toolkit.Length > 0 ? "Lenovo Legion Toolkit" : null;
+        otherCached = other;
+        otherCheckedAt = now;
+        return other;
     }
 
     static bool CheckLenovoHotkeysProcess()
@@ -318,7 +328,7 @@ internal static class SpecialKeys
     {
         SpecialKeyStore.Contents store;
         lock (Sync) store = cachedStore;
-        if (IsDiscovering() || IsLenovoHotkeysRunning()) return;
+        if (IsDiscovering() || OtherProgram() != null) return;
 
         // The notices have a switch of their own (KEY-04); what a key does belongs to this one.
         ShowKeyNotice(key);
@@ -418,7 +428,8 @@ internal static class SpecialKeys
             });
             return;
         }
-        if (isDouble) return; // built-in actions only apply to single press
+        if (BuiltIns.FirstOrDefault(b => b.Id == action) is { Id: not null } chosen) { RunBuiltIn(chosen.Key); return; }
+        if (isDouble) return; // a key's usual job is for one press
         RunBuiltIn(key);
     }
 

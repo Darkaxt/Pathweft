@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.287 | 2026-12-25 | The Laptop page
+- **No more blank block under Refresh rate** in Settings, Laptop. With many refresh rates their switches ran off the page and squeezed their label into a tall empty column; now they wrap under it.
+- **Special keys: the two lists are headed One press and Two presses**, and both offer Pathweft's own actions: next refresh rate, screen snip, microphone, airplane mode and touchpad. The second one had only Nothing until you made an automation.
+- **While Lenovo Legion Toolkit runs, Pathweft leaves the special keys to it** and the page says so. With both, one press acted twice.
+
 ## 1.1.286 | 2026-12-25 | Ambient lights in Quick controls
 - **Quick controls have tiles for the ambient lights, the warm screen and keep awake**, while the light program runs. A click switches one on or off.
 - **The arrow on a tile opens the rest:** a level for all lights and for each one, off until sunrise or for a time, a warmer, cooler, brighter or dimmer screen, and how long the PC stays awake, also until a time you type.

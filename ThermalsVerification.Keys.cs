@@ -21,11 +21,11 @@ public partial class MainWindow
         // KEY-01: Special keys (store, switch off, single press, double press, double-only, unknown number, Lenovo Hotkeys running)
         var actions = new List<string>();
         var prevAction = SpecialKeys.ActionForVerification;
-        var prevHotkeys = SpecialKeys.HotkeysRunningForVerification;
+        var prevOther = SpecialKeys.OtherProgramForVerification;
         try
         {
             SpecialKeys.ActionForVerification = actions.Add;
-            SpecialKeys.HotkeysRunningForVerification = false;
+            SpecialKeys.OtherProgramForVerification = "";
 
             // Switch off: does nothing
             SpecialKeyStore.Write(new(false, [new(SpecialKeys.FnR, "", null)]));
@@ -73,9 +73,26 @@ public partial class MainWindow
 
             // Lenovo Hotkeys running: leaves keys alone
             actions.Clear();
-            SpecialKeys.HotkeysRunningForVerification = true;
-            SpecialKeys.HandleKey(SpecialKeys.FnR);
-            check(actions.Count == 0, "KEY-01 leaves keys alone while Lenovo Hotkeys runs");
+            foreach (string other in new[] { "Lenovo Hotkeys", "Lenovo Legion Toolkit" })
+            {
+                SpecialKeys.OtherProgramForVerification = other;
+                SpecialKeys.HandleKey(SpecialKeys.FnR);
+                check(actions.Count == 0, "KEY-01 leaves keys alone while " + other + " runs");
+            }
+
+            // An action of Pathweft's own on another key's two presses runs that action; two presses without a choice run nothing.
+            SpecialKeys.OtherProgramForVerification = "";
+            SpecialKeyStore.Write(new(true, [new(SpecialKeys.FnN, "none", "do:refresh_rate")]));
+            SpecialKeys.ReloadForVerification();
+            SpecialKeys.ActionForVerification = null;
+            var prevCallsRate = DisplayActions.CallsForVerification; var prevRates = DisplayActions.RatesForVerification;
+            try
+            {
+                DisplayActions.CallsForVerification = []; DisplayActions.RatesForVerification = (60, [60, 120]);
+                SpecialKeys.HandleKey(SpecialKeys.FnN); SpecialKeys.HandleKey(SpecialKeys.FnN);
+                check(DisplayActions.CallsForVerification.Contains("rate 120"), "KEY-01 two presses run one of Pathweft's own actions: " + string.Join(", ", DisplayActions.CallsForVerification));
+            }
+            finally { DisplayActions.CallsForVerification = prevCallsRate; DisplayActions.RatesForVerification = prevRates; SpecialKeys.ActionForVerification = actions.Add; }
 
             // Damaged store backup
             File.WriteAllText(SpecialKeyStore.FilePath, "{ bad json");
@@ -86,7 +103,7 @@ public partial class MainWindow
         finally
         {
             SpecialKeys.ActionForVerification = prevAction;
-            SpecialKeys.HotkeysRunningForVerification = prevHotkeys;
+            SpecialKeys.OtherProgramForVerification = prevOther;
         }
 
         // KEY-03: Microphone and speakers quick controls tiles through snapshot + fakes

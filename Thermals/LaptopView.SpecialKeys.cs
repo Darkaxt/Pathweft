@@ -16,16 +16,20 @@ internal sealed partial class LaptopView
     static readonly int[] DefaultSpecialKeys = [SpecialKeys.FnR, SpecialKeys.FnPrtSc, SpecialKeys.FnF4, SpecialKeys.FnF8];
 
     readonly CheckBox specialKeysOn = new() { Content = "Handle special laptop keys", Margin = new(0, 3, 0, 5) };
-    readonly TextBlock specialKeysHotkeysNote = new() { Text = "Lenovo Hotkeys is running; Pathweft leaves special keys alone while it runs.", TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) };
+    readonly TextBlock specialKeysOtherNote = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) };
     readonly StackPanel specialKeysList = new() { Margin = new(0, 4, 0, 6) };
     readonly Button addSpecialKeyBtn = new() { Content = "Add key", Padding = new(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Left };
     StackPanel specialKeysSection;
+#if DEBUG
+    internal StackPanel SpecialKeysForVerification => specialKeysSection.Visibility == Visibility.Visible ? specialKeysList : null;
+    internal string SpecialKeysNoteForVerification => specialKeysOtherNote.Visibility == Visibility.Visible ? specialKeysOtherNote.Text : null;
+#endif
     CancellationTokenSource discoverCancel;
 
     void BuildSpecialKeys()
     {
         AutomationProperties.SetName(specialKeysOn, "Handle special laptop keys");
-        specialKeysHotkeysNote.SetResourceReference(TextBlock.StyleProperty, "Hint");
+        specialKeysOtherNote.SetResourceReference(TextBlock.StyleProperty, "Hint");
         addSpecialKeyBtn.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(addSpecialKeyBtn, "Add special key");
 
@@ -63,9 +67,10 @@ internal sealed partial class LaptopView
 
         var panel = new StackPanel();
         panel.Children.Add(specialKeysOn);
-        panel.Children.Add(specialKeysHotkeysNote);
+        panel.Children.Add(specialKeysOtherNote);
         panel.Children.Add(specialKeysList);
         panel.Children.Add(addSpecialKeyBtn);
+        Grid.SetIsSharedSizeScope(specialKeysList, true);
         specialKeysSection = Section("Special keys", panel);
         specialKeysSection.Visibility = Visibility.Collapsed;
         page.Children.Add(specialKeysSection);
@@ -92,8 +97,12 @@ internal sealed partial class LaptopView
         specialKeysOn.IsChecked = store.On;
         if (!store.On) discoverCancel?.Cancel();
         specialKeysList.Visibility = addSpecialKeyBtn.Visibility = store.On ? Visibility.Visible : Visibility.Collapsed;
-        _ = Task.Run(SpecialKeys.IsLenovoHotkeysRunning).ContinueWith(t =>
-            Dispatcher.BeginInvoke(() => specialKeysHotkeysNote.Visibility = t.Status == TaskStatus.RanToCompletion && t.Result ? Visibility.Visible : Visibility.Collapsed));
+        _ = Task.Run(SpecialKeys.OtherProgram).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+        {
+            string other = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
+            specialKeysOtherNote.Text = other + " is running; Pathweft leaves special keys alone while it runs.";
+            specialKeysOtherNote.Visibility = other != null ? Visibility.Visible : Visibility.Collapsed;
+        }));
 
         specialKeysList.Children.Clear();
         var automations = Automations.AutomationStore.Read().Items;
@@ -108,11 +117,25 @@ internal sealed partial class LaptopView
             if (!DefaultSpecialKeys.Contains(b.Key))
                 displayed.Add((b, true));
 
+        var heads = KeyRow();
+        foreach (var (text, column) in new[] { ("One press", 1), ("Two presses", 2) })
+        {
+            var head = new TextBlock { Text = text, FontSize = 11, Margin = new(2, 0, 0, 0) };
+            head.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            Grid.SetColumn(head, column); heads.Children.Add(head);
+        }
+        specialKeysList.Children.Add(heads);
+
         foreach (var (binding, removable) in displayed)
         {
             string defText = SpecialKeys.DefaultDescription(binding.Key);
             var singleChoices = new List<Choice> { new("", defText == "Nothing" ? "Default" : $"Default ({defText})"), new("none", "Nothing") };
             var doubleChoices = new List<Choice> { new("none", "Nothing") };
+            foreach (var b in SpecialKeys.BuiltIns)
+            {
+                if (b.Name != defText) singleChoices.Add(new(b.Id, b.Name));
+                doubleChoices.Add(new(b.Id, b.Name));
+            }
             foreach (var a in automations)
             {
                 singleChoices.Add(new("automation:" + a.Id, a.Name));
@@ -125,15 +148,10 @@ internal sealed partial class LaptopView
             if (doubleSel.StartsWith("automation:", StringComparison.Ordinal) && !automationIds.Contains(doubleSel))
                 doubleChoices.Add(new(doubleSel, "Missing automation"));
 
-            var row = new Grid { Margin = new(0, 2, 0, 4) };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-
-            var label = new TextBlock { Text = SpecialKeys.KeyName(binding.Key), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
+            var row = KeyRow();
+            var label = new TextBlock { Text = SpecialKeys.KeyName(binding.Key), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
             var singleCombo = Combo("Single press for " + SpecialKeys.KeyName(binding.Key));
-            singleCombo.Width = 225;
+            singleCombo.Width = double.NaN;
             singleCombo.Margin = new(0, 0, 6, 0);
             Fill(singleCombo, singleChoices, singleSel);
             singleCombo.SelectionChanged += (_, _) =>
@@ -142,7 +160,7 @@ internal sealed partial class LaptopView
             };
 
             var doubleCombo = Combo("Double press for " + SpecialKeys.KeyName(binding.Key));
-            doubleCombo.Width = 130;
+            doubleCombo.Width = double.NaN;
             doubleCombo.Margin = new(0, 0, 6, 0);
             Fill(doubleCombo, doubleChoices, doubleSel);
             doubleCombo.SelectionChanged += (_, _) =>
@@ -167,6 +185,17 @@ internal sealed partial class LaptopView
             }
             specialKeysList.Children.Add(row);
         }
+    }
+
+    /// The key, its two choices, and room for Remove where a key has one; the choices get narrower with the window.
+    static Grid KeyRow()
+    {
+        var row = new Grid { Margin = new(0, 2, 0, 4) };
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1.2, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star), MaxWidth = 231 });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1.6, GridUnitType.Star), MaxWidth = 185 });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto, SharedSizeGroup = "KeyRemove" });
+        return row;
     }
 
     static void SaveBinding(int key, string single, string dbl, bool changeSingle)

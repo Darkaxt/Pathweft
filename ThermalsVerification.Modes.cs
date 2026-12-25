@@ -1,5 +1,10 @@
 #if DEBUG
 using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using FileExplorer.Automations;
 using FileExplorer.Thermals;
 
@@ -83,6 +88,54 @@ public partial class MainWindow
         }
 
         return Task.CompletedTask;
+    }
+
+    /// MODE-03, KEY-01: a display with many rates, and the special keys, at three widths of the page: every label has its room and nothing is cut off.
+    static async Task VerifyLaptopRowsAsync(Action<bool, string> check)
+    {
+        var rates = DisplayActions.RatesForVerification; var dynamic = DisplayActions.DynamicSupportedForVerification; string other = SpecialKeys.OtherProgramForVerification;
+        try
+        {
+            DisplayActions.RatesForVerification = (60, [30, 48, 60, 100, 120, 240]);
+            DisplayActions.DynamicSupportedForVerification = true;
+            SpecialKeys.OtherProgramForVerification = "Lenovo Legion Toolkit";
+            SpecialKeyStore.Write(new(true, [new(SpecialKeys.FnN, "none", "do:snip")]));
+            var view = new LaptopView();
+            await view.RefreshAsync();
+            bool keys = await UntilTrue(() => Task.FromResult(view.SpecialKeysForVerification != null && view.SpecialKeysNoteForVerification != null), 8000);
+            check(keys && view.SpecialKeysNoteForVerification.StartsWith("Lenovo Legion Toolkit is running", StringComparison.Ordinal), "KEY-01 the page names the program that keeps the special keys: " + view.SpecialKeysNoteForVerification);
+            foreach (int width in new[] { 340, 555, 1100 })
+            {
+                view.Measure(new Size(width, 3000)); view.Arrange(new Rect(0, 0, width, 3000)); view.UpdateLayout();
+                var wrong = new List<string>();
+                void Walk(DependencyObject at)
+                {
+                    if (at is UIElement { Visibility: not Visibility.Visible }) return;
+                    if (at is TextBlock { Text.Length: > 0 } t && (t.ActualWidth < 1 || t.ActualHeight > 110)) wrong.Add($"\"{t.Text}\" is {t.ActualWidth:0} x {t.ActualHeight:0}");
+                    if (at is CheckBox or ComboBox or Button)
+                    {
+                        var c = (FrameworkElement)at;
+                        double right = c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X;
+                        if (right > width + 0.5 || c.ActualWidth < 1 || LayoutInformation.GetLayoutClip(c) != null) wrong.Add($"{AutomationProperties.GetName(c)}{(c as ContentControl)?.Content} reaches {right:0}");
+                    }
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++) Walk(VisualTreeHelper.GetChild(at, i));
+                }
+                Walk(view);
+                check(wrong.Count == 0, $"MODE-03, KEY-01 with seven refresh rates and the special keys every label of the Laptop page has its room at {width}: {string.Join("; ", wrong)}");
+                LaptopPicture(view, width, 3000, "laptop-rates-" + width);
+            }
+            var row = view.SpecialKeysForVerification.Children.OfType<Grid>().Skip(1).First().Children.OfType<ComboBox>().ToArray();
+            var names = row.Select(c => c.Items.Cast<LaptopView.Choice>().Select(x => x.Name).ToArray()).ToArray();
+            check(names[0].Contains("Screen snip") && names[0].Count(n => n.Contains("Next refresh rate")) == 1 && SpecialKeys.BuiltIns.All(b => names[1].Contains(b.Name)),
+                "KEY-01 both choices of a key offer Pathweft's own actions: " + string.Join(", ", names[1]));
+            row[1].SelectedItem = row[1].Items.Cast<LaptopView.Choice>().First(c => c.Id == "do:microphone");
+            check(SpecialKeyStore.Read().Keys.Any(k => k.Key == SpecialKeys.FnR && k.Double == "do:microphone" && string.IsNullOrEmpty(k.Single)), "KEY-01 a choice for two presses is kept and leaves the one for one press");
+        }
+        finally
+        {
+            DisplayActions.RatesForVerification = rates; DisplayActions.DynamicSupportedForVerification = dynamic; SpecialKeys.OtherProgramForVerification = other;
+            SpecialKeyStore.Write(new(false, []));
+        }
     }
 
     // Point 20 & 31: AI mode and platform fan table minimum through the real pipe with FakeLenovoHost.

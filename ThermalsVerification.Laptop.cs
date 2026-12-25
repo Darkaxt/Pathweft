@@ -467,6 +467,7 @@ public partial class MainWindow
         double right = new[] { "charging", "graphics", "refresh_rate", "displays_off" }.Max(id => { var c = view.ControlForVerification(id); return c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X; });
         check(page.ActualWidth <= 340 && right <= 340, $"LN-08 in the smallest Settings window nothing runs past the edge: page {page.ActualWidth:0}, controls to {right:0}");
         LaptopPicture(view, 340, 1400, "laptop-narrow");
+        await VerifyLaptopRowsAsync(check);
         await VerifyLaptopSettings(check);
         check(view.FanTableForVerification.Describe(4).Contains("RPM"), "LN-03 the fan table says each step's temperatures and speeds: " + view.FanTableForVerification.Describe(4));
         var rate = (ComboBox)view.ControlForVerification("refresh_rate");
