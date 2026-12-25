@@ -190,6 +190,11 @@ Google Drive included, had its scope without being asked; the network share and
 Tresorit had none. The pass then stopped after about a tenth of the archives, with
 the worker busy: one archive was handed out and listed again about every two seconds.
 
+What had been listed was right: of 45 small zip, 7z and rar files compared with
+7-Zip, 43 had the same paths, sizes and CRC32s, and two rar files the same paths and
+sizes with a BLAKE2sp checksum in place of the CRC32. Less than one in a hundred was
+unreadable.
+
 Cause: the index had 0 bytes for that finished download of 7 GB, with the right
 modified time. Its listing never matched the index, so it was stale, and a stale
 archive was due again at once. With the smallest first, a size of 0 put it before
