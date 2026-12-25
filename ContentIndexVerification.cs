@@ -285,7 +285,7 @@ public partial class MainWindow
             IndexContentsCommand.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
             bool removed = await Until(() => { lock (gate) return scopes.Count == 0; }, 10);
             var removeRequest = fake.Requests.FirstOrDefault(r => (string)r["op"] == "content_scope_remove");
-            await Until(() => ContentIndexing.Covering(docs) == null && IndexContentsCommand.IsEnabled, 10);
+            await Until(() => ContentIndexing.Covering(docs) == null && IndexContentsCommand.IsEnabled && Status.Text.StartsWith("Stopped", StringComparison.Ordinal), 10);
             check(removed && (string)removeRequest?["path"] == docs && File.Exists(notes) && File.Exists(word) && IndexContentsCommand.Tag == null && Status.Text.StartsWith("Stopped indexing contents of " + docs, StringComparison.Ordinal),
                 "CONTENT-06: Stop indexing removes the scope and leaves the files: " + Status.Text);
             bool cleared = await Until(() => Entries().All(e => !e.HasContentBadge), 10);
