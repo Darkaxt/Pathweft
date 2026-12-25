@@ -314,6 +314,7 @@ internal sealed class QuickControlsWindow : Window
         if (pageCount > 1)
         {
             pageDots.Visibility = Visibility.Visible;
+            pageDots.Children.Add(PageArrow(-1, pageCount));
             for (int i = 0; i < pageCount; i++)
             {
                 int idx = i;
@@ -326,10 +327,30 @@ internal sealed class QuickControlsWindow : Window
                 dot.Click += (_, _) => { pageIndex = idx; Render(); };
                 pageDots.Children.Add(dot);
             }
+            pageDots.Children.Add(PageArrow(1, pageCount));
         }
         else pageDots.Visibility = Visibility.Collapsed;
 
         UpdateSlider(snap);
+    }
+
+    /// The arrow at an end of the page dots, as in Windows' quick settings: there only while a page follows that way. Its place
+    /// stays, so the dots don't move.
+    Button PageArrow(int step, int pageCount)
+    {
+        var shape = new System.Windows.Shapes.Polygon
+        {
+            Points = step < 0 ? [new(0, 5), new(8, 5), new(4, 0)] : [new(0, 0), new(8, 0), new(4, 5)],
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        shape.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Palette.A8B4C4");
+        string name = step < 0 ? "Previous page" : "Next page";
+        int target = pageIndex + step;
+        var arrow = new Button { Content = shape, Width = 16, Height = 16, Padding = new Thickness(0), ToolTip = name, Visibility = target >= 0 && target < pageCount ? Visibility.Visible : Visibility.Hidden };
+        arrow.SetResourceReference(StyleProperty, "Ghost");
+        AutomationProperties.SetName(arrow, name);
+        arrow.Click += (_, _) => { pageIndex = target; Render(); };
+        return arrow;
     }
 
     /// As Windows' quick settings: the button with its icon (and, beside a line, the arrow to its choices), filled with the accent's

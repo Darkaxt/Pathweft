@@ -1497,7 +1497,7 @@ public partial class MainWindow : Window
         var pane = active;
         string dir = pane.Dir, path = Path.Combine(dir, name);
         bool existed = false;
-        if (await RunSoon(() => { existed = Directory.Exists(path); Directory.CreateDirectory(path); }) && !existed)
+        if (await RunSoon(() => { existed = Directory.Exists(path); Directory.CreateDirectory(path); }, $"New folder {name}", path) && !existed)
             Remember($"new folder {name}", new UndoStep("rmdir", path)); // only while still empty
         if (pane.Dir == dir) pane.Navigate(dir, name, record: false);
     }
@@ -1521,7 +1521,7 @@ public partial class MainWindow : Window
         if (dialog.ChosenTemplate is { } template) { _ = CreateFromTemplate(template); return; }
         var pane = active;
         string created = null, dir = pane.Dir;
-        if (!await RunSoon(() => created = dialog.Create(dir)) || created == null) return;
+        if (!await RunSoon(() => created = dialog.Create(dir), "New file", dir) || created == null) return;
         var path = Path.Combine(dir, created);
         Remember($"new file {created}", Made(path));
         if (pane.Dir == dir) pane.Navigate(dir, created, record: false);
@@ -1551,6 +1551,7 @@ public partial class MainWindow : Window
     async void RenameCommitted(PaneView pane, Entry entry, string name)
     {
         if (RemoteAddress.IsRemote(entry.Path)) { pane.RemoteRename(entry, name); return; }
+        if (entry.RenameWaiting) return; // CORE-55
         if (pane.ArchiveRoot is { } location)
         {
             SubmitArchiveEdit(new[] { entry.Path }, pane.Dir, "Rename archive entry", job => { Archive.Rename(location.Archive, location.Inner, entry.Name, name, job); job.Arrivals = new() { name }; });
@@ -1566,7 +1567,7 @@ public partial class MainWindow : Window
                 try { RenamePath(entry.Path, name); stamp = Ferry.Stamp(renamed); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && CloudVolumes.IsTresor(entry.Path))
                 { throw new IOException(CloudVolumes.TresorOwnerOnly + "\n\n" + ex.Message, ex); } // TRES-06
-            });
+            }, $"Rename to {name}", entry.Path, name);
         if (released != null) EndPreviewHold(new[] { entry.Path });
         if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, stamp));
         if (pane.InSearch) pane.Refresh();
@@ -1586,10 +1587,20 @@ public partial class MainWindow : Window
     }
 
     /// CORE-50: the same for an operation on a drive that may answer late: it runs on a worker, and a quick one still ends at once.
-    async Task<bool> RunSoon(Action a)
+    /// CORE-55: one that takes longer says what waits for which drive; a rename's row shows its new name meanwhile.
+    async Task<bool> RunSoon(Action a, string what = null, string path = null, string newName = null)
     {
         var work = BrowsedPath.Soon(() => { a(); return true; });
-        await Task.WhenAny(work);
+        if (work.IsCompleted || what == null) await Task.WhenAny(work);
+        else
+        {
+            string waits = $"{what}: waiting for {RenameWaits.Drive(path)}…";
+            Status.Text = waits;
+            if (newName != null) RenameWaits.Begin(path, newName, Left.Items.Concat(Right.Items));
+            await Task.WhenAny(work);
+            if (newName != null) RenameWaits.End(path, work.IsCompletedSuccessfully, Left.Items.Concat(Right.Items));
+            if (Status.Text == waits) Status.Text = "";
+        }
         return Run(() => work.GetAwaiter().GetResult());
     }
 

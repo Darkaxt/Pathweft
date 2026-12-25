@@ -523,7 +523,7 @@ public partial class MainWindow
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show(this, $"A folder name can't contain {string.Join(" ", Path.GetInvalidFileNameChars().Where(c => c >= ' '))}", "Group into new folder"); return; }
         string dir = p.Dir, folder = Path.Combine(dir, name);
         bool taken = false;
-        if (!await RunSoon(() => { taken = Directory.Exists(folder) || File.Exists(folder); if (!taken) Directory.CreateDirectory(folder); })) return;
+        if (!await RunSoon(() => { taken = Directory.Exists(folder) || File.Exists(folder); if (!taken) Directory.CreateDirectory(folder); }, $"New folder {name}", folder)) return;
         if (taken) { MessageBox.Show(this, $"“{name}” already exists here.", "Group into new folder"); return; }
         Submit(sel.Select(x => x.Path).ToList(), folder, move: true);
         if (p.Dir == dir) p.Navigate(dir, name, record: false);

@@ -187,6 +187,15 @@ public partial class MainWindow
         check(requests.Count == 1 && panel.VisibleTiles.First(t => t.Id == "cooler.lights").Subtitle == "Flow",
             "QUICK-01 selecting a chevron choice sends one request and updates read-back");
 
+        // The arrows at the ends of the page dots, as in Windows' quick settings: only where a page follows.
+        Button Arrow(string name) => PreviewChildren<Button>(panel.Content as DependencyObject).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
+        check(Arrow("Previous page").Visibility == Visibility.Hidden && Arrow("Next page").Visibility == Visibility.Visible, "QUICK-01 the first page has only the arrow down");
+        var firstPage = panel.BodyForVerification;
+        Arrow("Next page").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        check(!ReferenceEquals(firstPage, panel.BodyForVerification) && Arrow("Previous page").Visibility == Visibility.Visible, "QUICK-01 the arrow down turns to the next page");
+        Arrow("Previous page").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        check(Arrow("Previous page").Visibility == Visibility.Hidden, "QUICK-01 the arrow up turns back");
+
         // 5. Edit mode order and hidden state persist to thermals.txt.
         QuickControlsConfig.SaveLayout(["pathweft.alerts", "cooler.auto", "cooler.mode"], ["cooler.rtss"]);
         await panel.RefreshAsync();

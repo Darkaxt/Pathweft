@@ -44,6 +44,7 @@ internal sealed partial class StartMenuWindow
         search.Text = "";
         Notice(null); ShowHome();
         Place(orb);
+        if (!IsVisible) skin.ApplyGlass(handle, anew: true);
         Rest(); // before Show: showing reports the row under the pointer as entered
         if (Animated()) StartFade(1, from);
         Show();

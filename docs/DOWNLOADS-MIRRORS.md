@@ -1,0 +1,33 @@
+# Mirrors and finished downloads
+
+Stage S259. Two requests of the owner, 2026-12-25:
+
+- "How does the mirror capability works? The idea is to add multiple urls for the same file and move to the first available"
+- "Could you update this graph to add another event that represents when each file finish downloading?"
+
+## Requirements
+
+| ID | Requirement and acceptance |
+|---|---|
+| DL-35 | One download, several addresses. Links in one Add that give the same file (name without case, size and folder equal) become one download with mirrors in the order given; MultiUp's mirrors do too. In Add download the first is the file and the others say "Mirror"; ticked, they are used when needed, unticked they are left out. Acceptance: three links of one file make one row and one file on disk. |
+| DL-36 | Moving on. When the address in use ends for good (gone, refused, an error of the site, a name that gives no address), the next mirror starts by itself; the row fails only when none is left, and its text names what each site said. A site that wants a wait or a CAPTCHA answered by the user is put behind those that want neither; when all want one, a wait goes first, the shortest one, and then the CAPTCHA. Acceptance: a gone first mirror is passed over without a click; a mirror with a long wait is left for one without; with all gone the row names each. |
+| DL-37 | What is there already. The next mirror goes on where the last one stopped only when it reports exactly the same size and answers a range; otherwise the file starts again. Acceptance: both cases end in a file equal to the source. |
+| DL-38 | Joined while downloading (owner, 2026-12-25: "you can trigger all the downloads and dynamically classify things as mirrors if the download folder and the file name is the same"). Links whose name or size is not known in Add download start as downloads of their own. When a site gives the name, one with the folder and name of another download in the list becomes a mirror of that one: its row goes and what it had is removed. When the other has finished already, it is dropped. Two known sizes that differ keep both files, the second numbered as before. Acceptance: two links without a name or size that give the same file end as one row and one file, also when the first has finished; two files of one name and different sizes both arrive. |
+| DL-39 | Finish times. The downloads service writes down when each file finished, with its name, size and folder, also while Pathweft is closed; at most the last 1,000, kept in the service's own files, never in diagnostics. Files finished before this version have no time. Acceptance: a finished download is there after a restart of the service, once. |
+| NET-100 | On the graph. The Traffic Monitor's graph and the navigator under it show a mark in the download colour for each finished file; close ones share one mark with their count, apart from the marks of network events. A click opens the card with name, size and time. Shown when no app filter is set or the filter is the downloads service. Acceptance: two files finished in the shown range give marks at their times, and the card says which. |
+
+## Rulings
+
+- Ruling: the other mirrors are not asked before they are needed, beyond the look at name and size that Add download makes anyway - the owner wants no added requests in the download path - a dead mirror is found only when it is its turn.
+- Ruling: one address at a time, not pieces from several sites at once - sites count connections and waits per address, and the request is "move to the first available" - a slow mirror stays slow.
+
+- Ruling: no joining by hand - the owner prefers that the downloads tell by themselves - links whose site never gives the real name download twice.
+- Ruling: names are compared before the number for a taken name is added - otherwise no two would ever be equal - none known.
+
+## Review focus
+
+- The service stops between two mirrors: after the start the download goes on with the one that was next, and none is tried twice in one round.
+- Pause or Remove while the next mirror is being asked: nothing starts afterwards.
+- The first site gives a page in place of the file with status 200: the size does not match, so the next mirror is used.
+- Resume after all have failed: the round starts again with the first.
+- A download from another program (DL-30) that changes its mirror keeps its id there.

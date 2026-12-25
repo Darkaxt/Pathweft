@@ -210,20 +210,26 @@ internal sealed class StartMenuSkin
     /// when blur is on and the menu isn't opaque, else plain transparency, with the tint at the menu's translucency and
     /// StartAllBack's accent flags (0x11 for blur 1, 0x13 otherwise, and the four edges); DWM's rounded corners for
     /// Default, square for a theme, whose parts draw their own edges.
-    internal void ApplyGlass(IntPtr handle)
+    /// SAB-34: DWM loses a window's blur when the graphics driver is replaced or restarted, and tells nobody. A hidden window about to
+    /// be shown has its glass taken off and put on anew.
+    internal void ApplyGlass(IntPtr handle, bool anew = false)
     {
         var t = Tint;
         bool acrylic = Blur != 0 && Alpha != 255;
-        var accent = new AccentPolicy { AccentState = acrylic ? 4 : 2, AccentFlags = (acrylic && Blur == 1 ? 0x11 : 0x13) | 0x1E0, GradientColor = (uint)(Alpha << 24 | t.B << 16 | t.G << 8 | t.R) };
-        int size = Marshal.SizeOf<AccentPolicy>();
-        var p = Marshal.AllocHGlobal(size);
-        try
+        if (anew) Set(default);
+        Set(new AccentPolicy { AccentState = acrylic ? 4 : 2, AccentFlags = (acrylic && Blur == 1 ? 0x11 : 0x13) | 0x1E0, GradientColor = (uint)(Alpha << 24 | t.B << 16 | t.G << 8 | t.R) });
+        void Set(AccentPolicy accent)
         {
-            Marshal.StructureToPtr(accent, p, false);
-            var data = new CompositionAttributeData { Attribute = 19, Data = p, Size = size };
-            SetWindowCompositionAttribute(handle, ref data);
+            int size = Marshal.SizeOf<AccentPolicy>();
+            var p = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(accent, p, false);
+                var data = new CompositionAttributeData { Attribute = 19, Data = p, Size = size };
+                SetWindowCompositionAttribute(handle, ref data);
+            }
+            finally { Marshal.FreeHGlobal(p); }
         }
-        finally { Marshal.FreeHGlobal(p); }
         int corners = Themed ? 1 : 2; // DWMWCP_DONOTROUND, DWMWCP_ROUND
         DwmSetWindowAttribute(handle, 33, ref corners, sizeof(int));
         int dark = Dark ? 1 : 0;

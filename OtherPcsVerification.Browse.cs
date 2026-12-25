@@ -100,7 +100,14 @@ public partial class MainWindow
                 held = clock.ElapsedMilliseconds;
                 BrowsedPath.SlowForVerification = null;
                 check(held < 600, $"CORE-50: renaming a file there holds the window {held} ms");
+                int undos = undo.Count;
+                string said = Status.Text;
+                Left.List.SelectedItem = one; Left.BeginRename();
+                RenameCommitted(Left, one, "again.txt");
+                check(one.ShownName == "renamed.txt" && one.Dimmed && !one.Renaming && said.StartsWith("Rename to renamed.txt: waiting for ", StringComparison.Ordinal),
+                    $"CORE-55: meanwhile the row shows the new name dimmed, is not renamed again, and the status line says so: {one.ShownName}, {said}");
                 check(await Until(() => File.Exists(Path.Combine(many, "renamed.txt")) && undo.LastOrDefault()?.What == "rename to renamed.txt"), "CORE-50: the rename is done and can be undone");
+                check(undo.Count == undos + 1 && !File.Exists(Path.Combine(many, "again.txt")) && !one.Dimmed, $"CORE-55: one undo entry for it ({undo.Count - undos})");
                 Undo(undo.Last()); await undoCompletion;
                 check(File.Exists(Path.Combine(many, "a.txt")) && !File.Exists(Path.Combine(many, "renamed.txt")), "CORE-50: Undo puts the name back");
                 await S1Verification.Navigate(Left, slow);

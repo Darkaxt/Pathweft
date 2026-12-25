@@ -143,7 +143,7 @@
         </Grid>
         <Grid>
           <!-- not hit-testable: a right-click landing on one of its Runs made the list drop a multi-selection -->
-          <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="{Binding Where, Mode=OneWay}" Foreground="{DynamicResource Palette.70FFFFFF}" FontSize="11"/></TextBlock>
+          <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility><Run Text="{Binding ShownName, Mode=OneWay}"/><Run Text="{Binding Where, Mode=OneWay}" Foreground="{DynamicResource Palette.70FFFFFF}" FontSize="11"/></TextBlock>
           <Border Background="{DynamicResource Palette.F2151A22}" BorderBrush="{DynamicResource Accent}" BorderThickness="1.5" CornerRadius="3" Padding="4,1" Margin="-4,-1,0,-1">
             <Border.Visibility><Binding Path="Renaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></Border.Visibility>
             <TextBox Text="{Binding Name, Mode=OneWay}" Style="{StaticResource Bare}" Foreground="{DynamicResource Palette.FFFFFF}" FontWeight="SemiBold"
@@ -175,7 +175,7 @@
           <Image Source="{Binding Overlay}"/>
         </Grid>
         <StackPanel>
-          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding ShownName}" TextTrimming="CharacterEllipsis"/>
           <TextBlock Text="{Binding DriveLocation}" Foreground="{DynamicResource Palette.8A97AA}" TextTrimming="CharacterEllipsis">
             <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding DriveLocation}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
           </TextBlock>
@@ -204,7 +204,7 @@
         </Grid>
         <Border Height="5" Width="34" CornerRadius="2.5" Background="{Binding AgeBrush}" Margin="0,4,0,3" HorizontalAlignment="Center"/>
         <Grid>
-          <TextBlock Text="{Binding Name}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34" FontSize="11.5"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility></TextBlock>
+          <TextBlock Text="{Binding ShownName}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="34" FontSize="11.5"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility></TextBlock>
           <Border Background="{DynamicResource Palette.F2151A22}" BorderBrush="{DynamicResource Accent}" BorderThickness="1.5" CornerRadius="3" Padding="4,1" Margin="-4,-1,0,-1">
             <Border.Visibility><Binding Path="Renaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></Border.Visibility>
             <TextBox Text="{Binding Name, Mode=OneWay}" Style="{StaticResource Bare}" Foreground="{DynamicResource Palette.FFFFFF}" FontWeight="SemiBold"
@@ -229,7 +229,7 @@
           <ContentControl Tag="ContentBadge" Content="{Binding}" Style="{StaticResource ContentBadgeStyle}" Width="8" Height="8"/>
         </Grid>
         <Grid>
-          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility></TextBlock>
+          <TextBlock Text="{Binding ShownName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility></TextBlock>
           <Border Background="{DynamicResource Palette.F2151A22}" BorderBrush="{DynamicResource Accent}" BorderThickness="1.5" CornerRadius="3" Padding="4,1" Margin="-4,-1,0,-1">
             <Border.Visibility><Binding Path="Renaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></Border.Visibility>
             <TextBox Text="{Binding Name, Mode=OneWay}" Style="{StaticResource Bare}" Foreground="{DynamicResource Palette.FFFFFF}" FontWeight="SemiBold"

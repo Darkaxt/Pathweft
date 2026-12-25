@@ -165,7 +165,7 @@ public partial class Entry : INotifyPropertyChanged
     public bool Renaming { get => renaming; set { renaming = value; Changed(nameof(Renaming)); Changed(nameof(NotRenaming)); } }
     public bool NotRenaming => !renaming;
     bool dimmed;
-    public bool Dimmed { get => dimmed; set { dimmed = value; Changed(nameof(Dimmed)); } } // the other rows, while one is being renamed
+    public bool Dimmed { get => dimmed || RenameWaiting; set { dimmed = value; Changed(nameof(Dimmed)); } } // the other rows, while one is being renamed
     bool isCut;
     public bool IsCut { get => isCut; set { if (isCut != value) { isCut = value; Changed(nameof(IsCut)); } } }
     bool dropHover;
@@ -1594,7 +1594,7 @@ public partial class PaneView : UserControl
     public void BeginRename()
     {
         if (ArchiveRoot is { } archive && Archive.ChangeReason(archive.Archive) is { Length: > 0 } reason) { Error?.Invoke(reason); return; }
-        if (List.SelectedItem is not Entry e || renamingEntry != null || Dir == ThisPC || e.InArchive) return;
+        if (List.SelectedItem is not Entry e || renamingEntry != null || Dir == ThisPC || e.InArchive || e.RenameWaiting) return;
         renamingEntry = e;
         List.ScrollIntoView(e); // its row has to exist for the box to appear
         e.Renaming = true;

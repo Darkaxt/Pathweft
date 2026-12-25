@@ -119,7 +119,7 @@ internal sealed class FlyoutChrome
     {
         anchor = at;
         Dress();
-        if (new WindowInteropHelper(window).Handle is var handle && handle != IntPtr.Zero) Skin.ApplyGlass(handle);
+        if (new WindowInteropHelper(window).Handle is var handle && handle != IntPtr.Zero) Skin.ApplyGlass(handle, anew: !window.IsVisible);
         placed = true;
         window.Show(); // the size in pixels needs the window's DPI
         Place();
