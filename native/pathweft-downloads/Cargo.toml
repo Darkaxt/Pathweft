@@ -101,6 +101,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 rquickjs = { version = "0.11", features = ["futures"] }
 include_dir = "0.7"
 
+[dev-dependencies]
+aria2-rpc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

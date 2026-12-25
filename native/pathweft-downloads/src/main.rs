@@ -5,6 +5,8 @@
 
 #![windows_subsystem = "windows"]
 
+#[cfg(test)]
+mod engine_queue_tests;
 mod folders;
 mod links;
 mod modules;

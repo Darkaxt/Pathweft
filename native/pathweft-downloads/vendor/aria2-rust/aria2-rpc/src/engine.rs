@@ -14,9 +14,6 @@ pub(crate) use policy::{
 };
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use tokio::sync::Notify;
 
 use crate::backend::{
     BackendMetadata, BackendReadSnapshot, BackendRequest, BackendResponse, RpcBackend,
@@ -36,27 +33,7 @@ pub struct RpcEngine {
     pub event_publisher: Arc<EventPublisher>,
     pub(crate) auth_middleware: RpcAuthMiddleware,
     pub(crate) mutation_gate: Arc<tokio::sync::Mutex<()>>,
-    mutation_ticket: AtomicU64,
-    mutation_turn: AtomicU64,
-    mutation_notify: Notify,
     pub(crate) session_info: SessionInfo,
-}
-
-struct MutationTurn<'a> {
-    engine: &'a RpcEngine,
-    ticket: u64,
-    _gate: tokio::sync::MutexGuard<'a, ()>,
-}
-
-impl Drop for MutationTurn<'_> {
-    fn drop(&mut self) {
-        let previous = self
-            .engine
-            .mutation_turn
-            .swap(self.ticket + 1, Ordering::Release);
-        debug_assert_eq!(previous, self.ticket);
-        self.engine.mutation_notify.notify_waiters();
-    }
 }
 
 impl RpcEngine {
@@ -72,9 +49,6 @@ impl RpcEngine {
             event_publisher: Arc::new(EventPublisher::default()),
             auth_middleware: RpcAuthMiddleware::default(),
             mutation_gate: Arc::new(tokio::sync::Mutex::new(())),
-            mutation_ticket: AtomicU64::new(0),
-            mutation_turn: AtomicU64::new(0),
-            mutation_notify: Notify::new(),
             session_info: SessionInfo::new(),
         }
     }
@@ -104,32 +78,13 @@ impl RpcEngine {
         self.backend.task_count().await
     }
 
-    fn reserve_mutation_ticket(&self) -> u64 {
-        self.mutation_ticket.fetch_add(1, Ordering::Relaxed)
-    }
-
-    async fn acquire_mutation_turn(&self, ticket: u64) -> MutationTurn<'_> {
-        loop {
-            let notified = self.mutation_notify.notified();
-            if self.mutation_turn.load(Ordering::Acquire) == ticket {
-                let gate = self.mutation_gate.lock().await;
-                if self.mutation_turn.load(Ordering::Acquire) == ticket {
-                    return MutationTurn {
-                        engine: self,
-                        ticket,
-                        _gate: gate,
-                    };
-                }
-            }
-            notified.await;
-        }
-    }
-
-    async fn run_mutation<F, T>(&self, ticket: u64, operation: F) -> T
+    /// One changing call at a time, in the order they came: tokio's mutex is fair, and a caller
+    /// that goes away while it waits (its connection closed) leaves the line.
+    async fn run_mutation<F, T>(&self, operation: F) -> T
     where
         F: std::future::Future<Output = T>,
     {
-        let _turn = self.acquire_mutation_turn(ticket).await;
+        let _turn = self.mutation_gate.lock().await;
         operation.await
     }
 
@@ -158,9 +113,8 @@ impl RpcEngine {
         let request_id = req.id.clone();
         if req.method == "system.multicall" {
             if multicall_requires_mutation(&req.params) {
-                let ticket = self.reserve_mutation_ticket();
                 return self
-                    .run_mutation(ticket, self.handle_multicall(req, snapshot))
+                    .run_mutation(self.handle_multicall(req, snapshot))
                     .await
                     .unwrap_or_else(|error| error.into_response(request_id));
             }
@@ -184,8 +138,7 @@ impl RpcEngine {
         };
         let is_mutating = rpc_method_is_mutating(&dispatch.method);
         if is_mutating {
-            let ticket = self.reserve_mutation_ticket();
-            self.run_mutation(ticket, self.execute_request(dispatch, snapshot))
+            self.run_mutation(self.execute_request(dispatch, snapshot))
                 .await
                 .unwrap_or_else(|error| error.into_response(request_id))
         } else {

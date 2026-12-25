@@ -4,6 +4,7 @@
 ## 1.1.284 | 2026-12-25 | FileKeeper downloads, columns that fit
 - **FileKeeper downloads no longer fail with "out of memory".** When the site answers with the file itself, Pathweft no longer tries to read it as a page. Press Resume on the failed rows. If the site gives the file no address of its own, the row now says that.
 - **A double-click on a column's edge fits the column at once**, Name included, and the width is kept. Before, Name stretched over the pane instead of fitting its text, and other columns went back to their old width later. To let Name fill the pane again, right-click the header and choose Name fills the pane.
+- **Adding, pausing and resuming downloads no longer get stuck.** After a busy moment the downloads service could refuse every change until it was started again, while the list still updated.
 - A program that hands over links can ask whether mirrors are supported.
 
 ## 1.1.283 | 2026-12-25 | Download mirrors, finished downloads on the graph
