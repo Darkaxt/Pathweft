@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.281 | 2026-12-25 | CAPTCHAs only when they need you
+- **The CAPTCHA panel no longer opens for nothing.** Cloudflare's check, the one DataNodes uses, runs by itself out of sight, also while you are elsewhere in Pathweft. The panel comes only if it asks for a click.
+- **The panel is as small as the CAPTCHA** and grows only while a picture question is open.
+- **The small graph window** is opened from the Traffic Monitor's graph, beside Pause, instead of a lone button on every network page.
+- The downloads service no longer writes a log line for every packet of a fast download, which was about 25 MB a minute.
+
 ## 1.1.280 | 2026-12-25 | 1Fichier and DataNodes downloads, folder patterns, a page for the lights
 - **1Fichier downloads no longer end in "410 Gone".** Pathweft looked at each address before downloading, and 1Fichier's work only once. Now only the download opens it, for every site.
 - **DataNodes** is asked the way its own page asks, and if it still refuses, the row shows the site's own words. Failed DataNodes downloads start again by themselves after the update.

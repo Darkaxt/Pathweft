@@ -49,7 +49,7 @@ Log Analysis, Hardware Resources. Remote monitoring of another PC is deferred (i
 | --- | --- |
 | NET-94 | Filter by publisher, country, traffic type and unsigned programs, beside the app filter, with one search box over all of them; the active filters show as chips. Direction: both, download or upload. A click on the chart shows the apps and hosts of that moment. Acceptance: each filter's sums equal the rows it names. |
 | NET-95 | Ranges 3 hours, 6 months, All and a period of the owner's choice. Acceptance: totals equal the service's tiers; a range older than the history says from when there is any. |
-| NET-96 | Mini viewer: a small graph window that stays on top, with a transparency setting, moved by dragging and remembered. Off at first; opened from the Network view. Acceptance: one window, never takes the keyboard, comes back on a screen that still exists. |
+| NET-96 | Mini viewer: a small graph window that stays on top, with a transparency setting, moved by dragging and remembered. Off at first; opened from the Traffic Monitor's graph, beside Pause (owner, 2026-12-25, on the button in the title row of every network page: "This doesn't follow at all how other tabs are designed"). Acceptance: one window, never takes the keyboard, comes back on a screen that still exists. |
 | NET-97 | Data plan: a limit, the day it starts again, and which connections count. A bar in the Network view, events at 75 % and 100 %. "While you were away": what was new and what used most since the last look, once per return after 1 hour or more. Acceptance: months of 28 to 31 days; each warning once per period. |
 
 ## 5. Protect (issues 27, 28, 36)

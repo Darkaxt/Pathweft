@@ -80,6 +80,7 @@ internal static partial class DownloadsVerification
 
         pictures = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures;
         await CaptchaLineAsync(pictures, check);
+        await CaptchaQuietAsync(check);
         if (Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_CAPTCHA_LIVE") == "1") await CaptchaLiveAsync(pictures, check);
         CaptchaPages(check);
         File.Delete(Path.Combine(folder, "fixture.js")); File.Delete(Path.Combine(folder, "broken.js"));
@@ -128,9 +129,83 @@ internal static partial class DownloadsVerification
         finally { window.Close(); }
     }
 
+    /// HOST-14: Cloudflare's checks run out of sight, one at a time; the user gets only those that ask for a click. No web page here: the check is a stand-in.
+    static async Task CaptchaQuietAsync(Action<bool, string> check)
+    {
+        var calls = new List<string>(); var client = new DownloadsClient(Path.Combine(Path.GetTempPath(), "pathweft-quiet-" + Guid.NewGuid().ToString("N")))
+        {
+            ResolverOverrideForVerification = (method, args) => { calls.Add(method + " " + System.Text.Json.JsonSerializer.Serialize(args)); return Task.FromResult(System.Text.Json.JsonDocument.Parse("""{ "accepted": true }""").RootElement.Clone()); }
+        };
+        CaptchaAsk Ask(string id, string kind = "turnstile", bool invisible = false) => new(id, "job-" + id, "Fixture host", id + ".bin", kind, "1x00000000000000000000AA", $"https://{AskingHost}/f/{id}", null, invisible, null);
+        var started = new List<(string Id, Action<string> Answer, Action ToUser)>(); int ended = 0, changed = 0; void Count() => changed++;
+        CaptchaQuiet.StartForVerification = (ask, answer, toUser) => { started.Add((ask.Id, answer, toUser)); return new Ending(() => ended++); };
+        CaptchaQuiet.Changed += Count;
+        try
+        {
+            CaptchaAsk[] all = [Ask("q1"), Ask("q2"), Ask("box", "hcaptcha"), Ask("go", invisible: true)];
+            string Shown(CaptchaAsk[] asks) => string.Join(",", CaptchaQuiet.ForUser(client, asks).Select(a => a.Id));
+            string first = Shown(all), same = Shown(all);
+            bool one = started.Count == 1 && started[0].Id == "q1" && CaptchaQuiet.Busy("job-q1") && !CaptchaQuiet.Busy("job-q2");
+            started[0].Answer("token-1");
+            bool sent = await WaitUntilAsync(() => Task.FromResult(changed == 1), TimeSpan.FromSeconds(5)) && calls.SequenceEqual(["pathweft.captchaAnswer {\"id\":\"q1\",\"answer\":\"token-1\"}"]) && ended == 1;
+            string second = Shown(all); // the service still lists the one just answered
+            bool next = started.Count == 2 && started[1].Id == "q2";
+            started[1].ToUser();
+            string needed = Shown(all[1..]);
+            CaptchaAsk late = Ask("q3");
+            string third = Shown([late]); Shown([]); // its download was removed
+            bool left = started.Count == 3 && ended == 3 && !CaptchaQuiet.Busy("job-q3");
+            started[2].Answer("token-3");
+            check(first == "box,go" && same == first && one && sent && second == first && next && needed == "q2,box,go" && changed == 2 && third == "" && left && calls.Count == 1,
+                $"HOST-14 Cloudflare's checks run one after the other out of sight, and only those that need a click come to the user: {first}|{same}|{second}|{needed}|{third} {one} {sent} {next} {left} {changed} {ended} {string.Join("; ", calls)}");
+        }
+        finally { CaptchaQuiet.Changed -= Count; CaptchaQuiet.StartForVerification = null; CaptchaQuiet.Stop(); }
+        var small = CaptchaPanel.Wanted(Ask("t"), false); var box = CaptchaPanel.Wanted(Ask("h", "hcaptcha"), false); var open = CaptchaPanel.Wanted(Ask("h", "hcaptcha"), true);
+        check(small.Height < 150 && box.Height < 160 && box.Width < 340 && open.Height > 600, $"HOST-14 the panel has the size of the provider's box, and room for a picture question only while one is open: {small}, {box}, {open}");
+    }
+
+    sealed class Ending(Action end) : IDisposable { public void Dispose() => end(); }
+
     /// By hand only, because it goes online: the providers' own published test keys, whose boxes are made for this and guard nothing.
     static async Task CaptchaLiveAsync(string pictures, Action<bool, string> check)
     {
+        // Out of sight in the real window: the key that always passes, then the one that always asks for a click.
+        foreach (var (key, passes) in new[] { ("1x00000000000000000000AA", true), ("3x00000000000000000000FF", false) })
+        {
+            string sent = null; int changed = 0; void Count() => changed++;
+            var client = new DownloadsClient(Path.Combine(Path.GetTempPath(), "pathweft-quiet-" + Guid.NewGuid().ToString("N"))) { ResolverOverrideForVerification = (_, args) => { sent = System.Text.Json.JsonSerializer.Serialize(args); return Task.FromResult(System.Text.Json.JsonDocument.Parse("""{ "accepted": true }""").RootElement.Clone()); } };
+            CaptchaAsk ask = new("live-" + key, "j", "Fixture host", "f", "turnstile", key, "https://captcha-fixture.example/f/1", null, false, null);
+            CaptchaQuiet.Changed += Count;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            CaptchaQuiet.ForUser(client, [ask]);
+            bool ended = await WaitUntilAsync(() => Task.FromResult(changed > 0), TimeSpan.FromSeconds(40));
+            CaptchaQuiet.Changed -= Count;
+            bool toUser = CaptchaQuiet.ForUser(client, [ask]).Length == 1;
+            check(ended && passes == (sent != null) && toUser == !passes, $"HOST-14 live, out of sight, {(passes ? "the test key that passes answers by itself" : "the test key that wants a click goes to the user")}: {clock.ElapsedMilliseconds} ms, token {sent != null}, to the user {toUser}");
+            CaptchaQuiet.Stop();
+        }
+        var panel = new CaptchaPanel(() => null, () => { });
+        var shell = new System.Windows.Window { Width = 900, Height = 720, Content = new Grid { Background = MainWindow.Tint(), Children = { panel } } };
+        HiddenTrialPresentation.Prepare(shell); shell.Show();
+        try
+        {
+            foreach (var (kind, key) in new[] { ("turnstile", "3x00000000000000000000FF"), ("hcaptcha", "10000000-ffff-ffff-ffff-000000000001"), ("recaptcha2", "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI") })
+            {
+                panel.Show([new("p-" + kind, "j", "Fixture host", "file.bin", kind, key, "https://captcha-fixture.example/f/1", null, false, null)]);
+                var view = (Microsoft.Web.WebView2.Wpf.WebView2)panel.BodyForVerification;
+                await WaitUntilAsync(async () => view.CoreWebView2 != null && await view.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('iframe,input[name$=response],textarea[name$=response]').length") is not ("0" or "null"), TimeSpan.FromSeconds(25));
+                await Task.Delay(3000); // for the picture only
+                string fits = await view.CoreWebView2.ExecuteScriptAsync("[innerWidth,innerHeight,document.documentElement.scrollWidth,document.documentElement.scrollHeight].join()");
+                using (var file = File.Create(Path.Combine(pictures, $"captcha-panel-{kind}.png"))) await view.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, file);
+                double small = panel.ActualHeight;
+                await view.CoreWebView2.ExecuteScriptAsync("var q=document.createElement('iframe');q.style.cssText='position:absolute;top:10px;left:10px;width:300px;height:60px';document.body.appendChild(q);0");
+                bool grown = await WaitUntilAsync(() => Task.FromResult(panel.ActualHeight > 600), TimeSpan.FromSeconds(5));
+                await view.CoreWebView2.ExecuteScriptAsync("q.remove();0");
+                bool back = await WaitUntilAsync(() => Task.FromResult(panel.ActualHeight == small), TimeSpan.FromSeconds(5));
+                check(small < 160 && grown && back && fits.Trim('"').Split(',').Select(int.Parse).ToArray() is [var w, var h, var sw, var sh] && sw <= w && sh <= h, $"HOST-14 live panel of {kind}: {small} high, page {fits}, grows for a question {grown}, back {back}");
+            }
+        }
+        finally { panel.Show([]); shell.Close(); }
         foreach (var (kind, key) in new[] { ("turnstile", "1x00000000000000000000AA"), ("hcaptcha", "10000000-ffff-ffff-ffff-000000000001"), ("recaptcha2", "6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI") })
         {
             string answer = null, problem = null;

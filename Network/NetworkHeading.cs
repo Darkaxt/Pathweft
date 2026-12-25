@@ -7,8 +7,7 @@ using System.Windows.Media;
 
 namespace FileExplorer;
 
-// NET-81, NET-96 to NET-98: beside the Network view's title: the data plan, Block all's red mark, the bell and the small
-// graph window; under it, once after an absence, "While you were away". Each is there only while it is used.
+// NET-81, NET-96 to NET-98: beside the Network view's title: the data plan, Block all's red mark and the bell; under it, once after an absence, "While you were away". Each is there only while it is used.
 internal sealed partial class PerformancePanel
 {
     readonly StackPanel networkTools = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -19,7 +18,7 @@ internal sealed partial class PerformancePanel
     readonly StackPanel networkAway = new() { Visibility = Visibility.Collapsed };
     readonly TextBlock networkAwayText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock networkBellCount = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    Button networkBell, networkMiniButton, networkAwayEvents;
+    Button networkBell, networkAwayEvents;
     Task networkAwayLoad = Task.CompletedTask;
 
     void BuildNetworkHeading(Grid heading)
@@ -39,7 +38,6 @@ internal sealed partial class PerformancePanel
         var end = Action("End", () => ChangeNetworkMode(networkModes?.Before ?? "click")); end.MinHeight = 28; end.Padding = new(10, 0, 10, 0); end.Margin = new(0); AutomationProperties.SetName(end, "End Block all"); end.ToolTip = "End Block all";
         networkWallBox.Children.Add(wall); networkWallBox.Children.Add(end); networkTools.Children.Add(networkWallBox);
         networkBell = Icon("\uEA8F", "Events", () => OpenNetworkTab(5), networkBellCount); networkBell.Visibility = Visibility.Collapsed; networkTools.Children.Add(networkBell);
-        networkMiniButton = Icon("\uEE49", "Small graph window on top", ToggleNetworkMini); networkTools.Children.Add(networkMiniButton);
         Grid.SetColumn(networkTools, 1); heading.Children.Add(networkTools);
 
         var card = new Border { CornerRadius = new(6), BorderThickness = new(1), Padding = new(12, 5, 6, 5), Margin = new(0, 8, 0, 0) };
@@ -63,7 +61,7 @@ internal sealed partial class PerformancePanel
         string bell = networkUnread == 0 ? "Events: none unread" : $"Events: {networkUnread:N0} unread" + (networkUnreadWarnings > 0 ? $", {networkUnreadWarnings:N0} warning{(networkUnreadWarnings == 1 ? "" : "s")}" : "");
         networkBell.ToolTip = bell; AutomationProperties.SetName(networkBell, bell);
         networkWallBox.Visibility = networkModes?.Mode == "block_all" ? Visibility.Visible : Visibility.Collapsed;
-        networkMiniButton.Tag = NetworkMiniWindow.Current != null ? "on" : null; AutomationProperties.SetItemStatus(networkMiniButton, NetworkMiniWindow.Current != null ? "On" : "Off");
+        networkMini.Tag = NetworkMiniWindow.Current != null ? "on" : null; AutomationProperties.SetItemStatus(networkMini, NetworkMiniWindow.Current != null ? "On" : "Off");
 
         var plan = NetworkPrefs.Shared.Plan;
         networkPlanBox.Visibility = plan.On && networkPlanState != null ? Visibility.Visible : Visibility.Collapsed;

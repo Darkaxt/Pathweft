@@ -475,7 +475,7 @@ internal sealed partial class DownloadsClient
         var (jobs, notes) = await ReadJobsAsync(cancel);
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
-        list.AddRange(jobs);
+        list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
         Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }

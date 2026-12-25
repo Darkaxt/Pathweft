@@ -324,6 +324,7 @@ public partial class MainWindow
 
     async Task VerifyNetworkMini247(FakeNetworkService fake, Action<bool, string> check)
     {
+        check(performance.NetworkMiniBesidePauseForVerification, "NET-96 the small graph window is opened on the graph beside Pause, not from the title row the other network pages share");
         var mini = NetworkMiniWindow.RegisterForVerification(); await performance.NetworkMiniPollNowForVerification().WaitAsync(ParityLimit); int asked = fake.Requests.Count;
         await performance.NetworkMiniPollNowForVerification().WaitAsync(ParityLimit);
         string[] second = fake.Requests.Skip(asked).Where(r => r.Contains("\"seconds\":10") || r.Contains("\"step\":5,") && r.Contains("\"op\":\"series\"")).ToArray();

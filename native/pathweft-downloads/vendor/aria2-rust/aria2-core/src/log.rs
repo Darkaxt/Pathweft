@@ -167,6 +167,23 @@ fn build_daily_appender(
         .unwrap_or_else(|_| tracing_appender::rolling::daily(&dir, &stem))
 }
 
+/// The level for everything, with the network libraries kept at warnings: at debug level `h2` writes a line for
+/// every packet of an HTTP/2 download.
+pub fn level_filter(level: Level) -> EnvFilter {
+    let name = level.to_string().to_lowercase();
+    let mut filter = EnvFilter::from_default_env().add_directive(level.into());
+    for part in [
+        format!("aria2={name}"),
+        format!("aria2_core={name}"),
+        "hyper=warn".to_string(),
+        "reqwest=warn".to_string(),
+        "h2=warn".to_string(),
+    ] {
+        filter = filter.add_directive(part.parse().unwrap());
+    }
+    filter
+}
+
 /// Initialize the logging subsystem with optional file output.
 ///
 /// Sets up `tracing-subscriber` with console output and optionally writes to a
@@ -212,35 +229,9 @@ pub fn init_logging(
             None => Box::new(build_daily_appender(p, log_backup_count)),
         };
 
-        let file_filter = EnvFilter::from_default_env()
-            .add_directive(file_level.into())
-            .add_directive(
-                format!("aria2={}", file_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive(
-                format!("aria2_core={}", file_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive("hyper=warn".parse().unwrap())
-            .add_directive("reqwest=warn".parse().unwrap());
+        let file_filter = level_filter(file_level);
 
-        let console_filter = EnvFilter::from_default_env()
-            .add_directive(console_level.into())
-            .add_directive(
-                format!("aria2={}", console_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive(
-                format!("aria2_core={}", console_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive("hyper=warn".parse().unwrap())
-            .add_directive("reqwest=warn".parse().unwrap());
+        let console_filter = level_filter(console_level);
 
         let console_layer = fmt::layer()
             .with_span_events(FmtSpan::CLOSE)
@@ -260,20 +251,7 @@ pub fn init_logging(
             .with(file_layer)
             .try_init();
     } else {
-        let env_filter = EnvFilter::from_default_env()
-            .add_directive(console_level.into())
-            .add_directive(
-                format!("aria2={}", console_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive(
-                format!("aria2_core={}", console_level.to_string().to_lowercase())
-                    .parse()
-                    .unwrap(),
-            )
-            .add_directive("hyper=warn".parse().unwrap())
-            .add_directive("reqwest=warn".parse().unwrap());
+        let env_filter = level_filter(console_level);
 
         let _ = tracing_subscriber::registry()
             .with(env_filter)

@@ -13,7 +13,7 @@ namespace FileExplorer;
 /// HOST-05: the picture-in-picture panel over the downloads in which the user answers a file host's CAPTCHA. One at a time; the others wait in line.
 internal sealed class CaptchaPanel : Border
 {
-    const double Gap = 12, LeastWidth = 300, LeastHeight = 200;
+    const double Gap = 12, LeastWidth = 300, LeastHeight = 120;
     readonly Func<DownloadsClient> client;
     readonly Action finished;
     readonly TextBlock title = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -21,7 +21,8 @@ internal sealed class CaptchaPanel : Border
     readonly HashSet<string> settled = new(StringComparer.Ordinal); // answered or closed here, until the service no longer lists them
     CaptchaAsk[] waiting = [];
     CaptchaPage page;
-    Size? chosen; // the size it was dragged to
+    Size? chosen; // the size it was dragged to, until it shows something else
+    bool question; // a picture question is open
 
     internal CaptchaAsk Shown { get; private set; }
 
@@ -68,11 +69,21 @@ internal sealed class CaptchaPanel : Border
         return grip;
     }
 
-    /// Large enough for a picture question of the usual providers, and never larger than the list under it.
+    /// HOST-14: the size of what is shown: the provider's box with the line above it, and room for a picture question only while one is open.
+    internal static Size Wanted(CaptchaAsk ask, bool question)
+    {
+        if (ask?.Kind is "image" or "text") return new(340, 260);
+        if (question) return new(430, 640);
+        bool button = ask is { Invisible: true } or { Kind: "recaptcha3" };
+        double box = ask?.Kind == "turnstile" ? 65 + (button ? 44 : 0) : button ? 40 : 78;
+        return new(304 + 24 + 2, box + 24 + 42 + 2); // the page's edges, the header, the border
+    }
+
+    /// Never larger than the list under it.
     internal void Fit()
     {
         if (Parent is not Grid { ActualWidth: > 0, ActualHeight: > 0 } room) return;
-        var wanted = chosen ?? (Shown?.Kind is "image" or "text" ? new Size(340, 260) : new Size(430, 640));
+        var wanted = chosen ?? Wanted(Shown, question);
         Width = Math.Clamp(wanted.Width, 0, Math.Max(0, room.ActualWidth - 2 * Gap));
         Height = Math.Clamp(wanted.Height, 0, Math.Max(0, room.ActualHeight - 2 * Gap));
     }
@@ -94,12 +105,12 @@ internal sealed class CaptchaPanel : Border
         return true;
     }
 
-    void ShowTitle() => title.Text = Shown == null ? "" : Shown.Host + (Shown.File.Length > 0 ? " · " + Shown.File : "") + (waiting.Length > 1 ? $" · {waiting.Length - 1} more" : "");
+    void ShowTitle() => title.ToolTip = title.Text = Shown == null ? "" : Shown.Host + (Shown.File.Length > 0 ? " · " + Shown.File : "") + (waiting.Length > 1 ? $" · {waiting.Length - 1} more" : "");
 
     void Drop()
     {
         page?.Dispose(); page = null;
-        body.Content = null; Shown = null;
+        body.Content = null; Shown = null; chosen = null; question = false;
     }
 
     void Open(CaptchaAsk ask)
@@ -110,7 +121,8 @@ internal sealed class CaptchaPanel : Border
         if (ask == null) return;
         Fit();
         if (ask.Kind is "image" or "text") { body.Content = Picture(ask); return; }
-        page = new CaptchaPage(ask, token => { if (Shown?.Id == ask.Id) _ = SettleAsync(token); }, why => { if (Shown?.Id == ask.Id) Say(why, ask); });
+        page = new CaptchaPage(ask, token => { if (Shown?.Id == ask.Id) _ = SettleAsync(token); }, why => { if (Shown?.Id == ask.Id) Say(why, ask); },
+            stage => { if (Shown?.Id != ask.Id || stage is not ("question" or "box")) return; question = stage == "question"; chosen = null; Fit(); });
         body.Content = page.View;
         _ = page.OpenAsync();
     }
@@ -118,6 +130,7 @@ internal sealed class CaptchaPanel : Border
     void Say(string text, CaptchaAsk ask)
     {
         page?.Dispose(); page = null;
+        chosen = new(340, 190); Fit();
         var again = new Button { Content = "Load again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
         again.SetResourceReference(StyleProperty, "Tab");
         again.Click += (_, _) => Open(ask);
@@ -196,7 +209,7 @@ internal sealed partial class PerformancePanel
     {
         downloadsSeenAt = Environment.TickCount64;
         if (captchaPanel == null || captchaPanel.Shown == null && items.All(i => i.ModuleNote != DownloadsClient.CaptchaNote)) return;
-        captchaPanel.Show(await DownloadsClientInstance.CaptchasAsync());
+        captchaPanel.Show(await DownloadsClientInstance.CaptchasForUserAsync());
     }
 
     void ShowDownloadsCardText(string text, bool captcha, bool failed)

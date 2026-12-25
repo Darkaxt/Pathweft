@@ -69,7 +69,7 @@ internal sealed partial class PerformancePanel
     int networkTab;
     readonly Grid trafficPage=new();
     readonly ComboBox networkRange=new(){MinWidth=120};
-    readonly Button networkScale=new(),networkGraphMode=new(),networkColumnsMode=new(),networkMapMode=new(),networkPause=new(),networkFilter=new(),networkExport=new(),networkLiveButton=new();
+    readonly Button networkScale=new(),networkGraphMode=new(),networkColumnsMode=new(),networkMapMode=new(),networkPause=new(),networkMini=new(),networkFilter=new(),networkExport=new(),networkLiveButton=new();
     // NET-39: the map in the graph's place, with Live Connections and the zoom buttons on it.
     readonly NetworkMap networkMap=new(){Margin=new(0,8,0,0),ClipToBounds=true};
     readonly Grid networkMapHost=new(){Visibility=Visibility.Collapsed};
@@ -155,6 +155,7 @@ internal sealed partial class PerformancePanel
     internal DockPanel NetworkToolbarForVerification=>(DockPanel)networkFilter.Parent;
     internal NetworkChart NetworkNavigatorForVerification=>networkNavigator;
     internal bool NetworkPausedForVerification=>networkPaused;
+    internal bool NetworkMiniBesidePauseForVerification=>networkMini.Parent==networkPause.Parent&&networkTools.Children.OfType<Button>().All(b=>b.ToolTip as string!="Small graph window on top");
     internal bool NetworkSummaryShownForVerification=>networkSummary.IsVisible;
     internal NetworkAppRow[] NetworkAppsForVerification=>(networkApps.ItemsSource as NetworkAppRow[]??[]).Where(r=>!r.All).ToArray();
     internal NetworkHostRow[] NetworkHostsForVerification=>networkHostRows;
@@ -485,6 +486,10 @@ internal sealed partial class PerformancePanel
         networkPause.HorizontalAlignment=HorizontalAlignment.Right;networkPause.VerticalAlignment=VerticalAlignment.Top;networkPause.Margin=new Thickness(0,8,0,0);
         networkPause.Click+=(_,_)=>PauseNetwork(!networkPaused);
         chartHost.Children.Add(networkPause);
+        // NET-96: a graph's own command, so it is on the graph beside Pause, not in the title row every network page shares.
+        NetworkToggle(networkMini,"\uEE49","Small graph window on top");networkMini.FontFamily=new("Segoe Fluent Icons");networkMini.Width=networkMini.MinWidth=28;networkMini.MinHeight=24;networkMini.Padding=new Thickness(0);
+        networkMini.HorizontalAlignment=HorizontalAlignment.Right;networkMini.VerticalAlignment=VerticalAlignment.Top;networkMini.Margin=new Thickness(0,8,32,0);
+        networkMini.Click+=(_,_)=>ToggleNetworkMini();chartHost.Children.Add(networkMini);
         // NET-39, NET-49: the map in the graph's place and under the toolbar, as GlassWire's: Filter, the switch and the range
         // float on it, Live Connections at its bottom-left, zoom at its bottom-right, no caption (its text is the map's name).
         Grid.SetRow(networkMapHost,0);Grid.SetRowSpan(networkMapHost,2);main.Children.Insert(0,networkMapHost);

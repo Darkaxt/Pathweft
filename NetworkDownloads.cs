@@ -338,7 +338,7 @@ internal sealed partial class PerformancePanel
         downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
         var items = total == 0 ? [] : await DownloadsClientInstance.ListAllAsync() ?? [];
         string line = total > 0 && items.Count == 0 ? "Idle" : DownloadsLine(items);
-        ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? line : $"{line} · {sched}", (await DownloadsClientInstance.CaptchasAsync()).Length > 0, items.Any(i => i.Status == "error"));
+        ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? line : $"{line} · {sched}", (await DownloadsClientInstance.CaptchasForUserAsync()).Length > 0, items.Any(i => i.Status == "error"));
     }
 
     async Task<string> GetScheduleBadgeAsync()

@@ -12,7 +12,7 @@ internal sealed record DownloadHost(string Id, string Name, int Version, string 
 // HOST-03, HOST-05 (docs/DOWNLOADS-HOSTS.md): the service's calls for file hosts and their CAPTCHAs.
 internal sealed partial class DownloadsClient
 {
-    internal const string CaptchaNote = "Answer the CAPTCHA";
+    internal const string CaptchaNote = "Answer the CAPTCHA", CheckNote = "Checking";
 
     /// The CAPTCHAs that wait for an answer, the first one first; none when the service does not answer.
     internal async Task<CaptchaAsk[]> CaptchasAsync(CancellationToken cancel = default)
@@ -25,6 +25,9 @@ internal sealed partial class DownloadsClient
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { return []; }
     }
+
+    /// HOST-14: those the user has to answer. Cloudflare's checks run out of sight first and come here only when they need a click.
+    internal async Task<CaptchaAsk[]> CaptchasForUserAsync() => Preview.CaptchaQuiet.ForUser(this, await CaptchasAsync());
 
     internal async Task<bool> AnswerCaptchaAsync(string id, string answer) =>
         (await CallOptionsRpcAsync("pathweft.captchaAnswer", new { id, answer }, CancellationToken.None)).GetProperty("accepted").GetBoolean();

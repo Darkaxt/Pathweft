@@ -62,7 +62,9 @@ public partial class MainWindow
         if (grabWait != null) return;
         grabEvent = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
         grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => { _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); _ = TellFailedAsync(client, true); }), null, -1, false);
-        Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); };
+        void Checked() => _ = TellCaptchasAsync(client);
+        Preview.CaptchaQuiet.Changed += Checked;
+        Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); Preview.CaptchaQuiet.Changed -= Checked; Preview.CaptchaQuiet.Stop(); };
         _ = TellFailedAsync(client, false);
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
         DownloadUnpack.StartShared(client, this);
@@ -70,11 +72,11 @@ public partial class MainWindow
 
     static readonly HashSet<string> captchasTold = new(StringComparer.Ordinal); // told once, however many windows are open
 
-    /// HOST-05: a host asks for a CAPTCHA. The open Downloads view shows it; elsewhere a notice says so.
+    /// HOST-05, HOST-14: a host asks for a CAPTCHA the user has to answer. The open Downloads view shows it; elsewhere a notice says so.
     async Task TellCaptchasAsync(DownloadsClient client)
     {
         if (!client.Enabled) return;
-        var asks = await client.CaptchasAsync();
+        var asks = await client.CaptchasForUserAsync();
         captchasTold.RemoveWhere(id => asks.All(a => a.Id != id));
         foreach (var ask in asks)
             if (captchasTold.Add(ask.Id) && !PerformancePanel.DownloadsInView)

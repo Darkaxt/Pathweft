@@ -690,6 +690,13 @@ mod tests {
         assert_eq!(opts.get("all-proxy").map(String::as_str), Some(BLOCKED_PROXY_URL));
     }
 
+    /// A debug log had a line for every packet of an HTTP/2 download, about 25 MB a minute (1.1.281).
+    #[test]
+    fn the_log_has_no_line_per_packet() {
+        let filter = aria2_core::log::level_filter(tracing::Level::DEBUG).to_string();
+        assert!(["h2=warn", "hyper=warn", "aria2_core=debug"].iter().all(|p| filter.split(',').any(|f| f == *p)), "{filter}");
+    }
+
     #[test]
     fn a_sign_in_inside_the_proxy_address_is_refused() {
         let s = Settings { proxy: ProxySettings { enabled: true, address: "http://me:secret@proxy.example:8080".into(), ..Default::default() }, ..Default::default() };
