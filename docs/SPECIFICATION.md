@@ -2,7 +2,7 @@
 
 Version 1.245 - 2026-12-25. Owner: Darkaxt.
 
-Spec 1.245 adds HOST-16 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md).
+Spec 1.245 adds HOST-16 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md) and COLS-10: a double-click on a column's edge fits it at once and the width stays.
 Spec 1.244 adds DL-35 to DL-39 and NET-100 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md): mirrors and finished downloads.
 Spec 1.243 adds SAB-34, CORE-55, DL-40, IS20 and arrows at the page dots of QUICK-01.
 Spec 1.241 adds PROG-12 (folder patterns, [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md)) and revises AMB-02 to AMB-05 (the lights as a page) and ARCS-04 (archives follow the file index).

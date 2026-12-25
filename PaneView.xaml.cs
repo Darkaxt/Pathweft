@@ -607,17 +607,15 @@ public partial class PaneView : UserControl
 
         // Name fills whatever the other columns leave (shrinks with the pane, absorbs width when you resize
         // another column) until you drag Name's own edge: from then on its width is yours, remembered, and a
-        // list wider than the pane scrolls sideways. Double-clicking Name's edge hands it back to the pane.
+        // list wider than the pane scrolls sideways. "Name fills the pane" in the header's menu hands it back.
         List.SizeChanged += (_, _) => { if (Mode == ViewMode.Details) FitName(); };
         var widthProp = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(GridViewColumn.WidthProperty, typeof(GridViewColumn));
         foreach (var c in ((GridView)List.View).Columns)
         {
             // widths survive restarts (saved with the other settings on exit)
             if (Settings.ColumnWidths.TryGetValue(colKey[c], out var w)) c.Width = w;
-            if (c == NameColumn)
-                widthProp.AddValueChanged(c, (_, _) => { if (double.IsNaN(c.Width) && !fittingColumns) { Settings.ColumnWidths.Remove("Name"); FitName(); } });
-            else
-                widthProp.AddValueChanged(c, (_, _) => { SaveWidth(c); if (!ResizingColumn && !fittingColumns) FitName(); });
+            if (c == NameColumn) widthProp.AddValueChanged(c, (_, _) => { if (FitsNow(c)) FitColumns(new[] { c }); });
+            else widthProp.AddValueChanged(c, (_, _) => WidthChanged(c));
         }
         // The line where Name ends follows its width, the sideways scroll and the list's height.
         InitializeColumns();
@@ -639,7 +637,7 @@ public partial class PaneView : UserControl
             {
                 if (Mode != ViewMode.Details) return;
                 if (e.OriginalSource is System.Windows.Controls.Primitives.Thumb { TemplatedParent: GridViewColumnHeader { Column: var col } } && col == NameColumn)
-                {   // a double-click on the edge also ends a "drag" of 0 px; that one gives Name back to the pane
+                {   // the first click of a double-click also ends a "drag", of 0 px
                     if (e.HorizontalChange != 0) Settings.ColumnWidths["Name"] = NameColumn.Width;
                 }
                 else FitName();

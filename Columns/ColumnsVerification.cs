@@ -69,7 +69,7 @@ public partial class MainWindow
               "COLS-01: a Details column header opens the Columns menu, and the folder menu leaves header right-clicks to it");
         menu = new ContextMenu(); Left.FillHeaderMenu(menu);
         var labels = menu.Items.OfType<MenuItem>().Select(i => (string)i.Header).ToList();
-        check(labels.Take(3).SequenceEqual(new[] { "Size column to fit", "Size all columns to fit", "Name" }) && labels.Contains("Date created") && labels.Contains("Owner") && labels.Contains("Hashes") && labels.Last() == "More…"
+        check(labels.Take(4).SequenceEqual(new[] { "Size column to fit", "Size all columns to fit", "Name fills the pane", "Name" }) && labels.Contains("Date created") && labels.Contains("Owner") && labels.Contains("Hashes") && labels.Last() == "More…"
               && !menu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "Name").IsEnabled,
               "COLS-01/02: the column menu has Size to fit, Name fixed, the common columns, Hashes and More…");
         check(!Left.ShownColumns.Any(ColumnCatalog.IsHash) && Left.Items.All(e => !e.HasCell("#CRC-32")), "HASH-02: folders show no hash column by default and hash nothing");

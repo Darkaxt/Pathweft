@@ -46,7 +46,7 @@ public partial class PaneView
         {
             var column=new GridViewColumn{Header=name,DisplayMemberBinding=new Binding(property),Width=Settings.ColumnWidths.GetValueOrDefault("Drive."+name,width)};
             colKey[column]=name;baseWidths[column]=width;
-            ColumnWidth.AddValueChanged(column,(_,_)=>{SaveWidth(column);if(!ResizingColumn&&List.View is GridView)FitName();});
+            ColumnWidth.AddValueChanged(column,(_,_)=>WidthChanged(column));
             return column;
         }
         driveColumns=new[]{NameColumn,Column("Capacity",nameof(Entry.TotalText),115),Column("Free space",nameof(Entry.FreeText),115),Column("Filesystem",nameof(Entry.DriveFormat),90),Column("Connection",nameof(Entry.DriveConnection),160),Column("Location",nameof(Entry.DriveLocation),220)};
@@ -81,6 +81,15 @@ public partial class PaneView
         return new DataTemplate(typeof(ColumnHeading)){VisualTree=row};
     }
 
+    /// A double-click on a column's edge asks for the automatic width, and only that does (COLS-10).
+    bool FitsNow(GridViewColumn column)=>double.IsNaN(column.Width)&&!fittingColumns&&!applyingColumns&&List.View is GridView;
+    void WidthChanged(GridViewColumn column)
+    {
+        if(FitsNow(column)){FitColumns(new[]{column});return;}
+        SaveWidth(column);
+        if(!ResizingColumn&&!fittingColumns&&List.View is GridView)FitName();
+    }
+
     /// A column's width, kept for the kind on screen (not while Pathweft itself places the columns).
     void SaveWidth(GridViewColumn column)
     {
@@ -97,8 +106,8 @@ public partial class PaneView
         colKey[column]=key;set[key]=column;baseWidths[column]=column.Width;
         ColumnWidth.AddValueChanged(column,(_,_)=>
         {
-            if(forSpace){if(!applyingColumns&&!fittingColumns&&!double.IsNaN(column.Width))Settings.ColumnWidths[WidthKey(ColumnCatalog.Space,key)]=column.Width;return;}
-            SaveWidth(column);if(!ResizingColumn&&List.View is GridView)FitName();
+            if(forSpace){if(FitsNow(column))FitColumns(new[]{column});else if(!applyingColumns&&!fittingColumns&&!double.IsNaN(column.Width))Settings.ColumnWidths[WidthKey(ColumnCatalog.Space,key)]=column.Width;return;}
+            WidthChanged(column);
         });
         return column;
     }
@@ -279,6 +288,7 @@ public partial class PaneView
         var column=(menu.PlacementTarget as GridViewColumnHeader)?.Column;
         menu.Items.Add(MainWindow.Item("Size column to fit","","",()=>FitColumns(new[]{column}),column!=null));
         menu.Items.Add(MainWindow.Item("Size all columns to fit","","",()=>FitColumns(grid?.Columns.ToArray()??Array.Empty<GridViewColumn>()),grid!=null));
+        if(kind!=ColumnCatalog.Space)menu.Items.Add(Check("Name fills the pane",NameFills,()=>NameFills=!NameFills));
         menu.Items.Add(new Separator());
         var shown=ShownColumns;
         menu.Items.Add(Check("Name",true,null,enabled:false));
@@ -319,22 +329,29 @@ public partial class PaneView
         SetColumns(kind,chosen.Automatic?null:chosen.Keys.ToList());
     }
 
-    /// Size to fit: as wide as what the realized rows and the header need, then kept as the column's width.
+    /// Size to fit: as wide as what the realized rows and the header need, then kept as the column's width. In one step:
+    /// left to the next layout, a busy window showed the old width meanwhile (COLS-10).
     internal void FitColumns(IReadOnlyCollection<GridViewColumn> columns)
     {
-        if(columns.Count==0)return;
+        if(columns.Count==0||fittingColumns)return;
         fittingColumns=true;
-        foreach(var column in columns)column.Width=double.NaN;
-        Dispatcher.BeginInvoke(()=>
+        double[] widths;
+        try
         {
-            fittingColumns=false;
-            foreach(var column in columns)
-            {
-                column.Width=Math.Ceiling(column.ActualWidth);
-                if(column==NameColumn)Settings.ColumnWidths["Name"]=column.Width; // Name's width is now the owner's, as after dragging it
-            }
-            if(List.View is GridView&&!columns.Contains(NameColumn))FitName();
-        },DispatcherPriority.Loaded);
+            foreach(var column in columns)column.Width=double.NaN;
+            List.UpdateLayout();
+            widths=columns.Select(column=>Math.Ceiling(column.ActualWidth)).ToArray();
+            if(columns.Contains(NameColumn))Settings.ColumnWidths["Name"]=widths[columns.ToList().IndexOf(NameColumn)]; // the owner's now, as after dragging it
+        }
+        finally{fittingColumns=false;}
+        foreach(var (column,width) in columns.Zip(widths))column.Width=width;
+    }
+
+    /// Name takes what the other columns leave, until it is sized.
+    internal bool NameFills
+    {
+        get=>!Settings.ColumnWidths.ContainsKey("Name");
+        set{if(value)Settings.ColumnWidths.Remove("Name");else Settings.ColumnWidths["Name"]=NameColumn.ActualWidth;FitName();}
     }
 
     // ---- HASH-02/03: what this pane asks the queue for ----

@@ -69,10 +69,10 @@ public partial class MainWindow
         var dates=await Steps(modified,edge);
         check(dates[0]>120&&dates.Distinct().Count()==1&&Settings.ColumnWidths.GetValueOrDefault("Modified")==dates[0],$"COLS-10: a double-click on another column's edge does the same ({Told(dates)})");
         // Name fills the pane until it is sized: the room another column gives or takes is Name's at once.
-        Settings.ColumnWidths.Remove("Name");modified.Width=300;Left.NameColumn.Width=double.NaN;await Settle();
+        Left.NameFills=true;modified.Width=300;await Settle();
         double before=Left.NameColumn.ActualWidth+modified.ActualWidth;
         Double(Edge("Date modified"));
-        check(Settings.ColumnWidths.ContainsKey("Name")||Math.Abs(Left.NameColumn.ActualWidth+modified.ActualWidth-before)<1.5,$"COLS-10: Name takes the room the fitted column gives back in the same step ({before:0.#}, {Left.NameColumn.ActualWidth+modified.ActualWidth:0.#})");
+        check(Left.NameFills&&modified.ActualWidth==dates[0]&&Math.Abs(Left.NameColumn.ActualWidth+modified.ActualWidth-before)<1.5,$"COLS-10: Name takes the room the fitted column gives back in the same step ({before:0.#}, {Left.NameColumn.ActualWidth+modified.ActualWidth:0.#})");
         Settings.ColumnWidths.Remove("Name");Settings.ColumnWidths.Remove("Modified");
         if(faults.Count>0)report(false,string.Join(" | ",faults));
     }
