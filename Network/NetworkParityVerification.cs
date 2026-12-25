@@ -15,6 +15,7 @@ internal sealed partial class PerformancePanel
     internal Task NetworkAlertCheckForVerification => networkAlertCheck;
     internal Button NetworkWallEndForVerification => networkWallBox.Children.OfType<Button>().Single();
     // The next answers come from another service: nothing of the last one is kept.
+    internal void ForgetFinishedForVerification() => networkFinishedFrom = default;
     internal void ForgetNetworkForVerification() { networkIdentities = []; networkIdentitiesAt = default; networkCountryAddresses = default; networkEarliest = null; networkFilters.Clear(); networkZoom = null; networkApp = null; networkAway.Visibility = Visibility.Collapsed; networkInbox = null; ShowNetworkFilterChips(); }
     // Popups of the hidden test window stay off the desktop.
     internal void HideNetworkPopupsForVerification()

@@ -24,8 +24,12 @@ internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
 internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
     string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false)
 {
-    /// Taken unless it is gone or the same file is already in the list.
-    internal bool Wanted => State != "offline" && !Mirror;
+    /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
+    internal bool Wanted => State != "offline";
+    /// The files these links lead to: a mirror counts only when its file's own link is not among them.
+    internal static IEnumerable<T> Files<T>(IEnumerable<T> all, Func<T, ResolvedLink> link) => all.GroupBy(x => link(x) is { Name: { } n } l ? (l.Folder + "\\" + n).ToLowerInvariant() : null)
+        .SelectMany(g => g.Any(x => !link(x).Mirror) ? g.Where(x => !link(x).Mirror) : g.Take(1));
+    internal static ResolvedLink[] Files(IEnumerable<ResolvedLink> all) => [.. Files(all, l => l)];
     internal string ShownName => (Folder.Length > 0 ? Folder + "\\" : "") + (Name ?? Url);
 }
 internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links)
@@ -139,7 +143,8 @@ internal sealed partial class DownloadsClient
         Dictionary<string, string> options = null, Dictionary<string, int[]> files = null, string start = null)
     {
         var r = await CallLinksAsync("pathweft.addResolved", new { id, links = links.Select(l => l.Id).ToArray(), dir = folder, subfolders, torbox = torBox, plain, options, files, start }, true, cancel);
-        var ids = r.GetProperty("gids").EnumerateArray().Concat(r.GetProperty("jobs").EnumerateArray()).Select(g => g.GetString()).ToList();
+        // One id for each file; a mirror has the id of its file (DL-35).
+        var ids = r.GetProperty("gids").EnumerateArray().Concat(r.GetProperty("jobs").EnumerateArray()).Select(g => g.GetString()).Distinct().ToList();
         bool unknown = false;
         var errors = new List<(string, string)>();
         foreach (var e in r.GetProperty("errors").EnumerateArray())
@@ -149,7 +154,7 @@ internal sealed partial class DownloadsClient
             unknown |= e.TryGetProperty("uncertain", out var u) && u.ValueKind == JsonValueKind.True;
         }
         if (ids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-        return new(links.Length, ids, errors, unknown, 0);
+        return new(ids.Count + errors.Count, ids, errors, unknown, 0);
     }
 
     async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes)> ReadJobsAsync(CancellationToken cancel)

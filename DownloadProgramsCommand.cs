@@ -133,9 +133,11 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null);
             var files = Files(ask, found);
-            var foreign = files.Where(l => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || McpTools.OnlyTorBox(l)).ToArray();
+            static bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || McpTools.OnlyTorBox(l);
+            var foreign = files.Where(Foreign).ToArray();
             if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
-            int[] numbers = [.. files.Select(l => l.Id)];
+            // The mirrors go along; they are no files of the submission (DL-35).
+            int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Wanted && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
             // PROG-09: the owner may have changed the list while the sites were asked.
             if (allowed != null) why = Why(allowed = Still(ask));
             if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers)));
@@ -165,7 +167,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static ResolvedLink[] Files(Request ask, ResolvedList found)
     {
         var gone = found.Links.Where(Missing).ToArray();
-        var files = found.Links.Where(l => l.Wanted && !l.NoFile).ToArray();
+        var files = found.Links.Where(l => l.Wanted && !l.Mirror && !l.NoFile).ToArray();
         if (gone.Length > 0 && (!ask.Partial || files.Length == 0))
             throw new Refusal(Refused, "refused", "links_gone", $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.All(l => l.State == "offline") ? gone.Length == 1 ? "is gone" : "are gone" : gone.Length == 1 ? "leads to no file" : "lead to no file")}.", Links(gone));
         if (files.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
@@ -187,6 +189,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (DownloadsAgent.ResolveRealDirectory(ask.Folder) is { } real && Path.TrimEndingDirectorySeparator(Plain(real)) is var there && !string.Equals(there, ask.Folder, StringComparison.OrdinalIgnoreCase)) rows[0] += " (it leads to " + there + ")";
         if (size > 0) rows.Add("Together: " + MainWindow.Fmt(size) + (files.Any(l => l.Size == null) ? " and files of unknown size" : ""));
         rows.AddRange(files.Select(l => (l.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + l.ShownName + "  (" + l.Url + ")"));
+        var mirrors = found.Links.Where(l => l.Mirror && numbers.Contains(l.Id)).ToArray();
+        if (mirrors.Length > 0) rows.Add($"Mirrors, used when one of these gives no file: {mirrors.Length} at {string.Join(", ", mirrors.Select(l => l.Host).Distinct())}");
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
         var allow = new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", AllowedPrograms.Around(ask.Folder), AllowedPrograms.Lasting(ask.Folder));

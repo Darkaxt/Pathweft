@@ -95,6 +95,8 @@ public partial class PaneView : UserControl
             Interlocked.Increment(ref listingReads);
             long stamp;List<Entry> list;Exception error;int concealed;
             try{stamp = Stamp(di.FullName);(list,error,concealed)=await ReadFolderAsync(di,hidden,administrator,accessToken);}
+            // Shown like any other failure: without an answer the pane would load for ever.
+            catch(Exception ex)when(ex is not OperationCanceledException){stamp=0;list=new();error=ex;concealed=0;}
             finally{Interlocked.Decrement(ref listingReads);}
             string repaired = error is DirectoryNotFoundException ? RecoverMissingFolder(di.FullName) : di.FullName;
 

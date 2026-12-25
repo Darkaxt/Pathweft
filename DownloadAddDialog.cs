@@ -39,7 +39,7 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public string StateText => link switch
     {
         { State: "offline" } => link.Detail ?? "Gone",
-        { Mirror: true } => "Already in the list",
+        { Mirror: true } => "Mirror",
         { TorBox: "cached" } => "Ready in TorBox",
         { Detail: { Length: > 0 } detail } => detail,
         { State: "online" } => "Available",
@@ -387,7 +387,7 @@ internal sealed class DownloadAddDialog : Window
         rows = built.ToArray();
         foreach (var r in rows)
         {
-            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.Link.State != "offline" && !r.Link.Mirror) r.Take = take;
+            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.Link.State != "offline") r.Take = take;
             r.PropertyChanged += (_, _) => { if (!showing) Count(); };
         }
         var view = new ListCollectionView(rows);
@@ -406,14 +406,16 @@ internal sealed class DownloadAddDialog : Window
     void Count()
     {
         var taken = rows.Where(r => r.Take).ToArray();
-        var distinctLinks = taken.Select(r => r.Link).DistinctBy(l => l.Id).ToArray();
+        var distinctLinks = ResolvedLink.Files(taken.Select(r => r.Link).DistinctBy(l => l.Id));
         optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
         addButton.Content = adding ? "Checking…" : "Add";
         all.IsChecked = rows.Length > 0 && taken.Length == rows.Count(r => r.Link.State != "offline");
         if (progress == null) return;
-        long bytes = taken.Sum(r => r.EffectiveSize ?? 0);
-        string files = taken.Length == 1 ? "1 file" : $"{taken.Length:N0} files";
+        var one = ResolvedLink.Files(taken, r => r.Link).ToArray();
+        long bytes = one.Sum(r => r.EffectiveSize ?? 0);
+        int mirrors = taken.Length - one.Length;
+        string files = (one.Length == 1 ? "1 file" : $"{one.Length:N0} files") + (mirrors == 0 ? "" : mirrors == 1 ? " with 1 mirror" : $" with {mirrors:N0} mirrors");
         summary.Text = !progress.Done && !done ? $"Looking… {progress.Checked:N0} of {progress.Total:N0} checked"
             : rows.Length == 0 ? progress.Note ?? "No links found"
             : files + " chosen" + (bytes > 0 ? ", " + MainWindow.Fmt(bytes) : "") + (progress.Note == null ? "" : ". " + progress.Note);
@@ -496,7 +498,7 @@ internal sealed class DownloadAddDialog : Window
             string folder = string.IsNullOrWhiteSpace(folderBox.Text) ? null : folderBox.Text.Trim();
             if (folder != null && !Path.IsPathFullyQualified(folder)) { summary.Text = "Choose a full folder path, such as C:\\Downloads"; found.Visibility = Visibility.Visible; return; }
 
-            var opts = BuildOptions(links.Length, out string optErr);
+            var opts = BuildOptions(ResolvedLink.Files(links).Length, out string optErr);
             if (optErr != null) { summary.Text = optErr; found.Visibility = Visibility.Visible; return; }
 
             // DL-21, DL-26: save sign-in for the link's host if typed.

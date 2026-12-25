@@ -40,12 +40,12 @@ internal sealed class NetworkGauge : FrameworkElement
 // overlaid areas, download in the accent colour over upload in the second transfer colour, drawn as
 // smooth curves through the bucket centres (NET-54, Curve). A bucket with no rows is zero
 // traffic, except inside a recorded gap, where it is unknown and drawn blank. First-activity pins sit
-// on the curve; a click opens the pin's card (NET-53). The navigator (OverviewOnly) shows the whole range with the shown window between two
+// on the curve, those of finished downloads in the download colour (NET-100); a click opens the pin's card (NET-53). The navigator (OverviewOnly) shows the whole range with the shown window between two
 // handles; dragging on either narrows the window, double-click or Escape returns to the whole range.
 internal sealed class NetworkChart : FrameworkElement
 {
     internal readonly record struct Bucket(DateTimeOffset Start,double? In,double? Out);
-    internal readonly record struct Pin(DateTimeOffset Time,string Name,string Path=null,string Publisher=null,bool Signed=false,string Title=null,string Text=null);
+    internal readonly record struct Pin(DateTimeOffset Time,string Name,string Path=null,string Publisher=null,bool Signed=false,string Title=null,string Text=null,bool Download=false);
     Bucket[] buckets=[];string tier="minute";Pin[] pins=[];
     double a,b,shownTop=-1;double? hover;Point? pressed;bool overviewDrag,moving,overviewOnly;double grab,dragFrom,dragTo;string coverage;
     readonly List<(Rect Bounds,Pin[] Items)> groups=[];
@@ -90,6 +90,7 @@ internal sealed class NetworkChart : FrameworkElement
     internal bool Zoomed=>buckets.Length>0&&(a>0.001||b<buckets.Length-0.001);
     internal Pin[] Pins=>pins;
     internal int PinGroupsForVerification=>groups.Count;
+    internal (Rect Bounds,Pin[] Items)[] PinPlacesForVerification=>groups.ToArray();
     internal void ClickPinForVerification(int index){var g=groups[index];pinPress=true;PinRelease(new Point(g.Bounds.X+g.Bounds.Width/2,g.Bounds.Y+g.Bounds.Height/2));}
     internal void PressPinForVerification()=>pinPress=true;
     // A pin's card opens when the button is released over the pin, as the analysis graph's markers (NET-53, S206).
@@ -320,22 +321,29 @@ internal sealed class NetworkChart : FrameworkElement
             dc.DrawRectangle(Tint(ink,0x18),new Pen(Tint(ink,0x60),1),new Rect(l,plot.Top,Math.Max(1,r-l),plot.Height));
         }
         dc.Pop();
-        // First-network-activity pins on the curve, grouped when closer than 30 px.
+        // Pins on the curve, grouped with those of their kind when closer than 30 px.
         var caution=Find("RiskCaution",Brushes.Orange);var back=Find("Palette.20242A",Brushes.Black);
         var visible=pins.Where(p=>p.Time>=TimeOf(a)&&p.Time<=TimeOf(b)).OrderBy(p=>p.Time).ToArray();
         var pinGroups=new List<List<Pin>>();
-        foreach(var pin in visible){double px=X(IndexOf(pin.Time));if(pinGroups.Count==0||px-X(IndexOf(pinGroups[^1][0].Time))>30)pinGroups.Add(new());pinGroups[^1].Add(pin);}
+        foreach(var kind in new[]{false,true})
+        {
+            double from=double.NegativeInfinity;
+            foreach(var pin in visible.Where(p=>p.Download==kind)){double px=X(IndexOf(pin.Time));if(px-from>30){pinGroups.Add(new());from=px;}pinGroups[^1].Add(pin);}
+        }
         foreach(var group in pinGroups)
         {
+            bool finished=group[0].Download;var fill=finished?down:caution;var rim=finished?new Pen(back,1):null;
             double f=IndexOf(group[0].Time);int i=Math.Clamp((int)Math.Floor(f),0,buckets.Length-1);
             double px=Math.Clamp(X(f),10,Math.Max(10,plot.Right-10));
             double py=Y(Math.Max(buckets[i].In??0,buckets[i].Out??0));
             double cy=Math.Max(plot.Top+9,py-15);
+            // A finished download beside a network event stands clear of it.
+            if(finished&&groups.Any(g=>Math.Abs(g.Bounds.X+9-px)<20&&Math.Abs(g.Bounds.Y+9-cy)<20))cy=cy-20>=plot.Top+9?cy-20:cy+20;
             var bounds=new Rect(px-9,cy-9,18,18);groups.Add((bounds,group.ToArray()));
             var tip=new StreamGeometry();
-            using(var context=tip.Open()){context.BeginFigure(new(px-5,cy+5.5),true,true);context.LineTo(new(px,Math.Max(cy+10,py)),true,false);context.LineTo(new(px+5,cy+5.5),true,false);}
-            tip.Freeze();dc.DrawGeometry(caution,null,tip);dc.DrawEllipse(caution,null,new(px,cy),9,9);
-            string count=group.Count==1?"i":group.Count.ToString(CultureInfo.CurrentCulture);Text(dc,count,new(px-TextWidth(count,10)/2,cy-7),back,10);
+            using(var context=tip.Open()){context.BeginFigure(new(px-5,cy+5.5),true,true);context.LineTo(new(px,Math.Max(cy+10,Math.Min(py,plot.Bottom))),true,false);context.LineTo(new(px+5,cy+5.5),true,false);}
+            tip.Freeze();dc.DrawGeometry(fill,null,tip);dc.DrawEllipse(fill,rim,new(px,cy),9,9);
+            string count=group.Count==1?finished?"↓":"i":group.Count.ToString(CultureInfo.CurrentCulture);Text(dc,count,new(px-TextWidth(count,10)/2,cy-7),back,10);
         }
         // The hovered bucket's time and figures at the top centre.
         if(hover is {} h)
@@ -390,7 +398,7 @@ internal sealed class NetworkChart : FrameworkElement
         dc.DrawGeometry(Tint(up,0x60),null,Curve(ups,k=>NavX(k+0.5),navStep,NY,nav.Bottom));
         dc.DrawGeometry(Tint(down,0x80),null,Curve(downs,k=>NavX(k+0.5),navStep,NY,nav.Bottom));
         var caution=Find("RiskCaution",Brushes.Orange);
-        foreach(var pin in pins)dc.DrawEllipse(caution,null,new(NavX(IndexOf(pin.Time)),nav.Top+4),2.5,2.5);
+        foreach(var pin in pins)dc.DrawEllipse(pin.Download?down:caution,null,new(NavX(IndexOf(pin.Time)),nav.Top+(pin.Download?10:4)),2.5,2.5);
         double l=NavX(a),r=NavX(b);var outside=Tint(muted,0x40);
         dc.DrawRectangle(outside,null,new Rect(0,nav.Top,Math.Max(0,l),nav.Height));
         dc.DrawRectangle(outside,null,new Rect(r,nav.Top,Math.Max(0,nav.Width-r),nav.Height));

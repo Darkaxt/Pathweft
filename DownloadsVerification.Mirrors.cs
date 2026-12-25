@@ -1,0 +1,104 @@
+#if DEBUG
+using System.IO;
+
+namespace FileExplorer;
+
+// DL-35 to DL-39 (docs/DOWNLOADS-MIRRORS.md): one file by several addresses, at two made-up sites answered from this PC.
+internal static partial class DownloadsVerification
+{
+    /// The link's path says what the site tells about the file and what it does: /m/file/size or -/named or unnamed/act/number.
+    static string MirrorSite(string id, string name, string host, LinksFixture web) => $$"""
+        // Made up for the checks.
+        host({
+          id: "{{id}}", name: "{{name}}", version: 1, domains: ["{{host}}"],
+          async list(url) {
+            const [, , file, size, named] = url.path.split("/");
+            return { package: null, files: [{ page: url.href, name: named === "named" ? file : null, size: size === "-" ? null : Number(size), folder: [], gone: false }], folders: [], links: [] };
+          },
+          async direct(url) {
+            const [, , file, size, , act, number] = url.path.split("/");
+            if (act === "gone") throw pw.error("{{name}} no longer has the file");
+            if (act === "wait") await pw.wait(90, "The site makes you wait");
+            const at = act === "page" ? "/empty.html" : act === "half" ? "/half/" + number : "/files/" + number;
+            return { url: "{{web.At("")}}" + at, headers: {}, connections: 1, name: file };
+          },
+        });
+        """;
+
+    static async Task RunMirrorsAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
+    {
+        string hosts = Path.Combine(client.DownloadsDir, "hosts"), outDir = Path.Combine(profile, "mirrors-out");
+        Directory.CreateDirectory(hosts); Directory.CreateDirectory(outDir);
+        File.WriteAllText(Path.Combine(hosts, "mirrora.js"), MirrorSite("mirrora", "Site A", AskingHost, web));
+        File.WriteAllText(Path.Combine(hosts, "mirrorb.js"), MirrorSite("mirrorb", "Site B", OtherHost, web));
+        bool ready = await WaitUntilAsync(async () => (await client.HostsAsync()).Count(h => h.Id is "mirrora" or "mirrorb" && h.Problem == null) == 2, TimeSpan.FromSeconds(15));
+        int size = web.Data.Length;
+        string A(string rest) => $"https://{AskingHost}/m/{rest}";
+        string B(string rest) => $"https://{OtherHost}/m/{rest}";
+        bool Whole(string name) => Path.Combine(outDir, name) is var file && File.Exists(file) && !File.Exists(file + ".aria2") && File.ReadAllBytes(file).AsSpan().SequenceEqual(web.Data);
+        async Task<DownloadItem[]> Rows(string start) => [.. ((await client.ListAllAsync()) ?? []).Where(i => i.Dir?.TrimEnd('\\') == outDir && i.Name.StartsWith(start, StringComparison.Ordinal))];
+        async Task<string> Told(string start) => string.Join("; ", (await Rows(start)).Select(i => $"{i.Name} {i.Status} {i.ErrorMessage}{i.ModuleNote}"));
+        string[] Files(string start) => [.. Directory.GetFiles(outDir).Select(Path.GetFileName).Where(n => n.StartsWith(start, StringComparison.Ordinal))];
+        async Task<DownloadAddResult> Add(params string[] links)
+        {
+            var (id, found) = await DownloadAdds.LookAsync(client, links, null);
+            return await DownloadAdds.AddAsync(client, id, [.. found.Links.Where(l => l.Wanted)], outDir, torBox: false, plain: false, readBack: false);
+        }
+
+        // The first is gone, the second sends a page in place of the file, the third has it.
+        var dialog = DownloadAddDialog.MakeForVerification(client, outDir);
+        dialog.Show();
+        dialog.LinksForVerification.Text = string.Join("\n", A($"several.bin/{size}/named/gone/1"), B($"several.bin/{size}/named/page/2"), A($"several.bin/{size}/named/ok/3"));
+        bool looked = await WaitUntilAsync(() => Task.FromResult(dialog.DoneForVerification && dialog.RowsForVerification.Length == 3), TimeSpan.FromSeconds(20));
+        await Picture(dialog, Path.Combine(pictures, "downloads-add-mirrors.png"));
+        check(ready && looked && dialog.RowsForVerification.Select(r => r.StateText).SequenceEqual(["Available", "Mirror", "Mirror"]) && dialog.RowsForVerification.All(r => r.Take)
+            && dialog.SummaryForVerification.StartsWith("1 file with 2 mirrors chosen", StringComparison.Ordinal) && dialog.OutForVerification.IsEnabled,
+            $"DL-35 the Add box shows three links of one file as the file and its mirrors: {dialog.SummaryForVerification}; {string.Join(", ", dialog.RowsForVerification.Select(r => r.StateText))}");
+        dialog.RowsForVerification[1].Take = false;
+        bool one = dialog.SummaryForVerification.StartsWith("1 file with 1 mirror chosen", StringComparison.Ordinal);
+        dialog.RowsForVerification[1].Take = true;
+        await dialog.AddForVerification();
+        dialog.Close();
+        var added = await dialog.Request.AddAsync(client);
+        bool arrived = await WaitUntilAsync(() => Task.FromResult(Whole("several.bin")), TimeSpan.FromSeconds(45));
+        await Task.Delay(2500);
+        check(one && added is { Gids.Count: 1, Expected: 1, Errors.Count: 0 } && arrived && Files("several").Length == 1 && (await Rows("several")).Length == 1,
+            $"DL-35, DL-36 they are one download, a gone site and one that sends a page are passed over without a click, and one whole file arrives: {await Told("several")}; files {string.Join(", ", Files("several"))}");
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await Add(A($"waited.bin/{size}/named/wait/4"), B($"waited.bin/{size}/named/ok/5"));
+        check(await WaitUntilAsync(() => Task.FromResult(Whole("waited.bin")), TimeSpan.FromSeconds(45)), $"DL-36 a site with a wait of 90 seconds is left for one without ({clock.Elapsed.TotalSeconds:0} s): {await Told("waited")}");
+
+        await Add(A($"nowhere.bin/{size}/named/gone/6"), B($"nowhere.bin/{size}/named/gone/7"));
+        bool failed = await WaitUntilAsync(async () => (await Rows("nowhere")) is [{ Status: "error" }], TimeSpan.FromSeconds(30));
+        string said = await Told("nowhere");
+        check(failed && said.Contains("Site A no longer has the file") && said.Contains("Site B no longer has the file"), "DL-36 with none left the row fails and names what each site said: " + said);
+
+        // Nothing is known of these before their sites are asked for the file.
+        await Add(A("later.bin/-/unnamed/ok/8"));
+        await Add(B("later.bin/-/unnamed/ok/9"));
+        bool joined = await WaitUntilAsync(async () => Whole("later.bin") && (await Rows("")).All(i => i.Status is "complete" or "error"), TimeSpan.FromSeconds(45));
+        await Add(A("later.bin/-/unnamed/ok/10"));
+        bool dropped = await WaitUntilAsync(async () => (await Rows("")).All(i => i.Status is "complete" or "error"), TimeSpan.FromSeconds(30));
+        check(joined && dropped && Files("later").Length == 1 && Files("download").Length == 0 && (await Rows("later")).Length == 1 && (await Rows("download")).Length == 0,
+            $"DL-38 links that turn out to be the same file end as one row and one file, also when it has finished: {await Told("later")}; files {string.Join(", ", Files("later"))}");
+
+        await Add(A($"two.bin/{size}/named/ok/11"), B($"two.bin/{size / 2}/named/half/12"));
+        bool both = await WaitUntilAsync(async () => Whole("two.bin") && (await Rows("two")).Count(i => i.Status == "complete") == 2, TimeSpan.FromSeconds(45));
+        check(both && Files("two").Length == 2 && Directory.GetFiles(outDir, "two*").Select(f => new FileInfo(f).Length).Order().SequenceEqual([size / 2L, size]),
+            $"DL-38 two files of one name and different sizes both arrive: {await Told("two")}; files {string.Join(", ", Files("two"))}");
+
+        FinishedDownload[] times = [];
+        async Task<bool> Once() => (times = await client.FinishedAsync(DateTimeOffset.Now.AddMinutes(-10)) ?? []).Count(f => f.Name == "several.bin") == 1 && times.Count(f => f.Name == "waited.bin") == 1;
+        bool noted = await WaitUntilAsync(Once, TimeSpan.FromSeconds(10));
+        var before = times.FirstOrDefault(f => f.Name == "several.bin");
+        bool again = await client.StopAsync() && await client.StartAsync();
+        await Task.Delay(3000);
+        check(noted && again && await Once() && times.First(f => f.Name == "several.bin") == before && before.Size == size && before.Dir.TrimEnd('\\') == outDir && times.All(f => f.Name != "nowhere.bin"),
+            $"DL-39 when a file finished is kept over a restart of the service, once each: {string.Join("; ", times.Select(f => $"{f.Name} {f.Size}"))}");
+
+        foreach (string f in new[] { "mirrora.js", "mirrorb.js" }) File.Delete(Path.Combine(hosts, f));
+        await WaitUntilAsync(async () => (await client.HostsAsync()).All(h => h.Origin != "folder"), TimeSpan.FromSeconds(15));
+    }
+}
+#endif

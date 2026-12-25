@@ -51,6 +51,26 @@ internal sealed partial class PerformancePanel
             .Select(e => new NetworkChart.Pin(e.Time, string.IsNullOrEmpty(e.Program) ? "A program" : e.Program, e.Path, null, false, e.Title, e.Text2)).ToArray();
     }
 
+    // NET-100: marks of finished downloads. The graph does not wait for a service that is slow to answer; it is asked again a minute later.
+    const string DownloadsProgram = "pathweft-downloadd.exe";
+    FinishedDownload[] networkFinished = [];
+    DateTimeOffset networkFinishedFrom;
+    async Task<NetworkChart.Pin[]> FinishedPinsAsync(DateTimeOffset start, DateTimeOffset end, CancellationToken token)
+    {
+        if (networkApp is { } id && !string.Equals(System.IO.Path.GetFileName(networkIdentities.FirstOrDefault(i => i.Id == id)?.Path), DownloadsProgram, StringComparison.OrdinalIgnoreCase)) return [];
+        if (DateTimeOffset.UtcNow >= networkFinishedFrom)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(1));
+            var now = await DownloadsClientInstance.FinishedAsync(start, limit.Token);
+            if (token.IsCancellationRequested) return [];
+            if (now == null) networkFinishedFrom = DateTimeOffset.UtcNow.AddMinutes(1);
+            networkFinished = now ?? [];
+        }
+        return networkFinished.Where(f => f.Time >= start && f.Time <= end)
+            .Select(f => new NetworkChart.Pin(f.Time, f.Name, null, null, true, "Download finished", (f.Size > 0 ? MainWindow.Fmt(f.Size) + ", in " : "In ") + f.Dir, Download: true)).ToArray();
+    }
+
     // NET-91: what the service was told not to record.
     sealed record LeftOut(long[] Apps, bool Local);
     LeftOut networkLeftOut;

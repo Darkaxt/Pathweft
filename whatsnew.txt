@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.283 | 2026-12-25 | Download mirrors, finished downloads on the graph
+- **Several links of one file are one download.** Paste them together or add them one after another: with the same name and folder they become mirrors, and when a site no longer has the file or fails, the next one starts by itself. Sites that make you wait or show a CAPTCHA come last.
+- Links whose site tells the file's name only later are recognised then, and the extra row disappears. Two files of one name with different sizes are both kept.
+- **The network graph marks when a download finished**, in the download colour with an arrow. Click the mark for the file's name, size and time. Files finished before this version have no mark.
+- A folder that cannot be read because of an unexpected fault now shows the error instead of loading for ever.
+
 ## 1.1.282 | 2026-12-25 | Start menu blur, renames that wait, archive search
 - **Downloads over 4 GB go on after a restart.** With 1Fichier, DataNodes and other sites that give one connection they could fail with "416 Range Not Satisfiable". Press Resume on such a row: that file starts over once.
 - **The Start menu gets its blur back after a graphics driver update.** It lost its blurred background until Pathweft was started again; now each opening puts it on anew, and the panels by the clock do the same.

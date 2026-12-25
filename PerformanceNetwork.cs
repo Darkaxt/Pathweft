@@ -801,8 +801,8 @@ internal sealed partial class PerformancePanel
         for(int k=first;k<Math.Min(count,first+7);k++)
         {
             int at=k;
-            var dot=new Border{Width=24,Height=24,CornerRadius=new(12),Margin=new(2,0,2,0)};dot.SetResourceReference(Border.BackgroundProperty,"RiskCaution");
-            var glyph=new TextBlock{Text="i",FontSize=13,FontWeight=FontWeights.Bold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            var dot=new Border{Width=24,Height=24,CornerRadius=new(12),Margin=new(2,0,2,0)};dot.SetResourceReference(Border.BackgroundProperty,networkPinItems[at].Download?"Accent":"RiskCaution");
+            var glyph=new TextBlock{Text=networkPinItems[at].Download?"↓":"i",FontSize=13,FontWeight=FontWeights.Bold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
             glyph.SetResourceReference(TextBlock.ForegroundProperty,"Palette.20242A");dot.Child=glyph;
             var line=new Border{Height=2,Margin=new(5,4,5,0),CornerRadius=new(1)};if(at==networkPinIndex)line.SetResourceReference(Border.BackgroundProperty,"Accent");
             var marker=new StackPanel{Cursor=Cursors.Hand,Background=Brushes.Transparent};marker.Children.Add(dot);marker.Children.Add(line);
@@ -1043,7 +1043,7 @@ internal sealed partial class PerformancePanel
                 // NET-36: the graph and the navigator under it show the same buckets.
                 var buckets=Directed(NetworkChart.Buckets(seriesAnswer.Value,tier,start,end,gaps,5));
                 var pins=identities.Where(i=>i.FirstSeen>=start&&i.FirstSeen<=end&&(networkApp==null||i.Id==networkApp)).Select(i=>new NetworkChart.Pin(i.FirstSeen,i.Name,i.Path,i.Publisher,i.Signed))
-                    .Concat(await ChangedPinsAsync(start,end,token)).OrderBy(p=>p.Time).ToArray();
+                    .Concat(await ChangedPinsAsync(start,end,token)).Concat(await FinishedPinsAsync(start,end,token)).OrderBy(p=>p.Time).ToArray();
                 if(token.IsCancellationRequested)return;
                 foreach(var chart in new[]{networkChart,networkNavigator}){chart.Set(buckets,tier,keepView:networkZoom!=null);chart.SetPins(pins);}
             }

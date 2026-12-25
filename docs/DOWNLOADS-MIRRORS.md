@@ -23,6 +23,13 @@ Stage S260. Two requests of the owner, 2026-12-25:
 
 - Ruling: no joining by hand - the owner prefers that the downloads tell by themselves - links whose site never gives the real name download twice.
 - Ruling: names are compared before the number for a taken name is added - otherwise no two would ever be equal - none known.
+- Ruling: headers and a sign-in typed for one address do not go to another site - they were given to that site - a mirror that needs the same ones fails and the next is used.
+- Ruling: a plain link whose name the look did not give goes to the engine at once and is not joined later - only a site's link learns its name before the download starts, and asking a plain one again would be an added request - such a file may come twice.
+- Ruling: a file that goes through TorBox takes no mirrors - TorBox fetches it itself - none known.
+- Ruling: a wait goes before a CAPTCHA even when it is long, and a site whose wait brought another wait comes last - the user is asked only when nothing else is left - a long wait delays a file the user could have had by an answer.
+- Ruling: a file of less than half the size the site named counts as a page in place of the file, and only when there is another address - sites round their sizes - a file cut to more than half is kept as it was before this version.
+- Ruling: a plain download that has got mirrors is not asked through Byparr; its next mirror is - one rescue at a time - a mirror behind a browser check is passed over.
+- Ruling: links added while a download of the same name and folder is in the list become its mirrors at once; one that has finished is left alone at Add and joined only when the name is learned later - adding a known file again is the user's wish to have it again - a second, numbered file.
 
 ## Review focus
 

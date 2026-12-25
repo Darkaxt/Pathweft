@@ -263,7 +263,9 @@ internal static class S1Verification
         void Done() { if (requested && pane.Listed && pane.Dir.Equals(path, StringComparison.OrdinalIgnoreCase) && !pane.InSearch) complete.TrySetResult(); }
         void Failed(string error) => complete.TrySetException(new IOException(error));
         pane.StatsChanged += Done; pane.Error += Failed;
-        try { pane.Listed = false; requested = true; pane.Navigate(path); await complete.Task; }
+        try { pane.Listed = false; requested = true; pane.Navigate(path);
+            try { await complete.Task.WaitAsync(TimeSpan.FromMinutes(2)); }
+            catch (TimeoutException) { throw new TimeoutException($"The pane did not finish going to {path}: {pane.NavigationForVerification}"); } }
         finally { pane.StatsChanged -= Done; pane.Error -= Failed; }
     }
 
@@ -299,6 +301,7 @@ internal static class S1Verification
 public partial class PaneView
 {
     internal FileList ListForVerification => List;
+    internal string NavigationForVerification => $"at {Dir}, listed {Listed}, searching {InSearch}, turn {navVersion}, loading {loadingListing}, reads {listingReads}, rows {items?.Count}, failure shown {FolderFailurePanel.IsVisible}";
     internal Action<Exception> VerificationDragFailure;
     internal Action VerificationDragEnded;
     internal List<string> VerificationQueryEvents;

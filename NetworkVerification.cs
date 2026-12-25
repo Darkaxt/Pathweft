@@ -205,6 +205,26 @@ public partial class MainWindow
             "NET-53 grouped pins page through a strip of markers: "+pinCard);
         CaptureNetwork("1c-traffic-pins-group",performance.NetworkPinPopupForVerification.Child as FrameworkElement);
         performance.NetworkPinPopupForVerification.IsOpen=false;trafficChart.SetPins(pins);await Settle();
+        // NET-100 (owner, 2026-12-25: "add another event that represents when each file finish downloading").
+        {
+            var wasClient=performance.DownloadsClientInstance;var finishedNow=DateTimeOffset.UtcNow;
+            long Ago(double minutes)=>finishedNow.AddMinutes(-minutes).ToUnixTimeSeconds();
+            var finishedAnswer=JsonSerializer.SerializeToElement(new{finished=new[]{new{time=Ago(100),name="older.zip",size=5L,dir=@"D:\Fixture"},new{time=Ago(50),name="first.zip",size=734_003_200L,dir=@"D:\Fixture"},
+                new{time=Ago(12.3),name="second.zip",size=1_048_576L,dir=@"D:\Fixture"},new{time=Ago(12),name="third.zip",size=0L,dir=@"D:\Fixture"}}});
+            performance.DownloadsClientInstance=new DownloadsClient(Path.Combine(Path.GetTempPath(),"pathweft-finished-"+Guid.NewGuid().ToString("N"))){ResolverOverrideForVerification=(_,_)=>Task.FromResult(finishedAnswer)};
+            async Task Reload(){performance.ForgetFinishedForVerification();foreach(var range in new[]{"3 hours","1 hour"}){performance.NetworkRangeForVerification(range);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();}}
+            await Reload();
+            var places=trafficChart.PinPlacesForVerification;var finishedPlaces=places.Where(p=>p.Items[0].Download).ToArray();
+            check(finishedPlaces.Length==2&&finishedPlaces[0].Items is [{Name:"first.zip"}]&&finishedPlaces[1].Items is [{Name:"second.zip"},{Name:"third.zip"}]&&places.Any(p=>p.Items is [{Name:"The curl executable",Download:false}])
+                &&!places.Any(p=>places.Any(q=>q!=p&&q.Bounds.IntersectsWith(p.Bounds))),"NET-100 finished downloads have marks of their own at their times, close ones one with their count, clear of the network events: "+string.Join(" ",places.Select(p=>string.Join("+",p.Items.Select(i=>i.Name)))));
+            CaptureNetwork("1d-traffic-finished");
+            trafficChart.ClickPinForVerification(Array.FindIndex(places,p=>p.Items[0].Name=="first.zip"));await Settle();
+            string finishedCard=performance.NetworkPinCardForVerification;
+            check(finishedCard.Contains("|Download finished|"+MainWindow.Fmt(734_003_200)+@", in D:\Fixture|first.zip|"),"NET-100 a click opens the card with name, size and time: "+finishedCard);
+            CaptureNetwork("1e-traffic-finished-card",performance.NetworkPinPopupForVerification.Child as FrameworkElement);
+            performance.NetworkPinPopupForVerification.IsOpen=false;
+            performance.DownloadsClientInstance=wasClient;await Reload();
+        }
         // NET-73 (owner on 1.1.206: "do in the network graph what we do already in the cpu graph? Showing which process was
         // triggering most of the acitivty at a given time"): hovering a slice lists its top apps, asked on a connection of its own.
         {

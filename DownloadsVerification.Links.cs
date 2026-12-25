@@ -144,6 +144,7 @@ internal static partial class DownloadsVerification
                 if (path.StartsWith("/named/", StringComparison.Ordinal)) c.Response.AddHeader("Content-Disposition", "attachment; filename=\"from-answer.bin\"");
                 await SendFile(c, path == "/once/1/f" ? 40 * 1024 : int.MaxValue);
             }
+            else if (path.StartsWith("/half/", StringComparison.Ordinal)) { c.Response.ContentType = "application/octet-stream"; c.Response.ContentLength64 = Data.Length / 2; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(Data.AsMemory(0, Data.Length / 2)); }
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
             else if (path == "/expire/1/fresh.bin") 
             {

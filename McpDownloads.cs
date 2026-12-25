@@ -184,23 +184,25 @@ internal static partial class McpTools
 
         // DL-13: what the links lead to, looked at before anybody is asked.
         var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, list, torrent, null, cancel);
-        var files = found.Links.Where(l => l.Wanted).ToArray();
+        var wanted = found.Links.Where(l => l.Wanted).ToArray();
+        var files = ResolvedLink.Files(wanted);
         if (files.Length == 0) throw new InvalidOperationException("Nothing to download: " + (found.Links.FirstOrDefault()?.Detail ?? found.Note ?? "no links found"));
         // Without a review nothing goes through TorBox, and a page cannot bring a whole site.
-        if (direct && files.Length <= 64 && files.All(l => DownloadsAgent.IsDirectScheme(l.Url) && l.Host != null && !OnlyTorBox(l)))
-            return await DownloadAddDirectAsync(id, files, targetDir, cancel);
+        if (direct && files.Length <= 64 && wanted.All(l => DownloadsAgent.IsDirectScheme(l.Url) && l.Host != null && !OnlyTorBox(l)))
+            return await DownloadAddDirectAsync(id, wanted, targetDir, cancel);
 
         var rows = new List<string>();
         foreach (var l in files.Take(200)) rows.Add((l.Size is { } size ? MainWindow.Fmt(size) + "  " : "") + l.ShownName + "  (" + l.Url + ")" + (l.TorBox != "no" ? "  through TorBox" : ""));
         if (files.Length > 200) rows.Add($"and {files.Length - 200} more");
-        if (found.Links.Length > files.Length) rows.Add($"Left out: {found.Links.Length - files.Length} that are gone or listed twice");
+        if (wanted.Length > files.Length) rows.Add($"Mirrors, used when one of these gives no file: {wanted.Length - files.Length} at {string.Join(", ", wanted.Except(files).Select(l => l.Host).Distinct())}");
+        if (found.Links.Length > wanted.Length) rows.Add($"Left out: {found.Links.Length - wanted.Length} that are gone");
         if (found.Note != null) rows.Add(found.Note);
         if (folder != null) rows.Add("Folder: " + folder);
 
         return await DownloadReviewWrite("Add download — Pathweft", files.Length == 1 ? "Add download?" : $"Add {files.Length} downloads?", rows.ToArray(), async ct =>
         {
             if (RequireEnabledAtApply() is { } off) return off;
-            var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, files, folder, torBox: true, plain: false, readBack: true, ct);
+            var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, wanted, folder, torBox: true, plain: false, readBack: true, ct);
             return new DownloadChangeWindow.Outcome(added.State, added.Detail(named: true), new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray() });
         }, cancel);
     }
@@ -222,7 +224,7 @@ internal static partial class McpTools
             packages = found.Links.GroupBy(l => l.Package).Select(g => new
             {
                 name = g.Key,
-                files = g.Select(l => new { name = l.Name, folder = l.Folder.Length > 0 ? l.Folder : null, size = l.Size, state = l.State, host = l.Host, url = l.Url, detail = l.Detail, torbox = l.TorBox == "no" ? null : l.TorBox, duplicate = l.Mirror ? true : (bool?)null })
+                files = g.Select(l => new { name = l.Name, folder = l.Folder.Length > 0 ? l.Folder : null, size = l.Size, state = l.State, host = l.Host, url = l.Url, detail = l.Detail, torbox = l.TorBox == "no" ? null : l.TorBox, mirror = l.Mirror ? true : (bool?)null })
             })
         };
     }
