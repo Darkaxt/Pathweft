@@ -26,7 +26,7 @@ internal static class ContentIndexer
     {
         // One worker per sign-in session: whoever creates the named object runs. A semaphore, not a mutex, because
         // the work continues on pool threads; the object goes away with the last handle, also after a crash.
-        using var single = new Semaphore(0, 1, MutexName, out bool first);
+        using var single = new Semaphore(0, 1, pipe == null ? MutexName : MutexName + "." + pipe, out bool first); // a check's worker (own pipe) runs beside the installed one
         if (!first) return 0;
         try
         {
