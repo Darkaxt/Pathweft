@@ -895,7 +895,7 @@ mod tests {
     fn the_store_keeps_no_password() {
         let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Mirrors::default(), key: String::new(), size: 0, about: false, at: 0, password: Some("secret".into()) };
-        let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1 }).unwrap();
+        let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), replaced: BTreeSet::new(), hosts: 1 }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();
         assert_eq!((back.jobs[0].step, back.jobs[0].remote, back.downloads["g1"].refreshed), (Step::Adding, Some(3), true));
