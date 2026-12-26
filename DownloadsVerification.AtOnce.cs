@@ -183,7 +183,7 @@ internal static partial class DownloadsVerification
                 HiddenTrialPresentation.Prepare(wrapHost);
                 wrapHost.Show();
                 await wrapHost.Dispatcher.InvokeAsync(wrapHost.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                bool wrappedOk = false;
+                bool wrappedOk = false, besideOk = false;
                 try
                 {
                     double x = 120;
@@ -193,7 +193,8 @@ internal static partial class DownloadsVerification
                     ClickToCopy.TextPointForVerification = new Point(x, wrapped.ActualHeight * 0.75);
                     Click(wrapped, 1);
                     bool line2EmptyIgnored = copied.Count == 3;
-                    wrappedOk = line1Copied && line2EmptyIgnored;
+                    wrappedOk = line1Copied;
+                    besideOk = line2EmptyIgnored;
                 }
                 finally
                 {
@@ -201,8 +202,8 @@ internal static partial class DownloadsVerification
                     wrapHost.Close();
                 }
 
-                check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce && dragBackIgnored && wrappedOk,
-                    $"DL-50 text click copies full value, empty space, Ctrl+click, drag-and-return and wrapped trailing space do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce}, {dragBackIgnored}, {wrappedOk})");
+                check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce && dragBackIgnored && wrappedOk && besideOk,
+                    $"DL-50 text click copies full value, empty space, Ctrl+click, drag-and-return and wrapped trailing space do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce}, {dragBackIgnored}, {wrappedOk}, {besideOk})");
             }
             else
             {

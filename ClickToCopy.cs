@@ -108,7 +108,12 @@ internal sealed class ClickToCopy
         if (TextPointForVerification is { } p) point = p;
         else if (TextXForVerification is { } x) point = new Point(x, text.ActualHeight / 2);
 #endif
-        if (text.GetPositionFromPoint(point, false) != null) return true;
+        // The nearest character edge: WPF's own hit test also answers for the blank rest of a line.
+        if (text.GetPositionFromPoint(point, true) is { } near)
+        {
+            var edge = near.GetCharacterRect(near.LogicalDirection);
+            if (!edge.IsEmpty && Math.Abs(point.X - edge.X) <= text.FontSize && point.Y >= edge.Top - 1 && point.Y <= edge.Bottom + 1) return true;
+        }
         if (text.TextTrimming != TextTrimming.None && text.TextWrapping == TextWrapping.NoWrap
             && point.X >= 0 && point.X <= text.ActualWidth && point.Y >= 0 && point.Y <= text.ActualHeight)
         {
