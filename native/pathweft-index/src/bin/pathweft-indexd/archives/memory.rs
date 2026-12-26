@@ -2,6 +2,7 @@
 
 use super::entries::{Item, Sum};
 use crate::content::same;
+use pathweft_index::protocol::Stamp;
 use pathweft_index::query::{self, entry, Access, ArchiveDetails, ArchiveInfo, ArchiveView, Outcome, StoreRef, Unknown, ARCHIVE_SLOT};
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 use std::collections::{HashMap, HashSet};
@@ -49,7 +50,7 @@ impl Mem {
         }
     }
 
-    pub(super) fn insert(&mut self, id: i64, path: &str, items: &[Item]) {
+    pub(super) fn insert(&mut self, id: i64, path: &str, read: Option<Stamp>, items: &[Item]) {
         self.remove(id);
         if items.is_empty() {
             return;
@@ -109,7 +110,7 @@ impl Mem {
             }
         }
         drop(s);
-        let info = Some(ArchiveInfo { id, path: path.to_string(), rec }); // a key is also its record
+        let info = Some(ArchiveInfo { id, path: path.to_string(), read, rec }); // a key is also its record
         if at as usize == self.list.len() {
             self.list.push(info);
         } else {
