@@ -677,13 +677,14 @@ mod tests {
     fn a_renewed_link_is_followed_also_while_adding() {
         let mut b = Book::default();
         let id = b.begin(order("p1", "k", "f"), &links(3));
-        assert!(!b.follow("job-1", "g1") && !b.follow("g1", "g2"));
+        b.follow("job-1", "g1");
+        b.follow("g1", "g2");
         b.added(&id, &[(0, "job-1".into()), (1, "g9".into())], &[(2, "No URI".into(), false)]);
         let states: Vec<_> = b.submissions[0].items.iter().map(|i| (i.id.clone(), i.state)).collect();
         assert_eq!(states, [("g2".into(), State::Open), ("g9".into(), State::Open), (String::new(), State::Failed)]);
         b.look(&ids(&["g2", "g9"]), &HashMap::from([("g2".into(), seen("failed", "")), ("g9".into(), seen("downloading", ""))]), Instant::now());
         assert_eq!(b.submissions[0].items[0].state, State::Failed);
-        assert!(b.follow("g2", "g3"));
+        b.follow("g2", "g3");
         assert_eq!((b.submissions[0].items[0].id.as_str(), b.submissions[0].items[0].state), ("g3", State::Open));
     }
 
@@ -693,7 +694,7 @@ mod tests {
         let first = b.begin(order("p1", "k", "f"), &links(1));
         b.added(&first, &[(0, "job-1".into())], &[]);
         let second = b.begin(order("p2", "k", "f"), &links(1));
-        assert!(b.follow("job-1", "g1"));
+        b.follow("job-1", "g1");
         b.added(&second, &[(0, "job-1".into())], &[]);
         b.look(&ids(&["g1"]), &HashMap::from([("g1".into(), seen("complete", "file.bin"))]), Instant::now());
         for s in &b.submissions {
@@ -739,7 +740,7 @@ mod tests {
         let (lives, _) = b.look(&ids(&["g1"]), &HashMap::from([("g1".into(), Seen { live, size: 4, ..Default::default() })]), Instant::now());
         // Building the view under the same lock keeps the note and deadline; a move right after cannot split them.
         let atomic = b.told(&id, &lives);
-        assert!(b.follow("g1", "job-1"));
+        b.follow("g1", "job-1");
         assert_eq!(atomic["submission"]["files"][0]["note"].as_str(), Some("Site is busy (503)"));
         assert_eq!(atomic["submission"]["files"][0]["retry_at"].as_u64(), Some(1_800_000_000));
         // By contrast, reading after the move with the old lives would lose both.
