@@ -1,16 +1,11 @@
-//! Preserve which size numbers in a script listing came from formatted labels.
+//! Read per-entry size precision carried by script listing files from `pw.size`.
 
-use serde_json::{Value, json};
-use std::collections::HashSet;
+use crate::resolver::text::SizePrecision;
+use serde_json::{Map, Value};
 
-pub(super) fn mark(listing: &mut Value, rounded: &HashSet<u64>) {
-    if let Some(files) = listing.get_mut("files").and_then(Value::as_array_mut) {
-        for file in files.iter_mut().filter_map(Value::as_object_mut) {
-            if file.get("size").and_then(Value::as_u64).is_some_and(|size| rounded.contains(&size)) {
-                file.insert("about".into(), json!(true));
-            } else {
-                file.remove("about");
-            }
-        }
-    }
+pub(super) fn from_json(file: &Map<String, Value>) -> Option<SizePrecision> {
+    let p = file.get("sizePrecision")?.as_object()?;
+    let power = u8::try_from(p.get("power")?.as_u64()?).ok()?;
+    let decimals = u8::try_from(p.get("decimals")?.as_u64()?).ok()?;
+    (power > 0).then_some(SizePrecision { power, decimals })
 }
