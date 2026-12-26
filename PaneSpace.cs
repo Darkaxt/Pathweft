@@ -94,6 +94,7 @@ public partial class PaneView
     internal Func<Task> SpaceAdmission;
     Task spaceTransition=Task.CompletedTask;
     GridViewColumn spaceNameColumn;
+    GridViewColumn[] spaceFixed;
     internal async Task ToggleSpaceAsync()
     {
         if(space!=null){await EndSpaceAsync();return;}
@@ -141,12 +142,10 @@ public partial class PaneView
     {
         List.ItemsSource=null;List.View=null;List.ClearValue(ItemsControl.ItemTemplateProperty);List.ClearValue(ItemsControl.ItemsPanelProperty);List.ClearValue(ItemsControl.ItemContainerStyleProperty);
         var grid=new GridView{AllowsColumnReorder=false};
-        spaceNameColumn=new GridViewColumn{Header="Name",CellTemplate=(DataTemplate)FindResource("SpaceNameCell"),Width=Math.Max(170,List.ActualWidth-360)};
-        grid.Columns.Add(spaceNameColumn);
-        grid.Columns.Add(new GridViewColumn{Header="Space used",CellTemplate=(DataTemplate)FindResource("SpaceSizeCell"),Width=100});
-        grid.Columns.Add(new GridViewColumn{Header="Of this folder",CellTemplate=(DataTemplate)FindResource("SpaceUsageCell"),Width=130});
-        grid.Columns.Add(new GridViewColumn{Header="Status",CellTemplate=(DataTemplate)FindResource("SpaceStatusCell"),Width=115});
-        List.View=grid;AttachSpaceColumns(grid);ScrollViewer.SetVerticalScrollBarVisibility(List,ScrollBarVisibility.Auto);ScrollViewer.SetHorizontalScrollBarVisibility(List,ScrollBarVisibility.Auto);
+        spaceNameColumn=SpaceColumn("Name","SpaceNameCell",Math.Max(170,List.ActualWidth-360));
+        spaceFixed=new[]{SpaceColumn("Space used","SpaceSizeCell",100),SpaceColumn("Of this folder","SpaceUsageCell",130),SpaceColumn("Status","SpaceStatusCell",115)};
+        grid.Columns.Add(spaceNameColumn);foreach(var column in spaceFixed)grid.Columns.Add(column);
+        List.View=grid;AttachSpaceColumns(grid);FitName();ScrollViewer.SetVerticalScrollBarVisibility(List,ScrollBarVisibility.Auto);ScrollViewer.SetHorizontalScrollBarVisibility(List,ScrollBarVisibility.Auto);
         items=current.Visible;view=new ListCollectionView((IList)current.Visible);List.ItemsSource=view;
         NameEdge.Visibility=Visibility.Collapsed;ViewButton.ToolTip="Space analysis · toggle Analyze space to restore the previous view";
         List.PreviewKeyDown+=SpaceKey;List.Focus();UpdateSpaceFooter();StatsChanged?.Invoke();

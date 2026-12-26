@@ -31,6 +31,19 @@ static class RenameWaits
         : path.StartsWith(@"\\", StringComparison.Ordinal) ? "the network share" : "drive " + Path.GetPathRoot(path).TrimEnd('\\');
 }
 
+public partial class MainWindow
+{
+    readonly List<string> waitTexts = new();
+
+    /// The status line says what waits for its drive. With several, the newest; when that one ends, the newest still waiting.
+    void SayWaiting(string text) { waitTexts.Add(text); Status.Text = text; }
+    void EndWaiting(string text)
+    {
+        waitTexts.Remove(text);
+        if (Status.Text == text) Status.Text = waitTexts.LastOrDefault() ?? "";
+    }
+}
+
 public partial class Entry
 {
     string newName;

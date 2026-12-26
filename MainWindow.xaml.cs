@@ -1595,11 +1595,11 @@ public partial class MainWindow : Window
         else
         {
             string waits = $"{what}: waiting for {RenameWaits.Drive(path)}…";
-            Status.Text = waits;
+            SayWaiting(waits);
             if (newName != null) RenameWaits.Begin(path, newName, Left.Items.Concat(Right.Items));
             await Task.WhenAny(work);
             if (newName != null) RenameWaits.End(path, work.IsCompletedSuccessfully, Left.Items.Concat(Right.Items));
-            if (Status.Text == waits) Status.Text = "";
+            EndWaiting(waits);
         }
         return Run(() => work.GetAwaiter().GetResult());
     }

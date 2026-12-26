@@ -241,6 +241,31 @@ public partial class PaneView
     }
 
     // ---- the space analyzer's grid: Name, Space used, Of this folder and Status stay; the chosen columns follow ----
+    static string SpaceNameWidth=>WidthKey(ColumnCatalog.Space,"Name");
+    /// One of the four built-in columns: sized, fitted and kept like any other, under the analyzer's own names (COLS-10).
+    GridViewColumn SpaceColumn(string name,string cell,double width)
+    {
+        string key=WidthKey(ColumnCatalog.Space,name);
+        var column=new GridViewColumn{Header=name,CellTemplate=(DataTemplate)FindResource(cell),Width=Settings.ColumnWidths.GetValueOrDefault(key,width)};
+        // the column's own event: these columns are made anew for each analysis, and a descriptor would keep every one of them
+        ((System.ComponentModel.INotifyPropertyChanged)column).PropertyChanged+=(_,e)=>
+        {
+            if(e.PropertyName!=nameof(GridViewColumn.Width)||List.View!=spaceGrid)return;
+            if(FitsNow(column)){FitColumns(new[]{column});return;}
+            if(applyingColumns||fittingColumns||double.IsNaN(column.Width))return;
+            Settings.ColumnWidths[key]=column.Width;
+            if(column!=spaceNameColumn&&!ResizingColumn)FitName();
+        };
+        return column;
+    }
+    /// Name takes what the other three built-in columns leave, until it is sized.
+    void FitSpaceName()
+    {
+        if(spaceNameColumn==null||spaceFixed==null||Settings.ColumnWidths.ContainsKey(SpaceNameWidth))return;
+        bool outer=applyingColumns;applyingColumns=true;
+        try{spaceNameColumn.Width=Math.Max(170,List.ActualWidth-20-spaceFixed.Sum(c=>double.IsNaN(c.Width)?c.ActualWidth:c.Width));}
+        finally{applyingColumns=outer;}
+    }
     void AttachSpaceColumns(GridView grid)
     {
         spaceGrid=grid;spaceColumns.Clear(); // a new grid each analysis: its columns are its own
@@ -288,7 +313,7 @@ public partial class PaneView
         var column=(menu.PlacementTarget as GridViewColumnHeader)?.Column;
         menu.Items.Add(MainWindow.Item("Size column to fit","","",()=>FitColumns(new[]{column}),column!=null));
         menu.Items.Add(MainWindow.Item("Size all columns to fit","","",()=>FitColumns(grid?.Columns.ToArray()??Array.Empty<GridViewColumn>()),grid!=null));
-        if(kind!=ColumnCatalog.Space)menu.Items.Add(Check("Name fills the pane",NameFills,()=>NameFills=!NameFills));
+        menu.Items.Add(Check("Name fills the pane",NameFills,()=>NameFills=!NameFills));
         menu.Items.Add(new Separator());
         var shown=ShownColumns;
         menu.Items.Add(Check("Name",true,null,enabled:false));
@@ -350,8 +375,13 @@ public partial class PaneView
     /// Name takes what the other columns leave, until it is sized.
     internal bool NameFills
     {
-        get=>!Settings.ColumnWidths.ContainsKey("Name");
-        set{if(value)Settings.ColumnWidths.Remove("Name");else Settings.ColumnWidths["Name"]=NameColumn.ActualWidth;FitName();}
+        get=>!Settings.ColumnWidths.ContainsKey(SpaceAnalyzing?SpaceNameWidth:"Name");
+        set
+        {
+            var (key,column)=SpaceAnalyzing?(SpaceNameWidth,spaceNameColumn):("Name",NameColumn);
+            if(value)Settings.ColumnWidths.Remove(key);else Settings.ColumnWidths[key]=column.ActualWidth;
+            FitName();
+        }
     }
 
     // ---- HASH-02/03: what this pane asks the queue for ----

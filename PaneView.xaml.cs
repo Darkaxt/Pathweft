@@ -1902,7 +1902,7 @@ public partial class PaneView : UserControl
 
     void FitName()
     {
-        if(SpaceAnalyzing){if(spaceNameColumn!=null)spaceNameColumn.Width=Math.Max(170,List.ActualWidth-365);return;}
+        if(SpaceAnalyzing){FitSpaceName();return;}
         // gutter: a strip of empty space kept right of the last column, to click on (see RowAt)
         if (Settings.ColumnWidths.ContainsKey("Name")) return; // dragged by the user: theirs, not the pane's
         const double scrollbar = 14, padding = 14;

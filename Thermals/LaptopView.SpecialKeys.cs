@@ -97,7 +97,7 @@ internal sealed partial class LaptopView
         specialKeysOn.IsChecked = store.On;
         if (!store.On) discoverCancel?.Cancel();
         specialKeysList.Visibility = addSpecialKeyBtn.Visibility = store.On ? Visibility.Visible : Visibility.Collapsed;
-        _ = Task.Run(SpecialKeys.OtherProgram).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+        _ = Task.Run(() => SpecialKeys.OtherProgram()).ContinueWith(t => Dispatcher.BeginInvoke(() =>
         {
             string other = t.Status == TaskStatus.RanToCompletion ? t.Result : null;
             specialKeysOtherNote.Text = other + " is running; Pathweft leaves special keys alone while it runs.";
