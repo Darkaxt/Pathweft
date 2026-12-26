@@ -4,7 +4,7 @@ const xfs = use("xfs");
 host(xfs.create({
   id: "filekeeper",
   name: "FileKeeper",
-  version: 1,
+  version: 2,
   // JDownloader only lists filekeeper.net; filekeeper.io is included as requested by the owner.
   domains: ["filekeeper.net", "filekeeper.io"],
 

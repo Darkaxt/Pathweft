@@ -77,7 +77,7 @@ const SITES = [
 host(family({
   id: "yetishare",
   name: "YetiShare sites",
-  version: 1,
+  version: 2,
   create: yeti.create,
   sites: SITES,
   rules: [rules],

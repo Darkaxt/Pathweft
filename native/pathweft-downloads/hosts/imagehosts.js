@@ -4,7 +4,7 @@ const { family } = use("family");
 host(family({
   id: "imagehosts",
   name: "Image hosts",
-  version: 1,
+  version: 2,
   create: site => site,
   rules: [use("imagehosts-rules-1")],
   sites: [

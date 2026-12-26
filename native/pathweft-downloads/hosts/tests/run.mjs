@@ -51,7 +51,7 @@ async function run(file, test) {
     for (const [k, v] of Object.entries(next.sent ?? {})) if (Object.entries(o.headers ?? {}).find(h => h[0].toLowerCase() === k.toLowerCase())?.[1] !== v) throw new Error(`header ${k} is not ${v}`);
     Object.assign(jar[parse(address).host] ??= {}, next.setCookies);
     const status = next.status ?? 200;
-    return { status, ok: status >= 200 && status < 300, gone: status === 404 || status === 410, url: next.finalUrl ?? address, headers: next.headers ?? {}, text: next.text ?? "" };
+    return { status, ok: status >= 200 && status < 300, gone: status === 404 || status === 410, url: next.finalUrl ?? address, headers: next.headers ?? {}, file: next.file, text: next.text ?? "" };
   };
   const only = what => { if (test.call !== "direct") throw new Error(`pw.${what} outside direct`); };
   const pw = {

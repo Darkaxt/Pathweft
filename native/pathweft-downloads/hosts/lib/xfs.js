@@ -357,7 +357,7 @@ function checkErrors(res, isPremiumFn) {
 }
 
 function isDirectDownloadResponse(res) {
-  if (res.file) return true;
+  if (typeof res.file === "boolean") return res.file;
   const cd = res.headers?.["content-disposition"] ?? "";
   if (/attachment/i.test(cd)) return true;
   const ct = (res.headers?.["content-type"] ?? "").toLowerCase();

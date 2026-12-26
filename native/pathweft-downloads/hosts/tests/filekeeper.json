@@ -249,5 +249,39 @@
       "kind": "error",
       "text": "FileKeeper sent the file as the answer to its form, and Pathweft downloads files only from an address of their own"
     }
+  },
+  {
+    "name": "a same-address binary-typed form page can give the download link",
+    "call": "direct",
+    "url": "https://filekeeper.io/abc123def456",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.io/abc123def456",
+        "status": 200,
+        "text": "<form name=\"F1\" method=\"POST\"><input type=\"hidden\" name=\"op\" value=\"download2\"><input type=\"hidden\" name=\"id\" value=\"abc123def456\"><input type=\"hidden\" name=\"rand\" value=\"r99\"><input type=\"hidden\" name=\"method_free\" value=\"Free\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://filekeeper.io/abc123def456",
+        "form": {
+          "op": "download2",
+          "id": "abc123def456",
+          "rand": "r99"
+        },
+        "status": 200,
+        "text": "<a href=\"https://dl1.filekeeper.net/d/tok123/sample-pack.zip\">Direct Download Link</a>",
+        "headers": {
+          "content-type": "application/octet-stream"
+        },
+        "file": false
+      }
+    ],
+    "waits": [],
+    "captchas": [],
+    "result": {
+      "url": "https://dl1.filekeeper.net/d/tok123/sample-pack.zip",
+      "connections": 1
+    }
   }
 ]
