@@ -257,8 +257,6 @@ internal sealed class SensorReader : IDisposable
         var card = gpu != null && !asleep.Contains(gpu) ? gpu : null;
         var gpuSensors = selected >= 0 ? lists[selected] : new List<TempSensor>();
         var gpuTemp = card == null ? null : CardTemp(gpuSensors);
-        // THRM MaxPlausibleGpuPowerWatts: a laptop card waking from D3cold can report a power far above what it can draw.
-        float maxGpuPower = card?.Name?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 250 : 2000;
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
         var cpuTemp = temps.FirstOrDefault(s => Named(s, "Core (Tctl/Tdie)"))
             ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
@@ -302,7 +300,7 @@ internal sealed class SensorReader : IDisposable
             GpuLoad = Find(card, SensorType.Load, "GPU Core", "GPU Total"),
             GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
                 Sensors(card).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue))
-                is float watts && watts <= maxGpuPower ? watts : null,
+                is float watts && PartSensors.PlausibleWatts(watts, card?.Name) ? watts : null,
             GpuClock = Find(card, SensorType.Clock, "GPU Core"),
             GpuMemClock = Find(card, SensorType.Clock, "GPU Memory"),
             GpuMemTemp = Find(card, SensorType.Temperature, "GPU Memory Junction"),
