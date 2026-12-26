@@ -415,7 +415,11 @@ impl Links {
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
+            // Nor is one judged whose new id is not written down yet: it may run under that (#493).
             ids.retain(|id| {
+                if s.moving.contains_key(id) && !seen.contains_key(id) {
+                    return false;
+                }
                 if seen.contains_key(id) || id.starts_with("job-") || s.replaced.contains(id) {
                     return true;
                 }
@@ -632,6 +636,21 @@ mod tests {
 
     fn seen(state: &'static str, path: &str) -> Seen {
         Seen { live: Live { state, ..Default::default() }, path: path.into(), size: 4, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_not_missing_while_its_move_is_open() {
+        use super::super::replacement::tests::{mock_rpc, test_links};
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let sub = l.programs.with_file("a");
+        l.store().moving.insert("a".into(), super::super::Moving { to: "b".into(), since: 1 });
+        let missing = || l.programs.book().submissions[0].items[0].missing.is_some();
+        assert_eq!(l.program_status(&sub).await.unwrap()["submission"]["state"], "waiting");
+        assert!(!missing());
+        l.store().moving.clear();
+        l.program_status(&sub).await.unwrap();
+        assert!(missing());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

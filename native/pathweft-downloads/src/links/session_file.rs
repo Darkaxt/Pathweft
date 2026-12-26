@@ -1,6 +1,6 @@
 //! Filters aria2's session.txt against links.json before the engine starts (#463).
 //! Drops entries whose GID is already in `replaced`, and for `moving` {old: to} drops `old`
-//! only when `to` is present in the session file as well or has finished (#492). A download whose hand-over was cut short after its finish was noted goes too (#485).
+//! only when `to` is present in the session file as well or has finished (#492); then `to` goes too, unless it is a torrent, which goes on seeding. A download whose hand-over was cut short after its finish was noted goes too (#485).
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -70,16 +70,22 @@ fn filter_once(downloads_dir: &Path) -> Result<(), String> {
     let Ok(mut pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
     // Only these: a torrent that still seeds is noted as finished as well and goes on.
     let adding: Vec<String> = pending.jobs.into_iter().filter(|j| j.step == super::Step::Adding && !j.gid.is_empty()).map(|j| j.gid).collect();
+    // The engine reads nothing from a file that is no text.
+    let Ok(session_raw) = String::from_utf8(session_raw) else { return Ok(()) };
     if !adding.is_empty() || !pending.moving.is_empty() {
         let finished = super::finished::saved_ids(downloads_dir)?;
         pending.replaced.extend(adding.into_iter().filter(|g| finished.contains(g)));
-        pending.replaced.extend(pending.moving.iter().filter(|(_, m)| finished.contains(&m.to)).map(|(old, _)| old.clone()));
+        let files: HashSet<String> = split_blocks(&session_raw).into_iter().filter(|b| is_web(b)).filter_map(block_gid).collect();
+        for (old, m) in pending.moving.iter().filter(|(_, m)| finished.contains(&m.to)) {
+            pending.replaced.insert(old.clone());
+            if files.contains(&m.to.to_ascii_lowercase()) {
+                pending.replaced.insert(m.to.clone());
+            }
+        }
     }
     if pending.replaced.is_empty() && pending.moving.is_empty() {
         return Ok(());
     }
-    // The engine reads nothing from a file that is no text.
-    let Ok(session_raw) = String::from_utf8(session_raw) else { return Ok(()) };
     let Some(filtered) = filter_session_text(&session_raw, &pending.replaced, &pending.moving) else {
         return Ok(());
     };
@@ -170,6 +176,12 @@ fn split_blocks(text: &str) -> Vec<&str> {
         blocks.push(text[s..end].trim_end_matches(['\r', '\n']));
     }
     blocks
+}
+
+/// A plain file from the web: a torrent has its magnet link or its own file there.
+fn is_web(block: &str) -> bool {
+    let first = block.trim_start().to_ascii_lowercase();
+    ["http://", "https://", "ftp://", "sftp://"].iter().any(|s| first.starts_with(s))
 }
 
 /// Extracts the 16-hex-digit GID (lowercased) from a session block, if present.
@@ -263,6 +275,23 @@ unparseable block without gid
         let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
         assert!(!after.contains("0000010000000001") && !after.contains("0000010000000004"), "{after}");
         assert!(after.contains("0000010000000002") && after.contains("0000010000000003"), "{after}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn both_ids_of_a_move_that_finished_go_but_a_seeding_torrent_stays() {
+        let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let magnet = |gid: &str| format!("\nmagnet:?xt=urn:btih:00\n GID={gid}\n");
+        std::fs::write(dir.join("session.txt"), format!("{SAMPLE}{}{}", magnet("0000010000000006"), magnet("0000010000000007"))).unwrap();
+        std::fs::write(dir.join("links.json"), r#"{"moving":{"0000010000000002":{"to":"0000010000000003"},"0000010000000006":{"to":"0000010000000007"}}}"#).unwrap();
+        let done = |gid: &str| serde_json::json!({ "time": 1, "name": "f", "size": 1, "dir": "D:/Out", "gid": gid });
+        std::fs::write(dir.join("finished.json"), serde_json::json!([done("0000010000000003"), done("0000010000000007")]).to_string()).unwrap();
+        filter_session(&dir).unwrap();
+        let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
+        for (gid, there) in [("1", true), ("2", false), ("3", false), ("6", false), ("7", true)] {
+            assert_eq!(after.contains(&format!("000001000000000{gid}")), there, "{gid}: {after}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

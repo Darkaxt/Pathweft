@@ -1,7 +1,7 @@
 //! A stopped engine row has one replacement owner until the queue is durable.
 
-use super::mirrors::folder_and_name;
-use super::engine::done;
+use super::mirrors::{folder_and_name, site_name};
+use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Store, now, plain_error};
 use crate::rpc_client::{CallError, RpcClient};
 use serde_json::{Map, Value, json};
@@ -128,7 +128,11 @@ impl Links {
                 Err(CallError::Rejected(e)) if not_there(&e) => Value::Null,
                 Err(_) => return,
             };
-            if !noted && d["status"] == "complete" && !self.store().page_in_move(to, done(&d)) {
+            let complete = d["status"] == "complete";
+            if complete && self.store().page_in_move(to, done(&d)) {
+                return self.page_moved(to, &d).await;
+            }
+            if !noted && complete {
                 if !self.keep_finish(&d) {
                     return;
                 }
@@ -148,6 +152,19 @@ impl Links {
         }
         self.share_owned();
         self.drop_result(gid).await;
+    }
+
+    /// The new row brought a page: its next address takes over from both rows in one step, as neither is in the engine's saved list as one
+    /// that still has to run (#494). What cannot be read or saved now is tried again with the next round.
+    async fn page_moved(&self, to: &str, d: &Value) {
+        let (Some((dir, name)), Ok(options)) = (folder_and_name(d), self.kept_options(to).await) else { return };
+        let next = |h: &mut Handed| {
+            h.mirrors.ended(format!("{}: {NOT_THE_FILE}", site_name(&h.source)));
+            Next::BadPage(h.mirrors.next(now()))
+        };
+        if let Err(e) = self.replace_row(to, 0, &dir, &name, options, Some(d), next).await {
+            tracing::warn!("{e}");
+        }
     }
 
     fn not_moved(&self, gid: &str) {
@@ -218,20 +235,29 @@ impl Links {
         self.replace_row(gid, had, dir, name, options, None, next).await
     }
 
-    /// `page` is the engine's row when it brought a page in the file's place.
+    /// `page` is the engine's row when it brought a page in the file's place. A row that is still being moved to `gid` goes with it.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn replace_row(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, page: Option<&Value>, next: impl FnOnce(&mut Handed) -> Next + Send) -> Result<String, String> {
         let page = page.map(|d| (d, options.clone()));
         let id = super::new_id();
         let mut failed = false;
+        let from;
         {
             let mut s = self.store();
+            from = s.moving.iter().find(|(_, m)| m.to == gid).map(|(old, _)| old.clone());
             let make = |mut h: Handed| {
                 let next = next(&mut h);
                 failed = matches!(next, Next::BadPage(None));
                 job_for(id.clone(), h, had, dir, name, options, next)
             };
-            self.change_id(&mut s, gid, &id, |s| s.replace_handed(gid, make))?;
+            let change = |s: &mut Store| {
+                if let Some(from) = &from {
+                    s.commit_move(from, gid);
+                }
+                s.replace_handed(gid, make)
+            };
+            self.change_id(&mut s, from.as_deref().unwrap_or(gid), &id, change)?;
+            s.note_moved(gid, &id);
             if let Some((d, before)) = &page {
                 self.clear_page(&mut s, &id, &dir.join(name), d, before);
             }
@@ -241,6 +267,9 @@ impl Links {
         }
         self.share_owned();
         self.drop_result(gid).await;
+        if let Some(from) = &from {
+            self.drop_result(from).await;
+        }
         self.wake_all();
         Ok(id)
     }
@@ -545,6 +574,30 @@ pub(super) mod tests {
         assert!(s.moving.is_empty() && s.downloads.contains_key("new") && !s.downloads.contains_key("old"));
         drop(s);
         assert_eq!(links.program_status(&sub).await.map(|v| v["submission"]["state"].clone()), Ok(json!("complete")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_came_before_the_move_was_closed_goes_on_with_the_next_mirror() {
+        let rpc = mock_rpc(|method, _| match method {
+            "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": { "gid": "new", "status": "complete", "completedLength": "5", "totalLength": "5", "files": [{ "path": "D:/nowhere/f" }] } }),
+            // Taken away only later: what is saved must be enough without that.
+            "aria2.removeDownloadResult" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "Busy" } }),
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
+        }).await;
+        let (links, dir) = test_links(rpc);
+        links.programs.with_file("old");
+        *links.store() = serde_json::from_value(json!({ "moving": { "old": { "to": "new", "since": 1 } }, "downloads": { "old": {
+            "source": { "kind": "direct", "url": "https://a.example/f" }, "size": 100, "refreshed": true,
+            "mirrors": { "at": 0, "list": [{ "source": { "kind": "direct", "url": "https://a.example/f" } }, { "source": { "kind": "direct", "url": "https://b.example/f" } }] }
+        } } })).unwrap();
+        links.finish_move("old", "new").await;
+        let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
+        assert!(saved.moving.is_empty() && saved.downloads.is_empty() && saved.replaced.contains("old") && saved.replaced.contains("new"));
+        let j = &saved.jobs[0];
+        assert!(j.step == super::super::Step::Waiting && matches!(&j.work, super::super::Work::File { source: super::super::Source::Direct { url, .. } } if url == "https://b.example/f"));
+        assert_eq!((links.programs.file_id(), links.finished.has("new")), (j.id.clone(), Ok(false)));
+        assert!(["old", "new"].iter().all(|g| links.store().moved[*g].0 == j.id));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
