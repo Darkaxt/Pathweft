@@ -2,7 +2,7 @@
 //! of TorBox waits here as a job, because its direct link expires: the link is asked for when the engine has a free place.
 //! One task owns the state in links.json; the service's other parts talk to it through `Links`.
 
-use crate::modules::{OwnedGids, write_json_atomic};
+use crate::modules::OwnedGids;
 use crate::resolver::web::{Clients, RealWeb};
 use crate::resolver::{TorBoxScope, host_for, text};
 use crate::rpc_client::{CallError, RpcClient};
@@ -325,7 +325,6 @@ impl Links {
             None => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
-        store.split_headers();
         let migrated = store.migrate_failure_episodes();
         let again = store.newer_hosts(crate::resolver::ext::load::current_revision(downloads_dir));
         if again > 0 {
@@ -356,7 +355,7 @@ impl Links {
     }
 
     fn save(&self) -> Result<(), String> {
-        let r = write_json_atomic(&self.dir.join("links.json"), &*self.store());
+        let r = self.write(&mut self.store());
         if let Err(e) = &r {
             tracing::warn!("{e}");
         }
@@ -603,7 +602,7 @@ impl Links {
         if changed.is_empty() {
             return Ok(0);
         }
-        if let Err(e) = self.write(&s) {
+        if let Err(e) = self.write(&mut s) {
             tracing::warn!("{e}");
             s.jobs = before;
             return Err("The list of downloads could not be saved, so nothing was changed".into());

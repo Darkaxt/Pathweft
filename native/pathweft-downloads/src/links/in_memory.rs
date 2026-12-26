@@ -13,14 +13,16 @@ fn lets_in(line: &str) -> bool {
     ["cookie", "auth", "token", "csrf", "xsrf", "session", "key"].iter().any(|part| name.contains(part))
 }
 
-/// The options as the engine tells them, ready for a list that is saved.
+/// The options as the engine tells them, ready for a list that is saved. What is apart already stays so.
 pub(super) fn split(mut o: Map<String, Value>) -> Map<String, Value> {
     let (kept, open): (Vec<_>, Vec<_>) = lines(o.remove("header")).into_iter().partition(|l| lets_in(l));
     if !open.is_empty() {
         o.insert("header".into(), json!(open));
     }
     if !kept.is_empty() {
-        o.insert(KEPT.into(), json!(kept));
+        let mut all = lines(o.remove(KEPT));
+        all.extend(kept);
+        o.insert(KEPT.into(), json!(all));
     }
     o
 }

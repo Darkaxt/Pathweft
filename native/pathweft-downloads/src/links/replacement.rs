@@ -66,6 +66,18 @@ pub(super) struct Row {
     url: Option<String>,
 }
 
+impl Row {
+    /// The options of a new start. Something whole under its name, with no word of what it is, is neither gone on with nor written over.
+    fn anew(&self) -> Map<String, Value> {
+        let mut options = self.options.clone();
+        let file = self.dir.join(&self.name);
+        if !self.name.is_empty() && file.exists() && !file.with_file_name(format!("{}.aria2", self.name)).exists() {
+            options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
+        }
+        options
+    }
+}
+
 pub(super) struct Replacement<'a> {
     links: &'a Links,
     gid: &'a str,
@@ -93,8 +105,10 @@ impl Links {
         let _ = LINKS.set(Arc::downgrade(self));
     }
 
-    pub(super) fn write(&self, s: &Store) -> Result<(), String> {
-        crate::modules::write_json_atomic(&self.dir.join("links.json"), s)
+    /// The one way the list gets on the disk.
+    pub(super) fn write(&self, s: &mut Store) -> Result<(), String> {
+        s.split_headers();
+        crate::modules::write_json_atomic(&self.dir.join("links.json"), &*s)
     }
 
     /// Module replacement under one reservation: revalidates the old row is still failed before adding (#413).
@@ -105,19 +119,24 @@ impl Links {
         let Some(d) = self.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == "error") else {
             return Err(CallError::Rejected("This download goes on already".into()));
         };
-        self.move_in_engine(gid, &d, uris, options).await
+        // The sign-in is the one kept for the site, not the link's own: started again the link meets the same 401 and gets it again (#501).
+        let own: Map<String, Value> = options.iter().filter(|(k, _)| !matches!(k.as_str(), "http-user" | "ftp-user")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        self.move_with(gid, self.row_of(gid, &d, uris, &own), uris, options).await
     }
 
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
     pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
+        self.move_with(gid, self.row_of(gid, d, uris, options), uris, options).await
+    }
+
+    async fn move_with(&self, gid: &str, row: Option<Row>, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let to = engine_id();
-        let row = self.row_of(gid, d, uris, options);
         let mut options = super::in_memory::whole(options.clone());
         options.insert("gid".into(), json!(to));
         {
             let mut s = self.store();
             s.moving.insert(gid.into(), Moving { to: to.clone(), since: now(), row });
-            if let Err(e) = self.write(&s) {
+            if let Err(e) = self.write(&mut s) {
                 s.moving.remove(gid);
                 return Err(CallError::Rejected(e));
             }
@@ -155,6 +174,24 @@ impl Links {
         Some(Row { dir, name, options: super::in_memory::split(super::in_memory::whole(own)), size, url })
     }
 
+    /// The same for a plain link of the engine's own: it is added once more under the id the open move has for it, so Byparr and the site
+    /// sign-ins go on looking after it (#501). False when it is another kind, or the engine refuses it: then it is shown as a waiting one.
+    async fn added_again(&self, gid: &str, m: &Moving) -> bool {
+        let Some((row, url)) = m.row.as_ref().and_then(|r| Some((r, r.url.clone()?))) else { return false };
+        {
+            let mut s = self.store();
+            if s.downloads.contains_key(gid) {
+                return false;
+            }
+            // An add whose answer is lost has its time to arrive before the next one.
+            let Some(open) = s.moving.get_mut(gid) else { return true };
+            open.since = now();
+        }
+        let mut options = super::in_memory::whole(row.anew());
+        options.insert("gid".into(), json!(m.to));
+        !matches!(self.rpc.add_uri(&[url], &options).await, Err(CallError::Rejected(_)))
+    }
+
     /// Neither row of a move is left, and nothing says that it finished: its download is a waiting one again (#494). False only when it is
     /// not known how to start it; one that could not be written down stays open for the next round, and wakes nobody (#498).
     fn starts_over(&self, gid: &str, m: &Moving) -> bool {
@@ -163,12 +200,7 @@ impl Links {
             let mut s = self.store();
             let plain = || Some(Handed::plain(Source::Direct { url: row.url.clone()?, referer: None, cookie: None }, if row.name.is_empty() { String::new() } else { path_key(&row.dir, &row.name) }, (row.size, None)));
             let Some(h) = s.downloads.get(gid).cloned().or_else(plain) else { return false };
-            let mut options = row.options.clone();
-            let file = row.dir.join(&row.name);
-            // Something whole under its name, with no word of what it is, is neither gone on with nor written over.
-            if !row.name.is_empty() && file.exists() && !file.with_file_name(format!("{}.aria2", row.name)).exists() {
-                options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
-            }
+            let options = row.anew();
             let id = super::new_id();
             let change = |s: &mut Store| {
                 s.moving.remove(gid);
@@ -266,7 +298,7 @@ impl Links {
                     Ok(true) => self.finish_move(&gid, &m.to).await,
                     Ok(false) if now().saturating_sub(m.since) > LATE => match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await {
                         Ok(_) => self.not_moved(&gid),
-                        Err(CallError::Rejected(e)) if not_there(&e) => if !self.starts_over(&gid, &m) { self.not_moved(&gid) },
+                        Err(CallError::Rejected(e)) if not_there(&e) => if !self.added_again(&gid, &m).await && !self.starts_over(&gid, &m) { self.not_moved(&gid) },
                         Err(_) => {}
                     },
                     _ => {}
@@ -772,10 +804,52 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #501: the sign-in kept for a site is not the link's own, so the download is not lost with it, and nothing of it is written down.
+    #[tokio::test]
+    async fn a_link_signed_in_for_a_site_is_added_again_when_neither_row_is_left() {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        // 0: the add works and the engine's list cannot be saved; 1: after a stop neither row is there; 2: the second add is.
+        let phase = Arc::new(AtomicU8::new(0));
+        let now_in = Arc::clone(&phase);
+        let adds = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&adds);
+        let rpc = mock_rpc(move |method, params| {
+            let refused = |m: &str| json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": m } });
+            let status = if params[1] == "old" { "error" } else { "active" };
+            match (method, now_in.load(SeqCst)) {
+                ("aria2.addUri", _) => {
+                    seen.lock().unwrap().push(params[2].clone());
+                    json!({ "jsonrpc": "2.0", "id": "pathweft", "result": params[2]["gid"] })
+                }
+                ("aria2.tellStatus", 1) => refused("GID is not found"),
+                ("aria2.tellStatus", _) => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": { "gid": params[1], "status": status, "files": [{ "path": "D:/nowhere/f" }] } }),
+                ("aria2.saveSession", 0) => refused("disk full"),
+                _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+            }
+        }).await;
+        let (links, dir) = test_links(rpc);
+        let o = Map::from_iter([("http-user", "me-secret"), ("http-passwd", "pw-secret"), ("split", "3")].map(|(k, v)| (k.to_string(), json!(v))));
+        let to = links.replace_if_failed("old", &["https://a.example/f".into()], &o).await.unwrap();
+        assert!(!std::fs::read_to_string(dir.join("links.json")).unwrap().contains("secret"));
+        phase.store(1, SeqCst);
+        links.store().moving.get_mut("old").unwrap().since = 1;
+        links.settle_moving().await;
+        links.settle_moving().await;
+        phase.store(2, SeqCst);
+        links.settle_moving().await;
+        let adds = adds.lock().unwrap();
+        assert!(adds.len() == 2 && adds[0]["http-user"] == "me-secret" && adds[1].get("http-user").is_none() && adds[1]["split"] == "3" && adds[1]["gid"] == json!(to));
+        let s = links.store();
+        assert!(s.moving.is_empty() && s.jobs.is_empty() && s.downloads.is_empty());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_list_of_an_earlier_version_loses_the_cookie_with_its_next_save() {
         let mut s = store();
         s.replace_handed("old", |h| job_for("job-1".into(), h, 0, Path::new("out"), "f", Map::from_iter([("header".to_string(), json!("Cookie: a=1"))]), Next::Restart)).unwrap();
+        s.split_headers();
         s.split_headers();
         assert!(!serde_json::to_string(&s).unwrap().contains("Cookie") && super::super::in_memory::whole(s.jobs[0].options.clone())["header"] == json!(["Cookie: a=1"]));
     }

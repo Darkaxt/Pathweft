@@ -285,7 +285,8 @@ pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
 }
 
 impl Store {
-    /// A list an earlier version wrote may hold a site's cookie: it is used once more, but not written again.
+    /// Before each write, so that no way into the list can be forgotten: nothing that was in the engine, or waits beside something that was,
+    /// has such a header on the disk (#497, #500). Only a job the engine never had keeps what was typed for it.
     pub(super) fn split_headers(&mut self) {
         let split = |o: &mut Map<String, Value>| *o = super::in_memory::split(std::mem::take(o));
         for j in self.jobs.iter_mut().filter(|j| j.again) {
@@ -728,6 +729,27 @@ mod tests {
         assert_eq!(row(true)["state"], "captcha");
         let one = job(Mirrors::default()).from(false);
         assert!(one["mirrors"].as_array().is_some_and(Vec::is_empty) && one["site"].as_str().is_some_and(|s| !s.is_empty()) && one["link"].as_str().is_some_and(|s| s.starts_with("https://")));
+    }
+
+    /// #500: the first site asks for a wait, the second gives up, and the first one then delivers.
+    #[tokio::test]
+    async fn a_typed_cookie_leaves_the_saved_list_with_the_hand_over() {
+        let (links, dir) = super::super::replacement::tests::test_links(super::super::replacement::tests::mock_rpc(|_, _| json!({})).await);
+        let mut j = job(three());
+        j.again = false;
+        j.options = Map::from_iter([("header".to_string(), json!("X-Mine: 1\nCookie: a=secret"))]);
+        let saved = || std::fs::read_to_string(dir.join("links.json")).unwrap();
+        links.store().jobs.push(j.clone());
+        links.save().unwrap();
+        assert!(saved().contains("secret"), "typed, and the engine never had it");
+        j.go_to(1);
+        j.go_to(0);
+        links.store().jobs[0] = j.clone();
+        assert!(links.handed(&j, "00000000000000aa", false, false));
+        assert!(!saved().contains("secret") && saved().contains("X-Mine"));
+        let own = links.store().downloads["00000000000000aa"].mirrors.list[0].own.clone();
+        assert_eq!(super::super::in_memory::whole(own)["header"], json!(["X-Mine: 1", "Cookie: a=secret"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

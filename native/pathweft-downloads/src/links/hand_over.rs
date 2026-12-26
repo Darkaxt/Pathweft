@@ -149,7 +149,7 @@ impl Links {
             let failed = new.step == Step::Failed;
             let old = std::mem::replace(&mut s.jobs[at], new);
             s.replaced.insert(gid.into());
-            if let Err(e) = self.write(&s) {
+            if let Err(e) = self.write(&mut s) {
                 tracing::warn!("{e}");
                 s.jobs[at] = old;
                 s.jobs[at].note = CANNOT_SAVE.into();
