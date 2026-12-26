@@ -500,7 +500,7 @@ return {
     fuid: (u, base) => (u.query.op === "login" && /^[a-z0-9]+$/i.test(u.query.redirect ?? "") ? u.query.redirect : base(u)),
     async direct(url, password, base) {
       try { return await base(); } catch (e) {
-        if (e.refusal?.kind === "error" && /did not give a download link/.test(e.refusal.text ?? "")) throw pw.error("This file is only available for premium users");
+        if (e.refusal?.kind === "error" && /answered with a page without a download link/.test(e.refusal.text ?? "")) throw pw.error("This file is only available for premium users");
         throw e;
       }
     },

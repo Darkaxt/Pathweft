@@ -33,6 +33,12 @@ impl Store {
     }
 }
 
+/// HOST-18: a site's refusal without an address or the file's name, which the log does not keep.
+pub(super) fn for_the_log(refusal: &str, file: &str) -> String {
+    let refusal = if file.is_empty() { refusal.to_string() } else { refusal.replace(file, "\u{2026}") };
+    refusal.split_whitespace().map(|w| if w.contains("://") { "\u{2026}" } else { w }).collect::<Vec<_>>().join(" ")
+}
+
 impl Links {
     pub(super) fn signal_failure(&self) {
         if let Some(event) = self.ask_event.get() {
@@ -44,6 +50,13 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_gets_no_address_and_no_file_name() {
+        let line = for_the_log("Site: My file.zip is not at https://a.example/x?key=1 now", "My file.zip");
+        assert_eq!(line, "Site: \u{2026} is not at \u{2026} now");
+        assert_eq!(for_the_log("Site: Gone", ""), "Site: Gone");
+    }
 
     #[test]
     fn failed_jobs_keep_the_episode_on_disk_but_not_across_resume() {

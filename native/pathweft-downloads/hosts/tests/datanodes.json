@@ -309,7 +309,7 @@
     ],
     "error": {
       "kind": "error",
-      "text": "DataNodes did not give a download link"
+      "text": "DataNodes answered with a page without a download link."
     }
   },
   {
