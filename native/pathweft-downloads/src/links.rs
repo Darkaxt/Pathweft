@@ -20,6 +20,7 @@ use tokio::sync::{Notify, oneshot, watch};
 use url::Url;
 
 mod add;
+mod bad_output;
 mod blocked;
 mod engine;
 mod failure;

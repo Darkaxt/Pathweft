@@ -11,7 +11,7 @@ pub(super) enum Next {
     Restart,
     Mirror(usize),
     /// A successful engine result that is a page instead of the promised file.
-    BadPage(Option<usize>),
+    BadPage(Option<usize>, bool),
 }
 
 pub(super) struct Replacement<'a> {
@@ -36,11 +36,11 @@ impl Links {
     /// Queue the replacement before changing program IDs or removing the old engine result.
     pub(super) async fn back_to_waiting(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, next: Next) -> Result<String, String> {
         let id = super::new_id();
-        let retain = matches!(next, Next::BadPage(_));
+        let retain = matches!(next, Next::BadPage(_, _));
         self.store().replace_handed(gid, retain, |h| job_for(id.clone(), h, had, dir, name, options, next),
             |s| crate::modules::write_json_atomic(&self.dir.join("links.json"), s))?;
         self.programs.moved(gid, &id);
-        if matches!(next, Next::BadPage(None)) {
+        if matches!(next, Next::BadPage(None, _)) {
             self.signal_failure();
         }
         let _ = self.rpc.remove_download_result(gid).await;
@@ -54,7 +54,7 @@ impl Links {
 pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &str, mut options: Map<String, Value>, next: Next) -> Job {
     if matches!(next, Next::RestartFromZero) {
         h.restart_416_used = true;
-    } else if matches!(next, Next::Restart | Next::Mirror(_) | Next::BadPage(Some(_))) {
+    } else if matches!(next, Next::Restart | Next::Mirror(_) | Next::BadPage(Some(_), _)) {
         h.restart_416_used = false;
     }
     let mirror = match next {
@@ -63,17 +63,18 @@ pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &st
             Some(0)
         }
         Next::Mirror(to) => Some(to),
-        Next::BadPage(to) => {
-            // The engine reports a path, not a file identity. Do not delete or resume
-            // anything at that path: the disk entry may already be someone else's file.
-            for (key, value) in [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")] {
-                options.insert(key.into(), json!(value));
+        Next::BadPage(to, keep) => {
+            if keep {
+                // The path still exists or could not be verified; don't overwrite or resume it.
+                for (key, value) in [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")] {
+                    options.insert(key.into(), json!(value));
+                }
             }
             to
         }
         _ => None,
     };
-    let reason = matches!(next, Next::BadPage(None)).then(|| h.mirrors.words());
+    let reason = matches!(next, Next::BadPage(None, _)).then(|| h.mirrors.words());
     let mut job = Job::replacement(id, h, had, dir, name, options, mirror);
     if let Some(reason) = reason {
         job.fail(reason);

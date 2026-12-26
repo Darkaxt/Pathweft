@@ -37,7 +37,7 @@ The owner's list said "List incomplete: The request was canceled due to the conf
 - Ruling: a plain link whose name the look did not give goes to the engine at once and is not joined later - only a site's link learns its name before the download starts, and asking a plain one again would be an added request - such a file may come twice.
 - Ruling: a file that goes through TorBox takes no mirrors - TorBox fetches it itself - none known.
 - Ruling: a wait goes before a CAPTCHA even when it is long, and a site whose wait brought another wait comes last - the user is asked only when nothing else is left - a long wait delays a file the user could have had by an answer.
-- Ruling: a file of less than half the size the site named counts as a page in place of the file, and only when there is another address - sites round their sizes - a file cut to more than half is kept as it was before this version.
+- Ruling: a file of less than half the promised size counts as a page when the download has mirrors, even at the last address; remove it only when its open handle identifies a plain, unlinked file with the engine's completed length and a last write at or after handover (within two seconds). Otherwise leave it and use a new name.
 - Ruling: a plain download that has got mirrors is not asked through Byparr; its next mirror is - one rescue at a time - a mirror behind a browser check is passed over.
 - Ruling: links added while a download of the same name and folder is in the list become its mirrors at once; one that has finished is left alone at Add and joined only when the name is learned later - adding a known file again is the user's wish to have it again - a second, numbered file.
 

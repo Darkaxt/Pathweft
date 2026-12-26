@@ -185,7 +185,7 @@ mod tests {
         let mut store = Store::default();
         store.downloads.insert("b".into(), handed);
         assert!(rejects_finish(store.downloads.get("b"), 5));
-        store.replace_handed("b", true, |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None)), |_| Ok(())).unwrap();
+        store.replace_handed("b", true, |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None, true)), |_| Ok(())).unwrap();
         assert_eq!(store.jobs[0].step, Step::Failed);
         assert_eq!(store.jobs[0].note, "A: gone; B: returned a page");
         assert_eq!(store.jobs[0].options["allow-overwrite"], "false");

@@ -674,12 +674,16 @@ impl Links {
                 kept.settle();
             }
         }
-        let mode = if bad_page { Next::BadPage(next) } else if let Some(to) = next { Next::Mirror(to) } else {
+        if next.is_none() && !bad_page {
             let _ = self.save();
             return;
-        };
+        }
         let Some((dir, name)) = folder_and_name(d) else { return };
         let options = self.kept_options(gid).await;
+        let mode = if bad_page {
+            let removed = super::bad_output::remove_page(&dir.join(&name), done(d), h.at);
+            Next::BadPage(next, !removed)
+        } else if let Some(to) = next { Next::Mirror(to) } else { return };
         if let Err(e) = self.back_to_waiting(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, mode).await {
             tracing::warn!("{e}");
         }
