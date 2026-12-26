@@ -195,8 +195,8 @@ impl Api {
                 None => Ok(json!({ "errors": self.links.resume_all().await? })),
             },
             "pathweft.jobs" => {
-                let failed = p["failed"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
-                let mut v = self.links.view(failed).await?;
+                let ids = |name: &str| p[name].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                let mut v = self.links.view(ids("failed"), ids("complete")).await?;
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
                 Ok(v)
             }
@@ -209,8 +209,7 @@ impl Api {
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
             "pathweft.forceStart" => {
                 let gid = text("gid").ok_or("Missing gid")?;
-                self.links.force_start(&gid).await?;
-                Ok(json!({ "started": true }))
+                Ok(json!({ "started": self.links.force_start(&gid).await? }))
             }
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),

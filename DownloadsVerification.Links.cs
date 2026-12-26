@@ -370,9 +370,16 @@ internal static partial class DownloadsVerification
         check(waits && askedAgain && came && single && line.StatusText.StartsWith("Waiting (", StringComparison.Ordinal) && line.StatusText.Contains("busy (503), tries again in ", StringComparison.Ordinal),
             $"DL-46 a site that is busy is asked again by itself and the file arrives in one row, without a click: \"{line.StatusText}\", {web.Gates("busy")} refusals (waits {waits}, again {askedAgain}, arrived {came}, one row {single})");
 
-        // A sign-in typed into the link is kept nowhere, so nobody asks again.
+        // A sign-in typed into the link is kept nowhere, so nobody asks again, Byparr's retry of a busy site included.
         bool wasByparr = client.ReadSettings().Byparr.Enabled;
-        if (wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = false); await Task.Delay(2500); }
+        if (!wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = true); await Task.Delay(2500); }
+        string Kept(string name)
+        {
+            string file = Path.Combine(Path.GetDirectoryName(client.SettingsPath), name);
+            if (!File.Exists(file)) return "";
+            using var text = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            return text.ReadToEnd();
+        }
         try
         {
             web.Busy = true;
@@ -381,11 +388,13 @@ internal static partial class DownloadsVerification
             int asked = web.Gates("busy");
             await Task.Delay(9000); // longer than the wait before a second try
             check(ended && web.Gates("busy") == asked && (await Rows()).Count(i => i.Name == "signed.bin" && i.Status == "error") == 1, $"DL-46 a busy link with a typed sign-in stays failed and is not asked again by itself ({ended}, {web.Gates("busy") - asked} more requests)");
+            string[] holding = [.. new[] { "session.txt", "links.json", "modules.json" }.Where(f => Kept(f).Contains("typed", StringComparison.Ordinal))];
+            check(holding.Length == 0, "DL-46 the typed sign-in is in none of the service's files: " + string.Join(", ", holding));
             web.Busy = false;
         }
         finally
         {
-            if (wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = true); await Task.Delay(2500); }
+            if (!wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = false); await Task.Delay(2500); }
         }
 
         // One that reaches the engine after its lists were read and before the service's is in the list all the same.

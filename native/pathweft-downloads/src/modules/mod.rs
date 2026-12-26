@@ -78,7 +78,13 @@ pub struct ModuleRunner {
 impl ModuleRunner {
     pub fn new(downloads_dir: &Path, mut modules: Vec<Box<dyn DownloadModule>>) -> Self {
         let modules_json_path = downloads_dir.join("modules.json");
-        let notes = load_notes(&modules_json_path);
+        let mut notes = load_notes(&modules_json_path);
+        // Notes of versions before 1.1.288 may hold a sign-in that was typed into a link.
+        let typed: Vec<&mut String> = notes.values_mut().filter_map(|n| n.url.as_mut()).filter(|u| crate::resolver::text::signed_in(u)).collect();
+        if !typed.is_empty() {
+            typed.into_iter().for_each(|u| *u = crate::resolver::text::without_sign_in(u));
+            let _ = write_json_atomic(&modules_json_path, &notes);
+        }
         for module in &mut modules {
             module.restore(&notes);
         }

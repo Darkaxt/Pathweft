@@ -379,6 +379,19 @@ pub fn signed_in(address: &str) -> bool {
     url::Url::parse(address).map_or_else(|_| address.contains('@'), |u| !u.username().is_empty() || u.password().is_some())
 }
 
+/// The address without the sign-in typed into it: this is what may be written down.
+pub fn without_sign_in(address: &str) -> String {
+    match url::Url::parse(address) {
+        Ok(mut u) if signed_in(address) => {
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.into()
+        }
+        Ok(_) => address.into(),
+        Err(_) => address.rsplit('@').next().unwrap_or("").into(),
+    }
+}
+
 /// A name Windows takes: no reserved characters, no reserved device names, no trailing dot or space, at most 200 characters
 /// with its extension kept.
 pub fn safe_name(name: &str) -> String {

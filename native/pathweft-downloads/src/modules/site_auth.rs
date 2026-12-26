@@ -137,7 +137,8 @@ impl SiteAuthModule {
         if self.handled_gids.contains(gid) {
             return;
         }
-        let Some(uri) = Self::extract_uri(item) else {
+        // The kept sign-in takes the place of one typed into the link, which is written nowhere (DL-46).
+        let Some(uri) = Self::extract_uri(item).map(|u| crate::resolver::text::without_sign_in(&u)) else {
             return;
         };
         let Ok(parsed) = Url::parse(&uri) else {

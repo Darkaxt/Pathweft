@@ -30,6 +30,8 @@ mod places;
 mod programs;
 mod replacement;
 mod retry;
+#[cfg(test)]
+mod hand_over_tests;
 mod session_file;
 pub use add::{Plan, separate};
 use mirrors::Mirrors;
@@ -205,6 +207,9 @@ struct Handed {
     /// Its one fresh link is being asked for this moment.
     #[serde(skip)]
     renewing: bool,
+    /// It was paused while the engine took it; the engine has still to be told.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pausing: bool,
     #[serde(default)]
     mirrors: Mirrors,
     /// Where its file was meant to go, for comparing; empty when the site gave no name (DL-38).
@@ -299,16 +304,17 @@ impl Links {
         permits: Arc<aria2_core::request::request_group_man::StartPermits>,
         downloads_dir: &Path,
         owned: OwnedGids,
-    ) -> Arc<Self> {
+    ) -> Result<Arc<Self>, String> {
         let file = downloads_dir.join("links.json");
-        let mut store = match std::fs::read(&file) {
-            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
+        // A list that cannot be read is not an empty one: that would be saved over it.
+        let mut store = match session_file::read_there(&file)? {
+            Some(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
                 // A damaged file is kept beside the new one.
                 let _ = std::fs::rename(&file, file.with_extension("damaged.json"));
                 tracing::warn!("links.json was damaged and is set aside");
                 Store::default()
             }),
-            Err(_) => Store::default(),
+            None => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
         let migrated = store.migrate_failure_episodes();
@@ -321,7 +327,7 @@ impl Links {
             let _ = links.save();
         }
         links.share_owned();
-        Arc::new(links)
+        Ok(Arc::new(links))
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
@@ -519,11 +525,12 @@ impl Links {
 
     /// The jobs as rows, and the notes of the downloads that came from them. `failed` are the rows the caller has as failed: it is told
     /// which of them go on by themselves (DL-46), and under which id one does that was added again meanwhile.
-    pub async fn view(&self, failed: Vec<String>) -> Result<Value, String> {
-        let stopped = if self.may_come_back(&failed) { self.rpc.tell_stopped_all().await? } else { Vec::new() };
+    /// `complete` are its complete rows: one of them may be a page in place of the file, before the next address is asked (#470).
+    pub async fn view(&self, failed: Vec<String>, complete: Vec<String>) -> Result<Value, String> {
+        let stopped = if self.may_come_back(&failed) || self.may_be_a_page(&complete) { self.rpc.tell_stopped_all().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let s = self.store();
-        let returning = self.returning(&s, &failed, &stopped);
+        let returning = self.returning(&s, &failed, &complete, &stopped);
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
             j.with_failure_episode(json!({
@@ -621,6 +628,7 @@ impl Links {
                 _ = self.wake.notified() => {}
             }
             let round = async {
+                self.pause_handed().await;
                 self.drop_replaced().await;
                 self.freshen().await;
                 self.send_to_torbox().await;
@@ -650,13 +658,14 @@ impl Links {
         for j in open {
             if j.step == Step::Adding {
                 match self.find_download(&j.dir, &j.name).await {
-                    Ok(Some(gid)) => self.handed(&j, gid),
+                    Ok(Some(gid)) => self.handed(&j, gid, false),
                     _ => self.edit(&j.id, |j| j.step = Step::Waiting),
                 }
             }
             // Sending: send_to_torbox looks for it in the account first.
         }
         let _ = self.save();
+        self.pause_handed().await;
     }
 
     async fn everything(&self) -> Result<Vec<Value>, String> {
@@ -952,7 +961,7 @@ mod tests {
     #[test]
     fn the_store_keeps_no_password() {
         let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: Some("secret".into()) };
+        let handed = Handed { pausing: false, source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();

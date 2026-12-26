@@ -615,19 +615,22 @@ internal sealed partial class PerformancePanel
     {
         var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).ToArray();
         if (targets.Length == 0) return;
-        if (DownloadsClientInstance.ReadSettings().ConcurrentBelowKbps > 0)
+        // The service knows which of the two is in force; one that cannot be started does not keep the others from it.
+        var byNumber = new List<DownloadRow>();
+        var errors = new List<string>();
+        foreach (var row in targets)
         {
-            foreach (var row in targets)
-            {
-                if (row.Item.Status == "paused")
-                    await DownloadsClientInstance.UnpauseAsync(row.Gid);
-                await DownloadsClientInstance.ChangePositionAsync(row.Gid, 0, "POS_SET");
-                await DownloadsClientInstance.ForceStartAsync(row.Gid);
-            }
-            DownloadProgressWatcher.NotifyChanged();
-            await RefreshDownloadsAsync();
-            return;
+            try { if (!await DownloadsClientInstance.ForceStartAsync(row.Gid)) byNumber.Add(row); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
         }
+        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
+        if (byNumber.Count > 0) await ForceStartByNumberAsync(byNumber);
+        DownloadProgressWatcher.NotifyChanged();
+        await RefreshDownloadsAsync();
+    }
+
+    async Task ForceStartByNumberAsync(List<DownloadRow> targets)
+    {
         if (await DownloadsClientInstance.GetGlobalOptionAsync() is not { ValueKind: JsonValueKind.Object } o
             || !o.TryGetProperty("max-concurrent-downloads", out var n)
             || !int.TryParse(n.GetString(), out int places))
@@ -639,7 +642,8 @@ internal sealed partial class PerformancePanel
         var active = downloadsRows.Where(r => r.Item.Status == "active" && !DownloadsClient.IsJob(r.Gid)).ToList();
         foreach (var row in targets)
         {
-            if (row.Item.Status == "paused")
+            // As it is now: the service may have let go of it already.
+            if (row.Item.Status == "paused" && (await DownloadsClientInstance.TellStatusAsync(row.Gid))?.Status == "paused")
                 await DownloadsClientInstance.UnpauseAsync(row.Gid);
             await DownloadsClientInstance.ChangePositionAsync(row.Gid, 0, "POS_SET");
             if (active.Count >= maxConcurrent && active.Count > 0)
@@ -659,8 +663,6 @@ internal sealed partial class PerformancePanel
                 }
             }
         }
-        DownloadProgressWatcher.NotifyChanged();
-        await RefreshDownloadsAsync();
     }
 
     // DL-26: Try again keeps all of the download's own options.

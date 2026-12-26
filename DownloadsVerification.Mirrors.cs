@@ -62,10 +62,20 @@ internal static partial class DownloadsVerification
         await dialog.AddForVerification();
         dialog.Close();
         var added = await dialog.Request.AddAsync(client);
-        bool arrived = await WaitUntilAsync(() => Task.FromResult(Whole("several.bin")), TimeSpan.FromSeconds(45));
+        // Clear finished, pressed again and again meanwhile, does not take the page for a finished download.
+        var clearing = new PerformancePanel { DownloadsClientInstance = client };
+        clearing.BuildDownloadsForVerification();
+        int pressed = 0;
+        bool arrived = await WaitUntilAsync(async () =>
+        {
+            if (Whole("several.bin")) return true;
+            await clearing.ClearFinishedForVerificationAsync();
+            pressed++;
+            return false;
+        }, TimeSpan.FromSeconds(45));
         await Task.Delay(2500);
-        check(one && added is { Gids.Count: 1, Expected: 1, Errors.Count: 0 } && arrived && Files("several").Length == 1 && (await Rows("several")).Length == 1,
-            $"DL-35, DL-36 they are one download, a gone site and one that sends a page are passed over without a click, and one whole file arrives: {await Told("several")}; files {string.Join(", ", Files("several"))}");
+        check(one && added is { Gids.Count: 1, Expected: 1, Errors.Count: 0 } && arrived && pressed > 2 && Files("several").Length == 1 && (await Rows("several")).Length <= 1,
+            $"DL-35, DL-36 they are one download, a gone site and one that sends a page are passed over without a click, and one whole file arrives, also while Clear finished is pressed {pressed} times: {await Told("several")}; files {string.Join(", ", Files("several"))}");
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await Add(A($"waited.bin/{size}/named/wait/4"), B($"waited.bin/{size}/named/ok/5"));

@@ -169,11 +169,22 @@ impl Links {
         failed.iter().any(|g| !stays.contains(g) && !s.replaced.contains(g) && !s.moving.contains_key(g) && !s.downloads.get(g).is_some_and(Handed::settled))
     }
 
-    /// Those of the failed rows that go on by themselves, with what they wait for.
-    pub(super) fn returning(&self, s: &Store, failed: &[String], stopped: &[Value]) -> Map<String, Value> {
-        let rows = stopped.iter().filter(|d| d["status"] == "error").filter_map(|d| {
-            let gid = d["gid"].as_str().filter(|g| failed.iter().any(|f| f == g) && !s.replaced.contains(*g))?;
-            Some((gid.to_string(), json!(self.coming_back(s, d)?)))
+    /// Whether one of these complete rows may hold a page in place of its file: it has another address and was not looked at yet.
+    pub(super) fn may_be_a_page(&self, complete: &[String]) -> bool {
+        let s = self.store();
+        complete.iter().any(|g| s.downloads.get(g).is_some_and(|h| h.mirrors.several() && !h.settled()))
+    }
+
+    /// Those of the failed and complete rows that go on by themselves, with what they wait for.
+    pub(super) fn returning(&self, s: &Store, failed: &[String], complete: &[String], stopped: &[Value]) -> Map<String, Value> {
+        let rows = stopped.iter().filter_map(|d| {
+            let gid = d["gid"].as_str().filter(|g| !s.replaced.contains(*g))?;
+            let why = match d["status"].as_str() {
+                Some("error") if failed.iter().any(|f| f == gid) => self.coming_back(s, d)?,
+                Some("complete") if complete.iter().any(|c| c == gid) => s.page_instead(gid, d)?,
+                _ => return None,
+            };
+            Some((gid.to_string(), json!(why)))
         });
         rows.chain(s.moving.keys().map(|g| (g.clone(), json!(STARTING)))).collect()
     }
@@ -213,19 +224,14 @@ impl Links {
     /// downloads don't wait for it.
     fn look_up(self: &Arc<Self>, id: String, source: Source, url: Url) {
         let links = Arc::clone(self);
-        let waits = move |j: &Job, after: u64| j.step == Step::Waiting && j.after == after && matches!(&j.work, Work::File { source: s } if *s == source);
-        let Some(after) = self.store().jobs.iter().find(|j| j.id == id && waits(j, j.after)).map(|j| j.after) else { return };
+        let Some(after) = self.store().waits_for(&id, &source) else { return };
         tokio::spawn(async move {
             let Ok(_turn) = links.lookups.acquire().await else { return };
-            if !links.store().jobs.iter().any(|j| j.id == id && waits(j, after)) {
+            if links.store().waits_for(&id, &source) != Some(after) {
                 return;
             }
             let Ok(Some(name)) = tokio::time::timeout(Duration::from_secs(5), unresolved_name(&url)).await else { return };
-            let mut noted = false;
-            links.edit(&id, |j| if waits(j, after) {
-                j.unresolved = name;
-                noted = true;
-            });
+            let noted = links.store().note_unresolved(&id, &source, after, &name);
             if noted {
                 let _ = links.save();
             }
@@ -265,6 +271,7 @@ impl Links {
             had: 0,
             restart_416_used: false,
             single_use: false,
+            pausing: false,
             mirrors,
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
             size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
@@ -400,7 +407,7 @@ mod tests {
         let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
         let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
         let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
-        let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default());
+        let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()).unwrap();
         let mut h: Handed = serde_json::from_value(json!({
             "source": { "kind": "host", "host": "example", "page": "https://a.example/file" }
         })).unwrap();
@@ -413,7 +420,7 @@ mod tests {
             let next = h.waits(0, "silent".into(), false);
             let job = job_for(format!("job-{n}"), h, 0, Path::new("out"), "f.zip", Map::new(), next);
             let gid = format!("gid-{n}");
-            links.handed(&job, gid.clone());
+            links.handed(&job, gid.clone(), false);
             h = links.store().downloads.remove(&gid).unwrap();
             assert_eq!(h.silent, n + 1);
         }

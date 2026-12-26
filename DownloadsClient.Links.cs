@@ -148,7 +148,7 @@ internal sealed partial class DownloadsClient
         return new(ids.Count + errors.Count, ids, errors, unknown, 0);
     }
 
-    /// What the service keeps beside the engine's rows. Returning: failed rows that go on by themselves, with the reason (DL-46). Moved: old ids and
+    /// What the service keeps beside the engine's rows. Returning: failed and complete rows that go on by themselves, with the reason (DL-46). Moved: old ids and
     /// the ones their downloads have now. Sources is null when the service does not tell them.
     sealed record JobsRead(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, HashSet<string> Replaced,
         Dictionary<string, string> Returning, Dictionary<string, string> Moved, string Error)
@@ -156,8 +156,12 @@ internal sealed partial class DownloadsClient
         internal static JobsRead Failed(string why) => new([], [], null, [], [], [], why);
     }
 
-    /// `failed`: the rows the engine lists as failed, for which the service says whether they go on.
-    async Task<JobsRead> ReadJobsAsync(string[] failed, CancellationToken cancel)
+    /// The service says of these rows, which the engine lists as failed or complete, whether they go on: a complete one may be a page in place of
+    /// the file, and the next address is asked (DL-36).
+    Task<JobsRead> ReadJobsAsync(IReadOnlyCollection<DownloadItem> ended, CancellationToken cancel) =>
+        ReadJobsAsync([.. ended.Where(i => i.Status == "error").Select(i => i.Gid)], [.. ended.Where(i => i.Status == "complete").Select(i => i.Gid)], cancel);
+
+    async Task<JobsRead> ReadJobsAsync(string[] failed, string[] complete, CancellationToken cancel)
     {
         if (ReadRpcInfo() is not { } info || info.Resolver == 0) return JobsRead.Failed("The downloads service descriptor could not be read.");
         if (info.Resolver is not int port) // only a readable pre-resolver descriptor for a live service proves no jobs list
@@ -167,7 +171,7 @@ internal sealed partial class DownloadsClient
 #if DEBUG
             if (SilentForVerification?.Invoke("pathweft.jobs") == true) throw new TaskCanceledException();
 #endif
-            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { failed }], cancel)).Value;
+            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { failed, complete }], cancel)).Value;
             var jobs = new List<DownloadItem>();
             foreach (var j in r.GetProperty("jobs").EnumerateArray())
             {
@@ -203,13 +207,13 @@ internal sealed partial class DownloadsClient
     /// Ids the service still knows and the engine does not, asked once.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> forgotten = new(StringComparer.Ordinal);
 
-    static DownloadItem Waiting(DownloadItem failed, string why) => failed with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
+    static DownloadItem Waiting(DownloadItem ended, string why) => ended with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
 
-    /// DL-46: one failed row, as waiting while it goes on by itself.
+    /// DL-46: one failed or complete row, as waiting while it goes on by itself.
     async Task<(DownloadItem Item, string Error)> GoesOnAsync(DownloadItem item, CancellationToken cancel)
     {
-        if (item?.Status != "error") return (item, null);
-        var known = await ReadJobsAsync([item.Gid], cancel);
+        if (item?.Status is not ("error" or "complete")) return (item, null);
+        var known = await ReadJobsAsync([item], cancel);
         if (known.Error != null) return (null, known.Error);
         return (known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item, null);
     }
@@ -260,7 +264,7 @@ internal sealed partial class DownloadsClient
                 i = Waiting(i, StartingAgain);
             }
             else if (known.Replaced.Contains(gid)) continue; // the engine still lets go of it; its successor is in the list
-            else if (i.Status == "error" && known.Returning.TryGetValue(gid, out string why)) i = Waiting(i, why);
+            else if (i.Status is "error" or "complete" && known.Returning.TryGetValue(gid, out string why)) i = Waiting(i, why);
             if (i.ModuleNote.Length == 0 && known.Notes.TryGetValue(gid, out string note)) i = i with { ModuleNote = note };
             // What the service does not name the engine fetches by itself.
             if (known.Sources != null) i = i with { From = known.Sources.GetValueOrDefault(gid) ?? (i.From == null ? null : i.From with { TorBox = false }) };
@@ -320,9 +324,9 @@ internal sealed partial class DownloadsClient
         return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
     }
 
-    /// DL-48: in speed mode, give one download one more start without pausing another.
-    internal Task ForceStartAsync(string gid, CancellationToken cancel = default) =>
-        CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel);
+    /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.
+    internal async Task<bool> ForceStartAsync(string gid, CancellationToken cancel = default) =>
+        (await CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel)).GetProperty("started").GetBoolean();
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

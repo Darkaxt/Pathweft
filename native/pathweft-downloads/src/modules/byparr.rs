@@ -397,6 +397,11 @@ impl ByparrModule {
             self.tracker.mark_handled(gid);
             return;
         };
+        // A sign-in typed into the link is written nowhere (DL-46), so it cannot be noted for a retry.
+        if crate::resolver::text::signed_in(&uri) {
+            self.tracker.mark_handled(gid);
+            return;
+        }
         if self.tracker.url_already_retried(&uri) {
             // Its replacement was reserved before a restart but never recorded: no second retry.
             self.tracker.mark_handled(gid);

@@ -72,10 +72,15 @@ impl Links {
         let mut met = text::SameFiles::default();
         let mut files: Vec<One> = Vec::new();
         for (number, found) in links {
-            let Some(f) = found else {
+            let Some(mut f) = found else {
                 out.errors.push((number, "This link is no longer in the list".into(), false));
                 continue;
             };
+            // A sign-in typed into a link is written nowhere: a plain link goes to the engine alone, of the others the address is enough.
+            if matches!(f.kind, Kind::Host(_) | Kind::TorBoxOnly) {
+                f.url = text::without_sign_in(&f.url);
+            }
+            f.referer = f.referer.map(|r| text::without_sign_in(&r));
             let dir = self.place(plan, &settings, &f);
             let first = f.file_name().and_then(|n| met.meet(path_key(&dir, &n), f.size, f.size_precision, files.len()));
             if let Some(one) = first.and_then(|i| files.get_mut(i)) {

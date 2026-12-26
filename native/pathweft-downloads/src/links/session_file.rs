@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 struct Pending {
@@ -20,18 +21,48 @@ struct MovingEntry {
 }
 
 /// Filters `<downloads_dir>/session.txt` in place (atomically) using `<downloads_dir>/links.json`.
-/// Anything that cannot be read or parsed is left untouched.
-pub fn filter_session(downloads_dir: &Path) {
-    let links_path = downloads_dir.join("links.json");
-    let session_path = downloads_dir.join("session.txt");
-    let Ok(links_raw) = std::fs::read(&links_path) else { return };
-    let Ok(pending) = serde_json::from_slice::<Pending>(&links_raw) else { return };
-    if pending.replaced.is_empty() && pending.moving.is_empty() {
-        return;
+/// A file another program holds is waited for. When that does not end, the engine must not start: it would run a download and the one
+/// that took over from it side by side (#463).
+pub fn filter_session(downloads_dir: &Path) -> Result<(), String> {
+    patiently(Duration::from_secs(5), || filter_once(downloads_dir))
+}
+
+/// What the file holds, None when there is none.
+pub(super) fn read_there(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    patiently(Duration::from_secs(5), || read_once(path))
+}
+
+fn patiently<T>(most: Duration, mut attempt: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let since = Instant::now();
+    loop {
+        match attempt() {
+            Err(_) if since.elapsed() < most => std::thread::sleep(Duration::from_millis(250)),
+            done => return done,
+        }
     }
-    let Ok(session_raw) = std::fs::read_to_string(&session_path) else { return };
+}
+
+fn read_once(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+    }
+}
+
+fn filter_once(downloads_dir: &Path) -> Result<(), String> {
+    let session_path = downloads_dir.join("session.txt");
+    let Some(links_raw) = read_once(&downloads_dir.join("links.json"))? else { return Ok(()) };
+    // A damaged list is set aside when it is opened: what it knew is lost, and waiting does not bring it back.
+    let Ok(pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
+    if pending.replaced.is_empty() && pending.moving.is_empty() {
+        return Ok(());
+    }
+    let Some(session_raw) = read_once(&session_path)? else { return Ok(()) };
+    // The engine reads nothing from a file that is no text.
+    let Ok(session_raw) = String::from_utf8(session_raw) else { return Ok(()) };
     let Some(filtered) = filter_session_text(&session_raw, &pending.replaced, &pending.moving) else {
-        return;
+        return Ok(());
     };
     let tmp = session_path.with_extension(format!(
         "txt.{}.{}.tmp",
@@ -39,13 +70,13 @@ pub fn filter_session(downloads_dir: &Path) {
         hex::encode(rand::random::<[u8; 4]>())
     ));
     if let Err(e) = std::fs::write(&tmp, filtered.as_bytes()) {
-        tracing::warn!("Could not write temporary session file: {e}");
-        return;
-    }
-    if let Err(e) = std::fs::rename(&tmp, &session_path) {
         let _ = std::fs::remove_file(&tmp);
-        tracing::warn!("Could not replace session.txt: {e}");
+        return Err(format!("Could not write beside {}: {e}", session_path.display()));
     }
+    std::fs::rename(&tmp, &session_path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Could not replace {}: {e}", session_path.display())
+    })
 }
 
 /// Returns `Some(new_text)` when at least one block was dropped, `None` when nothing changed.
@@ -187,10 +218,21 @@ unparseable block without gid
             dir.join("links.json"),
             r#"{"replaced":["0000010000000001"],"moving":{"0000010000000002":{"to":"0000010000000003","since":1}}}"#,
         ).unwrap();
-        filter_session(&dir);
+        {
+            // Readable, but it may not be replaced: the engine must not get the old list.
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("session.txt")).unwrap();
+            assert!(patiently(Duration::from_millis(300), || filter_once(&dir)).is_err());
+            drop(held);
+            assert_eq!(std::fs::read_to_string(dir.join("session.txt")).unwrap(), SAMPLE);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing is left beside it");
+        }
+        filter_session(&dir).unwrap();
         let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
         assert!(!after.contains("0000010000000001") && !after.contains("0000010000000002"));
         assert!(after.contains("0000010000000003") && after.contains("0000010000000004"));
+        std::fs::remove_file(dir.join("session.txt")).unwrap();
+        assert!(filter_session(&dir).is_ok(), "a first start has no file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

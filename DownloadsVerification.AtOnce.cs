@@ -116,33 +116,46 @@ internal static partial class DownloadsVerification
             int stays = await Running();
             check(first == 1 && second && stays == 2, $"DL-48 by speed one starts (not the old number), a second while it is too slow alone, and no third once both reach the speed ({first}, {second}, {stays})");
 
-            // By speed a finished download is not replaced at once when the others are fast enough.
-            string quick = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/small.bin", new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "atonce-quick.bin" });
-            if (!string.IsNullOrEmpty(quick))
+            // Two small ones by hand, one of them paused: both come, and what ran and what waited stays as it was.
+            async Task<string[]> With(string status) => [.. ((await client.ListAllAsync()) ?? []).Where(i => gids.Contains(i.Gid) && i.Status == status).Select(i => i.Gid)];
+            async Task<bool> Select(params string[] ids)
             {
-                gids.Add(quick);
-                await panel.RefreshDownloadsAsync();
-                var qRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == quick);
-                if (qRow != null) { panel.DownloadsListForVerification.SelectedItem = qRow; await panel.ForceStartSelectedAsync(); }
-                await WaitUntilAsync(async () => (await client.TellStatusAsync(quick))?.Status == "complete", TimeSpan.FromSeconds(15));
-                await Task.Delay(5000);
-                int afterQuick = await Running();
-                check(afterQuick == 2, $"DL-48 by speed a finished download is not replaced while the others are fast enough ({afterQuick})");
+                var list = panel.DownloadsListForVerification;
+                return await WaitUntilAsync(async () =>
+                {
+                    await panel.RefreshDownloadsAsync();
+                    list.SelectedItems.Clear();
+                    foreach (var row in list.Items.OfType<DownloadRow>().Where(r => ids.Contains(r.Gid) && (r.Item.Status is "waiting" or "paused")).ToArray()) list.SelectedItems.Add(row);
+                    return list.SelectedItems.Count == ids.Length;
+                }, TimeSpan.FromSeconds(10));
             }
+            string[] ran = await With("active"), waited = await With("waiting");
+            string[] small = new string[2];
+            for (int i = 0; i < 2; i++)
+            {
+                small[i] = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/small.bin", new Dictionary<string, string> { ["dir"] = outDir, ["out"] = $"atonce-small{i}.bin", ["pause"] = i == 0 ? "true" : "false" });
+                gids.Add(small[i]);
+            }
+            bool chosen = await Select(small);
+            await panel.ForceStartSelectedAsync();
+            bool bothCame = await WaitUntilAsync(async () => (await With("complete")).Intersect(small).Count() == 2, TimeSpan.FromSeconds(20));
+            await Task.Delay(5000);
+            check(chosen && bothCame && (await With("active")).Order().SequenceEqual(ran.Order()) && (await With("waiting")).SequenceEqual(waited),
+                $"DL-48 by speed Force start brings a paused and a waiting one, and nothing takes their places while the others are fast enough (selected {chosen}, came {bothCame}, {ran.Length} running before, {(await With("active")).Length} after)");
 
             panel.AtOnceForVerification.ChooseForVerification(0, null);
             bool three = await WaitUntilAsync(async () => await Running() == 3, TimeSpan.FromSeconds(12));
             check(three, $"DL-48 back to a number, that many run ({await Running()})");
 
-            // #473: by number, Force start does nothing and reports when global options cannot be read.
-            var waitingRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => gids.Contains(r.Gid) && r.Item.Status == "waiting");
-            if (waitingRow != null)
-            {
-                panel.DownloadsListForVerification.SelectedItem = waitingRow;
-                client.SilentForVerification = m => m == "aria2.getGlobalOption";
-                try { await panel.ForceStartSelectedAsync(); } finally { client.SilentForVerification = null; }
-                check(!string.IsNullOrEmpty(panel.DownloadsMessageForVerification), $"DL-48 Force start by number reports when engine options cannot be read: {panel.DownloadsMessageForVerification}");
-            }
+            // #473: by number, Force start does nothing and says so when the engine's number cannot be read.
+            string[] stillWaiting = await With("waiting"), running = await With("active");
+            bool found = stillWaiting.Length > 0 && await Select(stillWaiting[0]);
+            string earlier = panel.DownloadsMessageForVerification;
+            client.SilentForVerification = m => m == "aria2.getGlobalOption";
+            try { await panel.ForceStartSelectedAsync(); } finally { client.SilentForVerification = null; }
+            string saidSo = panel.DownloadsMessageForVerification;
+            check(found && !string.IsNullOrEmpty(saidSo) && saidSo != earlier && (await With("waiting")).SequenceEqual(stillWaiting) && (await With("active")).Order().SequenceEqual(running.Order()),
+                $"DL-48 Force start by number changes nothing and says so when the engine does not tell its number (a waiting one {found}): {saidSo}");
         }
         finally
         {

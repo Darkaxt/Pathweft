@@ -57,11 +57,17 @@ The owner's list said "List incomplete: The request was canceled due to the conf
 - Ruling: a sign-in typed into a link stays in memory only, so after a restart such a download asks without it and stays failed - it must not be written to a file - the user adds the link again.
 - Ruling: a site whose name has no address counts as one out of reach and is tried again; when Control D blocks the name the tries stop - a DNS server that is away for a moment is no reason to end a download - none known.
 - Ruling: a replacement starts only while the engine still reports the old download as failed, and the change is final once the session is saved - otherwise a late rescue started the same file twice - none known.
+- Ruling: the service does not start while it cannot take the replaced downloads out of the saved list, or cannot read its own list; it tries for 5 seconds and says so - starting all the same ran a download and its successor side by side - downloads stand still until the file is free again.
+- Ruling: only the decision by speed that started a file starts its download; one that asked for a CAPTCHA, or was started by number, waits for a new decision - the user's answer may come much later - such a file starts a little later.
+- Ruling: a pause during the hand-over goes with the download and is told to the engine afterwards, until it answers - adding it paused would leave a wanted one paused after a stop of the service - it may load for a moment first.
+- Ruling: every mirror keeps its own name without an address, and one of them is shown while all wait - the rule that blocks it may belong to an earlier one - none known.
+- Ruling: a link with a typed sign-in is left out of Byparr, and is noted without the sign-in everywhere - it must not be written to a file - a site that needs both is not reached.
+- Ruling: Force start follows the rule in force in the engine, not the saved setting, which may be ahead of it by a few seconds - none known.
 
 ## Between the service and Pathweft
 
-- `settings.json`: `"concurrent_below_kbps": 0`; above 0 it counts in place of `max_concurrent`, which is kept. The engine keeps its real number; by speed it starts only the rows the service gives a permit to, each for one start (`pathweft.forceStart` {"gid"} gives one by hand).
-- `pathweft.jobs` takes `{"failed": [ids]}`, the rows the engine lists as failed, and answers with `returning` {id: words} for those that go on by themselves, `moved` {old id: new id} for downloads that got a new id in the last minute, and `replaced` for rows a new try took over from. Pathweft reads the engine's lists first and this second, and asks for a row by its id when it moved in between.
+- `settings.json`: `"concurrent_below_kbps": 0`; above 0 it counts in place of `max_concurrent`, which is kept. The engine keeps its real number; by speed it starts only the rows the service gives a permit to, each for one start (`pathweft.forceStart` {"gid"} gives one by hand and answers {"started": true}; false, with nothing changed, while the engine starts them by number).
+- `pathweft.jobs` takes `{"failed": [ids], "complete": [ids]}`, the rows the engine lists as failed and as complete (one of these may be a page in place of the file), and answers with `returning` {id: words} for those that go on by themselves, `moved` {old id: new id} for downloads that got a new id in the last minute, and `replaced` for rows a new try took over from. Pathweft reads the engine's lists first and this second, and asks for a row by its id when it moved in between.
 
 ## Review focus
 

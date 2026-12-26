@@ -1,8 +1,8 @@
 //! One file by several addresses (docs/DOWNLOADS-MIRRORS.md): which one is asked next, and links that turn out to be the same file.
 
-use super::engine::NotGiven;
+use super::engine::{NotGiven, done};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key, unique};
-use super::retry::addresses;
+use super::retry::{ANOTHER, addresses};
 use crate::resolver::text::{same_size, signed_in};
 use crate::resolver::{Found, Kind, host_by_id};
 use serde::{Deserialize, Serialize};
@@ -44,13 +44,16 @@ pub(super) struct Mirror {
     silent: u32,
     #[serde(default)]
     no_link: u32,
+    /// Its name that has no address, for as long as it waits because of it (DL-32).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unresolved: String,
     #[serde(skip)]
     password: Option<String>,
 }
 
 impl Mirror {
     pub fn new(source: Source, password: Option<String>) -> Self {
-        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, no_link: 0, password }
+        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, no_link: 0, unresolved: String::new(), password }
     }
 
     /// What a job brings to the download it turned out to belong to.
@@ -130,6 +133,7 @@ impl Mirrors {
         if let Some(m) = self.list.get_mut(self.at) {
             m.rank = if m.rank >= WAIT { AGAIN } else { WAIT };
             (m.wait, m.after, m.said) = (0, now + seconds, said);
+            m.unresolved.clear();
         }
     }
 
@@ -148,7 +152,20 @@ impl Mirrors {
     }
 
     pub fn forget_tries(&mut self) {
-        self.list.iter_mut().for_each(|m| (m.busy, m.silent, m.no_link) = (0, 0, 0));
+        for m in &mut self.list {
+            (m.busy, m.silent, m.no_link) = (0, 0, 0);
+            m.unresolved.clear();
+        }
+    }
+
+    /// When the one with this address is asked again, while it waits.
+    fn waits_for(&self, source: &Source) -> Option<u64> {
+        self.list.iter().find(|m| m.source == *source && !m.ended && m.after > 0).map(|m| m.after)
+    }
+
+    fn note_unresolved(&mut self, source: &Source, after: u64, name: &str) -> bool {
+        let found = self.list.iter_mut().find(|m| m.source == *source && !m.ended && m.after == after);
+        found.map(|m| m.unresolved = name.into()).is_some()
     }
 
     /// Whether an address beside the one in use may still be asked.
@@ -289,9 +306,8 @@ impl Job {
         self.password = m.password.clone();
         (self.busy, self.silent, self.no_link) = (m.busy, m.silent, m.no_link);
         self.step = Step::Waiting;
-        (self.after, self.note) = if m.after > now() { (m.after, m.said.clone()) } else { (0, String::new()) };
+        (self.after, self.note, self.unresolved) = if m.after > now() { (m.after, m.said.clone(), m.unresolved.clone()) } else { Default::default() };
         (self.tries, self.turned) = (0, true);
-        self.unresolved.clear();
     }
 
     /// The address in use gave no link: the next one's turn, or the end of the round.
@@ -300,11 +316,16 @@ impl Job {
             Some(s) => self.mirrors.later(why.message, s.max(5), now()),
             None => self.mirrors.ended(why.message),
         }
+        let name = why.unresolved.unwrap_or_default();
+        if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
+            m.unresolved.clone_from(&name);
+        }
         match self.mirrors.next(now()) {
             Some(to) => self.go_to(to),
             None => {
                 self.fail(self.mirrors.words());
-                self.unresolved = why.unresolved.unwrap_or_default();
+                // Any of them may be the one that a rule keeps from being reached.
+                self.unresolved = std::iter::once(&name).chain(self.mirrors.list.iter().map(|m| &m.unresolved)).find(|n| !n.is_empty()).cloned().unwrap_or_default();
             }
         }
     }
@@ -339,6 +360,38 @@ enum Same {
 }
 
 impl Store {
+    /// What a complete row waits for when a page came in place of its file; None for one that is done.
+    pub(super) fn page_instead(&self, gid: &str, d: &Value) -> Option<String> {
+        self.downloads.get(gid).filter(|h| !h.settled() && h.not_the_file(done(d))).map(|_| ANOTHER.to_string())
+    }
+
+    /// When this address of the job is asked again, while it waits; also while the job is at another one.
+    pub(super) fn waits_for(&self, id: &str, source: &Source) -> Option<u64> {
+        let Some(j) = self.jobs.iter().find(|j| j.id == id) else {
+            return self.downloads.get(&self.moved.get(id)?.0)?.mirrors.waits_for(source);
+        };
+        if j.mirrors.several() {
+            return j.mirrors.waits_for(source);
+        }
+        (j.step == Step::Waiting && matches!(&j.work, Work::File { source: s } if s == source)).then_some(j.after)
+    }
+
+    /// The name goes to the address it belongs to, and to the job while it waits for that one.
+    pub(super) fn note_unresolved(&mut self, id: &str, source: &Source, after: u64, name: &str) -> bool {
+        if self.waits_for(id, source) != Some(after) {
+            return false;
+        }
+        let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) else {
+            let to = self.moved.get(id).map(|(to, _)| to.clone());
+            return to.and_then(|g| self.downloads.get_mut(&g)).is_some_and(|h| h.mirrors.note_unresolved(source, after, name));
+        };
+        j.mirrors.note_unresolved(source, after, name);
+        if j.step == Step::Waiting && j.after == after && matches!(&j.work, Work::File { source: s } if s == source) {
+            j.unresolved = name.into();
+        }
+        true
+    }
+
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
     fn same(&self, all: &[Value], key: &str, size: Size, not: &str) -> Option<Same> {
         let matches_size = |known: Size| {
@@ -431,7 +484,7 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, pausing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
                         if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
@@ -538,7 +591,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let handed = Handed { pausing: false, source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

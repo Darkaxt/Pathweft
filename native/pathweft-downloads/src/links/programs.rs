@@ -2,8 +2,6 @@
 //! A file is recorded as uncertain before it is added and gets its id afterwards, so a crash in between never adds it twice
 //! (PROG-03, PROG-06). Its id changes when its link is renewed; every part that adds a download again says so through `moved`.
 
-use super::engine::done;
-use super::retry::ANOTHER;
 use super::{Links, Plan, Step, now};
 use crate::modules::write_json_atomic;
 use crate::resolver::{Found, Kind};
@@ -141,7 +139,7 @@ impl Book {
     fn begin(&mut self, o: Order, links: &[Found]) -> String {
         let id = format!("sub-{}", hex::encode(rand::random::<[u8; 16]>()));
         let items = links.iter().map(|f| Item {
-            url: f.url.clone(),
+            url: crate::resolver::text::without_sign_in(&f.url),
             name: f.name.clone().unwrap_or_default(),
             size: f.size.unwrap_or(0),
             done: 0,
@@ -363,7 +361,7 @@ impl Links {
                 let mut row = from_engine(d);
                 // DL-36, DL-46: a page that came in place of the file is passed over, and what passes is tried again.
                 let goes_on = match row.live.state {
-                    "complete" => s.downloads.get(gid).filter(|h| h.not_the_file(done(d))).map(|_| ANOTHER.to_string()),
+                    "complete" => s.page_instead(gid, d),
                     "failed" => self.coming_back(&s, d),
                     _ => None,
                 };

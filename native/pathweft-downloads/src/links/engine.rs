@@ -11,6 +11,7 @@ use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
 use crate::resolver::web::{RealWeb, Req, Web};
 use crate::resolver::{host_by_id, text};
 use crate::rpc_client::CallError;
+use aria2_core::request::request_group::GroupId;
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -132,6 +133,8 @@ impl DirectHooks for JobHooks {
                 tx: Some(tx),
             });
         }
+        // Its place is free while it waits for the user; the file needs a decision of its own afterwards (#465).
+        self.links.places.lock().unwrap_or_else(|e| e.into_inner()).started.remove(&self.job_id);
         self.links.edit(&self.job_id, |j| j.note = "Answer the CAPTCHA".into());
         if let Some(event) = self.links.ask_event.get() {
             crate::win::signal_event(event);
@@ -217,6 +220,7 @@ impl Links {
         if id.starts_with("job-") {
             return if self.pause(Some(id), false) > 0 { Ok(id.into()) } else { Err(GONE.into()) };
         }
+        self.forget_pause(Some(id));
         let status = self.rpc.call_checked("aria2.tellStatus", vec![json!(id)]).await.map_err(|e| match e {
             CallError::Rejected(_) => GONE,
             CallError::Uncertain(_) => "The engine did not answer",
@@ -235,6 +239,7 @@ impl Links {
     /// DL-34: Resume all: what is paused and what failed. Gives what could not be started, with its name.
     pub async fn resume_all(&self) -> Result<Vec<String>, String> {
         self.pause(None, false);
+        self.forget_pause(None);
         self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
@@ -270,24 +275,49 @@ impl Links {
         Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
     }
 
-    pub(super) fn handed(&self, job: &Job, gid: String) {
+    /// The job is a download of the engine from now on. Whatever was asked of the job meanwhile goes with it: a pause is noted for
+    /// `pause_handed`, and the start of a decision by speed is given only without one.
+    pub(super) fn handed(&self, job: &Job, gid: String, starts: bool) {
         let Work::File { source } = &job.work else { return };
         // Another mirror has its own fresh link still to come.
         let fresh = job.again && !job.turned;
         {
             let mut s = self.store();
             // Mirrors may have come to it while it was handed over (DL-38).
-            let mirrors = s.jobs.iter().find(|j| j.id == job.id).map_or_else(|| job.mirrors.clone(), |j| j.mirrors.clone());
+            let (mirrors, pausing) = s.jobs.iter().find(|j| j.id == job.id).map_or_else(|| (job.mirrors.clone(), false), |j| (j.mirrors.clone(), j.paused));
             let place = mirrors.place();
             let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if !fresh { "" } else if matches!(source, Source::Direct { .. }) { "Tried again" } else { "Fresh link" }];
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: job.silent, renewing: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: job.silent, renewing: false, pausing, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
             s.note_moved(&job.id, &gid);
             self.programs.moved(&job.id, &gid);
+            if let Some(gid) = GroupId::from_hex_string(&gid).filter(|_| starts && !pausing) {
+                self.permits.grant(gid);
+            }
         }
         self.share_owned();
+    }
+
+    /// Pauses the downloads that were paused while the engine took them (#476). The note is saved with the hand-over and goes only with the
+    /// engine's answer, so neither a lost answer nor a stop of the service loses the pause.
+    pub(super) async fn pause_handed(&self) {
+        let open: Vec<String> = self.store().downloads.iter().filter(|(_, h)| h.pausing).map(|(g, _)| g.clone()).collect();
+        for gid in &open {
+            match self.rpc.call_checked("aria2.pause", vec![json!(gid)]).await {
+                Err(CallError::Uncertain(e)) => tracing::warn!("A pause is sent again: {e}"),
+                _ => self.forget_pause(Some(gid)),
+            }
+        }
+        if !open.is_empty() {
+            let _ = self.save();
+        }
+    }
+
+    /// The user started it, or it is paused; None for all.
+    pub(super) fn forget_pause(&self, gid: Option<&str>) {
+        self.store().downloads.iter_mut().filter(|(g, _)| gid.is_none_or(|i| i == g.as_str())).for_each(|(_, h)| h.pausing = false);
     }
 
     async fn direct(
@@ -441,15 +471,12 @@ impl Links {
             });
             return;
         }
+        // Only the decision by speed that started this job starts its download (#465); without one it waits in the engine's queue.
+        let starts = self.places.lock().unwrap_or_else(|e| e.into_inner()).started.remove(&job_id);
         let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
             Ok(gid) => {
                 if job.start == "next" {
                     let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
-                }
-                if job.start != "paused" && self.permits.is_enabled() {
-                    if let Some(parsed) = aria2_core::request::request_group::GroupId::from_hex_string(&gid) {
-                        self.permits.grant(parsed);
-                    }
                 }
                 Ok(gid)
             }
@@ -460,7 +487,7 @@ impl Links {
             },
         };
         match outcome {
-            Ok(gid) => self.handed(&job, gid),
+            Ok(gid) => self.handed(&job, gid, starts),
             Err((e, refused)) => self.edit(&job_id, |j| {
                 if refused && j.mirrors.several() {
                     return j.next_mirror(format!("{}: {e}", site_name(source)).into());
@@ -469,6 +496,8 @@ impl Links {
             }),
         }
         let _ = self.save();
+        self.pause_handed().await;
+        self.admit_wake.notify_one();
         let _ = self.rpc.save_session().await;
     }
 
@@ -877,7 +906,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let mut h = Handed { pausing: false, source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

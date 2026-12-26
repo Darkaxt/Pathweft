@@ -231,6 +231,16 @@ fn proxy_config_from(settings: &Settings, password: Option<String>) -> Option<Pr
     })
 }
 
+/// Which rule the engine starts downloads by (DL-48). Asked at every look, not only when the choice changes: a number chosen while the
+/// one before it had not arrived counts instead of it, and by speed the engine's number never admits anything.
+fn follow_choice(permits: &aria2_core::request::request_group_man::StartPermits, s: &Settings) {
+    if s.concurrent_below_kbps > 0 {
+        permits.enable();
+    } else if permits.is_enabled() {
+        permits.end_at(s.max_concurrent.max(1));
+    }
+}
+
 fn spawn_settings_reconciler(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
@@ -250,7 +260,6 @@ fn spawn_settings_reconciler(
         // Monotonically growing set of all engine keys seen since start (so removed options keep their restart state).
         let mut seen_engine_keys: HashSet<String> = initial_applied.engine.keys().cloned().collect();
         let mut byparr_on = initial_applied.byparr.enabled;
-        let mut by_speed = initial_applied.concurrent_below_kbps > 0;
         let mut last_proxy_cfg = proxy_config_from(&initial_applied, initial_proxy_pw.clone());
         let (mut engine_applied, _) = initial_applied.to_global_options(
             initial_proxy_pw.as_deref(),
@@ -308,13 +317,8 @@ fn spawn_settings_reconciler(
                         effective.byparr.enabled = false;
                     }
                     byparr_on = effective.byparr.enabled;
-                    let now_by_speed = effective.concurrent_below_kbps > 0;
-                    // Number -> speed: enable permits BEFORE publishing/sending so the old number never admits.
-                    if !by_speed && now_by_speed {
-                        permits.enable();
-                        by_speed = true;
-                    }
-                    let leaving_speed = by_speed && !now_by_speed;
+                    // Before the settings are published or sent, so that the old number never admits anything.
+                    follow_choice(&permits, &current);
                     if let Ok(mut guard) = shared_settings.write() {
                         if *guard != effective {
                             *guard = effective;
@@ -336,20 +340,12 @@ fn spawn_settings_reconciler(
                         st.proxy_warning = current.proxy_engine_warning();
                     }
                     if opts == engine_applied {
-                        if leaving_speed {
-                            permits.end_at(current.max_concurrent.max(1)); // the engine has this number already
-                            by_speed = false;
-                        }
                         if let Err(e) = proxy.follow(&rpc, &opts).await {
                             tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}");
                         }
                         continue;
                     }
                     let _ = std::fs::create_dir_all(&current.dir);
-                    if leaving_speed {
-                        permits.end_at(current.max_concurrent.max(1));
-                        by_speed = false;
-                    }
                     match rpc.change_global_option(&opts).await {
                         Ok(_) => {
                             engine_applied = opts;
@@ -426,7 +422,7 @@ async fn start_links(
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
     resolver::ext::init(downloads_dir);
-    let links = Links::new(rpc.clone(), clients, Arc::clone(settings), permits, downloads_dir, Arc::clone(owned));
+    let links = Links::new(rpc.clone(), clients, Arc::clone(settings), permits, downloads_dir, Arc::clone(owned))?;
     links.serve_modules();
     let event = win::derive_grab_event_name(profile);
     let _ = links.ask_event.set(event.clone());
@@ -506,14 +502,14 @@ fn or_said<T, E: std::fmt::Display>(outcome: Result<T, E>) -> Option<T> {
 }
 
 /// Starts the engine. By speed (DL-48) its permits are on from the first moment, so the number never admits anything.
-fn start_engine(cli: CliArgs, by_speed: bool, downloads_dir: &Path) -> (Arc<aria2_core::request::request_group_man::StartPermits>, tokio::task::JoinHandle<i32>) {
-    links::filter_session(downloads_dir);
+fn start_engine(cli: CliArgs, by_speed: bool, downloads_dir: &Path) -> Result<(Arc<aria2_core::request::request_group_man::StartPermits>, tokio::task::JoinHandle<i32>), String> {
+    links::filter_session(downloads_dir)?;
     let mut app = App::new();
     let permits = app.start_permits();
     if by_speed {
         permits.enable();
     }
-    (permits, tokio::spawn(async move { app.run(cli).await }))
+    Ok((permits, tokio::spawn(async move { app.run(cli).await })))
 }
 
 fn first_state(refused: BTreeMap<String, String>, sched: &schedule::ScheduleState, s: &Settings) -> ServiceState {
@@ -563,7 +559,7 @@ async fn run_service(profile: PathBuf) -> i32 {
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let (permits, engine_handle) = start_engine(cli, initial_settings.concurrent_below_kbps > 0, &downloads_dir);
+    let Some((permits, engine_handle)) = or_said(start_engine(cli, initial_settings.concurrent_below_kbps > 0, &downloads_dir)) else { return 1 };
 
     if !wait_for_rpc_ready(&rpc, &engine_handle).await {
         let _ = shutdown_tx.send(true);
@@ -823,4 +819,23 @@ fn main() {
 
     aria2_core::log::close();
     std::process::exit(exit_code);
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+
+    /// #474: 5 was in force, 2 never arrived, then 3 was chosen.
+    #[test]
+    fn a_number_chosen_before_the_last_one_arrived_is_the_one_waited_for() {
+        let permits = aria2_core::request::request_group_man::StartPermits::new();
+        let chosen = |kbps, number| Settings { concurrent_below_kbps: kbps, max_concurrent: number, ..Settings::default() };
+        follow_choice(&permits, &chosen(500, 5));
+        follow_choice(&permits, &chosen(0, 2));
+        assert!(!permits.settle(5) && permits.is_enabled());
+        follow_choice(&permits, &chosen(0, 3));
+        assert!(permits.settle(3) && !permits.is_enabled());
+        follow_choice(&permits, &chosen(0, 3));
+        assert!(!permits.is_enabled());
+    }
 }

@@ -486,7 +486,7 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var known = await ReadJobsAsync([.. list.Where(i => i.Status == "error").Select(i => i.Gid)], cancel);
+        var known = await ReadJobsAsync(list, cancel);
         if (known.Error != null) { complete = false; error ??= known.Error; }
         var (merged, mergeError) = await OneListAsync(list, known, modules, cancel);
         list = merged;
@@ -508,7 +508,7 @@ internal sealed partial class DownloadsClient
     /// The engine's own word, for the steps that wait until a download has stopped.
     async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
     {
-        if (IsJob(gid)) return (await ReadJobsAsync([], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+        if (IsJob(gid)) return (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
     }

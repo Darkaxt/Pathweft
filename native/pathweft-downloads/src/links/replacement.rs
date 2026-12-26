@@ -371,7 +371,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn store() -> Store {
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(m.get("inflight").and_then(Value::as_str), Some("next"));
     }
 
-    async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
+    pub(in crate::links) async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -464,12 +464,12 @@ mod tests {
         RpcClient::new(port, "s").unwrap()
     }
 
-    fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
+    pub(in crate::links) fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("pathweft-repl-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
         let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
         let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
-        (Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()), dir)
+        (Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()).unwrap(), dir)
     }
 
     #[tokio::test]

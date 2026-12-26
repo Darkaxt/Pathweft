@@ -81,25 +81,28 @@ async fn mirror_resume_failure_reuses_resolved_output_path() {
         .local_addr()
         .expect("read first mirror fixture address");
     let first_server = tokio::spawn(async move {
-        let (mut stream, _) = first_listener
-            .accept()
-            .await
-            .expect("accept first mirror request");
-        let mut request = [0u8; 4096];
-        let bytes = stream
-            .read(&mut request)
-            .await
-            .expect("read first mirror request");
-        let request = String::from_utf8_lossy(&request[..bytes]);
-        let request_lower = request.to_ascii_lowercase();
-        assert!(request.starts_with("GET /download.bin HTTP/1.1\r\n"));
-        assert!(!request_lower.contains("range: bytes="));
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=first.txt\r\nConnection: close\r\n\r\nab",
-            )
-            .await
-            .expect("write first mirror response");
+        // Cut off after two bytes; then it does not go on where it stopped.
+        for (ranged, body) in [(false, "ab"), (true, "abcd")] {
+            let (mut stream, _) = first_listener
+                .accept()
+                .await
+                .expect("accept first mirror request");
+            let mut request = [0u8; 4096];
+            let bytes = stream
+                .read(&mut request)
+                .await
+                .expect("read first mirror request");
+            let request = String::from_utf8_lossy(&request[..bytes]);
+            let request_lower = request.to_ascii_lowercase();
+            assert!(request.starts_with("GET /download.bin HTTP/1.1\r\n"));
+            assert_eq!(request_lower.contains("range: bytes=2-"), ranged);
+            stream
+                .write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=first.txt\r\nConnection: close\r\n\r\n{body}").as_bytes(),
+                )
+                .await
+                .expect("write first mirror response");
+        }
     });
 
     let second_listener = TcpListener::bind("127.0.0.1:0")

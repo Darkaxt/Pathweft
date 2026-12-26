@@ -15,6 +15,7 @@ struct State {
     enabled: bool,
     permits: HashSet<GroupId>,
     end_at: Option<u32>,
+    changes: u64,
 }
 
 /// Thread-safe permit set shared between the engine and the downloads service.
@@ -45,6 +46,7 @@ impl StartPermits {
         let mut s = self.lock();
         if !s.enabled {
             s.permits.clear();
+            s.changes += 1;
         }
         s.enabled = true;
         s.end_at = None;
@@ -61,7 +63,9 @@ impl StartPermits {
             if !s.enabled {
                 return false;
             }
-            s.permits.insert(gid);
+            if s.permits.insert(gid) {
+                s.changes += 1;
+            }
         }
         self.changed.notify_one();
         true
@@ -73,7 +77,15 @@ impl StartPermits {
 
     /// Consume and return whether `gid` held a permit.
     pub fn take(&self, gid: GroupId) -> bool {
-        self.lock().permits.remove(&gid)
+        let mut s = self.lock();
+        let had = s.permits.remove(&gid);
+        s.changes += u64::from(had);
+        had
+    }
+
+    /// Goes up with every permit given or used: what was read between two equal counts belongs together.
+    pub fn changes(&self) -> u64 {
+        self.lock().changes
     }
 
     pub fn has_any(&self) -> bool {
@@ -101,6 +113,7 @@ impl StartPermits {
         let mut s = self.lock();
         if s.enabled && s.end_at == Some(current_max_concurrent) {
             s.enabled = false;
+            s.changes += 1;
             s.end_at = None;
             s.permits.clear();
             true

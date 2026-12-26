@@ -35,7 +35,7 @@ internal sealed partial class DownloadsClient
     {
         if (IsJob(gid))
         {
-            var job = (await ReadJobsAsync([], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+            var job = (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
             if (job == null) return null;
             return new DownloadStatusDetail(job.Gid, job.Name, job.Status, job.Dir, job.TotalLength, job.CompletedLength, 0,
                 job.DownloadSpeed, job.UploadSpeed, 0, job.ErrorCode, job.ErrorMessage, false, "", 0, 0, 0, "", 0, false, "", "");

@@ -3,8 +3,9 @@
 
 use super::engine::site;
 use super::{Job, Links, Step, Work, now};
+use crate::rpc_client::CallError;
 use aria2_core::request::request_group::GroupId;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,11 +20,13 @@ const STUCK: Duration = Duration::from_secs(60);
 pub(super) struct Places {
     running: HashSet<String>,
     since: Instant,
+    /// Jobs a decision by speed has started, until their download gets that start (#465).
+    pub(super) started: HashSet<String>,
 }
 
 impl Default for Places {
     fn default() -> Self {
-        Self { running: HashSet::new(), since: Instant::now() }
+        Self { running: HashSet::new(), since: Instant::now(), started: HashSet::new() }
     }
 }
 
@@ -42,6 +45,28 @@ fn places(r: &Running, since_start: Duration, speed: u64, below: u64, limit: u64
     let near_limit = limit > 0 && speed > limit / 10 * 8;
     let enough = speed >= below || near_limit || r.loading >= MOST;
     if enough || since_start < if r.flowing { SETTLE } else { STUCK } { r.all } else { r.all + 1 }
+}
+
+/// What runs or has its start already, and the first row that has none. The jobs on their way were read before the engine's rows and its
+/// waiting rows before the running ones: a row only goes that way, so one that moves meanwhile is met, and it counts once (#475).
+fn sample(on_the_way: HashSet<String>, waiting: &[Value], active: &[Value], permits: &[GroupId]) -> (Running, HashSet<String>, Option<GroupId>) {
+    let gid = |d: &Value| d["gid"].as_str().map(str::to_string);
+    let mut running: HashSet<String> = active.iter().filter_map(gid).collect();
+    let loading: Vec<&Value> = active.iter().filter(|d| d["seeder"] != "true").collect();
+    let (mut starting, mut next) = (on_the_way.len(), None);
+    for g in waiting.iter().filter(|d| d["status"] == "waiting").filter_map(gid).filter(|g| !running.contains(g)).collect::<Vec<_>>() {
+        let Some(id) = GroupId::from_hex_string(&g) else { continue };
+        if permits.contains(&id) {
+            starting += 1;
+            running.insert(g);
+        } else if next.is_none() {
+            next = Some(id);
+        }
+    }
+    let flowing = starting == 0 && loading.iter().all(|d| number(&d["downloadSpeed"]) > 0);
+    let r = Running { all: active.len() + starting, loading: loading.len() + starting, flowing };
+    running.extend(on_the_way);
+    (r, running, next)
 }
 
 fn number(v: &Value) -> u64 {
@@ -80,6 +105,7 @@ impl Links {
     }
 
     async fn hand_over_by_number(self: &Arc<Self>, limit: usize) {
+        self.places.lock().unwrap_or_else(|e| e.into_inner()).started.clear();
         let in_flight: HashSet<String> = self
             .in_flight
             .lock()
@@ -97,59 +123,38 @@ impl Links {
         if !self.store().jobs.iter().any(|j| ready(&j)) {
             return;
         }
-        let (Ok(active), Ok(waiting)) = (self.rpc.tell_active().await, self.rpc.tell_waiting_all().await) else { return };
+        // In this order a row that starts meanwhile is met.
+        let (Ok(waiting), Ok(active)) = (self.rpc.tell_waiting_all().await, self.rpc.tell_active().await) else { return };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.difference(&asking).count();
+        let rows: HashSet<&str> = active.iter().chain(waiting.iter().filter(|d| d["status"] == "waiting")).filter_map(|d| d["gid"].as_str()).collect();
+        let busy = rows.len() + in_flight.difference(&asking).count();
         if busy >= limit {
             return;
         }
-        self.spawn_ready_jobs(limit - busy, &asking);
+        self.spawn_ready_jobs(limit - busy, &asking, false);
     }
 
     async fn admit_by_speed(self: &Arc<Self>, s: &crate::settings::Settings) {
-        let (Ok(active), Ok(waiting), Ok(stat)) = (
-            self.rpc.tell_active().await,
-            self.rpc.tell_waiting_all().await,
-            self.rpc.get_global_stat().await,
-        ) else {
-            return;
-        };
+        let before = self.permits.changes();
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        let job_ids: HashSet<String> = self.store().jobs.iter().map(|j| j.id.clone()).collect();
-        let on_the_way: HashSet<String> = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .filter(|j| job_ids.contains(*j) && !asking.contains(*j))
-            .cloned()
-            .collect();
-
-        let active_gids: HashSet<String> = active.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect();
+        let on_the_way: HashSet<String> = {
+            let s = self.store();
+            let flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            s.jobs.iter().map(|j| &j.id).filter(|j| flights.contains_key(*j) && !asking.contains(*j)).cloned().collect()
+        };
+        let Ok(waiting) = self.rpc.tell_waiting_all().await else { return };
+        let (Ok(active), Ok(stat)) = (self.rpc.tell_active().await, self.rpc.get_global_stat().await) else { return };
+        let permits = self.permits.list();
+        // A start was given or used while the lists were read: they do not belong together, the next look decides.
+        if self.permits.changes() != before {
+            return;
+        }
         // One that runs already was started by another decision: its permit would start it again later without one.
-        for gid in active_gids.iter().filter_map(|g| GroupId::from_hex_string(g)) {
+        for gid in active.iter().filter_map(|d| GroupId::from_hex_string(d["gid"].as_str()?)) {
             self.permits.take(gid);
         }
-        let waiting_rows: Vec<&Value> = waiting.iter().filter(|d| d["status"] == "waiting").collect();
-        let waiting_gids: HashSet<String> = waiting_rows.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect();
-        let permitted_waiting: HashSet<String> = self
-            .permits
-            .list()
-            .into_iter()
-            .map(|g| g.to_hex_string())
-            .filter(|g| !active_gids.contains(g) && waiting_gids.contains(g))
-            .collect();
-
-        let loading: Vec<&Value> = active.iter().filter(|d| d["seeder"] != "true").collect();
-        let r = Running {
-            all: active.len() + permitted_waiting.len() + on_the_way.len(),
-            loading: loading.len() + permitted_waiting.len() + on_the_way.len(),
-            flowing: on_the_way.is_empty()
-                && permitted_waiting.is_empty()
-                && loading.iter().all(|d| number(&d["downloadSpeed"]) > 0),
-        };
+        let (r, running, next) = sample(on_the_way, &waiting, &active, &permits);
         let limit = s.effective_limits(&crate::schedule::evaluate(&s.schedule, crate::win::local_time())).0;
-        let running: HashSet<String> = active_gids.into_iter().chain(permitted_waiting).chain(on_the_way).collect();
         let n = {
             let mut p = self.places.lock().unwrap_or_else(|e| e.into_inner());
             if !running.is_subset(&p.running) {
@@ -161,21 +166,15 @@ impl Links {
         if n <= r.all {
             return;
         }
-        // Start at most one: first waiting engine row without a permit, else one ready job.
-        for d in waiting_rows {
-            if let Some(gid_str) = d["gid"].as_str() {
-                if let Some(gid) = GroupId::from_hex_string(gid_str) {
-                    if !self.permits.has(gid) {
-                        self.permits.grant(gid);
-                        return;
-                    }
-                }
-            }
+        // One start: the first row of the engine without one, else a job.
+        if let Some(gid) = next {
+            self.permits.grant(gid);
+            return;
         }
-        self.spawn_ready_jobs(1, &asking);
+        self.spawn_ready_jobs(1, &asking, true);
     }
 
-    fn spawn_ready_jobs(self: &Arc<Self>, count: usize, asking: &HashSet<String>) {
+    fn spawn_ready_jobs(self: &Arc<Self>, count: usize, asking: &HashSet<String>, by_speed: bool) {
         let mut to_start = Vec::new();
         {
             let s = self.store();
@@ -195,6 +194,12 @@ impl Links {
                 to_start.push((j.clone(), cancel_rx));
             }
         }
+        {
+            let mut p = self.places.lock().unwrap_or_else(|e| e.into_inner());
+            for (job, _) in &to_start {
+                if by_speed { p.started.insert(job.id.clone()); } else { p.started.remove(&job.id); }
+            }
+        }
         for (job, cancel_rx) in to_start {
             let links = Arc::clone(self);
             tokio::spawn(async move {
@@ -203,28 +208,26 @@ impl Links {
         }
     }
 
-    /// Force-start a waiting engine row in speed mode without pausing anything else.
-    pub async fn force_start(&self, gid: &str) -> Result<(), String> {
-        let s = self.settings();
-        if s.concurrent_below_kbps == 0 {
-            return Err("Force start is only available in speed mode".into());
+    /// Force start by speed (DL-48): one more start, and nothing else changes. False, with nothing done, while the engine starts downloads by
+    /// number: its permits say which rule is in force, the settings may be ahead of it (#478).
+    pub async fn force_start(&self, gid: &str) -> Result<bool, String> {
+        let id = GroupId::from_hex_string(gid).ok_or("It is no longer in the list as it was; look at the list again")?;
+        if !self.permits.is_enabled() {
+            return Ok(false);
         }
-        let parsed = GroupId::from_hex_string(gid).ok_or_else(|| format!("Unknown download: {gid}"))?;
-        let waiting = self
-            .rpc
-            .tell_waiting_all()
-            .await
-            .map_err(|e| format!("Could not read waiting downloads: {e}"))?;
-        let is_waiting = waiting
-            .iter()
-            .any(|d| d["gid"].as_str() == Some(gid) && d["status"].as_str() == Some("waiting"));
-        if !is_waiting {
-            return Err(format!("Download {gid} is not waiting"));
+        let row = self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await.map_err(|e| match e {
+            CallError::Rejected(_) => "It is no longer in the list as it was; look at the list again",
+            CallError::Uncertain(_) => "The engine did not answer",
+        })?;
+        self.forget_pause(Some(gid));
+        match row["status"].as_str() {
+            Some("active") => return Ok(true),
+            Some("waiting") => {}
+            // One that was still stopping runs on at once; its permit is taken back at the next look (#479).
+            Some("paused") => self.engine_does("aria2.unpause", gid).await?,
+            _ => return Err("It waits for nothing any more".into()),
         }
-        if !self.permits.grant(parsed) {
-            return Err("How many run at once is being changed; try again in a moment".into());
-        }
-        Ok(())
+        Ok(self.permits.grant(id))
     }
 }
 
@@ -246,6 +249,17 @@ mod tests {
         assert_eq!(places(&run(3, 3, false), Duration::from_secs(61), 100, 5000, 0), 4, "one that stands still does not stop the rest");
         assert_eq!(places(&run(16, 16, true), later, 100, 5000, 0), 16);
         assert_eq!(places(&run(18, 15, true), later, 100, 5000, 0), 19);
+    }
+
+    #[test]
+    fn a_row_that_starts_between_the_two_lists_counts_once_and_gets_no_second_start() {
+        let row = |gid: &str, status: &str| json!({ "gid": gid, "status": status, "downloadSpeed": "0" });
+        let (a, b, c) = ("000000000000000a", "000000000000000b", "000000000000000c");
+        let waiting = [row(a, "waiting"), row("000000000000000d", "paused"), row(b, "waiting"), row(c, "waiting")];
+        let (r, running, next) = sample(HashSet::from(["job-1".to_string()]), &waiting, &[row(a, "active")], &[GroupId::from_hex_string(b).unwrap()]);
+        assert_eq!((r.all, r.loading, r.flowing), (3, 3, false));
+        assert_eq!(running, [a, b, "job-1"].map(str::to_string).into());
+        assert_eq!(next, GroupId::from_hex_string(c));
     }
 
     #[test]
