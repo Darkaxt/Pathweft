@@ -32,16 +32,16 @@ pub(crate) async fn add_instead(rpc: &RpcClient, gid: &str, uris: &[String], opt
 /// How long a list read before a change may still be on its way.
 pub(super) const RECENT: u64 = 60;
 /// An add whose answer was lost may still arrive so long after.
-const LATE: u64 = 30;
+pub(super) const LATE: u64 = 30;
 
 /// An id for the engine. Its own start with the clock, far above these, so the two never meet.
-fn engine_id() -> String {
+pub(super) fn engine_id() -> String {
     const FROM: u64 = 1 << 40;
     format!("{:016x}", FROM + rand::random::<u64>() % ((1 << 50) - FROM))
 }
 
 /// The engine's words for an id it does not have; any other refusal says nothing about the row.
-fn not_there(refusal: &str) -> bool {
+pub(super) fn not_there(refusal: &str) -> bool {
     refusal.contains("is not found") || refusal.contains("No such download")
 }
 

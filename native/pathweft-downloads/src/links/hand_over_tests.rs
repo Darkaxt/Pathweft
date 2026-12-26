@@ -42,21 +42,120 @@ async fn engine(reply: impl Fn(&str) -> Value + Send + Sync + 'static) -> (Arc<L
     (links, dir, asked)
 }
 
+/// An engine that also sees the list, as it is when it is asked; an Err is its refusal.
+async fn engine_with(reply: impl Fn(&Links, &str, &Value) -> Result<Value, &'static str> + Send + Sync + 'static) -> (Arc<Links>, PathBuf, Asked) {
+    let (asked, slot) = (Asked::default(), Arc::<std::sync::OnceLock<Arc<Links>>>::default());
+    let (kept, list) = (Arc::clone(&asked), Arc::clone(&slot));
+    let rpc = mock_rpc(move |method, params| {
+        kept.lock().unwrap().push(method.into());
+        match reply(list.get().unwrap(), method, params) {
+            Ok(v) => answer(v),
+            Err(e) => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": e } }),
+        }
+    })
+    .await;
+    let (links, dir) = test_links(rpc);
+    let _ = slot.set(Arc::clone(&links));
+    (links, dir, asked)
+}
+
+fn adding(gid: &str, paused: bool) -> Job {
+    Job { step: Step::Adding, gid: gid.into(), paused, ..job(&[]) }
+}
+
 #[tokio::test]
-async fn a_pause_during_the_add_goes_with_the_download() {
-    let (links, dir, asked) = engine(|_| json!("OK")).await;
+async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stays_until_it_is_saved() {
+    let early = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::clone(&early);
+    let (links, dir, asked) = engine_with(move |links, method, params| {
+        if links.store().jobs.is_empty() {
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        match method {
+            "aria2.addUri" => {
+                let saved: Store = serde_json::from_slice(&std::fs::read(links.dir.join("links.json")).unwrap()).unwrap();
+                if saved.jobs[0].step != Step::Adding || params[2]["gid"] != json!(saved.jobs[0].gid) {
+                    return Err("The id was not written down first");
+                }
+                links.pause(Some("job-1"), true);
+                Ok(params[2]["gid"].clone())
+            }
+            // Resume all, before the engine has answered the pause.
+            "aria2.pause" => {
+                links.pause(None, false);
+                Ok(json!("OK"))
+            }
+            _ => Ok(json!("OK")),
+        }
+    })
+    .await;
     links.permits.enable();
-    let taken = job(&[]);
-    links.store().jobs.push(Job { step: Step::Adding, ..taken.clone() });
-    assert_eq!(links.pause(Some("job-1"), true), 1);
-    links.handed(&taken, A.into(), true);
-    assert!(!links.permits.has(id(A)) && links.store().downloads[A].pausing);
-    let saved: Store = serde_json::from_value(serde_json::to_value(&*links.store()).unwrap()).unwrap();
-    assert!(saved.downloads[A].pausing, "a stop of the service does not lose it");
-    links.pause_handed().await;
-    links.pause_handed().await;
-    assert_eq!(*asked.lock().unwrap(), ["aria2.pause"]);
-    assert!(!links.store().downloads[A].pausing);
+    links.places.lock().unwrap().started.insert("job-1".into());
+    links.store().jobs.push(job(&[]));
+    let (_stop, cancel) = watch::channel(false);
+    links.hand_over_one(job(&[]), cancel).await;
+    assert_eq!(*asked.lock().unwrap(), ["aria2.addUri", "aria2.pause", "aria2.unpause", "aria2.saveSession"]);
+    assert!(!early.load(std::sync::atomic::Ordering::SeqCst), "it is in one of the two saved lists at every moment");
+    let s = links.store();
+    let gid = s.downloads.keys().next().unwrap();
+    assert!(s.jobs.is_empty() && links.permits.has(id(gid)));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_restart_finds_out_by_the_id_what_became_of_a_hand_over() {
+    let (links, dir, asked) = engine_with(|_, method, params| match method {
+        "aria2.tellStatus" if params[1] == A => Ok(json!({ "status": "waiting" })),
+        "aria2.tellStatus" => Err("GID 000000000000000b is not found"),
+        _ => Ok(json!("OK")),
+    })
+    .await;
+    links.store().jobs.push(adding(A, true));
+    links.after_restart().await;
+    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.pause", "aria2.saveSession"]);
+    assert!(links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
+    links.store().jobs.push(adding(B, true));
+    links.after_restart().await;
+    let s = links.store();
+    assert!(s.jobs[0].step == Step::Waiting && s.jobs[0].gid.is_empty() && s.jobs[0].paused && s.downloads.len() == 1);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_row_that_is_still_a_job_is_shown_and_counted_once() {
+    let (links, dir, _) = engine(|method| if method == "aria2.tellActive" { json!([{ "gid": A, "status": "active" }]) } else { json!([]) }).await;
+    links.store().jobs.push(adding(A, false));
+    links.store().jobs.push(Job { id: "job-2".into(), ..job(&[]) });
+    links.in_flight.lock().unwrap().insert("job-1".into(), watch::channel(false).0);
+    assert_eq!(links.view(vec![], vec![A.into()]).await.unwrap()["replaced"], json!([A]));
+    links.share_owned();
+    assert!(links.owned.read().unwrap().contains(A));
+    let started = || links.in_flight.lock().unwrap().contains_key("job-2");
+    links.settings.write().unwrap().max_concurrent = 1;
+    links.admit_tick().await;
+    assert!(!started());
+    links.settings.write().unwrap().max_concurrent = 2;
+    links.admit_tick().await;
+    assert!(started());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
+    let (links, dir, asked) = engine_with(|links, method, _| {
+        if method == "aria2.unpause" {
+            links.permits.end_at(5);
+            links.permits.settle(5);
+        }
+        Ok(if method == "aria2.tellStatus" { json!({ "status": "paused" }) } else { json!(0) })
+    })
+    .await;
+    links.permits.enable();
+    assert_eq!(links.force_start(A).await, Ok(true));
+    assert!(!links.permits.is_enabled());
+    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpause", "aria2.changePosition"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -64,8 +163,8 @@ async fn a_pause_during_the_add_goes_with_the_download() {
 async fn only_the_decision_that_started_a_job_starts_its_download() {
     let (links, dir, _) = engine(|_| json!("OK")).await;
     links.permits.enable();
-    links.handed(&job(&[]), A.into(), false);
-    links.handed(&job(&[]), B.into(), true);
+    links.handed(&job(&[]), A, false, false);
+    links.handed(&job(&[]), B, false, true);
     assert!(!links.permits.has(id(A)) && links.permits.has(id(B)));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -128,20 +227,41 @@ async fn a_name_without_an_address_stays_with_its_own_mirror() {
     assert!(there.unresolved == "a.example" && there.after == after && there.step == Step::Waiting);
     // It is kept as well when the second one's download runs by now.
     let taken = links.store().jobs[0].clone();
-    links.handed(&taken, A.into(), false);
+    links.handed(&taken, A, false, false);
     assert!(links.store().note_unresolved("job-1", &first, after, "a.example"));
     assert!(links.store().waits_for("job-1", &second).is_none());
+    // And when that one failed and is a job once more. Its turn come round, the first keeps the name for a look at the rules.
+    let h = links.store().downloads.remove(A).unwrap();
+    let mut back = replacement::job_for("job-2".into(), h, 0, Path::new("out"), "f.zip", Map::new(), replacement::Next::Mirror(1));
+    links.store().jobs.push(back.clone());
+    links.store().note_moved(A, "job-2");
+    assert!(links.store().note_unresolved("job-1", &first, after, "newer.example"));
+    let mut old = serde_json::to_value(&back.mirrors).unwrap();
+    old["list"][0]["after"] = json!(now() - 1);
+    back.mirrors = serde_json::from_value(old).unwrap();
+    back.go_to(0);
+    assert!(back.unresolved == "a.example" && back.after >= now() + 10 && back.step == Step::Waiting);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
 async fn a_page_in_place_of_the_file_is_not_a_finished_download() {
     let (links, dir, _) = engine(|_| json!([{ "gid": A, "status": "complete", "completedLength": "20", "totalLength": "20" }])).await;
-    links.handed(&job(&["https://b.example/f.zip"]), A.into(), false);
+    links.handed(&job(&["https://b.example/f.zip"]), A, false, false);
     let returning = async || links.view(vec![], vec![A.into()]).await.unwrap()["returning"].clone();
     assert_eq!(returning().await[A], "Going on with another address");
     links.store().downloads.get_mut(A).unwrap().size = 20;
     assert_eq!(returning().await, json!({}));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn resume_of_a_page_in_place_of_the_file_is_no_error() {
+    let (links, dir, _) = engine(|_| json!({ "gid": A, "status": "complete", "completedLength": "20", "totalLength": "20" })).await;
+    links.handed(&job(&["https://b.example/f.zip"]), A, false, false);
+    assert_eq!(links.resume(A).await, Ok(A.to_string()));
+    links.store().downloads.get_mut(A).unwrap().size = 20;
+    assert!(links.resume(A).await.is_err(), "that one is the file");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

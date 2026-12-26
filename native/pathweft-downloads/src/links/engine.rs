@@ -2,7 +2,7 @@
 //! added once more when the user says so (DL-26).
 
 use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name};
-use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, key_of, now, options, path_key, plain_error};
+use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, now, options, path_key, plain_error};
 use super::replacement::Next;
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
@@ -11,7 +11,6 @@ use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
 use crate::resolver::web::{RealWeb, Req, Web};
 use crate::resolver::{host_by_id, text};
 use crate::rpc_client::CallError;
-use aria2_core::request::request_group::GroupId;
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -220,13 +219,17 @@ impl Links {
         if id.starts_with("job-") {
             return if self.pause(Some(id), false) > 0 { Ok(id.into()) } else { Err(GONE.into()) };
         }
-        self.forget_pause(Some(id));
         let status = self.rpc.call_checked("aria2.tellStatus", vec![json!(id)]).await.map_err(|e| match e {
             CallError::Rejected(_) => GONE,
             CallError::Uncertain(_) => "The engine did not answer",
         })?;
         match status["status"].as_str() {
             Some("error") => return self.try_again(id).await,
+            // A page came in place of its file: the next address is asked anyway (#483).
+            Some("complete") if self.store().page_instead(id, &status).is_some() => {
+                self.wake_all();
+                return Ok(id.into());
+            }
             Some("complete") => return Err("This download is complete".into()),
             Some("removed") => return Err(GONE.into()),
             Some("paused") => self.engine_does("aria2.unpause", id).await?,
@@ -239,14 +242,13 @@ impl Links {
     /// DL-34: Resume all: what is paused and what failed. Gives what could not be started, with its name.
     pub async fn resume_all(&self) -> Result<Vec<String>, String> {
         self.pause(None, false);
-        self.forget_pause(None);
         self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
         let mut errors = Vec::new();
         let stopped = self.rpc.tell_stopped_all().await?;
-        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).cloned().collect() };
+        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
                 let path = d["files"][0]["path"].as_str().unwrap_or("");
@@ -268,56 +270,6 @@ impl Links {
     pub(super) async fn kept_options(&self, gid: &str) -> Result<Map<String, Value>, String> {
         let own = self.rpc.get_option(gid).await?;
         Ok(preserved_download_options(&own, &self.rpc.get_global_option().await?))
-    }
-
-    pub(super) async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {
-        let wanted = path_key(dir, name);
-        Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
-    }
-
-    /// The job is a download of the engine from now on. Whatever was asked of the job meanwhile goes with it: a pause is noted for
-    /// `pause_handed`, and the start of a decision by speed is given only without one.
-    pub(super) fn handed(&self, job: &Job, gid: String, starts: bool) {
-        let Work::File { source } = &job.work else { return };
-        // Another mirror has its own fresh link still to come.
-        let fresh = job.again && !job.turned;
-        {
-            let mut s = self.store();
-            // Mirrors may have come to it while it was handed over (DL-38).
-            let (mirrors, pausing) = s.jobs.iter().find(|j| j.id == job.id).map_or_else(|| (job.mirrors.clone(), false), |j| (j.mirrors.clone(), j.paused));
-            let place = mirrors.place();
-            let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if !fresh { "" } else if matches!(source, Source::Direct { .. }) { "Tried again" } else { "Fresh link" }];
-            let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
-            let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
-            s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: job.silent, renewing: false, pausing, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
-            s.note_moved(&job.id, &gid);
-            self.programs.moved(&job.id, &gid);
-            if let Some(gid) = GroupId::from_hex_string(&gid).filter(|_| starts && !pausing) {
-                self.permits.grant(gid);
-            }
-        }
-        self.share_owned();
-    }
-
-    /// Pauses the downloads that were paused while the engine took them (#476). The note is saved with the hand-over and goes only with the
-    /// engine's answer, so neither a lost answer nor a stop of the service loses the pause.
-    pub(super) async fn pause_handed(&self) {
-        let open: Vec<String> = self.store().downloads.iter().filter(|(_, h)| h.pausing).map(|(g, _)| g.clone()).collect();
-        for gid in &open {
-            match self.rpc.call_checked("aria2.pause", vec![json!(gid)]).await {
-                Err(CallError::Uncertain(e)) => tracing::warn!("A pause is sent again: {e}"),
-                _ => self.forget_pause(Some(gid)),
-            }
-        }
-        if !open.is_empty() {
-            let _ = self.save();
-        }
-    }
-
-    /// The user started it, or it is paused; None for all.
-    pub(super) fn forget_pause(&self, gid: Option<&str>) {
-        self.store().downloads.iter_mut().filter(|(g, _)| gid.is_none_or(|i| i == g.as_str())).for_each(|(_, h)| h.pausing = false);
     }
 
     async fn direct(
@@ -436,15 +388,18 @@ impl Links {
             }
         }
         let mut still = false;
+        let gid = super::replacement::engine_id();
         self.edit(&job_id, |j| {
             if !j.paused {
                 j.step = Step::Adding;
+                j.gid.clone_from(&gid);
                 still = true;
             }
         });
         if !still {
             return;
         }
+        self.share_owned();
         let mut o = self.engine_options(&job.dir, (!job.unnamed).then_some(job.name.as_str()), job.plain, &direct, &web, source);
         if !job.options.is_empty() {
             let existing_headers: Vec<String> = o
@@ -461,11 +416,12 @@ impl Links {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
         }
+        o.insert("gid".into(), json!(gid));
         job.single_use = o.get("use-head").and_then(Value::as_str) == Some("false");
         self.edit(&job_id, |j| j.single_use = job.single_use);
         if self.save().is_err() {
             self.edit(&job_id, |j| {
-                j.step = Step::Waiting;
+                j.not_added();
                 j.after = now() + 30;
                 j.note = "The service could not write its files".into();
             });
@@ -473,32 +429,35 @@ impl Links {
         }
         // Only the decision by speed that started this job starts its download (#465); without one it waits in the engine's queue.
         let starts = self.places.lock().unwrap_or_else(|e| e.into_inner()).started.remove(&job_id);
-        let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
-            Ok(gid) => {
+        let refused = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
+            Ok(_) => None,
+            Err(CallError::Rejected(e)) => Some((plain_error(&e), true)),
+            // The id tells whether it arrived.
+            Err(CallError::Uncertain(_)) => match self.there(&gid, Duration::from_secs(super::replacement::LATE)).await {
+                Some(_) => None,
+                None => Some(("The engine's answer was lost; look at the list before trying again".into(), false)),
+            },
+        };
+        match refused {
+            None => {
                 if job.start == "next" {
                     let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
                 }
-                Ok(gid)
+                self.settle(&job, &gid, false, starts).await;
             }
-            Err(CallError::Rejected(e)) => Err((plain_error(&e), true)),
-            Err(CallError::Uncertain(_)) => match self.find_download(&job.dir, &job.name).await {
-                Ok(Some(gid)) => Ok(gid),
-                _ => Err(("The engine's answer was lost; look at the list before trying again".into(), false)),
-            },
-        };
-        match outcome {
-            Ok(gid) => self.handed(&job, gid, starts),
-            Err((e, refused)) => self.edit(&job_id, |j| {
-                if refused && j.mirrors.several() {
-                    return j.next_mirror(format!("{}: {e}", site_name(source)).into());
-                }
-                j.fail(e);
-            }),
+            Some((e, refused)) => {
+                self.edit(&job_id, |j| {
+                    j.not_added();
+                    if refused && j.mirrors.several() {
+                        return j.next_mirror(format!("{}: {e}", site_name(source)).into());
+                    }
+                    j.fail(e);
+                });
+                self.share_owned();
+            }
         }
         let _ = self.save();
-        self.pause_handed().await;
         self.admit_wake.notify_one();
-        let _ = self.rpc.save_session().await;
     }
 
     /// DL-16: a download whose link stopped working gets one new link and goes on with what it has.
@@ -671,7 +630,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -813,7 +772,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -906,7 +865,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { pausing: false, source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

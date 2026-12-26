@@ -126,8 +126,10 @@ impl Links {
         // In this order a row that starts meanwhile is met.
         let (Ok(waiting), Ok(active)) = (self.rpc.tell_waiting_all().await, self.rpc.tell_active().await) else { return };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        let rows: HashSet<&str> = active.iter().chain(waiting.iter().filter(|d| d["status"] == "waiting")).filter_map(|d| d["gid"].as_str()).collect();
-        let busy = rows.len() + in_flight.difference(&asking).count();
+        let jobs: HashSet<&String> = in_flight.difference(&asking).collect();
+        let theirs = self.rows_of(jobs.iter().copied());
+        let rows: HashSet<&str> = active.iter().chain(waiting.iter().filter(|d| d["status"] == "waiting")).filter_map(|d| d["gid"].as_str()).filter(|g| !theirs.contains(*g)).collect();
+        let busy = rows.len() + jobs.len();
         if busy >= limit {
             return;
         }
@@ -142,8 +144,8 @@ impl Links {
             let flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             s.jobs.iter().map(|j| &j.id).filter(|j| flights.contains_key(*j) && !asking.contains(*j)).cloned().collect()
         };
-        let Ok(waiting) = self.rpc.tell_waiting_all().await else { return };
-        let (Ok(active), Ok(stat)) = (self.rpc.tell_active().await, self.rpc.get_global_stat().await) else { return };
+        let Ok(mut waiting) = self.rpc.tell_waiting_all().await else { return };
+        let (Ok(mut active), Ok(stat)) = (self.rpc.tell_active().await, self.rpc.get_global_stat().await) else { return };
         let permits = self.permits.list();
         // A start was given or used while the lists were read: they do not belong together, the next look decides.
         if self.permits.changes() != before {
@@ -152,6 +154,10 @@ impl Links {
         // One that runs already was started by another decision: its permit would start it again later without one.
         for gid in active.iter().filter_map(|d| GroupId::from_hex_string(d["gid"].as_str()?)) {
             self.permits.take(gid);
+        }
+        let theirs = self.rows_of(on_the_way.iter());
+        for list in [&mut waiting, &mut active] {
+            list.retain(|d| d["gid"].as_str().is_none_or(|g| !theirs.contains(g)));
         }
         let (r, running, next) = sample(on_the_way, &waiting, &active, &permits);
         let limit = s.effective_limits(&crate::schedule::evaluate(&s.schedule, crate::win::local_time())).0;
@@ -219,12 +225,18 @@ impl Links {
             CallError::Rejected(_) => "It is no longer in the list as it was; look at the list again",
             CallError::Uncertain(_) => "The engine did not answer",
         })?;
-        self.forget_pause(Some(gid));
         match row["status"].as_str() {
             Some("active") => return Ok(true),
             Some("waiting") => {}
             // One that was still stopping runs on at once; its permit is taken back at the next look (#479).
-            Some("paused") => self.engine_does("aria2.unpause", gid).await?,
+            Some("paused") => {
+                self.engine_does("aria2.unpause", gid).await?;
+                if !self.permits.grant(id) {
+                    // From this moment it goes by number: it is the first in line, and no other is paused for it (#478).
+                    let _ = self.rpc.change_position(gid, 0, "POS_SET").await;
+                }
+                return Ok(true);
+            }
             _ => return Err("It waits for nothing any more".into()),
         }
         Ok(self.permits.grant(id))

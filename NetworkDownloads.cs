@@ -615,54 +615,71 @@ internal sealed partial class PerformancePanel
     {
         var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).ToArray();
         if (targets.Length == 0) return;
-        // The service knows which of the two is in force; one that cannot be started does not keep the others from it.
-        var byNumber = new List<DownloadRow>();
+        var active = downloadsRows.Where(r => r.Item.Status == "active" && !DownloadsClient.IsJob(r.Gid)).ToList();
         var errors = new List<string>();
+        int? places = null;
+        // One that cannot be started does not keep the others from it.
         foreach (var row in targets)
         {
-            try { if (!await DownloadsClientInstance.ForceStartAsync(row.Gid)) byNumber.Add(row); }
+            try
+            {
+                // The service knows which of the two is in force; it may change between two of them.
+                if (await DownloadsClientInstance.ForceStartAsync(row.Gid)) continue;
+                places ??= await PlacesByNumberAsync();
+                if (places is not int most)
+                {
+                    errors.Add(DownloadsClientInstance.LastError ?? "Could not read how many downloads may run at once; nothing was changed.");
+                    break;
+                }
+                await ForceStartByNumberAsync(row, active, most);
+            }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
         }
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
-        if (byNumber.Count > 0) await ForceStartByNumberAsync(byNumber);
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
     }
 
-    async Task ForceStartByNumberAsync(List<DownloadRow> targets)
+    async Task<int?> PlacesByNumberAsync() =>
+        await DownloadsClientInstance.GetGlobalOptionAsync() is { ValueKind: JsonValueKind.Object } o
+            && o.TryGetProperty("max-concurrent-downloads", out var n) && int.TryParse(n.GetString(), out int places)
+            ? places == 0 ? int.MaxValue : places : null;
+
+    async Task ForceStartByNumberAsync(DownloadRow row, List<DownloadRow> active, int places)
     {
-        if (await DownloadsClientInstance.GetGlobalOptionAsync() is not { ValueKind: JsonValueKind.Object } o
-            || !o.TryGetProperty("max-concurrent-downloads", out var n)
-            || !int.TryParse(n.GetString(), out int places))
+        var client = DownloadsClientInstance;
+        // As it is now: the service may have let go of it already.
+        if (row.Item.Status == "paused" && (await client.TellStatusAsync(row.Gid))?.Status == "paused" && await client.UnpauseAsync(row.Gid) == null)
+            throw new InvalidOperationException(client.LastError ?? "The downloads service did not answer.");
+        string refused = null;
+        try { if (await client.ChangePositionAsync(row.Gid, 0, "POS_SET") == null) refused = client.LastError ?? "The downloads service did not answer."; }
+        catch (InvalidOperationException ex) { refused = ex.Message; }
+        // One that was still stopping runs on at once and has no place in the queue (#479).
+        if (refused != null && (await client.TellStatusAsync(row.Gid))?.Status == "active") return;
+        if (refused != null) throw new InvalidOperationException(refused);
+        if (active.Count < places || active.Count == 0) return;
+        var last = active[^1];
+        active.RemoveAt(active.Count - 1);
+        bool pauseSent = true; // also when the answer is lost
+        try
         {
-            ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not read how many downloads may run at once; nothing was changed.");
-            return;
+            pauseSent = await client.PauseAsync(last.Gid) != null;
+            // Only a paused one can go back to the queue; it then waits behind the one started here.
+            if (pauseSent) await client.WaitPausedAsync(last.Gid);
         }
-        int maxConcurrent = places == 0 ? int.MaxValue : places;
-        var active = downloadsRows.Where(r => r.Item.Status == "active" && !DownloadsClient.IsJob(r.Gid)).ToList();
-        foreach (var row in targets)
+        finally
         {
-            // As it is now: the service may have let go of it already.
-            if (row.Item.Status == "paused" && (await DownloadsClientInstance.TellStatusAsync(row.Gid))?.Status == "paused")
-                await DownloadsClientInstance.UnpauseAsync(row.Gid);
-            await DownloadsClientInstance.ChangePositionAsync(row.Gid, 0, "POS_SET");
-            if (active.Count >= maxConcurrent && active.Count > 0)
-            {
-                var last = active[^1];
-                active.RemoveAt(active.Count - 1);
-                bool pauseSent = true; // also when the answer is lost
-                try
-                {
-                    pauseSent = await DownloadsClientInstance.PauseAsync(last.Gid) != null;
-                    // Only a paused one can go back to the queue; it then waits behind the one started here.
-                    if (pauseSent) await DownloadsClientInstance.WaitPausedAsync(last.Gid);
-                }
-                finally
-                {
-                    if (pauseSent && await DownloadsClientInstance.ResumeAfterOwnPauseAsync(last.Gid)) await DownloadsClientInstance.TryMoveAsync(last.Gid, 1);
-                }
-            }
+            if (pauseSent && await client.ResumeAfterOwnPauseAsync(last.Gid)) await GoesOnAfterOwnPauseAsync(last.Gid);
         }
+    }
+
+    // By speed nothing that ran may stay behind: when the rule changed meanwhile it gets its start back (#478).
+    async Task GoesOnAfterOwnPauseAsync(string gid)
+    {
+        bool started = false;
+        try { started = await DownloadsClientInstance.ForceStartAsync(gid); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+        if (!started) await DownloadsClientInstance.TryMoveAsync(gid, 1);
     }
 
     // DL-26: Try again keeps all of the download's own options.

@@ -271,7 +271,6 @@ impl Links {
             had: 0,
             restart_416_used: false,
             single_use: false,
-            pausing: false,
             mirrors,
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
             size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),

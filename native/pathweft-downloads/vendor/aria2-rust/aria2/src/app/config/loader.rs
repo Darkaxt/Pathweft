@@ -2,16 +2,16 @@ use super::super::App;
 
 impl App {
     pub(in crate::app) fn looks_like_session_file(path: &str) -> bool {
-        let Ok(bytes) = std::fs::read(path) else {
-            return false;
-        };
+        std::fs::read(path).is_ok_and(|bytes| Self::looks_like_session(&bytes))
+    }
 
+    pub(in crate::app) fn looks_like_session(bytes: &[u8]) -> bool {
         // save-session may use gzip compression; ActiveSessionManager owns
         // decompression, so the magic header is enough for classification.
         if bytes.starts_with(&[0x1f, 0x8b]) {
             return true;
         }
-        let content = String::from_utf8_lossy(&bytes);
+        let content = String::from_utf8_lossy(bytes);
 
         content.lines().any(|line| {
             let property = line.trim_start();

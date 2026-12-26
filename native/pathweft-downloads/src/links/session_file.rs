@@ -52,13 +52,15 @@ fn read_once(path: &Path) -> Result<Option<Vec<u8>>, String> {
 
 fn filter_once(downloads_dir: &Path) -> Result<(), String> {
     let session_path = downloads_dir.join("session.txt");
-    let Some(links_raw) = read_once(&downloads_dir.join("links.json"))? else { return Ok(()) };
+    let links_raw = read_once(&downloads_dir.join("links.json"))?;
+    // Read also when nothing is to be taken out: an engine that cannot read it starts with an empty list and saves that over it (#481).
+    let Some(session_raw) = read_once(&session_path)? else { return Ok(()) };
+    let Some(links_raw) = links_raw else { return Ok(()) };
     // A damaged list is set aside when it is opened: what it knew is lost, and waiting does not bring it back.
     let Ok(pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
     if pending.replaced.is_empty() && pending.moving.is_empty() {
         return Ok(());
     }
-    let Some(session_raw) = read_once(&session_path)? else { return Ok(()) };
     // The engine reads nothing from a file that is no text.
     let Ok(session_raw) = String::from_utf8(session_raw) else { return Ok(()) };
     let Some(filtered) = filter_session_text(&session_raw, &pending.replaced, &pending.moving) else {
@@ -207,6 +209,25 @@ unparseable block without gid
         assert!(out.contains("0000010000000003"), "successor must stay");
         assert!(out.contains("0000010000000004"), "moving old entry must stay when successor is absent");
         assert!(out.contains("unparseable block without gid"), "unparseable block must stay");
+    }
+
+    #[test]
+    fn a_saved_list_that_cannot_be_read_holds_up_the_start_also_with_nothing_to_take_out() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.txt"), SAMPLE).unwrap();
+        for links in [None, Some("{}")] {
+            if let Some(links) = links {
+                std::fs::write(dir.join("links.json"), links).unwrap();
+            }
+            let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("session.txt")).unwrap();
+            assert!(patiently(Duration::from_millis(300), || filter_once(&dir)).is_err());
+            drop(held);
+            filter_session(&dir).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("session.txt")).unwrap(), SAMPLE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

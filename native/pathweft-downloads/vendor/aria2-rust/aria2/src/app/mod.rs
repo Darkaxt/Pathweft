@@ -337,8 +337,9 @@ impl App {
                 }
             }
             Err(e) => {
-                warn!("Session restore failed (will continue): {}", e);
-                // Restore failure doesn't block execution, just log warning
+                // Pathweft (#481): an empty list would be saved over the one that is there.
+                warn!("The saved downloads cannot be read, so the engine does not start: {}", e);
+                return 1;
             }
         }
 

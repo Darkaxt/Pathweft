@@ -232,6 +232,25 @@ impl FileLog {
     }
 }
 
+/// Pathweft (#469): a sign-in typed into an address (`https://name:password@host`) stays in memory; no line of the log keeps it.
+fn without_sign_ins(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let ends = |b: &u8| b.is_ascii_whitespace() || b"/?#\\\"'<>`".contains(b);
+    let (mut kept, mut from, mut at) = (Vec::new(), 0, 0);
+    while let Some(found) = line[at..].windows(3).position(|w| w == b"://") {
+        at += found + 3;
+        let end = line[at..].iter().position(ends).map_or(line.len(), |n| at + n);
+        if let Some(sign) = line[at..end].iter().rposition(|b| *b == b'@') {
+            kept.extend_from_slice(&line[from..at]);
+            from = at + sign + 1;
+        }
+    }
+    if from == 0 {
+        return line.into();
+    }
+    kept.extend_from_slice(&line[from..]);
+    kept.into()
+}
+
 /// The engine never waits for disk writes. When 128,000 lines wait, further ones are dropped.
 pub fn in_background(mut file: Box<dyn Write + Send>) -> BackgroundWriter {
     let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(128_000);
@@ -240,7 +259,7 @@ pub fn in_background(mut file: Box<dyn Write + Send>) -> BackgroundWriter {
     std::thread::spawn(move || {
         let mut result = Ok(());
         for line in receiver {
-            let written = file.write_all(&line);
+            let written = file.write_all(&without_sign_ins(&line));
             result = result.and(written);
         }
         let result = result.and(file.flush());
@@ -339,7 +358,7 @@ pub fn init_logging(
 
 #[cfg(test)]
 mod tests {
-    use super::{SizeRotatingWriter, parse_log_level};
+    use super::{SizeRotatingWriter, parse_log_level, without_sign_ins};
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
@@ -355,6 +374,17 @@ mod tests {
         let mut s = path.as_os_str().to_os_string();
         s.push(format!(".{}", n));
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn no_line_keeps_a_sign_in() {
+        let clean = |line: &str| String::from_utf8(without_sign_ins(line.as_bytes()).into_owned()).unwrap();
+        assert_eq!(
+            clean("GET https://me:p@ss@a.example/f?x=1 uris=[\"ftp://me@b.example\"] http://c.example/me@d\n"),
+            "GET https://a.example/f?x=1 uris=[\"ftp://b.example\"] http://c.example/me@d\n"
+        );
+        assert_eq!(clean("from=http://http://me:pw@a.example"), "from=http://http://a.example");
+        assert_eq!(clean("mail me@a.example, no address"), "mail me@a.example, no address");
     }
 
     #[test]

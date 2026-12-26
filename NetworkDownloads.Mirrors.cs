@@ -84,7 +84,7 @@ internal sealed record DownloadMirrorRow(string Site, string StateText, string L
         string head = said[..colon];
         if (head.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) head = head[4..];
         string rowSite = site.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? site[4..] : site;
-        return string.Equals(head, rowSite, StringComparison.OrdinalIgnoreCase) ? said[(colon + 2)..] : said;
+        return string.Equals(head, rowSite, StringComparison.OrdinalIgnoreCase) && said.Length > colon + 2 ? char.ToUpperInvariant(said[colon + 2]) + said[(colon + 3)..] : said;
     }
 
     static string State(DownloadMirror m, string status)

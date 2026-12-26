@@ -16,6 +16,9 @@ pub(super) const CAPTCHA: u8 = 2;
 /// Its wait was sat out and it wants another.
 const AGAIN: u8 = 3;
 
+/// Before an address whose name had none is asked once more, in seconds.
+const NAME_LOOK: u64 = 15;
+
 /// Options that belong to one address: they do not go to another site, and are there again when it is its turn once more.
 const ITS_OWN: [&str; 9] = ["header", "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
 
@@ -158,6 +161,13 @@ impl Mirrors {
         }
     }
 
+    /// The one in use gave a link: its name has an address.
+    pub fn gave_a_link(&mut self) {
+        if let Some(m) = self.list.get_mut(self.at) {
+            m.unresolved.clear();
+        }
+    }
+
     /// When the one with this address is asked again, while it waits.
     fn waits_for(&self, source: &Source) -> Option<u64> {
         self.list.iter().find(|m| m.source == *source && !m.ended && m.after > 0).map(|m| m.after)
@@ -296,7 +306,7 @@ impl Job {
             self.restart_416_used = false;
         }
         self.mirrors.at = to;
-        let Some(m) = self.mirrors.list.get(to) else { return };
+        let Some(m) = self.mirrors.list.get_mut(to) else { return };
         self.options.extend(m.own.clone());
         if self.again {
             // DL-37: a site that does not go on where the last one stopped sends the file from its beginning.
@@ -306,6 +316,10 @@ impl Job {
         self.password = m.password.clone();
         (self.busy, self.silent, self.no_link) = (m.busy, m.silent, m.no_link);
         self.step = Step::Waiting;
+        // Its name had no address when it was asked last: time for the look whether a rule blocks it, which then pauses it (#477).
+        if !m.unresolved.is_empty() {
+            m.after = m.after.max(now() + NAME_LOOK);
+        }
         (self.after, self.note, self.unresolved) = if m.after > now() { (m.after, m.said.clone(), m.unresolved.clone()) } else { Default::default() };
         (self.tries, self.turned) = (0, true);
     }
@@ -365,10 +379,16 @@ impl Store {
         self.downloads.get(gid).filter(|h| !h.settled() && h.not_the_file(done(d))).map(|_| ANOTHER.to_string())
     }
 
+    /// The id a job or download has by now.
+    fn known_as<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.jobs.iter().any(|j| j.id == id) { id } else { self.moved.get(id).map_or(id, |(to, _)| to.as_str()) }
+    }
+
     /// When this address of the job is asked again, while it waits; also while the job is at another one.
     pub(super) fn waits_for(&self, id: &str, source: &Source) -> Option<u64> {
+        let id = self.known_as(id);
         let Some(j) = self.jobs.iter().find(|j| j.id == id) else {
-            return self.downloads.get(&self.moved.get(id)?.0)?.mirrors.waits_for(source);
+            return self.downloads.get(id)?.mirrors.waits_for(source);
         };
         if j.mirrors.several() {
             return j.mirrors.waits_for(source);
@@ -381,9 +401,9 @@ impl Store {
         if self.waits_for(id, source) != Some(after) {
             return false;
         }
+        let id = self.known_as(id).to_string();
         let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) else {
-            let to = self.moved.get(id).map(|(to, _)| to.clone());
-            return to.and_then(|g| self.downloads.get_mut(&g)).is_some_and(|h| h.mirrors.note_unresolved(source, after, name));
+            return self.downloads.get_mut(&id).is_some_and(|h| h.mirrors.note_unresolved(source, after, name));
         };
         j.mirrors.note_unresolved(source, after, name);
         if j.step == Step::Waiting && j.after == after && matches!(&j.work, Work::File { source: s } if s == source) {
@@ -484,7 +504,7 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, pausing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
                         if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
@@ -591,7 +611,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { pausing: false, source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

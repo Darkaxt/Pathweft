@@ -1612,6 +1612,33 @@ async fn test_input_file_session_is_not_added_as_a_duplicate_uri_input() {
     assert_eq!(app.request_man.list_groups().len(), 1);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn test_unreadable_session_is_an_error_and_not_an_empty_list() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let temp_dir = TempDir::new().expect("temporary session directory");
+    let session_path = temp_dir.path().join("aria2.session");
+    tokio::fs::write(&session_path, "https://example.test/f.bin\n GID=0000000000000001\n")
+        .await
+        .expect("session file should be written");
+    let cli = CliArgs::try_parse_from([
+        "aria2c",
+        "--input-file",
+        session_path.to_str().expect("session path is UTF-8"),
+    ])
+    .expect("session arguments should parse");
+    let mut app = App::new();
+    app.load_cli_args(cli).await.expect("session input should load");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&session_path)
+        .expect("hold the session file");
+    assert!(app.restore_session().await.is_err());
+    drop(held);
+    assert_eq!(app.restore_session().await, Ok(1));
+}
+
 #[tokio::test]
 async fn test_input_file_uri_list_remains_a_download_input() {
     let temp_dir = TempDir::new().expect("temporary URI list directory");

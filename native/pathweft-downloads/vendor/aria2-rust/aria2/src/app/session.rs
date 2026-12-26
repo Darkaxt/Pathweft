@@ -52,16 +52,19 @@ impl App {
         };
 
         let session_path = PathBuf::from(&input_file);
-        if !session_path.exists() {
-            info!(
-                "Session file does not exist, skipping restore: {}",
-                input_file
-            );
-            return Ok(0);
-        }
-
-        if !Self::looks_like_session_file(&input_file) {
-            return Ok(0);
+        // Pathweft (#481): only a missing file is a first start. One that cannot be read may hold every download, and the list of an engine
+        // that started without them would be saved over it.
+        match tokio::fs::read(&session_path).await {
+            Ok(bytes) if Self::looks_like_session(&bytes) => {}
+            Ok(_) => return Ok(0),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                info!(
+                    "Session file does not exist, skipping restore: {}",
+                    input_file
+                );
+                return Ok(0);
+            }
+            Err(e) => return Err(format!("{input_file}: {e}")),
         }
 
         info!("Restoring download tasks from session file: {}", input_file);
@@ -72,7 +75,11 @@ impl App {
             Ok(entries) => entries,
             Err(e) => {
                 warn!("Failed to load session file: {}", e);
-                return Err(e);
+                // A damaged one stays damaged; one that can no longer be read may be whole.
+                return match tokio::fs::read(&session_path).await {
+                    Ok(_) => Ok(0),
+                    Err(e) => Err(format!("{input_file}: {e}")),
+                };
             }
         };
 

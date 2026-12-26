@@ -117,7 +117,7 @@ impl Finished {
 }
 
 fn rejects_finish(store: &Store, gid: &str, size: u64) -> bool {
-    store.replaced.contains(gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size))
+    store.replaced.contains(gid) || store.adding().any(|g| g == gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size))
 }
 
 impl Links {
