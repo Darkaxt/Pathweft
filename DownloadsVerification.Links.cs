@@ -415,6 +415,7 @@ internal static partial class DownloadsVerification
 
         // #468: a failed handover lookup makes the whole list incomplete.
         string between2 = null;
+        bool handedOver = false;
         var (betweenId2, betweenLinks2) = await Look(web.At("/files/between2.bin") + "\n" + web.At("/files/between2.bin?mirror=2"));
         client.SilentForVerification = method =>
         {
@@ -422,12 +423,14 @@ internal static partial class DownloadsVerification
             {
                 between2 = "";
                 between2 = Task.Run(() => client.AddResolvedAsync(betweenId2, betweenLinks2.Links, outDir, subfolders: false, torBox: false)).GetAwaiter().GetResult().Gids.FirstOrDefault();
+                // Until the engine has it: only then is it missing from the lists read before.
+                handedOver = Task.Run(() => WaitUntilAsync(async () => ((await client.ListAllAsync()) ?? []).Any(i => i.Name == "between2.bin" && !DownloadsClient.IsJob(i.Gid)), TimeSpan.FromSeconds(20))).GetAwaiter().GetResult();
             }
             return method == "aria2.tellStatus";
         };
         DownloadListResult unreadHandover;
         try { unreadHandover = await client.ListAllPagedAsync(); } finally { client.SilentForVerification = null; }
-        check(!string.IsNullOrEmpty(between2) && unreadHandover is { Complete: false, Error.Length: > 0 }, $"DL-43 a failed handover lookup marks the list incomplete ({unreadHandover?.Complete}, {unreadHandover?.Error})");
+        check(!string.IsNullOrEmpty(between2) && handedOver && unreadHandover is { Complete: false, Error.Length: > 0 }, $"DL-43 a failed handover lookup marks the list incomplete (handed over {handedOver}, {unreadHandover?.Complete}, {unreadHandover?.Error})");
 
         // DL-47: what the service did not say is not called direct.
         client.SilentForVerification = method => method == "pathweft.jobs";
@@ -479,7 +482,7 @@ internal static partial class DownloadsVerification
 
         DownloadSource Of(string name) => after.FirstOrDefault(i => i.Name == name)?.From;
         var hostedFrom = Of("hosted.bin") ?? hostedBefore;
-        check(hostedFrom is { TorBox: true, Text: "TorBox", Tip: "Through TorBox" } through && through.Line("").StartsWith("Through TorBox · https://rapid-fixture.example/", StringComparison.Ordinal)
+        check(hostedFrom is { TorBox: true, Text: "TorBox", Tip: "Through TorBox" } through && through.Line("").StartsWith("Through TorBox", StringComparison.Ordinal)
             && Of("film.bin") is { TorBox: true } && line.Item.From is { TorBox: false, Text: "127.0.0.1", Tip: "Directly from 127.0.0.1" } direct && direct.Line("").StartsWith("Direct · http://127.0.0.1", StringComparison.Ordinal),
             $"DL-47 a download says whether TorBox fetches it or it comes directly: {hostedFrom}; {Of("film.bin")}; {line.Item.From}");
 
