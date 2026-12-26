@@ -93,7 +93,8 @@ internal sealed record GameImages(BitmapSource Icon, BitmapSource Banner)
 {
     static long Of(BitmapSource b) => b == null ? 0 : (long)b.PixelWidth * b.PixelHeight * 4;
     /// For a list's row: the same object each time, so that a row shown again is not set again.
-    internal BitmapSource Row { get; } = GamePictures.Fit(Icon, 48);
+    /// A GameCube disc has only a banner.
+    internal BitmapSource Row { get; } = GamePictures.Fit(Icon ?? Banner, 48);
     /// With the key and the objects around it, so that files without a picture count too.
     internal long Bytes => 1024 + Of(Icon) + Of(Banner) + (ReferenceEquals(Row, Icon) ? 0 : Of(Row));
 }
