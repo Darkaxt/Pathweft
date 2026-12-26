@@ -322,7 +322,7 @@ public partial class MainWindow
             check(!Get<Slider>("NightT").IsVisible && !fake.Read(s => s["screen"]).Yes("managed"), "AMB-06 warm screen off hides its settings");
             WholePagePicture(settings, "settings-ambient-warm-off");
 
-            settings.SettingsSearchBox.Text = "stands still";
+            settings.SettingsSearchBox.Text = "standby effect";
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle); await Task.Delay(300);
             check(settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights), "AMB-06 Settings search finds the light program's settings");
             settings.SettingsSearchBox.Text = "";

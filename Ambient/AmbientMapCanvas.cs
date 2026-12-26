@@ -63,7 +63,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal Point? Middle { get => middle; set { if (!middling && middle != value) { middle = value; InvalidateVisual(); } } }
     internal double Zoom => zoom;
     /// What the pointer is over.
-    internal string Over => over is { } o ? Name(o.Light, o.Led) : null;
+    internal string Over => over is { } o ? Called(o.Light, o.Led) : null;
 
     internal void SetPicture(ImageSource next)
     {
@@ -110,7 +110,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     static Point In(Rect picture, Point p) => new((p.X - picture.X) / picture.Width, (p.Y - picture.Y) / picture.Height);
 
-    string Name(int light, int led)
+    string Called(int light, int led)
     {
         if (light >= map.Lights.Count || led >= map.Lights[light].Areas.Length) return null;
         var of = map.Lights[light];
@@ -186,7 +186,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         dc.Pop();
         if (map.Box is { } box) DrawBox(dc, place, On(place, box), accent);
         if (middle is { } centre) DrawMiddle(dc, On(place, centre), accent);
-        if (over is { } o && Name(o.Light, o.Led) is { } name) DrawOver(dc, On(place, map.Lights[o.Light].Areas[o.Led]), name);
+        if (over is { } o && Called(o.Light, o.Led) is { } name) DrawOver(dc, On(place, map.Lights[o.Light].Areas[o.Led]), name);
         if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(accent, 1), new Rect(0.5, 0.5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)));
     }
 

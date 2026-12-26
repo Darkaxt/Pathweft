@@ -139,11 +139,12 @@ internal sealed partial class AmbientPage : IAmbientDraft
 
     // ---- AMB-44: one draft of the light map for all tabs
 
-    bool IAmbientDraft.Changed => MapTab is { Changed: true };
+    /// A draft begun on the map of a light program that has gone cannot be saved to this one, and nothing joins it.
+    bool IAmbientDraft.Changed => MapTab is { Changed: true } && MapTab.Of(State?.At);
 
     bool IAmbientDraft.Enabled(string light, string group)
     {
-        if (MapTab?.Enabled(light, group) is { } drafted) return drafted;
+        if (((IAmbientDraft)this).Changed && MapTab.Enabled(light, group) is { } drafted) return drafted;
         var entry = (State?.Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == light);
         return (group == null ? entry : (entry.At("groups") as JsonArray)?.FirstOrDefault(g => g["id"]?.ToString() == group)).Yes("enabled", entry != null);
     }

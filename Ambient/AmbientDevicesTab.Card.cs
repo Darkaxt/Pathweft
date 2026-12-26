@@ -124,7 +124,7 @@ internal sealed partial class AmbientDevicesTab
         string kind = device?.Kind is "keyboard" or "mouse" ? device.Kind
             : Called("keyboard") ? "keyboard" : Called("mouse") ? "mouse" : Called("strip", "neon", "rope") ? "strip" : Called("lamp", "bulb", "bar") ? "lamp"
             : old is { Matrix: true } ? "keyboard" : device?.Network is { Sections: > 0 } || device == null && old is { LedNames.Length: > 3 } ? "strip" : "lamp";
-        return kind switch { "keyboard" => ("\uE765", "Keyboard"), "mouse" => ("\uE962", "Mouse"), "strip" => ("\uE712", "Light strip"), _ => ("\uEA80", "Lamp") };
+        return kind switch { "keyboard" => ("\uE765", "Keyboard"), "mouse" => ("\uE962", "Mouse"), "strip" => ("\uE781", "Light strip"), _ => ("\uEA80", "Lamp") };
     }
 
     // ---- what it shows, in words

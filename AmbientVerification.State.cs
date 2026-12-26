@@ -77,8 +77,8 @@ public partial class MainWindow
         var day = page.DayForVerification;
         async Task Settled() { await AmbientUntil(() => page.QuietForVerification); await page.RefreshAsync(); await AmbientDrawn(); }
         await Settled();
-        string clock(double hour) => DateTime.Today.AddHours(hour).ToString("t");
-        check(day.DialForVerification.EdgesForChecks == $"{clock(7 + 20 / 60.0)}; {clock(16.5)}; \uE708", "AMB-42 sunrise and sunset stand at the ring with their times, and the state has a sign: " + day.DialForVerification.EdgesForChecks);
+        string Clock(string at) => (DateTime.Today + TimeSpan.Parse(at, System.Globalization.CultureInfo.InvariantCulture)).ToString("t");
+        check(day.DialForVerification.EdgesForChecks == $"{Clock("07:20")}; {Clock("16:30")}; \uE708", "AMB-42 sunrise and sunset stand at the ring with their times, and the state has a sign: " + day.DialForVerification.EdgesForChecks);
         string facts = string.Join("; ", day.FactsForVerification);
         check(facts.Contains("Night: 40% of the way") && facts.Contains("1 shows HDR and takes the brightness only") && facts.Contains("1 built in follows its own backlight") && facts.Contains("Colours: Set"), "AMB-42 how far the night is, and what the displays can do: " + facts);
         Button Command(string text) => AmbientNamed(day.CommandsForVerification, text);

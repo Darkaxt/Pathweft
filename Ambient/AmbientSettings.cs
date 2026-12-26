@@ -407,11 +407,11 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         Note(problem ?? unreachable, "RiskHigh");
         if (State == null) { network.Visibility = Visibility.Collapsed; return; }
-        Note(TwoWriters(), "TransferWarn");
+        Note(TwoWriters(), "Palette.E8EEF6");
         if (State.Screen.Lights.Active) Note("Lights: " + State.LightsSay.ToLowerInvariant(), "Accent");
         if (State.Screen.Managed && State.Screen.Pause.Active) Note("Warm screen: " + State.Screen.Say.ToLowerInvariant(), "Accent");
-        Note(State.Screen.Error, "TransferWarn");
-        Note(State.Awake.Error, "TransferWarn");
+        Note(State.Screen.Error, "Palette.E8EEF6");
+        Note(State.Awake.Error, "Palette.E8EEF6");
         filling = true;
         try
         {

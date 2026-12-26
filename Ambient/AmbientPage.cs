@@ -42,7 +42,8 @@ internal sealed partial class AmbientPage : Border
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
     string sending, refused, unreachable;
-    bool filling, reading;
+    bool filling, reading, readAgain;
+    Task read = Task.CompletedTask;
     int busy, changes; // changes: a state asked for before a change must not be shown after it
 
     internal AmbientState State { get; private set; }
@@ -106,7 +107,7 @@ internal sealed partial class AmbientPage : Border
         Child = new DockPanel { Children = { head, host } };
         BuildTabs(scroll);
 
-        poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
+        poll.Tick += (_, _) => { if (!reading && Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { poll.Start(); _ = RefreshAsync(); }
@@ -346,10 +347,22 @@ internal sealed partial class AmbientPage : Border
         await RefreshAsync();
     }
 
-    internal async Task RefreshAsync()
+    /// An answer that is on its way may be older than what was just changed: then it is asked for once more, and this ends after that.
+    internal Task RefreshAsync()
     {
-        if (reading) return;
+        if (reading) { readAgain = true; return read; }
         reading = true;
+        return read = ReadAsync();
+    }
+
+    async Task ReadAsync()
+    {
+        try { do { readAgain = false; await ReadOnceAsync(); } while (readAgain); }
+        finally { reading = false; }
+    }
+
+    async Task ReadOnceAsync()
+    {
         int asked = changes;
         try
         {
@@ -358,7 +371,6 @@ internal sealed partial class AmbientPage : Border
             State = state; unreachable = null;
         }
         catch (InvalidOperationException error) { unreachable = error.Message; }
-        finally { reading = false; }
         ShowState();
         if (unreachable == null) Seen?.Invoke(State);
     }

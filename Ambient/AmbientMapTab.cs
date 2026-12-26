@@ -111,6 +111,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     /// Save and Discard, for the page's heading; there only while there is a draft.
     internal FrameworkElement Drafts => drafts;
     internal bool Changed => map.Changed;
+    internal bool Of(AmbientEndpoint at) => source == null || source == at;
     internal event Action DraftChanged;
     bool wasChanged;
 

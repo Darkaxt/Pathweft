@@ -141,9 +141,10 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     {
         double room = Math.Max(0, scroll.ActualWidth - 14);
         int side = Math.Clamp((int)(room / LeastCard), 1, MostCards);
+        double width = Math.Min(Math.Floor(room / Math.Min(side, Math.Max(1, Math.Max(here.Children.Count, away.Children.Count)))), 560);
         foreach (var panel in new[] { here, away })
         {
-            panel.ItemWidth = Math.Min(Math.Floor(room / Math.Min(side, Math.Max(1, panel.Children.Count))), 560);
+            panel.ItemWidth = width;
             panel.MaxWidth = panel.ItemWidth * MostCards;
         }
     }

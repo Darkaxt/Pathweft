@@ -46,7 +46,7 @@ public partial class MainWindow
 
         AmbientClick(cards[(int)AmbientTab.Day].Root); await AmbientDrawn();
         var day = page.DayForVerification;
-        await day.ReadForVerification();
+        await page.RefreshAsync();
         var (dial, rows) = (day.DialForVerification, day.RowsForVerification);
         bool filled = await AmbientUntil(() => rows is { IsVisible: true, State: not null });
         await AmbientDrawn();
@@ -57,7 +57,7 @@ public partial class MainWindow
         Get<Slider>("NightT").Value = 3300;
         check(await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 a value is changed here as in Settings");
         fake.Change(s => { s["screen"]["managed"] = false; s["screen"]["cycle_state"] = "off"; });
-        await day.ReadForVerification(); await page.RefreshAsync();
+        await page.RefreshAsync(); await page.RefreshAsync();
         check(dial.SaysForChecks.EndsWith("Not used", StringComparison.Ordinal) && Says(AmbientTab.Day) == "Off|Warm screen", "AMB-27 a warm screen that is off is shown as such");
         int asked = fake.Snapshots;
         await ToggleMode(SpecialMode.Lights); await Task.Delay(1500);

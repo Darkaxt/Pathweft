@@ -216,6 +216,7 @@ public partial class MainWindow
     {
         page.Select(AmbientTab.Map);
         var map = page.MapForVerification.MapForVerification;
+        await page.MapForVerification.ReadForVerification();
         await AmbientUntil(() => map.Lights.Count == 5);
         map.Pick(3); map.Nudge(0, 0.05);
         double top = map.Lights[3].Areas[0].Top;
@@ -236,7 +237,7 @@ public partial class MainWindow
         AmbientClick(page.MapForVerification.SaveForVerification);
         await AmbientUntil(() => !map.Changed);
         var stored = fake.Read(s => s["layout"]);
-        check(!stored[2].Yes("enabled", true) && !stored[0]["groups"][1].Yes("enabled", true) && Near((double)stored[3]["regions"][0][1], top), "AMB-44 the draft is saved with what was moved and with what was switched");
+        check(!stored[2].Yes("enabled", true) && !stored[0]["groups"][1].Yes("enabled", true) && Near((double)stored[3]["regions"][0][1], top), "AMB-44 the draft is saved with what was moved and with what was switched: " + map.Changed + page.MapForVerification.MessageForVerification + stored[2]["enabled"] + stored[0]["groups"] + stored[3]["regions"][0] + top);
     });
 
     /// The OpenRGB program's modes as effects, and a choice as the mode it takes.
@@ -307,7 +308,8 @@ public partial class MainWindow
         bool off = !fake.Read(s => s["layout"][0]).Yes("enabled", true) && AmbientSays(Card("l1")) == "Dark: it does not follow the screen";
         AmbientTick(Card("l1").Follows); await Settled();
         AmbientTick((CheckBox)Card("l1").Groups.Children[1]); await Settled();
-        check(off && fake.Read(s => s["layout"][0]).Yes("enabled") && !fake.Read(s => s["layout"][0]["groups"][1]).Yes("enabled", true) && fake.Take() is { Length: 3 } saves && saves.All(s => s.Contains("\"command\":\"save\"")), "AMB-44 lights and groups are switched in the light map of this program too");
+        var saves = fake.Take();
+        check(off && fake.Read(s => s["layout"][0]).Yes("enabled") && !fake.Read(s => s["layout"][0]["groups"][1]).Yes("enabled", true) && saves.Length == 3 && saves.All(s => s.Contains("\"command\":\"save\"")), $"AMB-44 lights and groups are switched in the light map of this program too: {off} {fake.Read(s => s["layout"][0]["groups"]).ToJsonString()} {saves.Length} {tab.MessageForVerification}");
 
         AmbientClick(Card("l1").Identify); await Settled(); AmbientClick(tab.AllForVerification); await Settled();
         var menu = tab.MenuForVerification();
@@ -323,7 +325,7 @@ public partial class MainWindow
         check(fake.Take() is ["""{"command":"hardware","action":"rescan"}"""] && tab.AgainForVerification.Content as string == "Looking, 40%" && !tab.AgainForVerification.IsEnabled && !AmbientShown(Card("l1").Effect), "AMB-44 this program looks for lights again too, and offers no effect meanwhile");
     });
 
-    static void VerifyAmbientEffectDialog(Action<bool, string> check)
+    void VerifyAmbientEffectDialog(Action<bool, string> check)
     {
         LightEffectKind[] kinds =
         [
@@ -343,6 +345,7 @@ public partial class MainWindow
         var leds = dialog.LedsForVerification;
         dialog.ColourForVerification = now => now == "222222" ? "ABCDEF" : "FEDCBA";
         leds.MapForVerification.Select([1, 2]);
+        RenderThemeCaptures((FrameworkElement)dialog.Content, 380, 460, "lights-dialog-leds");
         bool joined = leds.ListForVerification.Items.Cast<ListBoxItem>().Select(i => i.IsSelected).SequenceEqual([false, true, true, false]) && leds.SomeForVerification.IsEnabled;
         AmbientClick(leds.SomeForVerification);
         var some2 = dialog.ResultForVerification();
