@@ -266,10 +266,22 @@ public partial class MainWindow
             fake.Dispose();
             bool gone = await AmbientUntil(() => page.State == null && tab.MessageForVerification == "The light program is not running.");
             check(gone && page.Tab == AmbientTab.Map && map.Changed, "AMB-26 a draft outlives the light program");
+            var begunOn = map.Base.DeepClone();
             fake = new FakeLightProgram(); fake.MakeOwn();
-            check(await AmbientUntil(() => page.State != null && tab.MessageForVerification?.Contains("changed elsewhere") == true), "AMB-26 and is compared with the map of the one that comes back");
+            fake.Change(s => s["layout"] = begunOn.DeepClone()); // the same map, as after a restart
+            bool another = await AmbientUntil(() => page.State != null && tab.MessageForVerification?.StartsWith("Another light program", StringComparison.Ordinal) == true);
+            await tab.ReadForVerification();
+            fake.Take();
+            AmbientClick(tab.SaveForVerification);
+            bool turnedDown = await AmbientUntil(() => tab.MessageForVerification == AmbientClient.NotAnswering);
+            await tab.ReadForVerification();
+            check(another && turnedDown && map.Changed && Near(map.Box.Value.Left, 0.2) && fake.Take().Length == 0 && JsonNode.DeepEquals(begunOn, fake.Read(s => s["layout"])),
+                "AMB-07 AMB-26 a draft is never saved to the program that comes after the one it was made for, also when both have the same map: " + tab.MessageForVerification);
             AmbientClick(tab.DiscardForVerification);
-            await AmbientUntil(() => !map.Changed);
+            bool cleared = await AmbientUntil(() => !map.Changed && tab.MessageForVerification == null);
+            map.Nudge(0, 0.005);
+            AmbientClick(tab.SaveForVerification);
+            check(cleared && await AmbientUntil(() => !map.Changed) && fake.Take().Length == 1, "AMB-26 after Discard the map is that of the program that runs now, and is saved to it");
         }
         finally
         {

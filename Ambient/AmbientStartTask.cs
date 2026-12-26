@@ -39,7 +39,7 @@ internal static partial class AmbientStartTask
         // switched off, a task with another trigger beside it would no longer do that either
         if (Only(root, "Triggers")?.Elements().ToArray() is not [{ Name.LocalName: "LogonTrigger" } logon]
             || logon.Elements().Any(e => e.Name.LocalName is not ("Enabled" or "UserId" or "Delay" or "StartBoundary" or "ExecutionTimeLimit"))
-            || Text(logon, "Enabled") is "false" or "0" || Text(logon, "UserId") is { Length: > 0 } whose && !Mine(whose)) return false;
+            || Text(logon, "Enabled") is "false" or "0" || !Mine(Text(logon, "UserId"))) return false; // without an account it starts at anybody's sign-in
         if (Only(root, "Actions")?.Elements().ToArray() is not [{ Name.LocalName: "Exec" } exec]) return false;
         string command = Full(Text(exec, "Command"));
         if (Same(command, Path.Combine(program, "OpenRGB.exe"))) return Text(exec, "Arguments").Split(' ', StringSplitOptions.RemoveEmptyEntries).All(a => Startup.Contains(a));

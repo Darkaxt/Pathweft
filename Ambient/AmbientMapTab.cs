@@ -17,6 +17,7 @@ namespace FileExplorer.Ambient;
 internal sealed class AmbientMapTab : DockPanel
 {
     const string Elsewhere = "The light map was changed elsewhere. Discard your changes to see it.";
+    const string Successor = "Another light program runs now than the one these changes were made for. Discard them to see its map.";
 
     readonly Func<AmbientClient> client;
     readonly AmbientMap map = new();
@@ -37,8 +38,8 @@ internal sealed class AmbientMapTab : DockPanel
     bool reading, saving, filling;
     int saves; // an answer that was asked for before a save says nothing about what is there after it
     string refused, unreachable, picture;
-    bool elsewhere;
-    AmbientEndpoint source; // the light program whose map the draft was begun on
+    bool elsewhere, successor;
+    AmbientEndpoint source; // the light program whose map is shown; a draft stays with it until it is saved or discarded
 
     internal AmbientMapTab(Func<AmbientClient> client)
     {
@@ -233,7 +234,7 @@ internal sealed class AmbientMapTab : DockPanel
 
     void ShowMessage()
     {
-        string text = refused ?? unreachable ?? (elsewhere ? Elsewhere : null) ?? picture;
+        string text = refused ?? unreachable ?? (successor ? Successor : elsewhere ? Elsewhere : null) ?? picture;
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -307,8 +308,13 @@ internal sealed class AmbientMapTab : DockPanel
         there = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
-            elsewhere = !map.Load(root);
-            if (!elsewhere) source = at;
+            // an equal map of another program says neither that the draft is its own nor that a save has arrived
+            successor = map.Changed && source != null && at != source;
+            if (!successor)
+            {
+                elsewhere = !map.Load(root);
+                if (!elsewhere) source = at;
+            }
             depth = Math.Clamp(root.At("settings").Number("depth", 10) / 100, 0.01, 0.5);
             var colours = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();

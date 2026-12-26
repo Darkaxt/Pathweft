@@ -56,11 +56,11 @@ public partial class MainWindow
         const string script = "\"C:\\Tools\\OpenRGB\\automation\\Start-AtLogon.vbs\"", exec = "<Command>wscript.exe</Command>";
         bool Starts(string xml) => AmbientStartTask.Starts(xml, "c:\\tools\\openrgb\\app", ["S-1-5-21-7", "pc\\ME", "me"]);
         string plain = task.Replace(exec, "<Command>\"C:\\Tools\\OpenRGB\\app\\OpenRGB.exe\"</Command>").Replace("//B //Nologo " + script, "--startminimized");
-        check(Starts(task) && Starts(plain) && Starts(task.Replace("<UserId>PC\\me</UserId>", "")), "AMB-32 the start task is the one that starts the light program itself at the user's sign-in");
+        check(Starts(task) && Starts(plain), "AMB-32 the start task is the one that starts the light program itself at the user's sign-in");
         string[] others =
         [
             task.Replace("Logon", "Time"), task.Replace("<LogonTrigger><Enabled>true", "<LogonTrigger><Enabled>false"), task.Replace("PC\\me", "PC\\other"), task.Replace("S-1-5-21-7", "S-1-5-18"),
-            task.Replace("automation\\Start-AtLogon.vbs", "backup\\copy.vbs"), task.Replace(script, script + " " + script), task.Replace(exec, "<Command>robocopy.exe</Command>"),
+            task.Replace("<UserId>PC\\me</UserId>", ""), task.Replace("automation\\Start-AtLogon.vbs", "backup\\copy.vbs"), task.Replace(script, script + " " + script), task.Replace(exec, "<Command>robocopy.exe</Command>"),
             task.Replace("</Exec>", "</Exec><Exec><Command>other.exe</Command></Exec>"), "<Task",
             task.Replace("</LogonTrigger>", "</LogonTrigger><TimeTrigger><StartBoundary>2026-01-01T03:00:00</StartBoundary></TimeTrigger>"),
             task.Replace("</LogonTrigger>", "</LogonTrigger><LogonTrigger />"),
