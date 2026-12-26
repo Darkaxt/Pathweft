@@ -101,6 +101,15 @@ internal static partial class DownloadsVerification
         check(rowsBefore > 0 && rowsMeanwhile == rowsBefore && slow.Contains("no answer within 5 seconds", StringComparison.Ordinal) && jobsMissing
             && descriptorMissing && descriptorRecovered && panel.DownloadsMessageForVerification.Length == 0,
             $"DL-43 a list that came only in part leaves the {rowsBefore} rows, and its line goes with the next answer: {slow}");
+        var notices = new DownloadFailureNotices();
+        var failed = new DownloadItem("job-example", "sample.bin", "error", 10, 0, 0, 0, outDir, [], "", "Failed", false, "", FailureEpisode: "first");
+        var firstFailure = new DownloadListResult([failed], true, null);
+        check(notices.Observe(firstFailure, false).Length == 0
+            && notices.Observe(new([], false, "Timed out"), true).Length == 0 && notices.Observe(null, true).Length == 0
+            && notices.Observe(firstFailure, true).Length == 0
+            && notices.Observe(new([failed with { FailureEpisode = "second" }], true, null), true) is [{ FailureEpisode: "second" }]
+            && notices.Observe(new([failed with { FailureEpisode = "second" }], true, null), true).Length == 0,
+            "A partial list preserves the failure baseline; a second failure of the same job is announced once");
         panel.SelectDetailsTabForVerification(1); // Files tab
         await panel.RefreshDownloadsAsync();
         await panel.RefreshDownloadsAsync();

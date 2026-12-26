@@ -84,17 +84,21 @@ public partial class MainWindow
                 Notices.ScreenNotice.Show("downloads", ask.Host, "Asks for a CAPTCHA: Network, Downloads");
     }
 
-    static readonly HashSet<string> failedTold = new(StringComparer.Ordinal);
+    static readonly DownloadFailureNotices failedTold = new();
+    static readonly SemaphoreSlim failureNoticeRead = new(1, 1);
 
     /// A download that stopped with an error is told once; those that had failed before Pathweft started are not.
     async Task TellFailedAsync(DownloadsClient client, bool tell)
     {
         if (!client.Enabled) return;
-        var failed = (await client.ListAllAsync() ?? []).Where(i => i.Status == "error" && DownloadsClient.IsJob(i.Gid)).ToArray();
-        failedTold.RemoveWhere(id => failed.All(i => i.Gid != id));
-        var fresh = failed.Where(i => failedTold.Add(i.Gid)).ToArray();
-        if (tell && fresh.Length > 0 && !PerformancePanel.DownloadsInView)
-            Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
+        await failureNoticeRead.WaitAsync();
+        try
+        {
+            var fresh = failedTold.Observe(await client.ListAllPagedAsync(), tell);
+            if (fresh.Length > 0 && !PerformancePanel.DownloadsInView)
+                Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
+        }
+        finally { failureNoticeRead.Release(); }
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)
@@ -121,5 +125,23 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { Status.Text = "Click'n'Load: " + ex.Message; }
         finally { grabOpen = false; }
+    }
+}
+
+internal sealed class DownloadFailureNotices
+{
+    readonly HashSet<(string Id, string Episode)> told = new();
+    bool initialized;
+
+    internal DownloadItem[] Observe(DownloadListResult result, bool announce)
+    {
+        if (result is not { Complete: true } || initialized && !announce) return [];
+        var failed = result.Items.Where(i => i.Status == "error" && DownloadsClient.IsJob(i.Gid))
+            .ToLookup(i => (i.Gid, i.FailureEpisode ?? ""));
+        told.RemoveWhere(key => !failed.Contains(key));
+        var fresh = failed.Where(g => told.Add(g.Key)).Select(g => g.First()).ToArray();
+        bool tell = initialized && announce;
+        initialized = true;
+        return tell ? fresh : [];
     }
 }
