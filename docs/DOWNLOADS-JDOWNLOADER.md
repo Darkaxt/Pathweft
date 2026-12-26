@@ -46,7 +46,7 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |
-| Gone by JDownloader's own list | Zippyshare, Megaup, Anonfiles, Bayfiles |
+| Gone by JDownloader's own list | Zippyshare, Anonfiles, Bayfiles |
 | No plugin of its own | Catbox and other plain hosts (their links are direct); SharePoint and Nextcloud shares (not taken) |
 
 What is left are mostly video sites with a plugin of their own that stream in pieces, sites for adults, and sites that give files to accounts only.
