@@ -236,6 +236,32 @@ fn test_deserialize_with_all_fields() {
 }
 
 #[test]
+fn test_serialize_strips_embedded_userinfo_and_deduplicates() {
+    let entry = SessionEntry::new(
+        1,
+        vec![
+            "http://alice:s3cr3t@example.com/file.zip".to_string(),
+            "http://bob:otherpass@example.com/file.zip".to_string(),
+            "https://user:p@ss@mirror.example.com:8443/a/@keep".to_string(),
+        ],
+    );
+    let text = entry.serialize();
+    assert!(!text.contains("alice"), "username must not be serialized");
+    assert!(!text.contains("s3cr3t"), "password must not be serialized");
+    assert!(!text.contains("otherpass"), "password must not be serialized");
+    assert!(!text.contains("p@ss"), "password must not be serialized");
+
+    let restored = SessionEntry::deserialize_line(&text).unwrap();
+    assert_eq!(
+        restored.uris,
+        vec![
+            "http://example.com/file.zip".to_string(),
+            "https://mirror.example.com:8443/a/@keep".to_string(),
+        ]
+    );
+}
+
+#[test]
 fn test_deserialize_user_options() {
     // User-defined options should be stored in options map
     let input = r#"http://example.com/file.zip

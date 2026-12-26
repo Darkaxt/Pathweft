@@ -12,6 +12,21 @@ pub fn escape_uri(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
+/// Strips embedded `user[:password]@` credentials from a URI (Pathweft DL-22/46).
+pub fn strip_uri_userinfo(uri: &str) -> String {
+    let Some(scheme_end) = uri.find("://") else {
+        return uri.to_string();
+    };
+    let authority_start = scheme_end + 3;
+    let rest = &uri[authority_start..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let Some(at_pos) = authority.rfind('@') else {
+        return uri.to_string();
+    };
+    format!("{}{}", &uri[..authority_start], &rest[at_pos + 1..])
+}
+
 /// Unescapes special characters previously escaped by [`escape_uri()`].
 pub fn unescape_uri(s: &str) -> String {
     let mut result = String::with_capacity(s.len());

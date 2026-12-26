@@ -29,7 +29,9 @@
 //! ```
 
 use crate::error::Result;
-use crate::session::session_entry::{SessionEntry, decode_hex, escape_uri, unescape_uri};
+use crate::session::session_entry::{
+    SessionEntry, decode_hex, escape_uri, strip_uri_userinfo, unescape_uri,
+};
 
 impl SessionEntry {
     /// Serializes this entry to the session file format
@@ -67,8 +69,15 @@ impl SessionEntry {
     pub fn serialize(&self) -> String {
         let mut lines = String::new();
 
-        // Serialize URIs (tab-separated, escaped)
-        let escaped_uris: Vec<String> = self.uris.iter().map(|u| escape_uri(u)).collect();
+        // Serialize URIs (tab-separated, escaped, without embedded sign-ins; drop duplicates after stripping)
+        let mut seen = std::collections::HashSet::new();
+        let escaped_uris: Vec<String> = self
+            .uris
+            .iter()
+            .map(|u| strip_uri_userinfo(u))
+            .filter(|u| seen.insert(u.clone()))
+            .map(|u| escape_uri(&u))
+            .collect();
         lines.push_str(&escaped_uris.join("\t"));
         lines.push('\n');
 
