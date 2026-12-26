@@ -108,7 +108,7 @@ internal sealed class ClickToCopy
         if (TextPointForVerification is { } p) point = p;
         else if (TextXForVerification is { } x) point = new Point(x, text.ActualHeight / 2);
 #endif
-        // The nearest character edge: WPF's own hit test also answers for the blank rest of a line.
+        // On the text means within one character of the nearest character of the line at the pointer.
         if (text.GetPositionFromPoint(point, true) is { } near)
         {
             var edge = near.GetCharacterRect(near.LogicalDirection);
