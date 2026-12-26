@@ -188,12 +188,17 @@ process working set and private bytes. `pwindex.exe` provides status, query,
 sizes, folder add/remove, rescan, bench, churn and Everything comparison.
 *Accept:* each command exercised against the running service.
 
-**IDX-10 Compact memory.** Per entry: a fixed 40-byte record plus the UTF-8 name.
-Target: process private bytes at most half of Everything's working set for the
-same NTFS volumes. *Accept:* measured and reported, with the Everything figure.
-Owner revision (2026-11-18): the half target is advisory; any footprint is
-accepted while the service improves on Everything ("as long as it is an
-improvement over Everything, I accept whatever resources it may be using").
+**IDX-10 Memory is a cache, not the store.** Owner, 2026-12-26: "we shouldn't be
+storing everything in memory, it makes sense to keep a cache with commonly
+queried folder branches, but not everything, the rest could perfectly be stored
+in the database and queired when needed (and pin the selected branches in memory
+for until the cache expires)." This replaces the all-in-memory design and the
+acceptance of its footprint of 2026-11-18. How it works is IDX-26. *Accept:* the
+service's private bytes measured idle, during searches and after the cache
+expired, compared with the release before. Working target (set here, not by the
+owner): under a quarter of the earlier figure when idle.
+Until IS24 is done, the volumes' names are still held as a fixed 40-byte record
+plus the UTF-8 name, and this applies to them:
 Owner direction (2026-12-13, "if it can be improved, not doing it, is the
 problem"): memory must not creep while the service follows changes. Slots of
 deleted NTFS records are returned for reuse once nothing hangs below them,
@@ -491,14 +496,43 @@ three formats store a checksum and a time for nearly every file.
 - `archives\archives.db` (SQLite) in the service's data folder, protected like the
   content store: scopes, archives with stamp, state and outcome, and the entries
   packed one row per batch. A damaged database is set aside and rebuilt.
-- For searching, the entries are held in memory as one more store, separate from
-  the volumes', so a query with `hide` does not touch them. It is filled in the
-  background at start; until then `archives` is in `updating_stores`.
+- For searching, listings are read from the database when a query asks for
+  archives and kept by the cache of IDX-26. A query with `hide` reads none, and
+  none is loaded at start (owner, 2026-12-26; before, all entries were in memory).
 - Measured with a million entries of real zip files: 107 bytes per entry on disk;
   in memory 84 after listing them one by one and 71 after a restart, implied
   folders included.
 - *Accept:* restart test with the same answers before and after; `archive_status`
   shows entries, bytes on disk and memory; ACL inspected on the installed service.
+
+## Names in the database (IS22 to IS24)
+
+**IDX-26 Branches are cached, everything else is on disk.**
+- The database is the home of every name: files and folders of the volumes and
+  folder roots, and entries of archives. It lies in the service's data folder,
+  protected like the content store.
+- A branch is a folder with what is below it, or an archive's listing. A branch
+  is loaded into memory when a query is limited to it or keeps reading it, and
+  stays pinned until nobody has queried it for a set time. The cache has a total
+  size limit; past it, the branch unused the longest goes first. A branch larger
+  than the limit is read from disk, not loaded.
+- Besides the cache, memory holds changes not written yet and small fixed
+  structures. `status` reports each part, the limit and the disk size.
+- Changes are written in batches, together with the journal position they reach,
+  in one transaction. After a restart a volume continues from there and is read
+  whole only when the journal no longer reaches back. After a crash at any moment
+  the store is complete up to some saved position.
+- A damaged store is set aside and built again.
+- Unchanged: results, order and totals for every search of IDX-05 and IDX-24;
+  access checks per caller; an archive answers only at its indexed place; queries
+  never wait on indexing (IDX-04); folder sizes (IDX-06).
+- *Accept:* the same queries on the in-memory and the on-disk store give equal
+  results, totals and order, also while changes are applied; tests of expiry,
+  the limit, a stop in the middle of a write, and damage; search times cold and
+  warm against the release before, for a common word, an extension, a term of two
+  characters and a search in one folder; disk writes per hour under normal use.
+  If a search without a folder becomes clearly slower, the owner decides with the
+  figures before it is built.
 
 ## Constraints carried from the brief
 
