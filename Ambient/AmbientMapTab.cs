@@ -137,6 +137,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     internal void AnimationsForVerification() => OpenAnimations();
     internal TextBox[] NumbersForVerification => numbers;
     internal string GenerationForVerification => generation;
+    internal double DepthForVerification => depth;
     internal Task ReadForVerification() => ReadAsync();
 #endif
 
@@ -358,7 +359,7 @@ internal sealed partial class AmbientMapTab : DockPanel
                 elsewhere = !map.Load(root);
                 if (!elsewhere) source = at;
             }
-            depth = Math.Clamp(settings.Number("depth", 10) / 100, 0.01, 0.5);
+            depth = Math.Clamp(settings.Number("depth", 10) / 100, AmbientMap.Smallest, 0.5);
             var shows = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
             canvas.SetLive(shows, used, there);

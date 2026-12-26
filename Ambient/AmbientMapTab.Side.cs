@@ -190,7 +190,7 @@ internal sealed partial class AmbientMapTab
 
     void ShowList()
     {
-        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
+        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + (l.Groups.Length == 1 && map.IsRenamed(i, 0)) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
         if (now == listed) return;
         listed = now;
         // the keyboard stays on the row it was on

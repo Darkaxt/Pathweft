@@ -152,7 +152,7 @@ internal sealed partial class AmbientSettings : ContentControl
         value.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
         var row = Row(label, new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, value } });
         to.Children.Add(row);
-        if (when != null) bindings.Add((key, s => row.Visibility = when(s) ? Visibility.Visible : Visibility.Collapsed));
+        if (when != null) Only(row, when, key);
         return row;
     }
 
@@ -239,7 +239,7 @@ internal sealed partial class AmbientSettings : ContentControl
             var row = Range(nightRows, "night:" + id, "Level at night", 0, 100, 1, Percent, Shown, (c, v) => c.NightLevelAsync(id, (int)v));
             AutomationProperties.SetName(controls["follow:" + id], light.Name + ": follow the screen at night");
             AutomationProperties.SetName(controls["night:" + id], light.Name + ": level at night");
-            bindings.Add(("night:" + id, s => row.Visibility = Now(s).Night == null ? Visibility.Collapsed : Visibility.Visible));
+            Only(row, s => Now(s).Night != null, "night:" + id);
         }
     }
 
@@ -293,13 +293,14 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         screen.Children.Add(screenOptions);
         if (all) { BuildShortcuts(); screen.Children.Add(shortcuts); }
+        Shown(screenOptions, false); Shown(clock, false); Shown(place, false);
         bindings.Add(("", s =>
         {
-            screenOptions.Visibility = s.Screen.Managed ? Visibility.Visible : Visibility.Collapsed;
+            Shown(screenOptions, s.Screen.Managed);
             bool fixedTimes = s.Screen.Settings.Yes(byClock, true);
             if (!fixedTimes) wantsPlace = false;
-            clock.Visibility = fixedTimes ? Visibility.Visible : Visibility.Collapsed;
-            place.Visibility = !fixedTimes || wantsPlace ? Visibility.Visible : Visibility.Collapsed;
+            Shown(clock, fixedTimes);
+            Shown(place, !fixedTimes || wantsPlace);
         }));
     }
 
@@ -311,7 +312,8 @@ internal sealed partial class AmbientSettings : ContentControl
         var until = Row("Now", state);
         awake.Children.Add(until);
         // when it ends, and what is kept on
-        bindings.Add(("", s => { state.Text = s.AwakeSay; until.Visibility = s.Awake.Mode == "off" ? Visibility.Collapsed : Visibility.Visible; }));
+        Shown(until, false);
+        bindings.Add(("", s => { state.Text = s.AwakeSay; Shown(until, s.Awake.Mode != "off"); }));
         var display = Check(awake, "display", "Keep the screen on too", s => s.Awake.KeepDisplay || s.Awake.Mode == "automatic", (c, on) => c.KeepDisplayAsync(on));
         bindings.Add(("", s => display.IsEnabled = s.Awake.Mode is not ("automatic" or "off")));
         BuildIntervals();

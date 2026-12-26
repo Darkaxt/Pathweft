@@ -175,9 +175,9 @@ public partial class MainWindow
         canvas.Press(At(0.06, 0.14), ModifierKeys.None); canvas.Release();
         bool away = map.Picked.SetEquals([(0, 1)]);
         canvas.Press(At(0.06, 0.23), ModifierKeys.None); canvas.Release();
-        bool other = map.Picked.SetEquals([(2, 0)]);
+        bool other = map.Picked.SetEquals([(2, -1)]);
         canvas.Press(At(0.06, 0.41), ModifierKeys.Control);
-        check(away && other && map.Picked.SetEquals([(2, 0), (4, 0)]), "AMB-26 a click selects the light under it, not one that is away, and Ctrl adds another");
+        check(away && other && map.Picked.SetEquals([(2, -1), (4, -1)]), "AMB-26 a click selects the light under it, not one that is away, and Ctrl adds another");
         int refused = 0;
         canvas.TurnRefused += () => refused++;
         map.Pick(2); canvas.HandleKey(Key.R, ModifierKeys.None);

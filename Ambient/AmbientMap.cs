@@ -62,6 +62,7 @@ internal sealed class AmbientMap
 
     readonly List<MapLight[]> undo = [], redo = [];
     MapLight[] saved = [], standard = [], now = [];
+    JsonNode standardBase;
     /// A light, and one of its groups or -1 for all of it.
     readonly HashSet<(int Light, int Group)> picked = [];
     (MapLight[] Before, MapArea[] Areas, MapArea Box)? drag;
@@ -84,16 +85,28 @@ internal sealed class AmbientMap
     internal bool Load(JsonNode snapshot, bool discard = false)
     {
         var layout = snapshot.At("layout") ?? new JsonArray();
+        var defaults = snapshot.At("default_layout");
         // other settings change the revision too; only another map matters here
-        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base)) return true;
+        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base))
+        {
+            if (!JsonNode.DeepEquals(defaults, standardBase))
+            {
+                standard = Read(defaults);
+                standardBase = defaults?.DeepClone();
+                Edited?.Invoke();
+            }
+            return true;
+        }
         // a save whose answer was lost did arrive
         if (!discard && sent is { } given && JsonNode.DeepEquals(layout, given.Layout)) { Accept(snapshot); return true; }
         if (Changed && !discard) return false;
         saved = now = Read(layout);
-        standard = Read(snapshot.At("default_layout"));
+        standard = Read(defaults);
+        standardBase = defaults?.DeepClone();
         Base = layout.DeepClone();
         undo.Clear(); redo.Clear(); drag = null; sent = null;
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
+        foreach (var p in picked.Where(p => p.Group >= 0 && now[p.Light].Groups.Length < 2).ToArray()) { picked.Remove(p); picked.Add((p.Light, -1)); }
         if (picked.Count == 0 && now.Length > 0) picked.Add((0, -1));
         Led = -1;
         Edited?.Invoke();
@@ -135,9 +148,12 @@ internal sealed class AmbientMap
 
     // ---- what is picked
 
+    int RowGroup(int light, int group) => now[light].Groups.Length < 2 ? -1 : group;
+
     internal void Pick(int light, int group = -1, bool more = false)
     {
         if (light < 0 || light >= now.Length || group >= now[light].Groups.Length) return;
+        group = RowGroup(light, group);
         Led = -1;
         if (!more) picked.Clear();
         if (!picked.Remove((light, group))) picked.Add((light, group));
@@ -157,7 +173,7 @@ internal sealed class AmbientMap
         {
             int last = now[light].Groups.Length - 1, begin = light == from.Light ? from.Group : -1, end = light == to.Light ? to.Group : last;
             // the row of a light stands for all of it, unless the range ends among its groups
-            if (begin < 0 && (end < 0 || end >= last)) picked.Add((light, -1));
+            if (last < 1 || (begin < 0 && (end < 0 || end >= last))) picked.Add((light, -1));
             else for (int group = Math.Max(0, begin); group <= Math.Min(end, last); group++) picked.Add((light, group));
         }
         if (picked.Count == 0) picked.Add((Math.Clamp(to.Light, 0, now.Length - 1), -1));
@@ -179,12 +195,13 @@ internal sealed class AmbientMap
     {
         if (light < 0 || light >= now.Length || led < 0 || led >= now[light].Areas.Length) return;
         picked.Clear();
-        picked.Add((light, GroupOf(light, led)));
+        picked.Add((light, RowGroup(light, GroupOf(light, led))));
         Led = led;
         Edited?.Invoke();
     }
 
     internal int GroupOf(int light, int led) => Array.FindIndex(now[light].Groups, g => led >= g.First && led < g.First + g.Count);
+    internal int RowOf(int light, int led) => RowGroup(light, GroupOf(light, led));
 
     internal bool IsPicked(int light, int led) => Led >= 0
         ? led == Led && picked.Any(p => p.Light == light)

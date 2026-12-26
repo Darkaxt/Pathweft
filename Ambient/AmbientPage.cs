@@ -19,7 +19,8 @@ internal sealed partial class AmbientPage : Border
     internal sealed class LevelRow
     {
         internal Grid Root;
-        internal TextBlock Name, Value;
+        internal TextBlock Name;
+        internal TextBox Value;
         internal Button Mute;
         internal Slider Slider;
         internal int Remembered = 100;
@@ -162,27 +163,43 @@ internal sealed partial class AmbientPage : Border
     {
         var row = new LevelRow
         {
-            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12), Value = Words("", 12), Mute = IconButton("\uEA80", "", null),
+            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12),
+            Value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true),
+            Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
         };
-        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), new GridLength(44) }) row.Root.ColumnDefinitions.Add(new() { Width = width });
+        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), GridLength.Auto }) row.Root.ColumnDefinitions.Add(new() { Width = width });
         row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto }); row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         row.Name.Margin = new(6, 0, 0, 2);
         row.Slider.Margin = new(4, 0, 4, 0);
-        row.Value.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(row.Name, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
         foreach (var part in new UIElement[] { row.Mute, row.Name, row.Slider, row.Value }) row.Root.Children.Add(part);
         row.Slider.ValueChanged += (_, e) =>
         {
             int level = (int)Math.Round(e.NewValue);
-            row.Value.Text = level + "%";
+            if (!row.Value.IsKeyboardFocused || !filling) row.Value.Text = level + "%";
             ((TextBlock)row.Mute.Content).Text = level == 0 ? "\uE711" : "\uEA80"; // a cross while it is dark
             row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}%" : "Turn to 0";
             if (level > 0) row.Remembered = level;
             if (filling) return;
             pending[id] = (level, State?.At);
             _ = SendLevelsAsync();
+        };
+        void Typed()
+        {
+            if (filling) return;
+            string text = row.Value.Text.Trim();
+            int current = (int)Math.Round(row.Slider.Value);
+            if (text != current + "%" && AmbientSettings.Amount(text) is { } typed)
+                row.Slider.Value = Math.Clamp(Math.Round(typed), 0, 100);
+            row.Value.Text = (int)Math.Round(row.Slider.Value) + "%";
+        }
+        row.Value.LostKeyboardFocus += (_, _) => Typed();
+        row.Value.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { Typed(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { row.Value.Text = (int)Math.Round(row.Slider.Value) + "%"; e.Handled = true; }
         };
         row.Slider.PreviewMouseWheel += (_, e) => { row.Slider.Value += e.Delta > 0 ? 2 : -2; e.Handled = true; };
         row.Mute.Click += (_, _) => row.Slider.Value = row.Slider.Value > 0 ? 0 : row.Remembered;
@@ -196,6 +213,7 @@ internal sealed partial class AmbientPage : Border
         row.Name.Text = name;
         row.Name.ToolTip = name;
         AutomationProperties.SetName(row.Slider, name + " level");
+        AutomationProperties.SetName(row.Value, name + " level: value");
         AutomationProperties.SetName(row.Mute, name + ": to 0 or back");
     }
 
@@ -411,7 +429,7 @@ internal sealed partial class AmbientPage : Border
         var row = rows[id];
         if (pending.ContainsKey(id) || sending == id || row.Slider.IsMouseCaptureWithin) return;
         filling = true;
-        try { row.Slider.Value = level; row.Value.Text = Math.Round(level) + "%"; }
+        try { row.Slider.Value = level; if (!row.Value.IsKeyboardFocused) row.Value.Text = Math.Round(level) + "%"; }
         finally { filling = false; }
     }
 }
