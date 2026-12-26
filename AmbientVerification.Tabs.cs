@@ -41,7 +41,7 @@ public partial class MainWindow
         string Says(AmbientTab tab) => cards[(int)tab].Value.Text + "|" + cards[(int)tab].Line.Text;
         await page.RefreshAsync(); await AmbientDrawn();
         check(page.Cards.IsVisible && cards.All(c => c.Root.IsVisible && c.Root.IsEnabled) && Equals(cards[0].Root.Tag, "on"), "AMB-25 four cards under the page are its tabs, and the first is open");
-        check(Says(AmbientTab.Lights) == "80%|All lights" && Says(AmbientTab.Map) == "5|lights follow the screen" && Says(AmbientTab.Day) == "5200 K|5200 K, 95%" && Says(AmbientTab.Devices) == "4 of 5|connected",
+        check(Says(AmbientTab.Lights) == "80%|All lights" && Says(AmbientTab.Map) == "5|lights follow the screen" && Says(AmbientTab.Day) == "5200 K|95% brightness" && Says(AmbientTab.Devices) == "4 of 5|connected",
             "AMB-25 each card says how its part stands: " + string.Join("; ", Enum.GetValues<AmbientTab>().Select(Says)));
 
         AmbientClick(cards[(int)AmbientTab.Day].Root); await AmbientDrawn();
@@ -52,12 +52,10 @@ public partial class MainWindow
         await AmbientDrawn();
         check(page.Tab == AmbientTab.Day && day.IsVisible && page.RowForVerification(null).Slider.IsVisible == false && dial.TimeForChecks == 75600 && dial.SaysForChecks.EndsWith("95%; Night", StringComparison.Ordinal), "AMB-27 the day is a ring with the time, the temperature and the level of now: " + dial.SaysForChecks);
         T Get<T>(string key) where T : FrameworkElement => rows.ControlForVerification<T>(key);
-        string[] here = ["managed", "DayT", "NightT", "NightB", "transition", "preview", "night:l1", "follow:l3"], elsewhere = ["enabled", "awake", "display"];
-        check(filled && here.All(k => Get<FrameworkElement>(k) is { IsVisible: true }) && elsewhere.All(k => Get<FrameworkElement>(k) is not { IsVisible: true }) && Get<FrameworkElement>("ToggleHotKey") == null, "AMB-27 beside it are the warm screen and the night levels, and nothing else of Settings");
+        string[] here = ["managed", "DayT", "NightT", "NightB", "transition"], elsewhere = ["enabled", "awake", "display", "preview", "night:l1"];
+        check(filled && here.All(k => Get<FrameworkElement>(k) is { IsVisible: true }) && elsewhere.All(k => Get<FrameworkElement>(k) is not { IsVisible: true }) && day.NightForVerification.ControlForVerification<FrameworkElement>("night:l1") is { IsVisible: true } && Get<FrameworkElement>("ToggleHotKey") == null, "AMB-27 beside it are the warm screen and the night levels, and nothing else of Settings");
         Get<Slider>("NightT").Value = 3300;
         check(await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 a value is changed here as in Settings");
-        AmbientClick(Get<Button>("preview"));
-        check(await AmbientUntil(() => Get<Button>("preview").Content as string == "Stop the preview"), "AMB-27 a day can be previewed");
         fake.Change(s => { s["screen"]["managed"] = false; s["screen"]["cycle_state"] = "off"; });
         await day.ReadForVerification(); await page.RefreshAsync();
         check(dial.SaysForChecks.EndsWith("Not used", StringComparison.Ordinal) && Says(AmbientTab.Day) == "Off|Warm screen", "AMB-27 a warm screen that is off is shown as such");

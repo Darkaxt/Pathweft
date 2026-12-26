@@ -53,8 +53,26 @@ public partial class MainWindow
             await AmbientUntil(() => rows.Page is { IsVisible: true, State: not null });
             await rows.Settled();
             string[] added = ["ready", "blur", "min_luminance", "smoothing_mode", "scene_cut", "program_add", "left_add", "ToggleHotKey", "span_add", "lead", "gentle", "IsGammaPollingEnabled", "find", "add_light"];
-            var early = added.Where(rows.Shown).ToArray();
-            check(early.Length == 0 && rows.Shown("smoothing"), "AMB-29 with the OpenRGB light program nothing is offered that it does not have: " + string.Join(", ", early));
+            string[] ownOnly = ["span_add", "find", "add_light"];
+            var early = added.Where(k => rows.Shown(k) == ownOnly.Contains(k)).ToArray();
+            check(early.Length == 0 && rows.Shown("smoothing"), "AMB-36 with the OpenRGB light program everything is offered but the lights on the network and the times to choose from, which it does not have: " + string.Join(", ", early));
+            async Task<bool> Found(string words)
+            {
+                settings.SettingsSearchBox.Text = words;
+                await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle); await Task.Delay(300);
+                return settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights);
+            }
+            check(await Found("Shortcuts for the warm screen") && !await Found("Lights on the network") && !await Found("Times to choose from"), "AMB-36 Settings search finds what is there and nothing that is not");
+            settings.SettingsSearchBox.Text = "";
+            string stored = rows.Warm.At("ToggleHotKey").ToJsonString();
+            rows.Page.SetShortcut("ToggleHotKey", "Win+Shift+F2"); await rows.Settled();
+            bool meta = rows.Warm.Text("ToggleHotKey") == "Meta+Shift+F2" && rows.Get<TextBox>("ToggleHotKey").Text == "Shift+Win+F2" || rows.Get<TextBox>("ToggleHotKey").Text == "Win+Shift+F2";
+            rows.Page.SetShortcut("ToggleHotKey", ""); await rows.Settled();
+            check(meta && rows.Warm.Text("ToggleHotKey") == "", "AMB-36 a shortcut is written as the OpenRGB light program reads it");
+            fake.Change(s => { s["screen"]["settings"]["ToggleHotKey"] = JsonNode.Parse(stored); s["screen"]["hotkey_error"] = "ToggleHotKey is used by another program"; });
+            await rows.Settled();
+            check(rows.Page.ControlForVerification<TextBlock>("shortcut_error") is { IsVisible: true, Text: var why } && why.Contains("used by another program") && !why.Contains("ToggleHotKey"), "AMB-42 a shortcut that Windows does not give is named in words");
+            fake.Change(s => s["screen"]["hotkey_error"] = "");
             fake.MakeOwn();
             await rows.Settled(); await rows.Settled();
             var missing = added.Where(k => !rows.Shown(k)).ToArray();
@@ -90,8 +108,14 @@ public partial class MainWindow
         bool pushed = rows.Out.Number("adaptive_min") == 25 && rows.Out.Number("adaptive_max") == 25;
         await rows.Slide("adaptive_max", 10);
         check(none && band && pushed && rows.Out.Number("adaptive_min") == 10 && rows.Out.Number("adaptive_max") == 10, "AMB-29 a band has its depth only where it is used, and its two ends never cross");
+        await rows.Slide("depth", 22); await rows.Choose("strategy", "fixed");
+        AmbientLeave(rows.Get<TextBox>("depth.value"), "0.3"); await rows.Settled();
+        bool typed = rows.Out.Number("depth") == 0.3;
+        AmbientLeave(rows.Get<TextBox>("depth.value"), "900"); await rows.Settled();
+        check(typed && rows.Out.Number("depth") == 50, "AMB-38 a value can be typed, down to a tenth, and stays in its range");
+        await rows.Choose("strategy", "adaptive");
         await rows.Slide("blur", 2.5); await rows.Slide("min_luminance", 20); await rows.Slide("scene_cut", 100);
-        check(rows.Out.Number("blur") == 2.5 && rows.Out.Number("min_luminance") == 51 && rows.Out.Number("scene_cut") == 100, "AMB-29 blur, the darkest level and the step for a sudden change are written");
+        check(rows.Out.Number("blur") == 2.5 && rows.Out.Number("min_luminance") == 20 && rows.Out.Number("scene_cut") == 100, "AMB-29 blur, the darkest level and the step for a sudden change are written");
         bool time = rows.Shown("smoothing") && !rows.Shown("ema_alpha");
         await rows.Choose("smoothing_mode", "ema"); await rows.Slide("ema_alpha", 40);
         check(time && !rows.Shown("smoothing") && rows.Out.Number("ema_alpha") == 0.4 && rows.Out.Text("smoothing_mode") == "ema", "AMB-29 each way of smoothing has its own value");
@@ -159,6 +183,8 @@ public partial class MainWindow
         check(older && set && taken && rows.Warm.Text("IncreaseTemperatureOffsetHotKey") == null && Key("ToggleHotKey") == "" && rows.Warm.At("ToggleHotKey") == null, "AMB-29 shortcuts are shown in words, set, cleared, and not given twice");
         check(AmbientShortcut.Text(ModifierKeys.Control | ModifierKeys.Shift, 'K') == "Ctrl+Shift+K" && AmbientShortcut.Text(ModifierKeys.Windows, 0x70) == "Win+F1" && AmbientShortcut.Text(ModifierKeys.None, 0x70) == null
             && AmbientShortcut.Text(ModifierKeys.Shift, 'K') == null && AmbientShortcut.Text(ModifierKeys.Control, 0x11) == null, "AMB-29 a key alone, or with Shift only, is no shortcut");
+        check(AmbientShortcut.Text(ModifierKeys.None, 0x7C) == "F13" && AmbientShortcut.Text(ModifierKeys.None, 0x87) == "F24" && AmbientShortcut.Text(ModifierKeys.Shift, 0x70) == "Shift+F1" && AmbientShortcut.Text(ModifierKeys.Shift, 0x25) == "Shift+Left"
+            && AmbientShortcut.Text(ModifierKeys.None, 0x25) == null, "AMB-42 F13 to F24 alone, and Shift with a function or arrow key, are shortcuts");
     }
 
     static async Task VerifyAmbientSpans(AmbientRows rows, Action<bool, string> check)

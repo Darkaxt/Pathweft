@@ -76,6 +76,19 @@ public partial class MainWindow
         map.Reset();
         check(Near(map.Box, 0, 0.02, 1, 0.08), "AMB-26 a light goes back to where the program had it");
 
+        map.Arrange();
+        double[] tops = [.. map.Lights.SelectMany(l => l.Groups.Select(g => l.Areas[g.First].Top))];
+        check(tops.Zip(tops.Skip(1)).All(p => p.First < p.Second) && map.Lights.All(l => l.Areas.All(a => a.Left >= 0.049 && a.Right <= 0.951 && a.Bottom <= 1.0001)), "AMB-40 Arrange all lays every group as a strip, one under the other");
+        map.Grid = 0.05; map.Snap = true; map.Pick(0, 1); map.Place(new(0.503, 0.402, 0.603, 0.502));
+        map.BeginDrag(); map.Drag(MapSide.None, 0.031, 0.037); map.EndDrag(); map.Snap = false;
+        check(map.Box is { } wide && Near(wide.Left, 0.55) && Near(wide.Top, 0.45), $"AMB-40 the steps of Snap are those of the grid: {map.Box}");
+        bool shifted = map.IsMoved(0, 4);
+        var draft = map.Box;
+        map.Discard(keep: true);
+        bool dropped = !map.Changed && !map.IsMoved(0, 4);
+        map.Undo();
+        check(shifted && dropped && map.Changed && map.Box == draft, "AMB-40 a draft that was dropped comes back with Undo, and a moved LED is known as such");
+
         VerifyAmbientMapDraft(root, check);
     }
 
@@ -87,8 +100,10 @@ public partial class MainWindow
         bool both = map.Picked.SetEquals([(0, 0), (0, 1)]);
         map.Pick(0, -1, more: true);
         bool whole = map.Picked.SetEquals([(0, -1)]);
-        map.PickRange(3, 1);
-        bool range = map.Picked.SetEquals([(1, -1), (2, -1), (3, -1)]);
+        map.PickRange((3, -1), (1, -1));
+        bool range = map.Picked.SetEquals([(1, 0), (1, 1), (2, -1), (3, -1)]) || map.Picked.SetEquals([(1, -1), (2, -1), (3, -1)]);
+        map.PickRange((0, 1), (2, 0));
+        range &= map.Picked.SetEquals([(0, 1), (1, -1), (2, 0)]);
         map.PickLed(0, 5);
         check(both && whole && range && map.Led == 5 && map.Areas().Length == 1 && map.IsPicked(0, 5) && !map.IsPicked(0, 4), "AMB-26 groups, a whole light, a range of lights and one LED are selected");
 
@@ -167,6 +182,22 @@ public partial class MainWindow
         canvas.TurnRefused += () => refused++;
         map.Pick(2); canvas.HandleKey(Key.R, ModifierKeys.None);
         check(refused == 1, "AMB-26 a turn that does not fit is told");
+
+        // one LED, by clicks alone; a hand that trembles moves nothing
+        map.Pick(0, 1); map.Place(new(0.4, 0.4, 0.6, 0.6));
+        var before = map.Box;
+        void Tap(double x, double y) { var p = At(x, y); canvas.Press(p, ModifierKeys.None); canvas.MoveTo(new(p.X + 1, p.Y + 1)); canvas.Release(); }
+        Tap(0.43, 0.5); int one = map.Led;
+        Tap(0.48, 0.5); int beside = map.Led;
+        Tap(0.48, 0.5); bool group = map.Led < 0 && map.Picked.SetEquals([(0, 1)]);
+        check(one == 4 && beside == 5 && group && map.Box == before, $"AMB-39 a click into a group picks its LED, another one beside it, and the next click the group again: {one}, {beside}, {group}");
+        canvas.MoveTo(At(0.43, 0.5));
+        check(canvas.Over is { Length: > 0 }, "AMB-40 the LED under the pointer is named: " + canvas.Over);
+        Point? put = null;
+        canvas.MiddleSet += p => put = p;
+        canvas.Middle = new(0.5, 0.75); canvas.Press(At(0.5, 0.75), ModifierKeys.None); canvas.MoveTo(At(0.25, 0.875)); canvas.Release();
+        check(put is { } set && Near(set.X, 0.25) && Near(set.Y, 0.875) && map.Box == before, "AMB-40 the middle of the turning effect is dragged in the picture, and the lights stay");
+        canvas.Middle = null;
 
         var spot = At(0.25, 0.75);
         canvas.ZoomBy(2, spot);

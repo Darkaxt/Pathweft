@@ -189,7 +189,7 @@ public partial class MainWindow
             fake.Change(s => s["status"]["rest_reason"] = "display-asleep"); await Settled();
             string said = AmbientSays(Card(id));
             fake.Change(s => s["status"]["rest_reason"] = ""); await Settled();
-            return said == "Dark: the screen is off" && AmbientSays(Card(id)) == "Shows its own effect: Pulse";
+            return said == "Dark: the display is off" && AmbientSays(Card(id)) == "Shows its own effect: Pulse";
         }
         string[] each = [.. Enumerable.Repeat("102030", 8)];
         tab.PickForVerification = (_, _, _, _) => new("leds", 0, null, [], false, false, 100, each);

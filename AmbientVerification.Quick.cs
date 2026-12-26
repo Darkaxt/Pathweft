@@ -120,12 +120,24 @@ public partial class MainWindow
         await Laid();
         check(panel.VisibleTiles.GroupBy(t => t.Glyph).Where(g => g.Any(t => t.Id.StartsWith("ambient.", StringComparison.Ordinal))).All(g => g.Count() == 1), "AMB-30 no other tile has the same icon");
         Picture("quick-ambient");
+        check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "On"), "AMB-48 a tile says that it is on, not by its colour alone");
 
         // the lights: a slider for all and one for each connected light, the newest value only, then the times
         await Open("Ambient lights");
         var sliders = ((StackPanel)((ScrollViewer)panel.BodyForVerification).Content).Children.OfType<DockPanel>().Select(row => row.Children.OfType<Slider>().Single()).ToArray();
         check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
         Picture("quick-ambient-lights");
+        check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "80%") && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Ambient lights: ", StringComparison.Ordinal)), "AMB-48 the levels are in percent, and the heading says how the lights are");
+        Click(Named("Keyboard: to 0 or back"));
+        bool none = sliders[2].Value == 0;
+        await AmbientUntil(() => panel.LevelsSentForVerification);
+        Click(Named("Keyboard: to 0 or back"));
+        await AmbientUntil(() => panel.LevelsSentForVerification);
+        check(none && sliders[2].Value == 70 && fake.Read(s => s["intensity"]["devices"][2]["value"]).ToJsonString() == "70", $"AMB-48 the sign turns a level to 0 and back: {sliders[2].Value}");
+        Click(Named("Keep quick controls open"));
+        bool pinned = Named("Unpin quick controls") != null;
+        Click(Named("Unpin quick controls"));
+        check(pinned && Named("Keep quick controls open") != null && Named("Open the page in Pathweft") is { IsVisible: true }, "AMB-48 the panel can be kept open, and leads to the Lights page");
         fake.Take(); fake.AnswerDelay = 60;
         for (int level = 79; level >= 20; level--) sliders[0].Value = level;
         sliders[2].Value = 33;
@@ -169,13 +181,17 @@ public partial class MainWindow
         Picture("quick-ambient-awake");
         var box = All<TextBox>().Single();
         box.Text = "soon"; fake.Take(); Click(Named("Until: set")); await Laid();
-        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Type a time", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.Contains("is not a time ahead", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
         All<TextBox>().Single().Text = DateTime.Now.AddMinutes(-5).ToString("t");
         await Pick("Until: set");
         long until = fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>();
         check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(until) - DateTimeOffset.Now is { TotalHours: > 22 and < 25 }, "AMB-30 a time that has passed today is tomorrow's");
         var noon = new DateTime(2026, 1, 1, 12, 0, 0);
-        check(QuickControlTime.Next("18:30", noon) == noon.AddHours(6.5) && QuickControlTime.Next("06:00", noon) == noon.AddHours(18) && QuickControlTime.Next("", noon) == null, "AMB-30 times typed on a clock");
+        check(AmbientTime.Until("18:30", noon) == noon.AddHours(6.5) && AmbientTime.Until("06:00", noon) == noon.AddHours(18) && AmbientTime.Until("", noon) == null, "AMB-30 times typed on a clock");
+        var later = DateTime.Today.AddDays(3).AddHours(9.5);
+        All<TextBox>().Single().Text = later.ToString("g");
+        await Pick("Until: set");
+        check(DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>()).LocalDateTime == later, "AMB-43 and a date with a time");
         await Pick("Automatic, by maximised programs");
         await Back();
 
