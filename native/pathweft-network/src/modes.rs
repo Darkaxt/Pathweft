@@ -68,6 +68,7 @@ pub struct Modes {
     kept: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     dns: Box<dyn Fn() -> Vec<IpAddr> + Send + Sync>,
     asking: AtomicBool,
+    wall_stopped: AtomicBool,
     waiting: Mutex<Vec<i64>>,
     /// One change at a time.
     change: Mutex<()>,
@@ -80,8 +81,14 @@ fn sql(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
+fn read_saved(conn: &Connection) -> Result<Saved, String> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [KEY], |r| r.get::<_, String>(0))
+        .optional().map_err(sql)?
+        .map_or_else(|| Ok(Saved::default()), |text| serde_json::from_str(&text).map_err(|e| e.to_string()))
+}
+
 fn load(conn: &Connection) -> Saved {
-    conn.query_row("SELECT value FROM meta WHERE key = ?1", [KEY], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    read_saved(conn).unwrap_or_default()
 }
 
 fn save(conn: &Connection, s: &Saved) -> Result<(), String> {
@@ -139,19 +146,35 @@ pub fn kept_programs() -> Vec<String> {
 
 impl Modes {
     pub fn new(wall: Box<dyn Wall>, kept: impl Fn() -> Vec<String> + Send + Sync + 'static, dns: impl Fn() -> Vec<IpAddr> + Send + Sync + 'static) -> Modes {
-        Modes { wall, kept: Box::new(kept), dns: Box::new(dns), asking: AtomicBool::new(false), waiting: Mutex::default(), change: Mutex::default(), wall_dns: Mutex::default(), job: Mutex::default(), problem: Mutex::default() }
+        Modes { wall, kept: Box::new(kept), dns: Box::new(dns), asking: AtomicBool::new(false), wall_stopped: AtomicBool::new(false), waiting: Mutex::default(), change: Mutex::default(), wall_dns: Mutex::default(), job: Mutex::default(), problem: Mutex::default() }
     }
 
     /// Takes the mode up again after a restart of the service. After a restart of the PC block all is over.
-    pub fn start(&self, conn: &Connection, now: i64) -> Result<(), String> {
-        let mut s = load(conn);
+    pub fn start(&self, conn: &Connection, runner: &dyn Runner, now: i64) -> Result<(), String> {
+        self.reconcile(conn, runner, now)
+    }
+
+    fn reconcile(&self, conn: &Connection, runner: &dyn Runner, now: i64) -> Result<(), String> {
+        let mut s = read_saved(conn)?;
+        if self.wall_stopped.load(Ordering::Relaxed) && self.wall.marked() {
+            self.wall.mark(false)?;
+        }
         if s.mode == Mode::BlockAll && !self.wall.marked() {
+            self.wall.lower();
             s = Saved { mode: s.before, since: now, ..s };
             save(conn, &s)?;
         }
         self.asking.store(s.mode == Mode::Ask, Ordering::Relaxed);
         if s.mode == Mode::BlockAll {
-            self.raise();
+            if !self.wall.up() || *self.wall_dns.lock().unwrap() != (self.dns)() {
+                self.raise();
+            }
+        } else {
+            self.wall.lower();
+            if self.wall.marked() { self.wall.mark(false)?; }
+            if s.mode == Mode::Click {
+                self.release_pending(conn, runner, now)?;
+            }
         }
         Ok(())
     }
@@ -231,11 +254,21 @@ impl Modes {
         Ok(())
     }
 
-    /// Every ten seconds: puts up a wall that is missing, or that names other DNS servers.
-    pub fn check_wall(&self, conn: &Connection) {
+    fn release_pending(&self, conn: &Connection, runner: &dyn Runner, now: i64) -> Result<(), String> {
+        let mut failure = None;
+        for app in asked(conn)? {
+            if let Err(e) = self.release(conn, runner, app, now) {
+                failure.get_or_insert(e);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Every ten seconds: reconcile the wall and retry unanswered releases in Click.
+    pub fn check_wall(&self, conn: &Connection, runner: &dyn Runner, now: i64) {
         let Ok(_one) = self.change.try_lock() else { return };
-        if load(conn).mode == Mode::BlockAll && (!self.wall.up() || *self.wall_dns.lock().unwrap() != (self.dns)()) {
-            self.raise();
+        if let Err(e) = self.reconcile(conn, runner, now) {
+            crate::log::warning!("Protect's mode: {e}");
         }
     }
 
@@ -250,39 +283,47 @@ impl Modes {
     }
 
     fn go(&self, conn: &Connection, runner: &dyn Runner, mode: Mode, now: i64) -> Result<(), String> {
-        let old = load(conn);
+        let old = read_saved(conn)?;
         if mode == Mode::Ask && !protect::protect_on(conn) {
             return Err("Protect is switched off, so a new program could not be blocked; switch it on first".into());
         }
         if mode == Mode::BlockAll {
-            if old.mode != Mode::BlockAll {
+            if old.mode != Mode::BlockAll || !self.wall.marked() || self.wall_stopped.load(Ordering::Relaxed) {
                 self.wall.mark(true)?;
                 self.raise();
-                if let Some(e) = self.problem.lock().unwrap().take() {
+                let raised = self.problem.lock().unwrap().take().map_or(Ok(()), Err);
+                if let Err(e) = raised.and_then(|()| save(conn, &Saved { mode, since: now, before: if old.mode == Mode::BlockAll { old.before } else { old.mode }, profile: old.profile })) {
                     self.wall.lower();
-                    let _ = self.wall.mark(false);
-                    return Err(e);
+                    return match self.wall.mark(false) {
+                        Ok(()) => Err(e),
+                        Err(mark) => Err(format!("{e}; {mark}")),
+                    };
                 }
-                save(conn, &Saved { mode, since: now, before: old.mode, profile: old.profile })?;
+                self.wall_stopped.store(false, Ordering::Relaxed);
                 self.asking.store(false, Ordering::Relaxed);
             }
             return Ok(());
         }
-        // The wall goes first: whatever fails afterwards must not leave everything blocked.
+        // Clear the restart marker as well as the live wall. A failed mode save
+        // must not let reconciliation raise a wall that was just stopped.
+        self.wall_stopped.store(true, Ordering::Relaxed);
         self.wall.lower();
-        let _ = self.wall.mark(false);
+        let unmarked = self.wall.mark(false);
         *self.problem.lock().unwrap() = None;
         if old.mode != mode {
-            save(conn, &Saved { mode, since: now, before: Mode::Click, profile: old.profile })?;
+            if let Err(e) = save(conn, &Saved { mode, since: now, before: Mode::Click, profile: old.profile }) {
+                return match unmarked {
+                    Ok(()) => Err(e),
+                    Err(mark) => Err(format!("{e}; {mark}")),
+                };
+            }
         }
         self.asking.store(mode == Mode::Ask, Ordering::Relaxed);
         if mode == Mode::Click {
             self.waiting.lock().unwrap().clear();
-            for app in asked(conn)? {
-                self.release(conn, runner, app, now)?;
-            }
+            self.release_pending(conn, runner, now)?;
         }
-        Ok(())
+        unmarked
     }
 
     /// `protect_ask(app, allow)`: the answer. Not allowed keeps the block as the owner's own.
@@ -538,17 +579,65 @@ pub mod tests {
         assert!(f.0.borrow().is_empty(), "no firewall rule changes");
         // The service stops: Windows drops the wall. It starts again.
         w.lower();
-        m.start(&s.conn, 3).unwrap();
+        m.start(&s.conn, &f, 3).unwrap();
         assert!(w.up());
         // The PC restarts: the mark is gone too.
         w.lower();
         w.mark(false).unwrap();
-        m.start(&s.conn, 4).unwrap();
+        m.start(&s.conn, &f, 4).unwrap();
         assert!(!w.up());
         assert_eq!(m.status(&s.conn).unwrap()["mode"], "ask");
         m.set(&s.conn, &f, &json!({"mode": "block_all"}), 5).unwrap();
         m.set(&s.conn, &f, &json!({"mode": "click"}), 6).unwrap();
         assert!(!w.up() && !w.marked());
+    }
+
+    #[test]
+    fn failed_mode_saves_do_not_leave_or_raise_the_wall() {
+        let (s, m, w) = fixture();
+        let f = Firewall::default();
+        let refuse = "CREATE TRIGGER refuse_mode BEFORE INSERT ON meta WHEN NEW.key = 'protect_mode' BEGIN SELECT RAISE(ABORT, 'save failed'); END;";
+        s.conn.execute_batch(refuse).unwrap();
+        assert!(m.set(&s.conn, &f, &json!({"mode": "block_all"}), 1).is_err());
+        m.check_wall(&s.conn, &f, 2);
+        assert!(!w.up() && !w.marked());
+        s.conn.execute_batch("DROP TRIGGER refuse_mode").unwrap();
+        m.set(&s.conn, &f, &json!({"mode": "block_all"}), 3).unwrap();
+        s.conn.execute_batch(refuse).unwrap();
+        assert!(m.set(&s.conn, &f, &json!({"mode": "click"}), 4).is_err());
+        m.check_wall(&s.conn, &f, 5);
+        assert!(!w.up() && !w.marked());
+        s.conn.execute_batch("DROP TRIGGER refuse_mode").unwrap();
+        m.check_wall(&s.conn, &f, 6);
+        assert_eq!(load(&s.conn).mode, Mode::Click);
+    }
+
+    #[test]
+    fn switching_to_click_releases_other_apps_and_retries_after_restart() {
+        struct RefuseFirst<'a>(&'a Firewall, i64);
+        impl Runner for RefuseFirst<'_> {
+            fn run(&self, command: &str, args: &str) -> Result<i32, String> {
+                if args.contains(" delete rule ") && args.contains(&format!("Pathweft Protect {} ", self.1)) {
+                    return Err("temporary failure".into());
+                }
+                self.0.run(command, args)
+            }
+        }
+        let (mut s, m, w) = fixture();
+        let f = Firewall::default();
+        let a = app(&mut s, r"C:\a.exe", None);
+        let b = app(&mut s, r"C:\b.exe", None);
+        m.set(&s.conn, &f, &json!({"mode": "ask"}), 1).unwrap();
+        m.appeared(a);
+        m.appeared(b);
+        assert_eq!(m.ask_about_new(&s.conn, &f, 2).len(), 2);
+        assert!(m.set(&s.conn, &RefuseFirst(&f, a), &json!({"mode": "click"}), 3).is_err());
+        assert_eq!(load(&s.conn).mode, Mode::Click);
+        assert_eq!(asked(&s.conn).unwrap(), [a]);
+        assert_eq!(f.0.borrow().len(), 2);
+        Modes::new(Box::new(w), Vec::new, Vec::new).start(&s.conn, &f, 4).unwrap();
+        assert!(asked(&s.conn).unwrap().is_empty());
+        assert!(f.0.borrow().is_empty());
     }
 
     #[test]

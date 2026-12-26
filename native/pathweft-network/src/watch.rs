@@ -235,7 +235,7 @@ pub fn run(svc: &Service) -> Result<(), String> {
             }
             if Instant::now() >= next {
                 next = Instant::now() + LOOK_EVERY;
-                w.live.modes.check_wall(&w.conn);
+                w.live.modes.check_wall(&w.conn, &SystemRunner, now);
                 w.look(&opts, now);
                 w.clean(&opts, now);
             }
