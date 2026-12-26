@@ -533,6 +533,7 @@ pub(super) mod tests {
     async fn a_move_whose_download_finished_before_a_stop_is_closed_and_not_undone() {
         let rpc = mock_rpc(|method, _| match method {
             "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID is not found" } }),
+            "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
         }).await;
         let (links, dir) = test_links(rpc);
