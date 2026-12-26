@@ -298,7 +298,7 @@ async fn single_request_503_keeps_partial_and_sends_one_get() {
     });
 
     let opts = DownloadOptions {
-        max_tries: 1,
+        max_retries: 1,
         ..options(&s.0)
     };
     let (mut command, _) = command_named(&address, &opts, None, None);

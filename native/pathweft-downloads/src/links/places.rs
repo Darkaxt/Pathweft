@@ -1,7 +1,8 @@
 //! How many downloads run at once (DL-48): a number, or as many as it takes to reach a speed.
 //! The rule is JDownloader's (DownloadWatchDog.checkForAdditionalDownloadSlots), https://github.com/mycodedoesnotcompile2/jdownloader_mirror
 
-use super::{Job, Links, Step, Work, now, site};
+use super::engine::site;
+use super::{Job, Links, Step, Work, now};
 use aria2_core::request::request_group::GroupId;
 use serde_json::Value;
 use std::collections::HashSet;

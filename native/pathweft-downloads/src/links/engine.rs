@@ -154,7 +154,7 @@ impl DirectHooks for JobHooks {
 }
 
 /// The site a file is asked from.
-fn site(job: &Job) -> Option<String> {
+pub(super) fn site(job: &Job) -> Option<String> {
     let Work::File { source: Source::Host { page, .. } } = &job.work else { return None };
     Url::parse(page).ok()?.host_str().map(str::to_owned)
 }
