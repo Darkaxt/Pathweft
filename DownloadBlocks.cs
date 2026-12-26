@@ -7,9 +7,10 @@ namespace FileExplorer;
 
 /// DL-32: a download stopped because Control D blocks a name it needs. Allowed: a rule lets the name through now, and
 /// the download goes on once Windows gets an address for it.
-internal sealed record DownloadBlock(string Domain, string Endpoint, string Reason, bool Malware, bool Allowed)
+internal sealed record DownloadBlock(string Domain, string Endpoint, string Reason, bool Malware, bool Allowed, bool Manual = false)
 {
-    internal string Text => Allowed ? "Allowed in Control D, waiting for the new address" : $"Blocked by Control D{(Malware ? " as malware" : "")} ({Reason})";
+    internal string Text => Allowed ? (Manual ? "Allowed in Control D; resume when ready" : "Allowed in Control D, waiting for the new address")
+        : $"Blocked by Control D{(Malware ? " as malware" : "")} ({Reason})";
 }
 
 /// The names that gave the downloads service no usable address, looked up in the Control D log Pathweft collects. The list never
@@ -17,38 +18,59 @@ internal sealed record DownloadBlock(string Domain, string Endpoint, string Reas
 internal sealed class DownloadBlocks(DownloadsClient client)
 {
     static readonly TimeSpan Again = TimeSpan.FromSeconds(10), Patience = TimeSpan.FromMinutes(5); // the log is about a minute behind
-    sealed class Seen { public string Name; public DateTime First = DateTime.UtcNow, Next; public DownloadBlock Block; }
+    enum PauseState { None, Requested, Confirmed }
+    sealed class Seen
+    {
+        public string Name;
+        public readonly DateTime First = DateTime.UtcNow;
+        public DateTime Next;
+        public volatile DownloadBlock Block;
+        public volatile string Status;
+        public volatile PauseState Pause;
+        public volatile bool Manual, ResumeAsked;
+    }
 
     readonly ConcurrentDictionary<string, Seen> seen = new(StringComparer.Ordinal); // by row
     readonly ConcurrentDictionary<string, (string Rule, DateTime At)> allowed = new(StringComparer.OrdinalIgnoreCase);
+    readonly object lookGate = new();
     Task looking = Task.CompletedTask;
 #if DEBUG
     internal static Func<string, Task<bool>> HasAddressForVerification;
+    internal Action<string, string> BeforeChangeForVerification;
 #endif
 
     /// Marks the rows of one listing and starts a look when one is due.
     internal void Mark(List<DownloadItem> items)
     {
-        if (!Settings.ControlD) { seen.Clear(); return; }
-        bool due = false; var here = new HashSet<string>(StringComparer.Ordinal);
+        bool enabled = Settings.ControlD, due = false;
+        var here = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            if (DownloadsClient.IsJob(item.Gid) ? item.Unresolved is not { Length: > 0 } : item.Status != "error" || item.IsTorrent) continue;
+            if (DownloadsClient.IsJob(item.Gid) ? item.Unresolved is not { Length: > 0 }
+                && !(item.Status == "paused" && seen.ContainsKey(item.Gid)) : item.Status != "error" || item.IsTorrent) continue;
             here.Add(item.Gid);
+            if (!enabled) continue;
             var row = seen.GetOrAdd(item.Gid, _ => new() { Name = item.Unresolved });
-            if (row.Block != null) items[i] = item with { Blocked = row.Block };
+            row.Status = item.Status;
+            if (row.Block is { } block) items[i] = item with { Blocked = block with { Manual = block.Manual || NeedsManual(row) } };
             due |= Due(row);
         }
         foreach (var gone in seen.Keys.Where(k => !here.Contains(k))) seen.TryRemove(gone, out _);
-        if (!due || !looking.IsCompleted) return;
-        var waiting = items.Where(i => i.Status == "waiting" && DownloadsClient.IsJob(i.Gid)).Select(i => i.Gid).ToHashSet(StringComparer.Ordinal);
-        looking = Task.Run(() => LookAsync(waiting));
+        if (due) lock (lookGate) if (looking.IsCompleted) looking = Task.Run(LookAsync);
     }
 
-    static bool Due(Seen row) => row.Name != "" && (row.Block == null || row.Block.Allowed) && DateTime.UtcNow is var now && now >= row.Next && (row.Block != null || now - row.First < Patience);
+    static bool NeedsManual(Seen row) => row.Manual || row.ResumeAsked || row.Status == "paused" && row.Pause != PauseState.Confirmed;
 
-    async Task LookAsync(HashSet<string> waiting)
+    static bool Due(Seen row) => row.Name != "" && DateTime.UtcNow is var now && now >= row.Next && (row.Block switch
+    {
+        null => now - row.First < Patience,
+        { Allowed: true, Manual: false } => !NeedsManual(row) && row.Status is "paused" or "error",
+        { Allowed: false } => !row.Manual && row.Status == "waiting",
+        _ => false,
+    });
+
+    async Task LookAsync()
     {
         try
         {
@@ -60,14 +82,42 @@ internal sealed class DownloadBlocks(DownloadsClient client)
                     if (seen.TryGetValue(gid, out var row)) row.Name = name;
             foreach (var (gid, row) in due)
             {
-                if (row.Name is not { Length: > 0 }) continue;
-                if (row.Block is { Allowed: true }) { await GoOnAsync(gid, row); continue; }
-                row.Block = Find(row.Name, AllowedAt(row.Name));
-                // it waits for the rule and asks nobody meanwhile
-                if (row.Block != null && waiting.Contains(gid)) await client.PauseAsync(gid);
+                if (!Current(gid, row) || row.Name is not { Length: > 0 }) continue;
+                try
+                {
+                    if (row.Block is { Allowed: true }) { await GoOnAsync(gid, row); continue; }
+                    row.Block ??= Find(row.Name, AllowedAt(row.Name));
+                    if (row.Block is { Allowed: false } && DownloadsClient.IsJob(gid) && row.Status == "waiting" && !row.Manual)
+                        await StopRetryAsync(gid, row);
+                }
+                catch (Exception ex) when (CanRetry(ex)) { } // another whole list can try again
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException or UnauthorizedAccessException) { } // the next look tries again
+        catch (Exception ex) when (CanRetry(ex)) { }
+    }
+
+    static bool CanRetry(Exception ex) => ex is IOException or InvalidOperationException or SqliteException or UnauthorizedAccessException;
+    bool Current(string gid, Seen row) => Settings.ControlD && seen.TryGetValue(gid, out var current) && ReferenceEquals(current, row);
+
+    async Task StopRetryAsync(string gid, Seen row)
+    {
+        if (!Current(gid, row) || row.Manual || row.Status != "waiting") return;
+        try
+        {
+#if DEBUG
+            BeforeChangeForVerification?.Invoke("pause", row.Name);
+#endif
+            if (await client.PauseForBlockAsync(gid) is { } reply && reply.TryGetProperty("changed", out var changed) && changed.TryGetInt32(out int count) && count > 0)
+                row.Pause = PauseState.Confirmed;
+        }
+        catch (DownloadUncertainOutcomeException) { row.Pause = PauseState.Requested; }
+    }
+
+    // Manual commands give up auto-resume, even if the user's pause reaches a row that was paused already.
+    internal void UserChangesPause(string gid)
+    {
+        if (gid == null) { foreach (var row in seen.Values) row.Manual = true; }
+        else if (seen.TryGetValue(gid, out var row)) row.Manual = true;
     }
 
     DateTime? AllowedAt(string name) => allowed.Where(a => Covers(a.Key, name)).Select(a => (DateTime?)a.Value.At).Max();
@@ -94,15 +144,23 @@ internal sealed class DownloadBlocks(DownloadsClient client)
 
     async Task GoOnAsync(string gid, Seen row)
     {
-        if (!await HasAddress(row.Name))
+        if (row.Block is not { Allowed: true } block || NeedsManual(row) || row.Status is not ("paused" or "error")) return;
+        if (AllowedAt(row.Name) is not { } at || DateTime.UtcNow - at > Patience)
         {
-            // The old answer can stay in Windows for as long as Control D's setting says. After that the row says again what stopped it.
-            if (AllowedAt(row.Name) is not { } at || DateTime.UtcNow - at > Patience) { row.Block = null; row.First = DateTime.UtcNow; }
+            row.Block = block with { Manual = true }; // stop looking, but keep the paused row recoverable
             return;
         }
-        seen.TryRemove(gid, out _);
-        await client.ResumeAsync(gid);
-        DownloadProgressWatcher.NotifyChanged();
+        if (!await HasAddress(row.Name) || !Current(gid, row) || NeedsManual(row) || row.Status is not ("paused" or "error")) return;
+        try
+        {
+#if DEBUG
+            BeforeChangeForVerification?.Invoke("resume", row.Name);
+#endif
+            if (string.IsNullOrEmpty(await client.ResumeForBlockAsync(gid))) { row.ResumeAsked = true; return; }
+            seen.TryRemove(new KeyValuePair<string, Seen>(gid, row));
+            DownloadProgressWatcher.NotifyChanged();
+        }
+        catch (DownloadUncertainOutcomeException) { row.ResumeAsked = true; } // the next full list reconciles; don't replay an uncertain resume
     }
 
     static async Task<bool> HasAddress(string name)

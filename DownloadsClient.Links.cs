@@ -209,12 +209,23 @@ internal sealed partial class DownloadsClient
             h.GetProperty("up").GetBoolean(), h.GetProperty("stream").GetBoolean(), Str(h, "note"), ParseLong(h, "linksUsed"), ParseLong(h, "linksLimit"), ParseLong(h, "bytesUsed"), ParseLong(h, "bytesLimit")))];
 
     /// DL-34: Resume or Try again. A failed download asks its source for a new address and goes on with the file it has. The id it has from now on.
-    internal async Task<string> ResumeAsync(string gid, CancellationToken cancel = default) =>
+    internal Task<string> ResumeAsync(string gid, CancellationToken cancel = default)
+    {
+        Blocks.UserChangesPause(gid);
+        return ResumeForBlockAsync(gid, cancel);
+    }
+
+    internal async Task<string> ResumeForBlockAsync(string gid, CancellationToken cancel = default) =>
         Str(await CallLinksAsync("pathweft.resume", new { id = gid }, true, cancel), "id");
 
+    internal Task<JsonElement?> PauseForBlockAsync(string gid) => PauseJobAsync(gid, true, CancellationToken.None);
+
     /// Everything paused or failed. What could not be started, with its name.
-    internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default) =>
-        [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
+    internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
+    {
+        Blocks.UserChangesPause(null);
+        return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
+    }
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName
