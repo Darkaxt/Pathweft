@@ -105,7 +105,7 @@ internal static class DownloadProgressWatcher
 
     internal static async Task PollOnceAsync(CancellationToken cancel = default)
     {
-        if (!Client.Enabled || !File.Exists(Client.RpcPath))
+        if (!Client.Enabled)
         {
             ClearAll();
             return;
@@ -120,21 +120,18 @@ internal static class DownloadProgressWatcher
         Interlocked.Increment(ref RpcPollCountForVerification);
 #endif
         var result = await Client.ListAllPagedAsync(cancel, allowRestart: false);
-        if (result is { Complete: false }) return; // DL-43: the bars stay as they are until the next look
+        if (result is not { Complete: true }) return; // DL-43: the bars stay as they are until the next whole answer
         var next = new Dictionary<string, DownloadItem>(StringComparer.OrdinalIgnoreCase);
-        if (result != null)
+        foreach (var item in result.Items)
         {
-            foreach (var item in result.Items)
+            if (item.Status is not ("active" or "waiting" or "paused" or "error")) continue;
+            foreach (string rawPath in item.Files)
             {
-                if (item.Status is not ("active" or "waiting" or "paused" or "error")) continue;
-                foreach (string rawPath in item.Files)
-                {
-                    if (string.IsNullOrWhiteSpace(rawPath)) continue;
-                    // DL-15: bar goes on the payload file only, never on the .aria2 control file.
-                    if (rawPath.EndsWith(".aria2", StringComparison.OrdinalIgnoreCase)) continue;
-                    string full = DownloadsClient.FullOrNull(rawPath);
-                    if (full != null) next[full] = item;
-                }
+                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                // DL-15: bar goes on the payload file only, never on the .aria2 control file.
+                if (rawPath.EndsWith(".aria2", StringComparison.OrdinalIgnoreCase)) continue;
+                string full = DownloadsClient.FullOrNull(rawPath);
+                if (full != null) next[full] = item;
             }
         }
 

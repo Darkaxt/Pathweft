@@ -67,23 +67,14 @@ internal sealed partial class DownloadsClient
 
     internal static bool IsJob(string gid) => gid?.StartsWith("job-", StringComparison.Ordinal) == true;
 
-    int ResolverPort()
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(RpcPath));
-            return doc.RootElement.TryGetProperty("resolver", out var p) && p.TryGetInt32(out int port) ? port : 0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return 0; }
-    }
+    int ResolverPort() => ReadRpcInfo()?.Resolver ?? 0;
 
     /// Throws InvalidOperationException with the service's words when it refuses, DownloadUncertainOutcomeException when a change's
     /// answer was lost, IOException when it cannot be asked.
     async Task<JsonElement> CallLinksAsync(string method, object args, bool changes, CancellationToken cancel)
     {
         if (Enabled && !await IsAliveAsync(cancel) && !await StartAsync(cancel)) throw new IOException(LastError ?? "The downloads service did not start.");
-        int port = ResolverPort();
-        if (ReadRpcInfo() is not { } info || port == 0) throw new IOException("The downloads service is not running.");
+        if (ReadRpcInfo() is not { Resolver: int port } info || port == 0) throw new IOException("The downloads service is not running.");
         try { return (await CallRawAsync(port, info.Secret, method, [args ?? new { }], cancel, LinksHttp)).Value; }
         catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is OperationCanceledException && !cancel.IsCancellationRequested)
         {
@@ -161,27 +152,29 @@ internal sealed partial class DownloadsClient
     {
         var jobs = new List<DownloadItem>();
         var notes = new Dictionary<string, string>(StringComparer.Ordinal);
-        int port = ResolverPort();
-        if (port == 0 || ReadRpcInfo() is not { } info) return (jobs, notes, null);
-        JsonElement r;
+        if (ReadRpcInfo() is not { } info || info.Resolver == 0)
+            return (jobs, notes, "The downloads service descriptor could not be read.");
+        if (info.Resolver is not int port) // only a readable pre-resolver descriptor for a live service proves no jobs list
+            return (jobs, notes, IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
         try
         {
 #if DEBUG
             if (SilentForVerification?.Invoke("pathweft.jobs") == true) throw new TaskCanceledException();
 #endif
-            r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { }], cancel)).Value;
+            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { }], cancel)).Value;
+            foreach (var j in r.GetProperty("jobs").EnumerateArray())
+            {
+                string state = Str(j, "state"), note = Str(j, "note") ?? "";
+                bool failed = state == "failed";
+                jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
+                    Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved")));
+            }
+            foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
+            ClickNLoadProblem = Str(r, "clicknload");
+            return (jobs, notes, null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return (jobs, notes, Reason(ex)); }
-        ClickNLoadProblem = Str(r, "clicknload");
-        foreach (var j in r.GetProperty("jobs").EnumerateArray())
-        {
-            string state = Str(j, "state"), note = Str(j, "note") ?? "";
-            bool failed = state == "failed";
-            jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
-                Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved")));
-        }
-        foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
-        return (jobs, notes, null);
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
+            || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return ([], new(StringComparer.Ordinal), Reason(ex)); }
     }
 
     /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).
