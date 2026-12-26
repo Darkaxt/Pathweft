@@ -38,6 +38,7 @@ impl DownloadEngine {
         let mut last_bytes = progress.completed_length();
         tokio::spawn(async move {
             let mut smoother = SpeedSmoother::with_default_window(); // EMA N=10
+            let mut seen_epoch = progress.speed_sample_epoch();
             while let Some(update) = receiver.recv().await {
                 let received = update.completed_bytes.saturating_sub(last_bytes);
                 apply_progress_update(
@@ -46,6 +47,7 @@ impl DownloadEngine {
                     &progress,
                     &mut smoother,
                     &mut last_bytes,
+                    &mut seen_epoch,
                 );
             }
         })
@@ -59,12 +61,20 @@ impl DownloadEngine {
         tokio::spawn(async move {
             let mut last_bytes: u64 = 0;
             let mut smoother = SpeedSmoother::with_default_window(); // EMA N=10
+            let mut seen_epoch = progress.speed_sample_epoch();
             while let Some(message) = receiver.recv().await {
                 let (update, received) = match message {
                     ProgressMessage::Update { update, received } => (update, Some(received)),
                     ProgressMessage::LengthOnly(update) => (update, None),
                 };
-                apply_progress_update(update, received, &progress, &mut smoother, &mut last_bytes);
+                apply_progress_update(
+                    update,
+                    received,
+                    &progress,
+                    &mut smoother,
+                    &mut last_bytes,
+                    &mut seen_epoch,
+                );
             }
         })
     }
@@ -78,7 +88,13 @@ fn apply_progress_update(
     progress: &crate::request::request_group::AtomicProgress,
     smoother: &mut SpeedSmoother,
     last_bytes: &mut u64,
+    seen_epoch: &mut u64,
 ) {
+    let current_epoch = progress.speed_sample_epoch();
+    if current_epoch != *seen_epoch {
+        smoother.reset();
+        *seen_epoch = current_epoch;
+    }
     if received.is_none() {
         smoother.reset();
     }

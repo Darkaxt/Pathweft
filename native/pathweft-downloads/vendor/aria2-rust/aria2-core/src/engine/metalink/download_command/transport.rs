@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::engine::protocol_adapter::{
     ProtocolAdapterRegistry, ProtocolCommandRequest, ProtocolServices,
@@ -60,6 +60,8 @@ impl super::MetalinkDownloadCommand {
         if let Some(error) = self.lifecycle_error() {
             return Err(error);
         }
+        // Clear any rate left by a prior mirror or file before starting this source.
+        self.group.recover().invalidate_speed_sample();
 
         let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
         tokio::fs::create_dir_all(parent)
@@ -109,13 +111,16 @@ impl super::MetalinkDownloadCommand {
         if self.lifecycle_error().is_some() {
             self.relay_lifecycle(&child_group);
         }
+        let mut last_child_activity = child_group.recover().last_network_activity();
         let mut interval = tokio::time::interval(Duration::from_millis(200));
         let result = {
             let mut execution = Box::pin(command.execute());
             loop {
                 tokio::select! {
                     result = &mut execution => break result,
-                    _ = interval.tick() => self.copy_child_progress(&child_group),
+                    _ = interval.tick() => {
+                        self.copy_child_progress(&child_group, &mut last_child_activity);
+                    }
                     _ = &mut notified => {
                         self.relay_lifecycle(&child_group);
                         // A Metalink lifecycle transition ends this source task.
@@ -126,7 +131,8 @@ impl super::MetalinkDownloadCommand {
             }
         };
         command.shutdown().await;
-        self.copy_child_progress(&child_group);
+        self.copy_child_progress(&child_group, &mut last_child_activity);
+        self.group.recover().invalidate_speed_sample();
         if let Some(error) = self.lifecycle_error() {
             if self.group.recover().is_removed() {
                 discard_stage(output_path).await;
@@ -157,17 +163,18 @@ impl super::MetalinkDownloadCommand {
         )
     }
 
-    fn copy_child_progress(&self, child_group: &std::sync::RwLock<RequestGroup>) {
-        let child = child_group.recover();
-        let completed = child.progress.completed_length();
-        let total = child.progress.total_length();
-        drop(child);
-        let parent = self.group.recover();
-        let progress_offset = self.progress_offset;
-        if total > 0 && progress_offset.saturating_add(total) > parent.total_length() {
-            parent.set_total_length(progress_offset.saturating_add(total));
-        }
-        parent.update_progress(progress_offset.saturating_add(completed));
+    fn copy_child_progress(
+        &self,
+        child_group: &std::sync::RwLock<RequestGroup>,
+        last_child_activity: &mut Instant,
+    ) {
+        relay_child_progress(
+            &self.group,
+            child_group,
+            self.progress_offset,
+            last_child_activity,
+            Instant::now(),
+        );
     }
 
     fn relay_lifecycle(&self, child_group: &std::sync::RwLock<RequestGroup>) {
@@ -189,6 +196,39 @@ impl super::MetalinkDownloadCommand {
     }
 }
 
+fn relay_child_progress(
+    parent_group: &std::sync::RwLock<RequestGroup>,
+    child_group: &std::sync::RwLock<RequestGroup>,
+    progress_offset: u64,
+    last_child_activity: &mut Instant,
+    now: Instant,
+) {
+    let (completed, total, speed, child_activity, child_terminal) = {
+        let child = child_group.recover();
+        (
+            child.progress.completed_length(),
+            child.progress.total_length(),
+            child.live_download_speed_at(now),
+            child.last_network_activity(),
+            child.status().is_terminal(),
+        )
+    };
+    let parent = parent_group.recover();
+    if total > 0 && progress_offset.saturating_add(total) > parent.total_length() {
+        parent.set_total_length(progress_offset.saturating_add(total));
+    }
+    parent.update_progress(progress_offset.saturating_add(completed));
+    if child_terminal {
+        parent.invalidate_speed_sample();
+    } else {
+        if child_activity > *last_child_activity {
+            parent.progress.advance_network_activity(child_activity);
+            *last_child_activity = child_activity;
+        }
+        parent.progress.set_download_speed(speed);
+    }
+}
+
 pub(super) async fn discard_stage(path: &Path) {
     for candidate in [
         path.to_path_buf(),
@@ -204,8 +244,58 @@ pub(super) async fn discard_stage(path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::options_for_source;
-    use crate::request::request_group::DownloadOptions;
+    use std::time::{Duration, Instant};
+
+    use super::{options_for_source, relay_child_progress};
+    use crate::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+    use crate::util::received_speed::SPEED_STALE_AFTER;
+    use crate::util::rwlock_ext::RwLockRecover;
+
+    #[test]
+    fn child_speed_and_activity_are_relayed_and_cleared_on_source_change() {
+        let parent = std::sync::RwLock::new(RequestGroup::new(
+            GroupId::new(520),
+            vec!["http://mirror1.example/file.bin".into()],
+            DownloadOptions::default(),
+        ));
+        parent.recover_mut().start().expect("start parent");
+
+        let child = std::sync::RwLock::new(RequestGroup::new(
+            GroupId::new(521),
+            vec!["http://mirror1.example/file.bin".into()],
+            DownloadOptions::default(),
+        ));
+        let mut last_child_activity = child.recover().last_network_activity();
+        let t1 = last_child_activity + Duration::from_secs(1);
+
+        {
+            let c = child.recover();
+            c.set_total_length(8192);
+            c.update_progress(4096);
+            c.progress.record_network_activity_at(t1);
+            c.set_download_speed_cached(65_536);
+        }
+
+        // Relay with a non-zero grouped offset: parent speed must be the child's
+        // live rate, never the offset or cumulative length.
+        relay_child_progress(&parent, &child, 10_000, &mut last_child_activity, t1);
+        {
+            let p = parent.recover();
+            assert_eq!(p.completed_length(), 14_096);
+            assert_eq!(p.live_download_speed_at(t1), 65_536);
+            assert!(p.last_network_activity() >= t1);
+        }
+
+        // Once the child stalls past SPEED_STALE_AFTER, the relayed rate drops to 0.
+        let t_stale = t1 + SPEED_STALE_AFTER + Duration::from_secs(1);
+        relay_child_progress(&parent, &child, 10_000, &mut last_child_activity, t_stale);
+        assert_eq!(parent.recover().live_download_speed_at(t_stale), 0);
+
+        // Source change invalidates the parent speed sample before the next mirror starts.
+        parent.recover().set_download_speed_cached(65_536);
+        parent.recover().invalidate_speed_sample();
+        assert_eq!(parent.recover().live_download_speed_at(Instant::now()), 0);
+    }
 
     #[test]
     fn http_source_keeps_metalinks_legacy_connect_timeout_fallback() {

@@ -330,6 +330,9 @@ impl Command for BtDownloadCommand {
         .await;
         speed_reporter.abort();
         let _ = speed_reporter.await;
+        // Drop any payload recorded just before the reporter was aborted so
+        // the next run does not charge it to its own speed window.
+        let _ = self.progress.take_download_payload_bytes();
         transfer_result?;
 
         let started_at = self.started_at.unwrap_or_else(Instant::now);

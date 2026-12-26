@@ -244,4 +244,60 @@ mod timeout_tests {
         );
         assert!(operation_dropped.load(Ordering::Acquire));
     }
+
+    #[tokio::test]
+    async fn checksum_mismatch_publishes_reset_length_before_next_chunk() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let payload = vec![b'X'; 4096];
+        let output_path = dir.path().join("file.bin");
+        tokio::fs::write(&output_path, &payload)
+            .await
+            .expect("write local candidate");
+
+        let mut command = SftpDownloadCommand::new(
+            GroupId::new(524),
+            "sftp://user@example.com/file.bin",
+            &DownloadOptions::default(),
+            dir.path().to_str(),
+            None,
+        )
+        .expect("construct SFTP command");
+        command.output_path = output_path;
+        command.completed_bytes = payload.len() as u64;
+        command.checkpoint = Some(
+            crate::engine::progress_checkpoint::ProgressCheckpoint::open(
+                &command.output_path,
+                payload.len() as u64,
+                payload.len() as u64,
+            )
+            .await,
+        );
+        {
+            command.group.recover_mut().start().expect("start group");
+            let group = command.group.recover();
+            group.set_total_length(payload.len() as u64);
+            group.update_progress(command.completed_bytes);
+            group.set_download_speed_cached(1024);
+        }
+        assert_eq!(
+            command.group.recover().status_snapshot().completed_length,
+            payload.len() as u64
+        );
+
+        let wrong_sha256 = "0".repeat(64);
+        let verified = command
+            .verify_or_reset_complete_local_candidate(
+                payload.len() as u64,
+                "sha-256",
+                &wrong_sha256,
+            )
+            .await
+            .expect("checksum verification should run");
+
+        assert!(!verified);
+        assert_eq!(command.completed_bytes, 0);
+        let snapshot = command.group.recover().status_snapshot();
+        assert_eq!(snapshot.completed_length, 0);
+        assert_eq!(snapshot.download_speed, 0);
+    }
 }

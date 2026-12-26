@@ -47,6 +47,8 @@ impl DownloadSpeedSampler {
 }
 
 pub(crate) fn spawn(progress: Arc<AtomicProgress>) -> tokio::task::JoinHandle<()> {
+    // Clear any leftover bytes from an earlier run before new producers start.
+    let _ = progress.take_download_payload_bytes();
     let signal = progress.download_rate_signal();
     tokio::spawn(async move {
         let mut sampler = DownloadSpeedSampler::new(Instant::now());
@@ -89,5 +91,20 @@ mod tests {
         assert_eq!(sampler.speed_at(start + Duration::from_millis(499)), None);
         assert_eq!(sampler.speed_at(start + SAMPLE_INTERVAL), Some(32 * 1024));
         assert_eq!(sampler.speed_at(start + Duration::from_secs(11)), Some(0));
+    }
+
+    #[tokio::test]
+    async fn queued_payload_from_previous_run_is_not_counted_by_idle_next_run() {
+        let progress = Arc::new(AtomicProgress::new());
+
+        // Simulate a block recorded just before the prior run's reporter stopped.
+        progress.record_download_payload(64 * 1024);
+
+        let reporter = spawn(Arc::clone(&progress));
+        tokio::time::sleep(SAMPLE_INTERVAL + Duration::from_millis(100)).await;
+        assert_eq!(progress.download_speed(), 0);
+
+        reporter.abort();
+        let _ = reporter.await;
     }
 }

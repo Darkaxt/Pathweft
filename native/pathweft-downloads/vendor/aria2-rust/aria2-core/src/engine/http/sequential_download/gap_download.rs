@@ -94,7 +94,6 @@ impl SequentialDownloader {
             g.set_rate_limiter(lim.clone());
         }
 
-        let mut last_progress_update = completed_bytes;
         let mut completed_gaps: Vec<(u64, u64)> = Vec::new();
 
         for (gap_start, gap_length) in gaps {
@@ -294,17 +293,13 @@ impl SequentialDownloader {
                 stream_offset += data_len;
                 bytes_downloaded += data_len;
 
-                if completed_bytes - last_progress_update >= constants::PROGRESS_UPDATE_BYTES as u64
-                {
-                    self.progress_updater
-                        .update_progress(
-                            completed_bytes,
-                            constants::PROGRESS_UPDATE_BYTES as u64,
-                            constants::HTTP_SPEED_UPDATE_INTERVAL_MS,
-                        )
-                        .await;
-                    last_progress_update = completed_bytes;
-                }
+                self.progress_updater
+                    .update_progress(
+                        completed_bytes,
+                        constants::PROGRESS_UPDATE_BYTES as u64,
+                        constants::HTTP_SPEED_UPDATE_INTERVAL_MS,
+                    )
+                    .await;
             }
 
             if bytes_downloaded == gap_length {

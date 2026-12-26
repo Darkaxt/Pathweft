@@ -7,6 +7,10 @@ use std::time::{Duration, Instant};
 pub(crate) const MIN_SPEED_SAMPLE: Duration =
     Duration::from_millis(crate::constants::HTTP_SPEED_UPDATE_INTERVAL_MS);
 
+/// A sample is taken when bytes arrive, so the last one stays when no more
+/// come. The time is that of the segment and torrent speed windows.
+pub(crate) const SPEED_STALE_AFTER: Duration = Duration::from_secs(10);
+
 /// Bytes a second, or nothing while the time is too short to tell. `received` is without what a continued file already had.
 pub(crate) fn received_speed(received: u64, elapsed: Duration) -> Option<u64> {
     (elapsed >= MIN_SPEED_SAMPLE).then(|| (received as f64 / elapsed.as_secs_f64()) as u64)

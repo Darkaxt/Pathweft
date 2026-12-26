@@ -77,6 +77,94 @@ async fn ftp_proxy_records_each_payload_chunk_for_timeout() {
 }
 
 #[tokio::test]
+async fn ftp_proxy_publishes_live_download_speed_while_running() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let first_chunk = vec![b'A'; 16 * 1024];
+    let second_chunk = vec![b'B'; 16 * 1024];
+    let third_chunk = vec![b'C'; 16 * 1024];
+    let total_len = first_chunk.len() + second_chunk.len() + third_chunk.len();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn({
+        let first_chunk = first_chunk.clone();
+        let second_chunk = second_chunk.clone();
+        let third_chunk = third_chunk.clone();
+        async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let bytes_read = stream.read(&mut request).await.unwrap();
+            assert!(bytes_read > 0, "FTP proxy fixture should receive a request");
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {total_len}\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            stream.write_all(&first_chunk).await.unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(
+                crate::util::received_speed::MIN_SPEED_SAMPLE + Duration::from_millis(50),
+            )
+            .await;
+            stream.write_all(&second_chunk).await.unwrap();
+            stream.flush().await.unwrap();
+            let _ = release_rx.await;
+            stream.write_all(&third_chunk).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+
+    let output_dir = tempfile::tempdir().unwrap();
+    let url = "ftp://ftp.example.test/pub/proxy-live-speed.bin".to_string();
+    let options = DownloadOptions {
+        ftp_proxy: Some(format!("http://{address}")),
+        ..DownloadOptions::default()
+    };
+    let group = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+        GroupId::new(9003),
+        vec![url.clone()],
+        options,
+    )));
+    group.recover_mut().start().expect("start FTP proxy group");
+    let mut command =
+        FtpDownloadCommand::new_with_group(Arc::clone(&group), output_dir.path().to_str(), None)
+            .unwrap();
+
+    let command_task = tokio::spawn(async move { command.execute().await });
+    let target_before_finish = (first_chunk.len() + second_chunk.len()) as u64;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if group.recover().completed_length() >= target_before_finish {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("FTP proxy did not receive its second payload chunk");
+
+    let live_snapshot = group.recover().status_snapshot();
+    assert!(
+        live_snapshot.download_speed > 0,
+        "FTP proxy transfer must publish a live download speed before completion"
+    );
+
+    let _ = release_tx.send(());
+    tokio::time::timeout(Duration::from_secs(5), command_task)
+        .await
+        .expect("FTP proxy command did not complete")
+        .expect("FTP proxy command panicked")
+        .expect("FTP proxy command failed");
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn ftp_writer_open_failure_aborts_the_active_transfer() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};

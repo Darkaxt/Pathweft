@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use super::received_speed::received_speed;
+use super::received_speed::{SPEED_STALE_AFTER, received_speed};
 
 /// Default window size for EMA calculation (number of samples).
 const DEFAULT_WINDOW_SIZE: usize = 10;
@@ -107,7 +107,12 @@ impl SpeedSmoother {
         self.record_bytes_at(bytes, Instant::now());
     }
 
-    fn record_bytes_at(&mut self, bytes: u64, now: Instant) {
+    pub(crate) fn record_bytes_at(&mut self, bytes: u64, now: Instant) {
+        if let Some(start) = self.sample_start
+            && now.saturating_duration_since(start) >= SPEED_STALE_AFTER
+        {
+            self.reset();
+        }
         if self.sample_start.is_none() {
             self.sample_start = Some(now);
             return;
@@ -285,6 +290,31 @@ mod tests {
         smoother.record_bytes_at(1000, after(500));
         assert_eq!(smoother.samples_count(), 1);
         assert_eq!(smoother.smoothed_speed(), 6000.0);
+    }
+
+    #[test]
+    fn idle_gap_resets_ema_so_old_fast_rate_does_not_bleed_into_slow_trickle() {
+        let start = Instant::now();
+        let mut smoother = SpeedSmoother::new(10);
+
+        // Fast transfer establishes a 10 MiB/s EMA.
+        let fast = 10 * 1024 * 1024;
+        smoother.record_bytes_at(fast, start);
+        smoother.record_bytes_at(fast, start + std::time::Duration::from_secs(1));
+        assert_eq!(smoother.samples_count(), 1);
+        assert_eq!(smoother.smoothed_speed(), fast as f64);
+
+        // After a stall past SPEED_STALE_AFTER, the first slow chunk resets EMA
+        // instead of blending into the old 10 MiB/s rate.
+        let after_stall = start + std::time::Duration::from_secs(1) + SPEED_STALE_AFTER;
+        smoother.record_bytes_at(1024, after_stall);
+        assert_eq!(smoother.samples_count(), 0);
+        assert_eq!(smoother.smoothed_speed(), 0.0);
+
+        // The next slow chunk after a fresh interval reports only the trickle.
+        smoother.record_bytes_at(1024, after_stall + std::time::Duration::from_secs(1));
+        assert_eq!(smoother.samples_count(), 1);
+        assert_eq!(smoother.smoothed_speed(), 1024.0);
     }
 
     #[test]

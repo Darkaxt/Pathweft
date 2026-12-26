@@ -169,7 +169,7 @@ impl FtpDownloadCommand {
 
         let mut body_bytes = 0u64;
         let mut buffer = vec![0u8; constants::FTP_BUFFER_SIZE];
-        let speed = ReceivedSpeed::new(write_offset, Instant::now());
+        let mut speed = ReceivedSpeed::new(write_offset, Instant::now());
         loop {
             let halted = {
                 let group = self.group.recover();
@@ -213,6 +213,9 @@ impl FtpDownloadCommand {
                 return Err(FtpAttemptError::from(error));
             }
             body_bytes = body_bytes.saturating_add(bytes_read as u64);
+            if let Some(sample) = speed.sample(self.completed_bytes, Instant::now()) {
+                self.group.recover().update_speed(sample, 0);
+            }
         }
 
         if let Some(expected_length) = body_length
