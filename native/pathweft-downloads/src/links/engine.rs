@@ -931,5 +931,8 @@ mod tests {
         let direct = Source::Direct { url: "https://a.example/f".into(), referer: None, cookie: None };
         assert_eq!(with_own_options(own, Map::new(), &direct)["header"], json!(["X-Mine: 1", "Cookie: old=1", "Referer: a"]));
         assert_eq!((o["max-download-limit"].as_str(), o["out"].as_str()), (Some("5"), Some("n")));
+        // HOST-17: a mirror on another site is not encrypted, so the mark goes with the source that needed it.
+        let marked = Map::from_iter([(keys::MARK.to_string(), json!("true"))]);
+        assert!(!with_own_options(marked, Map::new(), &host).contains_key(keys::MARK));
     }
 }
