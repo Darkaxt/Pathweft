@@ -22,16 +22,24 @@ public partial class MainWindow
         public string Name => System.IO.Path.GetFileName(Path.TrimEnd('\\')) is { Length: > 0 } n ? n : Path;
         public string RemoveName => "Take " + Name + " out of the bin";
         public string Folder => System.IO.Path.GetDirectoryName(Path.TrimEnd('\\')) ?? Path;
+        internal ArchiveHitSnapshot ArchiveHit { get; init; }
     }
 
-    void AddToBin(IEnumerable<string> paths)
+    void AddToBin(IEnumerable<Entry> entries)
     {
+        var selected = entries.ToArray();
+        AddToBin(selected.Select(e => e.Path), ArchiveHitSnapshot.Capture(selected));
+    }
+
+    void AddToBin(IEnumerable<string> paths, ArchiveHitSnapshot[] hits = null)
+    {
+        var byPath = hits?.ToLookup(hit => hit.Path, StringComparer.OrdinalIgnoreCase);
         int before = bin.Count;
         BinList.ItemsSource = null; // 20,000 additions as one change for the list, not 20,000
         foreach (var p in paths)
             if (inBin.Add(p))
             {
-                var item = new BinItem(p);
+                var item = new BinItem(p) { ArchiveHit = byPath?[p].FirstOrDefault() };
                 bin.Add(item);
                 binFolders[item.Folder] = binFolders.GetValueOrDefault(item.Folder) + 1;
             }
@@ -110,14 +118,16 @@ public partial class MainWindow
     /// Everything still on disk goes to the active pane's folder as one transfer; the bin empties.
     async void SendBin(bool move)
     {
-        var paths = bin.Select(i => i.Path).ToList();
+        var picked = bin.ToArray();
+        var hits = picked.Select(i => i.ArchiveHit).Where(hit => hit != null).ToArray();
+        if (move && hits.Length > 0) { Status.Text = "Copy archive search results, or use Open file location to change them."; return; }
         var into = active.Dir;
         EmptyBin();
         ShowBin();
         DropBin.Visibility = Visibility.Collapsed;
-        var there = await Task.Run(() => paths.Where(Archive.Exists).ToList()); // on disk, or still in its archive
-        int gone = paths.Count - there.Count;
-        if (there.Count > 0 && ArchivePasswords(there)) Submit(there, into, move, ask: false); // the bin says how many from how many folders, and where
+        var there = await Task.Run(() => picked.Where(i => i.ArchiveHit != null || Archive.Exists(i.Path)).Select(i => i.Path).ToList());
+        int gone = picked.Length - there.Count;
+        if (there.Count > 0 && ArchivePasswords(there)) SubmitWithArchiveHits(there, into, move, hits, ask: false); // the bin says how many from how many folders, and where
         if (gone > 0) Status.Text = $"{gone} item{(gone == 1 ? " was" : "s were")} no longer there and stayed out";
     }
 }
