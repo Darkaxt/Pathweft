@@ -33,10 +33,81 @@ impl Store {
     }
 }
 
-/// HOST-18: a site's refusal without an address or the file's name, which the log does not keep.
+/// HOST-18, #511: a site's refusal for the log: drops any quoted page text, scrubs the file's name
+/// in any letter case, and replaces addresses, identifiers, long tokens and 4+ digit runs with "…".
 pub(super) fn for_the_log(refusal: &str, file: &str) -> String {
-    let refusal = if file.is_empty() { refusal.to_string() } else { refusal.replace(file, "\u{2026}") };
-    refusal.split_whitespace().map(|w| if w.contains("://") { "\u{2026}" } else { w }).collect::<Vec<_>>().join(" ")
+    let head = refusal.split(" It says: \"").next().unwrap_or(refusal);
+    let scrubbed = replace_case_insensitive(head, file, "\u{2026}");
+    scrubbed
+        .split_whitespace()
+        .map(|w| if is_sensitive_word(w) { "\u{2026}" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_sensitive_word(w: &str) -> bool {
+    if w.contains("://") || w.contains('@') || w.chars().count() > 20 {
+        return true;
+    }
+    if w.trim_matches(|c| c == '.' || c == ':').contains(['.', ':']) {
+        return true;
+    }
+    let mut digits = 0;
+    for c in w.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+            if digits >= 4 {
+                return true;
+            }
+        } else {
+            digits = 0;
+        }
+    }
+    false
+}
+
+fn replace_case_insensitive(text: &str, needle: &str, with: &str) -> String {
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let needle_chars: Vec<char> = needle.to_lowercase().chars().collect();
+    if needle_chars.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let mut matched_bytes = 0;
+        let mut n_idx = 0;
+        let mut ok = true;
+        for ch in rest.chars() {
+            for lc in ch.to_lowercase() {
+                if n_idx >= needle_chars.len() || lc != needle_chars[n_idx] {
+                    ok = false;
+                    break;
+                }
+                n_idx += 1;
+            }
+            if !ok {
+                break;
+            }
+            matched_bytes += ch.len_utf8();
+            if n_idx == needle_chars.len() {
+                break;
+            }
+        }
+        if ok && n_idx == needle_chars.len() {
+            out.push_str(with);
+            i += matched_bytes;
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 impl Links {
@@ -56,6 +127,13 @@ mod tests {
         let line = for_the_log("Site: My file.zip is not at https://a.example/x?key=1 now", "My file.zip");
         assert_eq!(line, "Site: \u{2026} is not at \u{2026} now");
         assert_eq!(for_the_log("Site: Gone", ""), "Site: Gone");
+        assert_eq!(
+            for_the_log("Site: answered with a page. It says: \"Private page text 192.0.2.1\"", ""),
+            "Site: answered with a page."
+        );
+        assert_eq!(for_the_log("Wait 10 min for 192.0.2.1", ""), "Wait 10 min for \u{2026}");
+        assert_eq!(for_the_log("See mirror.example.org for MY FILE.ZIP", "my file.zip"), "See \u{2026} for \u{2026}");
+        assert_eq!(for_the_log("Server error 403", ""), "Server error 403");
     }
 
     #[test]

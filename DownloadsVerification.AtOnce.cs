@@ -163,8 +163,46 @@ internal static partial class DownloadsVerification
                 Click(nameCell, 1);
                 Click(nameCell, 2);
                 bool doubleOnce = copied.Count == 2;
-                check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce,
-                    $"DL-50 text click copies full value, empty space, a click beside the text and Ctrl+click do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce})");
+
+                // #514: a drag that moves past the threshold and returns to its start does not copy.
+                ClickToCopy.HostPointForVerification = new Point(10, 10);
+                var dragDown = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent };
+                typeof(System.Windows.Input.MouseButtonEventArgs).GetProperty(nameof(System.Windows.Input.MouseButtonEventArgs.ClickCount)).SetValue(dragDown, 1);
+                nameCell.RaiseEvent(dragDown);
+                ClickToCopy.HostPointForVerification = new Point(80, 10);
+                nameCell.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseMoveEvent });
+                ClickToCopy.HostPointForVerification = new Point(10, 10);
+                nameCell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseUpEvent });
+                ClickToCopy.HostPointForVerification = null;
+                bool dragBackIgnored = copied.Count == 2;
+
+                // #515: wrapped value copies on the long first line at x, not beside the short second line at the same x.
+                var wrapped = new TextBlock { Text = "first line is much longer than the second\nhi", TextWrapping = TextWrapping.Wrap, Width = 260 };
+                ClickToCopy.Attach(wrapped);
+                var wrapHost = new Window { Width = 300, Height = 120, Content = wrapped };
+                HiddenTrialPresentation.Prepare(wrapHost);
+                wrapHost.Show();
+                await wrapHost.Dispatcher.InvokeAsync(wrapHost.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                bool wrappedOk = false;
+                try
+                {
+                    double x = 120;
+                    ClickToCopy.TextPointForVerification = new Point(x, wrapped.ActualHeight * 0.25);
+                    Click(wrapped, 1);
+                    bool line1Copied = copied.Count == 3;
+                    ClickToCopy.TextPointForVerification = new Point(x, wrapped.ActualHeight * 0.75);
+                    Click(wrapped, 1);
+                    bool line2EmptyIgnored = copied.Count == 3;
+                    wrappedOk = line1Copied && line2EmptyIgnored;
+                }
+                finally
+                {
+                    ClickToCopy.TextPointForVerification = null;
+                    wrapHost.Close();
+                }
+
+                check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce && dragBackIgnored && wrappedOk,
+                    $"DL-50 text click copies full value, empty space, Ctrl+click, drag-and-return and wrapped trailing space do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce}, {dragBackIgnored}, {wrappedOk})");
             }
             else
             {
@@ -176,6 +214,8 @@ internal static partial class DownloadsVerification
             ClickToCopy.CopyForVerification = prevCopy;
             ClickToCopy.ModifiersForVerification = prevMod;
             ClickToCopy.TextXForVerification = null;
+            ClickToCopy.TextPointForVerification = null;
+            ClickToCopy.HostPointForVerification = null;
             panel.DownloadsRowsForVerification.Remove(row);
         }
     }

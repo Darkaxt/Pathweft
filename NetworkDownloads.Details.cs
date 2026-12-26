@@ -231,6 +231,7 @@ internal sealed partial class PerformancePanel
         ovSourceRow = Row("Source", ovSource);
         ovPiecesLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         ovPiecesLabel.Margin = new Thickness(0, 4, 0, 0);
+        ClickToCopy.Attach(ovPiecesLabel);
         stack.Children.Add(ovPiecesLabel);
         stack.Children.Add(ovPiecesBar);
 

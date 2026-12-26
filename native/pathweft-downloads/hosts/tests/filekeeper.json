@@ -366,7 +366,7 @@
     ],
     "error": {
       "kind": "error",
-      "text": "FileKeeper answered with a page without a download link. It says: \"Your IP … is blocked, ask … or … with …\""
+      "text": "FileKeeper answered with a page without a download link. It says: \"Your IP 192.0.2.7 is blocked, ask help@example.com or https://example.com/help with 0123456789abcdef01234567\""
     }
   },
   {
@@ -503,6 +503,74 @@
     "error": {
       "kind": "retry",
       "seconds": 300
+    }
+  },
+  {
+    "name": "HTTP 416",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 416,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 300
+    }
+  },
+  {
+    "name": "hidden parent with nested error is skipped for visible notice",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div hidden><div class=\"err\">Hidden error text</div></div><div class=\"notice\">Visible maintenance notice</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Visible maintenance notice\""
+    }
+  },
+  {
+    "name": "hidden span inside message is omitted",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div class=\"message\">Download limit <span style=\"display:none\">internal secret</span> reached</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Download limit reached\""
+    }
+  },
+  {
+    "name": "h4 heading is quoted when no message element exists",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<html><body><h4>Server is busy right now</h4></body></html>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Server is busy right now\""
     }
   },
   {

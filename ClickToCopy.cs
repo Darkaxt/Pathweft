@@ -15,6 +15,8 @@ internal sealed class ClickToCopy
     internal static Func<string, string> CopyForVerification;
     internal static ModifierKeys? ModifiersForVerification;
     internal static double? TextXForVerification;
+    internal static Point? TextPointForVerification;
+    internal static Point? HostPointForVerification;
     internal static string LastFeedbackForVerification { get; private set; }
 #endif
 
@@ -31,6 +33,7 @@ internal sealed class ClickToCopy
     {
         this.host = host;
         host.PreviewMouseLeftButtonDown += OnDown;
+        host.PreviewMouseMove += OnMove;
         host.PreviewMouseLeftButtonUp += OnUp;
     }
 
@@ -43,6 +46,14 @@ internal sealed class ClickToCopy
         Keyboard.Modifiers;
 #endif
 
+    Point HostPoint(MouseEventArgs e)
+    {
+#if DEBUG
+        if (HostPointForVerification is { } p) return p;
+#endif
+        return e.GetPosition(host);
+    }
+
     void OnDown(object sender, MouseButtonEventArgs e)
     {
         pressed = null;
@@ -51,7 +62,18 @@ internal sealed class ClickToCopy
         var text = FindCopyableText(e.OriginalSource as DependencyObject, host);
         if (text == null || !OnText(text, e)) return;
         pressed = text;
-        pressPoint = e.GetPosition(host);
+        pressPoint = HostPoint(e);
+    }
+
+    // #514: cancel for good once a drag passes the threshold or Ctrl/Shift is seen during the press.
+    void OnMove(object sender, MouseEventArgs e)
+    {
+        if (pressed == null) return;
+        if ((CurrentModifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) { pressed = null; return; }
+        var delta = HostPoint(e) - pressPoint;
+        if (Math.Abs(delta.X) > SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(delta.Y) > SystemParameters.MinimumVerticalDragDistance)
+            pressed = null;
     }
 
     void OnUp(object sender, MouseButtonEventArgs e)
@@ -60,7 +82,7 @@ internal sealed class ClickToCopy
         pressed = null;
         if (target == null) return;
         if ((CurrentModifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return;
-        var delta = e.GetPosition(host) - pressPoint;
+        var delta = HostPoint(e) - pressPoint;
         if (Math.Abs(delta.X) > SystemParameters.MinimumHorizontalDragDistance ||
             Math.Abs(delta.Y) > SystemParameters.MinimumVerticalDragDistance)
             return;
@@ -77,16 +99,24 @@ internal sealed class ClickToCopy
         ShowNote(target, error ?? "Copied", error != null);
     }
 
-    // A cell's text block is as wide as its column: beside a short value there is nothing to copy.
+    // #515: a wrapped or plain text counts as hit only where the laid-out line at the pointer has text;
+    // a shortened single-line text that fills its cell counts to its edge (the "…" included).
     static bool OnText(TextBlock text, MouseEventArgs e)
     {
-        double x = e.GetPosition(text).X;
+        Point point = e.GetPosition(text);
 #if DEBUG
-        x = TextXForVerification ?? x;
+        if (TextPointForVerification is { } p) point = p;
+        else if (TextXForVerification is { } x) point = new Point(x, text.ActualHeight / 2);
 #endif
-        var measured = new FormattedText(text.Text, CultureInfo.CurrentCulture, text.FlowDirection,
-            new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch), text.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(text).PixelsPerDip);
-        return x <= text.Padding.Left + measured.WidthIncludingTrailingWhitespace + 2;
+        if (text.GetPositionFromPoint(point, false) != null) return true;
+        if (text.TextTrimming != TextTrimming.None && text.TextWrapping == TextWrapping.NoWrap
+            && point.X >= 0 && point.X <= text.ActualWidth && point.Y >= 0 && point.Y <= text.ActualHeight)
+        {
+            var measured = new FormattedText(text.Text, CultureInfo.CurrentCulture, text.FlowDirection,
+                new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch), text.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(text).PixelsPerDip);
+            if (text.Padding.Left + measured.WidthIncludingTrailingWhitespace > text.ActualWidth) return true;
+        }
+        return false;
     }
 
     static TextBlock FindCopyableText(DependencyObject origin, UIElement stopAt)
