@@ -120,12 +120,11 @@ internal sealed partial class PerformancePanel
     {
         controldDecisionPill=decisions;
         var middle=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(8,0,8,6)};
-        bar.Children.Remove(decisions);decisions.Margin=new Thickness(8,0,0,0);
         string[] glyphs={"","","",""};
         string[] tips={"Log: every decision, newest first, with the graph","Explorer: the decisions grouped by domain, reason, app, country or device",
             "Map: the countries Control D's answers point to","Policy: the profile's filters, services, options and rules, switched at Control D"};
         for(int i=0;i<controldModes.Length;i++){int index=i;NetworkSegment(controldModes[i],glyphs[i],null,tips[i]);controldModes[i].Click+=(_,_)=>ShowControlDMode(index);}
-        var modes=NetworkPill(controldModes);middle.Children.Add(modes);middle.Children.Add(decisions);
+        var modes=NetworkPill(controldModes);middle.Children.Add(modes);
         string[] sectionGlyphs={"","","",""};
         for(int i=0;i<controldSections.Length;i++)
         {
@@ -314,7 +313,7 @@ internal sealed partial class PerformancePanel
     }
     void ShowControlDLabels(bool show)
     {
-        foreach(var button in controldPills.Concat(controldSections))
+        foreach(var button in controldSections)
         {
             if(button.Content is not StackPanel{Children.Count:2} content)continue;
             content.Children[1].Visibility=show?Visibility.Visible:Visibility.Collapsed;

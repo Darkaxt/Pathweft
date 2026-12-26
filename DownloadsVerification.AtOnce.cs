@@ -82,8 +82,96 @@ internal static partial class DownloadsVerification
                 bool told = await WaitUntilAsync(() => Task.FromResult(!string.IsNullOrEmpty(panel.DownloadsMessageForVerification)), TimeSpan.FromSeconds(15));
                 check(told && await Both("By number", "6"), $"DL-48 a choice that could not be saved says so and does not stay: {panel.DownloadsMessageForVerification}; {Shown()}");
             }
+
+            await VerifyDownloadsToolbarAndCopyAsync(panel, window, check);
         }
         finally { window.Close(); }
+    }
+
+    static async Task VerifyDownloadsToolbarAndCopyAsync(PerformancePanel panel, Window window, Action<bool, string> check)
+    {
+        // DL-49: every command is icon-only with name and tooltip; At once sits at the right at 1200 px and nothing clips at 700 px.
+        var commands = panel.DownloadsCommandsForVerification;
+        bool allIconOnly = commands.Length == 9 && commands.All(b =>
+            !string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(b))
+            && b.ToolTip is string { Length: > 0 }
+            && b.Content is StackPanel { Children.Count: > 0 } sp
+            && sp.Children.OfType<TextBlock>().All(t => t.Text.Length == 1 && t.Text[0] >= '\uE000' && t.Text[0] <= '\uF8FF'));
+        check(allIconOnly, "DL-49 every Downloads command has a name, a tooltip and no text");
+
+        var bar = panel.DownloadsToolbarForVerification;
+        window.Width = 1200;
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        double atOnceRight = panel.AtOnceForVerification.TranslatePoint(new Point(panel.AtOnceForVerification.ActualWidth, 0), bar).X;
+        check(bar.ActualWidth > 0 && Math.Abs(bar.ActualWidth - atOnceRight) <= 20,
+            $"DL-49 At once ends within 20 px of the row's right edge at 1200 px ({atOnceRight:0}/{bar.ActualWidth:0})");
+
+        window.Width = 700;
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        bool fitsNarrow = commands.All(b =>
+        {
+            double l = b.TranslatePoint(new Point(0, 0), bar).X;
+            double r = b.TranslatePoint(new Point(b.ActualWidth, 0), bar).X;
+            return l >= -0.5 && r <= bar.ActualWidth + 0.5;
+        }) && panel.AtOnceForVerification.TranslatePoint(new Point(panel.AtOnceForVerification.ActualWidth, 0), bar).X <= bar.ActualWidth + 0.5;
+        check(fitsNarrow, $"DL-49 nothing in the command row is cut off at 700 px (bar {bar.ActualWidth:0})");
+
+        // DL-50: clicking a cell's text copies its full value; empty space, Ctrl+click and double-click's second press do not.
+        var row = new DownloadRow { Gid = "dl50-test" };
+        row.Update(new DownloadItem("dl50-test", "very-long-archive-name-for-copy-check.zip", "complete", 4096, 4096, 0, 0, "C:\\Downloads", [], "", "", false, ""), null);
+        panel.DownloadsRowsForVerification.Add(row);
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        var copied = new List<string>();
+        var prevCopy = ClickToCopy.CopyForVerification;
+        var prevMod = ClickToCopy.ModifiersForVerification;
+        ClickToCopy.CopyForVerification = s => { copied.Add(s); return null; };
+        try
+        {
+            var item = panel.DownloadsListForVerification.ItemContainerGenerator.ContainerFromItem(row) as ListViewItem;
+            static TextBlock FindText(DependencyObject node, string text)
+            {
+                if (node is TextBlock tb && tb.Text == text) return tb;
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                    if (FindText(System.Windows.Media.VisualTreeHelper.GetChild(node, i), text) is { } found) return found;
+                return null;
+            }
+            var nameCell = item != null ? FindText(item, "very-long-archive-name-for-copy-check.zip") : null;
+            static void Click(UIElement target, int count)
+            {
+                var down = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                typeof(System.Windows.Input.MouseButtonEventArgs).GetProperty(nameof(System.Windows.Input.MouseButtonEventArgs.ClickCount)).SetValue(down, count);
+                target.RaiseEvent(down);
+                var up = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+                target.RaiseEvent(up);
+            }
+            if (nameCell != null)
+            {
+                Click(nameCell, 1);
+                bool copiedFull = copied.Count == 1 && copied[0] == "very-long-archive-name-for-copy-check.zip";
+                Click(item, 1);
+                bool emptyIgnored = copied.Count == 1;
+                ClickToCopy.ModifiersForVerification = System.Windows.Input.ModifierKeys.Control;
+                Click(nameCell, 1);
+                ClickToCopy.ModifiersForVerification = null;
+                bool ctrlIgnored = copied.Count == 1;
+                Click(nameCell, 1);
+                Click(nameCell, 2);
+                bool doubleOnce = copied.Count == 2;
+                check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce,
+                    $"DL-50 text click copies full value, empty space and Ctrl+click do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce})");
+            }
+            else
+            {
+                check(false, "DL-50 could not find cell TextBlock in Downloads list");
+            }
+        }
+        finally
+        {
+            ClickToCopy.CopyForVerification = prevCopy;
+            ClickToCopy.ModifiersForVerification = prevMod;
+            panel.DownloadsRowsForVerification.Remove(row);
+        }
     }
 
     /// The service does it: a further one starts only while all together are too slow, and going back to a number is in force at once.

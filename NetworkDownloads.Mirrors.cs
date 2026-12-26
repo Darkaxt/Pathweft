@@ -118,6 +118,7 @@ internal sealed partial class PerformancePanel
         detailsMirrorsList.View = view;
         detailsMirrorsList.ItemsSource = detailsMirrorRows;
         AutomationProperties.SetName(detailsMirrorsList, "Download mirrors");
+        ClickToCopy.Attach(detailsMirrorsList);
         return detailsMirrorsList;
     }
 

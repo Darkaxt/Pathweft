@@ -216,6 +216,7 @@ internal sealed partial class PerformancePanel
             k.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             g.Children.Add(k);
             if (brush != null) value.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            ClickToCopy.Attach(value);
             Grid.SetColumn(value, 1);
             g.Children.Add(value);
             stack.Children.Add(g);
@@ -254,6 +255,7 @@ internal sealed partial class PerformancePanel
         detailsPeersList.View = view;
         detailsPeersList.ItemsSource = detailsPeerRows;
         AutomationProperties.SetName(detailsPeersList, "Download peers");
+        ClickToCopy.Attach(detailsPeersList);
         return detailsPeersList;
     }
 
@@ -268,6 +270,7 @@ internal sealed partial class PerformancePanel
         detailsTrackersList.View = view;
         detailsTrackersList.ItemsSource = detailsTrackerRows;
         AutomationProperties.SetName(detailsTrackersList, "Download trackers");
+        ClickToCopy.Attach(detailsTrackersList);
         return detailsTrackersList;
     }
 
@@ -279,6 +282,7 @@ internal sealed partial class PerformancePanel
         detailsServersList.View = view;
         detailsServersList.ItemsSource = detailsServerRows;
         AutomationProperties.SetName(detailsServersList, "Download servers");
+        ClickToCopy.Attach(detailsServersList);
         return detailsServersList;
     }
 

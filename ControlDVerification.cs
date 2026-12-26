@@ -339,10 +339,17 @@ public partial class MainWindow
         var byDomain = performance.ControlDGroupsForVerification;
         var example = byDomain.FirstOrDefault(g => g.Key == "example.com");
         check(performance.ControlDBarFitsForVerification, "CTRLD-06 the Explorer toolbar's search, pills, Group by, Export, endpoint and range sit side by side without overlapping: " + performance.ControlDBarLayoutForVerification);
-        var narrow = performance.ControlDLabelsForRoomForVerification(200);
-        var wide = performance.ControlDLabelsForRoomForVerification(2000);
-        performance.ControlDRefitForVerification(); await settle();
-        check(!narrow && wide, "CTRLD-06 a narrow Explorer toolbar shows the decision pill's icons only and the labels return when there is room: " + narrow + ", " + wide);
+        var decisionButtons = performance.ControlDDecisionButtonsForVerification;
+        bool decisionsIconOnly = decisionButtons.Length == 4 && decisionButtons.All(b =>
+            !string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(b))
+            && b.ToolTip is string { Length: > 0 }
+            && b.Content is StackPanel { Children.Count: 1 } sp && sp.Children[0] is TextBlock);
+        var decisionPill = performance.ControlDDecisionPillForVerification;
+        var chipsRow = performance.ControlDChipsRowForVerification;
+        bool onChipsRow = ReferenceEquals(decisionPill.Parent, chipsRow) && decisionPill.Visibility == Visibility.Visible;
+        double pillRight = decisionPill.TranslatePoint(new Point(decisionPill.ActualWidth, 0), chipsRow).X;
+        check(decisionsIconOnly && onChipsRow && Math.Abs(chipsRow.ActualWidth - pillRight) <= 2,
+            $"NET-101 the Control D decision pill is icon-only, named, on the chips row and right-aligned with the table ({decisionsIconOnly}, {onChipsRow}, {pillRight:0}/{chipsRow.ActualWidth:0})");
         check(bar.SequenceEqual([true, false, true, true, true]) && example is { Questions: 3, Allowed: 3, Blocked: 0, Domains: 1 } && byDomain.Sum(g => g.Questions) == performance.ControlDRowsForVerification.Sum(r => r.Count),
             "CTRLD-06 Explorer groups the shown decisions by domain, with their questions per decision; Group by and Export show: " + Pills() + " | " + example?.Tip);
         performance.ControlDGroupByForVerification(3); await settle();
@@ -371,6 +378,10 @@ public partial class MainWindow
         lock (fake.Rules) fake.Rules["policy.example.com"] = (0, 1, 7, "fixture policy");
         performance.ControlDModeForVerification(3); await settle(); await performance.ControlDPolicyLoadForVerification; await settle();
         bar = performance.ControlDToolbarForVerification;
+        var narrow = performance.ControlDLabelsForRoomForVerification(200);
+        var wide = performance.ControlDLabelsForRoomForVerification(2000);
+        performance.ControlDRefitForVerification(); await settle();
+        check(!narrow && wide, "CTRLD-06 a narrow Policy toolbar shows the section pill's icons only and the labels return when there is room: " + narrow + ", " + wide);
         var filters = performance.ControlDPolicyRowsForVerification;
         ControlDPolicyRow Policy(string name) => performance.ControlDPolicyRowsForVerification.FirstOrDefault(r => r.Name == name);
         var status = performance.ControlDStatusForVerification;
