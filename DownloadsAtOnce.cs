@@ -20,6 +20,7 @@ internal sealed class DownloadsAtOnce : StackPanel
     readonly Func<Action<DownloadsSettings>, Task<bool>> save;
     readonly ComboBox mode = new() { Width = 116, Margin = new Thickness(0, 0, 6, 0) }, value = new() { Width = 128, DisplayMemberPath = "Value" };
     int number = 5;
+    int readSeq, saving;
     bool showing;
 
     internal DownloadsAtOnce(Func<Task<DownloadsSettings>> read, Func<Action<DownloadsSettings>, Task<bool>> save)
@@ -38,7 +39,14 @@ internal sealed class DownloadsAtOnce : StackPanel
         mode.ToolTip = "By number: always so many. By speed: one more starts while all downloads together are slower than the speed you choose, up to 16.";
         value.ToolTip = mode.ToolTip;
         Show(new DownloadsSettings());
-        mode.SelectionChanged += async (_, _) => { if (!showing) await KeepAsync(mode.SelectedIndex == 1 ? below : 0, number); };
+        mode.SelectionChanged += async (_, _) =>
+        {
+            if (showing) return;
+            bool bySpeed = mode.SelectedIndex == 1;
+            int target = bySpeed ? below : 0;
+            FillChoices(bySpeed);
+            await KeepAsync(s => s.ConcurrentBelowKbps = target);
+        };
         value.SelectionChanged += async (_, _) => { if (!showing && value.SelectedItem is KeyValuePair<int, string> chosen) await ChosenAsync(chosen.Key); };
         Loaded += async (_, _) => { Changed -= Again; Changed += Again; await LoadAsync(); };
         Unloaded += (_, _) => Changed -= Again;
@@ -48,19 +56,37 @@ internal sealed class DownloadsAtOnce : StackPanel
 
     internal async Task LoadAsync()
     {
-        if (await read() is { } s) Show(s);
+        int seq = ++readSeq;
+        if (await read() is { } s && seq == readSeq) ShowInternal(s);
     }
 
     internal void Show(DownloadsSettings s)
+    {
+        ++readSeq;
+        ShowInternal(s);
+    }
+
+    void ShowInternal(DownloadsSettings s)
+    {
+        number = s.MaxConcurrent;
+        bool bySpeed = s.ConcurrentBelowKbps > 0;
+        if (bySpeed) below = s.ConcurrentBelowKbps;
+        bool was = showing;
+        showing = true;
+        try
+        {
+            mode.SelectedIndex = bySpeed ? 1 : 0;
+            FillChoices(bySpeed);
+        }
+        finally { showing = was; }
+    }
+
+    void FillChoices(bool bySpeed)
     {
         bool was = showing;
         showing = true;
         try
         {
-            number = s.MaxConcurrent;
-            bool bySpeed = s.ConcurrentBelowKbps > 0;
-            if (bySpeed) below = s.ConcurrentBelowKbps;
-            mode.SelectedIndex = bySpeed ? 1 : 0;
             var choices = bySpeed
                 ? [.. Speeds.Append(below).Distinct().Order().Select(k => (k, Until(k))), (Other, "Other…")]
                 : Enumerable.Range(1, 16).Select(n => (n, n.ToString(CultureInfo.InvariantCulture))).ToArray();
@@ -75,19 +101,30 @@ internal sealed class DownloadsAtOnce : StackPanel
 
     async Task ChosenAsync(int chosen)
     {
-        if (mode.SelectedIndex != 1) { await KeepAsync(0, chosen); return; }
+        if (mode.SelectedIndex != 1) { await KeepAsync(s => s.MaxConcurrent = chosen); return; }
         if (chosen == Other)
         {
             string typed = PromptDialog.Ask(Window.GetWindow(this), Label, "Start one more while all together are slower than (KB/s):", below.ToString(CultureInfo.InvariantCulture), "Set");
             if (!int.TryParse(typed?.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out chosen) || chosen <= 0) { await LoadAsync(); return; }
         }
-        await KeepAsync(chosen, number);
+        await KeepAsync(s => s.ConcurrentBelowKbps = chosen);
     }
 
-    async Task KeepAsync(int kbps, int count)
+    async Task KeepAsync(Action<DownloadsSettings> change)
     {
-        bool kept = await save(s => (s.ConcurrentBelowKbps, s.MaxConcurrent) = (kbps, count));
-        await LoadAsync(); // what is in force, also when it could not be saved
+        ++readSeq;
+        saving++;
+        mode.IsEnabled = value.IsEnabled = false;
+        bool kept;
+        try
+        {
+            kept = await save(change);
+            await LoadAsync(); // what is in force, also when it could not be saved
+        }
+        finally
+        {
+            if (--saving == 0) mode.IsEnabled = value.IsEnabled = true;
+        }
         if (kept) Changed?.Invoke();
     }
 

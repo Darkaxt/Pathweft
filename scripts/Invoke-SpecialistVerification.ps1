@@ -15,6 +15,8 @@ param(
     [string]$HardwareService,
     # DL: the built downloads service (pathweft-downloadd.exe) for the downloads scenario.
     [string]$DownloadsService,
+    # DL: optional comma-separated subset of downloads scenario parts (base, folders, links, hosts, mirrors, blocked, details, atonce, unpack, options, programs).
+    [string]$DownloadsParts,
     # AMB: the light engine's test program (cargo test, lib) for the lights scenario; its lights and displays are pretended.
     [string]$LightsEngine,
     [switch]$WithoutMediaInfo
@@ -81,6 +83,7 @@ if($Scenario -eq 'downloads'){
     $start.ArgumentList.Add('--verify-downloads')
     $start.ArgumentList.Add((Join-Path $run 'results.json'))
     $start.Environment['PATHWEFT_DOWNLOADD']=[IO.Path]::GetFullPath($DownloadsService)
+    if($DownloadsParts){$start.Environment['PATHWEFT_DOWNLOADS_PARTS']=$DownloadsParts}
 }
 if($Scenario -eq 'existing'){
     if(!$MediaInputs){throw 'Actual SDR/audio/DV fixture inventory required.'}

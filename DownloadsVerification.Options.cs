@@ -327,7 +327,7 @@ internal static partial class DownloadsVerification
             if (direct) await client.RemoveAndDeleteAsync(unreached.Gid, false);
             string shownError = (await ByName("through.bin"))?.ErrorMessage;
             check(through && proxy.Served.Any(l => l.Contains("through.bin")) && looked.Links is [{ State: "online" }] && proxy.Served.Any(l => l.Contains("looked.bin")), $"DL-20 downloads and link checks go through the proxy with its sign-in (download {through} {shownError}, check {looked.Links.FirstOrDefault()?.State} {looked.Links.FirstOrDefault()?.Detail})");
-            check(direct && !proxy.Served.Any(l => l.Contains("bypassed")), "DL-20 a host on the bypass list does not go through the proxy");
+            check(direct && !proxy.Served.Any(l => l.Contains("bypassed")), $"DL-20 a host on the bypass list does not go through the proxy (status={unreached?.Status}, error={unreached?.ErrorMessage}, again={unreached?.Again})");
             bool moved = await WaitUntilAsync(() => Task.FromResult(Is("running.bin", proxy.Data) && Is("queued.bin", proxy.Data)), TimeSpan.FromSeconds(30));
             check(begun && moved && proxy.Served.Any(l => l.Contains("running.bin")), $"DL-20 a download under way takes a proxy that is switched on (begun {begun}, {(await ByName("running.bin"))?.Status} {(await ByName("running.bin"))?.ErrorMessage})");
             check(moved && !stall.Asked.Any(l => l.Contains("queued.bin")), $"DL-20 one that waited never asks directly, also when it gets the place of the one that is changed ({(await ByName("queued.bin"))?.Status}, {stall.Asked.Count} direct requests)");

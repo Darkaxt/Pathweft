@@ -174,7 +174,7 @@ internal static partial class DownloadsVerification
             var trackerRows = panel.DetailsTrackersForVerification;
             var fallbackRow = new DownloadRow { Gid = "fallback" };
             fallbackRow.Update(new DownloadItem("fallback", "https://user:pass@host.example/", "waiting", 0, 0, 0, 0, outDir, [], "", "", false, ""), "");
-            check(shownMagnet.StartsWith("magnet:?", StringComparison.Ordinal) && !shownMagnet.Contains("pass", StringComparison.Ordinal)
+            check(shownMagnet.StartsWith("Direct · magnet:?", StringComparison.Ordinal) && !shownMagnet.Contains("pass", StringComparison.Ordinal)
                 && trackerRows.Length > 0 && trackerRows.All(tr => !tr.Uri.Contains("pass", StringComparison.Ordinal))
                 && fallbackRow.Name == "https://host.example/",
                 $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: {shownMagnet}");

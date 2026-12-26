@@ -43,11 +43,44 @@ internal static partial class DownloadsVerification
                 check(stored.RootElement.GetProperty("concurrent_below_kbps").GetInt32() == 25600 && stored.RootElement.GetProperty("unknown_future_field").GetProperty("keep").GetBoolean(), "DL-48 the speed is in the file the service reads, and the rest of it is kept");
             page.ChooseForVerification(0, null);
             check(await Both("By number", "7") && client.ReadSettings() is { MaxConcurrent: 7, ConcurrentBelowKbps: 0 }, "DL-48 By number again has the number from before: " + Shown());
+            // #467: changing the number in one place and the mode in the other does not overwrite either field.
+            page.ChooseForVerification(null, "6");
+            settings.ChooseForVerification(1, null);
+            check(await Both("By speed", "Until 25 MB/s") && client.ReadSettings() is { MaxConcurrent: 6, ConcurrentBelowKbps: 25600 }, "DL-48 changing number in one place and mode in the other keeps both: " + Shown());
+            page.ChooseForVerification(0, null);
+            await Both("By number", "6");
+
+            // #467: a value changed while a save runs is not lost.
+            var held = new DownloadsSettings { MaxConcurrent = 5, ConcurrentBelowKbps = 0 };
+            var gate = new TaskCompletionSource<bool>();
+            var firstStarted = new TaskCompletionSource<bool>();
+            int calls = 0;
+            DownloadsAtOnce slowA = null, slowB = null;
+            slowA = new(() => Task.FromResult(new DownloadsSettings { MaxConcurrent = held.MaxConcurrent, ConcurrentBelowKbps = held.ConcurrentBelowKbps }), async change =>
+            {
+                if (Interlocked.Increment(ref calls) == 1) { firstStarted.TrySetResult(true); await gate.Task; }
+                change(held);
+                return true;
+            });
+            slowB = new(() => Task.FromResult(new DownloadsSettings { MaxConcurrent = held.MaxConcurrent, ConcurrentBelowKbps = held.ConcurrentBelowKbps }), change =>
+            {
+                change(held);
+                return Task.FromResult(true);
+            });
+            slowA.Show(held);
+            slowB.Show(held);
+            slowA.ChooseForVerification(null, "8");
+            await firstStarted.Task;
+            slowB.ChooseForVerification(1, null);
+            gate.TrySetResult(true);
+            bool bothKept = await WaitUntilAsync(() => Task.FromResult(held.MaxConcurrent == 8 && held.ConcurrentBelowKbps > 0), TimeSpan.FromSeconds(5));
+            check(bothKept, $"DL-48 a value changed while a save runs is not lost (max={held.MaxConcurrent}, kbps={held.ConcurrentBelowKbps})");
+
             using (new FileStream(client.SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 page.ChooseForVerification(null, "2");
                 bool told = await WaitUntilAsync(() => Task.FromResult(!string.IsNullOrEmpty(panel.DownloadsMessageForVerification)), TimeSpan.FromSeconds(15));
-                check(told && await Both("By number", "7"), $"DL-48 a choice that could not be saved says so and does not stay: {panel.DownloadsMessageForVerification}; {Shown()}");
+                check(told && await Both("By number", "6"), $"DL-48 a choice that could not be saved says so and does not stay: {panel.DownloadsMessageForVerification}; {Shown()}");
             }
         }
         finally { window.Close(); }
@@ -64,12 +97,14 @@ internal static partial class DownloadsVerification
         try
         {
             async Task<int> Running() => ((await client.ListAllAsync()) ?? []).Count(i => gids.Contains(i.Gid) && i.Status == "active");
-            async Task<string> EngineNumber() => (await client.GetGlobalOptionAsync()) is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty("max-concurrent-downloads", out var n) ? n.GetString() : null;
+            // Changing number -> speed starts nothing by the old number.
+            client.UpdateSettings(s => (s.MaxConcurrent, s.ConcurrentBelowKbps) = (3, 0));
+            await Task.Delay(2500);
             // Each gives about 128 KB/s, so two of them pass 200 KB/s.
-            client.UpdateSettings(s => (s.MaxConcurrent, s.ConcurrentBelowKbps) = (3, 200));
+            client.UpdateSettings(s => s.ConcurrentBelowKbps = 200);
             await panel.AtOnceForVerification.LoadAsync();
             check(panel.AtOnceForVerification.ShownForVerification == ("By speed", "Until 200 KB/s"), "DL-48 a speed of one's own is among the choices: " + panel.AtOnceForVerification.ShownForVerification);
-            bool alone = await WaitUntilAsync(async () => await EngineNumber() == "1", TimeSpan.FromSeconds(10));
+            await Task.Delay(2500);
             for (int i = 0; i < 4; i++)
                 gids.Add(await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/atonce/{i}.bin", new Dictionary<string, string> { ["dir"] = outDir, ["split"] = "1" }));
             await Task.Delay(5000);
@@ -79,11 +114,35 @@ internal static partial class DownloadsVerification
             await Picture(window, Path.Combine(pictures, "downloads-at-once.png"));
             await Task.Delay(14000); // longer than the wait after a start
             int stays = await Running();
-            check(alone && first == 1 && second && stays == 2, $"DL-48 by speed one starts, a second while it is too slow alone, and no third once both reach the speed (engine starts with 1: {alone}; {first}, {second}, {stays})");
+            check(first == 1 && second && stays == 2, $"DL-48 by speed one starts (not the old number), a second while it is too slow alone, and no third once both reach the speed ({first}, {second}, {stays})");
+
+            // By speed a finished download is not replaced at once when the others are fast enough.
+            string quick = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/small.bin", new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "atonce-quick.bin" });
+            if (!string.IsNullOrEmpty(quick))
+            {
+                gids.Add(quick);
+                await panel.RefreshDownloadsAsync();
+                var qRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == quick);
+                if (qRow != null) { panel.DownloadsListForVerification.SelectedItem = qRow; await panel.ForceStartSelectedAsync(); }
+                await WaitUntilAsync(async () => (await client.TellStatusAsync(quick))?.Status == "complete", TimeSpan.FromSeconds(15));
+                await Task.Delay(5000);
+                int afterQuick = await Running();
+                check(afterQuick == 2, $"DL-48 by speed a finished download is not replaced while the others are fast enough ({afterQuick})");
+            }
 
             panel.AtOnceForVerification.ChooseForVerification(0, null);
-            bool three = await WaitUntilAsync(async () => await Running() == 3 && await EngineNumber() == "3", TimeSpan.FromSeconds(12));
-            check(three, $"DL-48 back to a number, that many run ({await Running()}, engine {await EngineNumber()})");
+            bool three = await WaitUntilAsync(async () => await Running() == 3, TimeSpan.FromSeconds(12));
+            check(three, $"DL-48 back to a number, that many run ({await Running()})");
+
+            // #473: by number, Force start does nothing and reports when global options cannot be read.
+            var waitingRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => gids.Contains(r.Gid) && r.Item.Status == "waiting");
+            if (waitingRow != null)
+            {
+                panel.DownloadsListForVerification.SelectedItem = waitingRow;
+                client.SilentForVerification = m => m == "aria2.getGlobalOption";
+                try { await panel.ForceStartSelectedAsync(); } finally { client.SilentForVerification = null; }
+                check(!string.IsNullOrEmpty(panel.DownloadsMessageForVerification), $"DL-48 Force start by number reports when engine options cannot be read: {panel.DownloadsMessageForVerification}");
+            }
         }
         finally
         {

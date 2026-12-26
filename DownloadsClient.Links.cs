@@ -203,22 +203,24 @@ internal sealed partial class DownloadsClient
     /// Ids the service still knows and the engine does not, asked once.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> forgotten = new(StringComparer.Ordinal);
 
-    static DownloadItem Waiting(DownloadItem failed, string why) => failed with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0 };
+    static DownloadItem Waiting(DownloadItem failed, string why) => failed with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
 
     /// DL-46: one failed row, as waiting while it goes on by itself.
-    async Task<DownloadItem> GoesOnAsync(DownloadItem item, CancellationToken cancel)
+    async Task<(DownloadItem Item, string Error)> GoesOnAsync(DownloadItem item, CancellationToken cancel)
     {
-        if (item?.Status != "error") return item;
+        if (item?.Status != "error") return (item, null);
         var known = await ReadJobsAsync([item.Gid], cancel);
-        return known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item;
+        if (known.Error != null) return (null, known.Error);
+        return (known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item, null);
     }
 
     /// The engine's rows and the waiting ones as one list. They are read one after the other while downloads move between them: each download is in it
     /// once, and one that goes on by itself never as failed (DL-46).
-    async Task<List<DownloadItem>> OneListAsync(List<DownloadItem> read, JobsRead known, Dictionary<string, DownloadModuleNote> modules, CancellationToken cancel)
+    async Task<(List<DownloadItem> Items, string Error)> OneListAsync(List<DownloadItem> read, JobsRead known, Dictionary<string, DownloadModuleNote> modules, CancellationToken cancel)
     {
         var order = new List<string>();
         var rows = new Dictionary<string, DownloadItem>(StringComparer.Ordinal);
+        string error = null;
         foreach (var i in read)
         {
             if (!rows.ContainsKey(i.Gid)) order.Add(i.Gid);
@@ -230,9 +232,21 @@ internal sealed partial class DownloadsClient
             if (IsJob(gid) || rows.ContainsKey(gid) || forgotten.ContainsKey(gid)) continue;
             string before = LastError;
             var (answer, unread) = await TryReadOnceAsync("aria2.tellStatus", [gid], cancel);
-            if (answer is { ValueKind: JsonValueKind.Object } row) { order.Add(gid); rows[gid] = await GoesOnAsync(ParseItem(row, modules), cancel); }
-            // One that is only just being added is asked for again.
-            else if (!unread && !known.Moved.ContainsValue(gid) && LastError is { } said && (said.Contains("not found", StringComparison.Ordinal) || said.Contains("No such", StringComparison.Ordinal))) forgotten[gid] = true;
+            if (answer is { ValueKind: JsonValueKind.Object } row)
+            {
+                var (item, goesErr) = await GoesOnAsync(ParseItem(row, modules), cancel);
+                if (goesErr != null) error ??= goesErr;
+                else { order.Add(gid); rows[gid] = item; }
+            }
+            else if (!unread && LastError is { } said && (said.Contains("not found", StringComparison.Ordinal) || said.Contains("No such", StringComparison.Ordinal)))
+            {
+                // One that is only just being added is asked for again.
+                if (!known.Moved.ContainsValue(gid)) forgotten[gid] = true;
+            }
+            else
+            {
+                error ??= LastError ?? $"Could not read status for {gid}.";
+            }
             LastError = before;
         }
         var jobs = known.Jobs.Select(j => j.Gid).ToHashSet(StringComparer.Ordinal);
@@ -253,7 +267,7 @@ internal sealed partial class DownloadsClient
             list.Add(i);
         }
         list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
-        return list;
+        return (list, error);
     }
 
     /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).
@@ -305,6 +319,10 @@ internal sealed partial class DownloadsClient
         Blocks.UserChangesPause(null);
         return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
     }
+
+    /// DL-48: in speed mode, give one download one more start without pausing another.
+    internal Task ForceStartAsync(string gid, CancellationToken cancel = default) =>
+        CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel);
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

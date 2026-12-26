@@ -76,15 +76,30 @@ internal sealed record DownloadMirrorRow(string Site, string StateText, string L
 {
     internal static DownloadMirrorRow[] Of(DownloadItem item) => [.. (item.From?.Mirrors ?? []).Select(m => new DownloadMirrorRow(m.Site, State(m, item.Status), m.Link))];
 
-    static string State(DownloadMirror m, string status) => m.State switch
+    static string TrimSite(string site, string said)
     {
-        "failed" => m.Said.Length > 0 ? m.Said : "Gave no file",
-        "used" => status switch { "complete" => "Gave the file", "error" => "Failed", _ => "In use" },
-        "wait" => $"{(m.Said.Length > 0 ? m.Said : "Makes you wait")} · {Clock(TimeSpan.FromSeconds(m.Seconds))}",
-        "next" => m.Said.Length > 0 ? m.Said : "Next",
-        "captcha" => "Wants a CAPTCHA",
-        _ => status == "complete" ? "Not needed" : "Not needed yet"
-    };
+        if (string.IsNullOrEmpty(said) || string.IsNullOrEmpty(site)) return said ?? "";
+        int colon = said.IndexOf(": ", StringComparison.Ordinal);
+        if (colon <= 0) return said;
+        string head = said[..colon];
+        if (head.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) head = head[4..];
+        string rowSite = site.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? site[4..] : site;
+        return string.Equals(head, rowSite, StringComparison.OrdinalIgnoreCase) ? said[(colon + 2)..] : said;
+    }
+
+    static string State(DownloadMirror m, string status)
+    {
+        string said = TrimSite(m.Site, m.Said);
+        return m.State switch
+        {
+            "failed" => said.Length > 0 ? said : "Gave no file",
+            "used" => status switch { "complete" => "Gave the file", "error" => "Failed", _ => "In use" },
+            "wait" => $"{(said.Length > 0 ? said : "Makes you wait")} · {Clock(TimeSpan.FromSeconds(m.Seconds))}",
+            "next" => said.Length > 0 ? said : "Next",
+            "captcha" => "Wants a CAPTCHA",
+            _ => status == "complete" ? "Not needed" : "Not needed yet"
+        };
+    }
 
     static string Clock(TimeSpan left) => (left.Days switch { 0 => "", 1 => "1 day ", var days => $"{days} days " }) + left.ToString("h\\:mm\\:ss");
 }

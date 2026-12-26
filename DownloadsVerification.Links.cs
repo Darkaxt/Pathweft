@@ -371,17 +371,26 @@ internal static partial class DownloadsVerification
             $"DL-46 a site that is busy is asked again by itself and the file arrives in one row, without a click: \"{line.StatusText}\", {web.Gates("busy")} refusals (waits {waits}, again {askedAgain}, arrived {came}, one row {single})");
 
         // A sign-in typed into the link is kept nowhere, so nobody asks again.
-        web.Busy = true;
-        await client.AddUriAsync(web.At("/busy/busy.bin").Replace("://", "://me:typed@", StringComparison.Ordinal), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "signed.bin", ["max-tries"] = "1" });
-        bool ended = await WaitUntilAsync(async () => (await Rows()).Any(i => i.Name == "signed.bin" && i.Status == "error"), TimeSpan.FromSeconds(20));
-        int asked = web.Gates("busy");
-        await Task.Delay(9000); // longer than the wait before a second try
-        check(ended && web.Gates("busy") == asked && (await Rows()).Count(i => i.Name == "signed.bin" && i.Status == "error") == 1, $"DL-46 a busy link with a typed sign-in stays failed and is not asked again by itself ({ended}, {web.Gates("busy") - asked} more requests)");
-        web.Busy = false;
+        bool wasByparr = client.ReadSettings().Byparr.Enabled;
+        if (wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = false); await Task.Delay(2500); }
+        try
+        {
+            web.Busy = true;
+            await client.AddUriAsync(web.At("/busy/busy.bin").Replace("://", "://me:typed@", StringComparison.Ordinal), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "signed.bin", ["max-tries"] = "1" });
+            bool ended = await WaitUntilAsync(async () => (await Rows()).Any(i => i.Name == "signed.bin" && i.Status == "error"), TimeSpan.FromSeconds(20));
+            int asked = web.Gates("busy");
+            await Task.Delay(9000); // longer than the wait before a second try
+            check(ended && web.Gates("busy") == asked && (await Rows()).Count(i => i.Name == "signed.bin" && i.Status == "error") == 1, $"DL-46 a busy link with a typed sign-in stays failed and is not asked again by itself ({ended}, {web.Gates("busy") - asked} more requests)");
+            web.Busy = false;
+        }
+        finally
+        {
+            if (wasByparr) { client.UpdateSettings(s => s.Byparr.Enabled = true); await Task.Delay(2500); }
+        }
 
         // One that reaches the engine after its lists were read and before the service's is in the list all the same.
         string between = null;
-        var (betweenId, betweenLinks) = await Look(web.At("/files/between.bin"));
+        var (betweenId, betweenLinks) = await Look(web.At("/files/between.bin") + "\n" + web.At("/files/between.bin?mirror=2"));
         client.SilentForVerification = method =>
         {
             if (method == "pathweft.jobs" && between == null)
@@ -394,6 +403,22 @@ internal static partial class DownloadsVerification
         DownloadListResult meanwhile;
         try { meanwhile = await client.ListAllPagedAsync(); } finally { client.SilentForVerification = null; }
         check(!string.IsNullOrEmpty(between) && meanwhile is { Complete: true } && meanwhile.Items.Count(i => i.Gid == between) == 1, "DL-46 a download handed over between the two reads of the list is in it once");
+
+        // #468: a failed handover lookup makes the whole list incomplete.
+        string between2 = null;
+        var (betweenId2, betweenLinks2) = await Look(web.At("/files/between2.bin") + "\n" + web.At("/files/between2.bin?mirror=2"));
+        client.SilentForVerification = method =>
+        {
+            if (method == "pathweft.jobs" && between2 == null)
+            {
+                between2 = "";
+                between2 = Task.Run(() => client.AddResolvedAsync(betweenId2, betweenLinks2.Links, outDir, subfolders: false, torBox: false)).GetAwaiter().GetResult().Gids.FirstOrDefault();
+            }
+            return method == "aria2.tellStatus";
+        };
+        DownloadListResult unreadHandover;
+        try { unreadHandover = await client.ListAllPagedAsync(); } finally { client.SilentForVerification = null; }
+        check(!string.IsNullOrEmpty(between2) && unreadHandover is { Complete: false, Error.Length: > 0 }, $"DL-43 a failed handover lookup marks the list incomplete ({unreadHandover?.Complete}, {unreadHandover?.Error})");
 
         // DL-47: what the service did not say is not called direct.
         client.SilentForVerification = method => method == "pathweft.jobs";
@@ -433,6 +458,7 @@ internal static partial class DownloadsVerification
         check(tor.Links.Length == 2 && tor.Links[0] is { TorBox: "cached", Name: "Fixture film" } && tor.Links[1] is { TorBox: "yes", Name: "hosted.bin" }, "DL-14 a magnet TorBox has already and a link of one of its hosts are marked: " + string.Join(", ", tor.Links.Select(l => l.Name + "=" + l.TorBox)));
         await client.AddResolvedAsync(torId, tor.Links, outDir, subfolders: false, torBox: true);
         bool showed = await WaitUntilAsync(async () => (await Rows()).Any(i => DownloadsClient.IsJob(i.Gid) && i.Status == "active" && i.ModuleNote.StartsWith("Through TorBox", StringComparison.Ordinal) && i.Progress is > 49 and < 51), TimeSpan.FromSeconds(20));
+        var hostedBefore = (await Rows()).FirstOrDefault(i => i.Name == "hosted.bin")?.From;
         // The service stops while TorBox is still fetching: the job goes on, and is not sent twice.
         await client.StopAsync();
         await client.StartAsync();
@@ -443,9 +469,10 @@ internal static partial class DownloadsVerification
             $"DL-14 a magnet and a hoster link complete through TorBox into their folders, also over a restart of the service (progress shown {showed}, landed {landed}, sent {web.Creates})");
 
         DownloadSource Of(string name) => after.FirstOrDefault(i => i.Name == name)?.From;
-        check(Of("hosted.bin") is { TorBox: true, Text: "TorBox", Tip: "Through TorBox" } through && through.Line("").StartsWith("Through TorBox · https://rapid-fixture.example/", StringComparison.Ordinal)
+        var hostedFrom = Of("hosted.bin") ?? hostedBefore;
+        check(hostedFrom is { TorBox: true, Text: "TorBox", Tip: "Through TorBox" } through && through.Line("").StartsWith("Through TorBox · https://rapid-fixture.example/", StringComparison.Ordinal)
             && Of("film.bin") is { TorBox: true } && line.Item.From is { TorBox: false, Text: "127.0.0.1", Tip: "Directly from 127.0.0.1" } direct && direct.Line("").StartsWith("Direct · http://127.0.0.1", StringComparison.Ordinal),
-            $"DL-47 a download says whether TorBox fetches it or it comes directly: {Of("hosted.bin")}; {Of("film.bin")}; {line.Item.From}");
+            $"DL-47 a download says whether TorBox fetches it or it comes directly: {hostedFrom}; {Of("film.bin")}; {line.Item.From}");
 
         await Look("https://rapid-fixture.example/file/11/x.bin"); // after its restart the service asks for the host list again
         web.TorBoxDown = true;

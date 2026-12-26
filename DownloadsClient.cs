@@ -18,7 +18,7 @@ internal sealed record DownloadItem(
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
-    long Again = 0) // DL-46: seconds until it is tried again by itself
+    long Again = 0, bool Returning = false) // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -488,7 +488,9 @@ internal sealed partial class DownloadsClient
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
         var known = await ReadJobsAsync([.. list.Where(i => i.Status == "error").Select(i => i.Gid)], cancel);
         if (known.Error != null) { complete = false; error ??= known.Error; }
-        list = await OneListAsync(list, known, modules, cancel);
+        var (merged, mergeError) = await OneListAsync(list, known, modules, cancel);
+        list = merged;
+        if (mergeError != null) { complete = false; error ??= mergeError; }
         if (complete) Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }
@@ -496,7 +498,12 @@ internal sealed partial class DownloadsClient
     internal async Task<List<DownloadItem>> ListAllAsync(CancellationToken cancel = default, bool allowRestart = true) =>
         (await ListAllPagedAsync(cancel, allowRestart))?.Items;
 
-    internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default) => await GoesOnAsync(await EngineStatusAsync(gid, cancel), cancel);
+    internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default)
+    {
+        var (item, err) = await GoesOnAsync(await EngineStatusAsync(gid, cancel), cancel);
+        if (err != null) { LastError = err; return null; }
+        return item;
+    }
 
     /// The engine's own word, for the steps that wait until a download has stopped.
     async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
@@ -548,7 +555,6 @@ internal sealed partial class DownloadsClient
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
-    internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.purgeDownloadResult", null, cancel);
     internal Task<JsonElement?> ChangeOptionAsync(string gid, Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeOption", [gid, options], cancel);
     internal Task<JsonElement?> ChangeGlobalOptionAsync(Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeGlobalOption", [options], cancel);
     internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallReadAsync("aria2.getGlobalOption", null, cancel);

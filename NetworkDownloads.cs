@@ -139,7 +139,7 @@ internal sealed partial class PerformancePanel
         Tool("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
         Tool("Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
         Tool("Resume all", ResumeAllDownloadsAsync);
-        Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
+        Tool("Clear finished", ClearFinishedDownloadsAsync);
         downloadsDetailsToggle = Tool("Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
         var atOnce = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 12, 4) };
         var atOnceText = new TextBlock { Text = "At once", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
@@ -233,8 +233,8 @@ internal sealed partial class PerformancePanel
         var moveDown = Item("Move down\tAlt+Down", () => MoveSelectedQueueAsync(1, "POS_CUR"));
         var moveBottom = Item("Move to bottom", () => MoveSelectedQueueAsync(0, "POS_END"));
         menu.Items.Add(new Separator());
-        Item("Pause", PauseSelectedAsync);
-        Item("Resume", ResumeSelectedAsync);
+        var pause = Item("Pause", PauseSelectedAsync);
+        var resume = Item("Resume", ResumeSelectedAsync);
         var tryAgain = Item("Try again", TryAgainSelectedAsync);
         var allow = Item("Allow in Control D…", AllowBlockedDownloadAsync);
         var copyLink = Item("Copy link", CopySelectedLinkAsync);
@@ -254,9 +254,15 @@ internal sealed partial class PerformancePanel
             chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
                 ? Visibility.Visible : Visibility.Collapsed;
             limit.IsEnabled = any && sel.Any(r => !DownloadsClient.IsJob(r.Gid));
-            bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !DownloadsClient.IsJob(r.Gid));
-            forceStart.IsEnabled = any && sel.Any(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid));
+            bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
+            bool bySpeed = DownloadsClientInstance.ReadSettings().ConcurrentBelowKbps > 0;
+            forceStart.ToolTip = bySpeed
+                ? "Starts now, besides those that run."
+                : "Starts now. If all places are taken, the last started download waits meanwhile.";
+            forceStart.IsEnabled = any && sel.Any(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
             moveTop.IsEnabled = moveUp.IsEnabled = moveDown.IsEnabled = moveBottom.IsEnabled = anyWaiting;
+            pause.IsEnabled = any && sel.Any(r => r.Item.Status is "active" or "waiting" && !r.Item.Returning);
+            resume.IsEnabled = any && sel.Any(r => r.Item.Status is "paused" or "error" || r.Item.Status == "waiting" && (r.Item.Returning || DownloadsClient.IsJob(r.Gid)));
             tryAgain.Visibility = sel.Any(r => r.Item.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
             allow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             copyLink.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
@@ -487,11 +493,11 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    Task PauseSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "active" or "waiting", "Only a download that is running or waiting can be paused.",
+    Task PauseSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "active" or "waiting" && !i.Returning, "Only a download that is running or waiting can be paused.",
         async i => { if (await DownloadsClientInstance.PauseAsync(i.Gid) == null) throw new IOException(DownloadsClientInstance.LastError ?? "The downloads service did not answer."); });
 
-    // DL-34: a failed one starts again too. A waiting row of ours may be waiting for a time; Resume asks at once.
-    Task ResumeSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "paused" or "error" || i.Status == "waiting" && DownloadsClient.IsJob(i.Gid),
+    // DL-34, DL-46: a failed one starts again too. A waiting row of ours (job or returning engine error) asks at once.
+    Task ResumeSelectedAsync() => DownloadsActionSelectedAsync(i => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid)),
         "Only a paused or failed download can be resumed.", i => DownloadsClientInstance.ResumeAsync(i.Gid));
 
     /// Each selected row by itself: one that is refused is named, and the others still go on.
@@ -517,6 +523,35 @@ internal sealed partial class PerformancePanel
         string[] errors = await DownloadsClientInstance.ResumeAllAsync();
         if (errors.Length > 0) ShowDownloadsMessage(string.Join("\n", errors));
         DownloadProgressWatcher.NotifyChanged();
+        await RefreshDownloadsAsync();
+    }
+
+    async Task ClearFinishedDownloadsAsync()
+    {
+        var list = await DownloadsClientInstance.ListAllPagedAsync();
+        if (list == null || !list.Complete)
+        {
+            string why = list?.Error ?? DownloadsClientInstance.LastError;
+            ShowDownloadsMessage(string.IsNullOrEmpty(why) ? "Could not read the downloads list; nothing was cleared." : $"Could not read the downloads list ({why}); nothing was cleared.");
+            return;
+        }
+        var errors = new List<string>();
+        foreach (var item in list.Items)
+        {
+            if (DownloadsClient.IsJob(item.Gid) || item.Returning || item.Status is not ("complete" or "removed" or "error")) continue;
+            try
+            {
+                if (await DownloadsClientInstance.RemoveResultAsync(item.Gid) == null)
+                    errors.Add(DownloadsClientInstance.LastError ?? "The downloads service did not answer.");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("not found", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("No such", StringComparison.OrdinalIgnoreCase))
+            { } // already gone
+            catch (Exception ex) when (ex is IOException or InvalidOperationException)
+            {
+                errors.Add($"{item.Name}: {ex.Message}");
+            }
+        }
+        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
         await RefreshDownloadsAsync();
     }
 
@@ -566,7 +601,7 @@ internal sealed partial class PerformancePanel
     // DL-25: move waiting downloads in the queue.
     internal async Task MoveSelectedQueueAsync(int pos, string how)
     {
-        var waiting = SelectedDownloadRows().Where(r => r.Item.Status == "waiting" && !DownloadsClient.IsJob(r.Gid)).ToArray();
+        var waiting = SelectedDownloadRows().Where(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).ToArray();
         if (waiting.Length == 0) return;
         // Moving down or to bottom: process in reverse order so relative order is preserved.
         if (how == "POS_END" || (how == "POS_CUR" && pos > 0)) Array.Reverse(waiting);
@@ -575,14 +610,32 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    // DL-25: Force start puts the download at the front of the queue; if all slots are full, pauses and immediately resumes the last started active download so it waits at position 1.
+    // DL-25, DL-48: Force start puts the download at the front of the queue; by number, if all places are taken, pauses and immediately resumes the last started active download so it waits at position 1; by speed, asks the service for one more start without pausing another.
     internal async Task ForceStartSelectedAsync()
     {
-        var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid)).ToArray();
+        var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid)).ToArray();
         if (targets.Length == 0) return;
-        // By speed the service moves the number, so the engine is asked how many may run now; 0 is no limit.
-        int maxConcurrent = await DownloadsClientInstance.GetGlobalOptionAsync() is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty("max-concurrent-downloads", out var n)
-            && int.TryParse(n.GetString(), out int places) ? places == 0 ? int.MaxValue : places : DownloadsClientInstance.ReadSettings().MaxConcurrent;
+        if (DownloadsClientInstance.ReadSettings().ConcurrentBelowKbps > 0)
+        {
+            foreach (var row in targets)
+            {
+                if (row.Item.Status == "paused")
+                    await DownloadsClientInstance.UnpauseAsync(row.Gid);
+                await DownloadsClientInstance.ChangePositionAsync(row.Gid, 0, "POS_SET");
+                await DownloadsClientInstance.ForceStartAsync(row.Gid);
+            }
+            DownloadProgressWatcher.NotifyChanged();
+            await RefreshDownloadsAsync();
+            return;
+        }
+        if (await DownloadsClientInstance.GetGlobalOptionAsync() is not { ValueKind: JsonValueKind.Object } o
+            || !o.TryGetProperty("max-concurrent-downloads", out var n)
+            || !int.TryParse(n.GetString(), out int places))
+        {
+            ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not read how many downloads may run at once; nothing was changed.");
+            return;
+        }
+        int maxConcurrent = places == 0 ? int.MaxValue : places;
         var active = downloadsRows.Where(r => r.Item.Status == "active" && !DownloadsClient.IsJob(r.Gid)).ToList();
         foreach (var row in targets)
         {
@@ -729,5 +782,8 @@ internal sealed partial class PerformancePanel
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;
     internal bool DownloadsStoppedShownForVerification => downloadsStoppedBanner.Visibility == Visibility.Visible;
+    internal Task ClearFinishedForVerificationAsync() => ClearFinishedDownloadsAsync();
+    internal Task PauseSelectedForVerificationAsync() => PauseSelectedAsync();
+    internal Task ResumeSelectedForVerificationAsync() => ResumeSelectedAsync();
 #endif
 }
