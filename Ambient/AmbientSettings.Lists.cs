@@ -53,13 +53,23 @@ internal sealed partial class AmbientSettings
     internal static JsonObject ReadyMadeForVerification(string name) => ReadyMadeValues(name);
 #endif
 
-    void Only(FrameworkElement part, Func<AmbientState, bool> when) => bindings.Add(("", s => part.Visibility = when(s) ? Visibility.Visible : Visibility.Collapsed));
+    static void Shown(FrameworkElement part, bool visible)
+    {
+        part.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        part.Tag = visible ? null : SettingsWindow.NotHere;
+    }
+
+    void Only(FrameworkElement part, Func<AmbientState, bool> when, string key = "")
+    {
+        Shown(part, false);
+        bindings.Add((key, s => Shown(part, when(s))));
+    }
 
     /// AMB-36: what only Pathweft's own engine has. The settings search leaves it out while the other program answers.
     void OwnOnly(FrameworkElement part)
     {
         part.Tag = Thermals.ThermalsSettings.Read().Ambient ? null : SettingsWindow.NotHere;
-        bindings.Add(("", s => { part.Visibility = s.Own ? Visibility.Visible : Visibility.Collapsed; part.Tag = s.Own ? null : SettingsWindow.NotHere; }));
+        bindings.Add(("", s => Shown(part, s.Own)));
     }
 
     /// A list is built anew only when it would show something else.
@@ -184,7 +194,8 @@ internal sealed partial class AmbientSettings
         {
             string[] names = [.. (s.Settings.At("fullscreen_profiles") as JsonObject ?? []).Select(p => p.Key).Order(StringComparer.OrdinalIgnoreCase)];
             if (!names.Contains(programNow)) programNow = names.FirstOrDefault();
-            choose.Visibility = remove.Visibility = programNow == null ? Visibility.Collapsed : Visibility.Visible;
+            Shown(choose, programNow != null);
+            Shown(remove, programNow != null);
             if (!program.IsDropDownOpen)
             {
                 if (program.ItemsSource is not string[] shown || !shown.SequenceEqual(names)) program.ItemsSource = names;
@@ -293,7 +304,7 @@ internal sealed partial class AmbientSettings
         var taken = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 4) };
         controls["shortcut_error"] = taken;
         shortcuts.Children.Add(taken);
-        bindings.Add(("", s => { taken.Text = AmbientShortcut.Refused(s.Screen.ShortcutError, Shortcuts); taken.Visibility = taken.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }));
+        bindings.Add(("", s => { taken.Text = AmbientShortcut.Refused(s.Screen.ShortcutError, Shortcuts); Shown(taken, taken.Text.Length > 0); }));
         Only(shortcuts, s => s.Screen.Managed);
     }
 
