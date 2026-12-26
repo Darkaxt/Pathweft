@@ -49,7 +49,7 @@ pub struct HostFile {
     pub page: String,
     pub name: Option<String>,
     pub size: Option<u64>,
-    pub about: bool,
+    pub size_precision: Option<crate::resolver::text::SizePrecision>,
     /// The folders inside the share, outermost first; empty for its top level.
     pub folder: Vec<String>,
     /// The host says this file is gone.
@@ -73,9 +73,9 @@ impl Listing {
         Self { files: vec![HostFile { page: page.into(), name, size, ..Default::default() }], ..Default::default() }
     }
 
-    pub fn labeled_file(page: impl Into<String>, name: Option<String>, label: Option<(u64, bool)>) -> Self {
+    pub fn labeled_file(page: impl Into<String>, name: Option<String>, label: Option<(u64, Option<crate::resolver::text::SizePrecision>)>) -> Self {
         let mut out = Self::file(page, name, label.map(|s| s.0));
-        out.files[0].about = label.is_some_and(|s| s.1);
+        out.files[0].size_precision = label.and_then(|s| s.1);
         out
     }
 }

@@ -27,7 +27,7 @@ fn file(v: &Value) -> HostFile {
         page: format!("https://pixeldrain.com/u/{}", v["id"].as_str().unwrap_or("")),
         name: v["name"].as_str().map(str::to_string),
         size: v["size"].as_u64(),
-        about: false, gone: v["abuse_type"].as_str().is_some_and(|a| !a.is_empty()),
+        size_precision: None, gone: v["abuse_type"].as_str().is_some_and(|a| !a.is_empty()),
         ..Default::default()
     }
 }

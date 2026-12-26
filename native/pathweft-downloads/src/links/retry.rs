@@ -131,7 +131,7 @@ impl Links {
             mirrors,
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
             size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
-            about: false,
+            size_precision: None,
             busy: 0,
             at: now(),
             password: None,

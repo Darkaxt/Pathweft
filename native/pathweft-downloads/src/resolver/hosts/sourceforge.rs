@@ -71,7 +71,7 @@ impl Host for SourceForge {
             let below = if full == asked { full.rsplit('/').next().unwrap_or("") } else { full.strip_prefix(asked.trim_end_matches('/')).filter(|r| r.starts_with('/')).unwrap_or("") };
             let mut folder: Vec<String> = below.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
             let Some(name) = folder.pop() else { continue };
-            out.files.push(HostFile { page: stable(&project, &full), name: Some(name), size: SIZE.captures(&item[1]).and_then(|c| c[1].parse().ok()), folder, about: false, gone: false });
+            out.files.push(HostFile { page: stable(&project, &full), name: Some(name), size: SIZE.captures(&item[1]).and_then(|c| c[1].parse().ok()), folder, size_precision: None, gone: false });
         }
         if out.files.is_empty() {
             return Err(Refusal::Gone);

@@ -309,6 +309,9 @@ impl Handed {
     }
 }
 
+/// A size, and how it was written when it came from a label.
+type Size = (u64, Option<crate::resolver::text::SizePrecision>);
+
 /// The download a file belongs to.
 enum Same {
     Job(usize),
@@ -318,18 +321,18 @@ enum Same {
 
 impl Store {
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
-    fn same(&self, all: &[Value], key: &str, size: (u64, bool), not: &str) -> Option<Same> {
-        let matches_size = |known: (u64, bool)| {
+    fn same(&self, all: &[Value], key: &str, size: Size, not: &str) -> Option<Same> {
+        let matches_size = |known: Size| {
             if size.0 == 0 || known.0 == 0 { !not.is_empty() } else { same_size(known, size) }
         };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
-        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.about))) {
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.size_precision))) {
             return Some(Same::Job(i));
         }
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size((h.size, h.about)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size((h.size, h.size_precision)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -346,7 +349,7 @@ impl Store {
                 _ => key_of(path) == key,
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
-            let size_of = match total(d) { 0 => handed.map_or((0, false), |h| (h.size, h.about)), n => (n, false) };
+            let size_of = match total(d) { 0 => handed.map_or((0, None), |h| (h.size, h.size_precision)), n => (n, None) };
             if !there || !web || !matches_size(size_of) {
                 return None;
             }
@@ -362,7 +365,7 @@ impl Store {
 impl Links {
     /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
     /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
-    pub(super) async fn join(&self, all: &[Value], key: &str, size: (u64, bool), new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
+    pub(super) async fn join(&self, all: &[Value], key: &str, size: Size, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
         let mut first = None;
         let mut failed = None;
         let mut plain = false;
@@ -391,8 +394,8 @@ impl Links {
                     if let Work::File { source } = &j.work {
                         first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
                     }
-                    if size.0 > 0 && (j.size == 0 || j.about && !size.1) {
-                        (j.size, j.about) = size;
+                    if size.0 > 0 && (j.size == 0 || j.size_precision.is_some() && size.1.is_none()) {
+                        (j.size, j.size_precision) = size;
                     }
                     match first {
                         _ if j.step != Step::Failed => {}
@@ -407,10 +410,10 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Mirrors::default(), key: key.into(), size: size.0, about: size.1, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
-                        if size.0 > 0 && (h.size == 0 || h.about && !size.1) { (h.size, h.about) = size; }
+                        if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
                         first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
                         if first.is_some() {
                             // Another address: what was given up may go on.
@@ -514,7 +517,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: first.mirrors, key: String::new(), size: 0, about: false, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

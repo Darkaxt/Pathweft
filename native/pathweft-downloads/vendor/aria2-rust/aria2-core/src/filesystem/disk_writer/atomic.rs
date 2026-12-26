@@ -15,6 +15,7 @@ pub struct DefaultDiskWriter {
     file: Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>,
     write_offset: Option<u64>,
     namespace_sync: Option<tokio::task::JoinHandle<Result<()>>>,
+    written: Option<String>,
 }
 
 impl DefaultDiskWriter {
@@ -24,6 +25,7 @@ impl DefaultDiskWriter {
             file: None,
             write_offset: None,
             namespace_sync: None,
+            written: None,
         }
     }
 
@@ -37,6 +39,7 @@ impl DefaultDiskWriter {
             file: None,
             write_offset: Some(offset),
             namespace_sync: None,
+            written: None,
         }
     }
 
@@ -156,9 +159,25 @@ impl DiskWriter for DefaultDiskWriter {
         if self.file.is_some() {
             self.sync_all().await?;
         }
-        self.file.take();
+        // Pathweft DL-36: the open handle is the proof of which file this is.
+        if let Some(file) = self.file.take().and_then(std::sync::Arc::into_inner) {
+            let file = file
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let path = self.path.clone();
+            self.written = crate::filesystem::disk_io_pool::shared()
+                .run(
+                    move || Ok(super::written::closed(file, &path)),
+                    "sequential writer close",
+                )
+                .await?;
+        }
         self.finish_namespace_sync().await?;
         Ok(vec![])
+    }
+
+    fn written_file(&self) -> Option<String> {
+        self.written.clone()
     }
 }
 

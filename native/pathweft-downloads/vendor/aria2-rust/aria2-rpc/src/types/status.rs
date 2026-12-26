@@ -291,6 +291,9 @@ pub struct StatusInfo {
     /// Pathweft DL-20: "true" while a paused download's connections are still being ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping: Option<String>,
+    /// Pathweft DL-36: the file a finished download wrote, as "volume-index-length-last write".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_file: Option<String>,
 }
 
 impl Default for StatusInfo {
@@ -327,6 +330,7 @@ impl Default for StatusInfo {
             verified_length: None,
             verify_integrity_pending: None,
             stopping: None,
+            written_file: None,
         }
     }
 }

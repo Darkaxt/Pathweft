@@ -331,6 +331,7 @@ impl SequentialDownloader {
             self.progress.set_download_speed(final_speed);
             self.progress.set_upload_speed(0);
             let mut g = self.group.recover_mut();
+            g.set_written_file(writer.written_file());
             g.complete()?;
         }
 
