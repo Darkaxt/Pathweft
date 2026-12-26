@@ -64,14 +64,23 @@ async fn site_of(file: &'static [u8]) -> (String, Arc<Mutex<Vec<Option<usize>>>>
     (address, asked)
 }
 
-async fn download(dir: &Path, address: &str, session: Option<(u64, u64)>) {
-    let options = DownloadOptions { dir: Some(dir.to_string_lossy().into_owned()), continue_download: true, force_sequential: true, use_head: false, ..DownloadOptions::default() };
+fn options(dir: &Path) -> DownloadOptions {
+    DownloadOptions { dir: Some(dir.to_string_lossy().into_owned()), continue_download: true, force_sequential: true, use_head: false, file_allocation: Some("none".into()), ..DownloadOptions::default() }
+}
+
+fn command(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
     let group = RequestGroup::new(GroupId::new(1), vec![address.to_string()], options.clone());
     if let Some((reached, total)) = session {
         group.update_progress(reached);
         group.set_total_length(total);
     }
-    let mut command = DownloadCommand::new_with_group(Arc::new(RwLock::new(group)), address, &options, None, Some("file.rar")).unwrap();
+    let group = Arc::new(RwLock::new(group));
+    let command = DownloadCommand::new_with_group(group.clone(), address, options, None, Some("file.rar")).unwrap();
+    (command, group)
+}
+
+async fn download(dir: &Path, address: &str, session: Option<(u64, u64)>) {
+    let (mut command, _) = command(address, &options(dir), session);
     tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.expect("no answer").expect("the download fails");
 }
 
@@ -105,9 +114,39 @@ async fn reserved_space_the_site_has_nothing_after_starts_over() {
     let s = Scratch::new("reserved");
     std::fs::write(s.0.join("file.rar"), [b"ab".as_slice(), &[0; 6]].concat()).unwrap();
     let (address, asked) = site().await;
-    download(&s.0, &address, None).await;
+    // Known metadata skips HEAD; use-head remains enabled for a reusable URL.
+    let (mut command, _) = command(&address, &DownloadOptions { use_head: true, ..options(&s.0) }, Some((0, 9)));
+    tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
     assert_eq!(std::fs::read(s.0.join("file.rar")).unwrap(), FILE);
     assert_eq!(*asked.lock().unwrap(), [Some(8), None]);
+}
+
+#[tokio::test]
+async fn a_416_on_a_one_use_address_requests_a_fresh_link_without_replaying() {
+    ready();
+    let s = Scratch::new("spent");
+    let file = s.0.join("file.rar");
+    std::fs::write(&file, [0; 8]).unwrap();
+    let (address, asked) = site().await;
+    let (mut command, group) = command(&address, &options(&s.0), Some((8, 0)));
+    let result = tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap();
+    assert!(result.unwrap_err().to_string().contains("HTTP error: 416"));
+    assert_eq!(*asked.lock().unwrap(), [Some(8)]);
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+    assert_eq!(group.read().unwrap().completed_length(), 0);
+}
+
+#[tokio::test]
+async fn a_mirror_with_no_checkpoint_starts_with_its_own_prefix() {
+    ready();
+    let s = Scratch::new("mirror-prefix");
+    let file = s.0.join("file.rar");
+    std::fs::write(&file, b"xyz").unwrap();
+    let (address, asked) = site().await;
+    let (mut command, _) = command(&address, &DownloadOptions { always_resume: false, ..options(&s.0) }, None);
+    tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), FILE);
+    assert_eq!(*asked.lock().unwrap(), [None]);
 }
 
 #[tokio::test]
@@ -142,6 +181,40 @@ async fn a_mirror_goes_on_only_with_the_same_file() {
         assert!(asked[0].is_some_and(|n| n > 0), "it did not try to go on");
         assert_eq!(asked[1..], if total == whole.len() { vec![] } else { vec![None] });
     }
+}
+
+#[tokio::test]
+async fn a_full_size_file_with_zero_session_progress_is_not_finished() {
+    ready();
+    let s = Scratch::new("zero-session-progress");
+    let file = s.0.join("file.rar");
+    std::fs::write(&file, [0; 8]).unwrap();
+    let (address, asked) = site().await;
+    download(&s.0, &address, Some((0, 8))).await;
+    assert_eq!(std::fs::read(&file).unwrap(), FILE);
+    assert_eq!(*asked.lock().unwrap(), [None]);
+}
+
+#[tokio::test]
+async fn a_failed_initial_checkpoint_cannot_leave_a_preallocated_output() {
+    ready();
+    let s = Scratch::new("allocation-checkpoint-failure");
+    let file = s.0.join("file.rar");
+    // A directory at the sidecar path makes it impossible to reserve the checkpoint.
+    std::fs::write(&file, []).unwrap();
+    std::fs::create_dir(ControlFile::control_path_for(&file)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
+    let (mut command, _) = command(&address,
+        &DownloadOptions { continue_download: false, allow_overwrite: true, file_allocation: Some("trunc".into()), ..options(&s.0) }, Some((0, 8)));
+    let download = tokio::spawn(async move { command.execute().await });
+    // The transfer has reached its request (after the allocation decision),
+    // but no payload has been offered. Cancel it at this boundary like a stop.
+    let received = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept()).await;
+    download.abort();
+    let _ = download.await;
+    let _connection = received.unwrap().unwrap();
+    assert!(std::fs::metadata(&file).map_or(true, |m| m.len() == 0));
 }
 
 #[tokio::test]

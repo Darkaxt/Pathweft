@@ -504,6 +504,15 @@ impl SequentialDownloader {
                 );
                 drop(response);
                 self.empty_output().await?;
+                if !options.use_head {
+                    // HOST-13: the response may have spent this address. Give
+                    // the resolver an ordinary, non-retryable HTTP 416.
+                    let control = ControlFile::control_path_for(&self.output_path);
+                    crate::filesystem::durability::remove_file(&control).await?;
+                    self.progress_updater.reset(0);
+                    self.group.recover().set_completed_length(0);
+                    return Err(classify_http_status(status));
+                }
                 effective_resume_state = ResumeState {
                     existing_length: 0,
                     control_file: None,
@@ -520,12 +529,22 @@ impl SequentialDownloader {
                 .control_file
                 .as_ref()
                 .map_or(0, ControlFile::total_length);
-            let sent_total = response
+            let sent_range = response
                 .headers()
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|value| value.to_str().ok())
-                .and_then(parse_content_range_value)
-                .map_or(0, |(_, _, total)| total);
+                .and_then(parse_content_range_value);
+            let sent_total = sent_range.map_or(0, |(_, _, total)| total);
+            if status_code == 206 && Self::resume_requested(&effective_resume_state)
+                && !options.always_resume
+                && (kept_total == 0 || !sent_range.is_some_and(|(from, to, total)| {
+                    from == effective_resume_state.start_offset && from <= to && to < total
+                }))
+            {
+                return Err(Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                    message: "HTTP 206 did not verify the mirror's resume range and total".into(),
+                }));
+            }
             if status_code == 206
                 && Self::resume_requested(&effective_resume_state)
                 && kept_total > 0

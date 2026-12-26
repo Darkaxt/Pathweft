@@ -7,7 +7,7 @@ use crate::filesystem::resume_helper::ResumeState;
 ///
 /// A compatible control file owns the existing layout. New downloads use the
 /// configured `piece-length`; the fallback matches aria2's 1 MiB default.
-pub(super) fn resolve_http_piece_length(
+pub(in crate::engine::http) fn resolve_http_piece_length(
     total_length: u64,
     resume_state: &ResumeState,
     configured_piece_length: Option<u64>,
