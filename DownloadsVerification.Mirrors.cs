@@ -95,6 +95,7 @@ internal static partial class DownloadsVerification
         check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
             && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
             $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
+        check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" } && DownloadSource.Of("not an address") == null, "DL-44 a sign-in inside an address is not shown");
         var window = new Window { Width = 1500, Height = 620 };
         HiddenTrialPresentation.Prepare(window);
         var shownPage = (FrameworkElement)list.Parent; (shownPage.Parent as Panel)?.Children.Remove(shownPage);

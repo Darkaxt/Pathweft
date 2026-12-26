@@ -20,7 +20,10 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
     internal string Tip => Mirrors.Length > 1 ? $"{Site}\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : Site;
 
     internal static DownloadSource Of(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Host.Length > 0 ? new(Short(u.Host), address, []) : null;
+        Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Host.Length > 0 ? new(Short(u.Host), Shown(address), []) : null;
+
+    /// Without a sign-in typed into it.
+    static string Shown(string address) => Uri.TryCreate(address, UriKind.Absolute, out var u) && u.UserInfo.Length > 0 ? new UriBuilder(u) { UserName = "", Password = "" }.Uri.AbsoluteUri : address;
 
     static string Short(string site) => site.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? site[4..] : site;
 
@@ -29,9 +32,9 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
     {
         if (from.ValueKind != JsonValueKind.Object || Str(from, "site") is not { Length: > 0 } site) return null;
         DownloadMirror[] mirrors = from.TryGetProperty("mirrors", out var all) && all.ValueKind == JsonValueKind.Array
-            ? [.. all.EnumerateArray().Select(m => new DownloadMirror(Short(Str(m, "site") ?? ""), Str(m, "link") ?? "", Str(m, "state") ?? "",
+            ? [.. all.EnumerateArray().Select(m => new DownloadMirror(Short(Str(m, "site") ?? ""), Shown(Str(m, "link") ?? ""), Str(m, "state") ?? "",
                 m.TryGetProperty("seconds", out var s) && s.TryGetInt64(out long n) ? n : 0, Str(m, "said") ?? ""))] : [];
-        return new(Short(site), Str(from, "link"), mirrors);
+        return new(Short(site), Shown(Str(from, "link")), mirrors);
     }
 
     static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
