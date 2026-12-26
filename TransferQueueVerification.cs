@@ -172,6 +172,31 @@ public partial class MainWindow
             }
             else check(true, "A move between volumes was NOT checked: this PC has no second volume for it");
 
+            // An earlier arrival can disappear while Continue asks about a different file.
+            string retained = Make(Path.Combine(at, "in", "retained.bin"), 5000, 7);
+            string arrival = Path.Combine(target, "retained.bin"); File.Copy(retained, arrival);
+            byte[] retainedBytes = File.ReadAllBytes(retained);
+            string conflict = Make(Path.Combine(at, "in", "conflict.bin"), 6000, 8);
+            Make(Path.Combine(target, "conflict.bin"), 7000, 9);
+            var interrupted = TransferRecord.For(new Job { Sources = new() { retained, conflict }, Destination = target, IsMove = true });
+            interrupted.Open(); interrupted.Arrived(retained, Ferry.Stamp(retained), arrival, Ferry.Stamp(arrival));
+            interrupted.AbandonForVerification();
+            var offer = TransferRecord.Left().Single();
+            Ferry.VerificationBoundary = (phase, job, _, _) =>
+            {
+                if (phase != "conflicts") return;
+                File.Delete(arrival);
+                job.Resolve(Choice.Overwrite);
+            };
+            try
+            {
+                var continued = Ferry.Continue(offer, null);
+                await continued.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+                check(continued.Phase == Phase.Failed && File.Exists(retained) && File.ReadAllBytes(retained).SequenceEqual(retainedBytes),
+                    "TRANSFER-23: losing an earlier destination during a conflict keeps the whole source");
+            }
+            finally { Ferry.VerificationBoundary = null; offer.End(); }
+
             // ---- TRANSFER-24: only what is missing ----
             string busy = Path.Combine(at, "in", "busy"), free = Make(Path.Combine(busy, "a.bin"), 5000, 7), locked = Make(Path.Combine(busy, "b.bin"), 5000, 8);
             Job stopped;

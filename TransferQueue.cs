@@ -118,11 +118,12 @@ internal sealed class TransferRecord
     internal string CopyOf(string source) { lock (gate) return continues ? copies.GetValueOrDefault(source) : null; }
 
     /// This file arrived in an earlier run, and neither side has changed since.
-    internal bool Has(string source, TransferFile.Stamp now)
+    internal (string Path, long Stamp)? Delivered(string source, TransferFile.Stamp now)
     {
         Arrival then;
-        lock (gate) if (!continues || !arrived.TryGetValue(source, out then)) return false;
-        return then.Stamp != 0 && then.From == Ferry.StampOf(now) && Ferry.Stamp(then.To) == then.Stamp;
+        lock (gate) if (!continues || !arrived.TryGetValue(source, out then)) return null;
+        return then.Stamp != 0 && then.From == Ferry.StampOf(now) && Ferry.Stamp(then.To) == then.Stamp
+            ? (then.To, then.Stamp) : null;
     }
 
     /// An item of a move that is no longer at its source because an earlier run took it, not because its drive is away.
