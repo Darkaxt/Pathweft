@@ -335,7 +335,7 @@ impl Links {
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
         }
         self.programs.moved(&job.id, &gid);
         self.share_owned();
@@ -518,14 +518,6 @@ impl Links {
         if !still {
             return;
         }
-        if self.save().is_err() {
-            self.edit(&job_id, |j| {
-                j.step = Step::Waiting;
-                j.after = now() + 30;
-                j.note = "The service could not write its files".into();
-            });
-            return;
-        }
         let mut o = self.engine_options(&job.dir, (!job.unnamed).then_some(job.name.as_str()), job.plain, &direct, &web, source);
         if !job.options.is_empty() {
             let existing_headers: Vec<String> = o
@@ -541,6 +533,16 @@ impl Links {
             } else {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
+        }
+        job.single_use = o.get("use-head").and_then(Value::as_str) == Some("false");
+        self.edit(&job_id, |j| j.single_use = job.single_use);
+        if self.save().is_err() {
+            self.edit(&job_id, |j| {
+                j.step = Step::Waiting;
+                j.after = now() + 30;
+                j.note = "The service could not write its files".into();
+            });
+            return;
         }
         let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
             Ok(gid) => {
@@ -592,14 +594,25 @@ impl Links {
             let Some(_reservation) = self.reserve_replacement(gid) else { continue };
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
             let message = d["errorMessage"].as_str().unwrap_or("");
-            let expired = matches!(http_status(message), Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
+            let status = replacement_status(message);
+            let retry_416 = h.retry_after_416(status, had);
+            let one_use_416 = retry_416.is_some();
+            if retry_416 == Some(true) {
+                let Some((dir, name)) = folder_and_name(d) else { continue };
+                let options = self.kept_options(gid).await;
+                if let Err(e) = self.back_to_waiting(gid, 0, &dir, &name, options, Next::RestartFromZero).await {
+                    tracing::warn!("{e}");
+                }
+                continue;
+            }
+            let expired = matches!(status, Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
             // DL-36: with nothing more to come from this address it is the next one's turn.
-            if h.mirrors.several() && address_failed(d) && !(expired && h.may_refresh(had)) {
-                let said = http_status(message).map_or_else(|| message.trim_start_matches("Recoverable error: ").to_string(), |s| format!("HTTP {s}"));
+            if h.mirrors.several() && (one_use_416 || address_failed(d) && !(expired && h.may_refresh(had))) {
+                let said = status.map_or_else(|| message.trim_start_matches("Recoverable error: ").to_string(), |s| format!("HTTP {s}"));
                 self.next_address(d, h, &said).await;
                 continue;
             }
-            if !h.may_refresh(had) {
+            if one_use_416 || !h.may_refresh(had) {
                 if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
                 continue;
             }
@@ -706,7 +719,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -715,6 +728,7 @@ impl Job {
 
     /// A failed one starts from the beginning.
     pub(super) fn anew(&mut self) {
+        self.restart_416_used = false;
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
         (self.after, self.tries, self.since) = (0, 0, now());
         self.unresolved.clear();
@@ -732,6 +746,11 @@ impl Handed {
         (self.refreshed, self.had) = (false, 0);
     }
 
+    fn retry_after_416(&self, status: Option<u16>, done: u64) -> Option<bool> {
+        (self.single_use && status == Some(416) && done == 0 && !matches!(self.source, Source::Direct { .. }))
+            .then_some(!self.restart_416_used)
+    }
+
     fn may_refresh(&self, done: u64) -> bool {
         !self.refreshed || done >= self.had.saturating_add(ENOUGH)
     }
@@ -747,6 +766,14 @@ impl Handed {
 }
 
 /// What the engine has of a download, in bytes.
+fn replacement_status(message: &str) -> Option<u16> {
+    http_status(message).or_else(|| {
+        message.split_ascii_whitespace().zip(message.split_ascii_whitespace().skip(1))
+            .any(|(protocol, code)| protocol.eq_ignore_ascii_case("http") && code.trim_end_matches([':', '.']) == "416")
+            .then_some(416)
+    })
+}
+
 pub(super) fn done(d: &Value) -> u64 {
     d["completedLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
@@ -826,7 +853,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -882,8 +909,27 @@ mod tests {
     }
 
     #[test]
+    fn single_use_416_gets_one_restart_even_after_the_normal_refresh() {
+        let mut h: Handed = serde_json::from_value(json!({
+            "source": { "kind": "host", "host": "example", "page": "https://a.example/file" },
+            "refreshed": true, "had": 2048, "single_use": true
+        })).unwrap();
+        let status = replacement_status("Recoverable error: HTTP 416 Range Not Satisfiable");
+        assert_eq!(status, Some(416));
+        assert!(!h.may_refresh(0));
+        assert_eq!(h.retry_after_416(status, 1), None);
+        assert_eq!(h.retry_after_416(status, 0), Some(true));
+        let replacement = super::super::replacement::job_for("job-new".into(), h.clone(), 0, Path::new("out"), "file.zip", Map::new(), Next::RestartFromZero);
+        let restored: Job = serde_json::from_slice(&serde_json::to_vec(&replacement).unwrap()).unwrap();
+        assert_eq!(restored.had, 0);
+        h.restart_416_used = restored.restart_416_used;
+        assert_eq!(h.retry_after_416(status, 0), Some(false));
+        assert_eq!(h.retry_after_416(Some(200), 0), None);
+    }
+
+    #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

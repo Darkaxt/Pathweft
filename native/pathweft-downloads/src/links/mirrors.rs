@@ -198,6 +198,9 @@ impl Job {
         if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
             m.own = own;
         }
+        if self.mirrors.at != to {
+            self.restart_416_used = false;
+        }
         self.mirrors.at = to;
         let Some(m) = self.mirrors.list.get(to) else { return };
         self.options.extend(m.own.clone());
@@ -344,7 +347,7 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
                         first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
@@ -450,7 +453,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

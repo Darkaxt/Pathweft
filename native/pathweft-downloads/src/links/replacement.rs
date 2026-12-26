@@ -7,6 +7,7 @@ use std::path::Path;
 #[derive(Clone, Copy)]
 pub(super) enum Next {
     Refresh,
+    RestartFromZero,
     Restart,
     Mirror(usize),
     /// A successful engine result that is a page instead of the promised file.
@@ -48,6 +49,11 @@ impl Links {
 }
 
 pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &str, mut options: Map<String, Value>, next: Next) -> Job {
+    if matches!(next, Next::RestartFromZero) {
+        h.restart_416_used = true;
+    } else if matches!(next, Next::Restart | Next::Mirror(_) | Next::BadPage(Some(_))) {
+        h.restart_416_used = false;
+    }
     let mirror = match next {
         Next::Restart if h.mirrors.several() => {
             h.mirrors.restart();
