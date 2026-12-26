@@ -42,7 +42,8 @@ internal sealed partial class DownloadsClient
         }
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         if (r is not { ValueKind: JsonValueKind.Object } el) return null;
-        var item = await GoesOnAsync(ParseItem(el, ReadModules()), cancel);
+        var (item, unread) = await GoesOnAsync(ParseItem(el, ReadModules()), cancel);
+        if (unread != null) { LastError = unread; return null; }
         string bitfield = Str(el, "bitfield") ?? "";
         long pieceLength = ParseLong(el, "pieceLength");
         int numPieces = (int)ParseLong(el, "numPieces");
