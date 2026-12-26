@@ -309,6 +309,24 @@ fn a_program_that_fills_the_display_keeps_the_pc_awake() {
 }
 
 #[test]
+fn a_dark_display_does_not_let_the_pc_sleep_but_a_locked_pc_does() {
+    let mut b = Bench::joined("control-awake-dark");
+    b.ask(json!({"command": "awake", "action": "mode", "mode": "indefinite"})).unwrap();
+    let is_active = |b: &mut Bench| b.see()["status"]["awake"]["active"] == true;
+    b.until("awake", is_active);
+    b.signals.display_off.store(true, SeqCst);
+    b.until("the lights rest", |b| b.engine.rest().is_some());
+    (0..5).for_each(|_| b.step());
+    assert!(is_active(&mut b), "the PC goes on without its display");
+    b.signals.locked.store(true, SeqCst);
+    b.until("nobody is there", |b| !is_active(b));
+    b.signals.locked.store(false, SeqCst);
+    b.until("somebody is back", is_active);
+    b.ask(json!({"command": "awake", "action": "display", "enabled": true})).unwrap();
+    b.until("a display that is off is not kept on", |b| !is_active(b));
+}
+
+#[test]
 fn tests_end_with_the_page_that_began_them() {
     let mut b = Bench::joined("control-tests");
     let first = b.ask(json!({"command": "calibrate"})).unwrap()["test"].clone();

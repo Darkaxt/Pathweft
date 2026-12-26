@@ -19,6 +19,9 @@ use std::{
 const USB: [(&str, &str); 4] = [("Corsair", "corsair"), ("Keychron", "qmk"), ("Legion", "lenovo"), ("Logitech", "logitech")];
 const STRIP: &str = "Secretlab";
 
+#[path = "import_effects.rs"]
+mod effects;
+
 /// `None`: there is no such file.
 fn read(folder: &Path, name: &str) -> io::Result<Option<Value>> {
     let data = match fs::read(folder.join(name)) {
@@ -179,11 +182,15 @@ pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<us
     for levels in settings.get_mut("fullscreen_profiles").and_then(Value::as_object_mut).into_iter().flat_map(Map::values_mut) {
         *levels = renamed(levels, &names);
     }
+    let own = read(from, "office-hardware.json")?.map(|old| effects::taken_over(&old, &names, &mut layout)).unwrap_or_default();
     let (settings, layout) = (Value::Object(settings), Value::Array(layout));
     Settings::read(&settings)?;
     let count = read_map(&layout)?.len();
 
     let mut all = json!({"lights": {"settings": settings, "layout": layout, "network": network}});
+    if !own.is_empty() {
+        all["lights"]["effects"] = json!(own);
+    }
     if let Some(old) = read(from, "office-screen.json")? {
         all["screen"] = screen::taken_over(&old)?;
     }

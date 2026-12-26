@@ -237,6 +237,11 @@ impl Engine {
         self.rest
     }
 
+    /// Whether nobody may be there, for keep awake. A display that is only dark does not count: something may go on without it.
+    pub fn is_deserted(&self) -> bool {
+        self.resting(false).is_some()
+    }
+
     /// The name of the main display.
     pub fn display(&self) -> Option<&str> {
         self.monitor.as_ref().map(|m| m.name.as_str())
@@ -293,9 +298,10 @@ impl Engine {
         self.adjust.paused || !self.settings.enabled || self.muted()
     }
 
-    /// True when all lights are dark (rest, pause, off, or all muted).
-    pub fn is_globally_dark(&self) -> bool {
-        self.rest.is_some() || self.dark()
+    /// Whether a test is dark too. One that shows which light is which is also seen while the lights are switched off.
+    pub fn is_test_dark(&self) -> bool {
+        let shown = self.settings.enabled || matches!(self.test, Test::Identify { .. } | Test::Calibration);
+        self.rest.is_some() || self.adjust.paused || self.muted() || !shown
     }
 
     /// How bright a light is now, from 0 to 1, with its level, the program's, the night's and the display's.
@@ -312,12 +318,13 @@ impl Engine {
         !self.map.is_empty() && (!self.dark() || self.grid.is_some_and(|at| now.saturating_duration_since(at) < GRID))
     }
 
-    fn resting(&self) -> Option<Reason> {
+    /// `display`: a dark display is a reason too.
+    fn resting(&self, display: bool) -> Option<Reason> {
         let s = &self.signals;
         [
             (s.locked.load(SeqCst), Reason::Locked),
             (s.suspended.load(SeqCst), Reason::Suspended),
-            (s.display_off.load(SeqCst), Reason::DisplayOff),
+            (display && s.display_off.load(SeqCst), Reason::DisplayOff),
             (self.saver, Reason::Screensaver),
             (self.secure, Reason::SecureDesktop),
             // before the first look nothing is known
@@ -411,7 +418,7 @@ impl Engine {
     }
 
     fn note_rest(&mut self) {
-        let reason = self.resting();
+        let reason = self.resting(true);
         let slept = reason.is_none() && self.signals.take_resumed();
         if reason == self.rest && !slept {
             return;
@@ -447,7 +454,7 @@ impl Engine {
         if self.gate.see(self.saver, usable, input) {
             self.release();
         }
-        let Some(display) = self.monitor.clone().filter(|_| self.resting().is_none()) else { return };
+        let Some(display) = self.monitor.clone().filter(|_| self.resting(true).is_none()) else { return };
 
         let windows = self.eyes.windows();
         let front = source::front(&windows, &display);
@@ -598,7 +605,7 @@ impl Engine {
             settings: &self.settings,
             map: &self.map,
             picture: &self.picture,
-            dark: self.rest.is_some() || self.dark(),
+            dark: self.is_test_dark(),
             test: &self.test,
             seconds: now.saturating_duration_since(self.test_from).as_secs_f64(),
             gains: &gains,

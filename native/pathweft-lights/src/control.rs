@@ -14,7 +14,6 @@ use crate::{
     map,
     output::Test,
     outside::Outside,
-    rest::Reason,
     runner::{Override, Runner, State},
     screen::{Now, Screen, OTHER},
     shortcuts,
@@ -154,6 +153,22 @@ pub(crate) fn has_own_effect(saved: &Value, family: &Family) -> bool {
     hardware::Chosen::read(saved, family).has_effect()
 }
 
+/// What a test shows on a light that does not follow the screen. The lights that do get it from the engine.
+fn tested(engine: &Engine, map: &[Value], id: &str, spared: &[String]) -> Override {
+    let test = engine.current_test();
+    let place = map.iter().position(|entry| entry["id"] == id);
+    let (Some(place), false) = (place, engine.is_test_dark()) else { return Override::None };
+    match test {
+        Test::None => Override::None,
+        Test::Identify { except, .. } if except.iter().any(|e| e == id) => Override::None,
+        Test::Identify { which: Some(one), .. } if one != id => Override::Dark,
+        Test::Identify { .. } => Override::Identify,
+        _ if spared.iter().any(|s| s == id) => Override::None,
+        // none before the first beat
+        _ => engine.shown(place).map_or(Override::Dark, |all| Override::Colours(all.into())),
+    }
+}
+
 struct Held {
     family: Family,
     /// `None`: switched off in the light map.
@@ -241,6 +256,8 @@ pub struct House {
     rescan: Option<profiles::Rescan>,
     revision: u64,
     asks: Receiver<Ask>,
+    /// Lights the test that goes on leaves alone: an effect of Pathweft's own has them.
+    spared: Vec<String>,
     /// The number of the last calibration or standby test, and when its page kept it last.
     test: u64,
     kept: Option<Instant>,
@@ -290,6 +307,7 @@ impl House {
             rescan: None,
             revision: 1,
             asks,
+            spared: Vec::new(),
             // a page of an earlier start does not have the number of a test of this one
             test: clock::now() as u64,
             kept: None,
@@ -390,10 +408,8 @@ impl House {
     }
 
     fn context(&self, engine: &Engine) -> Context {
-        use Reason::*;
-        let away = matches!(engine.rest(), Some(Locked | Suspended | DisplayOff | Screensaver | SecureDesktop));
         let seen = engine.seen();
-        Context { app: seen.app, allowed: !away && !seen.saver, display_on: !self.signals.display_off.load(SeqCst) }
+        Context { app: seen.app, allowed: !engine.is_deserted() && !seen.saver, display_on: !self.signals.display_off.load(SeqCst) }
     }
 
     /// Lights come, go, join the map, and are taken or let go of as the map says.
@@ -406,8 +422,6 @@ impl House {
         self.woke = engine.woke();
         let (mut joined, now) = (std::mem::take(&mut self.changed), Instant::now());
         self.poll_rescan(now);
-        let globally_dark = engine.is_globally_dark();
-        let current_test = engine.current_test().clone();
         for light in &mut self.lights {
             let id = &light.family.id.clone();
             if light.leaving.as_ref().is_some_and(|r| r.has_ended()) {
@@ -416,28 +430,29 @@ impl House {
             let entry = map::find(&self.map, id);
             let wanted = entry.is_none_or(|e| e["enabled"] != false);
             if !wanted {
-                (light.wanted, light.free) = (false, false);
                 if let Some(runner) = light.runner.take() {
                     engine.remove(id);
                     runner.stop();
                     light.there = light.state.online;
                     (light.leaving, light.state) = (Some(runner), State::default());
+                    (light.wanted, light.free) = (false, false);
                     self.log.write("light", json!({"id": id, "released": true}));
                 }
                 if let Some(own) = light.chosen.runner.as_ref().filter(|_| woke) {
                     own.renew();
                 }
-                let identify = !light.family.shared
-                    && !globally_dark
-                    && matches!(&current_test, Test::Identify { which, except } if which.as_ref().is_none_or(|w| w == id) && !except.contains(id));
-                let dark = !light.family.shared && light.chosen.has_effect() && engine.is_dark_for(id);
-                let override_ = if identify {
-                    Override::Identify
-                } else if dark {
-                    Override::Dark
-                } else {
-                    Override::None
-                };
+                let mut override_ = tested(engine, &self.map, id, &self.spared);
+                if light.family.shared {
+                    light.wanted = override_ != Override::None && light.there;
+                    if !light.wanted {
+                        (light.free, override_) = (false, Override::None);
+                    } else if !light.free {
+                        (self.claim)();
+                        override_ = Override::None;
+                    }
+                } else if override_ == Override::None && light.chosen.has_effect() && engine.is_dark_for(id) {
+                    override_ = Override::Dark;
+                }
                 light.keep_own(now, override_, &mut self.store, &self.log);
                 continue;
             }
@@ -724,10 +739,11 @@ impl House {
     }
 
     /// A test that lasts as long as its page keeps it.
-    fn begin_test(&mut self, test: Test, engine: &mut Engine, now: Now) -> Answer {
+    fn begin_test(&mut self, test: Test, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
+        self.spared = light_ids(&request["except"])?;
         engine.test(test, now.at);
         (self.test, self.kept) = (self.test + 1, Some(now.at));
-        Answer::Ready(json!({"accepted": true, "test": self.test}))
+        Ok(Answer::Ready(json!({"accepted": true, "test": self.test})))
     }
 
     /// Whether the test with this number still goes on.
@@ -767,12 +783,13 @@ impl House {
             "intensity" => self.set_intensity(request, engine).map(Answer::Ready),
             "recover" => {
                 self.signals.start_again();
-                let mut missing = false;
-                for light in &self.lights {
-                    if let Some(runner) = &light.runner {
-                        missing |= !light.state.online;
-                        runner.renew();
-                    }
+                for runner in self.lights.iter().filter_map(|l| l.runner.as_ref()) {
+                    runner.renew();
+                }
+                let missing = self.map.iter().any(|entry| !self.is_online(entry)) || self.lights.iter().any(|l| l.runner.is_some() && !l.state.online);
+                if missing {
+                    self.log.write("recover_rescan", json!({}));
+                    self.rescan(now.at)?;
                 }
                 Ok(Answer::Ready(json!({"accepted": true, "rescan": missing})))
             }
@@ -788,14 +805,21 @@ impl House {
             }
             "hardware" => self.hardware(request, engine, now.at),
             "keyboard_free" => {
-                self.lights.iter_mut().filter(|l| l.family.shared && l.wanted).for_each(|l| l.free = true);
+                let mut came = false;
+                for light in self.lights.iter_mut().filter(|l| l.family.shared && l.wanted && !l.free) {
+                    (light.free, came) = (true, true);
+                }
+                // it is shown for as long as the others were
+                if let (true, one @ Test::Identify { .. }) = (came, engine.current_test().clone()) {
+                    engine.test(one, now.at);
+                }
                 Ok(Answer::Ready(accepted()))
             }
             "network" => self.network(request),
             "stop_test" if !request["test"].is_null() && !self.is_test(&request["test"], engine) => Ok(Answer::Ready(accepted())),
             "stop_test" => test(engine, Test::None),
-            "preview_standby" => Ok(self.begin_test(Test::Standby, engine, now)),
-            "calibrate" => Ok(self.begin_test(Test::Calibration, engine, now)),
+            "preview_standby" => self.begin_test(Test::Standby, request, engine, now),
+            "calibrate" => self.begin_test(Test::Calibration, request, engine, now),
             "keep_test" => {
                 let present = self.is_test(&request["test"], engine);
                 if present {

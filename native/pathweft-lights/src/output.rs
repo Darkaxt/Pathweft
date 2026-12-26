@@ -88,7 +88,8 @@ impl Moment<'_> {
                 let (x, y) = place.regions[led].centre();
                 return Rgb((x * 255.0) as u8, ((1.0 - y) * 255.0) as u8, if led % 2 == 1 { 40 } else { 160 });
             }
-            _ if !place.is_on(led) => return Rgb::default(),
+            // a light that is left alone or shows an effect of its own takes part in it
+            _ if !place.is_on(led) && (place.enabled || *self.test != Test::Standby) => return Rgb::default(),
             Test::Standby => standby(self.settings, picture, self.seconds, place.regions[led].centre()),
             Test::None => picture,
         };

@@ -112,6 +112,7 @@ fn child() {
             outside: Box::new(Rival(rival.clone())),
             lights,
             network: Arc::new(network::Nowhere),
+            others: Others::default(),
             listening: vec![Box::new(Slow(folder.join("slow")))],
         })
     });

@@ -172,6 +172,15 @@ fn a_light_pathweft_drives_too_is_waited_for() {
     b.follow(false);
     b.until("it is let go of", |b| b.house.lights[2].leaving.is_none() && b.house.lights[2].runner.is_none());
     assert_eq!(grid(&mut b), false);
+    // it can be found all the same: asked for again, white, and given back
+    let (starts, claims) = (b.heard("mouse start"), b.claims.load(SeqCst));
+    b.ask(json!({"command": "identify", "device": "mouse"})).unwrap();
+    (0..3).for_each(|_| b.step());
+    assert!(b.claims.load(SeqCst) > claims && grid(&mut b) == true && b.heard("mouse start") == starts);
+    b.ask(json!({"command": "keyboard_free"})).unwrap();
+    b.until("it is white", |b| b.heard("mouse 255,255,255") == 1);
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    b.until("it is given back", |b| b.ask(json!({"command": "grid", "columns": 1, "rows": 1})).unwrap()["keyboard"] == false);
 }
 
 /// Lets go only when it may.

@@ -162,3 +162,17 @@ fn settings_and_keys_change_together_or_not_at_all() {
     assert!(keys::load(&to.join("keys.bin")).unwrap()["nanoleaf-1"] == Key::new("secretkey").unwrap());
     assert!(!to.join(STAGED).exists() && !to.join(BEFORE).exists());
 }
+
+#[test]
+fn effects_of_the_lights_are_taken_over() {
+    let mode = json!({"index": 0, "zone": -1, "name": "Static", "color_mode": 2, "colors": [255]});
+    let mut files = old().to_vec();
+    files.push(("office-hardware.json", json!({"Logitech": {"owner": "hardware", "identity": "x", "modes": [mode]}})));
+    let (from, to) = written("import-effects", &files);
+    take_over(&from.0, &to, &Home(vec![])).unwrap();
+    let store = Store::open(to.join("lights.json")).unwrap();
+    let lights = store.get("lights").unwrap();
+    assert_eq!(lights["layout"][0]["enabled"], false);
+    let mouse = &lights["effects"]["logitech"];
+    assert_eq!((&mouse["choice"]["id"], &mouse["choice"]["colours"], &mouse["sent"]), (&json!("static"), &json!(["FF0000"]), &json!("no")));
+}

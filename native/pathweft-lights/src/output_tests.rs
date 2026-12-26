@@ -95,6 +95,9 @@ fn a_light_or_group_switched_off_is_black() {
     let mut out = Output::default();
     let black = Rgb::default();
     assert_eq!(sent(out.step(&moment(&s, &map, &[C; 4]))), [Some(vec![black, black, C]), Some(vec![black])]);
+    // the standby effect is tried on it too, but not on a part that is switched off
+    let standby = Moment { test: &Test::Standby, ..moment(&s, &map, &[C; 4]) };
+    assert_eq!(sent(Output::default().step(&standby)), [Some(vec![black, black, C]), Some(vec![C])]);
     // but it can be found
     let all = Moment { test: &Test::Identify { which: None, except: vec![] }, ..moment(&s, &map, &[C; 4]) };
     assert_eq!(sent(out.step(&all)), [Some(vec![Rgb(255, 255, 255); 3]), Some(vec![Rgb(255, 255, 255)])]);

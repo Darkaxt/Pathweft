@@ -353,3 +353,9 @@ fn per_led_effect_is_held_and_dark_override_never_calls_play() {
     assert!(runner.finish(SOON));
     assert_eq!(next(&heard), "release");
 }
+
+#[test]
+fn colours_of_a_test_have_to_fit_the_light() {
+    let three = Override::Colours([Rgb(1, 2, 3); 3].into());
+    assert_eq!((override_colours(&three, 3), override_colours(&three, 2)), (vec![Rgb(1, 2, 3); 3], vec![Rgb::default(); 2]));
+}

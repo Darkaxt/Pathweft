@@ -41,12 +41,14 @@ pub struct State {
 }
 
 /// Temporary override for a light that does not follow the screen (AMB-44, AMB-46).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Override {
     #[default]
     None,
     Dark,
     Identify,
+    /// What a test shows.
+    Colours(Arc<[Rgb]>),
 }
 
 #[derive(Default)]
@@ -358,9 +360,10 @@ fn serve(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u64) -
     }
 }
 
-fn override_colours(override_: Override, count: usize) -> Vec<Rgb> {
+fn override_colours(override_: &Override, count: usize) -> Vec<Rgb> {
     match override_ {
-        Override::Dark => vec![Rgb::default(); count],
+        Override::Colours(all) if all.len() == count => all.to_vec(),
+        Override::Dark | Override::Colours(_) => vec![Rgb::default(); count],
         Override::Identify => vec![Rgb(255, 255, 255); count],
         Override::None => Vec::new(),
     }
@@ -396,7 +399,7 @@ fn serve_own(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u6
             } else {
                 None
             };
-            (play, wish.override_, wish.look, std::mem::take(&mut wish.renew), wish.stop)
+            (play, wish.override_.clone(), wish.look, std::mem::take(&mut wish.renew), wish.stop)
         };
         if stop {
             if direct || light.holds() {
@@ -423,9 +426,9 @@ fn serve_own(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u6
         }
         if override_ != active_override {
             active_override = override_;
-            match override_ {
-                Override::Dark | Override::Identify => {
-                    let c = override_colours(override_, light.led_count());
+            match &active_override {
+                Override::Dark | Override::Identify | Override::Colours(_) => {
+                    let c = override_colours(&active_override, light.led_count());
                     if !direct {
                         light.start()?;
                         direct = true;

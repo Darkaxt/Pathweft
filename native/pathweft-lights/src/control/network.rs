@@ -273,7 +273,6 @@ impl House {
             } else {
                 crate::map::find(&self.map, id).map_or(0, crate::map::count)
             };
-            let can_identify = online && (!light.family.shared || light.runner.is_some());
             json!({
                 "id": id,
                 "vendor": light.family.usb.map(|u| u.0),
@@ -286,7 +285,7 @@ impl House {
                 "dark": engine.is_dark_for(id),
                 "leds": leds,
                 "info": light.info.json(),
-                "can_identify": can_identify,
+                "can_identify": online,
                 "error": light.state.fault.clone().or_else(|| light.chosen.fault().filter(|_| follows == Some(false))),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),
             })

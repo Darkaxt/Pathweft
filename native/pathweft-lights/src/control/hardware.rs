@@ -167,7 +167,7 @@ impl Held {
     }
 
     /// Gives the runner what waits, and notes what became of it.
-    fn hand_over(&mut self, own: &Runner, override_: Override, store: &mut Store) {
+    fn hand_over(&mut self, own: &Runner, override_: &Override, store: &mut Store) {
         let now = own.own_effects();
         if self.chosen.underway && !now.busy {
             self.chosen.underway = false;
@@ -183,7 +183,7 @@ impl Held {
         if self.chosen.hold {
             self.chosen.pending = false;
             own.play(choice);
-        } else if override_ == Override::None && now.effects.is_some() && own.state().online {
+        } else if *override_ == Override::None && now.effects.is_some() && own.state().online {
             self.chosen.pending = false;
             // noted first: if we end in the middle of it, it is not written a second time
             if self.note(Sent::Begun, store) {
@@ -200,12 +200,13 @@ impl Held {
     pub(super) fn keep_own(&mut self, now: Instant, override_: Override, store: &mut Store, log: &Log) {
         let own = self.chosen.runner.clone();
         if let Some(own) = &own {
-            own.set_override(override_);
-            self.hand_over(own, override_, store);
+            own.set_override(override_.clone());
+            self.hand_over(own, &override_, store);
         }
         let c = &self.chosen;
         let looked_at = c.asked.is_some_and(|at| now.saturating_duration_since(at) < FORGOTTEN);
-        let needed = !self.family.shared && (override_ != Override::None || self.family.effects && (looked_at || c.hold || c.pending || c.underway));
+        // one that Pathweft drives too is given an override only when it is free, and has its effects from there
+        let needed = override_ != Override::None || !self.family.shared && self.family.effects && (looked_at || c.hold || c.pending || c.underway);
         match own {
             Some(own) => {
                 if own.attempts() > 0 {
@@ -242,7 +243,7 @@ impl Held {
 impl House {
     /// Whether the engine drives a light that Pathweft's hardware service can drive too.
     pub(super) fn has_shared(&self) -> bool {
-        self.lights.iter().any(|l| l.family.shared && (l.wanted || l.runner.is_some() || l.leaving.is_some()))
+        self.lights.iter().any(|l| l.family.shared && (l.wanted || l.runner.is_some() || l.leaving.is_some() || l.chosen.runner.is_some()))
     }
 
     /// Pathweft's own effect takes the light: what was chosen for it here is forgotten. `is_held` tells when it has been let go of.

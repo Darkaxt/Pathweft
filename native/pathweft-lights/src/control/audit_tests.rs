@@ -338,3 +338,53 @@ fn a_page_keeps_and_stops_only_its_own_test() {
     b.ask(json!({"command": "stop_test"})).unwrap();
     assert_eq!(b.see()["test_mode"], "none");
 }
+
+#[test]
+fn tests_are_shown_on_lights_that_do_not_follow_the_screen() {
+    let (mut b, _, played) = left_alone("audit-tests-alone", false);
+    let starts = |b: &Bench| b.heard("lamp start");
+    for (n, command) in ["calibrate", "preview_standby"].into_iter().enumerate() {
+        b.ask(json!({"command": command, "except": ["lamp"]})).unwrap();
+        b.go_on();
+        assert_eq!(starts(&b), n + 1, "Pathweft's own effect has it: {command}");
+        b.ask(json!({"command": command})).unwrap();
+        b.until("it takes part", |b| starts(b) == n + 2);
+        b.ask(json!({"command": "stop_test"})).unwrap();
+        b.until("it is let go of", |b| b.heard("lamp release") == n + 2);
+    }
+    assert!(b.ask(json!({"command": "calibrate", "except": 5})).is_err());
+    // while another one is looked for it is dark
+    let dark = b.heard("lamp 0,0,0");
+    b.ask(json!({"command": "identify", "device": "ring"})).unwrap();
+    b.until("only the ring is lit", |b| b.heard("lamp 0,0,0") > dark && b.heard("ring 255,255,255") > 0);
+    assert!(played.lock().unwrap().is_empty(), "nothing is written into it");
+}
+
+#[test]
+fn lights_that_are_switched_off_can_still_be_found() {
+    let mut b = Bench::joined("audit-tests-off");
+    let seen = b.see();
+    let mut settings = seen["settings"].clone();
+    settings["enabled"] = json!(false);
+    b.ask(json!({"command": "save", "revision": seen["revision"], "settings": settings, "layout": seen["layout"]})).unwrap();
+    b.until("dark", |b| b.heard("ring 0,0,0") == 1);
+    b.ask(json!({"command": "identify_all"})).unwrap();
+    b.until("white all the same", |b| b.heard("ring 255,255,255") == 1);
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    b.until("dark again", |b| b.heard("ring 0,0,0") == 2);
+    b.ask(json!({"command": "pause", "target": "lighting", "mode": "indefinite"})).unwrap();
+    b.go_on();
+    b.ask(json!({"command": "identify_all"})).unwrap();
+    b.go_on();
+    assert_eq!(b.heard("ring 255,255,255"), 1, "a pause is dark for tests too");
+}
+
+#[test]
+fn looking_anew_searches_lights_that_do_not_follow_too() {
+    let (mut b, there, _) = left_alone("audit-recover", false);
+    assert_eq!(b.ask(json!({"command": "recover"})).unwrap()["rescan"], false);
+    there.store(false, SeqCst);
+    b.signals.devices_changed();
+    b.until("it is away", |b| b.see()["online"][1] == false);
+    assert_eq!(b.ask(json!({"command": "recover"})).unwrap()["rescan"], true);
+}

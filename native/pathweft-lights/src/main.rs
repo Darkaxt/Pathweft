@@ -7,6 +7,7 @@ use pathweft_lights::{
     displays,
     events::{Events, Signals},
     eyes, import,
+    inherit::Others,
     life::{self, Ended, Names, World},
     lights::{present, usb_families},
     log::Log,
@@ -42,6 +43,7 @@ fn world(signals: &Arc<Signals>, log: &Arc<Log>) -> io::Result<World> {
         outside: Box::new(outside::Real),
         lights: usb_families(&bus),
         network: Arc::new(network::Real),
+        others: Others::of_this_user(),
         listening: vec![Box::new(Events::start(signals.clone(), log.clone())?), Box::new(usb::Watch::start(move || devices.devices_changed())?)],
     })
 }

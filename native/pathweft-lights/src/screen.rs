@@ -122,9 +122,7 @@ impl Rules {
             _ => return Err(refused("the excluded programs are not readable")),
         };
         let smooth = time(get("ConfigurationSmoothingMaxDuration"), 60.0, "the time for a change of colour")?;
-        for name in shortcuts::NAMES {
-            shortcuts::read(of.get(name))?;
-        }
+        // a shortcut that is not known makes nothing else wrong: see `Screen::unread`
         Ok(Self {
             day: tone("DayConfiguration")?,
             night: tone("NightConfiguration")?,
@@ -149,6 +147,8 @@ struct Saved {
     screen: Pause,
     temperature: f64,
     brightness: f64,
+    /// They came from LightBulb.
+    imported: bool,
 }
 
 impl Saved {
@@ -163,6 +163,7 @@ impl Saved {
             screen: Pause::read(of.get("screen_pause"))?,
             temperature: of["temperature_offset"].as_f64().unwrap_or(0.0),
             brightness: of["brightness_offset"].as_f64().unwrap_or(0.0),
+            imported: of["imported"] == true,
         })
     }
 
@@ -174,6 +175,7 @@ impl Saved {
             "screen_pause": self.screen.json(),
             "temperature_offset": self.temperature,
             "brightness_offset": self.brightness,
+            "imported": self.imported,
         })
     }
 }
@@ -446,7 +448,7 @@ impl Screen {
             "hdr_displays": hdr,
             "hdr_fixed_displays": fixed,
             "error": self.error.as_deref().unwrap_or(""),
-            "hotkey_error": self.shortcut_error.as_deref().unwrap_or(""),
+            "hotkey_error": self.unread().into_iter().chain(self.shortcut_error.clone()).collect::<Vec<_>>().join(" "),
             "preview": self.preview.is_some(),
             "sunrise": clock(sun.0),
             "sunset": clock(sun.1),
@@ -459,6 +461,7 @@ impl Screen {
         let at = self.moment(now);
         let times = day::changes(self.sun(at.day), self.rules.change, self.rules.lead);
         all["settings"] = json!(self.saved.settings);
+        all["imported"] = json!(self.saved.imported);
         all["temperature_offset"] = json!(self.saved.temperature);
         all["brightness_offset"] = json!(self.saved.brightness);
         all["cycle_seconds"] = json!(at.seconds);
@@ -476,6 +479,13 @@ impl Screen {
             () => "transition",
         });
         all
+    }
+
+    /// Stored shortcuts with a key that is not known here. They stay as they are until they are set again.
+    fn unread(&self) -> Option<String> {
+        let odd = |name: &str| shortcuts::read(self.saved.settings.get(name)).is_err();
+        let odd: Vec<&str> = shortcuts::NAMES.iter().zip(shortcuts::WORDS).filter(|(name, _)| odd(name)).map(|(_, word)| word).collect();
+        (self.saved.managed && !odd.is_empty()).then(|| format!("These shortcuts have a key that cannot be used and have to be set again: {}.", odd.join(", ")))
     }
 
     /// The shortcuts that are to be taken, by the place of their name in `shortcuts::NAMES`.
@@ -527,6 +537,9 @@ impl Screen {
                 }
                 next.settings = request["settings"].as_object().cloned().ok_or_else(|| refused("the settings are missing"))?;
                 let rules = Rules::read(&next.settings)?;
+                for name in shortcuts::NAMES.iter().filter(|name| next.settings.get(**name) != self.saved.settings.get(**name)) {
+                    shortcuts::read(next.settings.get(*name))?;
+                }
                 let old = std::mem::replace(&mut self.rules, rules);
                 next = self.with_sunrise(next);
                 if let Err(e) = self.keep(next, store) {
