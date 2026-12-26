@@ -57,11 +57,32 @@ internal sealed record AmbientNetworkLight(string Kind, string Address, string M
 
 /// AMB-22, AMB-28: what Pathweft's own engine tells of a light beyond its level. Vendor and Kind find it among Windows' Dynamic
 /// Lighting devices; Held: the engine writes to it or will; Shared: it is the laptop's keyboard, which has Pathweft's own effects; Effects: it has effects of its own.
-internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network, bool Held = false)
+internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network, bool Held = false,
+    int Leds = 0, AmbientLightInfo Info = null, bool CanIdentify = false)
 {
     internal static AmbientDevice[] Parse(JsonNode of) => of is not JsonArray all ? null : [.. all.Where(d => d.Text("id") is { Length: > 0 }).Select(d => new AmbientDevice(
         d.Text("id"), (int)Math.Clamp(d.Whole("vendor", 0), 0, 0xFFFF), d.Text("kind") ?? "", d.Yes("shared"), d.Yes("effects"), d.At("effect"), d.Yes("online"), d.Text("error"),
-        d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held")))];
+        d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held"),
+        (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info")), d.Yes("can_identify")))];
+}
+
+/// AMB-44: what a light says of itself; an empty text where it says nothing.
+internal sealed record AmbientLightInfo(string Maker, string Model, string Firmware, string Serial, string Connection)
+{
+    internal static AmbientLightInfo Parse(JsonNode of) => of is not JsonObject ? null
+        : new(of.Text("maker") ?? "", of.Text("model") ?? "", of.Text("firmware") ?? "", of.Text("serial") ?? "", of.Text("connection") ?? "");
+}
+
+/// AMB-37: how the lights are doing. Mode: where the picture comes from; Rest: why they are dark; DisplayFactor: the share the display's
+/// brightness leaves them, null when it could not be read.
+internal sealed record AmbientStatus(string Mode, string Rest, string Source, bool Fullscreen, string FullscreenProgram, bool FullscreenProfile, double? Rate, long Sent, double? DisplayFactor,
+    string DisplayError, string CaptureError, string LightsError, string LogError, bool Detecting, int DetectionPercent, bool KeepsPc, bool KeepsScreen)
+{
+    internal static AmbientStatus Parse(JsonNode root) => new(root.Text("mode") ?? "", root.Text("rest_reason") ?? "", root.At("source").Text("name") ?? "",
+        root.Yes("fullscreen_active"), root.Text("fullscreen_executable") ?? "", root.Yes("fullscreen_profile"), root.Number("output_fps"), root.Whole("device_submissions", 0),
+        root.Text("display_brightness_error") is { Length: > 0 } ? null : root.Number("display_brightness_factor"), root.Text("display_brightness_error") ?? "",
+        root.Text("error") ?? "", root.Text("controller_error") ?? "", root.Text("diagnostic_error") ?? "", root.Yes("detecting"), (int)Math.Clamp(root.Number("detection_percent", 0), 0, 100),
+        root.At("awake").Yes("system_required"), root.At("awake").Yes("display_required"));
 }
 
 internal sealed record AmbientInterval(string Label, long Seconds);
@@ -82,7 +103,8 @@ internal sealed record AmbientAwake(string Mode, bool KeepDisplay, DateTime? Unt
     };
 }
 
-internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode Layout, AmbientLevels Levels, AmbientScreen Screen, AmbientAwake Awake, AmbientDevice[] Devices = null, string Testing = null)
+internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode Layout, AmbientLevels Levels, AmbientScreen Screen, AmbientAwake Awake, AmbientDevice[] Devices = null, string Testing = null,
+    AmbientStatus Status = null, string[] EffectProfiles = null)
 {
     /// The light program that said this.
     internal AmbientEndpoint At { get; init; }
@@ -95,8 +117,12 @@ internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode
     /// AMB-22: switched on for Ambilight in the light map.
     internal bool Follows(string id) => (Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == id) is { } light && light.Yes("enabled", true);
 
+    /// How many LEDs it has in the light map.
+    internal int Leds(string id) => ((Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == id).At("regions") as JsonArray)?.Count ?? 0;
+
     internal static AmbientState Parse(JsonNode root) => new(root.Whole("revision", 0), root.At("settings") as JsonObject ?? [], root.At("layout") ?? new JsonArray(),
-        AmbientLevels.Parse(root.At("intensity")), AmbientScreen.Parse(root.At("screen")), AmbientAwake.Parse(root.At("status").At("awake")), AmbientDevice.Parse(root.At("lights")), root.Text("test_mode"));
+        AmbientLevels.Parse(root.At("intensity")), AmbientScreen.Parse(root.At("screen")), AmbientAwake.Parse(root.At("status").At("awake")), AmbientDevice.Parse(root.At("lights")), root.Text("test_mode"),
+        AmbientStatus.Parse(root.At("status")), root.At("effect_profiles") is JsonArray names ? [.. names.OfType<JsonValue>().Select(n => n.TryGetValue(out string s) ? s : null).OfType<string>()] : null);
 
     /// The lights show the screen's colours now.
     internal bool Lit => !Screen.Lights.Active && Settings.Yes("enabled", true) && Levels.All > 0;
