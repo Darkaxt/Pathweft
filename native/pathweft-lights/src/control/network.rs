@@ -256,6 +256,7 @@ impl House {
         let network = self.saved_network();
         let one = |light: &Held| {
             let id = &light.family.id;
+            let follows = crate::map::find(&self.map, id).map(|e| e["enabled"] != false);
             let own = network.iter().find(|n| n["id"] == **id);
             let online = if light.runner.is_some() {
                 light.state.online
@@ -279,12 +280,12 @@ impl House {
                 "shared": light.family.shared,
                 "effects": light.family.effects,
                 "effect": light.chosen.json(),
-                "held": light.is_held(crate::map::find(&self.map, id).map(|e| e["enabled"] != false)),
+                "held": light.is_held(follows),
                 "online": online,
                 "leds": leds,
                 "info": light.info.json(),
                 "can_identify": can_identify,
-                "error": light.state.fault.clone().or_else(|| light.chosen.fault()),
+                "error": light.state.fault.clone().or_else(|| light.chosen.fault().filter(|_| follows == Some(false))),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),
             })
         };

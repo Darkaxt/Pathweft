@@ -1,10 +1,13 @@
 //! AMB-44, AMB-47: rescanning absent lights with progress, and named profiles of which lights follow the screen and which
 //! effect the others show.
-use super::{Answer, House, PART};
+use super::{
+    hardware::{Chosen, Sent},
+    Answer, House, PART,
+};
 use crate::{
     config::{read_map, refused},
     devices::{
-        effect::{Choice, LEDS, STORED},
+        effect::Choice,
         plan::Plan,
         Info,
     },
@@ -183,10 +186,8 @@ impl House {
                     groups.insert(gid.to_owned(), json!(g["enabled"] != false));
                 }
             }
-            let light = self.light(id);
-            let effect = light.map_or(Value::Null, |l| l.chosen.json());
-            let hold = light.is_some_and(|l| l.chosen.hold);
-            lights.insert(id.to_owned(), json!({"enabled": entry["enabled"] != false, "groups": groups, "effect": effect, "hold": hold}));
+            let effect = self.light(id).map_or(Value::Null, |l| l.chosen.json());
+            lights.insert(id.to_owned(), json!({"enabled": entry["enabled"] != false, "groups": groups, "effect": effect}));
         }
         let entry = json!({"name": name, "lights": lights});
         let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
@@ -229,7 +230,7 @@ impl House {
             return Err(refused("the profile is not readable"));
         };
         let mut next_map = self.map.clone();
-        let mut planned: Vec<(String, bool, Option<Choice>, bool)> = Vec::new();
+        let mut planned: Vec<(String, bool, Option<Choice>)> = Vec::new();
         for (id, spec) in entries {
             let Some(map_entry) = next_map.iter_mut().find(|e| e["id"] == **id) else {
                 continue; // unknown light: passed over and stays in the profile
@@ -244,18 +245,20 @@ impl House {
                 }
             }
             let choice = if spec["effect"].is_null() { None } else { Some(Choice::read(&spec["effect"])?) };
-            let holds_family = self.light(id).is_some_and(|l| l.family.holds);
-            let hold = choice.as_ref().is_some_and(|c| c.id == LEDS || holds_family && c.id != STORED);
-            planned.push((id.clone(), follows, choice, hold));
+            planned.push((id.clone(), follows, choice));
         }
         read_map(&json!(next_map))?;
         saved["layout"] = json!(next_map);
         if !saved["effects"].is_object() {
             saved["effects"] = json!({});
         }
-        for (id, _, choice, hold) in &planned {
+        for (id, _, choice) in &planned {
             match choice {
-                Some(c) => saved["effects"][id] = json!({"choice": c.json(), "hold": hold, "v": 2}),
+                Some(c) => {
+                    let light = self.light(id);
+                    let sent = light.map_or(Sent::No, |l| l.chosen.sent_after(c));
+                    saved["effects"][id] = Chosen::record(c, light.is_some_and(|l| l.family.is_held(c)), sent);
+                }
                 None => {
                     if let Some(all) = saved["effects"].as_object_mut() {
                         all.remove(id);
@@ -270,12 +273,10 @@ impl House {
             self.revision += 1;
             let _ = self.apply(engine);
         }
-        for (id, follows, new_choice, new_hold) in planned {
+        for (id, follows, choice) in planned {
             let Some(light) = self.lights.iter_mut().find(|l| l.family.id == id) else { continue };
-            let same_effect = light.chosen.choice == new_choice;
-            (light.chosen.choice, light.chosen.hold) = (new_choice.clone(), new_hold);
+            light.choose(choice);
             if follows {
-                light.chosen.pending = false;
                 continue;
             }
             (light.wanted, light.free) = (false, false);
@@ -285,18 +286,6 @@ impl House {
                 light.there = light.state.online;
                 (light.leaving, light.state) = (Some(runner), State::default());
                 self.log.write("light", json!({"id": id, "released": true}));
-            }
-            if let Some(choice) = new_choice {
-                // never write a light's memory when the effect is the one it already has
-                if !same_effect {
-                    if let Some(own) = light.chosen.runner.as_ref().filter(|_| light.leaving.is_none()) {
-                        own.play(choice);
-                    } else {
-                        light.chosen.pending = true;
-                    }
-                }
-            } else {
-                light.chosen.pending = false;
             }
         }
         Ok(Answer::Ready(json!({"accepted": true})))

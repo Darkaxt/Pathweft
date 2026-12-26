@@ -167,7 +167,7 @@ struct Held {
 impl Held {
     /// `chosen`: its own effect, as it is stored.
     fn new(family: Family, chosen: Option<&Value>) -> Self {
-        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family.id)).unwrap_or_default();
+        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family)).unwrap_or_default();
         Self {
             family,
             runner: None,
@@ -428,7 +428,7 @@ impl House {
                 } else {
                     Override::None
                 };
-                light.keep_own(now, override_, &self.log);
+                light.keep_own(now, override_, &mut self.store, &self.log);
                 continue;
             }
             if light.runner.is_none() && light.may_start(&*self.claim) {

@@ -3,10 +3,12 @@
 use super::{Answer, Held, House, FORGOTTEN, PART};
 use crate::{
     config::{read_map, refused, Settings},
-    devices::effect::{Choice, Effect, LEDS, STORED},
+    devices::effect::{Choice, Effect, STORED},
     engine::Engine,
+    lights::Family,
     log::Log,
     runner::{Override, Runner, State},
+    store::Store,
 };
 use serde_json::{json, Value};
 use std::{
@@ -15,6 +17,16 @@ use std::{
     time::Instant,
 };
 
+/// Whether the light was given its effect. One that it stores is written once and never blindly again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Sent {
+    #[default]
+    No,
+    /// Handed over. When this is found at the start, nobody knows whether the light has it.
+    Begun,
+    Yes,
+}
+
 /// What was chosen for a light that does not follow the screen.
 #[derive(Default)]
 pub(super) struct Chosen {
@@ -22,24 +34,56 @@ pub(super) struct Chosen {
     pub(super) choice: Option<Choice>,
     /// The light shows it only as long as it is held.
     pub(super) hold: bool,
-    /// A new effect was chosen (from a followed light or a profile) and waits to be sent once the light is free.
+    /// A new effect waits to be sent: until the light is there, may be lit and does not follow the screen.
     pub(super) pending: bool,
+    /// Only for what the light stores; it is in the settings too.
+    pub(super) sent: Sent,
+    /// The runner has it and has not said yet how it went.
+    underway: bool,
+    /// Why it was not sent, or could not be noted.
+    error: Option<String>,
     pub(super) asked: Option<Instant>,
 }
 
 impl Chosen {
     /// `of`: as stored under `saved["effects"][id]`. `light`: before "v": 2 a mouse had three speeds, which are 1, 63 and 100 of now.
-    pub(super) fn read(of: &Value, light: &str) -> Self {
+    pub(super) fn read(of: &Value, family: &Family) -> Self {
         let mut choice = Choice::read(&of["choice"]).ok();
-        if let Some(c) = choice.as_mut().filter(|_| of["v"] != 2 && light == "logitech") {
+        if let Some(c) = choice.as_mut().filter(|_| of["v"] != 2 && family.id == "logitech") {
             c.speed = match c.speed {
                 0 | 2 => 63,
                 1 => 1,
                 _ => 100,
             };
         }
-        let hold = choice.as_ref().is_some_and(|c| c.id == LEDS || of["hold"] == true);
-        Self { hold, choice, ..Self::default() }
+        let hold = choice.as_ref().is_some_and(|c| family.is_held(c));
+        let sent = match of["sent"].as_str() {
+            Some("no") => Sent::No,
+            Some("begun") => Sent::Begun,
+            // before this was noted, it was sent at once
+            _ => Sent::Yes,
+        };
+        Self { hold, pending: choice.is_some() && sent == Sent::No, sent, choice, ..Self::default() }
+    }
+
+    /// As `read` finds it again.
+    pub(super) fn record(choice: &Choice, hold: bool, sent: Sent) -> Value {
+        let sent = match sent {
+            Sent::No => "no",
+            Sent::Begun => "begun",
+            Sent::Yes => "yes",
+        };
+        json!({"choice": choice.json(), "hold": hold, "v": 2, "sent": sent})
+    }
+
+    /// Whether the light has this already, or is being given it.
+    fn has(&self, choice: &Choice) -> bool {
+        self.choice.as_ref() == Some(choice) && (self.hold || self.underway || self.sent == Sent::Yes)
+    }
+
+    /// What `Held::choose` will make of it, to be stored before.
+    pub(super) fn sent_after(&self, choice: &Choice) -> Sent {
+        if self.has(choice) { self.sent } else { Sent::No }
     }
 
     pub(super) fn json(&self) -> Value {
@@ -57,7 +101,11 @@ impl Chosen {
     }
 
     pub(super) fn fault(&self) -> Option<String> {
-        self.runner.as_ref().and_then(|r| r.own_effects().fault)
+        let unknown = !self.hold && !self.underway && self.sent == Sent::Begun;
+        self.error
+            .clone()
+            .or_else(|| self.runner.as_ref().and_then(|r| r.own_effects().fault))
+            .or_else(|| unknown.then(|| "It is not known whether the light has this effect. Choose it again to send it.".to_owned()))
     }
 }
 
@@ -65,10 +113,7 @@ impl Held {
     /// Whether a light that is to follow the screen may be opened now. One that Pathweft drives too is given up by it first; `claim`
     /// asks for that, again and again until it is said to be free.
     pub(super) fn may_start(&mut self, claim: &dyn Fn()) -> bool {
-        if let Some(own) = self.chosen.runner.take() {
-            own.stop();
-            self.leaving = Some(own);
-        }
+        self.close_own();
         self.wanted = true;
         if self.family.shared && !self.free {
             claim();
@@ -84,20 +129,85 @@ impl Held {
         own || follows == Some(true) || self.runner.is_some() && (follows.is_some() || self.state.online)
     }
 
+    fn close_own(&mut self) {
+        if let Some(own) = self.chosen.runner.take() {
+            own.stop();
+            self.leaving = Some(own);
+        }
+        self.chosen.underway = false;
+    }
+
+    /// Another effect, or none. The one the light has already is not sent again.
+    pub(super) fn choose(&mut self, choice: Option<Choice>) {
+        if !choice.as_ref().is_some_and(|c| self.chosen.has(c)) {
+            self.choose_again(choice);
+        }
+    }
+
+    /// As `choose`, but it is sent in any case. Nothing older that still waits is shown any more.
+    pub(super) fn choose_again(&mut self, choice: Option<Choice>) {
+        match &self.chosen.runner {
+            Some(own) if choice.is_some() => own.retire(),
+            // a light that was held is released by this
+            _ => self.close_own(),
+        }
+        let c = &mut self.chosen;
+        (c.hold, c.pending) = (choice.as_ref().is_some_and(|c| self.family.is_held(c)), choice.is_some());
+        (c.choice, c.sent, c.underway, c.error) = (choice, Sent::No, false, None);
+    }
+
+    /// False: it could not be stored, and `fault` says why.
+    fn note(&mut self, sent: Sent, store: &mut Store) -> bool {
+        let Some(choice) = &self.chosen.choice else { return false };
+        let mut saved = store.get(PART).cloned().unwrap_or(json!({}));
+        saved["effects"][&self.family.id] = Chosen::record(choice, self.chosen.hold, sent);
+        self.chosen.sent = sent;
+        self.chosen.error = store.set(PART, saved).err().map(|e| e.to_string());
+        self.chosen.error.is_none()
+    }
+
+    /// Gives the runner what waits, and notes what became of it.
+    fn hand_over(&mut self, own: &Runner, override_: Override, store: &mut Store) {
+        let now = own.own_effects();
+        if self.chosen.underway && !now.busy {
+            self.chosen.underway = false;
+            match now.fault {
+                None => _ = self.note(Sent::Yes, store),
+                fault => self.chosen.error = fault,
+            }
+        } else if self.chosen.underway && own.take_back() {
+            (self.chosen.underway, self.chosen.pending) = (false, true);
+            self.note(Sent::No, store);
+        }
+        let Some(choice) = self.chosen.choice.clone().filter(|_| self.chosen.pending) else { return };
+        if self.chosen.hold {
+            self.chosen.pending = false;
+            own.play(choice);
+        } else if override_ == Override::None && now.effects.is_some() && own.state().online {
+            self.chosen.pending = false;
+            // noted first: if we end in the middle of it, it is not written a second time
+            if self.note(Sent::Begun, store) {
+                self.chosen.underway = true;
+                own.play(choice);
+            } else {
+                self.chosen.sent = Sent::No;
+            }
+        }
+    }
+
     /// For a light that does not follow the screen: it is open while its effects are looked at, one has to be held or sent,
     /// or an override (dark-together / identify) is active.
-    pub(super) fn keep_own(&mut self, now: Instant, override_: Override, log: &Log) {
-        let looked_at = self.chosen.asked.is_some_and(|at| now.saturating_duration_since(at) < FORGOTTEN);
-        let busy = self.chosen.runner.as_ref().is_some_and(|r| r.own_effects().busy);
-        let needed = !self.family.shared && (override_ != Override::None || self.family.effects && (looked_at || self.chosen.hold || self.chosen.pending || busy));
-        match &self.chosen.runner {
+    pub(super) fn keep_own(&mut self, now: Instant, override_: Override, store: &mut Store, log: &Log) {
+        let own = self.chosen.runner.clone();
+        if let Some(own) = &own {
+            own.set_override(override_);
+            self.hand_over(own, override_, store);
+        }
+        let c = &self.chosen;
+        let looked_at = c.asked.is_some_and(|at| now.saturating_duration_since(at) < FORGOTTEN);
+        let needed = !self.family.shared && (override_ != Override::None || self.family.effects && (looked_at || c.hold || c.pending || c.underway));
+        match own {
             Some(own) => {
-                own.set_override(override_);
-                if std::mem::take(&mut self.chosen.pending) {
-                    if let Some(choice) = self.chosen.choice.clone() {
-                        own.play(choice);
-                    }
-                }
                 if own.attempts() > 0 {
                     self.there = own.state().online;
                 }
@@ -112,13 +222,13 @@ impl Held {
                     self.effects = Some(effects);
                 }
                 if !needed {
-                    own.stop();
-                    self.leaving = self.chosen.runner.take();
+                    self.close_own();
                 }
             }
             None if needed && self.leaving.is_none() => {
-                let held = self.chosen.choice.clone().filter(|_| self.chosen.hold || self.chosen.pending);
-                self.chosen.pending = false;
+                // what the light stores waits until it is known to be there
+                let held = self.chosen.choice.clone().filter(|_| self.chosen.hold);
+                self.chosen.pending &= !self.chosen.hold;
                 match Runner::own(&self.family.id, (self.family.open)(), self.family.times.clone(), held, override_) {
                     Ok(own) => self.chosen.runner = Some(Arc::new(own)),
                     Err(e) => log.write("light", json!({"id": self.family.id, "error": e.to_string()})),
@@ -146,7 +256,8 @@ impl House {
             self.store.set(PART, saved)?;
         }
         if let Some(light) = self.lights.iter_mut().find(|l| l.family.id == id) {
-            (light.chosen.choice, light.chosen.hold, light.chosen.pending, light.chosen.asked) = (None, false, false, None);
+            light.choose(None);
+            light.chosen.asked = None;
         }
         Ok(Answer::Ready(json!({"accepted": true})))
     }
@@ -168,18 +279,16 @@ impl House {
         }
         let light = self.lights.iter_mut().find(|l| l.family.id == id).unwrap();
         light.chosen.asked = Some(now);
-        let own = light.chosen.runner.clone().filter(|r| r.state().online);
-        let known = own.as_ref().and_then(|r| r.own_effects().effects);
-        let (Some(own), Some(known)) = (own, known) else { return Err(refused("the light is not there")) };
+        let known = light.chosen.runner.as_ref().filter(|r| r.state().online).and_then(|r| r.own_effects().effects);
+        let Some(known) = known else { return Err(refused("the light is not there")) };
         let choice = Choice::read(&request["effect"])?.fitted(&known)?;
-        let hold = choice.id == LEDS || light.family.holds && choice.id != STORED;
+        let record = Chosen::record(&choice, light.family.is_held(&choice), Sent::No);
         let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
-        saved["effects"][&id] = json!({"choice": choice.json(), "hold": hold, "v": 2});
+        saved["effects"][&id] = record;
         self.save_plans_into(&mut saved);
         self.store.set(PART, saved)?;
         let light = self.lights.iter_mut().find(|l| l.family.id == id).unwrap();
-        (light.chosen.choice, light.chosen.hold, light.chosen.pending) = (Some(choice.clone()), hold, false);
-        own.play(choice);
+        light.choose_again(Some(choice));
         self.hardware_query(&id, false, now)
     }
 
@@ -219,23 +328,23 @@ impl House {
             "effects": effects,
             "chosen": light.chosen.json(),
             "busy": own.busy || light.chosen.pending,
-            "error": own.fault.or(state.fault),
+            "error": light.chosen.fault().or(state.fault),
         })))
     }
 
     /// Switches a followed light off in the map and chooses its effect in one atomic step.
     fn hardware_from_followed(&mut self, id: &str, effect: &Value, engine: &mut Engine, now: Instant) -> io::Result<Answer> {
-        let (online, known, holds) = {
+        let (online, known) = {
             let light = self.lights.iter().find(|l| l.family.id == id).unwrap();
             let online = light.runner.as_ref().is_some_and(|r| r.state().online);
             let known = light.runner.as_ref().and_then(|r| r.own_effects().effects).or_else(|| light.effects.clone());
-            (online, known, light.family.holds)
+            (online, known)
         };
         let Some(known) = known.filter(|_| online) else {
             return Err(refused("the light is not there"));
         };
         let choice = Choice::read(effect)?.fitted(&known)?;
-        let hold = choice.id == LEDS || holds && choice.id != STORED;
+        let record = Chosen::record(&choice, self.light(id).is_some_and(|l| l.family.is_held(&choice)), Sent::No);
         let mut next_map = self.map.clone();
         if let Some(entry) = next_map.iter_mut().find(|e| e["id"] == id) {
             entry["enabled"] = json!(false);
@@ -244,7 +353,7 @@ impl House {
         Settings::read(&json!(self.settings))?;
         let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
         saved["layout"] = json!(next_map);
-        saved["effects"][id] = json!({"choice": choice.json(), "hold": hold, "v": 2});
+        saved["effects"][id] = record;
         self.save_plans_into(&mut saved);
         self.store.set(PART, saved)?;
         self.map = next_map;
@@ -259,7 +368,8 @@ impl House {
             (light.leaving, light.state) = (Some(runner), State::default());
             self.log.write("light", json!({"id": id, "released": true}));
         }
-        (light.chosen.choice, light.chosen.hold, light.chosen.pending, light.chosen.asked) = (Some(choice), hold, true, Some(now));
+        light.choose_again(Some(choice));
+        light.chosen.asked = Some(now);
         let effects = light.effects.as_ref().map(|all| all.iter().map(Effect::json).collect::<Vec<_>>());
         Ok(Answer::Ready(json!({
             "online": light.there,

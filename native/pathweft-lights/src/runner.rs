@@ -134,6 +134,21 @@ impl Runner {
         self.tell(|w| (w.own.play, w.own.busy, w.own.fault) = (Some(choice), true, None));
     }
 
+    /// Forgets what was to be shown. What the light is showing now stays until it is given something else.
+    pub fn retire(&self) {
+        self.tell(|w| (w.own.play, w.own.busy, w.own.fault) = (None, false, None));
+    }
+
+    /// Takes back what a light that is away was never given. False: it was given it, or may be given it any moment.
+    pub fn take_back(&self) -> bool {
+        let mut wish = self.shared.lock();
+        let so = !wish.state.online && wish.own.busy;
+        if so {
+            (wish.own.play, wish.own.busy) = (None, false);
+        }
+        so
+    }
+
     pub fn set_override(&self, override_: Override) {
         self.tell(|w| w.override_ = override_);
     }

@@ -3,7 +3,7 @@ use crate::{
     config::refused,
     devices::{
         corsair::{self, K95},
-        effect::{Choice, Effect},
+        effect::{Choice, Effect, LEDS, STORED},
         govee::{self, Found, Govee},
         logitech::{self, Mouse},
         nanoleaf::{self, Nanoleaf, Own},
@@ -273,6 +273,13 @@ pub struct Family {
     pub shared: bool,
     /// Whether it is there, without opening it. `None`: that cannot be told.
     pub there: Box<dyn Fn() -> Option<bool> + Send>,
+}
+
+impl Family {
+    /// Whether the light shows this only as long as we hold it. Everything else goes into its memory.
+    pub fn is_held(&self, choice: &Choice) -> bool {
+        choice.id == LEDS || self.holds && choice.id != STORED
+    }
 }
 
 /// One light of each kind that is connected by USB. The ids are what the light map and the levels know them by.

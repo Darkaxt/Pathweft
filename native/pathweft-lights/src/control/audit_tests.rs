@@ -1,0 +1,206 @@
+//! What an audit found: effects that are sent once and only once, profiles, darkness, identify and tests that belong to a page.
+use super::parity::{bench_with_lamp, flash_family, set_follow};
+use super::*;
+
+type Played = Arc<Mutex<Vec<(String, u8)>>>;
+
+const LAMP: usize = 2;
+const UNKNOWN: &str = "It is not known whether the light has this effect. Choose it again to send it.";
+
+fn wave() -> Value {
+    json!({"id": "wave", "speed": 2, "brightness": 100, "colours": ["112233"]})
+}
+
+/// Also when it follows the screen no more: its place in the map is the second.
+fn lamp(enabled: bool, effect: Value) -> Value {
+    json!({"enabled": enabled, "groups": {}, "effect": effect})
+}
+
+/// The lamp's effects are known, and it does not follow the screen.
+fn left_alone(name: &str, holds: bool) -> (Bench, Arc<AtomicBool>, Played) {
+    let (mut b, there, played) = bench_with_lamp(name, holds, 3);
+    b.until("its effects are known", |b| b.look_at_lamp()["effects"].is_array());
+    set_follow(&mut b, 1, false);
+    b.until("it is let go of", |b| b.heard("lamp release") == 1 && b.house.lights[LAMP].leaving.is_none());
+    (b, there, played)
+}
+
+impl Bench {
+    fn look_at_lamp(&mut self) -> Value {
+        self.ask(json!({"command": "hardware", "device": "lamp"})).unwrap()
+    }
+
+    fn choose_for_lamp(&mut self) {
+        self.until("it is opened", |b| b.look_at_lamp()["online"] == true);
+        self.ask(json!({"command": "hardware", "device": "lamp", "effect": wave()})).unwrap();
+    }
+
+    fn profile(&mut self, name: &str, lamp: Value) {
+        let mut saved = self.house.store.get(PART).unwrap().clone();
+        let mut all = saved["profiles"].as_array().cloned().unwrap_or_default();
+        all.push(json!({"name": name, "lights": {"lamp": lamp}}));
+        saved["profiles"] = json!(all);
+        self.house.store.set(PART, saved).unwrap();
+    }
+
+    fn load(&mut self, name: &str) -> io::Result<Value> {
+        self.ask(json!({"command": "hardware", "action": "profile_load", "name": name}))
+    }
+
+    fn stored(&self) -> Value {
+        self.scratch.store().get(PART).unwrap()["effects"]["lamp"].clone()
+    }
+
+    /// Long enough for a light's own thread to do what it was told.
+    fn go_on(&mut self) {
+        for _ in 0..40 {
+            self.step();
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// The engine is started again, with the lamp.
+    fn again(&self, there: &Arc<AtomicBool>, played: &Played) -> Bench {
+        let mut next = open(&self.scratch, &self.world, &self.strip, None).unwrap();
+        next.house.lights.push(Held::new(flash_family("lamp", false, 3, &next.told, there, played), Some(&self.stored())));
+        next
+    }
+}
+
+fn come_back(b: &mut Bench, there: &Arc<AtomicBool>) {
+    there.store(true, SeqCst);
+    b.signals.devices_changed();
+}
+
+#[test]
+fn a_profile_without_an_effect_takes_back_what_the_one_before_wanted() {
+    for (name, holds) in [("audit-two-profiles", false), ("audit-two-profiles-held", true)] {
+        let (mut b, there, played) = left_alone(name, holds);
+        b.profile("A", lamp(false, wave()));
+        b.profile("none", lamp(false, Value::Null));
+        there.store(false, SeqCst);
+        b.load("A").unwrap();
+        b.until("it is looked for", |b| b.house.lights[LAMP].chosen.runner.as_ref().is_some_and(|r| r.attempts() > 0));
+        b.load("none").unwrap();
+        b.step();
+        come_back(&mut b, &there);
+        b.until("it is there", |b| b.look_at_lamp()["online"] == true);
+        b.go_on();
+        assert!(played.lock().unwrap().is_empty(), "{:?}", played.lock().unwrap());
+    }
+}
+
+#[test]
+fn a_held_effect_ends_with_a_profile_without_one() {
+    let (mut b, _, _) = left_alone("audit-held-ends", true);
+    b.profile("none", lamp(false, Value::Null));
+    b.choose_for_lamp();
+    b.until("it is shown", |b| b.heard("lamp play wave") == 1);
+    b.load("none").unwrap();
+    b.until("it is let go of", |b| b.heard("lamp release") == 2);
+}
+
+#[test]
+fn an_effect_that_was_not_sent_is_sent_once_after_a_restart() {
+    let (mut b, there, played) = left_alone("audit-restart", false);
+    b.profile("A", lamp(false, wave()));
+    there.store(false, SeqCst);
+    b.load("A").unwrap();
+    b.go_on();
+    b.house.end(&mut b.engine);
+
+    let mut b2 = b.again(&there, &played);
+    b2.go_on();
+    assert!(played.lock().unwrap().is_empty(), "still away");
+    come_back(&mut b2, &there);
+    b2.until("it is sent", |b| b.heard("lamp play wave") == 1);
+    b2.until("that is noted", |b| b.stored()["sent"] == "yes");
+    b2.go_on();
+    b2.load("A").unwrap();
+    b2.go_on();
+    b2.house.end(&mut b2.engine);
+
+    let mut b3 = b2.again(&there, &played);
+    b3.until("it is there", |b| b.look_at_lamp()["online"] == true);
+    b3.go_on();
+    assert_eq!((played.lock().unwrap().len(), &b3.look_at_lamp()["error"]), (1, &Value::Null));
+}
+
+#[test]
+fn an_effect_that_may_have_been_sent_is_said_and_not_sent_again_by_itself() {
+    let (mut b, there, played) = left_alone("audit-begun", false);
+    let mut choice = wave();
+    (choice["leds"], choice["direction"]) = (json!([]), json!(""));
+    let begun = json!({"choice": choice, "hold": false, "v": 2, "sent": "begun"});
+    b.house.lights[LAMP] = Held::new(flash_family("lamp", false, 3, &b.told, &there, &played), Some(&begun));
+    b.until("it is there", |b| b.look_at_lamp()["online"] == true);
+    b.go_on();
+    assert!(played.lock().unwrap().is_empty());
+    assert_eq!((&b.look_at_lamp()["error"], &b.see()["lights"][LAMP]["error"]), (&json!(UNKNOWN), &json!(UNKNOWN)));
+    b.choose_for_lamp();
+    b.until("it is sent", |b| b.heard("lamp play wave") == 1);
+    b.until("that is noted", |b| b.look_at_lamp()["error"].is_null() && b.stored()["sent"] == "yes");
+    // chosen by hand it is always sent
+    b.choose_for_lamp();
+    b.until("it is sent again", |b| b.heard("lamp play wave") == 2);
+}
+
+#[test]
+fn an_effect_waits_unsent_until_the_dark_is_over() {
+    let (mut b, _, played) = left_alone("audit-dark-waits", false);
+    b.signals.locked.store(true, SeqCst);
+    b.choose_for_lamp();
+    b.until("it is dark", |b| b.heard("lamp 0,0,0") == 1);
+    b.go_on();
+    assert!(played.lock().unwrap().is_empty() && b.look_at_lamp()["busy"] == true);
+    assert_eq!(b.stored()["sent"], "no");
+    b.signals.locked.store(false, SeqCst);
+    b.signals.look_again();
+    b.until("it is sent", |b| b.heard("lamp play wave") == 1);
+    b.until("that is noted", |b| b.stored()["sent"] == "yes");
+}
+
+#[test]
+fn an_effect_that_cannot_be_noted_is_not_sent() {
+    let (mut b, _, played) = left_alone("audit-not-noted", false);
+    b.signals.locked.store(true, SeqCst);
+    b.choose_for_lamp();
+    b.until("it is dark", |b| b.heard("lamp 0,0,0") == 1);
+    std::fs::write(b.scratch.0.join("lights.json"), b"{}").unwrap();
+    b.signals.locked.store(false, SeqCst);
+    b.signals.look_again();
+    b.until("it is said", |b| b.look_at_lamp()["error"].as_str().is_some_and(|e| e.contains("changed by another program")));
+    b.go_on();
+    assert!(played.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_light_that_follows_the_screen_gets_its_unsent_effect_afterwards() {
+    let (mut b, there, played) = left_alone("audit-follows-first", false);
+    b.profile("A", lamp(false, wave()));
+    there.store(false, SeqCst);
+    b.load("A").unwrap();
+    b.go_on();
+    set_follow(&mut b, 1, true);
+    come_back(&mut b, &there);
+    b.until("it follows", |b| b.heard("lamp start") == 2);
+    b.go_on();
+    assert!(played.lock().unwrap().is_empty());
+    set_follow(&mut b, 1, false);
+    b.until("it is sent", |b| b.heard("lamp play wave") == 1);
+}
+
+#[test]
+fn pathwefts_own_effect_ends_what_still_waits() {
+    let (mut b, there, played) = left_alone("audit-let-go", false);
+    b.profile("A", lamp(false, wave()));
+    there.store(false, SeqCst);
+    b.load("A").unwrap();
+    b.until("it is looked for", |b| b.house.lights[LAMP].chosen.runner.as_ref().is_some_and(|r| r.attempts() > 0));
+    b.ask(json!({"command": "hardware", "action": "let_go", "device": "lamp"})).unwrap();
+    b.until("it is free", |b| b.see()["lights"][LAMP]["held"] == false);
+    come_back(&mut b, &there);
+    b.until("it is there", |b| b.look_at_lamp()["online"] == true);
+    b.go_on();
+    assert!(played.lock().unwrap().is_empty() && b.stored().is_null());
+}
