@@ -536,6 +536,7 @@ async fn run_service(profile: PathBuf) -> i32 {
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    links::filter_session(&downloads_dir);
     let engine_handle = tokio::spawn(async move { App::new().run(cli).await });
 
     if !wait_for_rpc_ready(&rpc, &engine_handle).await {

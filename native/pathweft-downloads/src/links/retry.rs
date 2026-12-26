@@ -389,6 +389,31 @@ mod tests {
     }
 
     #[test]
+    fn host_with_silent_payload_ends_after_out_of_reach_handovers() {
+        let dir = std::env::temp_dir().join(format!("pathweft-retry-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
+        let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
+        let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
+        let links = Links::new(rpc, clients, settings, &dir, Default::default());
+        let mut h: Handed = serde_json::from_value(json!({
+            "source": { "kind": "host", "host": "example", "page": "https://a.example/file" }
+        })).unwrap();
+        let silent = row(SILENT.0, SILENT.1, "0");
+        for n in 0..OUT_OF_REACH {
+            assert_eq!(way(&h, &silent), Way::Later("a.example did not answer in time".into(), false), "try {n}");
+            let next = h.waits(0, "silent".into(), false);
+            let job = job_for(format!("job-{n}"), h, 0, Path::new("out"), "f.zip", Map::new(), next);
+            let gid = format!("gid-{n}");
+            links.handed(&job, gid.clone());
+            h = links.store().downloads.remove(&gid).unwrap();
+            assert_eq!(h.silent, n + 1);
+        }
+        assert_eq!(way(&h, &silent), Way::Stays);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_address_with_a_sign_in_is_not_written_down() {
         assert!(can_wait(&row(BUSY.0, BUSY.1, "0")));
         for address in ["https://me:secret@a.example/f.zip", "ftp://me@a.example/f.zip"] {

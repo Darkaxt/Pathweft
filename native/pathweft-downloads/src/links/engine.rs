@@ -186,12 +186,12 @@ impl From<String> for NotGiven {
 fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
     if why.out_of_reach {
         // DL-36: a name without an address ends a mirror for good.
-        let ends = j.silent >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
+        let ends = j.no_link >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
         why.retry = (!ends).then(|| retry::wait(j.busy));
         j.busy += 1;
-        j.silent += 1;
+        j.no_link += 1;
     } else {
-        j.silent = 0;
+        j.no_link = 0;
     }
     if j.mirrors.several() {
         return j.next_mirror(why);
@@ -283,7 +283,7 @@ impl Links {
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: if matches!(source, Source::Direct { .. }) { job.silent } else { 0 }, renewing: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: job.silent, renewing: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
             s.note_moved(&job.id, &gid);
             self.programs.moved(&job.id, &gid);
         }
@@ -689,7 +689,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -701,7 +701,7 @@ impl Job {
         self.restart_416_used = false;
         self.failure_episode.clear();
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
-        (self.after, self.tries, self.busy, self.silent, self.since) = (0, 0, 0, 0, now());
+        (self.after, self.tries, self.busy, self.silent, self.no_link, self.since) = (0, 0, 0, 0, 0, now());
         self.unresolved.clear();
         self.note.clear();
         if self.mirrors.several() {
@@ -831,7 +831,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -881,12 +881,12 @@ mod tests {
         for _ in 0..OUT_OF_REACH {
             not_given(&mut j, silent(), true);
         }
-        assert!(j.step == Step::Waiting && j.silent == OUT_OF_REACH);
+        assert!(j.step == Step::Waiting && j.no_link == OUT_OF_REACH);
         // An answer, whatever it says, starts the count over.
         not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), ..Default::default() }, true);
         not_given(&mut j, silent(), true);
-        assert!(j.step == Step::Waiting && j.silent == 1);
-        j.silent = OUT_OF_REACH;
+        assert!(j.step == Step::Waiting && j.no_link == 1);
+        j.no_link = OUT_OF_REACH;
         not_given(&mut j, silent(), true);
         assert!(j.step == Step::Failed);
     }
