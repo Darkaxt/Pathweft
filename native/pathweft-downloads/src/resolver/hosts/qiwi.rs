@@ -78,7 +78,7 @@ mod tests {
             ("https://qiwi.gg/file/abc-1", 200, r#"<h1 class="page_TextHeading_x">pack.zip</h1><button>Download 1.50 MB</button>"#),
             ("https://qiwi.gg/file/gone", 404, ""),
         ]);
-        assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap(), Listing::labeled_file("https://qiwi.gg/file/abc-1", Some("pack.zip".into()), Some((1_572_864, true))));
+        assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap(), Listing::labeled_file("https://qiwi.gg/file/abc-1", Some("pack.zip".into()), Some((1_572_864, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 2 })))));
         assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/gone").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Qiwi.direct(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://spyderrock.com/abc-1.zip", Some(1)));

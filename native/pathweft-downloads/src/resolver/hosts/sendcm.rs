@@ -93,7 +93,7 @@ mod tests {
             ("https://send.now/pw1234567890", 200, "<input placeholder=\"Enter File Password\">"),
         ])
         .with_header("https://send.now/abc123def456", "location", "https://s1.send.now/d/tok/pack.rar");
-        assert_eq!(SendCm.list(&web, &Url::parse("https://send.cm/abc123def456").unwrap(), None).await.unwrap(), Listing::labeled_file("https://send.now/abc123def456", Some("pack.rar".into()), Some((4 * 1024 * 1024, true))));
+        assert_eq!(SendCm.list(&web, &Url::parse("https://send.cm/abc123def456").unwrap(), None).await.unwrap(), Listing::labeled_file("https://send.now/abc123def456", Some("pack.rar".into()), Some((4 * 1024 * 1024, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 0 })))));
         assert_eq!(SendCm.list(&web, &Url::parse("https://send.now/000000000000").unwrap(), None).await, Err(Refusal::Gone));
         assert_eq!(SendCm.direct(&web, &Url::parse("https://send.now/pw1234567890").unwrap(), None).await, Err(Refusal::Password));
         let dl = SendCm.direct(&web, &Url::parse("https://send.now/abc123def456").unwrap(), None).await.unwrap();
