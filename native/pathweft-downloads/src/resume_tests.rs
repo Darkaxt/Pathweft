@@ -160,13 +160,14 @@ async fn reserved_space_is_not_a_finished_file() {
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
-/// DL-37: the next mirror's file has another size than what is there, or the same.
+/// DL-37: the next mirror's file has another size than what is there, or the same. An address that works for one
+/// request (HOST-13) is not asked twice: the engine starts from nothing and leaves the new address to the service.
 #[tokio::test]
 async fn a_mirror_goes_on_only_with_the_same_file() {
     ready();
     let whole: &'static [u8] = (0..40_000u32).map(|n| (n % 251) as u8).collect::<Vec<_>>().leak();
-    for total in [60_000usize, 40_000] {
-        let s = Scratch::new(&format!("mirror-{total}"));
+    for (total, one_use) in [(60_000usize, false), (60_000, true), (40_000, true)] {
+        let s = Scratch::new(&format!("mirror-{total}-{one_use}"));
         let file = s.0.join("file.rar");
         let mut had = whole[..20_000].to_vec();
         had.resize(total, 0);
@@ -175,11 +176,22 @@ async fn a_mirror_goes_on_only_with_the_same_file() {
         c.record_completed_prefix(20_000);
         c.save().await.unwrap();
         let (address, asked) = site_of(whole).await;
-        download(&s.0, &address, None).await;
-        assert!(std::fs::read(&file).unwrap() == whole, "{total}: the file is not the site's");
+        // A size known before skips HEAD, so the first request is the download's own.
+        let (mut command, group) = command(&address, &DownloadOptions { use_head: !one_use, ..options(&s.0) }, Some((20_000, total as u64)));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.expect("no answer");
+        let handed_back = one_use && total != whole.len();
+        if handed_back {
+            assert!(result.unwrap_err().to_string().contains("HTTP error: 416"));
+            assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+            assert!(!ControlFile::control_path_for(&file).exists(), "the other file's checkpoint is still there");
+            assert_eq!(group.read().unwrap().completed_length(), 0);
+        } else {
+            result.expect("the download fails");
+            assert!(std::fs::read(&file).unwrap() == whole, "{total}: the file is not the site's");
+        }
         let asked = asked.lock().unwrap();
         assert!(asked[0].is_some_and(|n| n > 0), "it did not try to go on");
-        assert_eq!(asked[1..], if total == whole.len() { vec![] } else { vec![None] });
+        assert_eq!(asked[1..], if total == whole.len() || handed_back { vec![] } else { vec![None] });
     }
 }
 
