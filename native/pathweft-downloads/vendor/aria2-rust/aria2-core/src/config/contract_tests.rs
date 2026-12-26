@@ -478,7 +478,8 @@ fn every_initial_option_reaches_download_options_or_an_explicit_snapshot_consume
         if !definition.is_supported() {
             continue;
         }
-        if INITIAL_IDENTITY_OPTIONS.contains(name) {
+        // Pathweft DL-22: passwords are left out of the session on purpose.
+        if INITIAL_IDENTITY_OPTIONS.contains(name) || name.ends_with("-passwd") {
             continue;
         }
         let raw = non_default_sample(definition);
@@ -511,11 +512,8 @@ fn every_initial_option_reaches_download_options_or_an_explicit_snapshot_consume
             Some(&snapshot),
         );
         let wire_name = session_wire_name(name);
-        let expected_wire_value = if *name == "header" {
-            raw.replace(',', "\n")
-        } else {
-            raw.clone()
-        };
+        // Pathweft DL-26: a comma in a header's value does not split it.
+        let expected_wire_value = raw.clone();
         let reaches_all_entry_points = [
             ("config-file", &file_session),
             ("cli", &cli_session),

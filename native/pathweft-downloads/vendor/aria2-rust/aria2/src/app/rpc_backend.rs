@@ -217,6 +217,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_chosen_id_is_taken_once() {
+        let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+        let backend = CoreRpcBackend::new(
+            Arc::new(RequestGroupMan::new()),
+            sender,
+            Arc::new(RwLock::new(ConfigManager::new())),
+            None,
+            "test",
+        );
+        let add = |gid: &str| {
+            backend.add_uri(
+                vec!["http://a.example/f".into()],
+                HashMap::from([("gid".to_string(), serde_json::json!(gid))]),
+                None,
+            )
+        };
+        let chosen = "0000abcdef012345";
+        assert!(add(chosen).await.is_ok());
+        let gid = GroupId::from_hex_string(chosen).unwrap();
+        assert!(backend.group_man.find_group(gid).is_some());
+        for refused in [chosen, "12", "not hexadecimal!", "0000000000000000"] {
+            assert!(add(refused).await.is_err(), "{refused}");
+        }
+    }
+
+    #[tokio::test]
     async fn add_uri_options_pass_user_agent_to_download_options() {
         let config = Arc::new(RwLock::new(ConfigManager::new()));
         let (sender, _receiver) = aria2_core::engine::engine_command::channel();

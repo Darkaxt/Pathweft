@@ -335,6 +335,35 @@ impl DownloadCommand {
             }
         }
 
+        // Pathweft HOST-13: without HEAD the name came with the download's own
+        // answer, so the address has been used. What is there under that name
+        // could only go on with a second request: the answer in hand is taken
+        // from its beginning instead.
+        let answered = !options.use_head
+            && prepared_get
+                .as_ref()
+                .is_some_and(|prepared| prepared.response.status().is_success());
+        let finished = resume_state.is_complete
+            && !self.group.recover().is_paused_flag()
+            && !options.allow_overwrite;
+        if answered
+            && !finished
+            && (resume_state.existing_length > 0 || resume_state.control_file.is_some())
+        {
+            info!("The address works for one request, starting over with its answer");
+            if let Err(error) = self.prepare_fresh_download().await {
+                self.release_output_path().await;
+                return Err(error);
+            }
+            resume_state = crate::filesystem::resume_helper::ResumeState {
+                existing_length: 0,
+                control_file: None,
+                start_offset: 0,
+                should_resume: false,
+                is_complete: false,
+            };
+        }
+
         // When resuming from a paused state, never short-circuit as "complete" --
         // the file on disk may be a preallocated sparse file that matches
         // total_length but hasn't actually been fully written. A download that

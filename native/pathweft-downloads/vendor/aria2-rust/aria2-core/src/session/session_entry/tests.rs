@@ -664,9 +664,9 @@ fn test_download_options_to_map_all_fields() {
     );
     assert_eq!(map.get("http-auth-challenge").unwrap(), "true");
     assert_eq!(map.get("http-user").unwrap(), "http-user");
-    assert_eq!(map.get("http-passwd").unwrap(), "http-pass");
     assert_eq!(map.get("ftp-user").unwrap(), "ftp-user");
-    assert_eq!(map.get("ftp-passwd").unwrap(), "ftp-pass");
+    // Pathweft DL-22: the session holds no password.
+    assert!(!map.keys().any(|name| name.ends_with("-passwd")));
     assert_eq!(map.get("no-netrc").unwrap(), "true");
     assert_eq!(map.get("netrc-path").unwrap(), "/tmp/netrc");
     assert_eq!(map.get("conditional-get").unwrap(), "true");

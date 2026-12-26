@@ -195,7 +195,8 @@ impl Api {
                 None => Ok(json!({ "errors": self.links.resume_all().await? })),
             },
             "pathweft.jobs" => {
-                let mut v = self.links.view();
+                let failed = p["failed"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                let mut v = self.links.view(failed).await?;
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
                 Ok(v)
             }

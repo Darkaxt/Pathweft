@@ -2,14 +2,16 @@
 //! JDownloader (https://github.com/mycodedoesnotcompile2/jdownloader_mirror, XFileSharingProBasic), which asks a site that
 //! answered 503 again after a quarter of an hour, however often.
 
-use super::engine::{done, typed_header};
-use super::mirrors::{Mirror, Mirrors, folder_and_name, site_name};
+use super::engine::{done, replacement_status, typed_header};
+use super::mirrors::{Mirror, Mirrors, address_failed, folder_and_name, site_name};
 use super::replacement::Next;
-use super::{Handed, Links, Source, key_of, now};
+use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
+use crate::resolver::text::signed_in;
 use crate::resolver::web::unresolved_name;
 use crate::testing::OVERRIDES;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
@@ -42,87 +44,218 @@ pub(super) fn passing(d: &Value, site: &str) -> Option<(String, bool)> {
     }
 }
 
+/// The words of a row that goes on by itself in a moment.
+const RENEWING: &str = "Getting a fresh link";
+const STARTING: &str = "Starting again";
+pub(super) const ANOTHER: &str = "Going on with another address";
+
+/// What becomes of a failed download, asked by the part that does it and by every list that shows it.
+#[derive(Debug, PartialEq)]
+pub(super) enum Way {
+    /// An address for one request did not go on where the file stopped: once more from the beginning.
+    FromZero,
+    /// It passes: the reason, and whether the site itself answered so.
+    Later(String, bool),
+    NextMirror,
+    /// Its address ran out: a fresh one.
+    Refresh,
+    /// Everything was tried.
+    Over,
+    /// Nothing can be done about this failure by itself.
+    Stays,
+}
+
+pub(super) fn way(h: &Handed, d: &Value) -> Way {
+    if h.settled() || folder_and_name(d).is_none() {
+        return Way::Over;
+    }
+    let had = done(d);
+    let status = replacement_status(d["errorMessage"].as_str().unwrap_or(""));
+    let one_use = h.retry_after_416(status, had);
+    if one_use == Some(true) {
+        return Way::FromZero;
+    }
+    if one_use.is_none() {
+        if let Some((why, answered)) = passing(d, &site_name(&h.source)).filter(|(_, answered)| *answered || h.silence_left(had)) {
+            return Way::Later(why, answered);
+        }
+    }
+    let expired = matches!(status, Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
+    let fresh = expired && one_use.is_none() && h.may_refresh(had);
+    // DL-36: with nothing more to come from this address it is the next one's turn.
+    if h.mirrors.several() && !fresh && (one_use.is_some() || address_failed(d)) {
+        return Way::NextMirror;
+    }
+    match fresh {
+        true => Way::Refresh,
+        _ if one_use.is_some() || !h.may_refresh(had) => Way::Over,
+        _ => Way::Stays,
+    }
+}
+
+/// The addresses of a row of the engine, each once.
+pub(super) fn addresses(d: &Value) -> Vec<&str> {
+    let mut all: Vec<&str> = Vec::new();
+    for u in d["files"][0]["uris"].as_array().into_iter().flatten().filter_map(|u| u["uri"].as_str()) {
+        if !all.contains(&u) {
+            all.push(u);
+        }
+    }
+    all
+}
+
+/// Whether a row the engine had from the start is one that can wait here: one file with addresses that may be written down.
+fn can_wait(d: &Value) -> bool {
+    let from = addresses(d);
+    d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !from.is_empty() && !from.iter().any(|a| signed_in(a))
+}
+
+fn direct(url: &str, referer: Option<String>) -> Source {
+    Source::Direct { url: url.into(), referer, cookie: None }
+}
+
+impl Handed {
+    fn silence_left(&self, had: u64) -> bool {
+        had > self.had || self.silent < OUT_OF_REACH
+    }
+
+    /// Counts this try and says when the next one is.
+    fn waits(&mut self, had: u64, why: String, answered: bool) -> Next {
+        if had > self.had {
+            (self.busy, self.silent) = (0, 0);
+        }
+        let pause = OVERRIDES.busy_wait.filter(|_| answered).unwrap_or_else(|| wait(self.busy));
+        self.busy += 1;
+        self.silent = if answered { 0 } else { self.silent + 1 };
+        if self.mirrors.several() {
+            self.mirrors.later(why, pause, now());
+            return Next::Mirror(self.mirrors.next(now()).unwrap_or(0));
+        }
+        self.note = why;
+        Next::Later(pause)
+    }
+}
+
 impl Links {
-    /// Whether a failed row of the engine is about to wait for its next try: other programs are not told that it failed.
-    pub(super) fn comes_back(&self, d: &Value) -> bool {
+    /// The words for a failed row that goes on by itself; None for one that failed for good. Lists show the first as waiting.
+    pub(super) fn coming_back(&self, s: &Store, d: &Value) -> Option<String> {
         let gid = d["gid"].as_str().unwrap_or("");
-        passing(d, "").is_some() && !self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).contains(gid)
-    }
-
-    fn stays(&self, gid: &str) -> bool {
-        self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).insert(gid.to_string());
-        false
-    }
-
-    /// Puts it back among the waiting ones; false when its failure stays.
-    pub(super) async fn again_later(&self, d: &Value, mut h: Handed) -> bool {
-        let Some((why, answered)) = passing(d, &site_name(&h.source)) else { return false };
-        let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
-        let times = if had > h.had { 0 } else { h.busy };
-        if !answered && times >= OUT_OF_REACH {
-            return self.stays(gid);
+        if s.moving.contains_key(gid) {
+            return Some(STARTING.into());
         }
-        let Some((dir, name)) = folder_and_name(d) else { return self.stays(gid) };
-        h.busy = times + 1;
-        let pause = OVERRIDES.busy_wait.filter(|_| answered).unwrap_or_else(|| wait(times));
-        let next = if h.mirrors.several() {
-            h.mirrors.later(why, pause, now());
-            Next::Mirror(h.mirrors.next(now()).unwrap_or(0))
-        } else {
-            h.note = why;
-            Next::Later(pause)
+        let Some(h) = s.downloads.get(gid) else {
+            let stays = self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).contains(gid);
+            return (!stays && can_wait(d)).then(|| passing(d, &site_name(&direct(addresses(d)[0], None)))).flatten().map(|(why, _)| why);
         };
-        let options = self.kept_options(gid).await;
-        if let Some(kept) = self.store().downloads.get_mut(gid) {
-            *kept = h;
+        if h.renewing {
+            return Some(RENEWING.into());
         }
-        match self.back_to_waiting(gid, had, &dir, &name, options, next).await {
-            Ok(id) if !answered && !self.settings().proxy.enabled => {
-                // DL-32: Pathweft looks the name up in Control D's log and stops the tries when it is blocked.
-                let name = match d["files"][0]["uris"][0]["uri"].as_str().and_then(|u| Url::parse(u).ok()) {
-                    Some(url) => tokio::time::timeout(Duration::from_secs(5), unresolved_name(&url)).await.ok().flatten(),
-                    None => None,
-                };
-                self.edit(&id, |j| j.unresolved = name.unwrap_or_default());
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("{e}"),
+        match way(h, d) {
+            Way::FromZero | Way::Refresh => Some(RENEWING.into()),
+            Way::Later(why, _) => Some(why),
+            Way::NextMirror => h.mirrors.another_open().then(|| ANOTHER.into()),
+            Way::Over | Way::Stays => None,
         }
-        true
     }
 
-    /// The same for a plain link the engine had from the start. True while Byparr has to try it first.
-    pub(super) async fn plain_again_later(&self, d: &Value) -> bool {
+    /// Whether the engine has to be asked about these failed rows: not for those whose end is known.
+    pub(super) fn may_come_back(&self, failed: &[String]) -> bool {
+        let s = self.store();
+        let stays = self.stays_failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.iter().any(|g| !stays.contains(g) && !s.replaced.contains(g) && !s.moving.contains_key(g) && !s.downloads.get(g).is_some_and(Handed::settled))
+    }
+
+    /// Those of the failed rows that go on by themselves, with what they wait for.
+    pub(super) fn returning(&self, s: &Store, failed: &[String], stopped: &[Value]) -> Map<String, Value> {
+        let rows = stopped.iter().filter(|d| d["status"] == "error").filter_map(|d| {
+            let gid = d["gid"].as_str().filter(|g| failed.iter().any(|f| f == g) && !s.replaced.contains(*g))?;
+            Some((gid.to_string(), json!(self.coming_back(s, d)?)))
+        });
+        rows.chain(s.moving.keys().map(|g| (g.clone(), json!(STARTING)))).collect()
+    }
+
+    pub(super) fn stays(&self, gid: &str) {
+        self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).insert(gid.to_string());
+    }
+
+    /// Puts it back among the waiting ones. True when that has to be tried again in the next round.
+    pub(super) async fn again_later(self: &Arc<Self>, d: &Value) -> bool {
+        match self.kept_options(d["gid"].as_str().unwrap_or("")).await {
+            Ok(options) => !self.wait_again(d, options).await,
+            Err(_) => true,
+        }
+    }
+
+    /// Nothing is awaited before the row is in the list of the waiting ones. False when it could not be written down.
+    async fn wait_again(self: &Arc<Self>, d: &Value, options: Map<String, Value>) -> bool {
+        let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
+        let Some(source) = self.store().downloads.get(gid).map(|h| h.source.clone()) else { return false };
+        let (Some((why, answered)), Some((dir, name))) = (passing(d, &site_name(&source)), folder_and_name(d)) else { return false };
+        match self.back_to_waiting(gid, had, &dir, &name, options, |h| h.waits(had, why, answered)).await {
+            Ok(id) => {
+                if let Some(url) = addresses(d).first().and_then(|u| Url::parse(u).ok()).filter(|_| !answered && !self.settings().proxy.enabled) {
+                    self.look_up(id, source, url);
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("{e}");
+                false
+            }
+        }
+    }
+
+    /// DL-32: Pathweft looks a name without an address up in Control D's log and stops the tries when it is blocked. The other
+    /// downloads don't wait for it.
+    fn look_up(self: &Arc<Self>, id: String, source: Source, url: Url) {
+        let links = Arc::clone(self);
+        let waits = move |j: &Job, after: u64| j.step == Step::Waiting && j.after == after && matches!(&j.work, Work::File { source: s } if *s == source);
+        let Some(after) = self.store().jobs.iter().find(|j| j.id == id && waits(j, j.after)).map(|j| j.after) else { return };
+        tokio::spawn(async move {
+            let Ok(_turn) = links.lookups.acquire().await else { return };
+            if !links.store().jobs.iter().any(|j| j.id == id && waits(j, after)) {
+                return;
+            }
+            let Ok(Some(name)) = tokio::time::timeout(Duration::from_secs(5), unresolved_name(&url)).await else { return };
+            let mut noted = false;
+            links.edit(&id, |j| if waits(j, after) {
+                j.unresolved = name;
+                noted = true;
+            });
+            if noted {
+                let _ = links.save();
+            }
+        });
+    }
+
+    /// The same for a plain link the engine had from the start. True when it has to be looked at again: Byparr tries it first, or
+    /// something could not be read or written.
+    pub(super) async fn plain_again_later(self: &Arc<Self>, d: &Value) -> bool {
         let gid = d["gid"].as_str().unwrap_or("");
         if self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).contains(gid) {
             return false;
         }
-        let mut addresses: Vec<&str> = Vec::new();
-        for u in d["files"][0]["uris"].as_array().into_iter().flatten().filter_map(|u| u["uri"].as_str()) {
-            if !addresses.contains(&u) {
-                addresses.push(u);
-            }
-        }
-        let one_file = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1);
-        if !one_file || addresses.is_empty() || passing(d, "").is_none() {
-            return self.stays(gid);
+        if !can_wait(d) || passing(d, "").is_none() || folder_and_name(d).is_none() {
+            self.stays(gid);
+            return false;
         }
         let byparrs = detect_retryable_http_status(d["errorMessage"].as_str().unwrap_or("")).is_some();
         if byparrs && self.settings().byparr.enabled && !byparr::is_done_with(gid) {
             return true;
         }
-        let options = self.kept_options(gid).await;
+        let Ok(options) = self.kept_options(gid).await else { return true };
         // Its password is not kept anywhere, so it could only be refused.
         if ["http-user", "ftp-user"].iter().any(|k| options.get(*k).and_then(Value::as_str).is_some_and(|u| !u.is_empty())) {
-            return self.stays(gid);
+            self.stays(gid);
+            return false;
         }
-        let had = done(d);
-        let named = had > 0 || options.contains_key("out");
-        let direct = |url: &str| Source::Direct { url: url.into(), referer: typed_header(&options.clone().into_iter().collect(), "referer"), cookie: None };
+        let named = done(d) > 0 || options.contains_key("out");
+        let referer = typed_header(&options.clone().into_iter().collect(), "referer");
+        let from: Vec<Source> = addresses(d).into_iter().map(|u| direct(u, referer.clone())).collect();
         let mut mirrors = Mirrors::default();
-        mirrors.add(Mirror::new(direct(addresses[0]), None), addresses[1..].iter().map(|u| Mirror::new(direct(u), None)).collect());
+        mirrors.add(Mirror::new(from[0].clone(), None), from[1..].iter().map(|s| Mirror::new(s.clone(), None)).collect());
         let h = Handed {
-            source: direct(addresses[0]),
+            source: from[0].clone(),
             note: String::new(),
             refreshed: false,
             had: 0,
@@ -133,23 +266,28 @@ impl Links {
             size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
             size_precision: None,
             busy: 0,
+            silent: 0,
+            renewing: false,
             at: now(),
             password: None,
         };
-        self.store().downloads.insert(gid.to_string(), h.clone());
-        if !self.again_later(d, h).await {
-            self.store().downloads.remove(gid);
+        // A mirror may have made it a row of this list while its options were read.
+        self.store().downloads.entry(gid.to_string()).or_insert(h);
+        if self.wait_again(d, options).await {
+            return false;
         }
-        false
+        let mut s = self.store();
+        if s.downloads.get(gid).is_some_and(|h| !h.mirrors.several()) {
+            s.downloads.remove(gid);
+        }
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Job, Step, Store};
     use super::super::replacement::job_for;
     use super::*;
-    use serde_json::{Map, json};
     use std::path::Path;
 
     fn failed(code: &str, message: &str) -> Value {
@@ -201,5 +339,62 @@ mod tests {
     fn an_older_list_has_no_count() {
         let s: Store = serde_json::from_value(json!({ "downloads": { "1": { "source": { "kind": "direct", "url": "https://a.example/f" } } } })).unwrap();
         assert_eq!(s.downloads["1"].busy, 0);
+    }
+
+    fn row(code: &str, message: &str, done: &str) -> Value {
+        json!({ "gid": "1", "status": "error", "errorCode": code, "errorMessage": message, "completedLength": done, "files": [{ "path": "D:/Out/f.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] })
+    }
+
+    const BUSY: (&str, &str) = ("29", "Recoverable error: Server returned error: 503");
+    const SILENT: (&str, &str) = ("2", "Recoverable error: Connection timeout");
+
+    #[test]
+    fn a_busy_site_uses_up_no_silence() {
+        let mut h = handed(0);
+        for n in 0..150 {
+            assert_eq!(way(&h, &row(BUSY.0, BUSY.1, "0")), Way::Later("a.example is busy (503)".into(), true), "{n}");
+            assert!(matches!(h.waits(0, "busy".into(), true), Next::Later(_)));
+        }
+        assert_eq!((h.busy, h.silent), (150, 0));
+        let silent = row(SILENT.0, SILENT.1, "0");
+        for _ in 0..OUT_OF_REACH {
+            assert_eq!(way(&h, &silent), Way::Later("a.example did not answer in time".into(), false));
+            h.waits(0, "silent".into(), false);
+        }
+        assert_eq!(way(&h, &silent), Way::Stays);
+        // More of the file, and it starts over.
+        assert_eq!(way(&h, &row(SILENT.0, SILENT.1, "9")), Way::Later("a.example did not answer in time".into(), false));
+        assert!(matches!(h.waits(9, "silent".into(), false), Next::Later(120)));
+        assert_eq!((h.busy, h.silent), (1, 1));
+    }
+
+    #[test]
+    fn each_failure_has_one_way() {
+        let gone = row("3", "Recoverable error: Server returned error: 404", "0");
+        assert_eq!(way(&handed(0), &gone), Way::Stays);
+        let mut h: Handed = serde_json::from_value(json!({ "source": { "kind": "host", "host": "example", "page": "https://a.example/file" } })).unwrap();
+        assert_eq!(way(&h, &gone), Way::Refresh);
+        h.refreshed = true;
+        assert_eq!(way(&h, &gone), Way::Over);
+        h.single_use = true;
+        let refused = row("8", "HTTP error: 416", "0");
+        assert_eq!(way(&h, &refused), Way::FromZero);
+        h.restart_416_used = true;
+        assert_eq!(way(&h, &refused), Way::Over);
+        let mut h = handed(0);
+        h.mirrors.add(Mirror::new(h.source.clone(), None), vec![Mirror::new(direct("https://b.example/f.zip", None), None)]);
+        assert_eq!(way(&h, &gone), Way::NextMirror);
+        // The next one, when the one in use is busy.
+        assert!(matches!(h.waits(0, "busy".into(), true), Next::Mirror(1)));
+    }
+
+    #[test]
+    fn an_address_with_a_sign_in_is_not_written_down() {
+        assert!(can_wait(&row(BUSY.0, BUSY.1, "0")));
+        for address in ["https://me:secret@a.example/f.zip", "ftp://me@a.example/f.zip"] {
+            let mut d = row(BUSY.0, BUSY.1, "0");
+            d["files"][0]["uris"][0]["uri"] = json!(address);
+            assert!(!can_wait(&d), "{address}");
+        }
     }
 }

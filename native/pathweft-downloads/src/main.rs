@@ -409,6 +409,7 @@ async fn start_links(
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
     resolver::ext::init(downloads_dir);
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
+    links.serve_modules();
     let event = win::derive_grab_event_name(profile);
     let _ = links.ask_event.set(event.clone());
     let api = server::Api::new(secret, Arc::clone(&links), state, event);

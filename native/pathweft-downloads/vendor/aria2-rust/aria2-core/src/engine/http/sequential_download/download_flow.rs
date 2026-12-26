@@ -109,10 +109,13 @@ impl SequentialDownloader {
         let options = self.group.recover().options_arc();
         // Resume and conditional requests have path-dependent headers, so a
         // prepared ordinary GET can only be reused for a fresh download.
+        // Pathweft HOST-13: with use-head=false it is the only request the
+        // address answers, so it is kept whatever headers are set.
         let can_reuse_prepared_response = !Self::resume_requested(&effective_resume_state)
-            && !self.request_policy.has_header("If-Modified-Since")
-            && !self.request_policy.has_header("If-None-Match")
-            && !self.group.recover().options().conditional_get;
+            && (!options.use_head
+                || (!self.request_policy.has_header("If-Modified-Since")
+                    && !self.request_policy.has_header("If-None-Match")
+                    && !options.conditional_get));
         let mut prepared_response = self.prepared_response.take();
         if !can_reuse_prepared_response {
             prepared_response = None;

@@ -469,6 +469,8 @@ impl ByparrModule {
         solution: &ByparrSolution,
         expected_url: &str,
     ) {
+        // Without the engine's answer the download keeps its row and is looked at again.
+        let Ok(global_opts) = ctx.rpc.get_global_option().await else { return };
         // Reserve the retry durably before adding it; if that cannot be saved, no retry.
         ctx.notes.insert(
             gid.to_string(),
@@ -495,14 +497,11 @@ impl ByparrModule {
             return;
         }
 
-        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
         let new_opts = Self::build_retry_options(old_opts, &global_opts, &uri, solution);
-        let outcome = ctx.rpc.add_uri(&[uri.clone()], &new_opts).await;
+        let outcome = crate::links::add_instead(ctx.rpc, gid, &[uri.clone()], &new_opts).await;
         self.tracker.mark_handled(gid);
         let (key, note, replaces) = match outcome {
             Ok(new_gid) => {
-                crate::links::moved(gid, &new_gid);
-                let _ = ctx.rpc.remove_download_result(gid).await;
                 self.tracker.record_retry(gid, &new_gid);
                 self.tracker.release_url(&uri);
                 ctx.notes.remove(gid);

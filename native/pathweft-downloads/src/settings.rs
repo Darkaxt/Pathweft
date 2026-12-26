@@ -207,6 +207,9 @@ pub struct Settings {
     pub dir: String,
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: u32,
+    /// DL-48: above 0 it counts instead of the number: one more starts while all together are slower.
+    #[serde(default)]
+    pub concurrent_below_kbps: u64,
     #[serde(default = "default_connections_per_server")]
     pub connections_per_server: u32,
     #[serde(default)]
@@ -244,6 +247,7 @@ impl Default for Settings {
         Self {
             dir: default_download_dir(),
             max_concurrent: default_max_concurrent(),
+            concurrent_below_kbps: 0,
             connections_per_server: default_connections_per_server(),
             max_download_kbps: 0,
             max_upload_kbps: 0,
@@ -399,7 +403,7 @@ impl Settings {
         hosts.join(",")
     }
 
-    fn effective_limits(&self, sched: &ScheduleState) -> (u64, u64) {
+    pub(crate) fn effective_limits(&self, sched: &ScheduleState) -> (u64, u64) {
         if sched.on {
             (
                 sched.max_download_kbps.unwrap_or(self.max_download_kbps),
@@ -423,7 +427,7 @@ impl Settings {
         let session_path = downloads_dir.join("session.txt");
         let log_path = downloads_dir.join("logs").join("service.log");
         let conn = self.connections_per_server.clamp(1, 16);
-        let max_concurrent = self.max_concurrent.max(1);
+        let max_concurrent = if self.concurrent_below_kbps > 0 { 1 } else { self.max_concurrent.max(1) };
         let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         let mut argv = vec![
@@ -515,7 +519,10 @@ impl Settings {
         let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         opts.insert("dir".to_string(), self.dir.clone());
-        opts.insert("max-concurrent-downloads".to_string(), max_concurrent.to_string());
+        // By speed the number moves, and links/places.rs tells it to the engine.
+        if self.concurrent_below_kbps == 0 {
+            opts.insert("max-concurrent-downloads".to_string(), max_concurrent.to_string());
+        }
         opts.insert("max-connection-per-server".to_string(), conn.to_string());
         if !self.engine.contains_key("split") {
             opts.insert("split".to_string(), conn.to_string());
@@ -632,6 +639,10 @@ mod tests {
         assert_eq!(opts.get("max-overall-upload-limit").map(String::as_str), Some("128K"));
         assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
         assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
+
+        let by_speed = Settings { concurrent_below_kbps: 5120, ..s.clone() };
+        let told = by_speed.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys).0;
+        assert!(opts.get("max-concurrent-downloads").map(String::as_str) == Some("5") && !told.contains_key("max-concurrent-downloads"));
 
         let none = Settings { seeding: "none".into(), ..s.clone() };
         assert_eq!(none.seeding_options(), ("0".to_string(), "0".to_string()));

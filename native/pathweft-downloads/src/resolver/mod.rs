@@ -102,7 +102,7 @@ pub struct Found {
 impl Found {
     /// The name of a file that is there, for comparing (DL-35); a name that was only read off an address does not count.
     pub fn file_name(&self) -> Option<String> {
-        let one = self.state == State::Online && matches!(self.kind, Kind::Direct | Kind::Host(_) | Kind::TorBoxOnly);
+        let one = self.state == State::Online && matches!(self.kind, Kind::Direct | Kind::Host(_) | Kind::TorBoxOnly) && !text::signed_in(&self.url);
         self.name.as_deref().filter(|_| one).map(|n| text::safe_name(n).to_lowercase())
     }
 }

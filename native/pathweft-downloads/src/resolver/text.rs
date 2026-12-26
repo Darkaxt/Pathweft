@@ -373,6 +373,12 @@ impl SameFiles {
     }
 }
 
+/// Whether an address carries a sign-in of its own: it is nowhere written down, so such a download is neither compared with others
+/// nor tried again by itself (DL-46).
+pub fn signed_in(address: &str) -> bool {
+    url::Url::parse(address).map_or_else(|_| address.contains('@'), |u| !u.username().is_empty() || u.password().is_some())
+}
+
 /// A name Windows takes: no reserved characters, no reserved device names, no trailing dot or space, at most 200 characters
 /// with its extension kept.
 pub fn safe_name(name: &str) -> String {

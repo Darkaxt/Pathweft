@@ -193,7 +193,9 @@ impl SiteAuthModule {
         let Ok(old_opts) = ctx.rpc.get_option(gid).await else {
             return;
         };
-        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
+        let Ok(global_opts) = ctx.rpc.get_global_option().await else {
+            return;
+        };
 
         // Reserve durably before adding so a crash or uncertain reply never retries twice.
         ctx.notes.insert(
@@ -217,10 +219,8 @@ impl SiteAuthModule {
         let new_opts = Self::build_retry_options(&old_opts, &global_opts, is_ftp_or_sftp, &site.user, &password);
         self.handled_gids.insert(gid.to_string());
 
-        match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
+        match crate::links::add_instead(ctx.rpc, gid, &[uri.clone()], &new_opts).await {
             Ok(new_gid) => {
-                crate::links::moved(gid, &new_gid);
-                let _ = ctx.rpc.remove_download_result(gid).await;
                 self.retried_gids.insert(new_gid.clone());
                 self.reserved_urls.remove(&uri);
                 ctx.notes.remove(gid);

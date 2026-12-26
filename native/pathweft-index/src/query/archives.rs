@@ -156,6 +156,8 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
             if let Some(read) = a.read {
                 about["size"] = read.size.into();
                 about["modified"] = read.modified.into();
+            } else {
+                about["unstable"] = true.into();
             }
             if rec.attrs & entry::IMPLIED == 0 {
                 about["index"] = (rec.ctime as u32).into();

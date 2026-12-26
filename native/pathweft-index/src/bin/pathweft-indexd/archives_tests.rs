@@ -440,6 +440,7 @@ fn a_hit_says_which_archive_file_was_listed() {
     let zip = r"Q:\Docs\a.zip";
     let stamp = |a: &ArchiveStore| {
         let h = hits_as(a, &sr, "report", ArchiveMode::Only, &ME).unwrap()[0].archive.clone().unwrap();
+        assert_eq!(h.get("unstable") == Some(&json!(true)), h.get("size").is_none(), "a hit without a stamp says so");
         (h.get("size").cloned(), h.get("modified").cloned())
     };
     let of = |size: u64, modified: u64| (Some(json!(size)), Some(json!(modified)));

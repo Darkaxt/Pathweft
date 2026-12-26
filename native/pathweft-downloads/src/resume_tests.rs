@@ -69,13 +69,17 @@ fn options(dir: &Path) -> DownloadOptions {
 }
 
 fn command(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
+    command_named(address, options, session, Some("file.rar"))
+}
+
+fn command_named(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>, name: Option<&str>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
     let group = RequestGroup::new(GroupId::new(1), vec![address.to_string()], options.clone());
     if let Some((reached, total)) = session {
         group.update_progress(reached);
         group.set_total_length(total);
     }
     let group = Arc::new(RwLock::new(group));
-    let command = DownloadCommand::new_with_group(group.clone(), address, options, None, Some("file.rar")).unwrap();
+    let command = DownloadCommand::new_with_group(group.clone(), address, options, None, name).unwrap();
     (command, group)
 }
 
@@ -227,6 +231,25 @@ async fn a_failed_initial_checkpoint_cannot_leave_a_preallocated_output() {
     let _ = download.await;
     let _connection = received.unwrap().unwrap();
     assert!(std::fs::metadata(&file).map_or(true, |m| m.len() == 0));
+}
+
+/// HOST-13: the name came with the only answer the address gives, and a part of that file is there already.
+#[tokio::test]
+async fn the_answer_that_named_the_file_is_the_download() {
+    ready();
+    for conditional_get in [false, true] {
+        let s = Scratch::new(&format!("named-{conditional_get}"));
+        let file = s.0.join("file.rar");
+        std::fs::write(&file, b"abc").unwrap();
+        let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), FILE.len() as u64, 1).await.unwrap();
+        c.record_completed_prefix(3);
+        c.save().await.unwrap();
+        let (address, asked) = site().await;
+        let (mut command, _) = command_named(&address, &DownloadOptions { conditional_get, ..options(&s.0) }, None, None);
+        tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), FILE);
+        assert_eq!(*asked.lock().unwrap(), [None]);
+    }
 }
 
 #[tokio::test]

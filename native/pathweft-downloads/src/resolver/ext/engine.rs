@@ -615,14 +615,7 @@ fn install_helpers(
     .map_err(|e| e.to_string())?;
     globals.set("__pwUrl", url_fn).map_err(|e| e.to_string())?;
 
-    let size_fn = Function::new(ctx.clone(), move |s: Option<String>| -> String {
-        match s.as_deref().and_then(text::size_label) {
-            Some((bytes, precision)) => json!({ "bytes": bytes, "precision": precision }).to_string(),
-            None => "null".into(),
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    globals.set("__pwSize", size_fn).map_err(|e| e.to_string())?;
+    super::size_labels::install(ctx)?;
 
     let unescape_fn = Function::new(ctx.clone(), |s: Option<String>| -> String {
         unescape_html(s.as_deref().unwrap_or(""))
@@ -817,16 +810,7 @@ globalThis.pw = {
     cookie: (addr, name) => globalThis.__pwCookie(String(addr), String(name)) ?? null,
     setCookie: (addr, name, val) => globalThis.__pwSetCookie(String(addr), String(name), String(val)),
     url: (addr, base) => JSON.parse(globalThis.__pwUrl(String(addr), base == null ? null : String(base))),
-    size: text => {
-        if (text == null) return null;
-        if (typeof text === "object" && text.__pwSizePrecision) return text;
-        const r = JSON.parse(globalThis.__pwSize(String(text)));
-        if (r == null) return null;
-        if (!r.precision) return r.bytes;
-        const n = new Number(r.bytes);
-        Object.defineProperty(n, "__pwSizePrecision", { value: r.precision });
-        return n;
-    },
+    size: globalThis.__pwSizeOf,
     unescape: text => globalThis.__pwUnescape(text == null ? "" : String(text)),
     forms: html => JSON.parse(globalThis.__pwForms(html == null ? "" : String(html))),
     wait: async (secs, why) => { __answer(await globalThis.__pwWait(Number(secs), why == null ? null : String(why))); },

@@ -3,6 +3,7 @@
 //! (PROG-03, PROG-06). Its id changes when its link is renewed; every part that adds a download again says so through `moved`.
 
 use super::engine::done;
+use super::retry::ANOTHER;
 use super::{Links, Plan, Step, now};
 use crate::modules::write_json_atomic;
 use crate::resolver::{Found, Kind};
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const KEPT: usize = 1000;
@@ -103,16 +104,6 @@ pub struct Programs {
     book: Mutex<Book>,
     /// One submission at a time: two with the same key must not both find nothing.
     one: tokio::sync::Mutex<()>,
-}
-
-static PROGRAMS: OnceLock<Arc<Programs>> = OnceLock::new();
-
-/// A download was added again under another id (Byparr, a site's sign-in).
-pub fn moved(old: &str, new: &str) {
-    if let Some(p) = PROGRAMS.get() {
-        p.moved(old, new);
-    }
-    super::replacement::note_replaced(old);
 }
 
 fn refused(reason: &str, message: &str) -> Value {
@@ -306,9 +297,7 @@ impl Programs {
         for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
             i.state = State::Open;
         }
-        let p = Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default() });
-        let _ = PROGRAMS.set(Arc::clone(&p));
-        p
+        Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default() })
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -338,36 +327,44 @@ impl Programs {
 impl Links {
     /// Writes down how the programs' files stand, before the engine forgets them.
     pub(super) async fn follow_programs(&self) {
-        let ids = self.programs.open_ids(None, false);
-        let _ = self.look_at(ids).await;
+        let _ = self.look_at(None, false).await;
     }
 
-    async fn look_at(&self, ids: HashSet<String>) -> Result<HashMap<String, Live>, String> {
-        if ids.is_empty() {
+    /// What the open files of this submission do now, or of all of them.
+    async fn look_at(&self, only: Option<&str>, failed_too: bool) -> Result<HashMap<String, Live>, String> {
+        let asked = self.programs.open_ids(only, failed_too);
+        if asked.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut seen: HashMap<String, Seen> = HashMap::new();
+        let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        for j in self.store().jobs.iter().filter(|j| ids.contains(&j.id)) {
-            let failed = j.step == Step::Failed;
-            let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
-            let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
-            seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
-        }
-        if ids.iter().any(|i| !i.starts_with("job-")) {
-            for d in self.everything().await? {
-                if let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g)) {
-                    let mut row = from_engine(&d);
-                    // DL-36: a page that came in place of the file is about to be passed over.
-                    let page = row.live.state == "complete" && self.store().downloads.get(gid).is_some_and(|h| h.not_the_file(done(&d)));
-                    if page || row.live.state == "failed" && self.comes_back(&d) {
-                        (row.live.state, row.error) = ("waiting", String::new());
-                    }
-                    seen.insert(gid.to_string(), row);
+        let (lives, changed) = {
+            // A download changes its id under this lock, here and in the submissions: it is in one of the two lists.
+            let s = self.store();
+            let ids = self.programs.open_ids(only, failed_too);
+            let mut seen: HashMap<String, Seen> = HashMap::new();
+            for d in &rows {
+                let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g) && !s.replaced.contains(*g)) else { continue };
+                let mut row = from_engine(d);
+                // DL-36, DL-46: a page that came in place of the file is passed over, and what passes is tried again.
+                let goes_on = match row.live.state {
+                    "complete" => s.downloads.get(gid).filter(|h| h.not_the_file(done(d))).map(|_| ANOTHER.to_string()),
+                    "failed" => self.coming_back(&s, d),
+                    _ => None,
+                };
+                if let Some(note) = goes_on {
+                    (row.live.state, row.live.note, row.error) = ("waiting", note, String::new());
                 }
+                seen.insert(gid.to_string(), row);
             }
-        }
-        let (lives, changed) = self.programs.book().look(&ids, &seen, Instant::now());
+            for j in s.jobs.iter().filter(|j| ids.contains(&j.id)) {
+                let failed = j.step == Step::Failed;
+                let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
+                let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
+                seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
+            }
+            self.programs.book().look(&ids, &seen, Instant::now())
+        };
         if changed {
             let _ = self.programs.save();
         }
@@ -430,12 +427,12 @@ impl Links {
 
     /// The submission after something was done to it: an engine that does not answer now must not read as "nothing was done".
     async fn after_change(&self, id: &str) -> Result<Value, String> {
-        let lives = self.look_at(self.programs.open_ids(Some(id), true)).await.unwrap_or_default();
+        let lives = self.look_at(Some(id), true).await.unwrap_or_default();
         Ok(self.programs.told(id, &lives))
     }
 
     pub async fn program_status(&self, id: &str) -> Result<Value, String> {
-        let lives = self.look_at(self.programs.open_ids(Some(id), true)).await?;
+        let lives = self.look_at(Some(id), true).await?;
         Ok(self.programs.told(id, &lives))
     }
 
@@ -446,7 +443,7 @@ impl Links {
 
     /// PROG-07: pause, resume or cancel all files of a submission or the named ones (from 1).
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
-        let lives = self.look_at(self.programs.open_ids(Some(id), true)).await?;
+        let lives = self.look_at(Some(id), true).await?;
         let items: Vec<Item> = self.programs.book().submissions.iter().find(|s| s.id == id).map(|s| s.items.clone()).unwrap_or_default();
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
@@ -463,7 +460,7 @@ impl Links {
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
-                ("cancel", _) => match self.cancel_one(&i.id, i.state == State::Failed).await {
+                ("cancel", _) => match self.cancel_one(&i.id).await {
                     Ok(()) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
                     Err(e) => Err(e),
                 },
@@ -495,11 +492,13 @@ impl Links {
     }
 
     /// Off the list; what was downloaded so far stays in its folder.
-    async fn cancel_one(&self, id: &str, failed: bool) -> Result<(), String> {
+    async fn cancel_one(&self, id: &str) -> Result<(), String> {
         if id.starts_with("job-") {
             return if self.remove(id) { Ok(()) } else { Err("It is being handed over this moment; try again".into()) };
         }
-        if failed {
+        // Nothing adds it again while it is taken away.
+        let _reservation = self.reserve_replacement(id).ok_or("It is being added again this moment; try again")?;
+        if self.rpc.tell_status(id).await?["status"] == "error" {
             return self.rpc.remove_download_result(id).await;
         }
         self.engine_does("aria2.remove", id).await?;

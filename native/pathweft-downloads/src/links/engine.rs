@@ -1,10 +1,10 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::mirrors::{CAPTCHA, Mirror, WAIT, address_failed, folder_and_name, site_name};
+use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, key_of, now, options, path_key, plain_error};
 use super::replacement::Next;
-use super::retry::{self, OUT_OF_REACH};
+use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
@@ -186,9 +186,12 @@ impl From<String> for NotGiven {
 fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
     if why.out_of_reach {
         // DL-36: a name without an address ends a mirror for good.
-        let ends = j.busy >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
+        let ends = j.silent >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
         why.retry = (!ends).then(|| retry::wait(j.busy));
         j.busy += 1;
+        j.silent += 1;
+    } else {
+        j.silent = 0;
     }
     if j.mirrors.several() {
         return j.next_mirror(why);
@@ -237,8 +240,9 @@ impl Links {
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
         let mut errors = Vec::new();
-        let replaced = self.store().replaced.clone();
-        for d in self.rpc.tell_stopped_all().await?.iter().filter(|d| d["status"] == "error" && !replaced.contains(d["gid"].as_str().unwrap_or(""))) {
+        let stopped = self.rpc.tell_stopped_all().await?;
+        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).cloned().collect() };
+        for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
                 let path = d["files"][0]["path"].as_str().unwrap_or("");
                 let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("A download");
@@ -256,9 +260,9 @@ impl Links {
     }
 
     /// What was set for this download alone.
-    pub(super) async fn kept_options(&self, gid: &str) -> Map<String, Value> {
-        let own = self.rpc.get_option(gid).await.unwrap_or_default();
-        preserved_download_options(&own, &self.rpc.get_global_option().await.unwrap_or_default())
+    pub(super) async fn kept_options(&self, gid: &str) -> Result<Map<String, Value>, String> {
+        let own = self.rpc.get_option(gid).await?;
+        Ok(preserved_download_options(&own, &self.rpc.get_global_option().await?))
     }
 
     pub(super) async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {
@@ -279,9 +283,10 @@ impl Links {
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, silent: if matches!(source, Source::Direct { .. }) { job.silent } else { 0 }, renewing: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, size_precision: job.size_precision, at: now(), password: job.password.clone() });
+            s.note_moved(&job.id, &gid);
+            self.programs.moved(&job.id, &gid);
         }
-        self.programs.moved(&job.id, &gid);
         self.share_owned();
     }
 
@@ -371,7 +376,7 @@ impl Links {
         // HOST-15: one that waits for the user holds no place; meanwhile its site is not asked for the next one.
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.difference(&asking).count();
-        let limit = self.settings().max_concurrent.max(1) as usize;
+        let limit = self.places();
         if busy >= limit {
             return;
         }
@@ -515,142 +520,144 @@ impl Links {
     }
 
     /// DL-16: a download whose link stopped working gets one new link and goes on with what it has.
-    pub(super) async fn freshen(&self) {
+    pub(super) async fn freshen(self: &Arc<Self>) {
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
         let counts = ["numStopped", "numStoppedTotal"].map(|n| stat[n].as_str().unwrap_or("")).join(":");
         if self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
             return;
         }
         let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
+        let mut open = false;
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.
         for d in stopped.iter().filter(|d| d["status"] == "complete") {
             let gid = d["gid"].as_str().unwrap_or("");
             let Some(_reservation) = self.reserve_replacement(gid) else { continue };
-            let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
-            if h.not_the_file(done(d)) {
-                self.next_address(d, h, "sent something else in place of the file").await;
-                continue;
+            let page = {
+                let mut s = self.store();
+                let Some(h) = s.downloads.get_mut(gid).filter(|h| !h.settled()) else { continue };
+                let page = h.not_the_file(done(d));
+                if !page { h.settle(); }
+                page
+            };
+            if page {
+                open |= self.next_address(d, "sent something else in place of the file").await;
             }
-            if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
         }
-        let mut open = false;
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
-            let had = done(d);
             let Some(_reservation) = self.reserve_replacement(gid) else { open = true; continue };
             if !self.store().downloads.contains_key(gid) {
                 open |= self.plain_again_later(d).await;
                 continue;
             }
-            let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
-            let message = d["errorMessage"].as_str().unwrap_or("");
-            let status = replacement_status(message);
-            let retry_416 = h.retry_after_416(status, had);
-            let one_use_416 = retry_416.is_some();
-            if retry_416 == Some(true) {
-                let Some((dir, name)) = folder_and_name(d) else { continue };
-                let options = self.kept_options(gid).await;
-                if let Err(e) = self.back_to_waiting(gid, 0, &dir, &name, options, Next::RestartFromZero).await {
-                    tracing::warn!("{e}");
-                }
-                continue;
-            }
-            if !one_use_416 && self.again_later(d, h.clone()).await {
-                continue;
-            }
-            let expired = matches!(status, Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
-            // DL-36: with nothing more to come from this address it is the next one's turn.
-            if h.mirrors.several() && (one_use_416 || address_failed(d) && !(expired && h.may_refresh(had))) {
-                let said = status.map_or_else(|| message.trim_start_matches("Recoverable error: ").to_string(), |s| format!("HTTP {s}"));
-                self.next_address(d, h, &said).await;
-                continue;
-            }
-            if one_use_416 || !h.may_refresh(had) {
-                if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
-                continue;
-            }
-            if !expired {
-                continue;
-            }
-            let Some((dir, name)) = folder_and_name(d) else { continue };
-            let (dir, name) = (dir.as_path(), name.as_str());
-            if may_ask(&h.source) || h.mirrors.several() {
-                let options = self.kept_options(gid).await;
-                if let Err(e) = self.back_to_waiting(gid, had, dir, name, options, Next::Refresh).await {
-                    tracing::warn!("{e}");
-                }
-                continue;
-            }
-            // Its one try is used up before it is made: a crash cannot turn into a second one.
-            if let Some(h) = self.store().downloads.get_mut(gid) { (h.refreshed, h.had) = (true, had); }
-            if self.save().is_err() {
-                continue;
-            }
-            let outcome = match self.direct(&h.source, h.password.as_deref(), None).await {
-                Ok((direct, web)) => {
-                    let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
-                    let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
-                    let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
-                    let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, Some(name), plain, &direct, &web, &h.source), &h.source);
-                    self.rpc.add_uri(&[direct.url.clone()], &o).await.map_err(|e| match e { CallError::Rejected(e) => plain_error(&e), CallError::Uncertain(_) => "the engine's answer was lost".into() })
-                }
-                Err(e) => Err(e.message),
+            let next = {
+                let mut s = self.store();
+                let Some(h) = s.downloads.get_mut(gid).filter(|h| !h.settled()) else { continue };
+                let next = way(h, d);
+                if next == Way::Over { h.settle(); }
+                next
             };
-            match outcome {
-                Ok(new) => {
-                    let note = if h.note.is_empty() { "Fresh link".into() } else { format!("{}, fresh link", h.note) };
-                    self.programs.moved(gid, &new);
-                    {
-                        let mut s = self.store();
-                        s.downloads.remove(gid);
-                        s.replaced.insert(gid.to_string());
-                        s.downloads.insert(new, Handed { note, refreshed: true, had, ..h });
-                    }
-                    let _ = self.save();
-                    self.drop_result(gid).await;
+            open |= match next {
+                Way::Over => false,
+                Way::Stays => { self.stays(gid); false }
+                Way::Later(..) => self.again_later(d).await,
+                Way::FromZero => self.again_with(d, 0, Next::RestartFromZero).await,
+                Way::NextMirror => {
+                    let message = d["errorMessage"].as_str().unwrap_or("");
+                    let said = replacement_status(message).map_or_else(|| message.trim_start_matches("Recoverable error: ").to_string(), |s| format!("HTTP {s}"));
+                    self.next_address(d, &said).await
                 }
-                Err(e) => if let Some(h) = self.store().downloads.get_mut(gid) { h.note = format!("No fresh link: {e}") },
-            }
-            self.share_owned();
-            let _ = self.save();
-            let _ = self.rpc.save_session().await;
+                Way::Refresh => self.refresh(d).await,
+            };
         }
         *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) = if open { String::new() } else { counts };
     }
 
-    /// DL-36: the address in use is done with; the next mirror goes on, or the row fails.
-    async fn next_address(&self, d: &Value, mut h: Handed, said: &str) {
+    /// Back among the waiting ones for a fresh address. True when that has to be tried again.
+    async fn again_with(&self, d: &Value, had: u64, next: Next) -> bool {
+        let gid = d["gid"].as_str().unwrap_or("");
+        let Some((dir, name)) = folder_and_name(d) else { return false };
+        let Ok(options) = self.kept_options(gid).await else { return true };
+        self.back_to_waiting(gid, had, &dir, &name, options, |_| next).await.map_err(|e| tracing::warn!("{e}")).is_err()
+    }
+
+    /// Its address ran out. A source that wants nothing from the user is asked at once. True when it has to be looked at again.
+    async fn refresh(&self, d: &Value) -> bool {
+        let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
+        let Some(h) = self.store().downloads.get(gid).cloned() else { return false };
+        if may_ask(&h.source) || h.mirrors.several() {
+            return self.again_with(d, had, Next::Refresh).await;
+        }
+        let Some((dir, name)) = folder_and_name(d) else { return false };
+        let Ok(kept) = self.kept_options(gid).await else { return true };
+        let edit = |change: &dyn Fn(&mut Handed)| if let Some(h) = self.store().downloads.get_mut(gid) { change(h) };
+        // Its one try is used up before it is made: a crash cannot turn into a second one.
+        edit(&|h| (h.refreshed, h.had, h.renewing) = (true, had, true));
+        if self.save().is_err() {
+            edit(&|now| (now.refreshed, now.had, now.renewing) = (h.refreshed, h.had, false));
+            return true;
+        }
+        let failed = match self.direct(&h.source, h.password.as_deref(), None).await {
+            Ok((direct, web)) => {
+                let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
+                let o = with_own_options(kept, self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
+                match self.move_in_engine(gid, &[direct.url.clone()], &o).await {
+                    Ok(_) => return false,
+                    Err(CallError::Rejected(e)) => plain_error(&e),
+                    // `settle_moving` finds out whether it arrived.
+                    Err(CallError::Uncertain(_)) => return true,
+                }
+            }
+            Err(e) => e.message,
+        };
+        edit(&|h| {
+            h.note = format!("No fresh link: {failed}");
+            h.renewing = false;
+        });
+        let _ = self.save();
+        true
+    }
+
+    /// DL-36: the address in use is done with; the next mirror goes on, or the row fails. True when that has to be tried again.
+    async fn next_address(&self, d: &Value, said: &str) -> bool {
         let gid = d["gid"].as_str().unwrap_or("");
         let bad_page = d["status"] == "complete";
-        h.mirrors.ended(format!("{}: {said}", site_name(&h.source)));
-        let next = h.mirrors.next(now());
-        if let Some(kept) = self.store().downloads.get_mut(gid) {
-            kept.mirrors = h.mirrors;
-            if next.is_none() && !bad_page {
-                kept.note = kept.mirrors.words();
-                kept.settle();
+        let Some((dir, name)) = folder_and_name(d) else { return false };
+        let Ok(options) = self.kept_options(gid).await else { return true };
+        let ended = |h: &mut Handed| {
+            let said = format!("{}: {said}", site_name(&h.source));
+            h.mirrors.ended(said);
+        };
+        let last = {
+            let mut s = self.store();
+            let Some(h) = s.downloads.get_mut(gid) else { return false };
+            let last = !bad_page && !h.mirrors.another_open();
+            if last {
+                ended(h);
+                h.note = h.mirrors.words();
+                h.settle();
             }
-        }
-        if next.is_none() && !bad_page {
+            last
+        };
+        if last {
             let _ = self.save();
-            return;
+            return false;
         }
-        let Some((dir, name)) = folder_and_name(d) else { return };
-        let options = self.kept_options(gid).await;
-        let mode = if bad_page {
-            let removed = super::bad_output::remove_page(&dir.join(&name), super::bad_output::written(d).as_ref());
-            Next::BadPage(next, !removed)
-        } else if let Some(to) = next { Next::Mirror(to) } else { return };
-        if let Err(e) = self.back_to_waiting(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, mode).await {
-            tracing::warn!("{e}");
-        }
+        let removed = bad_page && super::bad_output::remove_page(&dir.join(&name), super::bad_output::written(d).as_ref());
+        let next = |h: &mut Handed| {
+            ended(h);
+            let to = h.mirrors.next(now());
+            if bad_page { Next::BadPage(to, !removed) } else { Next::Mirror(to.unwrap_or(0)) }
+        };
+        self.back_to_waiting(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, next).await.map_err(|e| tracing::warn!("{e}")).is_err()
     }
 
     pub(super) async fn forget_gone(&self) {
         let Ok(all) = self.everything().await else { return };
         let there: HashSet<&str> = all.iter().filter_map(|d| d["gid"].as_str()).collect();
         let before = self.store().downloads.len();
-        self.store().downloads.retain(|g, _| there.contains(g.as_str()));
+        // One that was handed over since the lists were read is in none of them.
+        self.store().downloads.retain(|g, h| there.contains(g.as_str()) || now().saturating_sub(h.at) < 60);
         self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| there.contains(g.as_str()));
         if self.store().downloads.len() != before {
             self.share_owned();
@@ -682,7 +689,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -694,7 +701,7 @@ impl Job {
         self.restart_416_used = false;
         self.failure_episode.clear();
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
-        (self.after, self.tries, self.busy, self.since) = (0, 0, 0, now());
+        (self.after, self.tries, self.busy, self.silent, self.since) = (0, 0, 0, 0, now());
         self.unresolved.clear();
         self.note.clear();
         if self.mirrors.several() {
@@ -707,15 +714,16 @@ impl Job {
 impl Handed {
     /// DL-34: addresses rarely outlive a restart, so each start of the service may ask once more.
     pub(super) fn after_a_start(&mut self) {
-        (self.refreshed, self.had, self.busy) = (false, 0, 0);
+        (self.refreshed, self.had, self.busy, self.silent) = (false, 0, 0, 0);
+        self.mirrors.forget_tries();
     }
 
-    fn retry_after_416(&self, status: Option<u16>, done: u64) -> Option<bool> {
+    pub(super) fn retry_after_416(&self, status: Option<u16>, done: u64) -> Option<bool> {
         (self.single_use && status == Some(416) && done == 0 && !matches!(self.source, Source::Direct { .. }))
             .then_some(!self.restart_416_used)
     }
 
-    fn may_refresh(&self, done: u64) -> bool {
+    pub(super) fn may_refresh(&self, done: u64) -> bool {
         !self.refreshed || done >= self.had.saturating_add(ENOUGH)
     }
 
@@ -729,8 +737,8 @@ impl Handed {
     }
 }
 
-/// What the engine has of a download, in bytes.
-fn replacement_status(message: &str) -> Option<u16> {
+/// The site's answer in the engine's words for a failure.
+pub(super) fn replacement_status(message: &str) -> Option<u16> {
     http_status(message).or_else(|| {
         message.split_ascii_whitespace().zip(message.split_ascii_whitespace().skip(1))
             .any(|(protocol, code)| protocol.eq_ignore_ascii_case("http") && code.trim_end_matches([':', '.']) == "416")
@@ -738,6 +746,7 @@ fn replacement_status(message: &str) -> Option<u16> {
     })
 }
 
+/// What the engine has of a download, in bytes.
 pub(super) fn done(d: &Value) -> u64 {
     d["completedLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
@@ -822,7 +831,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -865,6 +874,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_silence_ends_the_tries_of_a_plain_address() {
+        let silent = || NotGiven { message: "could not be reached".into(), out_of_reach: true, ..Default::default() };
+        let mut j = a_job();
+        for _ in 0..OUT_OF_REACH {
+            not_given(&mut j, silent(), true);
+        }
+        assert!(j.step == Step::Waiting && j.silent == OUT_OF_REACH);
+        // An answer, whatever it says, starts the count over.
+        not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), ..Default::default() }, true);
+        not_given(&mut j, silent(), true);
+        assert!(j.step == Step::Waiting && j.silent == 1);
+        j.silent = OUT_OF_REACH;
+        not_given(&mut j, silent(), true);
+        assert!(j.step == Step::Failed);
+    }
+
     #[tokio::test]
     async fn a_cancel_is_heard_and_a_lost_sender_is_none() {
         let (tx, mut rx) = watch::channel(false);
@@ -898,7 +924,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());
