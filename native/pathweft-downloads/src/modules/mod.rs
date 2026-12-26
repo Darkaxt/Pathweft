@@ -193,13 +193,22 @@ pub fn preserved_download_options(
     out
 }
 
-/// A module's reservation, or its lost answer, for a row that the list of links was adding again when the service stopped: that list knows
-/// or finds out what became of it, so the link's next failure is a new one for the module (#501). Any other reservation stays.
+fn open_sign_in(n: &ModuleNote) -> bool {
+    n.module == "site_auth" && n.url.is_some()
+}
+
+/// The rows a site sign-in was reserved for, or whose answer was lost, when the service stopped.
+pub fn open_sign_ins(downloads_dir: &Path) -> Vec<String> {
+    load_notes(&downloads_dir.join("modules.json")).into_iter().filter(|(_, n)| open_sign_in(n)).map(|(gid, _)| gid).collect()
+}
+
+/// Those of them that go on under another id: that one comes back without its password, so its next refusal is signed in again (#501).
+/// Any other reservation stays, and all of Byparr's do: it tries a link once (#503).
 pub fn drop_answered(downloads_dir: &Path, moved: &std::collections::HashSet<String>) {
     let file = downloads_dir.join("modules.json");
     let mut notes = load_notes(&file);
     let before = notes.len();
-    notes.retain(|gid, n| n.url.is_none() || !moved.contains(gid));
+    notes.retain(|gid, n| !(open_sign_in(n) && moved.contains(gid)));
     if notes.len() < before {
         if let Err(e) = write_json_atomic(&file, &notes) {
             tracing::warn!("{e}");

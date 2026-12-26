@@ -338,9 +338,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pathweft-auth-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
         let reserved = |url: &str| ModuleNote { module: "site_auth".into(), note: RESERVED_NOTE.into(), replaces: None, url: Some(url.into()) };
-        let notes = BTreeMap::from([("moved".to_string(), reserved("https://a.example/f")), ("other".to_string(), reserved("https://b.example/f"))]);
+        let notes = BTreeMap::from([("moved".to_string(), reserved("https://a.example/f")), ("other".to_string(), reserved("https://b.example/f")), ("byparrs".to_string(), ModuleNote { module: "byparr".into(), ..reserved("https://c.example/f") })]);
         super::super::write_json_atomic(&dir.join("modules.json"), &notes).unwrap();
-        super::super::drop_answered(&dir, &HashSet::from(["moved".to_string()]));
+        assert_eq!(super::super::open_sign_ins(&dir), ["moved", "other"]);
+        super::super::drop_answered(&dir, &HashSet::from(["moved".to_string(), "byparrs".to_string()]));
+        assert!(super::super::load_notes(&dir.join("modules.json")).contains_key("byparrs"), "Byparr tries a link once (#503)");
         let mut m = SiteAuthModule::new();
         m.restore(&super::super::load_notes(&dir.join("modules.json")));
         assert!(!m.reserved_urls.contains("https://a.example/f") && !m.handled_gids.contains("moved"));

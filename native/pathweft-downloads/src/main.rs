@@ -425,7 +425,7 @@ async fn start_links(
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), permits, downloads_dir, Arc::clone(owned))?;
     links.serve_modules();
     // Before the first round closes a move and the modules read their notes.
-    modules::drop_answered(downloads_dir, &links.answers_for());
+    modules::drop_answered(downloads_dir, &links.moved_on(modules::open_sign_ins(downloads_dir)).await);
     let event = win::derive_grab_event_name(profile);
     let _ = links.ask_event.set(event.clone());
     let api = server::Api::new(secret, Arc::clone(&links), state, event);

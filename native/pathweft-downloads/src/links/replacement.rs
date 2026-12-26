@@ -104,10 +104,17 @@ impl Links {
         (!s.replaced.contains(gid) && !s.in_moves().any(|g| g == gid) && !s.adding().any(|g| g == gid)).then_some(mine)
     }
 
-    /// The rows that are being added again, or were: what became of them is this list's to know.
-    pub fn answers_for(&self) -> std::collections::HashSet<String> {
-        let s = self.store();
-        s.moving.keys().chain(&s.replaced).cloned().collect()
+    /// Which of these rows go on under another id: those of a move that is open or not cleared up, and those the engine does not have any
+    /// more, as it keeps a failed one until its move is closed (#501).
+    pub async fn moved_on(&self, gids: Vec<String>) -> std::collections::HashSet<String> {
+        let mut on = std::collections::HashSet::new();
+        for gid in gids {
+            let listed = { let s = self.store(); s.moving.contains_key(&gid) || s.replaced.contains(&gid) };
+            if listed || matches!(self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await, Err(CallError::Rejected(e)) if not_there(&e)) {
+                on.insert(gid);
+            }
+        }
+        on
     }
 
     /// From now on `add_instead` goes through this list.
@@ -852,6 +859,20 @@ pub(super) mod tests {
         let s = links.store();
         assert!(s.moving.is_empty() && s.jobs.is_empty() && s.downloads.is_empty());
         drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_row_goes_on_under_another_id_when_its_move_is_open_or_the_engine_let_go_of_it() {
+        let rpc = mock_rpc(|_, params| match params[1].as_str() {
+            Some("closed") => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID closed is not found" } }),
+            Some("unread") => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 99, "message": "The answer was lost" } }),
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": { "status": "error" } }),
+        }).await;
+        let (links, dir) = test_links(rpc);
+        links.store().moving.insert("open".into(), Moving { to: "new".into(), since: 1, row: None });
+        let on = links.moved_on(["open", "closed", "unread", "there"].map(String::from).into()).await;
+        assert_eq!(on, ["open", "closed"].map(String::from).into());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
