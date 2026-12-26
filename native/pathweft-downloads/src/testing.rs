@@ -21,6 +21,8 @@ pub struct Overrides {
     pub secrets_prefix: Option<String>,
     pub routes: HashMap<String, String>,
     pub click_n_load: u16,
+    /// Seconds before a busy site is asked again (DL-46).
+    pub busy_wait: Option<u64>,
 }
 
 impl Overrides {
@@ -43,6 +45,7 @@ fn read(text: Option<&str>) -> Overrides {
         secrets_prefix: Some(NORMAL_SECRETS_PREFIX.into()),
         routes: HashMap::new(),
         click_n_load: CLICK_N_LOAD_PORT,
+        busy_wait: None,
     };
     let Some(v) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return normal };
     let port = |v: &Value| v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
@@ -85,6 +88,7 @@ fn read(text: Option<&str>) -> Overrides {
         secrets_prefix,
         routes,
         click_n_load,
+        busy_wait: valid_torbox_test.and_then(|_| v["busywait"].as_u64()),
     }
 }
 

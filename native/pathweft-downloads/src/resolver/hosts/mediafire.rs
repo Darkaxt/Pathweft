@@ -39,7 +39,7 @@ fn parse_file(v: &Value) -> HostFile {
         page: format!("https://www.mediafire.com/file/{qk}"),
         name: v["filename"].as_str().map(str::to_string),
         size,
-        about: false, gone: deleted,
+        size_precision: None, gone: deleted,
         ..Default::default()
     }
 }

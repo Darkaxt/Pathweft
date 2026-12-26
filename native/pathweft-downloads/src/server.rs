@@ -195,7 +195,8 @@ impl Api {
                 None => Ok(json!({ "errors": self.links.resume_all().await? })),
             },
             "pathweft.jobs" => {
-                let mut v = self.links.view();
+                let ids = |name: &str| p[name].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+                let mut v = self.links.view(ids("failed"), ids("complete")).await?;
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
                 Ok(v)
             }
@@ -205,7 +206,11 @@ impl Api {
                 Ok(self.links.unresolved(gids).await)
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
-            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
+            "pathweft.forceStart" => {
+                let gid = text("gid").ok_or("Missing gid")?;
+                Ok(json!({ "started": self.links.force_start(&gid).await? }))
+            }
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {

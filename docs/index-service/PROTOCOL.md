@@ -306,6 +306,8 @@ hit is always UTC; `"zone":"local"` says it was converted from local time.
 `archive.size` and `archive.modified` are the size and modified time (FILETIME,
 UTC) the archive file had when this listing was read, not what it has now: if the
 file differs, the hit is from an older version of it. Both are absent when the
-archive changed while it was being read.
+archive changed while it was being read; the hit then says `"unstable": true`,
+and a client refuses to open it, as its listing may belong to no version of the
+archive at all. An older service sends neither the stamp nor `unstable`.
 A client that opens a hit re-reads the archive and must not trust `stored` as a
 file system path.

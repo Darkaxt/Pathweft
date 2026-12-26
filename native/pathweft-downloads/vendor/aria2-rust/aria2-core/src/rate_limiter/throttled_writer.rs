@@ -140,6 +140,10 @@ where
     async fn finalize(&mut self) -> Result<Vec<u8>> {
         self.inner.finalize().await
     }
+
+    fn written_file(&self) -> Option<String> {
+        self.inner.written_file()
+    }
 }
 
 #[async_trait]

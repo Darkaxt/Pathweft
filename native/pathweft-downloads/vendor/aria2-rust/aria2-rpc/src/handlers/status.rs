@@ -138,6 +138,7 @@ fn serialize_status(
     add_number!("verifiedLength", &status.verified_length);
     add_optional!("verifyIntegrityPending", &status.verify_integrity_pending);
     add_optional!("stopping", &status.stopping);
+    add_optional!("writtenFile", &status.written_file);
 
     Ok(serde_json::Value::Object(fields))
 }

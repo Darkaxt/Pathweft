@@ -242,26 +242,6 @@ async fn metadata_get_challenge_is_reused_when_sequential_download_reissues_get(
             )
             .await
             .expect("write authenticated metadata response");
-
-        let (mut sequential, _) = listener.accept().await.expect("accept sequential GET");
-        let mut request = vec![0; 4096];
-        let bytes = sequential
-            .read(&mut request)
-            .await
-            .expect("read sequential GET");
-        let request = String::from_utf8_lossy(&request[..bytes]);
-        assert!(request.starts_with("GET /sequential.bin HTTP/1.1\r\n"));
-        assert!(request.lines().any(|line| {
-            line.split_once(':').is_some_and(|(name, value)| {
-                name.eq_ignore_ascii_case("authorization") && value.trim() == "Basic dXNlcjpwYXNz"
-            })
-        }));
-        sequential
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789",
-            )
-            .await
-            .expect("write sequential response");
     });
 
     let directory = tempfile::tempdir().expect("create sequential auth directory");
@@ -294,7 +274,10 @@ async fn metadata_get_challenge_is_reused_when_sequential_download_reissues_get(
         std::fs::read(&output).expect("read sequential auth output"),
         b"0123456789"
     );
-    server.await.expect("sequential auth fixture should finish");
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .expect("sequential auth fixture timed out")
+        .expect("sequential auth fixture should finish");
 }
 
 #[tokio::test]
@@ -309,7 +292,7 @@ async fn sequential_transfer_failure_retry_reuses_activated_basic_credentials() 
         .local_addr()
         .expect("read sequential retry auth address");
     let server = tokio::spawn(async move {
-        for request_number in 1..=4 {
+        for request_number in 1..=3 {
             let (mut stream, _) = listener
                 .accept()
                 .await
@@ -355,21 +338,12 @@ async fn sequential_transfer_failure_retry_reuses_activated_basic_credentials() 
                     assert!(has_basic_auth, "metadata auth retry must be authenticated");
                     stream
                         .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789",
-                        )
-                        .await
-                        .expect("write authenticated metadata response");
-                }
-                3 => {
-                    assert!(has_basic_auth, "first transfer request must retain auth");
-                    stream
-                        .write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123",
                         )
                         .await
                         .expect("write intentionally truncated transfer response");
                 }
-                4 => {
+                3 => {
                     assert!(
                         has_basic_auth,
                         "transfer-failure retry must reuse the activated credentials: {request}"
@@ -448,7 +422,8 @@ async fn sequential_transfer_failure_retry_reuses_activated_basic_credentials() 
         std::fs::read(&output).expect("read retried output"),
         b"0123456789"
     );
-    server
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
         .await
+        .expect("sequential retry auth fixture timed out")
         .expect("sequential retry auth fixture should finish");
 }

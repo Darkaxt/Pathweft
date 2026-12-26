@@ -53,6 +53,14 @@ internal sealed partial class DownloadsClient
     /// IOException/UnauthorizedAccessException fail without overwriting; JsonException preserves the damaged file as settings.damaged.json.
     internal DownloadsSettings UpdateSettings(Action<DownloadsSettings> mutate)
     {
+        lock (SettingsGate) return ChangeSettings(mutate);
+    }
+
+    /// The Downloads page and Settings may change it at the same moment.
+    static readonly object SettingsGate = new();
+
+    DownloadsSettings ChangeSettings(Action<DownloadsSettings> mutate)
+    {
         DownloadsSettings current = null;
         DamagedSettingsNotice = null;
         if (File.Exists(SettingsPath))

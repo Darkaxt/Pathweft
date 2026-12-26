@@ -49,7 +49,7 @@ struct One {
 pub fn separate(links: &[(usize, Option<Found>)]) -> usize {
     let mut met = text::SameFiles::default();
     let file = |f: &Found| f.file_name().map(|n| format!("{}\\{n}", f.folder.join("\\").to_lowercase()));
-    links.iter().filter(|(n, f)| f.as_ref().and_then(|f| met.meet(file(f)?, f.size, f.about, *n)).is_none()).count()
+    links.iter().filter(|(n, f)| f.as_ref().and_then(|f| met.meet(file(f)?, f.size, f.size_precision, *n)).is_none()).count()
 }
 
 impl Links {
@@ -72,16 +72,21 @@ impl Links {
         let mut met = text::SameFiles::default();
         let mut files: Vec<One> = Vec::new();
         for (number, found) in links {
-            let Some(f) = found else {
+            let Some(mut f) = found else {
                 out.errors.push((number, "This link is no longer in the list".into(), false));
                 continue;
             };
+            // A sign-in typed into a link is written nowhere: a plain link goes to the engine alone, of the others the address is enough.
+            if matches!(f.kind, Kind::Host(_) | Kind::TorBoxOnly) {
+                f.url = text::without_sign_in(&f.url);
+            }
+            f.referer = f.referer.map(|r| text::without_sign_in(&r));
             let dir = self.place(plan, &settings, &f);
-            let first = f.file_name().and_then(|n| met.meet(path_key(&dir, &n), f.size, f.about, files.len()));
+            let first = f.file_name().and_then(|n| met.meet(path_key(&dir, &n), f.size, f.size_precision, files.len()));
             if let Some(one) = first.and_then(|i| files.get_mut(i)) {
                 one.numbers.push(number);
                 one.others.extend(Mirror::of(&f));
-                if one.found.about && !f.about { (one.found.size, one.found.about) = (f.size, false); }
+                if one.found.size_precision.is_some() && f.size_precision.is_none() { (one.found.size, one.found.size_precision) = (f.size, None); }
                 continue;
             }
             files.push(One { numbers: vec![number], found: f, dir, others: Vec::new() });
@@ -106,7 +111,7 @@ impl Links {
             let mirror = Mirror::of(&f).filter(|_| !through_torbox);
             if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
-                if let Some(id) = self.join(&there, &path_key(&dir, &name), (f.size.unwrap_or(0), f.about), all, None).await {
+                if let Some(id) = self.join(&there, &path_key(&dir, &name), (f.size.unwrap_or(0), f.size_precision), all, None).await {
                     out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
                     if id.starts_with("job-") { out.jobs.push(id) } else { out.gids.push(id) }
                     continue;
@@ -184,7 +189,7 @@ impl Links {
                 .collect();
             let id = new_id();
             out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
-            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), about: f.about, dir, unnamed, plain: plan.plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
+            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).
@@ -192,7 +197,7 @@ impl Links {
             out.jobs.extend(jobs.iter().map(|j| j.id.clone()));
             self.store().jobs.extend(jobs);
             let _ = self.save();
-            self.wake.notify_one();
+            self.wake_all();
         }
         if !out.gids.is_empty() {
             let _ = self.rpc.save_session().await;

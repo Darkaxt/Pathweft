@@ -17,7 +17,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 use super::SequentialDownloader;
 use super::auth_retry::{AuthRetryOutcome, AuthRetryRequest};
 
-fn classify_http_status(status: reqwest::StatusCode) -> Aria2Error {
+pub(crate) fn classify_http_status(status: reqwest::StatusCode) -> Aria2Error {
     let status_code = status.as_u16();
     if status_code >= 500 || constants::RETRYABLE_HTTP_CODES.contains(&status_code) {
         Aria2Error::Recoverable(RecoverableError::ServerError { code: status_code })
@@ -109,10 +109,13 @@ impl SequentialDownloader {
         let options = self.group.recover().options_arc();
         // Resume and conditional requests have path-dependent headers, so a
         // prepared ordinary GET can only be reused for a fresh download.
+        // Pathweft HOST-13: with use-head=false it is the only request the
+        // address answers, so it is kept whatever headers are set.
         let can_reuse_prepared_response = !Self::resume_requested(&effective_resume_state)
-            && !self.request_policy.has_header("If-Modified-Since")
-            && !self.request_policy.has_header("If-None-Match")
-            && !self.group.recover().options().conditional_get;
+            && (!options.use_head
+                || (!self.request_policy.has_header("If-Modified-Since")
+                    && !self.request_policy.has_header("If-None-Match")
+                    && !options.conditional_get));
         let mut prepared_response = self.prepared_response.take();
         if !can_reuse_prepared_response {
             prepared_response = None;
@@ -496,7 +499,7 @@ impl SequentialDownloader {
             // size was reserved space or another file's: start from the beginning.
             if status_code == 416
                 && Self::resume_requested(&effective_resume_state)
-                && effective_resume_state.control_file.is_none()
+                && (effective_resume_state.control_file.is_none() || !options.use_head)
             {
                 tracing::info!(
                     offset = effective_resume_state.start_offset,
@@ -535,29 +538,37 @@ impl SequentialDownloader {
                 .and_then(|value| value.to_str().ok())
                 .and_then(parse_content_range_value);
             let sent_total = sent_range.map_or(0, |(_, _, total)| total);
-            if status_code == 206 && Self::resume_requested(&effective_resume_state)
-                && !options.always_resume
-                && (kept_total == 0 || !sent_range.is_some_and(|(from, to, total)| {
-                    from == effective_resume_state.start_offset && from <= to && to < total
-                }))
-            {
-                return Err(Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
-                    message: "HTTP 206 did not verify the mirror's resume range and total".into(),
-                }));
-            }
+            let unverified_range = !options.always_resume
+                && (kept_total == 0
+                    || !sent_range.is_some_and(|(from, to, total)| {
+                        from == effective_resume_state.start_offset && from <= to && to < total
+                    }));
+            let mismatched_total = kept_total > 0 && sent_total > 0 && kept_total != sent_total;
             if status_code == 206
                 && Self::resume_requested(&effective_resume_state)
-                && kept_total > 0
-                && sent_total > 0
-                && kept_total != sent_total
+                && (unverified_range || mismatched_total)
             {
-                tracing::info!(kept_total, sent_total, "Another file size, starting over");
+                tracing::info!(
+                    kept_total,
+                    sent_total,
+                    unverified_range,
+                    "206 resume could not verify matching total; restarting from zero"
+                );
                 drop(response);
                 let control_path = ControlFile::control_path_for(&self.output_path);
                 crate::filesystem::durability::remove_file(&control_path)
                     .await
                     .map_err(|error| Aria2Error::FileIo(error.to_string()))?;
                 self.empty_output().await?;
+                self.progress_updater.reset(0);
+                self.group.recover().set_completed_length(0);
+                if !options.use_head {
+                    // DL-37 / HOST-13: one-request address cannot be retried in place;
+                    // hand back HTTP 416 with zero progress so the queue requests one new address.
+                    return Err(classify_http_status(
+                        reqwest::StatusCode::RANGE_NOT_SATISFIABLE,
+                    ));
+                }
                 effective_resume_state = ResumeState {
                     existing_length: 0,
                     control_file: None,

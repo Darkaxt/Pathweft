@@ -6,10 +6,10 @@ namespace FileExplorer;
 
 // The snapshot travels with delayed copies, not just with the search pane that made them.
 internal sealed record ArchiveHitSnapshot(string Path, string Archive, string Stored, long? Index, bool Folder, long Size,
-    DateTime Modified, string Algorithm, string Checksum)
+    DateTime Modified, string Algorithm, string Checksum, long? ArchiveSize = null, DateTime? ArchiveModified = null, bool Unstable = false)
 {
     internal static ArchiveHitSnapshot From(Entry e) => e.ArchivedIn is not { } a ? null
-        : new(e.Path, a.Path, a.Stored, a.Index, e.IsDir, e.Size, e.Modified, a.Algorithm, a.Checksum);
+        : new(e.Path, a.Path, a.Stored, a.Index, e.IsDir, e.Size, e.Modified, a.Algorithm, a.Checksum, a.ArchiveSize, a.ArchiveModified, a.Unstable);
 
     internal static ArchiveHitSnapshot[] Capture(IEnumerable<Entry> entries) => entries.Where(e => e.InArchive).Select(From).ToArray();
 
@@ -17,9 +17,13 @@ internal sealed record ArchiveHitSnapshot(string Path, string Archive, string St
 
     internal static void RequireCurrent(string archive, IEnumerable<ArchiveHitSnapshot> hits)
     {
+        var list = hits as IReadOnlyList<ArchiveHitSnapshot> ?? hits.ToArray();
+        if (list.Any(h => h.Unstable)) throw Changed(); // the listing may be of no version of the archive at all
+        var before = DiskStamp(archive);
+        CheckStamp(before, list);
         var listing = ArchiveLister.Read(archive, ArchiveLimits.Default, CancellationToken.None);
         if (listing == null) throw Changed();
-        foreach (var hit in hits)
+        foreach (var hit in list)
         {
             if (hit.Path?.StartsWith(archive + "\\", StringComparison.OrdinalIgnoreCase) != true) throw Changed();
             string inner = hit.Path[(archive.Length + 1)..];
@@ -43,6 +47,28 @@ internal sealed record ArchiveHitSnapshot(string Path, string Archive, string St
                 if (member.Local) actual = DateTime.SpecifyKind(actual, DateTimeKind.Local).ToUniversalTime();
                 if ((actual - hit.Modified.ToUniversalTime()).Duration() > TimeSpan.FromSeconds(2)) throw Changed();
             }
+        }
+        var after = DiskStamp(archive);
+        if (after == null || before != after) throw Changed();
+    }
+
+    static (long Size, DateTime Modified)? DiskStamp(string archive)
+    {
+        try
+        {
+            var info = new FileInfo(archive);
+            if (!info.Exists || (info.Attributes & FileAttributes.Directory) != 0) return null;
+            return (info.Length, info.LastWriteTimeUtc);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    static void CheckStamp((long Size, DateTime Modified)? disk, IReadOnlyList<ArchiveHitSnapshot> hits)
+    {
+        foreach (var hit in hits)
+        {
+            if (hit.ArchiveSize is long expectedSize && (disk is not var (size, _) || size != expectedSize)) throw Changed();
+            if (hit.ArchiveModified is DateTime expectedModified && (disk is not var (_, modified) || modified != expectedModified.ToUniversalTime())) throw Changed();
         }
     }
 

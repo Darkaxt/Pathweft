@@ -1,8 +1,9 @@
 //! One file by several addresses (docs/DOWNLOADS-MIRRORS.md): which one is asked next, and links that turn out to be the same file.
 
-use super::engine::NotGiven;
+use super::engine::{NotGiven, done};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key, unique};
-use crate::resolver::text::same_size;
+use super::retry::{ANOTHER, addresses};
+use crate::resolver::text::{same_size, signed_in};
 use crate::resolver::{Found, Kind, host_by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -15,8 +16,11 @@ pub(super) const CAPTCHA: u8 = 2;
 /// Its wait was sat out and it wants another.
 const AGAIN: u8 = 3;
 
+/// Before an address whose name had none is asked once more, in seconds.
+const NAME_LOOK: u64 = 15;
+
 /// Options that belong to one address: they do not go to another site, and are there again when it is its turn once more.
-const ITS_OWN: [&str; 9] = ["header", "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
+const ITS_OWN: [&str; 10] = ["header", super::in_memory::KEPT, "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Mirror {
@@ -34,15 +38,25 @@ pub(super) struct Mirror {
     ended: bool,
     #[serde(default)]
     said: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "super::in_memory::written")]
     own: Map<String, Value>,
+    /// Its own tries in a row that found it busy, and those without any answer (DL-46).
+    #[serde(default)]
+    busy: u32,
+    #[serde(default)]
+    silent: u32,
+    #[serde(default)]
+    no_link: u32,
+    /// Its name that has no address, for as long as it waits because of it (DL-32).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    unresolved: String,
     #[serde(skip)]
     password: Option<String>,
 }
 
 impl Mirror {
-    fn new(source: Source, password: Option<String>) -> Self {
-        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), password }
+    pub fn new(source: Source, password: Option<String>) -> Self {
+        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, no_link: 0, unresolved: String::new(), password }
     }
 
     /// What a job brings to the download it turned out to belong to.
@@ -118,10 +132,11 @@ impl Mirrors {
     }
 
     /// The one in use names a time.
-    fn later(&mut self, said: String, seconds: u64, now: u64) {
+    pub fn later(&mut self, said: String, seconds: u64, now: u64) {
         if let Some(m) = self.list.get_mut(self.at) {
             m.rank = if m.rank >= WAIT { AGAIN } else { WAIT };
             (m.wait, m.after, m.said) = (0, now + seconds, said);
+            m.unresolved.clear();
         }
     }
 
@@ -136,6 +151,39 @@ impl Mirrors {
             (m.rank, m.wait, m.after, m.ended) = (0, 0, 0, false);
             m.said.clear();
         }
+        self.forget_tries();
+        self.forget_names();
+    }
+
+    pub fn forget_tries(&mut self) {
+        self.list.iter_mut().for_each(|m| (m.busy, m.silent, m.no_link) = (0, 0, 0));
+    }
+
+    /// Only the user's own start does that: a start of the service keeps the names that had no address (#477).
+    pub fn forget_names(&mut self) {
+        self.list.iter_mut().for_each(|m| m.unresolved.clear());
+    }
+
+    /// The one in use gave a link: its name has an address.
+    pub fn gave_a_link(&mut self) {
+        if let Some(m) = self.list.get_mut(self.at) {
+            m.unresolved.clear();
+        }
+    }
+
+    /// When the one with this address is asked again, while it waits.
+    fn waits_for(&self, source: &Source) -> Option<u64> {
+        self.list.iter().find(|m| m.source == *source && !m.ended && m.after > 0).map(|m| m.after)
+    }
+
+    fn note_unresolved(&mut self, source: &Source, after: u64, name: &str) -> bool {
+        let found = self.list.iter_mut().find(|m| m.source == *source && !m.ended && m.after == after);
+        found.map(|m| m.unresolved = name.into()).is_some()
+    }
+
+    /// Whether an address beside the one in use may still be asked.
+    pub fn another_open(&self) -> bool {
+        self.list.iter().enumerate().any(|(i, m)| i != self.at && !m.ended)
     }
 
     /// What each said.
@@ -150,21 +198,22 @@ impl Mirrors {
     }
 
     /// Each address for Details (DL-45), as far as it is known here; none is asked for it.
-    fn shown(&self, now: u64) -> Vec<Value> {
+    fn shown(&self, now: u64, at: &Now) -> Vec<Value> {
         if !self.several() {
             return Vec::new();
         }
         let row = |(i, m): (usize, &Mirror)| {
             let left = m.after.saturating_sub(now);
+            let said = if i == self.at && !m.ended && !at.said.is_empty() { at.said } else { &m.said };
             let (state, seconds) = match m.rank {
                 _ if m.ended => ("failed", 0),
-                _ if i == self.at => ("used", 0),
+                _ if i == self.at => (at.state, at.seconds),
                 _ if left > 0 => ("wait", left),
                 WAIT => ("wait", m.wait),
                 CAPTCHA => ("captcha", 0),
                 _ => ("open", 0),
             };
-            json!({ "site": site_name(&m.source), "link": page(&m.source), "state": state, "seconds": seconds, "said": m.said })
+            json!({ "site": site_name(&m.source), "link": page(&m.source), "state": state, "seconds": seconds, "said": said })
         };
         self.list.iter().enumerate().map(row).collect()
     }
@@ -205,14 +254,21 @@ fn page(source: &Source) -> &str {
     }
 }
 
+/// What the address in use is doing (DL-45): used, next, wait or captcha.
+struct Now<'a> {
+    state: &'static str,
+    seconds: u64,
+    said: &'a str,
+}
+
 /// Where a row's file comes from (DL-44).
-fn shown(source: &Source, mirrors: &Mirrors) -> Value {
-    json!({ "site": site_name(source), "link": page(source), "mirrors": mirrors.shown(now()) })
+fn shown(source: &Source, mirrors: &Mirrors, at: &Now) -> Value {
+    json!({ "torbox": matches!(source, Source::TorBox { .. }), "site": site_name(source), "link": page(source), "mirrors": mirrors.shown(now(), at) })
 }
 
 impl Handed {
     pub(super) fn from(&self) -> Value {
-        shown(&self.source, &self.mirrors)
+        shown(&self.source, &self.mirrors, &Now { state: "used", seconds: 0, said: "" })
     }
 }
 
@@ -228,12 +284,28 @@ pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
     Some((path.parent()?.to_path_buf(), path.file_name()?.to_str()?.to_string()))
 }
 
+impl Store {
+    /// Before each write, so that no way into the list can be forgotten: nothing that was in the engine, or waits beside something that was,
+    /// has such a header on the disk (#497, #500). Only a job the engine never had keeps what was typed for it.
+    pub(super) fn split_headers(&mut self) {
+        let split = |o: &mut Map<String, Value>| *o = super::in_memory::split(std::mem::take(o));
+        for j in self.jobs.iter_mut().filter(|j| j.again) {
+            split(&mut j.options);
+            j.mirrors.list.iter_mut().for_each(|m| split(&mut m.own));
+        }
+        self.downloads.values_mut().flat_map(|h| &mut h.mirrors.list).for_each(|m| split(&mut m.own));
+    }
+}
+
 impl Job {
-    pub(super) fn from(&self) -> Value {
+    pub(super) fn from(&self, asking: bool) -> Value {
+        let left = self.after.saturating_sub(now());
+        let state = if asking { "captcha" } else if left > 0 { "wait" } else { "next" };
         match &self.work {
-            Work::File { source } => shown(source, &self.mirrors),
-            Work::Link { link } => shown(&Source::Direct { url: link.clone(), referer: None, cookie: None }, &self.mirrors),
-            Work::Magnet { .. } | Work::Torrent { .. } => json!({ "site": "Torrent" }),
+            Work::File { source } => shown(source, &self.mirrors, &Now { state, seconds: left, said: &self.note }),
+            // DL-47: TorBox fetches these.
+            Work::Link { link } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": link }),
+            Work::Torrent { .. } => json!({ "torbox": true, "site": "TorBox" }),
         }
     }
 
@@ -244,13 +316,13 @@ impl Job {
             own.extend(self.options.remove(k).map(|v| (k.to_string(), v)));
         }
         if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
-            m.own = own;
+            (m.own, m.busy, m.silent, m.no_link) = (own, self.busy, self.silent, self.no_link);
         }
         if self.mirrors.at != to {
             self.restart_416_used = false;
         }
         self.mirrors.at = to;
-        let Some(m) = self.mirrors.list.get(to) else { return };
+        let Some(m) = self.mirrors.list.get_mut(to) else { return };
         self.options.extend(m.own.clone());
         if self.again {
             // DL-37: a site that does not go on where the last one stopped sends the file from its beginning.
@@ -258,10 +330,14 @@ impl Job {
         }
         self.work = Work::File { source: m.source.clone() };
         self.password = m.password.clone();
+        (self.busy, self.silent, self.no_link) = (m.busy, m.silent, m.no_link);
         self.step = Step::Waiting;
-        (self.after, self.note) = if m.after > now() { (m.after, m.said.clone()) } else { (0, String::new()) };
+        // Its name had no address when it was asked last: time for the look whether a rule blocks it, which then pauses it (#477).
+        if !m.unresolved.is_empty() {
+            m.after = m.after.max(now() + NAME_LOOK);
+        }
+        (self.after, self.note, self.unresolved) = if m.after > now() { (m.after, m.said.clone(), m.unresolved.clone()) } else { Default::default() };
         (self.tries, self.turned) = (0, true);
-        self.unresolved.clear();
     }
 
     /// The address in use gave no link: the next one's turn, or the end of the round.
@@ -270,11 +346,16 @@ impl Job {
             Some(s) => self.mirrors.later(why.message, s.max(5), now()),
             None => self.mirrors.ended(why.message),
         }
+        let name = why.unresolved.unwrap_or_default();
+        if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
+            m.unresolved.clone_from(&name);
+        }
         match self.mirrors.next(now()) {
             Some(to) => self.go_to(to),
             None => {
                 self.fail(self.mirrors.words());
-                self.unresolved = why.unresolved.unwrap_or_default();
+                // Any of them may be the one that a rule keeps from being reached.
+                self.unresolved = std::iter::once(&name).chain(self.mirrors.list.iter().map(|m| &m.unresolved)).find(|n| !n.is_empty()).cloned().unwrap_or_default();
             }
         }
     }
@@ -292,11 +373,19 @@ impl Job {
 }
 
 impl Handed {
+    /// A link the engine had from the start.
+    pub(super) fn plain(source: Source, key: String, size: Size) -> Self {
+        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, at: now(), password: None }
+    }
+
     /// A page in place of the file: far less than the site's own word for its size. Only told of a download that has another address.
     pub(super) fn not_the_file(&self, got: u64) -> bool {
         self.mirrors.several() && self.size > 0 && got < self.size / 2
     }
 }
+
+/// A size, and how it was written when it came from a label.
+type Size = (u64, Option<crate::resolver::text::SizePrecision>);
 
 /// The download a file belongs to.
 enum Same {
@@ -306,19 +395,57 @@ enum Same {
 }
 
 impl Store {
+    /// What a complete row waits for when a page came in place of its file; None for one that is done.
+    pub(super) fn page_instead(&self, gid: &str, d: &Value) -> Option<String> {
+        self.downloads.get(gid).filter(|h| !h.settled() && h.not_the_file(done(d))).map(|_| ANOTHER.to_string())
+    }
+
+    /// The id a job or download has by now.
+    fn known_as<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.jobs.iter().any(|j| j.id == id) { id } else { self.moved.get(id).map_or(id, |(to, _)| to.as_str()) }
+    }
+
+    /// When this address of the job is asked again, while it waits; also while the job is at another one.
+    pub(super) fn waits_for(&self, id: &str, source: &Source) -> Option<u64> {
+        let id = self.known_as(id);
+        let Some(j) = self.jobs.iter().find(|j| j.id == id) else {
+            return self.downloads.get(id)?.mirrors.waits_for(source);
+        };
+        if j.mirrors.several() {
+            return j.mirrors.waits_for(source);
+        }
+        (j.step == Step::Waiting && matches!(&j.work, Work::File { source: s } if s == source)).then_some(j.after)
+    }
+
+    /// The name goes to the address it belongs to, and to the job while it waits for that one.
+    pub(super) fn note_unresolved(&mut self, id: &str, source: &Source, after: u64, name: &str) -> bool {
+        if self.waits_for(id, source) != Some(after) {
+            return false;
+        }
+        let id = self.known_as(id).to_string();
+        let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) else {
+            return self.downloads.get_mut(&id).is_some_and(|h| h.mirrors.note_unresolved(source, after, name));
+        };
+        j.mirrors.note_unresolved(source, after, name);
+        if j.step == Step::Waiting && j.after == after && matches!(&j.work, Work::File { source: s } if s == source) {
+            j.unresolved = name.into();
+        }
+        true
+    }
+
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
-    fn same(&self, all: &[Value], key: &str, size: (u64, bool), not: &str) -> Option<Same> {
-        let matches_size = |known: (u64, bool)| {
+    fn same(&self, all: &[Value], key: &str, size: Size, not: &str) -> Option<Same> {
+        let matches_size = |known: Size| {
             if size.0 == 0 || known.0 == 0 { !not.is_empty() } else { same_size(known, size) }
         };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
-        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.about))) {
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.size_precision))) {
             return Some(Same::Job(i));
         }
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            !h.rejected_page && h.key == key && matches_size((h.size, h.about)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size((h.size, h.size_precision)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -326,8 +453,8 @@ impl Store {
         all.iter().find_map(|d| {
             let gid = d["gid"].as_str()?;
             let path = d["files"][0]["path"].as_str()?;
-            let handed = self.downloads.get(gid);
-            if handed.is_some_and(|h| h.rejected_page || d["status"] == "complete" && h.not_the_file(total(d))) {
+            let handed = self.downloads.get(&self.owner(gid));
+            if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(total(d))) {
                 return None;
             }
             let there = match handed {
@@ -335,8 +462,10 @@ impl Store {
                 _ => key_of(path) == key,
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
-            let size_of = match total(d) { 0 => handed.map_or((0, false), |h| (h.size, h.about)), n => (n, false) };
-            if !there || !web || !matches_size(size_of) {
+            let size_of = match total(d) { 0 => handed.map_or((0, None), |h| (h.size, h.size_precision)), n => (n, None) };
+            // One with a sign-in in its address keeps to itself: the address would be written down.
+            let own = handed.is_none() && addresses(d).iter().any(|a| signed_in(a));
+            if !there || !web || own || !matches_size(size_of) {
                 return None;
             }
             match d["status"].as_str()? {
@@ -348,10 +477,58 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Gives these addresses to the download that has the file already: the one it now goes on with when it had given up, its row in the
+    /// engine when that had failed, and whether it was a plain link so far.
+    fn give(&mut self, found: Same, all: &[Value], key: &str, size: Size, new: Vec<Mirror>) -> (Option<usize>, Option<Value>, bool) {
+        let (mut first, mut failed, mut plain) = (None, None, false);
+        match found {
+            Same::Done(_) => {}
+            Same::Job(i) => {
+                let j = &mut self.jobs[i];
+                if let Work::File { source } = &j.work {
+                    first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
+                }
+                if size.0 > 0 && (j.size == 0 || j.size_precision.is_some() && size.1.is_none()) {
+                    (j.size, j.size_precision) = size;
+                }
+                match first {
+                    _ if j.step != Step::Failed => {}
+                    Some(to) => j.go_to(to),
+                    None => j.anew(),
+                }
+            }
+            Same::Download(gid) => {
+                let d = all.iter().find(|d| d["gid"] == gid.as_str());
+                // One that is being added again keeps what comes to it under its old id until that is closed (#496).
+                let gid = self.owner(&gid);
+                failed = d.filter(|d| d["status"] == "error" && d["gid"] == gid.as_str()).cloned();
+                plain = !self.downloads.contains_key(&gid);
+                if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
+                    let source = Source::Direct { url: url.into(), referer: None, cookie: None };
+                    self.downloads.insert(gid.clone(), Handed::plain(source, key.into(), size));
+                }
+                if let Some(h) = self.downloads.get_mut(&gid) {
+                    if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
+                    first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
+                    if first.is_some() {
+                        // Another address: what was given up may go on.
+                        (h.refreshed, h.had) = (false, 0);
+                        h.note = h.mirrors.place();
+                    } else if plain {
+                        self.downloads.remove(&gid);
+                    }
+                }
+            }
+        }
+        (first, failed, plain)
+    }
+}
+
 impl Links {
     /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
     /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
-    pub(super) async fn join(&self, all: &[Value], key: &str, size: (u64, bool), new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
+    pub(super) async fn join(&self, all: &[Value], key: &str, size: Size, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
         let mut first = None;
         let mut failed = None;
         let mut plain = false;
@@ -373,54 +550,30 @@ impl Links {
                 }
                 return None;
             };
-            let id = match found {
-                Same::Done(gid) => gid,
-                Same::Job(i) => {
-                    let j = &mut s.jobs[i];
-                    if let Work::File { source } = &j.work {
-                        first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
-                    }
-                    if size.0 > 0 && (j.size == 0 || j.about && !size.1) {
-                        (j.size, j.about) = size;
-                    }
-                    match first {
-                        _ if j.step != Step::Failed => {}
-                        Some(to) => j.go_to(to),
-                        None => j.anew(),
-                    }
-                    j.id.clone()
-                }
-                Same::Download(gid) => {
-                    let d = all.iter().find(|d| d["gid"] == gid.as_str());
-                    failed = d.filter(|d| d["status"] == "error").cloned();
-                    plain = !s.downloads.contains_key(&gid);
-                    if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
-                        let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, about: size.1, at: now(), password: None });
-                    }
-                    if let Some(h) = s.downloads.get_mut(&gid) {
-                        if size.0 > 0 && (h.size == 0 || h.about && !size.1) { (h.size, h.about) = size; }
-                        first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
-                        if first.is_some() {
-                            // Another address: what was given up may go on.
-                            (h.refreshed, h.had) = (false, 0);
-                            h.note = h.mirrors.place();
-                        } else if plain {
-                            s.downloads.remove(&gid);
-                        }
-                    }
-                    gid
-                }
+            let id = match &found {
+                Same::Done(gid) | Same::Download(gid) => s.owner(gid),
+                Same::Job(i) => s.jobs[*i].id.clone(),
             };
-            if let Some(from) = &from {
-                s.jobs.retain(|j| j.id != *from);
+            if let Some(from) = from {
+                // The addresses go over and the row goes in one step (#491): two rows of one file would both load it.
+                let change = |s: &mut Store| {
+                    (first, failed, plain) = s.give(found, all, key, size, new);
+                    s.jobs.retain(|j| j.id != from);
+                    Ok(())
+                };
+                if self.change_id(&mut s, &from, &id, change).is_err() {
+                    if let Some(j) = s.jobs.iter_mut().find(|j| j.id == from) {
+                        j.not_added();
+                        (j.after, j.note) = (now() + 30, "The service could not write its files".into());
+                    }
+                    return Some(from);
+                }
+                tracing::info!("A download has the file of another in the list and becomes its mirror");
+            } else {
+                (first, failed, plain) = s.give(found, all, key, size, new);
             }
             id
         };
-        if let Some(from) = &from {
-            tracing::info!("A download has the file of another in the list and becomes its mirror");
-            self.programs.moved(from, &id);
-        }
         if plain && first.is_some() {
             // The page it came from goes with its address.
             let referer = self.rpc.get_option(&id).await.ok().and_then(|o| super::engine::typed_header(&o, "referer"));
@@ -430,15 +583,16 @@ impl Links {
         }
         self.share_owned();
         let _ = self.save();
-        self.wake.notify_one();
+        self.wake_all();
         let Some(d) = failed else { return Some(id) };
         // One that had failed goes on with the new address, or once more with the one it has.
-        let handed = self.store().downloads.get(&id).cloned();
-        match (first, handed, folder_and_name(&d)) {
-            (Some(to), Some(_), Some((dir, name))) => {
+        let handed = self.store().downloads.contains_key(&id);
+        match (first, folder_and_name(&d)) {
+            (Some(to), Some((dir, name))) if handed => {
                 let Some(_reservation) = self.reserve_replacement(&id) else { return Some(id.clone()) };
-                let options = self.kept_options(&id).await;
-                Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, super::replacement::Next::Mirror(to)).await.unwrap_or_else(|e| {
+                // Without its options it stays for the next round, which finds an address to go on with.
+                let Ok(options) = self.kept_options(&id).await else { return Some(id.clone()) };
+                Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, |_| super::replacement::Next::Mirror(to)).await.unwrap_or_else(|e| {
                     tracing::warn!("{e}");
                     id.clone()
                 }))
@@ -499,11 +653,11 @@ mod tests {
         let mut mirrors = Mirrors::default();
         mirrors.add(direct(0), vec![direct(1)]);
         let mut first = job(mirrors);
-        first.next_mirror(NotGiven { message: "A: wait".into(), retry: Some(300), unresolved: None });
+        first.next_mirror(NotGiven { message: "A: wait".into(), retry: Some(300), ..Default::default() });
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: first.mirrors, key: String::new(), size: 0, about: false, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));
@@ -530,30 +684,72 @@ mod tests {
     #[test]
     fn a_site_that_names_a_time_is_asked_then_and_after_that_last() {
         let mut j = job(three());
-        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), ..Default::default() });
         assert!(at(&j) == 1 && j.after == 0);
         assert!(j.put_back(CAPTCHA, 0) && at(&j) == 2);
         assert!(j.put_back(CAPTCHA, 0) && at(&j) == 0);
         assert!(j.after >= now() + 290 && j.note == "A: one at a time");
-        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), ..Default::default() });
         assert!(at(&j) == 1 && j.after == 0, "its wait brought nothing");
+    }
+
+    #[test]
+    fn each_address_counts_its_own_silence() {
+        let mut j = job(three());
+        (j.busy, j.silent) = (90, 90);
+        j.go_to(1);
+        assert_eq!((j.busy, j.silent), (0, 0));
+        j.silent = 3;
+        j.go_to(0);
+        assert_eq!((j.busy, j.silent), (90, 90));
+        assert!(j.mirrors.another_open());
+        j.anew();
+        j.go_to(1);
+        assert_eq!((j.busy, j.silent), (0, 0));
     }
 
     #[test]
     fn details_are_told_what_each_address_did() {
         let mut j = job(three());
-        let states = |j: &Job| j.from()["mirrors"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(states(&j), ["used", "open", "open"]);
+        let states = |j: &Job| j.from(false)["mirrors"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(states(&j), ["next", "open", "open"]);
         assert!(j.put_back(CAPTCHA, 0) && j.put_back(WAIT, 60));
-        assert_eq!(states(&j), ["captcha", "wait", "used"]);
-        assert_eq!(j.from()["mirrors"][1]["seconds"], 60);
-        j.next_mirror(NotGiven { message: "C: one at a time".into(), retry: Some(300), unresolved: None });
-        let third = &j.from()["mirrors"][2];
+        assert_eq!(states(&j), ["captcha", "wait", "next"]);
+        assert_eq!(j.from(false)["mirrors"][1]["seconds"], 60);
+        j.next_mirror(NotGiven { message: "C: one at a time".into(), retry: Some(300), ..Default::default() });
+        let third = &j.from(false)["mirrors"][2];
         assert!(third["state"] == "wait" && third["seconds"].as_u64().is_some_and(|s| s > 290) && third["said"] == "C: one at a time");
         j.next_mirror("B: gone".to_string().into());
-        assert!(j.from()["mirrors"][1]["state"] == "failed" && j.from()["mirrors"][1]["said"] == "B: gone");
-        let one = job(Mirrors::default()).from();
+        assert!(j.from(false)["mirrors"][1]["state"] == "failed" && j.from(false)["mirrors"][1]["said"] == "B: gone");
+        // The one in use tells its own wait and question.
+        (j.after, j.note) = (now() + 200_000, "A: come back later".into());
+        let at = j.mirrors.at;
+        let row = |asking: bool| j.from(asking)["mirrors"][at].clone();
+        assert!(row(false)["state"] == "wait" && row(false)["seconds"].as_u64().is_some_and(|s| s > 199_000) && row(false)["said"] == "A: come back later");
+        assert_eq!(row(true)["state"], "captcha");
+        let one = job(Mirrors::default()).from(false);
         assert!(one["mirrors"].as_array().is_some_and(Vec::is_empty) && one["site"].as_str().is_some_and(|s| !s.is_empty()) && one["link"].as_str().is_some_and(|s| s.starts_with("https://")));
+    }
+
+    /// #500: the first site asks for a wait, the second gives up, and the first one then delivers.
+    #[tokio::test]
+    async fn a_typed_cookie_leaves_the_saved_list_with_the_hand_over() {
+        let (links, dir) = super::super::replacement::tests::test_links(super::super::replacement::tests::mock_rpc(|_, _| json!({})).await);
+        let mut j = job(three());
+        j.again = false;
+        j.options = Map::from_iter([("header".to_string(), json!("X-Mine: 1\nCookie: a=secret"))]);
+        let saved = || std::fs::read_to_string(dir.join("links.json")).unwrap();
+        links.store().jobs.push(j.clone());
+        links.save().unwrap();
+        assert!(saved().contains("secret"), "typed, and the engine never had it");
+        j.go_to(1);
+        j.go_to(0);
+        links.store().jobs[0] = j.clone();
+        assert!(links.handed(&j, "00000000000000aa", false, false));
+        assert!(!saved().contains("secret") && saved().contains("X-Mine"));
+        let own = links.store().downloads["00000000000000aa"].mirrors.list[0].own.clone();
+        assert_eq!(super::super::in_memory::whole(own)["header"], json!(["X-Mine: 1", "Cookie: a=secret"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -572,20 +768,23 @@ mod tests {
         let key = path_key(Path::new("D:\\Out"), "f.zip");
         let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
         let mut s = Store::default();
-        assert!(s.same(&[], &key, (5, false), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, false), "").is_none());
-        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, false), "job-learning"), Some(Same::Download(g)) if g == "g"));
-        assert!(s.same(&[row("g", "active", "5")], &key, (0, false), "").is_none());
-        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, false), "job-learning").is_none());
-        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, true), "job-learning").is_some());
-        assert!(s.same(&[row("g", "active", "5")], &key, (6, false), "").is_none(), "two sizes are two files");
-        assert!(s.same(&[row("g", "complete", "5")], &key, (5, false), "").is_none(), "its file is gone");
+        assert!(s.same(&[], &key, (5, None), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, None), "").is_none());
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, None), "job-learning"), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, (0, None), "").is_none());
+        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, None), "job-learning").is_none());
+        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, Some(crate::resolver::text::SizePrecision { power: 3, decimals: 1 })), "job-learning").is_some());
+        assert!(s.same(&[row("g", "active", "5")], &key, (6, None), "").is_none(), "two sizes are two files");
+        assert!(s.same(&[row("g", "complete", "5")], &key, (5, None), "").is_none(), "its file is gone");
+        let mut own = row("g", "active", "5");
+        own["files"][0]["uris"][0]["uri"] = json!("https://name:secret@a.example/f.zip");
+        assert!(s.same(&[own], &key, (5, None), "").is_none(), "its address must not be written down");
         s.jobs.push(job(Mirrors::default()));
-        assert!(s.same(&[], &key, (5, false), "").is_none());
-        assert!(matches!(s.same(&[], &key, (5, false), "job-learning"), Some(Same::Job(0))));
+        assert!(s.same(&[], &key, (5, None), "").is_none());
+        assert!(matches!(s.same(&[], &key, (5, None), "job-learning"), Some(Same::Job(0))));
         s.jobs[0].size = 5;
-        assert!(matches!(s.same(&[], &key, (5, false), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, false), "job-1").is_none());
+        assert!(matches!(s.same(&[], &key, (5, None), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, None), "job-1").is_none());
         s.jobs[0].unnamed = true;
-        assert!(s.same(&[], &key, (5, false), "").is_none());
+        assert!(s.same(&[], &key, (5, None), "").is_none());
     }
 
     #[test]

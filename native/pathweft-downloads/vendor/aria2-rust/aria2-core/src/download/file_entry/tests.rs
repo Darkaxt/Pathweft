@@ -125,6 +125,7 @@ fn test_gtoloff() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic]
 fn test_gtoloff_panics_on_invalid_offset() {
     let mut entry = FileEntry::default();

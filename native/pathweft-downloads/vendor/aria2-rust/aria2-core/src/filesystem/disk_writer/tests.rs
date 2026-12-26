@@ -616,3 +616,23 @@ async fn test_sequential_writer_appends_out_of_order() {
         "sequential append ignores offsets"
     );
 }
+
+/// Pathweft DL-36: the writer names the file it wrote, and another file of the same length under that name has another identity.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_finished_writer_names_the_file_it_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("page.bin");
+    let write = async |path: &std::path::Path| {
+        let mut writer = DefaultDiskWriter::new(path);
+        writer.write(b"page").await.unwrap();
+        assert_eq!(writer.written_file(), None);
+        writer.finalize().await.unwrap();
+        writer.written_file().unwrap()
+    };
+    let first = write(&path).await;
+    assert_eq!(first.split('-').count(), 4);
+    assert_eq!(first.split('-').nth(2), Some("4"));
+    let other = dir.path().join("other.bin");
+    assert_ne!(write(&other).await, first);
+}

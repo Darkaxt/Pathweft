@@ -83,7 +83,7 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
                 );
                 options.insert(
                     "aria2-rust-metadata-uri".to_string(),
-                    info.uri().to_string(),
+                    crate::session::session_entry::strip_uri_userinfo(info.uri()),
                 );
                 if let Some(path) = info.metadata_path() {
                     options.insert("aria2-rust-metadata-path".to_string(), path.to_string());
@@ -101,7 +101,11 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
                     "aria2-rust-metadata-memory".to_string(),
                     memory_source.to_string(),
                 );
-                if let Ok(encoded) = encode_descriptor(&fallback_uris) {
+                let stripped_fallbacks: Vec<String> = fallback_uris
+                    .iter()
+                    .map(|u| crate::session::session_entry::strip_uri_userinfo(u))
+                    .collect();
+                if let Ok(encoded) = encode_descriptor(&stripped_fallbacks) {
                     options.insert("aria2-rust-fallback-uris".to_string(), encoded);
                 }
                 if let Ok(encoded) = encode_descriptor(&file_mappings) {

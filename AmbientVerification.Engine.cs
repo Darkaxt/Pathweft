@@ -95,6 +95,9 @@ public partial class MainWindow
             using (var pressed = System.Threading.EventWaitHandle.OpenExisting(copy.PageSignal)) pressed.Set();
             check(await AmbientUntil(() => Volatile.Read(ref pages) == 1), "AMB-29 the engine's shortcut for the page reaches the helper once");
             check(Pid() == first, "AMB-10 the next helper looks after the engine that runs");
+            string Refused(int? session) { try { AmbientEngine.RefuseElsewhere(copy, session); return null; } catch (IOException error) { return error.Message; } }
+            check(Refused(null) == null && Refused(-1)?.Contains("another Windows session") == true && Pid() == first, "AMB-10 an update is refused while the same program runs in another session, and that one is left running");
+            check(AmbientEngine.IsActive(copy) && !AmbientEngine.IsElsewhere(copy), "AMB-10 the engine of this session is not taken for another one's");
             var clock = Stopwatch.StartNew();
             await Task.Run(() => AmbientEngine.End(copy));
             check(Pid() == 0 && clock.Elapsed < TimeSpan.FromSeconds(10) && !File.Exists(copy.Record), $"AMB-10 it ends in order when it is asked to ({clock.ElapsedMilliseconds} ms)");

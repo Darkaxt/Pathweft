@@ -137,7 +137,8 @@ impl SiteAuthModule {
         if self.handled_gids.contains(gid) {
             return;
         }
-        let Some(uri) = Self::extract_uri(item) else {
+        // The kept sign-in takes the place of one typed into the link, which is written nowhere (DL-46).
+        let Some(uri) = Self::extract_uri(item).map(|u| crate::resolver::text::without_sign_in(&u)) else {
             return;
         };
         let Ok(parsed) = Url::parse(&uri) else {
@@ -193,7 +194,9 @@ impl SiteAuthModule {
         let Ok(old_opts) = ctx.rpc.get_option(gid).await else {
             return;
         };
-        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
+        let Ok(global_opts) = ctx.rpc.get_global_option().await else {
+            return;
+        };
 
         // Reserve durably before adding so a crash or uncertain reply never retries twice.
         ctx.notes.insert(
@@ -217,10 +220,8 @@ impl SiteAuthModule {
         let new_opts = Self::build_retry_options(&old_opts, &global_opts, is_ftp_or_sftp, &site.user, &password);
         self.handled_gids.insert(gid.to_string());
 
-        match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
+        match crate::links::add_instead(ctx.rpc, gid, &[uri.clone()], &new_opts).await {
             Ok(new_gid) => {
-                crate::links::moved(gid, &new_gid);
-                let _ = ctx.rpc.remove_download_result(gid).await;
                 self.retried_gids.insert(new_gid.clone());
                 self.reserved_urls.remove(&uri);
                 ctx.notes.remove(gid);
@@ -329,6 +330,24 @@ mod tests {
         assert!(!is_auth_failure("ftp", "transferred 1530 bytes"));
         assert!(is_auth_failure("sftp", "Authentication failed (password)"));
         assert!(!is_auth_failure("https", "Authentication failed (password)"));
+    }
+
+    /// #501: the service stopped after the reservation and the open move were written, and before the note of the outcome was.
+    #[test]
+    fn a_reservation_of_a_move_the_list_answers_for_does_not_hold_up_the_next_refusal() {
+        let dir = std::env::temp_dir().join(format!("pathweft-auth-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reserved = |url: &str| ModuleNote { module: "site_auth".into(), note: RESERVED_NOTE.into(), replaces: None, url: Some(url.into()) };
+        let notes = BTreeMap::from([("moved".to_string(), reserved("https://a.example/f")), ("other".to_string(), reserved("https://b.example/f")), ("byparrs".to_string(), ModuleNote { module: "byparr".into(), ..reserved("https://c.example/f") })]);
+        super::super::write_json_atomic(&dir.join("modules.json"), &notes).unwrap();
+        assert_eq!(super::super::open_sign_ins(&dir), ["moved", "other"]);
+        super::super::drop_answered(&dir, &HashSet::from(["moved".to_string(), "byparrs".to_string()]));
+        assert!(super::super::load_notes(&dir.join("modules.json")).contains_key("byparrs"), "Byparr tries a link once (#503)");
+        let mut m = SiteAuthModule::new();
+        m.restore(&super::super::load_notes(&dir.join("modules.json")));
+        assert!(!m.reserved_urls.contains("https://a.example/f") && !m.handled_gids.contains("moved"));
+        assert!(m.reserved_urls.contains("https://b.example/f") && m.handled_gids.contains("other"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

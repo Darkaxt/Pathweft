@@ -27,15 +27,18 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[tokio::test]
 async fn only_sizes_from_rounded_script_labels_are_marked() {
     let source = r#"host({ async list(url) { return {files: [
-        {page: url.href, size: pw.size('1.5 GB')},
-        {page: url.href, size: 1612345678},
+        {page: url.href, size: pw.size('1.00 MB')},
+        {page: url.href, size: 1048576},
         {page: url.href, size: pw.size('1,024 bytes')}
     ]}; } });"#;
     let web = Pages::new([]);
     let url = Url::parse("https://a.example/file").unwrap();
     let result = run_call("t", "T", source, Arc::default(), CallKind::List, &web, &url, None, None, Limits::default()).await.unwrap();
     let list = super::engine::parse_listing(result).unwrap();
-    assert_eq!(list.files.iter().map(|f| f.about).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(
+        list.files.iter().map(|f| f.size_precision).collect::<Vec<_>>(),
+        [Some(crate::resolver::text::SizePrecision { power: 2, decimals: 2 }), None, None]
+    );
 }
 
 #[test]
@@ -54,6 +57,14 @@ fn a_small_attachment_is_not_decoded_and_mislabeled_html_stays_a_page() {
     let attachment = page(&resp);
     assert_eq!(attachment["file"], true);
     assert_eq!(attachment["text"], "");
+    let binary = page(&Resp {
+        status: 200,
+        headers: vec![("content-type".into(), "application/octet-stream".into())],
+        body: b"\x00\x01\x02binary".to_vec(),
+        ..Resp::default()
+    });
+    assert_eq!(binary["file"], true);
+    assert_eq!(binary["text"], "");
 }
 
 #[test]

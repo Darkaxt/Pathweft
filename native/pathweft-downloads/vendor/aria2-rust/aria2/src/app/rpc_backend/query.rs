@@ -56,6 +56,9 @@ impl CoreRpcBackend {
             info.stopping = Some("true".to_string());
         }
 
+        // Pathweft DL-36: only the file the engine wrote itself is taken for this download's output.
+        info.written_file = group.written_file().map(str::to_string);
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -150,6 +153,7 @@ impl CoreRpcBackend {
             .with_connections(0)
             .with_piece_length(result.piece_length as u64)
             .with_num_pieces(result.num_pieces);
+        info.written_file = result.attrs.get("writtenFile").cloned();
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(

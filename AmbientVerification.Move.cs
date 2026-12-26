@@ -15,6 +15,8 @@ public partial class MainWindow
         internal readonly List<string> Done = [];
         internal string Fails = "";
         internal bool Settled, Task = true, Ended;
+        /// The task takes the start, but the program does not begin, or begins and does not answer.
+        internal bool Returns = true, Answers = true;
         internal Func<bool> Noted;
         void Do(string what)
         {
@@ -27,7 +29,9 @@ public partial class MainWindow
         internal override bool HasTask(AmbientTask task) => Task && task == new AmbientTask("\\Lights at sign-in", "as found");
         internal override bool Runs(int pid) => !Ended;
         internal override void Enable(AmbientTask task, bool on) => Do(on ? "task on" : "task off");
-        internal override void Start(AmbientTask task) { Do("start"); Ended = false; }
+        internal override bool Runs() => !Ended;
+        internal override void Start(AmbientTask task) { Do("start"); if (Returns) Ended = false; }
+        internal override Task ReturnedAsync() => !Ended && Answers ? System.Threading.Tasks.Task.CompletedTask : System.Threading.Tasks.Task.FromException(new InvalidOperationException(Ended ? "It did not start." : "It does not answer."));
         internal override Task EndAsync(int pid) { Do("end " + pid); Ended = true; return System.Threading.Tasks.Task.CompletedTask; }
         internal override Task ImportAsync(string from) { Do("import " + from); return System.Threading.Tasks.Task.CompletedTask; }
         internal override bool HasSettings => Settled;
@@ -52,12 +56,16 @@ public partial class MainWindow
         const string script = "\"C:\\Tools\\OpenRGB\\automation\\Start-AtLogon.vbs\"", exec = "<Command>wscript.exe</Command>";
         bool Starts(string xml) => AmbientStartTask.Starts(xml, "c:\\tools\\openrgb\\app", ["S-1-5-21-7", "pc\\ME", "me"]);
         string plain = task.Replace(exec, "<Command>\"C:\\Tools\\OpenRGB\\app\\OpenRGB.exe\"</Command>").Replace("//B //Nologo " + script, "--startminimized");
-        check(Starts(task) && Starts(plain) && Starts(task.Replace("<UserId>PC\\me</UserId>", "")), "AMB-32 the start task is the one that starts the light program itself at the user's sign-in");
+        check(Starts(task) && Starts(plain), "AMB-32 the start task is the one that starts the light program itself at the user's sign-in");
         string[] others =
         [
             task.Replace("Logon", "Time"), task.Replace("<LogonTrigger><Enabled>true", "<LogonTrigger><Enabled>false"), task.Replace("PC\\me", "PC\\other"), task.Replace("S-1-5-21-7", "S-1-5-18"),
-            task.Replace("automation\\Start-AtLogon.vbs", "backup\\copy.vbs"), task.Replace(script, script + " " + script), task.Replace(exec, "<Command>robocopy.exe</Command>"),
+            task.Replace("<UserId>PC\\me</UserId>", ""), task.Replace("automation\\Start-AtLogon.vbs", "backup\\copy.vbs"), task.Replace(script, script + " " + script), task.Replace(exec, "<Command>robocopy.exe</Command>"),
             task.Replace("</Exec>", "</Exec><Exec><Command>other.exe</Command></Exec>"), "<Task",
+            task.Replace("</LogonTrigger>", "</LogonTrigger><TimeTrigger><StartBoundary>2026-01-01T03:00:00</StartBoundary></TimeTrigger>"),
+            task.Replace("</LogonTrigger>", "</LogonTrigger><LogonTrigger />"),
+            task.Replace("<LogonTrigger>", "<LogonTrigger><Repetition><Interval>PT1H</Interval></Repetition>"),
+            plain.Replace("--startminimized", "--startminimized --autostart-disable"), plain.Replace("--startminimized", "--profile night"), task.Replace("//Nologo", "//Job:other"),
         ];
         check(!others.Any(Starts), "AMB-32 a task that only names the program's folder, does something more, or is another user's is not taken for it");
         check(AmbientStartTask.Definition(task) == AmbientStartTask.Definition(task.Replace("<Settings><Enabled>true", "<Settings><Enabled>false")) && AmbientStartTask.Definition(task) != AmbientStartTask.Definition(task.Replace("//B", "//I")),
@@ -98,6 +106,10 @@ public partial class MainWindow
             await part.OfferAsync(running);
             stuck = await Failing("import old|task on");
             check(stuck == "task off, end 7, import old, task on, start" && File.Exists(note), "AMB-32 a task that cannot be switched on again does not keep the old program from starting: " + stuck);
+            steps.Returns = false;
+            stuck = await Failing("import old");
+            steps.Returns = true;
+            check(stuck == "task off, end 7, import old, task on, start" && File.Exists(note) && part.SaidForVerification?.Contains("It did not start.") == true, "AMB-32 a start that was only accepted is not taken for the old program running, and the way back stays: " + part.SaidForVerification);
             ThermalsSettings.Set(ThermalsSettings.AmbientKey, false);
             File.Delete(note);
             await part.OfferAsync(running);
@@ -123,6 +135,25 @@ public partial class MainWindow
             string returned = steps.Take();
             steps.Fails = "";
             check(stays && returned == "engine off, task on, start, task off, engine on" && ThermalsSettings.Read().Ambient && File.Exists(note), "AMB-32 when the old program cannot be started, the lights go on as they were and the way back stays: " + returned);
+
+            async Task<string> Back()
+            {
+                await part.OfferAsync(null);
+                AmbientClick(part.BackForVerification);
+                await AmbientUntil(() => part.IsEnabled && part.SaidForVerification != null);
+                return steps.Take();
+            }
+            steps.Returns = false;
+            returned = await Back();
+            steps.Returns = true;
+            check(returned == "engine off, task on, start, task off, engine on" && ThermalsSettings.Read().Ambient && File.Exists(note) && part.SaidForVerification == "It did not start.", "AMB-32 so also when its task starts and the program does not: " + returned);
+            steps.Answers = false;
+            returned = await Back();
+            steps.Answers = true;
+            check(returned == "engine off, task on, start" && !ThermalsSettings.Read().Ambient && File.Exists(note) && part.SaidForVerification?.Contains("stay off") == true, "AMB-32 when it runs and does not answer, no second writer begins beside it, and the way back stays: " + returned);
+            steps.Ended = true;
+            ThermalsSettings.Set(ThermalsSettings.AmbientKey, true);
+
             await part.OfferAsync(null);
             AmbientClick(part.BackForVerification);
             bool back = await AmbientUntil(() => part.IsEnabled && !ThermalsSettings.Read().Ambient && !File.Exists(note));

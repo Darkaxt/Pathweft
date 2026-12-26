@@ -272,16 +272,25 @@ public partial class MainWindow
         await ArchiveUntil(() => opened != null, 15);
         check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message + (opened == null ? "not opened" : ""));
 
+        // a finished copy or drag lists the results again: the row shown now is the one to choose
+        async Task<Entry> SelectShown(Entry entry)
+        {
+            Entry shown = null;
+            if (!await ArchiveUntil(() => (shown = Left.ListForVerification.Items.OfType<Entry>().FirstOrDefault(x => x.HitKey == entry.HitKey)) != null, 15))
+                throw new InvalidOperationException("The result is not listed any more: " + entry.Name);
+            Select(shown);
+            return shown;
+        }
         async Task OpenAfterReplacement(string why, bool shouldOpen, params (string Name, byte[] Data)[] entries)
         {
             string replacement = At("replacement.zip");
             MakeZip(replacement, entries); File.Move(replacement, At("found.zip"), overwrite: true);
-            opened = null; Select(hit); Left.OpenSelected();
+            opened = null; hit = await SelectShown(hit); Left.OpenSelected();
             await ArchiveUntil(() => opened != null || !string.IsNullOrEmpty(hit.Message), 15);
             check(shouldOpen ? opened != null && File.ReadAllBytes(opened).SequenceEqual(report)
                 : opened == null && hit.Message?.Contains("Run the search again") == true, "ARCS-06: " + why);
             // the same result dragged: into Pathweft it takes what the search knew along, another program gets the file or nothing
-            Select(hit);
+            hit = await SelectShown(hit);
             var drag = Left.CreateDragData();
             string[] given = (string[])drag.GetData(DataFormats.FileDrop);
             check(ArchiveDragData.Hits(drag) is [{ } carried] && carried == ArchiveHitSnapshot.From(hit)
@@ -293,8 +302,35 @@ public partial class MainWindow
         await OpenAfterReplacement("a removed member refuses the old hit", false, ("docs/", null), ("docs/else.txt", other));
         await OpenAfterReplacement("an unchanged member still opens when another member changes", true, ("docs/", null), ("docs/needle.txt", report), ("docs/else.txt", other));
 
+        // ARCS-06: outer archive stamp (size + last write time) refuses a replacement even when member metadata matches
+        string stampedArchive = At("found.zip");
+        var stampedInfo = new FileInfo(stampedArchive);
+        var stampedHit = ArchiveHitSnapshot.From(hit) with { ArchiveSize = stampedInfo.Length, ArchiveModified = stampedInfo.LastWriteTimeUtc };
+        var stampedFolder = ArchiveHitSnapshot.From(folder) with { ArchiveSize = stampedInfo.Length, ArchiveModified = stampedInfo.LastWriteTimeUtc };
+        bool untouchedOk = true;
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedHit, stampedFolder]); }
+        catch (IOException) { untouchedOk = false; }
+        File.SetLastWriteTimeUtc(stampedArchive, stampedInfo.LastWriteTimeUtc.AddSeconds(5));
+        bool fileRefused = false, folderRefused = false;
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedHit]); }
+        catch (IOException ex) { fileRefused = ex.Message.Contains("Run the search again", StringComparison.Ordinal); }
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedFolder]); }
+        catch (IOException ex) { folderRefused = ex.Message.Contains("Run the search again", StringComparison.Ordinal); }
+        check(untouchedOk && fileRefused && folderRefused,
+            $"ARCS-06: outer archive stamp allows untouched archive and refuses file and folder hits after a time change ({untouchedOk}, {fileRefused}, {folderRefused})");
+
+        // ARCS-06: a listing made while the archive was being written is of no version of it; an older service sends neither stamp nor mark
+        string Refusal(ArchiveHitSnapshot snapshot)
+        {
+            try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [snapshot]); return ""; }
+            catch (IOException ex) { return ex.Message; }
+        }
+        var bare = ArchiveHitSnapshot.From(hit) with { ArchiveSize = null, ArchiveModified = null, Unstable = false };
+        string unmarked = Refusal(bare), marked = Refusal(bare with { Unstable = true });
+        check(unmarked == "" && marked.Contains("Run the search again", StringComparison.Ordinal), $"ARCS-06: a hit marked unstable is refused, one without stamp and mark is compared by its member ({unmarked}; {marked})");
+
         // the pane opens no archive that holds one path twice, and says so
-        var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();
+        opened = null; var twice = await SelectShown(found.First(x => x.Name == "twice.txt")); Left.OpenSelected();
         await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);
         check(opened == null && twice.Message?.StartsWith("Could not open archive entry: ") == true, "ARCS-06: a result in an archive the pane cannot open says why: " + twice.Message);
 

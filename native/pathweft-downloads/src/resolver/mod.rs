@@ -77,7 +77,7 @@ pub struct Found {
     pub url: String,
     pub name: Option<String>,
     pub size: Option<u64>,
-    pub about: bool,
+    pub size_precision: Option<text::SizePrecision>,
     pub state: State,
     pub package: Option<String>,
     pub folder: Vec<String>,
@@ -102,7 +102,7 @@ pub struct Found {
 impl Found {
     /// The name of a file that is there, for comparing (DL-35); a name that was only read off an address does not count.
     pub fn file_name(&self) -> Option<String> {
-        let one = self.state == State::Online && matches!(self.kind, Kind::Direct | Kind::Host(_) | Kind::TorBoxOnly);
+        let one = self.state == State::Online && matches!(self.kind, Kind::Direct | Kind::Host(_) | Kind::TorBoxOnly) && !text::signed_in(&self.url);
         self.name.as_deref().filter(|_| one).map(|n| text::safe_name(n).to_lowercase())
     }
 }
@@ -335,7 +335,7 @@ impl Crawl {
             out.found.push(Found {
                 kind: Kind::Host(host.id()),
                 name: f.name,
-                size: f.size, about: f.about,
+                size: f.size, size_precision: f.size_precision,
                 state: if f.gone { State::Offline } else { State::Online },
                 package: package.clone(),
                 folder: join(&f.folder),
@@ -409,7 +409,7 @@ impl Crawl {
         let sizes = text::listing_sizes(page, &base);
         let found = files.into_iter().map(|f| {
             let size = sizes.get(&f.url).copied();
-            Found { state: State::Online, name: text::name_of(&f.url), size: size.map(|s| s.0), about: size.is_some_and(|s| s.1), ..f.found() }
+            Found { state: State::Online, name: text::name_of(&f.url), size: size.map(|s| s.0), size_precision: size.and_then(|s| s.1), ..f.found() }
         }).collect();
         Outcome { found, next }
     }
@@ -733,7 +733,7 @@ fn arrange(found: &mut Vec<Found>) {
     let mut met = text::SameFiles::default();
     for (n, f) in found.iter_mut().enumerate() {
         if let Some(file) = f.file_name() {
-            f.mirror = met.meet(format!("{}\\{file}", f.folder.join("\\").to_lowercase()), f.size, f.about, n).is_some();
+            f.mirror = met.meet(format!("{}\\{file}", f.folder.join("\\").to_lowercase()), f.size, f.size_precision, n).is_some();
         }
     }
 }

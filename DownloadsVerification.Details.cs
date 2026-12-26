@@ -73,7 +73,7 @@ internal static partial class DownloadsVerification
         await panel.RefreshDownloadDetailsAsync();
         bool overviewOk = panel.DownloadsDetailsVisibleForVerification
             && panel.OverviewFolderForVerification.Equals(outDir, StringComparison.OrdinalIgnoreCase)
-            && panel.OverviewSourceForVerification == url && okRow?.SourceText == "127.0.0.1" && !panel.MirrorsTabShownForVerification;
+            && panel.OverviewSourceForVerification == "Direct · " + url && okRow?.SourceText == "127.0.0.1" && !panel.MirrorsTabShownForVerification;
         // DL-43: a list the service gave only in part changes no row, says so, and the line goes with the next whole answer.
         int rowsBefore = panel.DownloadsListForVerification.Items.Count;
         client.SilentForVerification = method => method == "aria2.tellStopped";
@@ -124,7 +124,8 @@ internal static partial class DownloadsVerification
 
         // --- DL-24: 2 of 3 files of a fixture torrent chosen in Add box, 3rd chosen later in Files ---
         string torrentPath = Path.Combine(profile, "three-files.torrent");
-        WriteMultiFileTorrent(torrentPath, $"http://127.0.0.1:{FreePort()}/announce", "three-pack",
+        string trackerWithLogin = $"http://user:pass@127.0.0.1:{FreePort()}/announce";
+        WriteMultiFileTorrent(torrentPath, trackerWithLogin, "three-pack",
             [("one.bin", 16384), ("two.bin", 16384), ("three.bin", 16384)]);
         var addDlg = DownloadAddDialog.MakeForVerification(client, outDir, file: torrentPath);
         addDlg.Show();
@@ -159,7 +160,26 @@ internal static partial class DownloadsVerification
         var tOpts = tGid != null ? await client.GetOptionsAsync(tGid) : new Dictionary<string, string>();
         check(optChanged && tOpts.TryGetValue("bt-piece-selection-strategy", out string strat) && strat == "sequential",
             "DL-26 speed limit and sequential piece order applied while torrent runs");
-        if (tGid != null) await client.RemoveAndDeleteAsync(tGid, deleteFiles: false);
+        if (tGid != null)
+        {
+            await panel.RefreshDownloadsAsync();
+            var tRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == tGid);
+            panel.DownloadsListForVerification.SelectedItem = tRow;
+            panel.OpenDetailsForVerification();
+            panel.SelectDetailsTabForVerification(0);
+            await panel.RefreshDownloadDetailsAsync();
+            string shownMagnet = panel.OverviewSourceForVerification;
+            panel.SelectDetailsTabForVerification(4); // Trackers tab
+            await panel.RefreshDownloadDetailsAsync();
+            var trackerRows = panel.DetailsTrackersForVerification;
+            var fallbackRow = new DownloadRow { Gid = "fallback" };
+            fallbackRow.Update(new DownloadItem("fallback", "https://user:pass@host.example/", "waiting", 0, 0, 0, 0, outDir, [], "", "", false, ""), "");
+            check(shownMagnet.StartsWith("Direct · magnet:?", StringComparison.Ordinal) && !shownMagnet.Contains("pass", StringComparison.Ordinal)
+                && trackerRows.Length > 0 && trackerRows.All(tr => !tr.Uri.Contains("pass", StringComparison.Ordinal))
+                && fallbackRow.Name == "https://host.example/",
+                $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: {shownMagnet}");
+            await client.RemoveAndDeleteAsync(tGid, deleteFiles: false);
+        }
 
         // --- DL-25: queue order and Force start with max_concurrent = 1 ---
         var prevSettings = client.ReadSettings();

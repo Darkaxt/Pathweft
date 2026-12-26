@@ -69,6 +69,16 @@ impl super::RequestGroup {
         tracing::debug!(gid = self.gid.value(), "Requested control file removal");
     }
 
+    /// Pathweft DL-36: which file this download wrote ("volume-index-length-last write").
+    pub fn set_written_file(&mut self, written: Option<String>) {
+        self.written_file = written;
+    }
+
+    /// See [`Self::set_written_file`].
+    pub fn written_file(&self) -> Option<&str> {
+        self.written_file.as_deref()
+    }
+
     /// Associate this group with its output file's `.aria2` sidecar.
     pub fn set_control_file_path(&self, path: impl Into<std::path::PathBuf>) {
         *self.control_file_path.recover_mut() = Some(path.into());

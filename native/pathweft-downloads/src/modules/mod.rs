@@ -78,7 +78,13 @@ pub struct ModuleRunner {
 impl ModuleRunner {
     pub fn new(downloads_dir: &Path, mut modules: Vec<Box<dyn DownloadModule>>) -> Self {
         let modules_json_path = downloads_dir.join("modules.json");
-        let notes = load_notes(&modules_json_path);
+        let mut notes = load_notes(&modules_json_path);
+        // Notes of versions before 1.1.288 may hold a sign-in that was typed into a link.
+        let typed: Vec<&mut String> = notes.values_mut().filter_map(|n| n.url.as_mut()).filter(|u| crate::resolver::text::signed_in(u)).collect();
+        if !typed.is_empty() {
+            typed.into_iter().for_each(|u| *u = crate::resolver::text::without_sign_in(u));
+            let _ = write_json_atomic(&modules_json_path, &notes);
+        }
         for module in &mut modules {
             module.restore(&notes);
         }
@@ -185,6 +191,29 @@ pub fn preserved_download_options(
         }
     }
     out
+}
+
+fn open_sign_in(n: &ModuleNote) -> bool {
+    n.module == "site_auth" && n.url.is_some()
+}
+
+/// The rows a site sign-in was reserved for, or whose answer was lost, when the service stopped.
+pub fn open_sign_ins(downloads_dir: &Path) -> Vec<String> {
+    load_notes(&downloads_dir.join("modules.json")).into_iter().filter(|(_, n)| open_sign_in(n)).map(|(gid, _)| gid).collect()
+}
+
+/// Those of them that go on under another id: that one comes back without its password, so its next refusal is signed in again (#501).
+/// Any other reservation stays, and all of Byparr's do: it tries a link once (#503).
+pub fn drop_answered(downloads_dir: &Path, moved: &std::collections::HashSet<String>) {
+    let file = downloads_dir.join("modules.json");
+    let mut notes = load_notes(&file);
+    let before = notes.len();
+    notes.retain(|gid, n| !(open_sign_in(n) && moved.contains(gid)));
+    if notes.len() < before {
+        if let Err(e) = write_json_atomic(&file, &notes) {
+            tracing::warn!("{e}");
+        }
+    }
 }
 
 fn load_notes(path: &Path) -> BTreeMap<String, ModuleNote> {

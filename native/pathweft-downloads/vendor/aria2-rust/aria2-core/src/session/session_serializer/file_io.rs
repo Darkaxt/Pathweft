@@ -59,9 +59,12 @@ pub async fn load_from_file(path: &Path) -> Result<Vec<SessionEntry>> {
             e
         ))
     })?;
-    let content = decode_session_content(path, &bytes)?;
+    load_from_bytes(path, &bytes)
+}
 
-    deserialize(&content)
+/// The entries of a session file that was read already. Pathweft (#481): an error is damage, never a file that is held for a moment.
+pub fn load_from_bytes(path: &Path, bytes: &[u8]) -> Result<Vec<SessionEntry>> {
+    deserialize(&decode_session_content(path, bytes)?)
 }
 
 /// Saves multiple RequestGroups to a session file using atomic write

@@ -62,10 +62,20 @@ internal static partial class DownloadsVerification
         await dialog.AddForVerification();
         dialog.Close();
         var added = await dialog.Request.AddAsync(client);
-        bool arrived = await WaitUntilAsync(() => Task.FromResult(Whole("several.bin")), TimeSpan.FromSeconds(45));
+        // Clear finished, pressed again and again meanwhile, does not take the page for a finished download.
+        var clearing = new PerformancePanel { DownloadsClientInstance = client };
+        clearing.BuildDownloadsForVerification();
+        int pressed = 0;
+        bool arrived = await WaitUntilAsync(async () =>
+        {
+            if (Whole("several.bin")) return true;
+            await clearing.ClearFinishedForVerificationAsync();
+            pressed++;
+            return false;
+        }, TimeSpan.FromSeconds(45));
         await Task.Delay(2500);
-        check(one && added is { Gids.Count: 1, Expected: 1, Errors.Count: 0 } && arrived && Files("several").Length == 1 && (await Rows("several")).Length == 1,
-            $"DL-35, DL-36 they are one download, a gone site and one that sends a page are passed over without a click, and one whole file arrives: {await Told("several")}; files {string.Join(", ", Files("several"))}");
+        check(one && added is { Gids.Count: 1, Expected: 1, Errors.Count: 0 } && arrived && pressed > 2 && Files("several").Length == 1 && (await Rows("several")).Length <= 1,
+            $"DL-35, DL-36 they are one download, a gone site and one that sends a page are passed over without a click, and one whole file arrives, also while Clear finished is pressed {pressed} times: {await Told("several")}; files {string.Join(", ", Files("several"))}");
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await Add(A($"waited.bin/{size}/named/wait/4"), B($"waited.bin/{size}/named/ok/5"));
@@ -95,7 +105,20 @@ internal static partial class DownloadsVerification
         check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
             && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
             $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
-        check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" } && DownloadSource.Of("not an address") == null, "DL-44 a sign-in inside an address is not shown");
+        string Said(string state, long seconds, string said) => DownloadMirrorRow.Of(new DownloadItem("job-example", "a.zip", "waiting", 0, 0, 0, 0, "", [], "", "", false, "", From: new("a", "", [new("a", "", state, seconds, said)])))[0].StateText;
+        string[] waits = [Said("wait", 2 * 86400 + 3 * 3600, "Busy"), Said("wait", 86400, ""), Said("wait", 65, ""), Said("next", 0, "a is busy (503)"), Said("next", 0, ""), Said("failed", 0, "www.a: Gone"), Said("failed", 0, "a: a is gone")];
+        check(waits.SequenceEqual(["Busy · 2 days 3:00:00", "Makes you wait · 1 day 0:00:00", "Makes you wait · 0:01:05", "a is busy (503)", "Next", "Gone", "A is gone"]), "DL-45, DL-46 a mirror's wait names its days, drops a repeated site prefix, and the next one says why it waits: " + string.Join("; ", waits));
+        string Again(long seconds, string note = "a is busy (503)") { var r = new DownloadRow(); r.Update(new DownloadItem("job-example", "a.zip", "waiting", 0, 0, 0, 0, "", [], "", "", false, note, Again: seconds), null); return r.StatusText; }
+        string[] agains = [Again(5), Again(61), Again(900), Again(3 * 3600), Again(3 * 86400), Again(60, "TorBox is busy (next try in 5 min)"), Again(0)];
+        check(agains.SequenceEqual(["Waiting (a is busy (503), tries again in under a minute)", "Waiting (a is busy (503), tries again in 2 min)", "Waiting (a is busy (503), tries again in 15 min)", "Waiting (a is busy (503), tries again in 3 h)",
+            "Waiting (a is busy (503), tries again in 3 days)", "Waiting (TorBox is busy (next try in 5 min))", "Waiting (a is busy (503))"]), "DL-46 a waiting row says when it is tried again: " + string.Join("; ", agains));
+        check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" }
+            && DownloadSource.Of("not an address") == null
+            && DownloadSource.Shown("https://name:secret@host.example/") == "https://host.example/"
+            && !DownloadSource.Shown("magnet:?xt=urn:btih:0123456789abcdef&tr=https%3A%2F%2Fname%3Asecret%40tracker.example%2Fannounce").Contains("secret", StringComparison.Ordinal)
+            && DownloadSource.Shown("https://name:secret@tracker.example/announce?next=https%3A%2F%2Fuser%3Apass%40other.example%2Fann") is var cleanTracker
+            && !cleanTracker.Contains("secret", StringComparison.Ordinal) && !cleanTracker.Contains("pass", StringComparison.Ordinal),
+            "DL-44 a sign-in inside an address or its query is not shown");
         var window = new Window { Width = 1500, Height = 620 };
         HiddenTrialPresentation.Prepare(window);
         var shownPage = (FrameworkElement)list.Parent; (shownPage.Parent as Panel)?.Children.Remove(shownPage);

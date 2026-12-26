@@ -258,10 +258,10 @@ public partial class MainWindow
             var stDuring = await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None);
             long statusMs = sw.ElapsedMilliseconds;
             async Task<LampDeviceInfo> Device() => LampsStatusInfo.Parse((await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None))!.Value).Devices[0];
-            bool holds = await UntilTrue(async () => (await Device()).Held, 4000);
+            bool holds = await UntilTrue(async () => (await Device()).Held == true, 4000);
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = false }, CancellationToken.None);
             var during = await Device();
-            bool free = await UntilTrue(async () => !(await Device()).Held, 9000);
+            bool free = await UntilTrue(async () => (await Device()).Held == false, 9000);
             check(holds && during is { On: false, Held: true } && free, "AMB-22: a device switched off during a slow write is held until that write has ended");
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = true }, CancellationToken.None);
             await WriteFixture(trial.File, FakeLampsFixture(clock: 0.5).ToJsonString());

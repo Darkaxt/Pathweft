@@ -207,6 +207,9 @@ pub struct Settings {
     pub dir: String,
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: u32,
+    /// DL-48: above 0 it counts instead of the number: one more starts while all together are slower.
+    #[serde(default)]
+    pub concurrent_below_kbps: u64,
     #[serde(default = "default_connections_per_server")]
     pub connections_per_server: u32,
     #[serde(default)]
@@ -244,6 +247,7 @@ impl Default for Settings {
         Self {
             dir: default_download_dir(),
             max_concurrent: default_max_concurrent(),
+            concurrent_below_kbps: 0,
             connections_per_server: default_connections_per_server(),
             max_download_kbps: 0,
             max_upload_kbps: 0,
@@ -399,7 +403,7 @@ impl Settings {
         hosts.join(",")
     }
 
-    fn effective_limits(&self, sched: &ScheduleState) -> (u64, u64) {
+    pub(crate) fn effective_limits(&self, sched: &ScheduleState) -> (u64, u64) {
         if sched.on {
             (
                 sched.max_download_kbps.unwrap_or(self.max_download_kbps),
@@ -632,6 +636,11 @@ mod tests {
         assert_eq!(opts.get("max-overall-upload-limit").map(String::as_str), Some("128K"));
         assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
         assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
+
+        let by_speed = Settings { concurrent_below_kbps: 5120, ..s.clone() };
+        let told = by_speed.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys).0;
+        assert_eq!(opts.get("max-concurrent-downloads").map(String::as_str), Some("5"));
+        assert_eq!(told.get("max-concurrent-downloads").map(String::as_str), Some("5"));
 
         let none = Settings { seeding: "none".into(), ..s.clone() };
         assert_eq!(none.seeding_options(), ("0".to_string(), "0".to_string()));

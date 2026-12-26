@@ -1,10 +1,11 @@
 //! When each file finished (DL-39): kept here because the engine forgets it at its next start.
 
 use super::mirrors::folder_and_name;
-use super::{Handed, Links, now};
+use super::{Links, Store, now};
 use crate::modules::write_json_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -82,10 +83,25 @@ impl Finished {
 
     fn load(&self) -> Result<Vec<Finish>, String> {
         match std::fs::read(&self.file) {
-            Ok(raw) => serde_json::from_slice(&raw).map_err(|e| e.to_string()),
+            Ok(raw) => serde_json::from_slice(&raw).or_else(|e| {
+                // A damaged one is kept beside the new one; nothing could be noted any more otherwise.
+                std::fs::rename(&self.file, self.file.with_extension("damaged.json")).map_err(|_| e.to_string())?;
+                tracing::warn!("finished.json was damaged and is set aside");
+                Ok(Vec::new())
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// An error when the saved ones cannot be read: that is not the same as no (#486).
+    pub(super) fn has(&self, gid: &str) -> Result<bool, String> {
+        Ok(self.loaded()?.list.iter().any(|f| f.gid == gid))
+    }
+
+    /// Path, name and size of what finished under this id.
+    pub(super) fn file(&self, gid: &str) -> Result<Option<(String, String, u64)>, String> {
+        Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.dir.join(&f.name).to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
     }
 
     pub(super) fn flush(&self) {
@@ -94,7 +110,7 @@ impl Finished {
         }
     }
 
-    fn try_flush(&self) -> Result<(), String> {
+    fn loaded(&self) -> Result<MutexGuard<'_, State>, String> {
         let mut state = self.state();
         if !state.loaded {
             let list = self.load()?;
@@ -104,6 +120,11 @@ impl Finished {
             }
             state.loaded = true;
         }
+        Ok(state)
+    }
+
+    fn try_flush(&self) -> Result<(), String> {
+        let mut state = self.loaded()?;
         if state.dirty {
             write_json_atomic(&self.file, &state.list)?;
             state.dirty = false;
@@ -116,11 +137,25 @@ impl Finished {
     }
 }
 
-fn rejects_finish(handed: Option<&Handed>, size: u64) -> bool {
-    handed.is_some_and(|h| h.rejected_page || h.not_the_file(size))
+/// The ids in the saved history, read before the engine starts. A damaged one is set aside once the service opens it.
+pub(super) fn saved_ids(downloads_dir: &Path) -> Result<HashSet<String>, String> {
+    let raw = super::session_file::read_once(&downloads_dir.join("finished.json"))?.unwrap_or_default();
+    Ok(serde_json::from_slice::<Vec<Finish>>(&raw).unwrap_or_default().into_iter().map(|f| f.gid).collect())
+}
+
+fn rejects_finish(store: &Store, gid: &str, size: u64) -> bool {
+    store.replaced.contains(gid) || store.adding().any(|g| g == gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size)) || store.page_in_move(gid, size)
 }
 
 impl Links {
+    /// Notes a finish at once. False when it could not be saved.
+    pub(super) fn keep_finish(&self, d: &Value) -> bool {
+        if let Some(f) = finish(d, now()) {
+            self.finished.state().note(f, d.get("infoHash").is_some());
+        }
+        self.finished.try_flush().map_err(|e| tracing::warn!("Finish history: {e}")).is_ok()
+    }
+
     pub(super) async fn follow_finished(&self) {
         self.finished.flush();
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
@@ -143,8 +178,7 @@ impl Links {
             // A page that came in place of the file is taken away again.
             let (rejected, pending) = {
                 let store = self.store();
-                let handed = store.downloads.get(&f.gid);
-                (rejects_finish(handed, f.size), handed.is_some_and(|h| !h.rejected_page))
+                (rejects_finish(&store, &f.gid, f.size), !store.replaced.contains(&f.gid))
             };
             if rejected {
                 if pending { self.finished.state().counts.clear(); }
@@ -174,7 +208,7 @@ mod tests {
 
     #[test]
     fn an_exhausted_short_page_becomes_a_failure_and_cannot_enter_history() {
-        use super::super::{Step, Store, replacement::{Next, job_for}};
+        use super::super::{Handed, Step, replacement::{Next, job_for}};
         let handed: Handed = serde_json::from_value(json!({
             "source": { "kind": "direct", "url": "https://b.example/file" }, "size": 100,
             "mirrors": { "at": 1, "list": [
@@ -184,12 +218,15 @@ mod tests {
         })).unwrap();
         let mut store = Store::default();
         store.downloads.insert("b".into(), handed);
-        assert!(rejects_finish(store.downloads.get("b"), 5));
-        store.replace_handed("b", true, |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None, true)), |_| Ok(())).unwrap();
+        assert!(rejects_finish(&store, "b", 5));
+        store.moving.insert("b".into(), super::super::Moving { to: "c".into(), since: 1, row: None });
+        assert!(rejects_finish(&store, "c", 5) && !rejects_finish(&store, "c", 100));
+        store.moving.clear();
+        store.replace_handed("b", |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None))).unwrap();
         assert_eq!(store.jobs[0].step, Step::Failed);
         assert_eq!(store.jobs[0].note, "A: gone; B: returned a page");
         assert_eq!(store.jobs[0].options["allow-overwrite"], "false");
-        assert!(rejects_finish(store.downloads.get("b"), 5));
+        assert!(rejects_finish(&store, "b", 5));
     }
 
     #[test]
@@ -215,6 +252,35 @@ mod tests {
         history.try_flush().unwrap();
         let reopened = Finished::open(&dir);
         assert_eq!(reopened.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["a"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("finished.json"), "[{").unwrap();
+        let history = Finished::open(&dir);
+        history.state().note(finish(&row("a", "complete"), 1).unwrap(), false);
+        history.try_flush().unwrap();
+        assert!(Finished::open(&dir).has("a") == Ok(true) && dir.join("finished.damaged.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_does_not_say_no() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let first = Finished::open(&dir);
+        first.state().note(finish(&row("a", "complete"), 1).unwrap(), false);
+        first.try_flush().unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("finished.json")).unwrap();
+        let history = Finished::open(&dir);
+        assert!(history.has("a").is_err() && saved_ids(&dir).is_err());
+        drop(held);
+        assert!(history.has("a") == Ok(true) && history.has("b") == Ok(false));
+        assert_eq!(saved_ids(&dir).unwrap(), HashSet::from(["a".to_string()]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

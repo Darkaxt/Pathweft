@@ -8,7 +8,7 @@ use crate::engine::http::segment_downloader::HttpSegmentDownloader;
 use crate::engine::http::sequential_download::SequentialDownloader;
 use crate::engine::retry_policy::RetryPolicy;
 use crate::engine::work_runner::run_single_work_item;
-use crate::error::{Aria2Error, Result};
+use crate::error::{Aria2Error, RecoverableError, Result};
 use crate::filesystem::file_allocation;
 use crate::filesystem::file_allocation_man;
 use crate::filesystem::resume_helper::ResumeHelper;
@@ -57,6 +57,39 @@ impl DownloadCommand {
         } else {
             None
         };
+        if !options.use_head
+            && let Some(prepared) = prepared_get.as_ref()
+            && !prepared.response.status().is_success()
+        {
+            let status = prepared.response.status();
+            let status_code = status.as_u16();
+            let error = if status_code == 401 || status_code == 407 {
+                Aria2Error::Recoverable(RecoverableError::HttpAuthFailed {
+                    message: format!("Authentication failed: HTTP {status_code}"),
+                })
+            } else if crate::http::response::is_redirect_status(status_code) {
+                let location = prepared
+                    .response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok());
+                match location {
+                    None => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                        message: format!("HTTP {status_code} redirect without Location header"),
+                    }),
+                    Some(loc) => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                        message: format!("Failed to resolve redirect URL '{loc}'"),
+                    }),
+                }
+            } else if status_code == 304 {
+                Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                    message: "Got 304 without If-Modified-Since or If-None-Match".to_string(),
+                })
+            } else {
+                crate::engine::http::sequential_download::classify_http_status(status)
+            };
+            return self.finalize_attempt(Err(error)).await;
+        }
         let response_for_metadata = prepared_get
             .as_ref()
             .or(head_resp.as_ref())
@@ -164,7 +197,11 @@ impl DownloadCommand {
         let metadata_allows_probe = response_for_metadata
             .map(|response| response.status().is_success())
             .unwrap_or(known_total_length > 0);
-        let should_probe_range = metadata_allows_probe
+        // Pathweft HOST-13: a single-connection or use-head=false download never
+        // probes ranges; its payload request is the only request.
+        let should_probe_range = options.split.unwrap_or(constants::DEFAULT_SPLIT) > 1
+            && options.use_head
+            && metadata_allows_probe
             && (total_length == 0 || total_length > constants::CONCURRENT_MIN_FILE_SIZE as u64)
             && (total_length > 0 || should_head || known_total_length > 0);
         if should_probe_range {
@@ -329,6 +366,35 @@ impl DownloadCommand {
                 resume_state.should_resume = resume_state.start_offset > 0;
                 resume_state.existing_length = resume_state.start_offset;
             }
+        }
+
+        // Pathweft HOST-13: without HEAD the name came with the download's own
+        // answer, so the address has been used. What is there under that name
+        // could only go on with a second request: the answer in hand is taken
+        // from its beginning instead.
+        let answered = !options.use_head
+            && prepared_get
+                .as_ref()
+                .is_some_and(|prepared| prepared.response.status().is_success());
+        let finished = resume_state.is_complete
+            && !self.group.recover().is_paused_flag()
+            && !options.allow_overwrite;
+        if answered
+            && !finished
+            && (resume_state.existing_length > 0 || resume_state.control_file.is_some())
+        {
+            info!("The address works for one request, starting over with its answer");
+            if let Err(error) = self.prepare_fresh_download().await {
+                self.release_output_path().await;
+                return Err(error);
+            }
+            resume_state = crate::filesystem::resume_helper::ResumeState {
+                existing_length: 0,
+                control_file: None,
+                start_offset: 0,
+                should_resume: false,
+                is_complete: false,
+            };
         }
 
         // When resuming from a paused state, never short-circuit as "complete" --

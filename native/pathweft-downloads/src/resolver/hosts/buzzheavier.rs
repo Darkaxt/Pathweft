@@ -103,7 +103,7 @@ mod tests {
         ])
         .with_header("https://buzzheavier.com/abc123def456/download", "hx-redirect", "https://dl.buzzheavier.com/file/pack.7z");
         let list = async |a: &str| Buzzheavier.list(&web, &Url::parse(a).unwrap(), None).await;
-        assert_eq!(list("https://buzzheavier.com/abc123def456").await.unwrap(), Listing::labeled_file("https://buzzheavier.com/abc123def456", Some("pack.7z".into()), Some((10 * 1024 * 1024, true))));
+        assert_eq!(list("https://buzzheavier.com/abc123def456").await.unwrap(), Listing::labeled_file("https://buzzheavier.com/abc123def456", Some("pack.7z".into()), Some((10 * 1024 * 1024, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 0 })))));
         assert_eq!(list("https://buzzheavier.com/000000000000").await, Err(Refusal::Gone));
         assert_eq!(list("https://buzzheavier.com/fld123456789").await.unwrap().files.len(), 1);
         let dl = Buzzheavier.direct(&web, &Url::parse("https://buzzheavier.com/abc123def456").unwrap(), None).await.unwrap();

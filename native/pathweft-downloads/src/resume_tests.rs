@@ -69,13 +69,17 @@ fn options(dir: &Path) -> DownloadOptions {
 }
 
 fn command(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
+    command_named(address, options, session, Some("file.rar"))
+}
+
+fn command_named(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>, name: Option<&str>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
     let group = RequestGroup::new(GroupId::new(1), vec![address.to_string()], options.clone());
     if let Some((reached, total)) = session {
         group.update_progress(reached);
         group.set_total_length(total);
     }
     let group = Arc::new(RwLock::new(group));
-    let command = DownloadCommand::new_with_group(group.clone(), address, options, None, Some("file.rar")).unwrap();
+    let command = DownloadCommand::new_with_group(group.clone(), address, options, None, name).unwrap();
     (command, group)
 }
 
@@ -160,13 +164,14 @@ async fn reserved_space_is_not_a_finished_file() {
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
-/// DL-37: the next mirror's file has another size than what is there, or the same.
+/// DL-37: the next mirror's file has another size than what is there, or the same. An address that works for one
+/// request (HOST-13) is not asked twice: the engine starts from nothing and leaves the new address to the service.
 #[tokio::test]
 async fn a_mirror_goes_on_only_with_the_same_file() {
     ready();
     let whole: &'static [u8] = (0..40_000u32).map(|n| (n % 251) as u8).collect::<Vec<_>>().leak();
-    for total in [60_000usize, 40_000] {
-        let s = Scratch::new(&format!("mirror-{total}"));
+    for (total, one_use) in [(60_000usize, false), (60_000, true), (40_000, true)] {
+        let s = Scratch::new(&format!("mirror-{total}-{one_use}"));
         let file = s.0.join("file.rar");
         let mut had = whole[..20_000].to_vec();
         had.resize(total, 0);
@@ -175,11 +180,22 @@ async fn a_mirror_goes_on_only_with_the_same_file() {
         c.record_completed_prefix(20_000);
         c.save().await.unwrap();
         let (address, asked) = site_of(whole).await;
-        download(&s.0, &address, None).await;
-        assert!(std::fs::read(&file).unwrap() == whole, "{total}: the file is not the site's");
+        // A size known before skips HEAD, so the first request is the download's own.
+        let (mut command, group) = command(&address, &DownloadOptions { use_head: !one_use, ..options(&s.0) }, Some((20_000, total as u64)));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.expect("no answer");
+        let handed_back = one_use && total != whole.len();
+        if handed_back {
+            assert!(result.unwrap_err().to_string().contains("HTTP error: 416"));
+            assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+            assert!(!ControlFile::control_path_for(&file).exists(), "the other file's checkpoint is still there");
+            assert_eq!(group.read().unwrap().completed_length(), 0);
+        } else {
+            result.expect("the download fails");
+            assert!(std::fs::read(&file).unwrap() == whole, "{total}: the file is not the site's");
+        }
         let asked = asked.lock().unwrap();
         assert!(asked[0].is_some_and(|n| n > 0), "it did not try to go on");
-        assert_eq!(asked[1..], if total == whole.len() { vec![] } else { vec![None] });
+        assert_eq!(asked[1..], if total == whole.len() || handed_back { vec![] } else { vec![None] });
     }
 }
 
@@ -217,6 +233,25 @@ async fn a_failed_initial_checkpoint_cannot_leave_a_preallocated_output() {
     assert!(std::fs::metadata(&file).map_or(true, |m| m.len() == 0));
 }
 
+/// HOST-13: the name came with the only answer the address gives, and a part of that file is there already.
+#[tokio::test]
+async fn the_answer_that_named_the_file_is_the_download() {
+    ready();
+    for conditional_get in [false, true] {
+        let s = Scratch::new(&format!("named-{conditional_get}"));
+        let file = s.0.join("file.rar");
+        std::fs::write(&file, b"abc").unwrap();
+        let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), FILE.len() as u64, 1).await.unwrap();
+        c.record_completed_prefix(3);
+        c.save().await.unwrap();
+        let (address, asked) = site().await;
+        let (mut command, _) = command_named(&address, &DownloadOptions { conditional_get, ..options(&s.0) }, None, None);
+        tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), FILE);
+        assert_eq!(*asked.lock().unwrap(), [None]);
+    }
+}
+
 #[tokio::test]
 async fn a_part_without_a_checkpoint_is_kept() {
     ready();
@@ -226,4 +261,53 @@ async fn a_part_without_a_checkpoint_is_kept() {
     download(&s.0, &address, Some((3, 8))).await;
     assert_eq!(std::fs::read(s.0.join("file.rar")).unwrap(), FILE);
     assert_eq!(*asked.lock().unwrap(), [Some(3)]);
+}
+
+/// HOST-13 (#447): a single-request address that answers 503 with an existing partial leaves the partial and checkpoint untouched and sends no second GET.
+#[tokio::test]
+async fn single_request_503_keeps_partial_and_sends_one_get() {
+    ready();
+    let s = Scratch::new("503-partial");
+    let file = s.0.join("file.rar");
+    let ctrl_path = ControlFile::control_path_for(&file);
+    std::fs::write(&file, b"abc").unwrap();
+    let mut c = ControlFile::open_or_create(&ctrl_path, FILE.len() as u64, 1).await.unwrap();
+    c.record_completed_prefix(3);
+    c.save().await.unwrap();
+    let ctrl_before = std::fs::read(&ctrl_path).unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let log = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            let mut part = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut part).await {
+                    Ok(n) if n > 0 => request.extend_from_slice(&part[..n]),
+                    _ => break,
+                }
+            }
+            log.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = s
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy")
+                .await;
+        }
+    });
+
+    let opts = DownloadOptions {
+        max_retries: 1,
+        ..options(&s.0)
+    };
+    let (mut command, _) = command_named(&address, &opts, None, None);
+    let err = tokio::time::timeout(std::time::Duration::from_secs(20), command.execute())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(err.to_string().contains("503"), "expected 503 error, got: {err}");
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "must send only one GET");
+    assert_eq!(std::fs::read(&file).unwrap(), b"abc", "partial file must stay untouched");
+    assert_eq!(std::fs::read(&ctrl_path).unwrap(), ctrl_before, "checkpoint must stay untouched");
 }

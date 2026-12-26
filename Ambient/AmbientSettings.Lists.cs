@@ -383,7 +383,8 @@ internal sealed partial class AmbientSettings
         (find.IsEnabled, find.Content) = (false, "Looking\u2026");
         foundRows.Children.Clear();
         AmbientFound[] found = null;
-        try { found = await AmbientClient.Shared.FindLightsAsync(); }
+        var at = State?.At; // they are added to the program that has found them
+        try { found = await AmbientClient.For(at).FindLightsAsync(); }
         catch (InvalidOperationException error) { Problem(error.Message); }
         finally { (find.IsEnabled, find.Content) = (true, "Find lights"); }
         if (found == null) return;
@@ -391,20 +392,20 @@ internal sealed partial class AmbientSettings
         if (fresh.Length == 0) { foundRows.Children.Add(Says(found.Length == 0 ? "No light answered." : "Every light that answered is added already.")); return; }
         foreach (var light in fresh)
         {
-            var add = Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address));
+            var add = Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
             add.IsEnabled = light.Usable;
             if (!light.Usable) add.Content = "Not supported";
             foundRows.Children.Add(Line($"{light.Say} \u00B7 {light.Address}", add));
         }
     }
 
-    void AddLight(string kind, string address)
+    void AddLight(string kind, string address, AmbientEndpoint at = null)
     {
         if (!IPAddress.TryParse(address.Trim(), out _)) { Problem($"\u201C{address}\u201D is not an address. Write it as 192.168.1.20."); return; }
         int sections = 0;
         // a strip does not tell how many sections it has
         if (kind == "nanoleaf" && (Ask("How many sections the strip has. Hold its power button until it flashes, then press Add.", "", "Add") is not { } text || !int.TryParse(text, out sections))) return;
-        Send("light", async c => { await c.AddLightAsync(kind, address.Trim(), sections); foundRows.Children.Clear(); });
+        Send("light", async c => { await c.AddLightAsync(kind, address.Trim(), sections); foundRows.Children.Clear(); }, at);
     }
 
     // ---- questions
@@ -419,9 +420,9 @@ internal sealed partial class AmbientSettings
     string Ask(string label, string start, string ok = "Add")
     {
 #if DEBUG
-        if (AskTextForVerification != null) return AskTextForVerification(label);
+        if (AskTextForVerification != null) return Asking(() => AskTextForVerification(label));
 #endif
-        return PromptDialog.Ask(Window.GetWindow(this), "Lights", label, start, ok, true);
+        return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Lights", label, start, ok, true));
     }
 
     string AskProgram()
@@ -430,6 +431,6 @@ internal sealed partial class AmbientSettings
         if (AskProgramForVerification != null) return AskProgramForVerification();
 #endif
         var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a program", Filter = "Programs (*.exe)|*.exe" };
-        return dialog.ShowDialog(Window.GetWindow(this)) == true ? dialog.FileName : null;
+        return Asking(() => dialog.ShowDialog(Window.GetWindow(this)) == true ? dialog.FileName : null);
     }
 }

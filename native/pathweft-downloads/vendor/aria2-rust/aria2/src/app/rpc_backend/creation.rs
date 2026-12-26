@@ -68,14 +68,39 @@ impl CoreRpcBackend {
         Ok(gid.to_hex_string())
     }
 
+    /// Pathweft DL-46: the id the caller chose for the new download, as
+    /// aria2's `gid` option. One that is in any list already is refused.
+    fn chosen_gid(
+        &self,
+        given: Option<serde_json::Value>,
+    ) -> Result<Option<GroupId>, BackendError> {
+        let Some(given) = given else {
+            return Ok(None);
+        };
+        let gid = given
+            .as_str()
+            .filter(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(GroupId::from_hex_string)
+            .filter(|gid| gid.value() != 0)
+            .ok_or_else(|| Self::invalid("The option gid takes 16 hexadecimal digits"))?;
+        let hex = gid.to_hex_string();
+        if self.group_man.find_group(gid).is_some()
+            || self.group_man.find_stopped_result(&hex).is_some()
+        {
+            return Err(Self::execution(format!("GID {hex} is already used")));
+        }
+        Ok(Some(gid))
+    }
+
     pub(super) async fn add_uri(
         &self,
         uris: Vec<String>,
-        options: HashMap<String, serde_json::Value>,
+        mut options: HashMap<String, serde_json::Value>,
         position: Option<usize>,
     ) -> Result<BackendResult, BackendError> {
+        let chosen = self.chosen_gid(options.remove("gid"))?;
         let (download_options, snapshot) = self.merged_task_options(options).await?;
-        let gid = self.group_man.next_available_gid();
+        let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
         let gid_hex = self.add_group(gid, uris, download_options, snapshot, None, &[])?;
         if let Some(position) = position {
             self.change_position(&gid_hex, position as i32, PositionMode::SetFromStart)?;

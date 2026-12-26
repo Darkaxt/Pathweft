@@ -148,39 +148,130 @@ internal sealed partial class DownloadsClient
         return new(ids.Count + errors.Count, ids, errors, unknown, 0);
     }
 
-    async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, string Error)> ReadJobsAsync(CancellationToken cancel)
+    /// What the service keeps beside the engine's rows. Returning: failed and complete rows that go on by themselves, with the reason (DL-46). Moved: old ids and
+    /// the ones their downloads have now. Sources is null when the service does not tell them.
+    sealed record JobsRead(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, HashSet<string> Replaced,
+        Dictionary<string, string> Returning, Dictionary<string, string> Moved, string Error)
     {
-        var jobs = new List<DownloadItem>();
-        var notes = new Dictionary<string, string>(StringComparer.Ordinal);
-        var sources = new Dictionary<string, DownloadSource>(StringComparer.Ordinal);
-        if (ReadRpcInfo() is not { } info || info.Resolver == 0)
-            return (jobs, notes, sources, "The downloads service descriptor could not be read.");
+        internal static JobsRead Failed(string why) => new([], [], null, [], [], [], why);
+    }
+
+    /// The service says of these rows, which the engine lists as failed or complete, whether they go on: a complete one may be a page in place of
+    /// the file, and the next address is asked (DL-36).
+    Task<JobsRead> ReadJobsAsync(IReadOnlyCollection<DownloadItem> ended, CancellationToken cancel) =>
+        ReadJobsAsync([.. ended.Where(i => i.Status == "error").Select(i => i.Gid)], [.. ended.Where(i => i.Status == "complete").Select(i => i.Gid)], cancel);
+
+    async Task<JobsRead> ReadJobsAsync(string[] failed, string[] complete, CancellationToken cancel)
+    {
+        if (ReadRpcInfo() is not { } info || info.Resolver == 0) return JobsRead.Failed("The downloads service descriptor could not be read.");
         if (info.Resolver is not int port) // only a readable pre-resolver descriptor for a live service proves no jobs list
-            return (jobs, notes, sources, IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
+            return JobsRead.Failed(IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
         try
         {
 #if DEBUG
             if (SilentForVerification?.Invoke("pathweft.jobs") == true) throw new TaskCanceledException();
 #endif
-            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { }], cancel)).Value;
+            var r = (await CallRawAsync(port, info.Secret, "pathweft.jobs", [new { failed, complete }], cancel)).Value;
+            var jobs = new List<DownloadItem>();
             foreach (var j in r.GetProperty("jobs").EnumerateArray())
             {
                 string state = Str(j, "state"), note = Str(j, "note") ?? "";
-                bool failed = state == "failed";
+                bool ended = state == "failed";
+                bool? torBox = DownloadSource.Route(j);
+                var source = j.TryGetProperty("from", out var from) ? DownloadSource.Read(from) : null;
+                source = source == null ? torBox == true ? DownloadSource.ByTorBox : null : source with { TorBox = source.TorBox ?? torBox };
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
-                    Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved"),
-                    FailureEpisode: failed ? Str(j, "failureEpisode") : null,
-                    From: j.TryGetProperty("from", out var from) ? DownloadSource.Read(from) : null));
+                    Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
+                    FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again")));
             }
-            foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
+            Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
+                ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];
+            Dictionary<string, DownloadSource> sources = null;
             if (r.TryGetProperty("sources", out var known) && known.ValueKind == JsonValueKind.Object)
+            {
+                sources = new(StringComparer.Ordinal);
                 foreach (var s in known.EnumerateObject())
                     if (DownloadSource.Read(s.Value) is { } source) sources[s.Name] = source;
+            }
+            var replaced = new HashSet<string>(StringComparer.Ordinal);
+            if (r.TryGetProperty("replaced", out var gone) && gone.ValueKind == JsonValueKind.Array)
+                replaced.UnionWith(gone.EnumerateArray().Select(g => g.GetString()));
             ClickNLoadProblem = Str(r, "clicknload");
-            return (jobs, notes, sources, null);
+            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
-            || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return ([], new(StringComparer.Ordinal), new(StringComparer.Ordinal), Reason(ex)); }
+            || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return JobsRead.Failed(Reason(ex)); }
+    }
+
+    const string StartingAgain = "Starting again";
+    /// Ids the service still knows and the engine does not, asked once.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> forgotten = new(StringComparer.Ordinal);
+
+    static DownloadItem Waiting(DownloadItem ended, string why) => ended with { Status = "waiting", ErrorCode = "", ErrorMessage = "", ModuleNote = why, DownloadSpeed = 0, UploadSpeed = 0, Returning = true };
+
+    /// DL-46: one failed or complete row, as waiting while it goes on by itself.
+    async Task<(DownloadItem Item, string Error)> GoesOnAsync(DownloadItem item, CancellationToken cancel)
+    {
+        if (item?.Status is not ("error" or "complete")) return (item, null);
+        var known = await ReadJobsAsync([item], cancel);
+        if (known.Error != null) return (null, known.Error);
+        return (known.Moved.ContainsKey(item.Gid) ? Waiting(item, StartingAgain) : known.Returning.TryGetValue(item.Gid, out string why) ? Waiting(item, why) : item, null);
+    }
+
+    /// The engine's rows and the waiting ones as one list. They are read one after the other while downloads move between them: each download is in it
+    /// once, and one that goes on by itself never as failed (DL-46).
+    async Task<(List<DownloadItem> Items, string Error)> OneListAsync(List<DownloadItem> read, JobsRead known, Dictionary<string, DownloadModuleNote> modules, CancellationToken cancel)
+    {
+        var order = new List<string>();
+        var rows = new Dictionary<string, DownloadItem>(StringComparer.Ordinal);
+        string error = null;
+        foreach (var i in read)
+        {
+            if (!rows.ContainsKey(i.Gid)) order.Add(i.Gid);
+            rows[i.Gid] = i; // the later answer
+        }
+        foreach (string gid in (known.Sources?.Keys ?? Enumerable.Empty<string>()).Concat(known.Moved.Values).Distinct().ToArray())
+        {
+            // Handed to the engine after its lists were read.
+            if (IsJob(gid) || rows.ContainsKey(gid) || forgotten.ContainsKey(gid)) continue;
+            string before = LastError;
+            var (answer, unread) = await TryReadOnceAsync("aria2.tellStatus", [gid], cancel);
+            if (answer is { ValueKind: JsonValueKind.Object } row)
+            {
+                var (item, goesErr) = await GoesOnAsync(ParseItem(row, modules), cancel);
+                if (goesErr != null) error ??= goesErr;
+                else { order.Add(gid); rows[gid] = item; }
+            }
+            else if (!unread && LastError is { } said && (said.Contains("not found", StringComparison.Ordinal) || said.Contains("No such", StringComparison.Ordinal)))
+            {
+                // One that is only just being added is asked for again.
+                if (!known.Moved.ContainsValue(gid)) forgotten[gid] = true;
+            }
+            else
+            {
+                error ??= LastError ?? $"Could not read status for {gid}.";
+            }
+            LastError = before;
+        }
+        var jobs = known.Jobs.Select(j => j.Gid).ToHashSet(StringComparer.Ordinal);
+        var list = new List<DownloadItem>(order.Count + jobs.Count);
+        foreach (string gid in order)
+        {
+            var i = rows[gid];
+            if (known.Moved.TryGetValue(gid, out string now))
+            {
+                if (rows.ContainsKey(now) || jobs.Contains(now)) continue;
+                i = Waiting(i, StartingAgain);
+            }
+            else if (known.Replaced.Contains(gid)) continue; // the engine still lets go of it; its successor is in the list
+            else if (i.Status is "error" or "complete" && known.Returning.TryGetValue(gid, out string why)) i = Waiting(i, why);
+            if (i.ModuleNote.Length == 0 && known.Notes.TryGetValue(gid, out string note)) i = i with { ModuleNote = note };
+            // What the service does not name the engine fetches by itself.
+            if (known.Sources != null) i = i with { From = known.Sources.GetValueOrDefault(gid) ?? (i.From == null ? null : i.From with { TorBox = false }) };
+            list.Add(i);
+        }
+        list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
+        return (list, error);
     }
 
     /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).
@@ -232,6 +323,10 @@ internal sealed partial class DownloadsClient
         Blocks.UserChangesPause(null);
         return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
     }
+
+    /// DL-48: by speed, one more start for this download without pausing another. False, with nothing changed, while the engine starts them by number.
+    internal async Task<bool> ForceStartAsync(string gid, CancellationToken cancel = default) =>
+        (await CallLinksAsync("pathweft.forceStart", new { gid }, true, cancel)).GetProperty("started").GetBoolean();
 
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName

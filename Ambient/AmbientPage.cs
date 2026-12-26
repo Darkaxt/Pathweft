@@ -34,7 +34,7 @@ internal sealed partial class AmbientPage : Border
 
     readonly Func<AmbientClient> client;
     readonly Dictionary<string, LevelRow> rows = [];
-    readonly Dictionary<string, int> pending = [];
+    readonly Dictionary<string, (int Level, AmbientEndpoint At)> pending = []; // each for the light program that was shown when it was chosen
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly StackPanel lights = new(), switches = new();
     readonly WrapPanel body = new();
@@ -175,7 +175,7 @@ internal sealed partial class AmbientPage : Border
             row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}" : "Turn to 0";
             if (level > 0) row.Remembered = level;
             if (filling) return;
-            pending[id] = level;
+            pending[id] = (level, State?.At);
             _ = SendLevelsAsync();
         };
         row.Slider.PreviewMouseWheel += (_, e) => { row.Slider.Value += e.Delta > 0 ? 2 : -2; e.Handled = true; };
@@ -231,6 +231,8 @@ internal sealed partial class AmbientPage : Border
 
     void AddPause(ItemsControl menu, string what, bool off, string on)
     {
+        var at = State.At;
+        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (off) { menu.Items.Add(Item(on, () => Run(c => c.PauseAsync(what, "enable")))); return; }
         menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever"))));
         menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise"))));
@@ -243,6 +245,8 @@ internal sealed partial class AmbientPage : Border
     {
         var menu = new ContextMenu();
         if (State == null) return menu;
+        var at = State.At;
+        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!State.Settings.Yes("enabled", true)) menu.Items.Add(Item("Turn on", () => Run(c => c.SaveOutputAsync("enabled", true))));
         else AddPause(menu, "lighting", State.Screen.Lights.Active, "Turn on");
         return menu;
@@ -252,6 +256,8 @@ internal sealed partial class AmbientPage : Border
     {
         var menu = new ContextMenu();
         if (State?.Screen is not { } screen) return menu;
+        var at = State.At;
+        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(c => c.ManageScreenAsync(true)))); return menu; }
         AddPause(menu, "screen", screen.Pause.Active, "Turn on");
         menu.Items.Add(new Separator());
@@ -271,6 +277,8 @@ internal sealed partial class AmbientPage : Border
     {
         var menu = new ContextMenu();
         if (State?.Awake is not { } awake) return menu;
+        var at = State.At;
+        void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         menu.Items.Add(Item("Automatic (a program is maximised or fullscreen)", () => Run(c => c.AwakeAsync("automatic")), awake.Mode == "automatic"));
         if (awake.Intervals.Length > 0)
         {
@@ -290,12 +298,13 @@ internal sealed partial class AmbientPage : Border
 
     // ---- talking to the light program
 
-    void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change);
+    AmbientClient To(AmbientEndpoint at) => at == null ? client() : AmbientClient.For(at);
 
-    internal async Task RunAsync(Func<AmbientClient, Task> change)
+    /// at: the light program that was shown when it was chosen.
+    async Task RunAsync(Func<AmbientClient, Task> change, AmbientEndpoint at)
     {
         busy++; changes++;
-        try { await change(client()); refused = null; }
+        try { await change(To(at)); refused = null; }
         catch (InvalidOperationException error) { refused = error.Message; }
         finally { busy--; changes++; }
         await RefreshAsync();
@@ -307,14 +316,14 @@ internal sealed partial class AmbientPage : Border
         if (sending != null) return;
         while (pending.Count > 0)
         {
-            var (id, level) = pending.First();
+            var (id, (level, at)) = pending.First();
             pending.Remove(id);
             sending = id; changes++;
             AmbientLevels now = null;
-            try { now = await client().LevelAsync(id == AllLights ? null : id, level); refused = null; }
-            catch (InvalidOperationException error) { refused = error.Message; pending.Clear(); }
+            try { now = await To(at).LevelAsync(id == AllLights ? null : id, level); refused = null; }
+            catch (InvalidOperationException error) { refused = error.Message; foreach (string lost in pending.Where(p => p.Value.At == at).Select(p => p.Key).ToArray()) pending.Remove(lost); }
             finally { sending = null; changes++; }
-            if (State == null || (now ?? State.Levels) is not { } levels) continue;
+            if (State == null || at != State.At || (now ?? State.Levels) is not { } levels) continue;
             State = State with { Levels = levels };
             ShowState();
         }

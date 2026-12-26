@@ -71,6 +71,8 @@ pub struct RequestGroup {
     /// This is updated after response metadata and collision resolution so
     /// RPC and UI consumers report the path that the writer actually uses.
     pub(super) resolved_output_path: std::sync::RwLock<Option<String>>,
+    /// Pathweft DL-36: which file the finished download wrote, when its writer could prove it.
+    pub(super) written_file: Option<String>,
     /// Download options — shared via `Arc` for cheap cloning.
     pub(super) options: Arc<DownloadOptions>,
     /// Live peer limit shared with the BT runtime and incoming listener.
@@ -282,6 +284,7 @@ impl RequestGroup {
             uris: uris.into_iter().map(String::into_boxed_str).collect(),
             output_name: std::sync::RwLock::new(None),
             resolved_output_path: std::sync::RwLock::new(None),
+            written_file: None,
             options: Arc::new(options),
             bt_max_peers_limit,
             bt_peer_exchange_enabled,

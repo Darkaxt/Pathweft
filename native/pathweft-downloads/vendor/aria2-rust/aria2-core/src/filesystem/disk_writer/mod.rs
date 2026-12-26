@@ -11,6 +11,7 @@
 
 mod atomic;
 mod buffered;
+mod written;
 
 #[cfg(test)]
 mod tests;
@@ -80,6 +81,11 @@ pub trait DiskWriter: Send + Sync {
     /// File-backed implementations must durably synchronize output before
     /// returning success. In-memory implementations may return their bytes.
     async fn finalize(&mut self) -> Result<Vec<u8>>;
+
+    /// Pathweft DL-36: after `finalize`, which file this writer wrote ("volume-index-length-last write"), when it can prove it.
+    fn written_file(&self) -> Option<String> {
+        None
+    }
 }
 
 #[async_trait]
@@ -102,6 +108,10 @@ impl DiskWriter for Box<dyn DiskWriter> {
 
     async fn finalize(&mut self) -> Result<Vec<u8>> {
         self.as_mut().finalize().await
+    }
+
+    fn written_file(&self) -> Option<String> {
+        self.as_ref().written_file()
     }
 }
 

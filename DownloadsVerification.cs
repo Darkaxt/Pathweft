@@ -41,6 +41,29 @@ internal static partial class DownloadsVerification
         var checks = new List<(string Criterion, bool Passed)>();
         void Check(bool ok, string criterion) => checks.Add((criterion, ok));
 
+        string[] validParts = ["base", "folders", "links", "hosts", "mirrors", "blocked", "details", "atonce", "unpack", "options", "programs"];
+        HashSet<string> selectedParts = null;
+        string partsEnv = Environment.GetEnvironmentVariable("PATHWEFT_DOWNLOADS_PARTS");
+        if (!string.IsNullOrWhiteSpace(partsEnv))
+        {
+            selectedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unknown = new List<string>();
+            foreach (string raw in partsEnv.Split(','))
+            {
+                string name = raw.Trim();
+                if (name.Length == 0 || !validParts.Contains(name, StringComparer.OrdinalIgnoreCase)) unknown.Add(raw);
+                else selectedParts.Add(name);
+            }
+            if (unknown.Count > 0)
+            {
+                Check(false, $"Unknown PATHWEFT_DOWNLOADS_PARTS: {string.Join(", ", unknown)} (valid: {string.Join(", ", validParts)})");
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outJsonPath))!);
+                File.WriteAllText(outJsonPath, JsonSerializer.Serialize(new { pid = Environment.ProcessId, result = 1, checks = checks.Select(c => new { criterion = c.Criterion, passed = c.Passed }).ToArray() }, new JsonSerializerOptions { WriteIndented = true }));
+                return 1;
+            }
+        }
+        bool Want(string name) => selectedParts == null || selectedParts.Contains(name);
+
         string testGuid = Guid.NewGuid().ToString("N");
         string testRunKey = $@"Software\Pathweft\Tests\{testGuid}\Run";
         DownloadsClient.RunKeyPath = testRunKey;
@@ -69,12 +92,6 @@ internal static partial class DownloadsVerification
 
         try
         {
-            // DL-08: while Downloads is off, MCP read tools answer that it is off.
-            client.Enabled = false;
-            var offList = JsonSerializer.Serialize(await McpTools.Query("downloads_list", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
-            Check(offList.Contains("\"enabled\":false"), "DL-08 MCP downloads_list answers off while Downloads is disabled");
-
-            // DL-03: turning Downloads on starts the service and writes the test HKCU Run key.
             var cfg = new DownloadsSettings
             {
                 Dir = dlDir,
@@ -87,6 +104,15 @@ internal static partial class DownloadsVerification
                 Engine = new(StringComparer.Ordinal) { ["enable-public-trackers"] = "false", ["enable-dht"] = "false", ["enable-dht6"] = "false", ["bt-enable-lpd"] = "false" },
                 Byparr = new DownloadsByparrSettings { Enabled = false, Url = $"http://127.0.0.1:{byparrPort}" }
             };
+
+            if (Want("base"))
+            {
+            // DL-08: while Downloads is off, MCP read tools answer that it is off.
+            client.Enabled = false;
+            var offList = JsonSerializer.Serialize(await McpTools.Query("downloads_list", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+            Check(offList.Contains("\"enabled\":false"), "DL-08 MCP downloads_list answers off while Downloads is disabled");
+
+            // DL-03: turning Downloads on starts the service and writes the test HKCU Run key.
             client.WriteSettings(cfg);
             bool started = await client.SetEnabledAsync(true);
             var rpc = client.ReadRpcInfo();
@@ -224,9 +250,12 @@ internal static partial class DownloadsVerification
             await WaitUntilAsync(async () => (await client.TellStatusAsync(fast2Gid))?.Status == "complete", TimeSpan.FromSeconds(10));
             string fast2File = Path.Combine(dlDir, "fast2.bin");
             var delRes = await client.RemoveAndDeleteAsync(fast2Gid, deleteFiles: true);
-            var purge = await client.PurgeResultsAsync();
+            var beforeClear = await client.ListAllPagedAsync();
+            if (beforeClear is { Complete: true })
+                foreach (var item in beforeClear.Items.Where(i => !DownloadsClient.IsJob(i.Gid) && !i.Returning && i.Status is "complete" or "error" or "removed"))
+                    await client.RemoveResultAsync(item.Gid);
             var afterPurge = await client.ListAllPagedAsync();
-            bool finishedCleared = purge != null && afterPurge is { Complete: true } && !afterPurge.Items.Any(i => i.Status is "complete" or "error" or "removed");
+            bool finishedCleared = beforeClear is { Complete: true } && afterPurge is { Complete: true } && !afterPurge.Items.Any(i => i.Status is "complete" or "error" or "removed");
             Check(delRes.Removed && delRes.Failed.Length == 0 && !File.Exists(fast2File) && File.Exists(fastPath) && finishedCleared,
                 "DL-05 remove with delete deletes only that download's file, and Clear finished leaves no finished rows");
 
@@ -356,28 +385,33 @@ internal static partial class DownloadsVerification
 
             // Re-start, run DL-10/DL-11/DL-15 checks, and verify off removes Run key.
             await client.StartAsync();
-            await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
+            }
+            else
+            {
+                client.WriteSettings(cfg);
+                await client.SetEnabledAsync(true);
+            }
+            if (Want("folders"))
+                await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
             // The Add box and the Settings page need a UI thread: the MCP review's own.
+            if (Want("links") || Want("hosts") || Want("mirrors") || Want("blocked") || Want("details") || Want("atonce") || Want("unpack") || Want("options"))
             await McpReview.Show(async _ =>
             {
-                try { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
-                catch (Exception ex) { Check(false, "The link checks stopped: " + ex); }
-                try { await RunHostsAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
-                catch (Exception ex) { Check(false, "The file host checks stopped: " + ex); }
-                try { await RunMirrorsAsync(client, links, profile, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
-                catch (Exception ex) { Check(false, "The mirror checks stopped: " + ex); }
-                try { await RunBlockedAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
-                catch (Exception ex) { Check(false, "The Control D checks stopped: " + ex); }
-                try { await RunDetailsAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check); }
-                catch (Exception ex) { Check(false, "The details checks stopped: " + ex); }
-                try { await RunUnpackAsync(client, profile, dlDir, fixturePort, Check); }
-                catch (Exception ex) { Check(false, "The unpacking checks stopped: " + ex); }
-                try { await RunOptionsAsync(client, profile, Check); }
-                catch (Exception ex) { Check(false, "The option checks stopped: " + ex); }
+                if (Want("links")) { try { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The link checks stopped: " + ex); } }
+                if (Want("hosts")) { try { await RunHostsAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The file host checks stopped: " + ex); } }
+                if (Want("mirrors")) { try { await RunMirrorsAsync(client, links, profile, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The mirror checks stopped: " + ex); } }
+                if (Want("blocked")) { try { await RunBlockedAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The Control D checks stopped: " + ex); } }
+                if (Want("details")) { try { await RunDetailsAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check); } catch (Exception ex) { Check(false, "The details checks stopped: " + ex); } }
+                if (Want("atonce")) { try { await RunAtOnceAsync(client, profile, fixturePort, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); } catch (Exception ex) { Check(false, "The checks of how many run at once stopped: " + ex); } }
+                if (Want("unpack")) { try { await RunUnpackAsync(client, profile, dlDir, fixturePort, Check); } catch (Exception ex) { Check(false, "The unpacking checks stopped: " + ex); } }
+                if (Want("options")) { try { await RunOptionsAsync(client, profile, Check); } catch (Exception ex) { Check(false, "The option checks stopped: " + ex); } }
                 return true;
             }, CancellationToken.None);
-            try { await RunProgramsAsync(client, links, profile, fixturePort, byparrPort, Check); }
-            catch (Exception ex) { Check(false, "The checks of other programs stopped: " + ex); }
+            if (Want("programs"))
+            {
+                try { await RunProgramsAsync(client, links, profile, fixturePort, byparrPort, Check); }
+                catch (Exception ex) { Check(false, "The checks of other programs stopped: " + ex); }
+            }
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }
@@ -514,9 +548,9 @@ internal static partial class DownloadsVerification
                     if ((path is "/guarded.bin" or "/guarded.torrent") && ctx.Request.HttpMethod == "HEAD") { ctx.Response.ContentLength64 = path == "/guarded.bin" ? data128k.Length : linkedTorrent.Length; ctx.Response.Close(); return; }
                     if ((path is "/guarded.bin" or "/guarded.torrent") && !(ctx.Request.Headers["Cookie"] ?? "").Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
-                    if (path is "/slow.bin" or "/pane.bin")
+                    if (path is "/slow.bin" or "/pane.bin" || path.StartsWith("/atonce/", StringComparison.Ordinal))
                     {
-                        long total = data128k.Length * (path == "/pane.bin" ? 12L : 4L), from = 0;
+                        long total = data128k.Length * (path == "/pane.bin" ? 12L : path == "/slow.bin" ? 4L : 80L), from = 0;
                         // A resumed download asks for the rest.
                         if (ctx.Request.Headers["Range"] is { } range && range.StartsWith("bytes=", StringComparison.Ordinal)
                             && long.TryParse(range["bytes=".Length..].Split('-')[0], out from) && from > 0 && from < total)

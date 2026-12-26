@@ -8,7 +8,7 @@ use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 use url::Url;
 
@@ -118,6 +118,13 @@ pub struct RetryOnceTracker {
     retried_urls: HashSet<String>,
 }
 
+static DONE: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Whether Byparr leaves this failed download as it is: only then does it wait for its next try (DL-46).
+pub fn is_done_with(gid: &str) -> bool {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).contains(gid)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
     Retry,
@@ -152,6 +159,7 @@ impl RetryOnceTracker {
     }
 
     pub fn mark_handled(&mut self, gid: &str) {
+        DONE.lock().unwrap_or_else(|e| e.into_inner()).insert(gid.to_string());
         self.handled_gids.insert(gid.to_string());
     }
 
@@ -175,7 +183,7 @@ impl RetryOnceTracker {
                 self.handled_gids.insert(old.clone());
                 self.retried_gids.insert(gid.clone());
             } else {
-                self.handled_gids.insert(gid.clone());
+                self.mark_handled(gid);
             }
         }
     }
@@ -389,6 +397,11 @@ impl ByparrModule {
             self.tracker.mark_handled(gid);
             return;
         };
+        // A sign-in typed into the link is written nowhere (DL-46), so it cannot be noted for a retry.
+        if crate::resolver::text::signed_in(&uri) {
+            self.tracker.mark_handled(gid);
+            return;
+        }
         if self.tracker.url_already_retried(&uri) {
             // Its replacement was reserved before a restart but never recorded: no second retry.
             self.tracker.mark_handled(gid);
@@ -461,6 +474,8 @@ impl ByparrModule {
         solution: &ByparrSolution,
         expected_url: &str,
     ) {
+        // Without the engine's answer the download keeps its row and is looked at again.
+        let Ok(global_opts) = ctx.rpc.get_global_option().await else { return };
         // Reserve the retry durably before adding it; if that cannot be saved, no retry.
         ctx.notes.insert(
             gid.to_string(),
@@ -487,14 +502,11 @@ impl ByparrModule {
             return;
         }
 
-        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
         let new_opts = Self::build_retry_options(old_opts, &global_opts, &uri, solution);
-        let outcome = ctx.rpc.add_uri(&[uri.clone()], &new_opts).await;
+        let outcome = crate::links::add_instead(ctx.rpc, gid, &[uri.clone()], &new_opts).await;
         self.tracker.mark_handled(gid);
         let (key, note, replaces) = match outcome {
             Ok(new_gid) => {
-                crate::links::moved(gid, &new_gid);
-                let _ = ctx.rpc.remove_download_result(gid).await;
                 self.tracker.record_retry(gid, &new_gid);
                 self.tracker.release_url(&uri);
                 ctx.notes.remove(gid);

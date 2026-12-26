@@ -70,7 +70,7 @@ mod tests {
             ("https://ranoz.gg/file/abc12345", 200, r#"<title>demo.zip - Ranoz</title><span>3 MB</span><a href="https://st1.ranoz.gg/abc12345-demo.zip">Download</a>"#),
             ("https://ranoz.gg/file/00000000", 404, ""),
         ]);
-        assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap(), Listing::labeled_file("https://ranoz.gg/file/abc12345", Some("demo.zip".into()), Some((3 * 1024 * 1024, true))));
+        assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap(), Listing::labeled_file("https://ranoz.gg/file/abc12345", Some("demo.zip".into()), Some((3 * 1024 * 1024, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 0 })))));
         assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/00000000").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Ranoz.direct(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap();
         assert_eq!(dl.url, "https://st1.ranoz.gg/abc12345-demo.zip");

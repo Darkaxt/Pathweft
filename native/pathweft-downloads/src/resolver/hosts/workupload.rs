@@ -104,7 +104,7 @@ mod tests {
             ("https://workupload.com/start/abc12", 200, ""),
             ("https://workupload.com/api/file/getDownloadServer/abc12", 200, r#"{"success":true,"data":{"url":"https://s1.workupload.com/dl/abc12"}}"#),
         ]);
-        assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap(), Listing::labeled_file("https://workupload.com/file/abc12", Some("doc.zip".into()), Some((2 * 1024 * 1024, true))));
+        assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap(), Listing::labeled_file("https://workupload.com/file/abc12", Some("doc.zip".into()), Some((2 * 1024 * 1024, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 0 })))));
         assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/gone1").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Workupload.direct(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://s1.workupload.com/dl/abc12", Some(1)));

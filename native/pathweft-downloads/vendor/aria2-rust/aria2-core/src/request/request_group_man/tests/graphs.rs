@@ -421,5 +421,6 @@ fn test_add_group_with_gid_accepts_zero_gid() {
             DownloadOptions::default(),
         )
         .unwrap();
-    assert_eq!(generated_gid, GroupId::new(1));
+    // Pathweft DL-16: the first generated id comes from the clock.
+    assert!(generated_gid.value() > 1);
 }

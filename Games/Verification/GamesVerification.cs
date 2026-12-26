@@ -267,6 +267,7 @@ public partial class MainWindow
         }
         static bool Red(ImageSource image) => image is BitmapSource { PixelWidth: 48 } b && Pixel(b, 4, 4) is var p && p[2] > 200 && p[0] < 60 && Pixel(b, 44, 4)[0] > 200;
         static byte[] Pixel(BitmapSource source, int x, int y) { var one = new byte[4]; new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), one, 4, 0); return one; }
+        static bool IsBanner(ImageSource image) => image is BitmapSource { PixelWidth: 48, PixelHeight: 16 } b && Pixel(b, 10, 8) is var p && p[1] > 200 && p[0] < 60 && p[2] < 60;
         Entry Row(string name) => Left.AssetEntries().Single(e => e.Name == name);
         GamePictures.ForgetForVerification();
         Left.SetView(PaneView.ViewMode.Details);
@@ -274,7 +275,7 @@ public partial class MainWindow
         check(await Until(() => Red(Row("orbit.3dsx").SmallIcon)), "GAME-08: in the list a 3DS file shows its own icon");
         await Left.IconsCompletionForVerification;
         await Until(() => Row("other.iso").SmallIcon != null);
-        check(Row("other.iso").SmallIcon != null && ReferenceEquals(Row("other.iso").SmallIcon, Row("comet.iso").SmallIcon), "GAME-08: a disc that is no game, and one with only a banner, keep their type's icon");
+        check(Row("other.iso").SmallIcon is { } type && !IsBanner(type) && IsBanner(Row("comet.iso").SmallIcon), "GAME-08: a disc that is no game keeps its type's icon, and one with only a banner shows it");
         int reads = GamePictures.ReadsForVerification;
         check(reads == 3, "GAME-08: a type that holds no picture is not read for the list (" + reads + " files read)");
         Left.SetView(PaneView.ViewMode.List); Left.SetView(PaneView.ViewMode.Details);

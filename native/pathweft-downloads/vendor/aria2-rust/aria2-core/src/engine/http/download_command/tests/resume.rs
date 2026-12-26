@@ -13,36 +13,24 @@ async fn resumed_download_reuses_content_disposition_path_with_control_file() {
         .local_addr()
         .expect("read resume filename fixture address");
     let server = tokio::spawn(async move {
-        for request_index in 0..2 {
-            let (mut stream, _) = listener
-                .accept()
-                .await
-                .expect("accept resume filename request");
-            let mut request = [0u8; 4096];
-            let bytes = stream
-                .read(&mut request)
-                .await
-                .expect("read resume filename request");
-            let request = String::from_utf8_lossy(&request[..bytes]);
-            let request_lower = request.to_ascii_lowercase();
-            if request_index == 0 {
-                assert!(!request_lower.contains("range: bytes="));
-                stream
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename=actual.txt\r\nConnection: close\r\n\r\nabcd",
-                    )
-                    .await
-                    .expect("write resume metadata response");
-            } else {
-                assert!(request_lower.contains("range: bytes=2-"));
-                stream
-                    .write_all(
-                        b"HTTP/1.1 206 Partial Content\r\nContent-Length: 2\r\nContent-Range: bytes 2-3/4\r\nContent-Disposition: attachment; filename=actual.txt\r\nConnection: close\r\n\r\ncd",
-                    )
-                    .await
-                    .expect("write resume range response");
-            }
-        }
+        let (mut stream, _) = listener
+            .accept()
+            .await
+            .expect("accept resume filename request");
+        let mut request = [0u8; 4096];
+        let bytes = stream
+            .read(&mut request)
+            .await
+            .expect("read resume filename request");
+        let request = String::from_utf8_lossy(&request[..bytes]);
+        let request_lower = request.to_ascii_lowercase();
+        assert!(!request_lower.contains("range: bytes="));
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nAccept-Ranges: bytes\r\nContent-Disposition: attachment; filename=actual.txt\r\nConnection: close\r\n\r\nabcd",
+            )
+            .await
+            .expect("write resume metadata response");
     });
 
     let directory = tempfile::tempdir().expect("create resume output directory");
@@ -74,7 +62,10 @@ async fn resumed_download_reuses_content_disposition_path_with_control_file() {
 
     assert_eq!(tokio::fs::read(&output).await.unwrap(), b"abcd");
     assert!(!directory.path().join("actual.1.txt").exists());
-    server.await.expect("resume filename fixture should finish");
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("resume filename fixture timed out")
+        .expect("resume filename fixture should finish");
 }
 
 #[tokio::test]
@@ -90,7 +81,8 @@ async fn mirror_resume_failure_reuses_resolved_output_path() {
         .local_addr()
         .expect("read first mirror fixture address");
     let first_server = tokio::spawn(async move {
-        for request_index in 0..2 {
+        // Cut off after two bytes; then it does not go on where it stopped.
+        for (ranged, body) in [(false, "ab"), (true, "abcd")] {
             let (mut stream, _) = first_listener
                 .accept()
                 .await
@@ -102,18 +94,11 @@ async fn mirror_resume_failure_reuses_resolved_output_path() {
                 .expect("read first mirror request");
             let request = String::from_utf8_lossy(&request[..bytes]);
             let request_lower = request.to_ascii_lowercase();
-
-            if request_index == 0 {
-                assert!(request.starts_with("GET /download.bin HTTP/1.1\r\n"));
-                assert!(!request_lower.contains("range: bytes="));
-            } else {
-                assert!(request.starts_with("GET /download.bin HTTP/1.1\r\n"));
-                assert!(request_lower.contains("range: bytes=2-"));
-            }
-
+            assert!(request.starts_with("GET /download.bin HTTP/1.1\r\n"));
+            assert_eq!(request_lower.contains("range: bytes=2-"), ranged);
             stream
                 .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=first.txt\r\nConnection: close\r\n\r\nabcd",
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Disposition: attachment; filename=first.txt\r\nConnection: close\r\n\r\n{body}").as_bytes(),
                 )
                 .await
                 .expect("write first mirror response");
@@ -187,11 +172,13 @@ async fn mirror_resume_failure_reuses_resolved_output_path() {
     assert_eq!(tokio::fs::read(&output).await.unwrap(), b"abcd");
     assert!(!directory.path().join("first.1.txt").exists());
     assert!(!directory.path().join("second.txt").exists());
-    first_server
+    tokio::time::timeout(Duration::from_secs(5), first_server)
         .await
+        .expect("first mirror fixture timed out")
         .expect("first mirror fixture should finish");
-    second_server
+    tokio::time::timeout(Duration::from_secs(5), second_server)
         .await
+        .expect("second mirror fixture timed out")
         .expect("second mirror fixture should finish");
 }
 

@@ -313,6 +313,10 @@ impl DownloadResult {
             .or_else(|| group.get_bt_info_hash_hex())
             .unwrap_or_default();
         self.in_memory_download = group.is_in_memory_download();
+        // Pathweft DL-36.
+        if let Some(written) = group.written_file() {
+            self.attrs.insert("writtenFile".into(), written.into());
+        }
 
         #[cfg(feature = "bittorrent")]
         {

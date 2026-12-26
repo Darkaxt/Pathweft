@@ -60,7 +60,7 @@ mod tests;
 // Re-export all public functions from sub-modules
 pub use deserialization::deserialize;
 pub use file_io::{
-    load_from_file, save_to_file, save_to_file_with_entries, save_to_file_with_results,
+    load_from_bytes, load_from_file, save_to_file, save_to_file_with_entries, save_to_file_with_results,
 };
 pub(crate) use serialize::should_save_download_result;
 pub use serialize::{

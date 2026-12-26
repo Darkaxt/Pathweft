@@ -17,7 +17,8 @@ internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
-    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null)
+    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
+    long Again = 0, bool Returning = false) // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -485,13 +486,11 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var (jobs, notes, sources, jobsError) = await ReadJobsAsync(cancel);
-        if (jobsError != null) { complete = false; error ??= jobsError; }
-        for (int i = 0; i < list.Count; i++)
-            if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
-        for (int i = 0; i < list.Count; i++)
-            if (sources.TryGetValue(list[i].Gid, out var from)) list[i] = list[i] with { From = from };
-        list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
+        var known = await ReadJobsAsync(list, cancel);
+        if (known.Error != null) { complete = false; error ??= known.Error; }
+        var (merged, mergeError) = await OneListAsync(list, known, modules, cancel);
+        list = merged;
+        if (mergeError != null) { complete = false; error ??= mergeError; }
         if (complete) Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }
@@ -501,7 +500,15 @@ internal sealed partial class DownloadsClient
 
     internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default)
     {
-        if (IsJob(gid)) return (await ReadJobsAsync(cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+        var (item, err) = await GoesOnAsync(await EngineStatusAsync(gid, cancel), cancel);
+        if (err != null) { LastError = err; return null; }
+        return item;
+    }
+
+    /// The engine's own word, for the steps that wait until a download has stopped.
+    internal async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
+    {
+        if (IsJob(gid)) return (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
     }
@@ -543,12 +550,11 @@ internal sealed partial class DownloadsClient
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
         Blocks.UserChangesPause(null);
-        await PauseJobAsync(null, true, cancel);
+        await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
         return await CallWriteAsync("aria2.pauseAll", null, cancel);
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
-    internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.purgeDownloadResult", null, cancel);
     internal Task<JsonElement?> ChangeOptionAsync(string gid, Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeOption", [gid, options], cancel);
     internal Task<JsonElement?> ChangeGlobalOptionAsync(Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeGlobalOption", [options], cancel);
     internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallReadAsync("aria2.getGlobalOption", null, cancel);
@@ -573,6 +579,8 @@ internal sealed partial class DownloadsClient
         long up = ParseLong(el, "uploadSpeed");
         string errCode = Str(el, "errorCode") ?? "";
         string errMsg = Str(el, "errorMessage") ?? "";
+        const string engineWord = "Recoverable error: ";
+        if (errMsg.StartsWith(engineWord, StringComparison.Ordinal)) errMsg = errMsg[engineWord.Length..];
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
         var lengths = new List<long>();
@@ -598,7 +606,7 @@ internal sealed partial class DownloadsClient
                     {
                         if (Uri.TryCreate(u, UriKind.Absolute, out var parsed))
                             name = Path.GetFileName(parsed.LocalPath);
-                        if (string.IsNullOrEmpty(name)) name = u;
+                        if (string.IsNullOrEmpty(name)) name = DownloadSource.Shown(u);
                     }
                 }
             }
