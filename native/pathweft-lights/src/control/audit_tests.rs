@@ -296,3 +296,43 @@ fn identify_leaves_alone_what_pathwefts_own_effect_has() {
     b.ask(json!({"command": "identify", "device": "lamp"})).unwrap();
     b.until("without the list it is white", |b| b.heard("lamp 255,255,255") >= 1);
 }
+
+#[test]
+fn a_test_ends_when_its_page_is_gone_although_others_ask() {
+    let mut b = Bench::joined("audit-forgotten");
+    b.ask(json!({"command": "preview_standby"})).unwrap();
+    let (desk, signals) = (b.desk.clone(), b.signals.clone());
+    // as the small panel does it
+    let other = std::thread::spawn(move || {
+        while desk.ask(json!({"command": "snapshot"})).is_ok_and(|_| !signals.is_ending()) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let end = Instant::now() + FORGOTTEN + Duration::from_secs(3);
+    while b.see()["test_mode"] == "standby" && Instant::now() < end {
+        b.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mode = b.see()["test_mode"].clone();
+    b.signals.ask_to_end();
+    drop(b);
+    other.join().unwrap();
+    assert_eq!(mode, "none");
+}
+
+#[test]
+fn a_page_keeps_and_stops_only_its_own_test() {
+    let mut b = Bench::joined("audit-own-test");
+    let begin = |b: &mut Bench, name: &str| b.ask(json!({"command": name})).unwrap()["test"].clone();
+    let (first, second) = (begin(&mut b, "calibrate"), begin(&mut b, "preview_standby"));
+    assert!(first.is_u64() && second.is_u64() && first != second);
+    let keep = |b: &mut Bench, test: &Value| b.ask(json!({"command": "keep_test", "test": test})).unwrap()["accepted"].clone();
+    assert_eq!([keep(&mut b, &first), keep(&mut b, &second), keep(&mut b, &Value::Null)], [false, true, false]);
+    b.ask(json!({"command": "stop_test", "test": first})).unwrap();
+    assert_eq!(b.see()["test_mode"], "standby", "another page's");
+    b.ask(json!({"command": "stop_test", "test": second})).unwrap();
+    assert_eq!((&b.see()["test_mode"], keep(&mut b, &second)), (&json!("none"), json!(false)));
+    begin(&mut b, "calibrate");
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    assert_eq!(b.see()["test_mode"], "none");
+}
