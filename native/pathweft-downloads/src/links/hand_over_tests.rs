@@ -113,7 +113,7 @@ async fn recovered(links: &Arc<Links>) {
 }
 
 /// Nothing can be written over a folder.
-fn list_cannot_be_written(dir: &Path, so: bool) {
+pub(super) fn list_cannot_be_written(dir: &Path, so: bool) {
     let list = dir.join("links.json");
     if so {
         let _ = std::fs::remove_file(&list);

@@ -26,6 +26,7 @@ mod engine;
 mod failure;
 mod finished;
 mod hand_over;
+mod in_memory;
 mod mirrors;
 mod places;
 mod programs;
@@ -151,7 +152,7 @@ struct Job {
     #[serde(default)]
     selected_paths: Vec<String>,
     /// Per-download options (without passwords) carried to hand_over (DL-26).
-    #[serde(default)]
+    #[serde(default, serialize_with = "in_memory::written")]
     options: Map<String, Value>,
     /// Start mode ("now", "next", "paused") carried to hand_over (DL-25).
     #[serde(default)]
@@ -324,6 +325,7 @@ impl Links {
             None => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
+        store.split_headers();
         let migrated = store.migrate_failure_episodes();
         let again = store.newer_hosts(crate::resolver::ext::load::current_revision(downloads_dir));
         if again > 0 {

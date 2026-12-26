@@ -20,7 +20,7 @@ const AGAIN: u8 = 3;
 const NAME_LOOK: u64 = 15;
 
 /// Options that belong to one address: they do not go to another site, and are there again when it is its turn once more.
-const ITS_OWN: [&str; 9] = ["header", "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
+const ITS_OWN: [&str; 10] = ["header", super::in_memory::KEPT, "user-agent", "referer", "max-connection-per-server", "split", "use-head", "http-user", "ftp-user", "always-resume"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Mirror {
@@ -38,7 +38,7 @@ pub(super) struct Mirror {
     ended: bool,
     #[serde(default)]
     said: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "super::in_memory::written")]
     own: Map<String, Value>,
     /// Its own tries in a row that found it busy, and those without any answer (DL-46).
     #[serde(default)]
@@ -282,6 +282,18 @@ pub(super) fn address_failed(d: &Value) -> bool {
 pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
     let path = PathBuf::from(d["files"][0]["path"].as_str().filter(|p| !p.is_empty())?);
     Some((path.parent()?.to_path_buf(), path.file_name()?.to_str()?.to_string()))
+}
+
+impl Store {
+    /// A list an earlier version wrote may hold a site's cookie: it is used once more, but not written again.
+    pub(super) fn split_headers(&mut self) {
+        let split = |o: &mut Map<String, Value>| *o = super::in_memory::split(std::mem::take(o));
+        for j in self.jobs.iter_mut().filter(|j| j.again) {
+            split(&mut j.options);
+            j.mirrors.list.iter_mut().for_each(|m| split(&mut m.own));
+        }
+        self.downloads.values_mut().flat_map(|h| &mut h.mirrors.list).for_each(|m| split(&mut m.own));
+    }
 }
 
 impl Job {

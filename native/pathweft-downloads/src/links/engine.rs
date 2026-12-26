@@ -277,7 +277,7 @@ impl Links {
     /// What was set for this download alone.
     pub(super) async fn kept_options(&self, gid: &str) -> Result<Map<String, Value>, String> {
         let own = self.rpc.get_option(gid).await?;
-        Ok(preserved_download_options(&own, &self.rpc.get_global_option().await?))
+        Ok(super::in_memory::split(preserved_download_options(&own, &self.rpc.get_global_option().await?)))
     }
 
     async fn direct(
@@ -550,7 +550,7 @@ impl Links {
             Ok((direct, web)) => {
                 let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
                 let o = with_own_options(kept, self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
-                match self.move_in_engine(gid, &[direct.url.clone()], &o).await {
+                match self.move_in_engine(gid, d, &[direct.url.clone()], &o).await {
                     Ok(_) => return false,
                     Err(CallError::Rejected(e)) => plain_error(&e),
                     // `settle_moving` finds out whether it arrived.
@@ -604,8 +604,13 @@ impl Links {
         let Ok(all) = self.everything().await else { return };
         let there: HashSet<&str> = all.iter().filter_map(|d| d["gid"].as_str()).collect();
         let before = self.store().downloads.len();
-        // One that was handed over since the lists were read is in none of them.
-        self.store().downloads.retain(|g, h| there.contains(g.as_str()) || now().saturating_sub(h.at) < 60);
+        {
+            let mut s = self.store();
+            // The old id of an open move owns both rows, also when only the new one is left (#499).
+            let moving: HashSet<String> = s.in_moves().cloned().collect();
+            // One that was handed over since the lists were read is in none of them.
+            s.downloads.retain(|g, h| there.contains(g.as_str()) || moving.contains(g) || now().saturating_sub(h.at) < 60);
+        }
         self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| there.contains(g.as_str()));
         if self.store().downloads.len() != before {
             self.share_owned();
@@ -712,7 +717,7 @@ fn may_ask(source: &Source) -> bool {
 }
 
 /// The lines of a `header` option.
-fn lines(v: Option<Value>) -> Vec<String> {
+pub(super) fn lines(v: Option<Value>) -> Vec<String> {
     match v {
         Some(Value::String(s)) => s.lines().map(str::to_string).collect(),
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -730,6 +735,7 @@ pub(super) fn typed_header(options: &BTreeMap<String, Value>, name: &str) -> Opt
 /// old cookie of a site that gives its own, do not.
 fn with_own_options(mut own: Map<String, Value>, fresh: Map<String, Value>, source: &Source) -> Map<String, Value> {
     let name = |line: &str| line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    own = super::in_memory::whole(own);
     let old = lines(own.remove("header"));
     own.extend(fresh);
     let mut headers = lines(own.remove("header"));

@@ -3,10 +3,12 @@
 use super::mirrors::{folder_and_name, site_name};
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
+use crate::modules::preserved_download_options;
 use crate::resolver::text::signed_in;
 use crate::rpc_client::{CallError, RpcClient};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -54,7 +56,9 @@ pub(super) fn not_there(refusal: &str) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Row {
     dir: PathBuf,
+    /// Empty while no answer has given it.
     name: String,
+    #[serde(serialize_with = "super::in_memory::written")]
     options: Map<String, Value>,
     size: u64,
     /// The address of a plain link; what came from a site or another list has its source there.
@@ -98,18 +102,18 @@ impl Links {
         let Some(_reservation) = self.reserve_replacement(gid) else {
             return Err(CallError::Rejected("This download is being added again already".into()));
         };
-        if !matches!(self.rpc.tell_status(gid).await, Ok(status) if status["status"] == "error") {
+        let Some(d) = self.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == "error") else {
             return Err(CallError::Rejected("This download goes on already".into()));
-        }
-        self.move_in_engine(gid, uris, options).await
+        };
+        self.move_in_engine(gid, &d, uris, options).await
     }
 
-    /// Adds a failed row again under an id that is written down first. The caller holds its reservation.
-    pub(super) async fn move_in_engine(&self, gid: &str, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
+    /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
+    pub(super) async fn move_in_engine(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let to = engine_id();
-        let mut options = options.clone();
+        let row = self.row_of(gid, d, uris, options);
+        let mut options = super::in_memory::whole(options.clone());
         options.insert("gid".into(), json!(to));
-        let row = self.row_of(gid, uris).await;
         {
             let mut s = self.store();
             s.moving.insert(gid.into(), Moving { to: to.clone(), since: now(), row });
@@ -132,42 +136,54 @@ impl Links {
         Ok(to)
     }
 
-    /// None for a torrent, and for a plain link with a sign-in, which is not written down.
-    async fn row_of(&self, gid: &str, uris: &[String]) -> Option<Row> {
-        let d = self.rpc.tell_status(gid).await.ok().filter(|d| d.get("infoHash").is_none())?;
-        let (dir, name) = folder_and_name(&d)?;
-        let options = self.kept_options(gid).await.ok()?;
-        let named = ["http-user", "ftp-user"].iter().any(|k| options.get(*k).and_then(Value::as_str).is_some_and(|u| !u.is_empty()));
-        let url = uris.first().filter(|u| !named && u.contains("://") && !signed_in(u)).cloned();
+    /// Made of what the caller has at hand, so nothing can fail (#494). None only for a torrent, and for a plain link with a sign-in,
+    /// which is not written down.
+    fn row_of(&self, gid: &str, d: &Value, uris: &[String], options: &Map<String, Value>) -> Option<Row> {
+        if d.get("infoHash").is_some() {
+            return None;
+        }
+        let set = |k: &str| options.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+        // What came from a site has its page in the list; its direct address may let anybody in.
+        let url = if self.store().downloads.contains_key(gid) {
+            None
+        } else {
+            Some(uris.first().filter(|u| set("http-user").is_none() && set("ftp-user").is_none() && !signed_in(u))?.clone())
+        };
+        let (dir, name) = folder_and_name(d).unwrap_or_else(|| (d["dir"].as_str().or(set("dir")).unwrap_or("").into(), String::new()));
+        let own = preserved_download_options(&options.clone().into_iter().collect(), &BTreeMap::new());
         let size = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
-        Some(Row { dir, name, options, size, url })
+        Some(Row { dir, name, options: super::in_memory::split(super::in_memory::whole(own)), size, url })
     }
 
-    /// Neither row of a move is left, and nothing says that it finished: its download is a waiting one again (#494). False when it is not
-    /// known how to start it.
+    /// Neither row of a move is left, and nothing says that it finished: its download is a waiting one again (#494). False only when it is
+    /// not known how to start it; one that could not be written down stays open for the next round, and wakes nobody (#498).
     fn starts_over(&self, gid: &str, m: &Moving) -> bool {
         let Some(row) = &m.row else { return false };
         {
             let mut s = self.store();
-            let plain = || Some(Handed::plain(Source::Direct { url: row.url.clone()?, referer: None, cookie: None }, path_key(&row.dir, &row.name), (row.size, None)));
+            let plain = || Some(Handed::plain(Source::Direct { url: row.url.clone()?, referer: None, cookie: None }, if row.name.is_empty() { String::new() } else { path_key(&row.dir, &row.name) }, (row.size, None)));
             let Some(h) = s.downloads.get(gid).cloned().or_else(plain) else { return false };
             let mut options = row.options.clone();
             let file = row.dir.join(&row.name);
             // Something whole under its name, with no word of what it is, is neither gone on with nor written over.
-            if file.exists() && !file.with_file_name(format!("{}.aria2", row.name)).exists() {
+            if !row.name.is_empty() && file.exists() && !file.with_file_name(format!("{}.aria2", row.name)).exists() {
                 options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
             }
             let id = super::new_id();
             let change = |s: &mut Store| {
                 s.moving.remove(gid);
                 s.downloads.remove(gid);
-                s.jobs.push(job_for(id.clone(), h, 0, &row.dir, &row.name, options, Next::Restart));
+                let mut job = job_for(id.clone(), h, 0, &row.dir, &row.name, options, Next::Restart);
+                if row.name.is_empty() {
+                    (job.name, job.unnamed) = ("download".into(), true);
+                }
+                s.jobs.push(job);
                 Ok(())
             };
-            // Not written down, the move stays open for the next round.
-            if self.change_id(&mut s, gid, &id, change).is_ok() {
-                s.note_moved(&m.to, &id);
+            if self.change_id(&mut s, gid, &id, change).is_err() {
+                return true;
             }
+            s.note_moved(&m.to, &id);
         }
         self.share_owned();
         self.wake_all();
@@ -413,7 +429,7 @@ impl Links {
             list
         };
 
-        self.move_in_engine(gid, &uris, &o).await.map_err(|e| match e {
+        self.move_in_engine(gid, &status, &uris, &o).await.map_err(|e| match e {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; it goes on by itself if the add arrived".into(),
         })
@@ -519,7 +535,6 @@ impl Store {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn store() -> Store {
         serde_json::from_value(json!({ "downloads": { "old": { "source": { "kind": "direct", "url": "https://a.example/f" }, "note": "a.example" } } })).unwrap()
@@ -679,26 +694,40 @@ pub(super) mod tests {
         let phase = Arc::new(AtomicU8::new(0));
         let now_in = Arc::clone(&phase);
         let row = |gid: &str, status: &str| json!({ "gid": gid, "status": status, "completedLength": "7", "totalLength": "100", "files": [{ "path": "D:/nowhere/f", "uris": [{ "uri": "https://a.example/f" }] }] });
+        let told = row;
         let rpc = mock_rpc(move |method, params| {
             let refused = |m: &str| json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": m } });
             match method {
                 "aria2.tellStatus" if now_in.load(SeqCst) == 1 => refused("GID is not found"),
-                "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": row(params[1].as_str().unwrap(), if params[1] == "old" { "error" } else { "active" }) }),
+                "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": told(params[1].as_str().unwrap(), if params[1] == "old" { "error" } else { "active" }) }),
                 "aria2.saveSession" if now_in.load(SeqCst) == 0 => refused("disk full"),
+                "aria2.tellActive" | "aria2.tellWaiting" | "aria2.tellStopped" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
                 _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
             }
         }).await;
         let (links, dir) = test_links(rpc);
         links.programs.with_file("old");
-        let to = links.move_in_engine("old", &["https://a.example/f".into()], &Map::new()).await.unwrap();
+        let to = links.move_in_engine("old", &row("old", "error"), &["https://a.example/f".into()], &Map::new()).await.unwrap();
         assert!(links.reserve_replacement("old").is_none() && links.reserve_replacement(&to).is_none(), "no second move of either");
         assert!(links.owned.read().unwrap().contains(&to));
         // Another submission's address for the same file, given while the new row runs.
         let more = ["https://a.example/f", "https://b.example/f"].map(|u| super::super::mirrors::Mirror::new(Source::Direct { url: u.into(), referer: None, cookie: None }, None));
         let key = path_key(Path::new("D:/nowhere"), "f");
         assert_eq!(links.join(&[row(&to, "active")], &key, (100, None), more.into(), None).await.as_deref(), Some("old"));
+        // Hours later the old row is gone from the engine's lists: it still owns the new one (#499).
+        links.store().downloads.get_mut("old").unwrap().at = 1;
+        links.forget_gone().await;
+        assert!(links.store().downloads.contains_key("old"));
         phase.store(1, SeqCst);
         links.store().moving.get_mut("old").unwrap().since = 1;
+        // While that cannot be written down it stays open, and no round is started for it (#498).
+        super::super::hand_over_tests::list_cannot_be_written(&dir, true);
+        links.wake.notify_one();
+        links.wake.notified().await;
+        links.settle_moving().await;
+        assert!(links.store().moving.contains_key("old") && links.store().jobs.is_empty());
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), links.wake.notified()).await.is_err());
+        super::super::hand_over_tests::list_cannot_be_written(&dir, false);
         links.settle_moving().await;
         let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
         assert!(saved.moving.is_empty() && saved.downloads.is_empty() && saved.jobs.len() == 1);
@@ -706,6 +735,49 @@ pub(super) mod tests {
         assert_eq!(links.programs.file_id(), saved.jobs[0].id);
         assert_eq!(links.store().moved[&to].0, saved.jobs[0].id);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #494, #497: the record needs no further answer of the engine, and holds nothing that lets somebody in.
+    #[tokio::test]
+    async fn what_it_takes_to_start_again_is_always_there_and_holds_no_secret() {
+        let adds = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&adds);
+        let rpc = mock_rpc(move |method, params| {
+            if method == "aria2.addUri" {
+                seen.lock().unwrap().push(params[2].clone());
+            }
+            // Whatever else is asked is not answered.
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 99, "message": "The answer was lost" } })
+        }).await;
+        let (links, dir) = test_links(rpc);
+        let d = json!({ "gid": "x", "status": "error", "dir": "D:/nowhere", "totalLength": "9", "files": [{ "path": "" }] });
+        let o = Map::from_iter([("header".to_string(), json!("X-Mine: 1\nCookie: s=secret-1\nAuthorization: Basic secret-2")), ("http-passwd".to_string(), json!("secret-3"))]);
+        links.store().downloads.insert("old".into(), Handed::plain(Source::Host { host: "a".into(), page: "https://a.example/page".into() }, String::new(), (9, None)));
+        let uris = ["https://cdn.example/f?token=secret-4".to_string()];
+        assert!(links.move_in_engine("old", &d, &uris, &o).await.is_err());
+        assert!(links.move_in_engine("own", &d, &["https://a.example/f".into()], &o).await.is_err());
+        assert!(adds.lock().unwrap().iter().all(|a| super::super::engine::lines(Some(a["header"].clone())).len() == 3 && a.get(super::super::in_memory::KEPT).is_none()));
+        let text = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        let saved: Store = serde_json::from_str(&text).unwrap();
+        assert!(["old", "own"].iter().all(|g| saved.moving[*g].row.is_some()) && !text.contains("secret") && text.contains("X-Mine"));
+        // Without a name it is one again whose answer gives it; what was not written is there until the next start.
+        let open = links.store().moving.clone();
+        assert!(open.iter().all(|(g, m)| links.starts_over(g, m)));
+        let text = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        assert!(!text.contains("secret") && links.store().jobs.len() == 2);
+        assert!(links.store().jobs.iter().all(|j| j.unnamed && super::super::in_memory::whole(j.options.clone())["header"].as_array().unwrap().len() == 3));
+        // A torrent, and a plain link with a sign-in, have none.
+        assert!(links.row_of("t", &json!({ "infoHash": "00" }), &uris, &o).is_none());
+        assert!(links.row_of("t", &d, &["https://me:pw@a.example/f".into()], &o).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_of_an_earlier_version_loses_the_cookie_with_its_next_save() {
+        let mut s = store();
+        s.replace_handed("old", |h| job_for("job-1".into(), h, 0, Path::new("out"), "f", Map::from_iter([("header".to_string(), json!("Cookie: a=1"))]), Next::Restart)).unwrap();
+        s.split_headers();
+        assert!(!serde_json::to_string(&s).unwrap().contains("Cookie") && super::super::in_memory::whole(s.jobs[0].options.clone())["header"] == json!(["Cookie: a=1"]));
     }
 
     #[tokio::test]
