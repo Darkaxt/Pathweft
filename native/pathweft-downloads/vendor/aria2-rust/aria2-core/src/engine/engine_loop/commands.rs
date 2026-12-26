@@ -299,6 +299,7 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
                 let man = &ctx.group_man;
                 let old_max = man.max_concurrent();
                 man.set_max_concurrent(max);
+                let ended_permits = man.start_permits().settle(max);
                 mark_session_dirty(ctx);
                 info!(
                     "Max concurrent downloads set to {}",
@@ -311,8 +312,9 @@ pub(super) async fn process_engine_commands<R: EngineCommandQueue>(
 
                 // Mirrors C++ `RequestGroupMan::reduceActiveDownloadsToLimit()`.
                 // When the limit is reduced at runtime (via changeGlobalOption),
-                // immediately pause excess active downloads.
-                if max > 0 && (old_max == 0 || (max as usize) < old_max) {
+                // immediately pause excess active downloads. When leaving permit
+                // mode, running downloads are allowed to finish.
+                if !ended_permits && max > 0 && (old_max == 0 || (max as usize) < old_max) {
                     let paused = man.reduce_to_limit();
                     if paused > 0 {
                         info!(

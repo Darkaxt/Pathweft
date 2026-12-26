@@ -8,7 +8,7 @@ use crate::engine::http::segment_downloader::HttpSegmentDownloader;
 use crate::engine::http::sequential_download::SequentialDownloader;
 use crate::engine::retry_policy::RetryPolicy;
 use crate::engine::work_runner::run_single_work_item;
-use crate::error::{Aria2Error, Result};
+use crate::error::{Aria2Error, RecoverableError, Result};
 use crate::filesystem::file_allocation;
 use crate::filesystem::file_allocation_man;
 use crate::filesystem::resume_helper::ResumeHelper;
@@ -57,6 +57,39 @@ impl DownloadCommand {
         } else {
             None
         };
+        if !options.use_head
+            && let Some(prepared) = prepared_get.as_ref()
+            && !prepared.response.status().is_success()
+        {
+            let status = prepared.response.status();
+            let status_code = status.as_u16();
+            let error = if status_code == 401 || status_code == 407 {
+                Aria2Error::Recoverable(RecoverableError::HttpAuthFailed {
+                    message: format!("Authentication failed: HTTP {status_code}"),
+                })
+            } else if crate::http::response::is_redirect_status(status_code) {
+                let location = prepared
+                    .response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok());
+                match location {
+                    None => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                        message: format!("HTTP {status_code} redirect without Location header"),
+                    }),
+                    Some(loc) => Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                        message: format!("Failed to resolve redirect URL '{loc}'"),
+                    }),
+                }
+            } else if status_code == 304 {
+                Aria2Error::Recoverable(RecoverableError::HttpProtocolError {
+                    message: "Got 304 without If-Modified-Since or If-None-Match".to_string(),
+                })
+            } else {
+                crate::engine::http::sequential_download::classify_http_status(status)
+            };
+            return self.finalize_attempt(Err(error)).await;
+        }
         let response_for_metadata = prepared_get
             .as_ref()
             .or(head_resp.as_ref())

@@ -237,6 +237,7 @@ fn spawn_settings_reconciler(
     shared_clients: Arc<RwLock<Clients>>,
     shared_state: Arc<RwLock<ServiceState>>,
     failed_baseline: FailedBaseline,
+    permits: Arc<aria2_core::request::request_group_man::StartPermits>,
     downloads_dir: PathBuf,
     initial_applied: Settings,
     initial_sched: schedule::ScheduleState,
@@ -249,6 +250,7 @@ fn spawn_settings_reconciler(
         // Monotonically growing set of all engine keys seen since start (so removed options keep their restart state).
         let mut seen_engine_keys: HashSet<String> = initial_applied.engine.keys().cloned().collect();
         let mut byparr_on = initial_applied.byparr.enabled;
+        let mut by_speed = initial_applied.concurrent_below_kbps > 0;
         let mut last_proxy_cfg = proxy_config_from(&initial_applied, initial_proxy_pw.clone());
         let (mut engine_applied, _) = initial_applied.to_global_options(
             initial_proxy_pw.as_deref(),
@@ -306,6 +308,13 @@ fn spawn_settings_reconciler(
                         effective.byparr.enabled = false;
                     }
                     byparr_on = effective.byparr.enabled;
+                    let now_by_speed = effective.concurrent_below_kbps > 0;
+                    // Number -> speed: enable permits BEFORE publishing/sending so the old number never admits.
+                    if !by_speed && now_by_speed {
+                        permits.enable();
+                        by_speed = true;
+                    }
+                    let leaving_speed = by_speed && !now_by_speed;
                     if let Ok(mut guard) = shared_settings.write() {
                         if *guard != effective {
                             *guard = effective;
@@ -327,12 +336,22 @@ fn spawn_settings_reconciler(
                         st.proxy_warning = current.proxy_engine_warning();
                     }
                     if opts == engine_applied {
+                        if leaving_speed {
+                            let target = current.max_concurrent.max(1);
+                            permits.end_at(target);
+                            let _ = rpc.change_global_option(&BTreeMap::from([("max-concurrent-downloads".to_string(), target.to_string())])).await;
+                            by_speed = false;
+                        }
                         if let Err(e) = proxy.follow(&rpc, &opts).await {
                             tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}");
                         }
                         continue;
                     }
                     let _ = std::fs::create_dir_all(&current.dir);
+                    if leaving_speed {
+                        permits.end_at(current.max_concurrent.max(1));
+                        by_speed = false;
+                    }
                     match rpc.change_global_option(&opts).await {
                         Ok(_) => {
                             engine_applied = opts;
@@ -401,6 +420,7 @@ async fn start_links(
     clients: Arc<RwLock<Clients>>,
     settings: &Arc<RwLock<Settings>>,
     state: Arc<RwLock<ServiceState>>,
+    permits: Arc<aria2_core::request::request_group_man::StartPermits>,
     downloads_dir: &Path,
     profile: &Path,
     secret: &str,
@@ -408,7 +428,7 @@ async fn start_links(
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
     resolver::ext::init(downloads_dir);
-    let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
+    let links = Links::new(rpc.clone(), clients, Arc::clone(settings), permits, downloads_dir, Arc::clone(owned));
     links.serve_modules();
     let event = win::derive_grab_event_name(profile);
     let _ = links.ask_event.set(event.clone());
@@ -536,7 +556,12 @@ async fn run_service(profile: PathBuf) -> i32 {
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let engine_handle = tokio::spawn(async move { App::new().run(cli).await });
+    let mut app = App::new();
+    let permits = app.start_permits();
+    if initial_settings.concurrent_below_kbps > 0 {
+        permits.enable();
+    }
+    let engine_handle = tokio::spawn(async move { app.run(cli).await });
 
     if !wait_for_rpc_ready(&rpc, &engine_handle).await {
         let _ = shutdown_tx.send(true);
@@ -560,6 +585,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         Arc::clone(&initial_clients),
         &shared_settings,
         Arc::clone(&shared_state),
+        Arc::clone(&permits),
         &downloads_dir,
         &profile,
         &secret,
@@ -606,6 +632,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         initial_clients,
         shared_state,
         Arc::clone(&failed_baseline),
+        permits,
         downloads_dir.clone(),
         startup_settings,
         initial_sched,

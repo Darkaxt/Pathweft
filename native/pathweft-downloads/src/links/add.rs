@@ -192,7 +192,7 @@ impl Links {
             out.jobs.extend(jobs.iter().map(|j| j.id.clone()));
             self.store().jobs.extend(jobs);
             let _ = self.save();
-            self.wake.notify_one();
+            self.wake_all();
         }
         if !out.gids.is_empty() {
             let _ = self.rpc.save_session().await;

@@ -273,7 +273,9 @@ pub struct Links {
     pub(crate) ask_event: std::sync::OnceLock<String>,
     /// How many may run at once (DL-48).
     places: Mutex<places::Places>,
+    permits: Arc<aria2_core::request::request_group_man::StartPermits>,
     wake: Notify,
+    admit_wake: Notify,
 }
 
 fn now() -> u64 {
@@ -285,7 +287,14 @@ fn new_id() -> String {
 }
 
 impl Links {
-    pub fn new(rpc: RpcClient, clients: Arc<RwLock<Clients>>, settings: Arc<RwLock<Settings>>, downloads_dir: &Path, owned: OwnedGids) -> Arc<Self> {
+    pub fn new(
+        rpc: RpcClient,
+        clients: Arc<RwLock<Clients>>,
+        settings: Arc<RwLock<Settings>>,
+        permits: Arc<aria2_core::request::request_group_man::StartPermits>,
+        downloads_dir: &Path,
+        owned: OwnedGids,
+    ) -> Arc<Self> {
         let file = downloads_dir.join("links.json");
         let mut store = match std::fs::read(&file) {
             Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
@@ -302,7 +311,7 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }
@@ -572,15 +581,23 @@ impl Links {
         }
         if changed > 0 {
             let _ = self.save();
-            self.wake.notify_one();
+            self.wake_all();
         }
         changed
+    }
+
+    pub(super) fn wake_all(&self) {
+        self.wake.notify_one();
+        self.admit_wake.notify_one();
     }
 
     // --- the task ---
 
     pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        self.after_restart().await;
+        let admit = tokio::spawn(Arc::clone(&self).admit_loop(shutdown.clone()));
         self.rounds(shutdown).await;
+        let _ = admit.await;
         // Waits and CAPTCHAs sit on their own threads: they must not hold up the service's stop.
         let open: Vec<String> = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for id in open {
@@ -590,7 +607,6 @@ impl Links {
     }
 
     async fn rounds(self: &Arc<Self>, mut shutdown: watch::Receiver<bool>) {
-        self.after_restart().await;
         let mut torbox_at = Instant::now() - TORBOX_EVERY;
         let mut pruned = Instant::now();
         loop {
@@ -608,13 +624,12 @@ impl Links {
                     torbox_at = Instant::now();
                 }
                 self.follow_finished().await;
-                self.count_places().await;
-                self.hand_over().await;
                 self.follow_programs().await;
                 if pruned.elapsed() >= Duration::from_secs(600) {
                     self.forget_gone().await;
                     pruned = Instant::now();
                 }
+                self.wake_all();
             };
             // A slow site must not hold up the service's stop.
             tokio::select! {

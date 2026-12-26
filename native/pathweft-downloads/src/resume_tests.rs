@@ -262,3 +262,52 @@ async fn a_part_without_a_checkpoint_is_kept() {
     assert_eq!(std::fs::read(s.0.join("file.rar")).unwrap(), FILE);
     assert_eq!(*asked.lock().unwrap(), [Some(3)]);
 }
+
+/// HOST-13 (#447): a single-request address that answers 503 with an existing partial leaves the partial and checkpoint untouched and sends no second GET.
+#[tokio::test]
+async fn single_request_503_keeps_partial_and_sends_one_get() {
+    ready();
+    let s = Scratch::new("503-partial");
+    let file = s.0.join("file.rar");
+    let ctrl_path = ControlFile::control_path_for(&file);
+    std::fs::write(&file, b"abc").unwrap();
+    let mut c = ControlFile::open_or_create(&ctrl_path, FILE.len() as u64, 1).await.unwrap();
+    c.record_completed_prefix(3);
+    c.save().await.unwrap();
+    let ctrl_before = std::fs::read(&ctrl_path).unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let log = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            let mut part = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut part).await {
+                    Ok(n) if n > 0 => request.extend_from_slice(&part[..n]),
+                    _ => break,
+                }
+            }
+            log.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = s
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy")
+                .await;
+        }
+    });
+
+    let opts = DownloadOptions {
+        max_tries: 1,
+        ..options(&s.0)
+    };
+    let (mut command, _) = command_named(&address, &opts, None, None);
+    let err = tokio::time::timeout(std::time::Duration::from_secs(20), command.execute())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(err.to_string().contains("503"), "expected 503 error, got: {err}");
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "must send only one GET");
+    assert_eq!(std::fs::read(&file).unwrap(), b"abc", "partial file must stay untouched");
+    assert_eq!(std::fs::read(&ctrl_path).unwrap(), ctrl_before, "checkpoint must stay untouched");
+}

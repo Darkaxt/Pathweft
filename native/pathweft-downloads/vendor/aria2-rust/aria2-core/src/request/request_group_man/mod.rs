@@ -10,6 +10,7 @@
 mod demotion;
 mod promotion;
 mod reserved;
+mod start_permits;
 mod stopped;
 
 use dashmap::DashMap;
@@ -22,6 +23,7 @@ use reserved::ReservedQueue;
 use stopped::StoppedResults;
 
 pub use reserved::PositionMode;
+pub use start_permits::StartPermits;
 
 use super::global_net_stat::GlobalNetStat;
 use super::request_group::{ActivitySignal, GroupId, RequestGroup};
@@ -98,6 +100,9 @@ pub struct RequestGroupMan {
     /// Records an explicit process-level force shutdown so the application
     /// can distinguish intentional termination from an ordinary failed run.
     force_shutdown_requested: std::sync::atomic::AtomicBool,
+
+    /// Optional per-group start permits (Pathweft DL-48).
+    start_permits: Arc<StartPermits>,
 }
 
 impl RequestGroupMan {
@@ -125,7 +130,12 @@ impl RequestGroupMan {
             download_finished_notify: Arc::new(Notify::new()),
             activity_signal: Arc::new(ActivitySignal::new()),
             force_shutdown_requested: std::sync::atomic::AtomicBool::new(false),
+            start_permits: Arc::new(StartPermits::new()),
         }
+    }
+
+    pub fn start_permits(&self) -> Arc<StartPermits> {
+        Arc::clone(&self.start_permits)
     }
 
     pub(crate) fn event_scope_id(&self) -> u64 {

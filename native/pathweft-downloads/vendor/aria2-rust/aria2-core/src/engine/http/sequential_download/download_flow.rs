@@ -17,7 +17,7 @@ use crate::util::rwlock_ext::RwLockRecover;
 use super::SequentialDownloader;
 use super::auth_retry::{AuthRetryOutcome, AuthRetryRequest};
 
-fn classify_http_status(status: reqwest::StatusCode) -> Aria2Error {
+pub(crate) fn classify_http_status(status: reqwest::StatusCode) -> Aria2Error {
     let status_code = status.as_u16();
     if status_code >= 500 || constants::RETRYABLE_HTTP_CODES.contains(&status_code) {
         Aria2Error::Recoverable(RecoverableError::ServerError { code: status_code })

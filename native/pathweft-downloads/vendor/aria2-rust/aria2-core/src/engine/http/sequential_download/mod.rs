@@ -5,6 +5,7 @@ mod auth_retry;
 #[cfg(test)]
 mod checkpoint_tests;
 mod download_flow;
+pub(crate) use download_flow::classify_http_status;
 mod gap_download;
 mod response_body;
 
