@@ -435,6 +435,26 @@ mod tests {
     }
 
     #[test]
+    fn automatic_return_to_first_mirror_keeps_the_exhausted_alternative() {
+        let mut mirrors = Mirrors::default();
+        mirrors.add(direct(0), vec![direct(1)]);
+        let mut first = job(mirrors);
+        first.next_mirror(NotGiven { message: "A: wait".into(), retry: Some(300), unresolved: None });
+        assert_eq!(at(&first), 1);
+        first.mirrors.ended("B: gone".into());
+        let Work::File { source } = first.work else { unreachable!() };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
+        let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
+        let to = handed.mirrors.next(now()).unwrap();
+        let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));
+        assert_eq!(at(&resumed), 0);
+        assert!(resumed.after > now());
+        resumed.next_mirror("A: gone".to_string().into());
+        assert_eq!(resumed.step, Step::Failed);
+        assert_eq!(resumed.note, "A: gone; B: gone");
+    }
+
+    #[test]
     fn nothing_goes_before_a_wait_and_a_wait_before_a_captcha() {
         let mut j = job(three());
         assert!(j.put_back(CAPTCHA, 0) && at(&j) == 1);

@@ -253,10 +253,13 @@ impl Links {
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
         let handed = self.store().downloads.get(gid).cloned();
-        if let Some(h) = handed {
+        if let Some(mut h) = handed {
             let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
-            // Its mirrors get a new round.
+            // Its mirrors get a new round only on explicit Resume.
             let first = h.mirrors.several().then_some(0);
+            if first.is_some() {
+                h.mirrors.restart();
+            }
             return Ok(self.back_to_waiting(gid, h, done(&status), &dir, &name, o, first).await);
         }
 
@@ -318,19 +321,10 @@ impl Links {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn back_to_waiting(&self, gid: &str, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> String {
         let id = super::new_id();
-        let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
         {
             let mut s = self.store();
             s.downloads.remove(gid);
-            let mut job = Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
-            if let Some(to) = mirror {
-                if to == 0 {
-                    job.anew();
-                } else {
-                    job.go_to(to);
-                }
-            }
-            s.jobs.push(job);
+            s.jobs.push(Job::replacement(id.clone(), h, had, dir, name, options, mirror));
         }
         self.programs.moved(gid, &id);
         let _ = self.save();
@@ -726,6 +720,15 @@ impl Store {
 }
 
 impl Job {
+    pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
+        let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        if let Some(to) = mirror {
+            job.go_to(to);
+        }
+        job
+    }
+
     /// A failed one starts from the beginning.
     pub(super) fn anew(&mut self) {
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
