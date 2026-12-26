@@ -46,7 +46,7 @@ fn a_small_attachment_is_not_decoded_and_mislabeled_html_stays_a_page() {
         body: b"<!doctype html><form></form>".to_vec(),
         ..Resp::default()
     };
-    let page = |resp| serde_json::from_str::<Value>(&super::engine::page_json(resp)).unwrap();
+    let page = |resp: &Resp| serde_json::from_str::<Value>(&super::engine::page_json(resp)).unwrap();
     let html = page(&resp);
     assert_eq!(html["file"], false);
     assert_eq!(html["text"], "<!doctype html><form></form>");
