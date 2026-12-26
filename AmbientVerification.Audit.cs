@@ -84,19 +84,19 @@ public partial class MainWindow
         await AmbientDrawn();
 
         // 540: single-group light normalizes to (light, -1) and keeps its list row marked when one LED is picked
-        map.Pick(2, 0);
-        bool fromPick = map.Picked.SetEquals([(2, -1)]);
-        map.PickRange((2, 0), (2, 0));
-        bool fromRange = map.Picked.SetEquals([(2, -1)]);
-        map.PickLed(2, 1);
+        map.Pick(3, 0);
+        bool fromPick = map.Picked.SetEquals([(3, -1)]);
+        map.PickRange((3, 0), (3, 0));
+        bool fromRange = map.Picked.SetEquals([(3, -1)]);
+        map.PickLed(3, 1);
         await AmbientDrawn();
-        bool fromLed = map.Picked.SetEquals([(2, -1)]);
+        bool fromLed = map.Picked.SetEquals([(3, -1)]);
         var buttons = tab.ListForVerification.Children.OfType<DockPanel>().Select(d => d.Children[1] as Button).Where(b => b != null).ToArray();
         bool marked = buttons.Any(b => Equals(b.Tag, "on") && AutomationProperties.GetItemStatus(b) == "Selected");
         check(fromPick && fromRange && fromLed && marked, "Audit 540 single-group light uses (light, -1) and keeps its row marked when one LED is picked");
 
         // 543: Place along keeps a depth below 1 percent down to AmbientMap.Smallest
-        map.Pick(2);
+        map.Pick(3);
         map.Along(MapEdge.Top, tab.DepthForVerification);
         check(Near(tab.DepthForVerification, 0.002) && Near(map.Areas()[0].Bottom, 0.002), $"Audit 543 Place along keeps sub-1% depth: {tab.DepthForVerification}");
     });
