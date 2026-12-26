@@ -8,7 +8,8 @@ namespace FileExplorer;
 /// A program the owner lets add downloads without a review, into these folders only (docs/DOWNLOADS-PROGRAMS.md, PROG-09).
 internal sealed record AllowedProgram(string Id, string Name, string Exe, string KeyHash, string[] Folders, DateTime Allowed)
 {
-    internal bool Covers(string folder) => (Folders ?? []).Any(f => f?.Contains('*') == true ? FolderPattern.Covers(f, folder) : DownloadsAgent.IsInsideAgentFolder(folder, f, out _));
+    internal bool Covers(string folder) => (Folders ?? []).Any(f => f?.Contains('*') == true ? FolderPattern.Covers(f, folder) : AllowedPrograms.RealScope(f) is { } scope
+        && DownloadsAgent.RealCandidate(folder, out _) is { } real && real.StartsWith(scope, StringComparison.OrdinalIgnoreCase));
 }
 
 /// The list, read at every request, so a change in Settings holds at once. A file that cannot be read allows nobody.
@@ -34,19 +35,31 @@ internal sealed class AllowedPrograms(string file)
     /// it, narrowest first, without a drive's root, Windows, the programs, the user's own folder and the like.
     internal static string[] Around(string folder)
     {
-        var all = new List<string> { folder };
-        for (string up = Path.GetDirectoryName(folder); up != null && Path.GetDirectoryName(up) != null && !Broad(up); up = Path.GetDirectoryName(up)) all.Add(up);
+        var all = new List<string>();
+        for (string up = folder; up != null && RealScope(up) != null; up = Path.GetDirectoryName(up)) all.Add(up);
         return [.. all];
     }
 
     /// The one to offer: programs give each job a folder of its own ("0123456789abcdef", ".work\a1b2…"), and those of the next job are
     /// new, so the folder above the first such name.
-    internal static string Lasting(string folder)
+    internal static string Lasting(string folder) => Lasting(Around(folder));
+
+    internal static string Lasting(string[] around)
     {
-        var around = Around(folder);
         for (int i = around.Length - 1; i > 0; i--)
             if (ForOneJob(Path.GetFileName(around[i - 1]))) return around[i];
-        return folder;
+        return around.FirstOrDefault();
+    }
+
+    internal static string RealScope(string folder) => !string.IsNullOrWhiteSpace(folder) && DownloadsAgent.RealCandidate(folder, out _) is { } real && IsNarrowScope(real) ? real : null;
+
+    internal static string PlainScope(string real) => real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + real[8..]
+        : real.StartsWith(@"\\?\", StringComparison.Ordinal) ? real[4..] : real;
+
+    internal static bool IsNarrowScope(string real)
+    {
+        string plain = Path.TrimEndingDirectorySeparator(PlainScope(real));
+        return Path.GetDirectoryName(plain) != null && !Broad(plain) && !FolderPattern.InsideSystem(plain);
     }
 
     static bool ForOneJob(string name) => name.StartsWith('.') || Guid.TryParse(name, out _) || name.Length >= 12 && name.All(char.IsAsciiHexDigit) && name.Any(char.IsAsciiDigit);
@@ -67,6 +80,7 @@ internal sealed class AllowedPrograms(string file)
     /// under the same name takes its earlier place, so its submissions stay its own and the old key ends.
     internal (AllowedProgram Program, string NewKey) Allow(AllowedProgram known, string name, string exe, string folder)
     {
+        if (RealScope(folder) == null) throw new IOException("This folder cannot be allowed without review.");
         string key = null;
         AllowedProgram allowed = null;
         Change(list =>
@@ -84,7 +98,13 @@ internal sealed class AllowedPrograms(string file)
     internal void SetFolders(string id, Func<string[], string[]> change) => Change(list =>
     {
         int at = list.FindIndex(p => p.Id == id);
-        if (at >= 0) list[at] = list[at] with { Folders = change(list[at].Folders ?? []) };
+        if (at < 0) return;
+        var before = list[at].Folders ?? [];
+        var after = change(before);
+        foreach (var scope in after.Except(before, StringComparer.OrdinalIgnoreCase))
+            if (scope?.Contains('*') == true ? FolderPattern.Read(scope).Pattern == null : RealScope(scope) == null)
+                throw new IOException("This folder scope cannot be allowed without review.");
+        list[at] = list[at] with { Folders = after };
     });
 
     internal void Remove(string id) => Change(list => list.RemoveAll(p => p.Id == id));
