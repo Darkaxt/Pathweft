@@ -486,13 +486,14 @@ internal sealed class NetworkRecordingPage : ContentControl
         clearing = true;
         clearButton.IsEnabled = false;
         clearButton.Content = "Clearing…";
+        clearedText.Visibility = Visibility.Collapsed;
         SetError(null);
         try
         {
             if (targetIds == null)
-                await RunOneClearAsync(start, end, null);
+                await RunOneClearAsync(realStart, realEnd, null);
             else
-                foreach (long id in targetIds) await RunOneClearAsync(start, end, id);
+                foreach (long id in targetIds) await RunOneClearAsync(realStart, realEnd, id);
 
             clearedText.Text = $"Cleared {periodText} for {programText}.";
             clearedText.Visibility = Visibility.Visible;
@@ -511,7 +512,7 @@ internal sealed class NetworkRecordingPage : ContentControl
 
     async Task RunOneClearAsync(long start, long end, long? appId)
     {
-        object req = appId is { } id ? new { start, end, app = id } : new { start, end };
+        object req = appId is { } id ? new { start, end, app = id, confirmed = true } : new { start, end, confirmed = true };
         try
         {
             if (await client.RequestAsync("clear", req, CancellationToken.None) == null)
@@ -519,7 +520,8 @@ internal sealed class NetworkRecordingPage : ContentControl
         }
         catch (InvalidOperationException error) when (error.Message.Contains("did not answer in time", StringComparison.OrdinalIgnoreCase))
         {
-            // A long clear may exceed the 15 s pipe reply limit; follow it via clear_period instead of sending clear again.
+            // An unacknowledged submission may have run, but global idle cannot prove that it did.
+            throw new InvalidOperationException("The clear request was not acknowledged. Its outcome is unknown.", error);
         }
         await WaitForClearDoneAsync(start, end);
     }
@@ -535,9 +537,13 @@ internal sealed class NetworkRecordingPage : ContentControl
         for (int i = 0; i < 600; i++)
         {
             var poll = await client.RequestAsync("clear_period", new { start, end }, CancellationToken.None);
-            if (poll is not { } p || !p.TryGetProperty("running", out var r) || r.ValueKind != JsonValueKind.True) return;
+            if (poll is not { } p || !p.TryGetProperty("running", out var r)
+                || r.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidOperationException("Could not confirm whether history was cleared.");
+            if (r.ValueKind == JsonValueKind.False) return;
             await Task.Delay(interval);
         }
+        throw new InvalidOperationException("History is still being cleared.");
     }
 
     bool Confirm(string question, string detail, string acceptLabel)
