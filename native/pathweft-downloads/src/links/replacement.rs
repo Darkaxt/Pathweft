@@ -117,22 +117,34 @@ impl Links {
         Ok(to)
     }
 
+    /// Leaves the move open, for the next round, when a step of it could not be saved.
     async fn finish_move(&self, gid: &str, to: &str) {
-        // The engine's own list first: after a crash in between the new row is found by its id.
-        if let Err(e) = self.rpc.save_session().await {
-            tracing::warn!("Could not save session before committing move of {gid}: {e}");
-            return;
-        }
-        {
-            let mut s = self.store();
-            if !s.commit_move(gid, to) {
+        // The engine's own list first: after a crash in between the new row is found by its id. What has ended is not in that list, so its
+        // finish is noted before each save, and looked for once more after the last (#492).
+        let (mut noted, mut saved) = (false, false);
+        loop {
+            let d = match self.rpc.call_checked("aria2.tellStatus", vec![json!(to)]).await {
+                Ok(d) => d,
+                Err(CallError::Rejected(e)) if not_there(&e) => Value::Null,
+                Err(_) => return,
+            };
+            if !noted && d["status"] == "complete" && !self.store().page_in_move(to, done(&d)) {
+                if !self.keep_finish(&d) {
+                    return;
+                }
+                noted = true;
+            } else if saved {
+                break;
+            }
+            if let Err(e) = self.rpc.save_session().await {
+                tracing::warn!("Could not save session before committing move of {gid}: {e}");
                 return;
             }
-            self.renames(&mut s, gid, to);
-            self.renamed(&mut s, gid, to);
-            if let Err(e) = self.write(&s) {
-                tracing::warn!("{e}");
-            }
+            saved = true;
+        }
+        let change = |s: &mut Store| if s.commit_move(gid, to) { Ok(()) } else { Err("It is moved already".into()) };
+        if self.change_id(&mut self.store(), gid, to, change).is_err() {
+            return;
         }
         self.share_owned();
         self.drop_result(gid).await;
@@ -159,7 +171,12 @@ impl Links {
             }
             match self.rpc.call_checked("aria2.tellStatus", vec![json!(m.to)]).await {
                 Ok(_) => self.finish_move(&gid, &m.to).await,
-                Err(CallError::Rejected(e)) if not_there(&e) && now().saturating_sub(m.since) > LATE => self.not_moved(&gid),
+                // It arrived when it has finished since: the engine forgot that at its start (#492). A history not read says neither.
+                Err(CallError::Rejected(e)) if not_there(&e) => match self.finished.has(&m.to) {
+                    Ok(true) => self.finish_move(&gid, &m.to).await,
+                    Ok(false) if now().saturating_sub(m.since) > LATE => self.not_moved(&gid),
+                    _ => {}
+                },
                 Err(_) => {}
             }
         }
@@ -214,15 +231,10 @@ impl Links {
                 failed = matches!(next, Next::BadPage(None));
                 job_for(id.clone(), h, had, dir, name, options, next)
             };
-            let before = self.renames(&mut s, gid, &id);
-            if let Err(e) = s.replace_handed(gid, make, |s| self.write(s)) {
-                s.renamed.truncate(before);
-                return Err(e);
-            }
+            self.change_id(&mut s, gid, &id, |s| s.replace_handed(gid, make))?;
             if let Some((d, before)) = &page {
                 self.clear_page(&mut s, &id, &dir.join(name), d, before);
             }
-            self.renamed(&mut s, gid, &id);
         }
         if failed {
             self.signal_failure();
@@ -354,17 +366,16 @@ pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &st
 }
 
 impl Store {
-    pub(super) fn replace_handed(&mut self, gid: &str, make: impl FnOnce(Handed) -> Job, save: impl FnOnce(&Self) -> Result<(), String>) -> Result<(), String> {
+    pub(super) fn replace_handed(&mut self, gid: &str, make: impl FnOnce(Handed) -> Job) -> Result<(), String> {
         let old = self.downloads.remove(gid).ok_or("This download is no longer waiting for a replacement")?;
-        self.jobs.push(make(old.clone()));
+        self.jobs.push(make(old));
         self.replaced.insert(gid.to_string());
-        if let Err(e) = save(self) {
-            self.jobs.pop();
-            self.replaced.remove(gid);
-            self.downloads.insert(gid.to_string(), old);
-            return Err(e);
-        }
         Ok(())
+    }
+
+    /// Whether what came under the new id of an open move is a page in the file's place: the move still has the file's size under the old id.
+    pub(super) fn page_in_move(&self, to: &str, size: u64) -> bool {
+        self.moving.iter().filter(|(_, m)| m.to == to).any(|(old, _)| self.downloads.get(old).is_some_and(|h| h.not_the_file(size)))
     }
 
     pub(super) fn note_moved(&mut self, old: &str, new: &str) {
@@ -408,6 +419,7 @@ impl Store {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn store() -> Store {
         serde_json::from_value(json!({ "downloads": { "old": { "source": { "kind": "direct", "url": "https://a.example/f" }, "note": "a.example" } } })).unwrap()
@@ -417,19 +429,11 @@ pub(super) mod tests {
     fn a_replaced_row_stays_marked_until_the_engine_let_go_of_it() {
         let mut s = store();
         let make = |h: Handed| job_for("job-1".into(), h, 0, Path::new("out"), "f", Map::new(), Next::Restart);
-        s.replace_handed("old", make, |_| Ok(())).unwrap();
+        s.replace_handed("old", make).unwrap();
         assert!(s.replaced.contains("old") && !s.downloads.contains_key("old") && s.jobs.len() == 1);
         // Also over a restart: Resume all must not start it a second time.
         let s: Store = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert!(s.replaced.contains("old"));
-    }
-
-    #[test]
-    fn an_unsaved_replacement_leaves_the_row_as_it_was() {
-        let mut s = store();
-        let make = |h: Handed| job_for("job-1".into(), h, 0, Path::new("out"), "f", Map::new(), Next::Restart);
-        assert!(s.replace_handed("old", make, |_| Err("disk full".into())).is_err());
-        assert!(s.replaced.is_empty() && s.downloads.contains_key("old") && s.jobs.is_empty());
     }
 
     #[test]
@@ -526,16 +530,35 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_move_whose_download_finished_before_a_stop_is_closed_and_not_undone() {
+        let rpc = mock_rpc(|method, _| match method {
+            "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID is not found" } }),
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+        }).await;
+        let (links, dir) = test_links(rpc);
+        assert!(links.keep_finish(&json!({ "gid": "new", "status": "complete", "totalLength": "5", "files": [{ "path": "D:/Out/f" }] })));
+        let sub = links.programs.with_file("old");
+        *links.store() = Store { moving: BTreeMap::from([("old".into(), Moving { to: "new".into(), since: 1 })]), ..store() };
+        links.settle_moving().await;
+        let s = links.store();
+        assert!(s.moving.is_empty() && s.downloads.contains_key("new") && !s.downloads.contains_key("old"));
+        drop(s);
+        assert_eq!(links.program_status(&sub).await.map(|v| v["submission"]["state"].clone()), Ok(json!("complete")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_failed_save_keeps_the_intent_and_the_marker() {
         let rpc = mock_rpc(|method, _| match method {
             "aria2.removeDownloadResult" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
             "aria2.saveSession" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "disk full" } }),
-            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": { "gid": "new", "status": "complete", "completedLength": "5", "totalLength": "5", "files": [{ "path": "D:/Out/f" }] } }),
         }).await;
         let (links, dir) = test_links(rpc);
         links.store().moving.insert("old".into(), Moving { to: "new".into(), since: 1 });
         links.finish_move("old", "new").await;
         assert!(links.store().moving.contains_key("old") && !links.store().replaced.contains("old"));
+        assert_eq!(links.finished.has("new"), Ok(true), "a finish the engine's list will not tell of any more");
         links.store().replaced.insert("old2".into());
         links.drop_result("old2").await;
         assert!(links.store().replaced.contains("old2"));

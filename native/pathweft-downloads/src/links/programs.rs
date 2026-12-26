@@ -330,21 +330,30 @@ impl Programs {
 }
 
 impl Links {
-    /// A download gets another id: noted for its program, to be written with the change itself (#489). Gives how many were noted before,
-    /// for the caller to cut back to when that write fails.
-    pub(super) fn renames(&self, s: &mut Store, old: &str, new: &str) -> usize {
-        let before = s.renamed.len();
+    /// The one way a download gets another id (#489, #491): `change` and the note for its program are written down together, and only then
+    /// does the programs' list follow; the note goes once that is saved too. An error, with nothing changed, when it could not be written.
+    pub(super) fn change_id(&self, s: &mut Store, old: &str, new: &str, change: impl FnOnce(&mut Store) -> Result<(), String>) -> Result<(), String> {
+        let before = s.clone();
         if self.programs.has_file(old) {
             s.renamed.push((old.into(), new.into()));
         }
-        before
-    }
-
-    /// It has the other id. The note goes once the programs' list is saved with it.
-    pub(super) fn renamed(&self, s: &mut Store, old: &str, new: &str) {
+        if let Err(e) = change(s).and_then(|()| self.write(s)) {
+            tracing::warn!("{old} stays as it is: {e}");
+            *s = before;
+            return Err(e);
+        }
         s.note_moved(old, new);
         self.programs.book().follow(old, new);
         self.save_renamed(s);
+        Ok(())
+    }
+
+    /// The ids of a submission's files are known. Between two changes of an id, never during one: it is told of the one before, and the
+    /// next one finds the file (#489).
+    fn program_added(&self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
+        let _lists = self.store();
+        self.programs.book().added(id, ids, errors);
+        let _ = self.programs.save();
     }
 
     fn save_renamed(&self, s: &mut Store) {
@@ -478,8 +487,7 @@ impl Links {
             (n, Some(f))
         });
         let added = self.add(numbered.collect(), plan).await;
-        self.programs.book().added(&id, &added.ids, &added.errors);
-        let _ = self.programs.save();
+        self.program_added(&id, &added.ids, &added.errors);
         self.after_change(&id).await
     }
 
@@ -624,6 +632,22 @@ mod tests {
 
     fn seen(state: &'static str, path: &str) -> Seen {
         Seen { live: Live { state, ..Default::default() }, path: path.into(), size: 4, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_submission_gets_its_ids_only_between_two_changes() {
+        use super::super::replacement::tests::{mock_rpc, test_links};
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({})).await);
+        let id = l.programs.book().begin(order("p1", "k", "f"), &links(1));
+        let held = l.store();
+        let other = Arc::clone(&l);
+        let going = std::thread::spawn(move || other.program_added(&id, &[(0, "job-1".into())], &[]));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(l.programs.book().adding.is_some(), "a change under way does not know this file yet");
+        drop(held);
+        going.join().unwrap();
+        assert_eq!(l.programs.file_id(), "job-1");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn ids(list: &[&str]) -> HashSet<String> {

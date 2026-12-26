@@ -181,20 +181,17 @@ impl Links {
                 return false;
             }
             let h = job.as_download(source, at.map_or(job, |i| &s.jobs[i]));
-            let was = at.map(|i| (i, s.jobs.remove(i)));
-            s.downloads.insert(gid.into(), h);
-            let before = self.renames(&mut s, &job.id, gid);
-            if let Err(e) = self.write(&s) {
-                tracing::warn!("{e}");
-                s.renamed.truncate(before);
-                s.downloads.remove(gid);
-                if let Some((i, mut j)) = was {
-                    j.note = CANNOT_SAVE.into();
-                    s.jobs.insert(i, j);
+            let change = |s: &mut Store| {
+                s.jobs.retain(|j| j.id != job.id);
+                s.downloads.insert(gid.into(), h);
+                Ok(())
+            };
+            if self.change_id(&mut s, &job.id, gid, change).is_err() {
+                if let Some(i) = at {
+                    s.jobs[i].note = CANNOT_SAVE.into();
                 }
                 return false;
             }
-            self.renamed(&mut s, &job.id, gid);
             if let Some(gid) = GroupId::from_hex_string(gid).filter(|_| starts && !paused) {
                 self.permits.grant(gid);
             }
@@ -250,10 +247,13 @@ impl Links {
         loop {
             match self.finished.has(&gid) {
                 Ok(true) => {
-                    let mut s = self.store();
-                    s.jobs.retain(|k| k.id != j.id);
-                    self.renames(&mut s, &j.id, &gid);
-                    return self.renamed(&mut s, &j.id, &gid);
+                    let change = |s: &mut Store| {
+                        s.jobs.retain(|k| k.id != j.id);
+                        Ok(())
+                    };
+                    if self.change_id(&mut self.store(), &j.id, &gid, change).is_ok() {
+                        return;
+                    }
                 }
                 Ok(false) => return self.edit(&j.id, Job::not_added),
                 Err(e) => tracing::warn!("Finish history: {e}"),

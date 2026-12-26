@@ -459,6 +459,52 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Gives these addresses to the download that has the file already: the one it now goes on with when it had given up, its row in the
+    /// engine when that had failed, and whether it was a plain link so far.
+    fn give(&mut self, found: Same, all: &[Value], key: &str, size: Size, new: Vec<Mirror>) -> (Option<usize>, Option<Value>, bool) {
+        let (mut first, mut failed, mut plain) = (None, None, false);
+        match found {
+            Same::Done(_) => {}
+            Same::Job(i) => {
+                let j = &mut self.jobs[i];
+                if let Work::File { source } = &j.work {
+                    first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
+                }
+                if size.0 > 0 && (j.size == 0 || j.size_precision.is_some() && size.1.is_none()) {
+                    (j.size, j.size_precision) = size;
+                }
+                match first {
+                    _ if j.step != Step::Failed => {}
+                    Some(to) => j.go_to(to),
+                    None => j.anew(),
+                }
+            }
+            Same::Download(gid) => {
+                let d = all.iter().find(|d| d["gid"] == gid.as_str());
+                failed = d.filter(|d| d["status"] == "error").cloned();
+                plain = !self.downloads.contains_key(&gid);
+                if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
+                    let source = Source::Direct { url: url.into(), referer: None, cookie: None };
+                    self.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
+                }
+                if let Some(h) = self.downloads.get_mut(&gid) {
+                    if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
+                    first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
+                    if first.is_some() {
+                        // Another address: what was given up may go on.
+                        (h.refreshed, h.had) = (false, 0);
+                        h.note = h.mirrors.place();
+                    } else if plain {
+                        self.downloads.remove(&gid);
+                    }
+                }
+            }
+        }
+        (first, failed, plain)
+    }
+}
+
 impl Links {
     /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
     /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
@@ -484,50 +530,27 @@ impl Links {
                 }
                 return None;
             };
-            let id = match found {
-                Same::Done(gid) => gid,
-                Same::Job(i) => {
-                    let j = &mut s.jobs[i];
-                    if let Work::File { source } = &j.work {
-                        first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
-                    }
-                    if size.0 > 0 && (j.size == 0 || j.size_precision.is_some() && size.1.is_none()) {
-                        (j.size, j.size_precision) = size;
-                    }
-                    match first {
-                        _ if j.step != Step::Failed => {}
-                        Some(to) => j.go_to(to),
-                        None => j.anew(),
-                    }
-                    j.id.clone()
-                }
-                Same::Download(gid) => {
-                    let d = all.iter().find(|d| d["gid"] == gid.as_str());
-                    failed = d.filter(|d| d["status"] == "error").cloned();
-                    plain = !s.downloads.contains_key(&gid);
-                    if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
-                        let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
-                    }
-                    if let Some(h) = s.downloads.get_mut(&gid) {
-                        if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
-                        first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
-                        if first.is_some() {
-                            // Another address: what was given up may go on.
-                            (h.refreshed, h.had) = (false, 0);
-                            h.note = h.mirrors.place();
-                        } else if plain {
-                            s.downloads.remove(&gid);
-                        }
-                    }
-                    gid
-                }
+            let id = match &found {
+                Same::Done(gid) | Same::Download(gid) => gid.clone(),
+                Same::Job(i) => s.jobs[*i].id.clone(),
             };
-            if let Some(from) = &from {
+            if let Some(from) = from {
+                // The addresses go over and the row goes in one step (#491): two rows of one file would both load it.
+                let change = |s: &mut Store| {
+                    (first, failed, plain) = s.give(found, all, key, size, new);
+                    s.jobs.retain(|j| j.id != from);
+                    Ok(())
+                };
+                if self.change_id(&mut s, &from, &id, change).is_err() {
+                    if let Some(j) = s.jobs.iter_mut().find(|j| j.id == from) {
+                        j.not_added();
+                        (j.after, j.note) = (now() + 30, "The service could not write its files".into());
+                    }
+                    return Some(from);
+                }
                 tracing::info!("A download has the file of another in the list and becomes its mirror");
-                s.jobs.retain(|j| j.id != *from);
-                self.renames(&mut s, from, &id);
-                self.renamed(&mut s, from, &id);
+            } else {
+                (first, failed, plain) = s.give(found, all, key, size, new);
             }
             id
         };

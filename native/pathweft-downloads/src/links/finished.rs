@@ -144,7 +144,7 @@ pub(super) fn saved_ids(downloads_dir: &Path) -> Result<HashSet<String>, String>
 }
 
 fn rejects_finish(store: &Store, gid: &str, size: u64) -> bool {
-    store.replaced.contains(gid) || store.adding().any(|g| g == gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size))
+    store.replaced.contains(gid) || store.adding().any(|g| g == gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size)) || store.page_in_move(gid, size)
 }
 
 impl Links {
@@ -219,7 +219,10 @@ mod tests {
         let mut store = Store::default();
         store.downloads.insert("b".into(), handed);
         assert!(rejects_finish(&store, "b", 5));
-        store.replace_handed("b", |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None)), |_| Ok(())).unwrap();
+        store.moving.insert("b".into(), super::super::Moving { to: "c".into(), since: 1 });
+        assert!(rejects_finish(&store, "c", 5) && !rejects_finish(&store, "c", 100));
+        store.moving.clear();
+        store.replace_handed("b", |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None))).unwrap();
         assert_eq!(store.jobs[0].step, Step::Failed);
         assert_eq!(store.jobs[0].note, "A: gone; B: returned a page");
         assert_eq!(store.jobs[0].options["allow-overwrite"], "false");

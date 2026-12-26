@@ -786,14 +786,12 @@ mod tests {
     }
 
     #[test]
-    fn replacement_keeps_the_old_row_until_the_queue_is_saved_and_can_commit_only_once() {
+    fn a_replacement_can_commit_only_once() {
         let mut store = Store::default();
         let old: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/file" } })).unwrap();
         store.downloads.insert("old".into(), old);
-        assert!(store.replace_handed("old", |_| a_job(), |_| Err("write failed".into())).is_err());
-        assert!(store.jobs.is_empty() && store.downloads.contains_key("old"));
-        store.replace_handed("old", |_| a_job(), |_| Ok(())).unwrap();
-        assert!(store.replace_handed("old", |_| panic!("second replacement"), |_| Ok(())).is_err());
+        store.replace_handed("old", |_| a_job()).unwrap();
+        assert!(store.replace_handed("old", |_| panic!("second replacement")).is_err());
         assert_eq!(store.jobs.len(), 1);
     }
 

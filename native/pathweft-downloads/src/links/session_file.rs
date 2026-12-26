@@ -1,6 +1,6 @@
 //! Filters aria2's session.txt against links.json before the engine starts (#463).
 //! Drops entries whose GID is already in `replaced`, and for `moving` {old: to} drops `old`
-//! only when `to` is present in the session file as well. A download whose hand-over was cut short after its finish was noted goes too (#485).
+//! only when `to` is present in the session file as well or has finished (#492). A download whose hand-over was cut short after its finish was noted goes too (#485).
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -70,9 +70,10 @@ fn filter_once(downloads_dir: &Path) -> Result<(), String> {
     let Ok(mut pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
     // Only these: a torrent that still seeds is noted as finished as well and goes on.
     let adding: Vec<String> = pending.jobs.into_iter().filter(|j| j.step == super::Step::Adding && !j.gid.is_empty()).map(|j| j.gid).collect();
-    if !adding.is_empty() {
+    if !adding.is_empty() || !pending.moving.is_empty() {
         let finished = super::finished::saved_ids(downloads_dir)?;
         pending.replaced.extend(adding.into_iter().filter(|g| finished.contains(g)));
+        pending.replaced.extend(pending.moving.iter().filter(|(_, m)| finished.contains(&m.to)).map(|(old, _)| old.clone()));
     }
     if pending.replaced.is_empty() && pending.moving.is_empty() {
         return Ok(());
@@ -252,15 +253,15 @@ unparseable block without gid
         let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("session.txt"), SAMPLE).unwrap();
-        std::fs::write(dir.join("links.json"), r#"{"jobs":[{"step":"adding","gid":"0000010000000001"},{"step":"adding","gid":"0000010000000002"},{"step":"waiting","gid":""}]}"#).unwrap();
+        std::fs::write(dir.join("links.json"), r#"{"jobs":[{"step":"adding","gid":"0000010000000001"},{"step":"adding","gid":"0000010000000002"},{"step":"waiting","gid":""}],"moving":{"0000010000000004":{"to":"0000010000000099","since":1}}}"#).unwrap();
         let done = |gid: &str| serde_json::json!({ "time": 1, "name": "f", "size": 1, "dir": "D:/Out", "gid": gid });
-        std::fs::write(dir.join("finished.json"), serde_json::json!([done("0000010000000001"), done("0000010000000003")]).to_string()).unwrap();
+        std::fs::write(dir.join("finished.json"), serde_json::json!([done("0000010000000001"), done("0000010000000003"), done("0000010000000099")]).to_string()).unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("finished.json")).unwrap();
         assert!(patiently(Duration::from_millis(300), || filter_once(&dir)).is_err(), "not read is not unfinished");
         drop(held);
         filter_session(&dir).unwrap();
         let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
-        assert!(!after.contains("0000010000000001"));
+        assert!(!after.contains("0000010000000001") && !after.contains("0000010000000004"), "{after}");
         assert!(after.contains("0000010000000002") && after.contains("0000010000000003"), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }

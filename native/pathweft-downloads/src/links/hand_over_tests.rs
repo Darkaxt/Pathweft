@@ -209,9 +209,8 @@ async fn a_program_finds_its_file_again_after_a_stop_between_the_two_lists() {
     // The way back, a download that is a job once more.
     let links = stopped_in(&links, &|l| {
         let mut s = l.store();
-        l.renames(&mut s, A, "job-2");
-        s.replace_handed(A, |h| replacement::job_for("job-2".into(), h, 7, Path::new("out"), "f.zip", Map::new(), replacement::Next::Restart), |s| l.write(s)).unwrap();
-        l.renamed(&mut s, A, "job-2");
+        let job_2 = |h| replacement::job_for("job-2".into(), h, 7, Path::new("out"), "f.zip", Map::new(), replacement::Next::Restart);
+        l.change_id(&mut s, A, "job-2", |s| s.replace_handed(A, job_2)).unwrap();
     });
     assert_eq!(links.programs.file_id(), "job-2");
     assert_eq!(links.program_status(&sub).await.unwrap()["submission"]["state"], "waiting");
@@ -221,6 +220,32 @@ async fn a_program_finds_its_file_again_after_a_stop_between_the_two_lists() {
     recovered(&links).await;
     let told = links.program_status(&sub).await.unwrap();
     assert_eq!((&told["submission"]["state"], &told["submission"]["files"][0]["path"]), (&json!("complete"), &json!("D:\\Out\\f.zip")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_job_becomes_another_ones_mirror_in_one_saved_step() {
+    let (links, dir, _) = engine(|_| json!("OK")).await;
+    links.programs.with_file("job-2");
+    let mut named = Job { id: "job-2".into(), unnamed: true, ..job(&[]) };
+    links.store().jobs = vec![Job { paused: true, ..job(&[]) }, named.clone()];
+    let key = path_key(Path::new("out"), "f.zip");
+    let mine = || vec![Mirror::new(plain("https://b.example/f.zip"), None)];
+    list_cannot_be_written(&dir, true);
+    links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.unwrap();
+    {
+        let s = links.store();
+        assert!(s.jobs.len() == 2 && !s.jobs[0].mirrors.several() && s.jobs[1].after > now() && s.renamed.is_empty());
+    }
+    assert_eq!(links.programs.file_id(), "job-2");
+    list_cannot_be_written(&dir, false);
+    // The programs' list cannot be saved now: what is written down with the change brings it there at the next start.
+    std::fs::remove_file(dir.join("programs.json")).unwrap();
+    std::fs::create_dir(dir.join("programs.json")).unwrap();
+    assert_eq!(links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.as_deref(), Some("job-1"));
+    let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
+    assert!(saved.jobs.len() == 1 && saved.jobs[0].mirrors.several());
+    assert_eq!(saved.renamed, [("job-2".to_string(), "job-1".to_string())]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

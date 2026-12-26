@@ -235,7 +235,7 @@ struct Moving {
     since: u64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Store {
     #[serde(default)]
     jobs: Vec<Job>,
