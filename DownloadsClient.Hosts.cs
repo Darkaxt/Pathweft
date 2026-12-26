@@ -14,20 +14,21 @@ internal sealed partial class DownloadsClient
 {
     internal const string CaptchaNote = "Answer the CAPTCHA", CheckNote = "Checking";
 
-    /// The CAPTCHAs that wait for an answer, the first one first; none when the service does not answer.
+    /// The CAPTCHAs that wait for an answer, the first one first; null when the service does not answer.
     internal async Task<CaptchaAsk[]> CaptchasAsync(CancellationToken cancel = default)
     {
         try
         {
             var r = await CallOptionsRpcAsync("pathweft.captchas", null, cancel);
-            return [.. r.EnumerateArray().Select(c => new CaptchaAsk(Str(c, "id"), Str(c, "job"), Str(c, "name"), Str(c, "file") ?? "", Str(c, "kind"), Str(c, "siteKey"), Str(c, "page"), Str(c, "action"),
-                c.TryGetProperty("invisible", out var i) && i.ValueKind == JsonValueKind.True, Str(c, "imageData"), Str(c, "text")))];
+            var asks = r.EnumerateArray().Select(c => new CaptchaAsk(Str(c, "id"), Str(c, "job"), Str(c, "name"), Str(c, "file") ?? "", Str(c, "kind"), Str(c, "siteKey"), Str(c, "page"), Str(c, "action"),
+                c.TryGetProperty("invisible", out var i) && i.ValueKind == JsonValueKind.True, Str(c, "imageData"), Str(c, "text"))).ToArray();
+            return asks.Any(a => string.IsNullOrEmpty(a.Id) || string.IsNullOrEmpty(a.Kind)) ? null : asks;
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return []; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException) { return null; }
     }
 
     /// HOST-14: those the user has to answer. Cloudflare's checks run out of sight first and come here only when they need a click.
-    internal async Task<CaptchaAsk[]> CaptchasForUserAsync() => Preview.CaptchaQuiet.ForUser(this, await CaptchasAsync());
+    internal Task<CaptchaAsk[]> CaptchasForUserAsync() => Preview.CaptchaQuiet.ReadForUserAsync(this);
 
     internal async Task<bool> AnswerCaptchaAsync(string id, string answer) =>
         (await CallOptionsRpcAsync("pathweft.captchaAnswer", new { id, answer }, CancellationToken.None)).GetProperty("accepted").GetBoolean();

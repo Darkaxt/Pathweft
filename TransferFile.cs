@@ -180,9 +180,14 @@ internal sealed class TransferFile : IDisposable
         if (!SetFileTime(handle, ref created, ref accessed, ref modified)) throw Error(target, Marshal.GetLastWin32Error());
     }
 
-    internal static void RemoveCopiedSource(string path, Stamp expected, IReadOnlyList<StreamEntry> streams, Job job)
+    internal static void RemoveCopiedSource(string path, Stamp expected, IReadOnlyList<StreamEntry> streams,
+        string target, long delivered, Job job)
     {
         job.WaitUntilResumed(); if (job.IsCancelled) throw new OperationCanceledException();
+        RequirePlainDestination(target);
+        using var output = new TransferFile(target, removal: false);
+        if (Ferry.StampOf(output.Initial) != delivered)
+            throw new IOException("The destination changed; the source was retained: " + target);
         using var source = new TransferFile(path, removal: true);
         source.Require(expected);
         if (!Streams(path).SequenceEqual(streams)) throw new IOException("A moved source gained or lost streams; it was retained: " + path);

@@ -21,6 +21,7 @@ internal sealed class CaptchaPanel : Border
     readonly HashSet<string> settled = new(StringComparer.Ordinal); // answered or closed here, until the service no longer lists them
     CaptchaAsk[] waiting = [];
     CaptchaPage page;
+    long presentation;
     Size? chosen; // the size it was dragged to, until it shows something else
     bool question; // a picture question is open
 
@@ -91,6 +92,7 @@ internal sealed class CaptchaPanel : Border
     /// The service's list as it is now. The one shown stays until it is answered, closed or gone.
     internal void Show(CaptchaAsk[] asks)
     {
+        if (asks == null) return; // unavailable is not a withdrawal
         settled.RemoveWhere(id => asks.All(a => a.Id != id));
         waiting = [.. asks.Where(a => !settled.Contains(a.Id))];
         if (Shown != null && waiting.Any(a => a.Id == Shown.Id)) { ShowTitle(); return; }
@@ -109,6 +111,7 @@ internal sealed class CaptchaPanel : Border
 
     void Drop()
     {
+        presentation++;
         page?.Dispose(); page = null;
         body.Content = null; Shown = null; chosen = null; question = false;
     }
@@ -121,19 +124,21 @@ internal sealed class CaptchaPanel : Border
         if (ask == null) return;
         Fit();
         if (ask.Kind is "image" or "text") { body.Content = Picture(ask); return; }
-        page = new CaptchaPage(ask, token => { if (Shown?.Id == ask.Id) _ = SettleAsync(token); }, why => { if (Shown?.Id == ask.Id) Say(why, ask); },
-            stage => { if (Shown?.Id != ask.Id || stage is not ("question" or "box")) return; question = stage == "question"; chosen = null; Fit(); });
+        long shown = presentation;
+        page = new CaptchaPage(ask, token => { if (shown == presentation) _ = SettleAsync(token); }, why => { if (shown == presentation) Say(why, ask); },
+            stage => { if (shown != presentation || stage is not ("question" or "box")) return; question = stage == "question"; chosen = null; Fit(); });
         body.Content = page.View;
         _ = page.OpenAsync();
     }
 
     void Say(string text, CaptchaAsk ask)
     {
+        long shown = ++presentation;
         page?.Dispose(); page = null;
         chosen = new(340, 190); Fit();
         var again = new Button { Content = "Load again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
         again.SetResourceReference(StyleProperty, "Tab");
-        again.Click += (_, _) => Open(ask);
+        again.Click += (_, _) => { if (shown == presentation) Open(ask); };
         body.Content = new StackPanel { Margin = new Thickness(12, 4, 12, 12), Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, again } };
     }
 
@@ -153,7 +158,8 @@ internal sealed class CaptchaPanel : Border
         AutomationProperties.SetName(box, "Text in the picture");
         var send = new Button { Content = "Send", Margin = new Thickness(6, 0, 0, 0) };
         send.SetResourceReference(StyleProperty, "Tab");
-        async Task Send() { if (box.Text.Trim() is { Length: > 0 } text && Shown?.Id == ask.Id) await SettleAsync(text); }
+        long shown = presentation;
+        async Task Send() { if (box.Text.Trim() is { Length: > 0 } text && shown == presentation) await SettleAsync(text); }
         send.Click += async (_, _) => await Send();
         box.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Send(); } };
         var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -166,6 +172,7 @@ internal sealed class CaptchaPanel : Border
     internal async Task SettleAsync(string answer)
     {
         if (Shown is not { } ask || !settled.Add(ask.Id)) return;
+        long shown = presentation;
         string problem = null;
         try
         {
@@ -173,7 +180,7 @@ internal sealed class CaptchaPanel : Border
             else await client().AnswerCaptchaAsync(ask.Id, answer);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { problem = ex.Message; }
-        if (Shown?.Id != ask.Id) return;
+        if (shown != presentation) return;
         if (problem != null) { settled.Remove(ask.Id); Say("The downloads service did not take it: " + problem, ask); return; }
         waiting = [.. waiting.Where(a => a.Id != ask.Id)];
         Open(waiting.FirstOrDefault());

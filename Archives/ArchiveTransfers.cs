@@ -6,10 +6,29 @@ internal static partial class Archive
 {
     sealed record Member(string Source, string Name, bool Directory, long Size, DateTime Modified, string Hash, string Container = null, Raw Entry = null);
 
+    static Dictionary<string, long> ReadIndexedMembers(ArchiveHitSnapshot[] hits)
+    {
+        if (hits is not { Length: > 0 }) return null;
+        var stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in hits.GroupBy(hit => hit.Archive, StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(group.Key)) throw ArchiveHitSnapshot.Changed();
+            long stamp = Ferry.Stamp(group.Key);
+            if (stamp == 0) throw ArchiveHitSnapshot.Changed();
+            ArchiveHitSnapshot.RequireCurrent(group.Key, group);
+            if (Ferry.Stamp(group.Key) != stamp) throw ArchiveHitSnapshot.Changed();
+            stamps.Add(group.Key, stamp);
+        }
+        return stamps;
+    }
+
     // Executed by Ferry's existing destination lane, never by a second archive queue.
-    internal static void Transfer(Job job)
+    internal static void Transfer(Job job) => Transfer(job, null);
+
+    internal static void Transfer(Job job, ArchiveHitSnapshot[] hits)
     {
         Check(job);
+        var indexed = ReadIndexedMembers(hits);
         var destination = PaneView.ArchiveOf(job.Destination);
         if (destination == null && !Directory.Exists(job.Destination)) throw new IOException("The destination folder is unavailable.");
         if (destination is { } writable && ChangeReason(writable.Archive) is { Length: > 0 } destinationReason) throw new IOException(destinationReason);
@@ -17,6 +36,7 @@ internal static partial class Archive
         // noticed through size and time, and contents are checked while they are written.
         string destinationVersion = destination is { } d ? Version(d.Archive) : null;
         var containers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var indexedDirectories = indexed == null ? null : new Dictionary<string, List<Raw>>(StringComparer.OrdinalIgnoreCase);
         var directories = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         var members = new Dictionary<string, Member>(StringComparer.OrdinalIgnoreCase);
         void Add(Member member)
@@ -47,7 +67,10 @@ internal static partial class Archive
             if (job.IsMove && !CanChange(at.Archive)) throw new IOException("A cut cannot remove entries from this read-only container; use Copy.");
             containers.TryAdd(at.Archive, Version(at.Archive));
             string selected = Clean(at.Inner), prefix = selected.Contains('/') ? selected[..(selected.LastIndexOf('/') + 1)] : "";
-            var entries = Read(at.Archive).Where(e => Under(e.Path, selected)).ToArray();
+            List<Raw> directory;
+            if (indexedDirectories == null) directory = Read(at.Archive);
+            else if (!indexedDirectories.TryGetValue(at.Archive, out directory)) indexedDirectories[at.Archive] = directory = Read(at.Archive);
+            var entries = directory.Where(e => Under(e.Path, selected)).ToArray();
             if (entries.Length == 0) throw new IOException("A selected archive entry no longer exists.");
             if (!entries.Any(e => e.Path.Equals(selected, StringComparison.OrdinalIgnoreCase)))
                 Add(new(source, selected[prefix.Length..], true, 0, entries[0].Modified, "directory", at.Archive));
@@ -60,6 +83,7 @@ internal static partial class Archive
         void Validate(bool files)
         {
             Check(job);
+            if (indexed != null && indexed.Any(a => Ferry.Stamp(a.Key) != a.Value)) throw ArchiveHitSnapshot.Changed();
             foreach (var container in containers)
                 if (Version(container.Key) != container.Value) throw new IOException("A source archive changed during the transfer; source removal is refused.");
             if (!files) return;

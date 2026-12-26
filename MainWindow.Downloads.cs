@@ -61,10 +61,19 @@ public partial class MainWindow
     {
         if (grabWait != null) return;
         grabEvent = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
-        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => { _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); _ = TellFailedAsync(client, true); }), null, -1, false);
+        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (grabWait == null) return;
+            _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); _ = TellFailedAsync(client, true);
+        }), null, -1, false);
         void Checked() => _ = TellCaptchasAsync(client);
         Preview.CaptchaQuiet.Changed += Checked;
-        Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); Preview.CaptchaQuiet.Changed -= Checked; Preview.CaptchaQuiet.Stop(); };
+        Preview.CaptchaQuiet.Attach(this);
+        Closed += (_, _) =>
+        {
+            grabWait.Unregister(null); grabWait = null;
+            grabEvent.Dispose(); Preview.CaptchaQuiet.Changed -= Checked;
+        };
         _ = TellFailedAsync(client, false);
         _ = TellCaptchasAsync(client); // asked while Pathweft was closed
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
@@ -76,36 +85,45 @@ public partial class MainWindow
     /// HOST-05, HOST-14: a host asks for a CAPTCHA the user has to answer. The open Downloads view shows it; elsewhere a notice says so.
     async Task TellCaptchasAsync(DownloadsClient client)
     {
-        if (!client.Enabled) return;
+        if (!client.Enabled || grabWait == null) return;
         var asks = await client.CaptchasForUserAsync();
+        if (asks == null || grabWait == null) return;
         captchasTold.RemoveWhere(id => asks.All(a => a.Id != id));
         foreach (var ask in asks)
             if (captchasTold.Add(ask.Id) && !PerformancePanel.DownloadsInView)
                 Notices.ScreenNotice.Show("downloads", ask.Host, "Asks for a CAPTCHA: Network, Downloads");
     }
 
-    static readonly HashSet<string> failedTold = new(StringComparer.Ordinal);
+    static readonly DownloadFailureNotices failedTold = new();
+    static readonly SemaphoreSlim failureNoticeRead = new(1, 1);
 
     /// A download that stopped with an error is told once; those that had failed before Pathweft started are not.
     async Task TellFailedAsync(DownloadsClient client, bool tell)
     {
-        if (!client.Enabled) return;
-        var failed = (await client.ListAllAsync() ?? []).Where(i => i.Status == "error" && DownloadsClient.IsJob(i.Gid)).ToArray();
-        failedTold.RemoveWhere(id => failed.All(i => i.Gid != id));
-        var fresh = failed.Where(i => failedTold.Add(i.Gid)).ToArray();
-        if (tell && fresh.Length > 0 && !PerformancePanel.DownloadsInView)
-            Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
+        if (!client.Enabled || grabWait == null) return;
+        await failureNoticeRead.WaitAsync();
+        try
+        {
+            if (grabWait == null) return;
+            var result = await client.ListAllPagedAsync();
+            if (grabWait == null) return;
+            var fresh = failedTold.Observe(result, tell);
+            if (fresh.Length > 0 && !PerformancePanel.DownloadsInView)
+                Notices.ScreenNotice.Show("downloads", fresh.Length == 1 ? fresh[0].Name + " failed" : $"{fresh.Length} downloads failed", fresh[0].Problem + ": Network, Downloads");
+        }
+        finally { failureNoticeRead.Release(); }
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)
     {
-        if (grabOpen) return;
+        if (grabOpen || grabWait == null) return;
         grabOpen = true;
         try
         {
             while (client.Enabled && await client.PendingAsync() is { Length: > 0 } waiting)
                 for (int i = 0; i < waiting.Length; i++)
                 {
+                    if (grabWait == null) return;
                     ShowFromTray(); TakeForeground(); // the click was in the browser
                     if (DownloadAddDialog.Ask(this, client.ReadSettings().Dir, client, list: waiting[i].Id) is { } req) { await AddDownloadsFromPaneAsync(client, req); continue; }
                     // A page that sends one request after the other is stopped with one answer.
@@ -121,5 +139,23 @@ public partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { Status.Text = "Click'n'Load: " + ex.Message; }
         finally { grabOpen = false; }
+    }
+}
+
+internal sealed class DownloadFailureNotices
+{
+    readonly HashSet<(string Id, string Episode)> told = new();
+    bool initialized;
+
+    internal DownloadItem[] Observe(DownloadListResult result, bool announce)
+    {
+        if (result is not { Complete: true } || initialized && !announce) return [];
+        var failed = result.Items.Where(i => i.Status == "error" && DownloadsClient.IsJob(i.Gid))
+            .ToLookup(i => (i.Gid, i.FailureEpisode ?? ""));
+        told.RemoveWhere(key => !failed.Contains(key));
+        var fresh = failed.Where(g => told.Add(g.Key)).Select(g => g.First()).ToArray();
+        bool tell = initialized && announce;
+        initialized = true;
+        return tell ? fresh : [];
     }
 }

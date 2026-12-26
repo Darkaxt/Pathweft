@@ -200,7 +200,7 @@ public partial class MainWindow
 
     static JsonObject ArchiveHit(string archive, string stored, long index, byte[] data, bool folder = false) => new()
     {
-        ["path"] = archive + "\\" + stored.TrimEnd('/').Replace('/', '\\'), ["visible"] = true, ["folder"] = folder, ["size"] = folder ? -1 : data.Length, ["modified"] = 133700000000000000L, ["attributes"] = 0,
+        ["path"] = archive + "\\" + stored.TrimEnd('/').Replace('/', '\\'), ["visible"] = true, ["folder"] = folder, ["size"] = folder ? -1 : data.Length, ["modified"] = folder ? 0L : 133700000000000000L, ["attributes"] = 0,
         ["archive"] = new JsonObject { ["id"] = 1, ["path"] = archive, ["stored"] = stored, ["index"] = index, ["zone"] = "local", ["flags"] = new JsonArray(), ["sum"] = folder ? null : new JsonObject { ["algo"] = "crc32", ["value"] = Crc(data) } },
     };
 
@@ -269,6 +269,20 @@ public partial class MainWindow
         Select(hit); Left.OpenSelected();
         await ArchiveUntil(() => opened != null, 15);
         check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message + (opened == null ? "not opened" : ""));
+
+        async Task OpenAfterReplacement(string why, bool shouldOpen, params (string Name, byte[] Data)[] entries)
+        {
+            string replacement = At("replacement.zip");
+            MakeZip(replacement, entries); File.Move(replacement, At("found.zip"), overwrite: true);
+            opened = null; Select(hit); Left.OpenSelected();
+            await ArchiveUntil(() => opened != null || !string.IsNullOrEmpty(hit.Message), 15);
+            check(shouldOpen ? opened != null && File.ReadAllBytes(opened).SequenceEqual(report)
+                : opened == null && hit.Message?.Contains("Run the search again") == true, "ARCS-06: " + why);
+        }
+        await OpenAfterReplacement("a same-size change to the selected member refuses the old hit", false, ("docs/", null),
+            ("docs/needle.txt", report.Select(b => (byte)(b ^ 1)).ToArray()));
+        await OpenAfterReplacement("a removed member refuses the old hit", false, ("docs/", null), ("docs/else.txt", other));
+        await OpenAfterReplacement("an unchanged member still opens when another member changes", true, ("docs/", null), ("docs/needle.txt", report), ("docs/else.txt", other));
 
         // the pane opens no archive that holds one path twice, and says so
         var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();

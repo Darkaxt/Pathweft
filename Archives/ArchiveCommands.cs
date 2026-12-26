@@ -25,7 +25,13 @@ public partial class MainWindow
         ArchiveContent.Lease copy = null;
         try
         {
-            copy = await Task.Run(() => ArchiveContent.Extract(at.Archive, new[] { entry.Name }, at.Inner, "opened file"));
+            var hit = ArchiveHitSnapshot.From(entry);
+            copy = await Task.Run(() =>
+            {
+                using var held = hit == null ? null : new FileStream(hit.Archive, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (hit != null) ArchiveHitSnapshot.RequireCurrent(hit.Archive, [hit]);
+                return ArchiveContent.Extract(at.Archive, new[] { entry.Name }, at.Inner, "opened file");
+            });
             if (editor) EditorWindow.Open(copy.File);
             else if (Settings.InternalEditor && !Runnable.Contains(Path.GetExtension(copy.File)) && EditorWindow.TryOpen(copy.File)) { }
             else

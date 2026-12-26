@@ -153,8 +153,11 @@ internal static partial class DownloadsVerification
         var started = new List<(string Id, Action<string> Answer, Action ToUser)>(); int ended = 0, changed = 0; void Count() => changed++;
         CaptchaQuiet.StartForVerification = (ask, answer, toUser) => { started.Add((ask.Id, answer, toUser)); return new Ending(() => ended++); };
         CaptchaQuiet.Changed += Count;
+        var firstOwner = new System.Windows.Window(); var secondOwner = new System.Windows.Window();
+        bool firstClosed = false, secondClosed = false;
         try
         {
+            CaptchaQuiet.Attach(firstOwner); CaptchaQuiet.Attach(secondOwner);
             CaptchaAsk[] all = [Ask("q1"), Ask("q2"), Ask("box", "hcaptcha"), Ask("go", invisible: true)];
             string Shown(CaptchaAsk[] asks) => string.Join(",", CaptchaQuiet.ForUser(client, asks).Select(a => a.Id));
             string first = Shown(all), same = Shown(all);
@@ -171,8 +174,37 @@ internal static partial class DownloadsVerification
             started[2].Answer("token-3");
             check(first == "box,go" && same == first && one && sent && second == first && next && needed == "q2,box,go" && changed == 2 && third == "" && left && calls.Count == 1,
                 $"HOST-14 Cloudflare's checks run one after the other out of sight, and only those that need a click come to the user: {first}|{same}|{second}|{needed}|{third} {one} {sent} {next} {left} {changed} {ended} {string.Join("; ", calls)}");
+
+            Shown([late]); var retired = started[^1];
+            int beforeClose = ended;
+            firstOwner.Close(); firstClosed = true;
+            var panel = new CaptchaPanel(() => client, () => { });
+            var manual = Ask("text", "text") with { Text = "4821" };
+            panel.Show([manual]);
+            client.ResolverOverrideForVerification = (_, _) => throw new IOException("Simulated pending list timeout");
+            var unknown = await client.CaptchasForUserAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            panel.Show(unknown);
+            check(unknown == null && panel.Shown == manual && ended == beforeClose && CaptchaQuiet.Busy(late.Job),
+                "HOST-14/15 the second window keeps the quiet check and a pending question across a failed list read");
+
+            Shown([]); Shown([late]); // same question id, different check run
+            int beforeCallback = changed;
+            retired.Answer("retired-token"); retired.ToUser();
+            check(changed == beforeCallback && CaptchaQuiet.Busy(late.Job) && Shown([late]) == "",
+                "HOST-14 callbacks from a retired check cannot affect a new check with the same id");
+            started[^1].ToUser();
+            check(changed == beforeCallback + 1 && Shown([late]) == late.Id,
+                "HOST-14 the remaining window can still receive the question outside Downloads");
+            Shown([Ask("last")]); beforeClose = ended;
+            secondOwner.Close(); secondClosed = true;
+            check(!CaptchaQuiet.Busy("job-last") && ended == beforeClose + 1, "HOST-14 only the last owner stops the shared check");
         }
-        finally { CaptchaQuiet.Changed -= Count; CaptchaQuiet.StartForVerification = null; CaptchaQuiet.Stop(); }
+        finally
+        {
+            if (!firstClosed) firstOwner.Close();
+            if (!secondClosed) secondOwner.Close();
+            CaptchaQuiet.Changed -= Count; CaptchaQuiet.StartForVerification = null; CaptchaQuiet.Stop();
+        }
         var small = CaptchaPanel.Wanted(Ask("t"), false); var box = CaptchaPanel.Wanted(Ask("h", "hcaptcha"), false); var open = CaptchaPanel.Wanted(Ask("h", "hcaptcha"), true);
         check(small.Height < 150 && box.Height < 160 && box.Width < 340 && open.Height > 600, $"HOST-14 the panel has the size of the provider's box, and room for a picture question only while one is open: {small}, {box}, {open}");
     }
