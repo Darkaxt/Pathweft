@@ -35,7 +35,11 @@ impl Store {
 
 /// HOST-18, #511: a site's refusal for the log: drops any quoted page text, scrubs the file's name
 /// in any letter case, and replaces addresses, identifiers, long tokens and 4+ digit runs with "…".
-pub(super) fn for_the_log(refusal: &str, file: &str) -> String {
+/// Of a wait, whose text is often the site's own, only the site and the time are kept.
+pub(super) fn for_the_log(refusal: &str, wait: Option<u64>, file: &str) -> String {
+    if let Some(seconds) = wait {
+        return format!("{}: asked to wait {seconds} s", refusal.split(": ").next().unwrap_or_default());
+    }
     let head = refusal.split(" It says: \"").next().unwrap_or(refusal);
     let scrubbed = replace_case_insensitive(head, file, "\u{2026}");
     scrubbed
@@ -124,17 +128,18 @@ mod tests {
 
     #[test]
     fn the_log_gets_no_address_and_no_file_name() {
-        let line = for_the_log("Site: My file.zip is not at https://a.example/x?key=1 now", "My file.zip");
+        let line = for_the_log("Site: My file.zip is not at https://a.example/x?key=1 now", None, "My file.zip");
         assert_eq!(line, "Site: \u{2026} is not at \u{2026} now");
-        assert_eq!(for_the_log("Site: Gone", ""), "Site: Gone");
+        assert_eq!(for_the_log("Site: Gone", None, ""), "Site: Gone");
         assert_eq!(
-            for_the_log("Site: answered with a page. It says: \"Private page text 192.0.2.1\"", ""),
+            for_the_log("Site: answered with a page. It says: \"Private page text 192.0.2.1\"", None, ""),
             "Site: answered with a page."
         );
-        assert_eq!(for_the_log("Wait 10 min for 192.0.2.1", ""), "Wait 10 min for \u{2026}");
-        assert_eq!(for_the_log("See mirror.example.org for MY FILE.ZIP", "my file.zip"), "See \u{2026} for \u{2026}");
-        assert_eq!(for_the_log("Wait 5 min, id=a1b2c3", ""), "Wait 5 min, \u{2026}");
-        assert_eq!(for_the_log("Server error 403", ""), "Server error 403");
+        assert_eq!(for_the_log("Wait 10 min for 192.0.2.1", None, ""), "Wait 10 min for \u{2026}");
+        assert_eq!(for_the_log("See mirror.example.org for MY FILE.ZIP", None, "my file.zip"), "See \u{2026} for \u{2026}");
+        assert_eq!(for_the_log("Wait 5 min, id=a1b2c3", None, ""), "Wait 5 min, \u{2026}");
+        assert_eq!(for_the_log("Server error 403", None, ""), "Server error 403");
+        assert_eq!(for_the_log("Site: You have to wait 5 minutes, ID = ABC123", Some(300), ""), "Site: asked to wait 300 s");
     }
 
     #[test]

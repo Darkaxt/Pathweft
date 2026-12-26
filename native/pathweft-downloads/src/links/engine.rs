@@ -379,7 +379,7 @@ impl Links {
             }
             Some(Err(why)) => {
                 if host {
-                    tracing::info!("No link: {}", super::failure::for_the_log(&why.message, &job.name));
+                    tracing::info!("No link: {}", super::failure::for_the_log(&why.message, why.retry, &job.name));
                 }
                 self.edit(&job_id, |j| not_given(j, why, host));
                 let _ = self.save();
