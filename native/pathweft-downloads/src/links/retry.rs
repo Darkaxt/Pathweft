@@ -5,7 +5,7 @@
 use super::engine::{done, replacement_status, typed_header};
 use super::mirrors::{Mirror, Mirrors, address_failed, folder_and_name, site_name};
 use super::replacement::Next;
-use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now};
+use super::{Handed, Job, Links, Source, Step, Store, key_of, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
 use crate::resolver::web::unresolved_name;

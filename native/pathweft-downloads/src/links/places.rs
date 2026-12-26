@@ -95,7 +95,7 @@ impl Links {
         }
     }
 
-    async fn admit_tick(self: &Arc<Self>) {
+    pub(super) async fn admit_tick(self: &Arc<Self>) {
         let s = self.settings();
         if s.concurrent_below_kbps == 0 {
             self.hand_over_by_number(s.max_concurrent.max(1) as usize).await;
