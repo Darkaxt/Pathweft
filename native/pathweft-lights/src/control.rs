@@ -600,7 +600,7 @@ impl House {
             "settings": self.settings,
             "intensity": self.intensity(engine),
             "layout": self.map,
-            "lights": self.lights_json(),
+            "lights": self.lights_json(engine),
             "effect_profiles": self.profile_names(),
             "default_layout": self.map.iter().map(|e| self.default_entry(e)).collect::<Vec<_>>(),
             "status": self.status(engine, now),

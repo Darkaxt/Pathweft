@@ -7,6 +7,7 @@ use crate::{
         govee::{self, Found},
         nanoleaf::{Api, API_PORT, MAGRGB},
     },
+    engine::Engine,
     keys::{self, Key, Keys},
     lights::{network_family, Family},
     net::{self, Http, Strip},
@@ -252,7 +253,7 @@ impl House {
     }
 
     /// What a page shows of the lights beyond the light map.
-    pub(super) fn lights_json(&self) -> Vec<Value> {
+    pub(super) fn lights_json(&self, engine: &Engine) -> Vec<Value> {
         let network = self.saved_network();
         let one = |light: &Held| {
             let id = &light.family.id;
@@ -282,6 +283,7 @@ impl House {
                 "effect": light.chosen.json(),
                 "held": light.is_held(follows),
                 "online": online,
+                "dark": engine.is_dark_for(id),
                 "leds": leds,
                 "info": light.info.json(),
                 "can_identify": can_identify,

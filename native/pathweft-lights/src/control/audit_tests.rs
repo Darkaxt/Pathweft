@@ -258,3 +258,24 @@ fn a_profile_says_before_which_lights_it_takes() {
     b.go_on();
     assert_eq!((&b.see()["revision"], &b.see()["lights"][LAMP]["effect"], b.heard("lamp start")), (&before, &Value::Null, 1));
 }
+
+#[test]
+fn an_effect_is_dark_at_a_night_level_of_0_and_comes_back_without_being_sent() {
+    let (mut b, _, played) = left_alone("audit-night", false);
+    b.choose_for_lamp();
+    b.until("it is sent", |b| b.heard("lamp play wave") == 1);
+    b.ask(json!({"command": "intensity", "target": "night", "device": "lamp", "value": 0})).unwrap();
+    let black = b.heard("lamp 0,0,0"); // when it was let go of
+    b.go_on();
+    assert_eq!((b.heard("lamp 0,0,0"), &b.see()["lights"][LAMP]["dark"]), (black, &json!(false)), "it is day");
+    let released = b.heard("lamp release");
+    b.until("it is dark at night", |b| {
+        b.engine.adjust.night = Some(1.0); // until the next step
+        b.heard("lamp 0,0,0") > black && b.see()["lights"][LAMP]["dark"] == true
+    });
+    assert_eq!(b.see()["lights"][0]["dark"], false, "the others are not");
+    b.engine.adjust.night = None;
+    b.until("it is back", |b| b.heard("lamp release") > released);
+    b.go_on();
+    assert_eq!(played.lock().unwrap().len(), 1);
+}
