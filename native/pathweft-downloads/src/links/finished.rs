@@ -99,6 +99,11 @@ impl Finished {
         Ok(self.loaded()?.list.iter().any(|f| f.gid == gid))
     }
 
+    /// Path, name and size of what finished under this id.
+    pub(super) fn file(&self, gid: &str) -> Result<Option<(String, String, u64)>, String> {
+        Ok(self.loaded()?.list.iter().find(|f| f.gid == gid).map(|f| (f.dir.join(&f.name).to_string_lossy().replace('/', "\\"), f.name.clone(), f.size)))
+    }
+
     pub(super) fn flush(&self) {
         if let Err(e) = self.try_flush() {
             tracing::warn!("Finish history: {e}");

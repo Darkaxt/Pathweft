@@ -179,6 +179,62 @@ async fn a_page_goes_only_once_the_next_address_is_written_down() {
 }
 
 #[tokio::test]
+async fn a_program_finds_its_file_again_after_a_stop_between_the_two_lists() {
+    // The engine knows A only, paused.
+    let rpc = mock_rpc(|method, params| match method {
+        "aria2.tellWaiting" => answer(json!([{ "gid": A, "status": "paused", "totalLength": "100000", "completedLength": "7", "files": [{ "path": "D:/Out/f.zip" }] }])),
+        "aria2.tellActive" | "aria2.tellStopped" => answer(json!([])),
+        "aria2.tellStatus" if params[1] == B => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID b is not found" } }),
+        _ => answer(json!({})),
+    })
+    .await;
+    let (links, dir) = test_links(rpc.clone());
+    let file = dir.join("programs.json");
+    // The programs' list cannot be saved during the change, and the service stops right after it.
+    let stopped_in = |links: &Arc<Links>, change: &dyn Fn(&Arc<Links>)| {
+        let before = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        change(links);
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, before).unwrap();
+        Links::new(rpc.clone(), Arc::clone(&links.clients), Arc::clone(&links.settings), Default::default(), &dir, Default::default()).unwrap()
+    };
+    let sub = links.programs.with_file("job-1");
+    links.store().jobs.push(job(&[]));
+    let links = stopped_in(&links, &|l| assert!(l.handed(&job(&[]), A, false, false)));
+    assert_eq!(links.programs.file_id(), A);
+    assert!(links.store().renamed.is_empty() && std::fs::read_to_string(&file).unwrap().contains(A));
+    assert_eq!(links.program_status(&sub).await.unwrap()["submission"]["state"], "paused");
+    // The way back, a download that is a job once more.
+    let links = stopped_in(&links, &|l| {
+        let mut s = l.store();
+        l.renames(&mut s, A, "job-2");
+        s.replace_handed(A, |h| replacement::job_for("job-2".into(), h, 7, Path::new("out"), "f.zip", Map::new(), replacement::Next::Restart), |s| l.write(s)).unwrap();
+        l.renamed(&mut s, A, "job-2");
+    });
+    assert_eq!(links.programs.file_id(), "job-2");
+    assert_eq!(links.program_status(&sub).await.unwrap()["submission"]["state"], "waiting");
+    // It finished right before the stop: the engine forgot it, the history did not.
+    assert!(links.keep_finish(&json!({ "gid": B, "status": "complete", "totalLength": "100000", "files": [{ "path": "D:/Out/f.zip" }] })));
+    links.store().jobs = vec![Job { id: "job-2".into(), ..adding(B, false) }];
+    recovered(&links).await;
+    let told = links.program_status(&sub).await.unwrap();
+    assert_eq!((&told["submission"]["state"], &told["submission"]["files"][0]["path"]), (&json!("complete"), &json!("D:\\Out\\f.zip")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn resume_all_that_cannot_be_written_down_starts_nothing() {
+    let (links, dir, asked) = engine(|_| json!("OK")).await;
+    links.store().jobs.push(adding(A, true));
+    list_cannot_be_written(&dir, true);
+    assert!(links.resume_all().await.is_err());
+    assert!(links.store().jobs[0].paused && asked.lock().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_hand_over_that_cannot_be_looked_up_holds_up_no_other() {
     let (links, dir, _) = engine_with(|_, method, params| if method == "aria2.tellStatus" && params[1] == A { Err(LOST) } else { Ok(json!({ "gid": B, "status": "waiting" })) }).await;
     links.store().jobs = vec![adding(A, false), Job { id: "job-2".into(), ..adding(B, false) }];

@@ -506,7 +506,7 @@ internal sealed partial class DownloadsClient
     }
 
     /// The engine's own word, for the steps that wait until a download has stopped.
-    async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
+    internal async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return (await ReadJobsAsync([], [], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
@@ -550,12 +550,8 @@ internal sealed partial class DownloadsClient
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
         Blocks.UserChangesPause(null);
-        // What the engine has is paused also when the waiting ones could not be.
-        InvalidOperationException refused = null;
-        try { await PauseJobAsync(null, true, cancel); }
-        catch (InvalidOperationException ex) { refused = ex; }
-        var answer = await CallWriteAsync("aria2.pauseAll", null, cancel);
-        return refused == null ? answer : throw refused;
+        await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
+        return await CallWriteAsync("aria2.pauseAll", null, cancel);
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);

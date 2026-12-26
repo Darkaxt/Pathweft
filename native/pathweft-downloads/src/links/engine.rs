@@ -248,12 +248,13 @@ impl Links {
 
     /// DL-34: Resume all: what is paused and what failed. Gives what could not be started, with its name.
     pub async fn resume_all(&self) -> Result<Vec<String>, String> {
-        // What waits for the engine and what it has are started apart: one that fails does not keep the other from it.
-        let mut errors: Vec<String> = self.pause(None, false).err().into_iter().collect();
+        // Not the engine's either then: it may have one of those that stay paused already (#490).
+        self.pause(None, false)?;
         self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
+        let mut errors = Vec::new();
         let stopped = self.rpc.tell_stopped_all().await?;
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {

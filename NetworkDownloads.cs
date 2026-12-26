@@ -126,7 +126,7 @@ internal sealed partial class PerformancePanel
         var bar = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
         Button Tool(string text, Func<Task> action)
         {
-            var b = new Button { Content = text, Margin = new Thickness(0, 0, 6, 4) };
+            var b = new Button { Content = text, Margin = new Thickness(0, 0, 6, 4), VerticalAlignment = VerticalAlignment.Center }; // in line with At once
             b.SetResourceReference(StyleProperty, "Tab");
             b.Click += async (_, _) => await RunDownloadsCommandAsync(action);
             bar.Children.Add(b);
@@ -671,7 +671,7 @@ internal sealed partial class PerformancePanel
         }
         finally
         {
-            if (pauseSent && await client.ResumeAfterOwnPauseAsync(last.Gid)) await GoesOnAfterOwnPauseAsync(last, errors);
+            if (pauseSent) await GoesOnAfterOwnPauseAsync(last, await client.ResumeAfterOwnPauseAsync(last.Gid), errors);
             // The rule may have changed during the pause: then the chosen one needs a start of its own too.
             try { await client.ForceStartAsync(row.Gid); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
@@ -679,8 +679,21 @@ internal sealed partial class PerformancePanel
     }
 
     // By speed nothing that ran may stay behind: when the rule changed meanwhile it gets its start back (#478).
-    async Task GoesOnAfterOwnPauseAsync(DownloadRow row, List<string> errors)
+    async Task GoesOnAfterOwnPauseAsync(DownloadRow row, bool resumed, List<string> errors)
     {
+        if (!resumed)
+        {
+            // Not known to be resumed: it may wait all the same when only the answer was lost.
+            DownloadItem now = null;
+            try { now = await DownloadsClientInstance.EngineStatusAsync(row.Gid); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+            if (now is { Status: "active", Stopping: false } or { Status: "complete" or "error" or "removed" }) return;
+            if (now?.Status != "waiting")
+            {
+                errors.Add($"{row.Item.Name}: It was paused to make room and may still be paused; press Resume.");
+                return;
+            }
+        }
         bool started = false;
         try { started = await DownloadsClientInstance.ForceStartAsync(row.Gid); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }

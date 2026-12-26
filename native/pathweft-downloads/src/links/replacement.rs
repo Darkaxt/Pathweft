@@ -128,7 +128,8 @@ impl Links {
             if !s.commit_move(gid, to) {
                 return;
             }
-            self.programs.moved(gid, to);
+            self.renames(&mut s, gid, to);
+            self.renamed(&mut s, gid, to);
             if let Err(e) = self.write(&s) {
                 tracing::warn!("{e}");
             }
@@ -213,12 +214,15 @@ impl Links {
                 failed = matches!(next, Next::BadPage(None));
                 job_for(id.clone(), h, had, dir, name, options, next)
             };
-            s.replace_handed(gid, make, |s| self.write(s))?;
+            let before = self.renames(&mut s, gid, &id);
+            if let Err(e) = s.replace_handed(gid, make, |s| self.write(s)) {
+                s.renamed.truncate(before);
+                return Err(e);
+            }
             if let Some((d, before)) = &page {
                 self.clear_page(&mut s, &id, &dir.join(name), d, before);
             }
-            s.note_moved(gid, &id);
-            self.programs.moved(gid, &id);
+            self.renamed(&mut s, gid, &id);
         }
         if failed {
             self.signal_failure();

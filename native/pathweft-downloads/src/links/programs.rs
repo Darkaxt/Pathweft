@@ -2,7 +2,7 @@
 //! A file is recorded as uncertain before it is added and gets its id afterwards, so a crash in between never adds it twice
 //! (PROG-03, PROG-06). Its id changes when its link is renewed; every part that adds a download again says so through `moved`.
 
-use super::{Links, Plan, Step, now};
+use super::{Links, Plan, Step, Store, now};
 use crate::modules::write_json_atomic;
 use crate::resolver::{Found, Kind};
 use crate::rpc_client::CallError;
@@ -121,19 +121,16 @@ impl Book {
         }
     }
 
-    fn follow(&mut self, old: &str, new: &str) -> bool {
-        let mut found = false;
+    fn follow(&mut self, old: &str, new: &str) {
         for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == old && matches!(i.state, State::Open | State::Failed)) {
             i.id = new.to_string();
             i.state = State::Open;
             i.error.clear();
             i.missing = None;
-            found = true;
         }
         if self.adding.is_some() {
             self.moves.push((old.to_string(), new.to_string()));
         }
-        found
     }
 
     fn begin(&mut self, o: Order, links: &[Found]) -> String {
@@ -293,21 +290,22 @@ fn from_engine(d: &Value) -> Seen {
 }
 
 impl Programs {
-    pub fn open(dir: &Path) -> Arc<Self> {
+    /// An error when the list is there but cannot be read: it must not be taken for an empty one and saved over.
+    pub fn open(dir: &Path) -> Result<Arc<Self>, String> {
         let file = dir.join("programs.json");
-        let mut book = match std::fs::read(&file) {
-            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
+        let mut book = match super::session_file::read_there(&file)? {
+            Some(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
                 let _ = std::fs::rename(&file, file.with_extension("damaged.json"));
                 tracing::warn!("programs.json was damaged and is set aside");
                 Book::default()
             }),
-            Err(_) => Book::default(),
+            None => Book::default(),
         };
         // The engine tries failed ones of its session again when it starts.
         for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
             i.state = State::Open;
         }
-        Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default() })
+        Ok(Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default() }))
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -322,10 +320,8 @@ impl Programs {
         r
     }
 
-    pub fn moved(&self, old: &str, new: &str) {
-        if self.book().follow(old, new) {
-            let _ = self.save();
-        }
+    fn has_file(&self, id: &str) -> bool {
+        self.open_ids(None, true).contains(id)
     }
 
     fn open_ids(&self, only: Option<&str>, failed_too: bool) -> HashSet<String> {
@@ -334,8 +330,41 @@ impl Programs {
 }
 
 impl Links {
+    /// A download gets another id: noted for its program, to be written with the change itself (#489). Gives how many were noted before,
+    /// for the caller to cut back to when that write fails.
+    pub(super) fn renames(&self, s: &mut Store, old: &str, new: &str) -> usize {
+        let before = s.renamed.len();
+        if self.programs.has_file(old) {
+            s.renamed.push((old.into(), new.into()));
+        }
+        before
+    }
+
+    /// It has the other id. The note goes once the programs' list is saved with it.
+    pub(super) fn renamed(&self, s: &mut Store, old: &str, new: &str) {
+        s.note_moved(old, new);
+        self.programs.book().follow(old, new);
+        self.save_renamed(s);
+    }
+
+    fn save_renamed(&self, s: &mut Store) {
+        if !s.renamed.is_empty() && self.programs.save().is_ok() {
+            s.renamed.clear();
+        }
+    }
+
+    /// What the last run wrote down with the downloads only. One the programs' list has already changes nothing.
+    pub(super) fn follow_renamed(&self) {
+        let mut s = self.store();
+        for (old, new) in &s.renamed {
+            self.programs.book().follow(old, new);
+        }
+        self.save_renamed(&mut s);
+    }
+
     /// Writes down how the programs' files stand, before the engine forgets them.
     pub(super) async fn follow_programs(&self) {
+        self.save_renamed(&mut self.store());
         let _ = self.look_at(None, false).await;
     }
 
@@ -354,7 +383,7 @@ impl Links {
             // A download changes its id under this lock, here and in the submissions: it is in one of the two lists.
             let s = self.store();
             let mut b = self.programs.book();
-            let ids = b.open_ids(only, failed_too);
+            let mut ids = b.open_ids(only, failed_too);
             let mut seen: HashMap<String, Seen> = HashMap::new();
             for d in &rows {
                 let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g) && !s.replaced.contains(*g)) else { continue };
@@ -376,6 +405,20 @@ impl Links {
                 let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
+            // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
+            ids.retain(|id| {
+                if seen.contains_key(id) || id.starts_with("job-") || s.replaced.contains(id) {
+                    return true;
+                }
+                match self.finished.file(id) {
+                    Ok(Some((path, name, size))) => {
+                        seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, size, done: size, error: String::new() });
+                        true
+                    }
+                    Ok(None) => true,
+                    Err(_) => false,
+                }
+            });
             let (lives, changed) = b.look(&ids, &seen, Instant::now());
             let view = only.map(|id| b.told(id, &lives));
             (lives, view, changed)
@@ -545,6 +588,25 @@ impl Programs {
 }
 
 #[cfg(test)]
+impl Programs {
+    /// A saved submission of one file that has this id in the lists.
+    pub(super) fn with_file(&self, id: &str) -> String {
+        let mut f = Found::default();
+        (f.url, f.size) = ("https://files.example/f.zip".into(), Some(100_000));
+        let mut b = self.book();
+        let sub = b.begin(Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() }, &[f]);
+        b.added(&sub, &[(0, id.into())], &[]);
+        drop(b);
+        self.save().unwrap();
+        sub
+    }
+
+    pub(super) fn file_id(&self) -> String {
+        self.book().submissions[0].items[0].id.clone()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -585,12 +647,12 @@ mod tests {
     fn a_crash_while_adding_leaves_it_uncertain() {
         let dir = std::env::temp_dir().join(format!("pathweft-programs-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = Programs::open(&dir);
+        let p = Programs::open(&dir).unwrap();
         let id = p.book().begin(order("p1", "k", "f"), &links(2));
         let first = p_first(&p);
         assert_eq!(p.book().view(&first, &HashMap::new())["state"], "waiting");
         p.save().unwrap();
-        let again = Programs::open(&dir);
+        let again = Programs::open(&dir).unwrap();
         let first = p_first(&again);
         assert_eq!((first.id.as_str(), again.book().view(&first, &HashMap::new())["state"].as_str()), (id.as_str(), Some("uncertain")));
         assert!(again.open_ids(None, true).is_empty());

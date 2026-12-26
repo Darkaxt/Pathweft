@@ -526,8 +526,8 @@ impl Links {
             if let Some(from) = &from {
                 tracing::info!("A download has the file of another in the list and becomes its mirror");
                 s.jobs.retain(|j| j.id != *from);
-                s.note_moved(from, &id);
-                self.programs.moved(from, &id);
+                self.renames(&mut s, from, &id);
+                self.renamed(&mut s, from, &id);
             }
             id
         };

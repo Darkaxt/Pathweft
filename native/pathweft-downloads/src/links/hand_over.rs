@@ -183,8 +183,10 @@ impl Links {
             let h = job.as_download(source, at.map_or(job, |i| &s.jobs[i]));
             let was = at.map(|i| (i, s.jobs.remove(i)));
             s.downloads.insert(gid.into(), h);
+            let before = self.renames(&mut s, &job.id, gid);
             if let Err(e) = self.write(&s) {
                 tracing::warn!("{e}");
+                s.renamed.truncate(before);
                 s.downloads.remove(gid);
                 if let Some((i, mut j)) = was {
                     j.note = CANNOT_SAVE.into();
@@ -192,8 +194,7 @@ impl Links {
                 }
                 return false;
             }
-            s.note_moved(&job.id, gid);
-            self.programs.moved(&job.id, gid);
+            self.renamed(&mut s, &job.id, gid);
             if let Some(gid) = GroupId::from_hex_string(gid).filter(|_| starts && !paused) {
                 self.permits.grant(gid);
             }
@@ -249,8 +250,10 @@ impl Links {
         loop {
             match self.finished.has(&gid) {
                 Ok(true) => {
-                    self.store().jobs.retain(|k| k.id != j.id);
-                    return self.programs.moved(&j.id, &gid);
+                    let mut s = self.store();
+                    s.jobs.retain(|k| k.id != j.id);
+                    self.renames(&mut s, &j.id, &gid);
+                    return self.renamed(&mut s, &j.id, &gid);
                 }
                 Ok(false) => return self.edit(&j.id, Job::not_added),
                 Err(e) => tracing::warn!("Finish history: {e}"),

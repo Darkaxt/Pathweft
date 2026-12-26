@@ -250,6 +250,9 @@ struct Store {
     /// The ids downloads had a moment ago, with their new ones: a list that was read before the change still has the old one.
     #[serde(skip)]
     moved: HashMap<String, (String, u64)>,
+    /// New ids of programs' files, written down with the change itself until programs.json has them too (#489).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    renamed: Vec<(String, String)>,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
@@ -323,10 +326,11 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir)?, finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }
+        links.follow_renamed();
         links.share_owned();
         Ok(Arc::new(links))
     }
@@ -597,7 +601,7 @@ impl Links {
         if let Err(e) = self.write(&s) {
             tracing::warn!("{e}");
             s.jobs = before;
-            return Err("The list of downloads could not be saved, so what waits there was not changed".into());
+            return Err("The list of downloads could not be saved, so nothing was changed".into());
         }
         drop(s);
         if paused {
