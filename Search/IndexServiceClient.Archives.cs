@@ -10,7 +10,8 @@ internal sealed record ArchiveScopeStatus(string Path, long Archives, long Pendi
 internal sealed record ArchiveStatus(IReadOnlyList<ArchiveScopeStatus> Scopes, IReadOnlyDictionary<string, long> Outcomes, long StoreBytes, long Waiting);
 /// Where a search result inside an archive lies. Index counts the entries as they were listed; absent for a folder the
 /// archive only implies. Stored is the name in the archive, never a path on disk.
-internal sealed record ArchivedHit(long Id, string Path, string Stored, long? Index, string Algorithm, string Checksum, bool Local, IReadOnlyList<string> Flags);
+internal sealed record ArchivedHit(long Id, string Path, string Stored, long? Index, string Algorithm, string Checksum, bool Local, IReadOnlyList<string> Flags,
+    long? ArchiveSize = null, DateTime? ArchiveModified = null);
 
 // ARCS-01..08: archive contents, protocol 3 (docs/index-service/PROTOCOL.md "Version 3").
 internal sealed partial class IndexServiceClient
@@ -87,9 +88,19 @@ internal sealed partial class IndexServiceClient
     {
         if (!hit.TryGetProperty("archive", out var a) || a.ValueKind != JsonValueKind.Object) return null;
         bool summed = a.TryGetProperty("sum", out var sum) && sum.ValueKind == JsonValueKind.Object;
+        long? archiveSize = a.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.TryGetInt64(out long s) && s >= 0 ? s : null;
+        DateTime? archiveModified = a.TryGetProperty("modified", out var mod) && mod.ValueKind == JsonValueKind.Number && mod.TryGetInt64(out long ft) && ft > 0
+            ? TryFileTimeUtc(ft) : null;
         return new(Long(a, "id"), NetworkDrives.FromService(a.GetProperty("path").GetString(), known), Str(a, "stored"),
             a.TryGetProperty("index", out var index) && index.ValueKind == JsonValueKind.Number ? index.GetInt64() : null,
             summed ? Str(sum, "algo") : null, summed ? Str(sum, "value") : null, Str(a, "zone") == "local",
-            a.TryGetProperty("flags", out var flags) && flags.ValueKind == JsonValueKind.Array ? flags.EnumerateArray().Select(f => f.GetString()).ToArray() : []);
+            a.TryGetProperty("flags", out var flags) && flags.ValueKind == JsonValueKind.Array ? flags.EnumerateArray().Select(f => f.GetString()).ToArray() : [],
+            archiveSize, archiveModified);
+    }
+
+    static DateTime? TryFileTimeUtc(long fileTime)
+    {
+        try { return DateTime.FromFileTimeUtc(fileTime); }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 }

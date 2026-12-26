@@ -293,6 +293,23 @@ public partial class MainWindow
         await OpenAfterReplacement("a removed member refuses the old hit", false, ("docs/", null), ("docs/else.txt", other));
         await OpenAfterReplacement("an unchanged member still opens when another member changes", true, ("docs/", null), ("docs/needle.txt", report), ("docs/else.txt", other));
 
+        // ARCS-06: outer archive stamp (size + last write time) refuses a replacement even when member metadata matches
+        string stampedArchive = At("found.zip");
+        var stampedInfo = new FileInfo(stampedArchive);
+        var stampedHit = ArchiveHitSnapshot.From(hit) with { ArchiveSize = stampedInfo.Length, ArchiveModified = stampedInfo.LastWriteTimeUtc };
+        var stampedFolder = ArchiveHitSnapshot.From(folder) with { ArchiveSize = stampedInfo.Length, ArchiveModified = stampedInfo.LastWriteTimeUtc };
+        bool untouchedOk = true;
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedHit, stampedFolder]); }
+        catch (IOException) { untouchedOk = false; }
+        File.SetLastWriteTimeUtc(stampedArchive, stampedInfo.LastWriteTimeUtc.AddSeconds(5));
+        bool fileRefused = false, folderRefused = false;
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedHit]); }
+        catch (IOException ex) { fileRefused = ex.Message.Contains("Run the search again", StringComparison.Ordinal); }
+        try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [stampedFolder]); }
+        catch (IOException ex) { folderRefused = ex.Message.Contains("Run the search again", StringComparison.Ordinal); }
+        check(untouchedOk && fileRefused && folderRefused,
+            $"ARCS-06: outer archive stamp allows untouched archive and refuses file and folder hits after a time change ({untouchedOk}, {fileRefused}, {folderRefused})");
+
         // the pane opens no archive that holds one path twice, and says so
         var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();
         await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);
