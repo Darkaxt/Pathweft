@@ -7,7 +7,6 @@
 - **Download speeds are honest again.** After a download was continued, its row could show hundreds of MB/s for a while, because what was already on the disk counted as received. The speed now counts only what arrives; paused and stalled downloads show none. By speed decides by the same figure.
 - **Why a site gave no link:** when a file site answers with a page without a download link, the row quotes what the page says. More of the sites' passing answers are tried again by themselves.
 - **Control D:** All, Blocked, Allowed and Redirected are icons at the right end of the chips above the table.
-- **Archive search needs much less memory:** the lists of what is in your archives are read from the disk when a search asks for them. At the first start the index service prepares this in the background; archive searches work meanwhile, only slower.
 
 ## 1.1.288 | 2026-12-26 | Ambient lights by Pathweft itself
 - **Pathweft can drive your ambient lights itself**, without the OpenRGB program. Settings, Lights has the switch, off until you turn it on. While OpenRGB runs, use Change over from the OpenRGB light program there: it ends that program, takes over its light map, levels, times and network lights, and starts Pathweft's own engine. Back to the OpenRGB light program undoes it.
