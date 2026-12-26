@@ -15,13 +15,10 @@ mod sftp_options;
 
 /// Helper to create a temporary directory for tests
 fn create_test_session_dir() -> PathBuf {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
-        % 1_000_000_000;
+    static NEXT_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = NEXT_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir =
-        std::env::temp_dir().join(format!("aria2_session_test_{}_{}", std::process::id(), ts));
+        std::env::temp_dir().join(format!("aria2_session_test_{}_{}", std::process::id(), id));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("Failed to create test session directory");
     dir
