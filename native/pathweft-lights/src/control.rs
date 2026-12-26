@@ -152,8 +152,10 @@ struct Held {
     plan: Option<Arc<Plan>>,
     /// For a light that is switched off.
     there: bool,
-    /// Since when it is to follow the screen.
-    wanted: Option<Instant>,
+    /// It is to follow the screen.
+    wanted: bool,
+    /// For a light Pathweft drives too: it has let go of it since then.
+    free: bool,
     chosen: hardware::Chosen,
 }
 
@@ -161,7 +163,7 @@ impl Held {
     /// `chosen`: its own effect, as it is stored.
     fn new(family: Family, chosen: Option<&Value>) -> Self {
         let chosen = chosen.map(hardware::Chosen::read).unwrap_or_default();
-        Self { family, runner: None, leaving: None, state: State::default(), plan: None, there: false, wanted: None, chosen }
+        Self { family, runner: None, leaving: None, state: State::default(), plan: None, there: false, wanted: false, free: false, chosen }
     }
 }
 
@@ -180,6 +182,8 @@ pub struct Parts {
     pub error: Option<String>,
     /// Shows Pathweft's page.
     pub show: Box<dyn Fn() + Send>,
+    /// Asks Pathweft's helper to let go of the laptop's keyboard; it answers with `keyboard_free`.
+    pub claim: Box<dyn Fn() + Send>,
 }
 
 pub struct House {
@@ -190,6 +194,7 @@ pub struct House {
     awake: Awake,
     outside: Box<dyn Outside>,
     show: Box<dyn Fn() + Send>,
+    claim: Box<dyn Fn() + Send>,
     lights: Vec<Held>,
     /// Lights that were removed and are still being let go of.
     gone: Vec<(String, Arc<Runner>)>,
@@ -220,7 +225,7 @@ pub struct House {
 impl House {
     /// Settings that make no sense are an error; nothing is started or overwritten then.
     pub fn new(parts: Parts, engine: &mut Engine) -> io::Result<(Self, Desk)> {
-        let Parts { signals, log, store, screen, awake, outside, families, network, folder, error, show } = parts;
+        let Parts { signals, log, store, screen, awake, outside, families, network, folder, error, show, claim } = parts;
         let saved = store.get(PART).cloned().unwrap_or(json!({}));
         let own = saved.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let map = saved.get("layout").map_or(Ok(Vec::new()), |l| l.as_array().cloned().ok_or_else(|| refused("the light map is not readable")))?;
@@ -238,6 +243,7 @@ impl House {
             awake,
             outside,
             show,
+            claim,
             lights: families.into_iter().map(held).collect(),
             gone: Vec::new(),
             network,
@@ -374,7 +380,7 @@ impl House {
             let entry = map::find(&self.map, id);
             let wanted = entry.is_none_or(|e| e["enabled"] != false);
             if !wanted {
-                light.wanted = None;
+                (light.wanted, light.free) = (false, false);
                 if let Some(runner) = light.runner.take() {
                     engine.remove(id);
                     runner.stop();
@@ -388,7 +394,7 @@ impl House {
                 light.keep_own(now, &self.log);
                 continue;
             }
-            if light.runner.is_none() && light.may_start(now) {
+            if light.runner.is_none() && light.may_start(&*self.claim) {
                 match Runner::start(id, (light.family.open)(), light.family.times.clone()) {
                     Ok(runner) => {
                         let runner = Arc::new(runner);
@@ -662,7 +668,12 @@ impl House {
                 self.screen.command(&json!({"action": "pause", "target": "lighting", "mode": mode}), now, &mut self.store)?;
                 Ok(Answer::Ready(json!({"paused": self.screen.lights_paused(now)})))
             }
+            "hardware" if request["action"] == "let_go" => self.let_go(&request["device"]),
             "hardware" => self.hardware(request, now.at),
+            "keyboard_free" => {
+                self.lights.iter_mut().filter(|l| l.family.shared && l.wanted).for_each(|l| l.free = true);
+                Ok(Answer::Ready(accepted()))
+            }
             "network" => self.network(request),
             "stop_test" => test(engine, Test::None),
             "preview_standby" => test(engine, Test::Standby),
@@ -680,12 +691,12 @@ impl House {
         }
     }
 
-    /// Everything looks as it did without us. The screen first: the session may be ending.
     /// Whether it ends because the other light program runs.
     pub fn gives_way(&self) -> bool {
         self.gives_way
     }
 
+    /// Everything looks as it did without us. The screen first: the session may be ending.
     pub fn end(&mut self, engine: &mut Engine) {
         self.screen.end();
         let mut all: Vec<Arc<Runner>> = self.gone.drain(..).map(|(_, runner)| runner).collect();

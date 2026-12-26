@@ -16,6 +16,9 @@ internal sealed partial class FakeLightProgram
     /// Which light has been opened for its effects, and what a chosen effect says when it is done.
     internal int Looks;
     internal string EffectError;
+    /// How many looks a light is still held after it was told to let go.
+    internal int Lingers;
+    readonly Dictionary<string, int> lingering = [];
     /// What the network search finds.
     internal JsonArray Found = [];
 
@@ -91,6 +94,14 @@ internal sealed partial class FakeLightProgram
 
     JsonNode Snapshot(JsonObject request)
     {
+        foreach (var light in State["lights"] as JsonArray ?? [])
+        {
+            string id = light.Text("id");
+            bool follows = (State["layout"] as JsonArray)?.FirstOrDefault(l => l.Text("id") == id).Yes("enabled") == true;
+            if (follows) lingering[id] = Lingers;
+            light["held"] = follows || lingering.TryGetValue(id, out int left) && left > 0;
+            if (!follows && lingering.TryGetValue(id, out left)) lingering[id] = left - 1;
+        }
         if (!request.Yes("preview") || State["lights"] == null) return State;
         var all = (JsonObject)State.DeepClone();
         bool known = request.Text("preview_generation") == Generation;
@@ -109,6 +120,7 @@ internal sealed partial class FakeLightProgram
             case ("preview_standby", _): State["test_mode"] = "standby"; return good(null);
             case ("stop_test", _): State["test_mode"] = "none"; return good(null);
             case ("awake", "intervals"): State["status"]["awake"]["intervals"] = request["intervals"].DeepClone(); return good(State["status"]["awake"]);
+            case ("hardware", "let_go"): return Light(request.Text("device")) == null ? bad("unknown light") : good(null);
             case ("hardware", _):
                 if (Light(request.Text("device")) is not { } light) return bad("unknown light");
                 if (((JsonArray)State["layout"]).First(l => l.Text("id") == request.Text("device")).Yes("enabled")) return bad("the light follows the screen; switch it off for that first");

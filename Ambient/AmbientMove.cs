@@ -12,51 +12,53 @@ using FileExplorer.Thermals;
 namespace FileExplorer.Ambient;
 
 /// The light program that runs now: its process, its settings folder, and the task that starts it at sign-in.
-internal sealed record AmbientOld(int Pid, string Folder, string Task);
+internal sealed record AmbientOld(int Pid, string Folder, AmbientTask Task);
 
 /// What a change-over does to the PC; the checks have their own.
 internal class AmbientMoveSteps
 {
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
-    /// Null: it does not run, or nothing would start it again.
+    /// Null: it does not run, or no task certainly starts it again.
     internal virtual AmbientOld Find()
     {
         if (Settings.Profile != null || AmbientClient.FindOpenRgb() is not { } found) return null;
-        // the folder that has all of it, when it is one of its own; "Program Files" is not
-        string around = Path.GetDirectoryName(found.Program), root = around != null && Path.GetFileName(around).Contains("OpenRGB", StringComparison.OrdinalIgnoreCase) ? around : found.Program;
-        var tasks = new List<string>();
+        string[] me = AmbientStartTask.Me();
+        var tasks = new List<AmbientTask>();
         using var session = new MaintenanceStartup.TaskSession();
-        session.Each((task, _) => { if ((bool)task.Enabled && Starts((string)task.Xml, root)) tasks.Add((string)task.Path); }, default, (_, _) => { });
+        session.Each((task, _) =>
+        {
+            string xml = (bool)task.Enabled ? (string)task.Xml : null;
+            if (xml != null && AmbientStartTask.Starts(xml, found.Program, me)) tasks.Add(new((string)task.Path, AmbientStartTask.Definition(xml)));
+        }, default, (_, _) => { });
         return tasks.Count == 1 ? new(found.At.Pid, found.Folder, tasks[0]) : null;
     }
 
-    /// Whether a task's definition starts something in this folder at sign-in.
-    internal static bool Starts(string xml, string folder)
-    {
-        try
-        {
-            var all = System.Xml.Linq.XDocument.Parse(xml).Descendants().ToArray();
-            string inside = Path.TrimEndingDirectorySeparator(folder) + "\\";
-            return all.Any(e => e.Name.LocalName == "LogonTrigger") && all.Any(e => e.Name.LocalName is "Command" or "Arguments" && e.Value.Replace('/', '\\').Contains(inside, StringComparison.OrdinalIgnoreCase));
-        }
-        catch (System.Xml.XmlException) { return false; }
-    }
-
-    static T With<T>(string task, Func<dynamic, T> what)
+    /// The task as it was found: another one under its name is left alone.
+    static void With(AmbientTask task, Action<dynamic> what)
     {
         using var session = new MaintenanceStartup.TaskSession();
-        return what(session.Own(session.Folder(Path.GetDirectoryName(task)).GetTask(Path.GetFileName(task))));
+        dynamic there = session.Own(session.Folder(Path.GetDirectoryName(task.Path)).GetTask(Path.GetFileName(task.Path)));
+        if (AmbientStartTask.Definition((string)there.Xml) != task.Definition) throw new InvalidOperationException("The task that starts the OpenRGB light program was changed, so Pathweft leaves it alone.");
+        what(there);
     }
 
-    internal virtual bool HasTask(string task)
+    internal virtual bool HasTask(AmbientTask task)
     {
-        try { return With(task, t => t.Path is string); }
+        try { With(task, _ => { }); return true; }
+        catch (InvalidOperationException) { return false; }
         catch (Exception error) when (MaintenanceStartup.ReadError(error)) { return false; }
     }
 
-    internal virtual void Enable(string task, bool on) => With(task, t => { t.Enabled = on; return true; });
-    internal virtual void Start(string task) => With(task, t => { t.Run(null); return true; });
+    internal virtual void Enable(AmbientTask task, bool on) => With(task, t => t.Enabled = on);
+    internal virtual void Start(AmbientTask task) => With(task, t => t.Run(null));
+
+    internal virtual bool Runs(int pid)
+    {
+        try { using var process = Process.GetProcessById(pid); return !process.HasExited && process.ProcessName.Equals("OpenRGB", StringComparison.OrdinalIgnoreCase); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+        catch (Win32Exception) { return true; }
+    }
 
     /// It lets go of its lights and of the screen before it ends.
     internal virtual async Task EndAsync(int pid)
@@ -106,53 +108,74 @@ internal static class AmbientMove
     static bool Expected(Exception error) => error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
 
     /// The task of the program that was there before, as long as there is one to go back to.
-    internal static Task<string> BeforeAsync() => Task.Run(() => ReadNote() is { } task && steps.HasTask(task) ? task : null);
+    internal static Task<AmbientTask> BeforeAsync() => Task.Run(() => ReadNote() is { } task && steps.HasTask(task) ? task : null);
 
-    static string ReadNote()
+    static AmbientTask ReadNote()
     {
-        try { return File.Exists(Note) && JsonNode.Parse(File.ReadAllText(Note)).Text("task") is { Length: > 0 } task ? task : null; }
+        try { return File.Exists(Note) && JsonNode.Parse(File.ReadAllText(Note)) is var note && note.Text("task") is { Length: > 0 } task ? new(task, note.Text("definition") ?? "") : null; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    /// import: with the old program's map, levels, times and network lights. What goes wrong is thrown in words.
+    /// Null: done. Otherwise why not.
+    static async Task<string> TryAsync(Func<Task> step)
+    {
+        try { await step().ConfigureAwait(false); return null; }
+        catch (Exception error) when (Expected(error)) { return error.Message; }
+    }
+
+    static Task<string> TryAsync(Action step) => TryAsync(() => { step(); return Task.CompletedTask; });
+
+    /// import: with the old program's map, levels, times and network lights. What goes wrong is thrown in words. The way back is written
+    /// down before anything is changed, and struck out only when everything is as it was.
     internal static Task OverAsync(AmbientOld old, bool import) => Task.Run(async () =>
     {
-        bool off = false, ended = false, on = false;
+        bool engine = false, begun = false;
         try
         {
-            steps.Enable(old.Task, false);
-            off = true;
-            await steps.EndAsync(old.Pid).ConfigureAwait(false);
-            ended = true;
-            if (import) await steps.ImportAsync(old.Folder).ConfigureAwait(false);
+            AmbientSwitch.RefuseAdministrator();
             Directory.CreateDirectory(Path.GetDirectoryName(Note));
-            File.WriteAllText(Note, new JsonObject { ["task"] = old.Task }.ToJsonString());
-            on = true;
+            File.WriteAllText(Note, new JsonObject { ["task"] = old.Task.Path, ["definition"] = old.Task.Definition }.ToJsonString());
+            begun = true;
+            steps.Enable(old.Task, false);
+            await steps.EndAsync(old.Pid).ConfigureAwait(false);
+            if (import) await steps.ImportAsync(old.Folder).ConfigureAwait(false);
+            engine = true;
             await steps.UseAsync(true).ConfigureAwait(false);
         }
         catch (Exception error) when (Expected(error))
         {
-            string more = "";
-            try
+            var left = new List<string>();
+            void Failed(string why) { if (why != null) left.Add(why); }
+            if (begun)
             {
-                if (on) { await steps.UseAsync(false).ConfigureAwait(false); File.Delete(Note); }
-                if (off) steps.Enable(old.Task, true);
-                if (ended) steps.Start(old.Task);
+                string still = engine ? await TryAsync(() => steps.UseAsync(false)).ConfigureAwait(false) : null;
+                Failed(still);
+                Failed(await TryAsync(() => steps.Enable(old.Task, true)).ConfigureAwait(false));
+                // two programs on the same lights would be worse than none
+                if (still == null && !steps.Runs(old.Pid)) Failed(await TryAsync(() => steps.Start(old.Task)).ConfigureAwait(false));
+                if (left.Count == 0) await TryAsync(() => File.Delete(Note)).ConfigureAwait(false);
             }
-            catch (Exception again) when (Expected(again)) { more = " The OpenRGB light program could not be started again: " + again.Message; }
-            throw new InvalidOperationException(error.Message + more, error);
+            throw new InvalidOperationException(left.Count == 0 ? error.Message : error.Message + " Not everything could be put back: " + string.Join(" ", left.Distinct()), error);
         }
     });
 
-    internal static Task BackAsync(string task) => Task.Run(async () =>
+    internal static Task BackAsync(AmbientTask task) => Task.Run(async () =>
     {
+        bool was = ThermalsSettings.Read().Ambient, enabled = false;
         try
         {
             await steps.UseAsync(false).ConfigureAwait(false);
+            enabled = true;
             steps.Enable(task, true);
             steps.Start(task);
-            File.Delete(Note);
         }
-        catch (Exception error) when (Expected(error) && error is not InvalidOperationException) { throw new InvalidOperationException(error.Message, error); }
+        catch (Exception error) when (Expected(error))
+        {
+            // the lights go on as they were, and the way back stays
+            string left = enabled ? await TryAsync(() => steps.Enable(task, false)).ConfigureAwait(false) : null;
+            if (was) left = await TryAsync(() => steps.UseAsync(true)).ConfigureAwait(false) ?? left;
+            throw new InvalidOperationException(left == null || left == error.Message ? error.Message : error.Message + " Not everything could be put back: " + left, error);
+        }
+        await TryAsync(() => File.Delete(Note)).ConfigureAwait(false); // a note that stays only offers this way once more
     });
 }

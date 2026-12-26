@@ -184,3 +184,55 @@ fn a_refusal_is_told_and_tried_again() {
     gamma.apply(WARM);
     assert!(gamma.error.is_none() && gamma.shown().is_some());
 }
+
+#[test]
+fn no_display_is_changed_before_its_own_table_is_kept() {
+    let (scratch, fake) = (Scratch::new("gamma-full"), Fake::with(&[("one", None), ("hdr", Some(3000))]));
+    let file = scratch.0.join("displays.json");
+    std::fs::create_dir_all(file.join("taken")).unwrap(); // it cannot be replaced
+    let mut gamma = gamma(&fake, &scratch);
+    gamma.apply(WARM);
+    gamma.apply(WARM);
+    assert_eq!((fake.0.borrow().writes, gamma.shown()), (0, None));
+    assert!(gamma.error.as_ref().is_some_and(|e| e.contains("could not be kept")), "{:?}", gamma.error);
+    std::fs::remove_dir_all(&file).unwrap();
+    gamma.refresh();
+    gamma.apply(WARM);
+    assert!(gamma.error.is_none() && gamma.shown().is_some() && file.is_file() && !fake.is_plain());
+}
+
+#[test]
+fn what_a_crash_has_left_outlives_a_file_that_cannot_be_written() {
+    let (scratch, fake) = (Scratch::new("gamma-full-crash"), Fake::with(&[("one", None)]));
+    let mut first = gamma(&fake, &scratch);
+    first.apply(WARM);
+    std::mem::forget(first);
+    // the new file cannot be begun; the old one stays
+    std::fs::create_dir(scratch.0.join("displays.new")).unwrap();
+    let mut second = gamma(&fake, &scratch);
+    let writes = fake.0.borrow().writes;
+    second.apply(WARM);
+    assert_eq!(fake.0.borrow().writes, writes);
+    drop(second);
+    assert!(scratch.0.join("displays.json").exists());
+    gamma(&fake, &scratch).put_back();
+    assert!(fake.is_plain());
+}
+
+#[test]
+fn a_brightness_that_was_not_put_back_is_kept() {
+    let (scratch, fake) = (Scratch::new("gamma-kept"), Fake::with(&[("hdr", Some(3000)), ("one", None)]));
+    let mut first = gamma(&fake, &scratch);
+    first.apply(WARM);
+    fake.0.borrow_mut().fixed = true;
+    first.restore();
+    assert!(first.error.is_some());
+    drop(first);
+    assert_eq!(fake.0.borrow().displays[0].white, Some(2400));
+    let kept: Value = serde_json::from_slice(&std::fs::read(scratch.0.join("displays.json")).unwrap()).unwrap();
+    assert_eq!((&kept["hdr"]["white"], kept.get("one")), (&json!(3000), None), "the other one is back");
+    fake.0.borrow_mut().fixed = false;
+    gamma(&fake, &scratch).put_back();
+    assert_eq!(fake.0.borrow().displays[0].white, Some(3000));
+    assert!(!scratch.0.join("displays.json").exists());
+}

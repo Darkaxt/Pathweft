@@ -264,7 +264,13 @@ internal sealed partial class QuickControlsWindow : Window
         footerText.Text = QuickControlsController.FormatFooter(snap);
         statusText.Text = controller.LastError ?? said ?? "";
         statusText.Visibility = string.IsNullOrEmpty(statusText.Text) ? Visibility.Collapsed : Visibility.Visible;
-        if (live && (editMode || activeChevronTileId != null)) return;
+        if (live && editMode) return;
+        if (live && activeChevronTileId != null)
+        {
+            var open = currentTiles.FirstOrDefault(t => t.Id == activeChevronTileId);
+            if (open is { HasChevron: true, Unavailable: false } && Equals(open.Source, openSource)) return;
+            levelsWaiting.Clear(); // they were for what is no longer there
+        }
 
         header.Visibility = editMode || activeChevronTileId != null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -280,8 +286,9 @@ internal sealed partial class QuickControlsWindow : Window
         if (activeChevronTileId != null)
         {
             var tile = currentTiles.FirstOrDefault(t => t.Id == activeChevronTileId);
-            if (tile is { HasChevron: true })
+            if (tile is { HasChevron: true, Unavailable: false })
             {
+                openSource = tile.Source;
                 titleText.Text = tile.Says == null ? tile.Label : $"{tile.Label}: {tile.Says}";
                 pageDots.Visibility = Visibility.Collapsed;
                 sliderSection.Visibility = Visibility.Collapsed;

@@ -56,12 +56,12 @@ internal sealed record AmbientScreen(bool Managed, AmbientPause Lights, AmbientP
 internal sealed record AmbientNetworkLight(string Kind, string Address, string Model, int Sections);
 
 /// AMB-22, AMB-28: what Pathweft's own engine tells of a light beyond its level. Vendor and Kind find it among Windows' Dynamic
-/// Lighting devices; Shared: it is the laptop's keyboard, which has Pathweft's own effects; Effects: it has effects of its own.
-internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network)
+/// Lighting devices; Held: the engine writes to it or will; Shared: it is the laptop's keyboard, which has Pathweft's own effects; Effects: it has effects of its own.
+internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network, bool Held = false)
 {
     internal static AmbientDevice[] Parse(JsonNode of) => of is not JsonArray all ? null : [.. all.Where(d => d.Text("id") is { Length: > 0 }).Select(d => new AmbientDevice(
         d.Text("id"), (int)Math.Clamp(d.Whole("vendor", 0), 0, 0xFFFF), d.Text("kind") ?? "", d.Yes("shared"), d.Yes("effects"), d.At("effect"), d.Yes("online"), d.Text("error"),
-        d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null))];
+        d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held")))];
 }
 
 internal sealed record AmbientInterval(string Label, long Seconds);
@@ -84,6 +84,9 @@ internal sealed record AmbientAwake(string Mode, bool KeepDisplay, DateTime? Unt
 
 internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode Layout, AmbientLevels Levels, AmbientScreen Screen, AmbientAwake Awake, AmbientDevice[] Devices = null, string Testing = null)
 {
+    /// The light program that said this.
+    internal AmbientEndpoint At { get; init; }
+
     /// The answer comes from Pathweft's own engine, not from the OpenRGB light program.
     internal bool Own => Devices != null;
 

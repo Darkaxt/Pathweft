@@ -15,7 +15,10 @@ use crate::{
     store::Scratch,
 };
 use crate::devices::{Light, Rgb};
-use std::sync::{atomic::AtomicBool, Mutex, PoisonError};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize},
+    Mutex, PoisonError,
+};
 
 /// What the pretended lights were told: the light and the word, or its first colour.
 pub(crate) type Told = Arc<Mutex<Vec<String>>>;
@@ -97,6 +100,8 @@ struct Bench {
     street: Street,
     screens: gamma::tests::Fake,
     power: awake::tests::Fake,
+    /// How often the helper was asked for the keyboard.
+    claims: Arc<AtomicUsize>,
 }
 
 fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Option<Value>) -> io::Result<Bench> {
@@ -119,10 +124,15 @@ fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Optio
     let families = vec![pretend("ring", Plan::govee("H6609", 20), &told, &on), pretend("strip", Plan::strip("Strip", 3), &told, strip)];
     let pressed = signals.clone();
     let show = Box::new(move || pressed.devices_changed());
-    let parts = Parts { signals: signals.clone(), log, store, screen, awake, outside: Box::new(street.clone()), families, network, folder: scratch.0.clone(), error: None, show };
+    let claims = Arc::new(AtomicUsize::new(0));
+    let counted = claims.clone();
+    let claim = Box::new(move || {
+        counted.fetch_add(1, SeqCst);
+    });
+    let parts = Parts { signals: signals.clone(), log, store, screen, awake, outside: Box::new(street.clone()), families, network, folder: scratch.0.clone(), error: None, show, claim };
     let (house, desk) = House::new(parts, &mut engine)?;
     let scratch = Scratch(scratch.0.clone());
-    Ok(Bench { scratch, world: world.clone(), signals, engine, house, desk, told, strip: strip.clone(), street, screens, power })
+    Ok(Bench { scratch, world: world.clone(), signals, engine, house, desk, told, strip: strip.clone(), street, screens, power, claims })
 }
 
 impl Bench {

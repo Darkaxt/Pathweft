@@ -11,11 +11,8 @@ use serde_json::{json, Value};
 use std::{
     io,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-/// Pathweft's own effect on a light we share has let go by then: it asks for the screen 16 times a second.
-const LETS_GO: Duration = Duration::from_secs(1);
 
 /// What was chosen for a light that does not follow the screen.
 #[derive(Default)]
@@ -49,14 +46,26 @@ impl Chosen {
 }
 
 impl Held {
-    /// Whether a light that is to follow the screen may be opened now. One that Pathweft drives too is given up by it first.
-    pub(super) fn may_start(&mut self, now: Instant) -> bool {
+    /// Whether a light that is to follow the screen may be opened now. One that Pathweft drives too is given up by it first; `claim`
+    /// asks for that, again and again until it is said to be free.
+    pub(super) fn may_start(&mut self, claim: &dyn Fn()) -> bool {
         if let Some(own) = self.chosen.runner.take() {
             own.stop();
             self.leaving = Some(own);
         }
-        let since = *self.wanted.get_or_insert(now);
-        self.leaving.is_none() && (!self.family.shared || now.saturating_duration_since(since) >= LETS_GO)
+        self.wanted = true;
+        if self.family.shared && !self.free {
+            claim();
+            return false;
+        }
+        self.leaving.is_none()
+    }
+
+    /// Whether something of ours still may write to the light, or will: another program has to wait. `follows`: as the map says;
+    /// `None`: it is not in the map.
+    pub(super) fn is_held(&self, follows: Option<bool>) -> bool {
+        let own = self.leaving.is_some() || self.chosen.runner.is_some() || self.chosen.hold;
+        own || follows == Some(true) || self.runner.is_some() && (follows.is_some() || self.state.online)
     }
 
     /// For a light that does not follow the screen: it is open while its effects are looked at or one has to be held.
@@ -89,7 +98,23 @@ impl Held {
 impl House {
     /// Whether the engine drives a light that Pathweft's hardware service can drive too.
     pub(super) fn has_shared(&self) -> bool {
-        self.lights.iter().any(|l| l.family.shared && (l.wanted.is_some() || l.runner.is_some() || l.leaving.is_some()))
+        self.lights.iter().any(|l| l.family.shared && (l.wanted || l.runner.is_some() || l.leaving.is_some()))
+    }
+
+    /// Pathweft's own effect takes the light: what was chosen for it here is forgotten. `is_held` tells when it has been let go of.
+    pub(super) fn let_go(&mut self, device: &Value) -> io::Result<Answer> {
+        let id = self.known_light(device)?;
+        if self.follows(&id) {
+            return Err(refused("the light follows the screen; switch it off for that first"));
+        }
+        let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
+        if saved["effects"].as_object_mut().is_some_and(|all| all.remove(&id).is_some()) {
+            self.store.set(PART, saved)?;
+        }
+        if let Some(light) = self.lights.iter_mut().find(|l| l.family.id == id) {
+            (light.chosen.choice, light.chosen.hold, light.chosen.asked) = (None, false, None);
+        }
+        Ok(Answer::Ready(json!({"accepted": true})))
     }
 
     /// `{"device"}`: what the light can show by itself; asked again and again while a page shows it. With `"effect"`: shows one.

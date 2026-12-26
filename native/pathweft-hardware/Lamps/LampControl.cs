@@ -47,6 +47,8 @@ internal sealed class LampControl : IScreenLights, IDisposable
         public LampBounds Bounds { get; set; }
         public ILampArrayDevice Handle { get; set; }
         public bool Connected { get; set; }
+        /// AMB-22: it is open, or about to be: nobody else may write to it. Set under the lock together with the look at its switch.
+        public volatile bool Held;
         public string Error { get; set; }
         public int FailCount { get; set; }
         public long NextRetryStamp { get; set; }
@@ -327,11 +329,15 @@ internal sealed class LampControl : IScreenLights, IDisposable
         foreach (var m in snapshot)
         {
             bool on;
-            lock (sync) on = config.ForDevice(m.Key).On;
+            lock (sync)
+            {
+                on = config.ForDevice(m.Key).On;
+                if (on && m.Connected) m.Held = true;
+            }
 
             if (!on)
             {
-                if (m.Handle != null) CloseHandle(m, logChange: true);
+                CloseHandle(m, logChange: true);
                 continue;
             }
 
@@ -431,8 +437,9 @@ internal sealed class LampControl : IScreenLights, IDisposable
     {
         var h = m.Handle;
         m.Handle = null;
+        try { h?.Dispose(); } catch (Exception) { }
+        m.Held = false;
         if (h == null) return;
-        try { h.Dispose(); } catch (Exception) { }
         if (logChange) log.Write($"Lamps: returned device to autonomous mode ({m.Descriptor.Attributes.Kind}).");
     }
 
@@ -519,6 +526,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                     vendor = m.Descriptor.VendorId,
                     lamps = m.Descriptor.Attributes.LampCount,
                     on = cfg.On,
+                    held = m.Held,
                     connected = m.Connected,
                     error = m.Error,
                 };

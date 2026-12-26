@@ -48,19 +48,32 @@ internal sealed partial class QuickControlsController
         if (state?.Levels.All > 0) litLevel = (int)Math.Round(state.Levels.All);
     }
 
-    async Task ChangeAmbientAsync(Func<AmbientClient, Task> change)
+    /// The change goes to the light program whose state was shown, never to one that has taken its place.
+    async Task ChangeAmbientAsync(AmbientEndpoint at, Func<AmbientClient, Task> change)
     {
         ambientChanges++;
-        try { await change(AmbientClient.Shared); }
+        try { await change(AmbientClient.For(at)); }
         finally { ambientChanges++; }
     }
 
     void AddAmbientTiles(List<QuickControlTile> all, QuickControlsSnapshot s)
     {
         if (s.Ambient is not { } state) return;
+        var at = state.At;
+        QuickControlChoice Choice(string id, string label, bool selected, Func<AmbientClient, Task> change) => new(id, label, selected, _ => ChangeAmbientAsync(at, change));
+        QuickControlLevel Level(string device, string label, double value)
+            => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(at, c => c.LevelAsync(device, level)));
+        // the times can also be chosen while it is off: they then count from now
+        QuickControlChoice[] PauseChoices(string what, AmbientPause pause, bool on, Func<AmbientClient, Task> turnOn) =>
+        [
+            Choice("on", "On", on, turnOn),
+            Choice("forever", "Off until turned on again", pause is { Active: true, Until: null, Sunrise: false }, c => c.PauseAsync(what, "forever")),
+            Choice("sunrise", "Off until sunrise", pause.Sunrise, c => c.PauseAsync(what, "sunrise")),
+            .. AmbientPage.PauseMinutes.Select(minutes => Choice("off." + minutes, "Off " + char.ToLowerInvariant(AmbientPage.Span(minutes)[0]) + AmbientPage.Span(minutes)[1..], false, c => c.PauseAsync(what, "duration", minutes))),
+        ];
         QuickControlTile Tile(string id, string glyph, string label, string says, bool on, Func<AmbientClient, Task> toggle, QuickControlChoice[] choices)
             => new(id, glyph, label, says, Available: true, Active: on, Unavailable: s.AmbientSilent, UnavailableReason: s.AmbientSilent ? AmbientClient.NotAnswering : null,
-                ToggleAsync: _ => ChangeAmbientAsync(toggle), Choices: choices);
+                ToggleAsync: _ => ChangeAmbientAsync(at, toggle), Choices: choices, Source: at);
 
         all.Add(Tile("ambient.lights", "\uEA80", "Ambient lights", state.Levels.All > 0 || state.LightsSay != "On" ? state.LightsSay : "Level 0", state.Lit,
             c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state))) with
@@ -88,14 +101,9 @@ internal sealed partial class QuickControlsController
                 .. awake.Mode is "automatic" or "off" ? [] : new[] { Choice("display", "Keep the screen on too", awake.KeepDisplay, c => c.KeepDisplayAsync(!awake.KeepDisplay)) },
             ]) with
         {
-            Time = new("Until", awake.Mode == "expiration", (until, _) => ChangeAmbientAsync(c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
+            Time = new("Until", awake.Mode == "expiration", (until, _) => ChangeAmbientAsync(at, c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
         });
     }
-
-    QuickControlChoice Choice(string id, string label, bool selected, Func<AmbientClient, Task> change) => new(id, label, selected, _ => ChangeAmbientAsync(change));
-
-    QuickControlLevel Level(string device, string label, double value)
-        => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(c => c.LevelAsync(device, level)));
 
     /// What stands in the way of the lights, and only that: switched off in Settings, paused, or all at level 0.
     async Task LightAsync(AmbientClient client, AmbientState state)
@@ -104,13 +112,4 @@ internal sealed partial class QuickControlsController
         if (state.Screen.Lights.Active) await client.PauseAsync("lighting", "enable");
         if (state.Levels.All <= 0) await client.LevelAsync(null, litLevel);
     }
-
-    /// The times can also be chosen while it is off: they then count from now.
-    QuickControlChoice[] PauseChoices(string what, AmbientPause pause, bool on, Func<AmbientClient, Task> turnOn) =>
-    [
-        Choice("on", "On", on, turnOn),
-        Choice("forever", "Off until turned on again", pause is { Active: true, Until: null, Sunrise: false }, c => c.PauseAsync(what, "forever")),
-        Choice("sunrise", "Off until sunrise", pause.Sunrise, c => c.PauseAsync(what, "sunrise")),
-        .. AmbientPage.PauseMinutes.Select(minutes => Choice("off." + minutes, "Off " + char.ToLowerInvariant(AmbientPage.Span(minutes)[0]) + AmbientPage.Span(minutes)[1..], false, c => c.PauseAsync(what, "duration", minutes))),
-    ];
 }

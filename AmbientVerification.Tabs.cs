@@ -127,7 +127,34 @@ public partial class MainWindow
         fake.Change(s => s["lights"][3]["error"] = "the light sleeps"); await Settled();
         check(Card("l4").Note.Tag as string == "The light sleeps.", "AMB-28 a light's fault stands with the light");
 
-        await AmbientOwner.GiveUpAsync(AmbientClient.Shared, lamp);
+        // Neither side begins before the other has let go, which takes longer than the switch.
+        var patience = AmbientOwner.Patience;
+        try
+        {
+            int busy = 3;
+            AmbientOwner.LampsForVerification = () => [lamp with { On = false, Held = busy-- > 0 }];
+            var before = AmbientState.Parse(fake.Read(s => s));
+            await AmbientOwner.TakeAsync(before, ["l4"]);
+            bool waited = busy < 0;
+            AmbientOwner.Patience = TimeSpan.FromMilliseconds(400);
+            AmbientOwner.LampsForVerification = () => [lamp with { On = false, Held = true }];
+            string held = await AmbientError(() => AmbientOwner.TakeAsync(before, ["l4"]));
+            check(waited && held?.Contains("has not let go") == true, "AMB-22 a light is taken only after the last write of Pathweft's own effect has ended: " + held);
+            AmbientOwner.LampsForVerification = () => [];
+            fake.Lingers = 1000; fake.Take();
+            await AmbientClient.Shared.StateAsync();
+            held = await AmbientError(() => AmbientOwner.GiveUpAsync(AmbientClient.Shared, lamp));
+            check(held?.Contains("have not let go") == true && fake.Take()[^1] == """{"command":"hardware","action":"let_go","device":"l4"}""", "AMB-22 the own effect does not begin while the engine still holds the light: " + held);
+            AmbientOwner.Patience = patience;
+            fake.Lingers = 3;
+            await AmbientClient.Shared.EnableLightAsync("l4", true);
+            await AmbientClient.Shared.StateAsync();
+            await AmbientOwner.GiveUpAsync(AmbientClient.Shared, lamp);
+            check(!fake.Read(s => s["lights"][3]).Yes("held"), "AMB-22 and begins when the engine has let go of it");
+            AmbientEngine.ActiveForVerification = () => true;
+            check(await AmbientError(() => AmbientOwner.GiveUpAsync(new AmbientClient(() => null), lamp)) == AmbientClient.NotAnswering, "AMB-22 an engine that runs and does not answer may still write, so nothing begins");
+        }
+        finally { AmbientOwner.Patience = patience; AmbientEngine.ActiveForVerification = null; }
         await AmbientOwner.GiveUpKeyboardAsync(AmbientClient.Shared);
         await Settled();
         check(!Follows(3) && !Follows(4) && Follows(2) && Shown(Card("l5").Keyboard) && !Shown(Card("l5").Effect), "AMB-22 the engine leaves a light when Pathweft's own effects take it, and the laptop's keyboard then offers their editor");

@@ -58,7 +58,7 @@ public partial class MainWindow
             check(await Reads(Changed), "AMB-11 every command of the present client does what it says");
             check(await AmbientError(() => client.LevelAsync("no-such-light", 5)) is { Length: > 0 } why && why != AmbientClient.NotAnswering, "AMB-11 a refusal comes back in words");
 
-            check(state.Own && state.Devices.Length == 3 && state.Follows(light) && !await Task.Run(() => AmbientEngine.HasKeyboard(client)), "AMB-22 the engine tells what its lights are, and that none of them is the laptop's keyboard");
+            check(state.Own && state.Devices.Length == 3 && state.Follows(light) && await Task.Run(() => AmbientEngine.HasKeyboard(client, copy)) == false, "AMB-22 the engine tells what its lights are, and that none of them is the laptop's keyboard");
             await client.EnableLightAsync(light, false);
             bool alone = await Reads(s => !s.Follows(light));
             var map = new AmbientMap();
@@ -101,7 +101,7 @@ public partial class MainWindow
             await Task.Delay(1500);
             check(Pid() == 0, "AMB-10 and is not started again then");
             helper.Dispose();
-            AmbientEngine.Grid(client, 4, 2, out runs, out _);
+            AmbientEngine.Grid(client, 4, 2, out runs, out _, copy);
             check(!runs, "AMB-35 without the engine Pathweft looks at the screen itself");
 
             // The child takes this file for the OpenRGB light program.
@@ -117,9 +117,77 @@ public partial class MainWindow
             bool waits = await AmbientUntil(Waits, 10_000) && AmbientEngine.Find(copy) == null;
             clock.Restart();
             await Task.Run(() => AmbientEngine.End(copy));
+            helper.Dispose();
             check(waits && await AmbientUntil(() => !Runs(), 3000) && clock.Elapsed < TimeSpan.FromSeconds(8), $"AMB-32 an engine that waits for the OpenRGB light program answers nobody, and ends when it is asked to ({clock.ElapsedMilliseconds} ms)");
+            File.Delete(rival);
+            await VerifyAmbientEnd(copy, client, Pid, check);
+            await VerifyAmbientHandOver(copy, client, check);
         }
-        finally { await Task.Run(() => AmbientEngine.End(copy)); }
+        finally
+        {
+            File.Delete(Path.Combine(folder, "slow"));
+            await Task.Run(() => AmbientEngine.End(copy));
+        }
+    }
+
+    /// The child takes its time at the end while the file "slow" is there; its record is gone by then.
+    static async Task VerifyAmbientEnd(AmbientEngine.Copy copy, AmbientClient client, Func<int> pid, Action<bool, string> check)
+    {
+        string slow = Path.Combine(copy.Folder, "slow");
+        var turns = new AmbientEngineTurns(() => new(copy, () => { }), () => AmbientEngine.End(copy));
+        _ = turns.Use(true);
+        bool begun = await AmbientUntil(() => pid() != 0, 20_000);
+        int first = pid();
+        using var old = Process.GetProcessById(first);
+        File.WriteAllText(slow, "");
+        var off = turns.Use(false);
+        bool leaving = await AmbientUntil(() => !File.Exists(copy.Record), 5000);
+        byte[] picture = AmbientEngine.Grid(client, 4, 2, out bool runs, out bool? keyboard, copy);
+        check(begun && leaving && picture == null && runs && keyboard == null && AmbientEngine.IsActive(copy), "AMB-35 while the engine ends and answers nobody, Pathweft does not look at the screen beside it");
+        var on = turns.Use(true);
+        await Task.Delay(500);
+        bool waits = !off.IsCompleted && !on.IsCompleted && !old.HasExited;
+        File.Delete(slow);
+        bool again = await AmbientUntil(() => pid() is > 0 and var now && now != first, 20_000);
+        int second = pid();
+        await Task.Delay(1500);
+        check(waits && again && old.HasExited && pid() == second && Process.GetProcessesByName(Path.GetFileNameWithoutExtension(copy.Exe)).Length == 1, "AMB-10 switched off and on at once, the engine ends and exactly one begins after it");
+
+        await Task.Run(() => AmbientEngine.End(copy)); // as an update does
+        await AmbientUntil(() => turns.Use(true) is { IsCompleted: true } && pid() != 0, 20_000);
+        check(pid() is > 0 and var third && third != second, "AMB-10 an engine that an update has ended begins again when the setting is followed anew");
+
+        File.WriteAllText(slow, "");
+        var clock = Stopwatch.StartNew();
+        turns.Leave();
+        var end = Task.Run(() => AmbientEngine.End(copy, TimeSpan.FromSeconds(2)));
+        await Task.Delay(1000);
+        bool patient = !end.IsCompleted;
+        await end;
+        check(patient && clock.Elapsed > TimeSpan.FromSeconds(1.9) && !AmbientEngine.IsActive(copy) && Process.GetProcessesByName(Path.GetFileNameWithoutExtension(copy.Exe)).Length == 0, $"AMB-10 the end is reported only when nothing of the engine is left, also when it has to be stopped ({clock.ElapsedMilliseconds} ms)");
+        File.Delete(slow);
+
+        // held by something that is no engine and does not go
+        using var held = new Mutex(false, copy.Single);
+        Exception told = null;
+        try { await Task.Run(() => AmbientEngine.End(copy, TimeSpan.FromMilliseconds(300))); }
+        catch (IOException error) { told = error; }
+        check(told != null, "AMB-10 an end that cannot be confirmed is told, and an update does not go on");
+    }
+
+    /// The child has a keyboard shared with Pathweft's own effects while the file "keyboard" is there.
+    static async Task VerifyAmbientHandOver(AmbientEngine.Copy copy, AmbientClient client, Action<bool, string> check)
+    {
+        File.WriteAllText(Path.Combine(copy.Folder, "keyboard"), "");
+        int asked = 0;
+        bool free = false;
+        using var helper = new AmbientEngine(copy, () => { }, _ => { Interlocked.Increment(ref asked); return Task.FromResult(Volatile.Read(ref free)); });
+        async Task<bool> Online() => (await client.StateAsync())?.Levels.Lights.FirstOrDefault(l => l.Id == "keyboard") is { Online: true };
+        bool claimed = await AmbientUntil(() => Volatile.Read(ref asked) >= 3, 20_000);
+        bool early = await Online(), its = await Task.Run(() => AmbientEngine.HasKeyboard(client, copy)) == true;
+        Volatile.Write(ref free, true);
+        check(claimed && !early && its && await UntilTrue(Online, 10_000), "AMB-22 the engine opens the laptop's keyboard only after the helper has said that it is free, and asks until then");
+        File.Delete(Path.Combine(copy.Folder, "keyboard"));
     }
 }
 #endif

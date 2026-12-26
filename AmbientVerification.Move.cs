@@ -14,18 +14,21 @@ public partial class MainWindow
     {
         internal readonly List<string> Done = [];
         internal string Fails = "";
-        internal bool Settled, Task = true;
+        internal bool Settled, Task = true, Ended;
+        internal Func<bool> Noted;
         void Do(string what)
         {
             lock (Done) Done.Add(what);
-            if (what == Fails) throw new InvalidOperationException("Not now.");
+            if (Noted?.Invoke() == false) lock (Done) Done.Add("without a note");
+            if (Fails.Split('|').Contains(what)) throw new InvalidOperationException("Not now.");
         }
         internal string Take() { lock (Done) { string all = string.Join(", ", Done); Done.Clear(); return all; } }
-        internal override AmbientOld Find() => new(7, "old", "\\Lights at sign-in");
-        internal override bool HasTask(string task) => Task && task == "\\Lights at sign-in";
-        internal override void Enable(string task, bool on) => Do(on ? "task on" : "task off");
-        internal override void Start(string task) => Do("start");
-        internal override Task EndAsync(int pid) { Do("end " + pid); return System.Threading.Tasks.Task.CompletedTask; }
+        internal override AmbientOld Find() => new(7, "old", new("\\Lights at sign-in", "as found"));
+        internal override bool HasTask(AmbientTask task) => Task && task == new AmbientTask("\\Lights at sign-in", "as found");
+        internal override bool Runs(int pid) => !Ended;
+        internal override void Enable(AmbientTask task, bool on) => Do(on ? "task on" : "task off");
+        internal override void Start(AmbientTask task) { Do("start"); Ended = false; }
+        internal override Task EndAsync(int pid) { Do("end " + pid); Ended = true; return System.Threading.Tasks.Task.CompletedTask; }
         internal override Task ImportAsync(string from) { Do("import " + from); return System.Threading.Tasks.Task.CompletedTask; }
         internal override bool HasSettings => Settled;
         internal override Task UseAsync(bool on)
@@ -45,9 +48,20 @@ public partial class MainWindow
 
     async Task VerifyAmbientMove(Action<bool, string> check)
     {
-        const string task = """<Task><Triggers><LogonTrigger/></Triggers><Actions><Exec><Command>wscript.exe</Command><Arguments>"C:\Tools\OpenRGB\start\run.vbs"</Arguments></Exec></Actions></Task>""";
-        check(AmbientMoveSteps.Starts(task, "c:\\tools\\openrgb") && !AmbientMoveSteps.Starts(task, "C:\\Tools\\Open") && !AmbientMoveSteps.Starts(task.Replace("Logon", "Time"), "C:\\Tools\\OpenRGB") && !AmbientMoveSteps.Starts("<Task", "C:\\"),
-            "AMB-32 the start task is the one that starts something in the light program's own folder at sign-in");
+        const string task = """<Task><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>PC\me</UserId></LogonTrigger></Triggers><Principals><Principal><UserId>S-1-5-21-7</UserId></Principal></Principals><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>wscript.exe</Command><Arguments>//B //Nologo "C:\Tools\OpenRGB\automation\Start-AtLogon.vbs"</Arguments></Exec></Actions></Task>""";
+        const string script = "\"C:\\Tools\\OpenRGB\\automation\\Start-AtLogon.vbs\"", exec = "<Command>wscript.exe</Command>";
+        bool Starts(string xml) => AmbientStartTask.Starts(xml, "c:\\tools\\openrgb\\app", ["S-1-5-21-7", "pc\\ME", "me"]);
+        string plain = task.Replace(exec, "<Command>\"C:\\Tools\\OpenRGB\\app\\OpenRGB.exe\"</Command>").Replace("//B //Nologo " + script, "--startminimized");
+        check(Starts(task) && Starts(plain) && Starts(task.Replace("<UserId>PC\\me</UserId>", "")), "AMB-32 the start task is the one that starts the light program itself at the user's sign-in");
+        string[] others =
+        [
+            task.Replace("Logon", "Time"), task.Replace("<LogonTrigger><Enabled>true", "<LogonTrigger><Enabled>false"), task.Replace("PC\\me", "PC\\other"), task.Replace("S-1-5-21-7", "S-1-5-18"),
+            task.Replace("automation\\Start-AtLogon.vbs", "backup\\copy.vbs"), task.Replace(script, script + " " + script), task.Replace(exec, "<Command>robocopy.exe</Command>"),
+            task.Replace("</Exec>", "</Exec><Exec><Command>other.exe</Command></Exec>"), "<Task",
+        ];
+        check(!others.Any(Starts), "AMB-32 a task that only names the program's folder, does something more, or is another user's is not taken for it");
+        check(AmbientStartTask.Definition(task) == AmbientStartTask.Definition(task.Replace("<Settings><Enabled>true", "<Settings><Enabled>false")) && AmbientStartTask.Definition(task) != AmbientStartTask.Definition(task.Replace("//B", "//I")),
+            "AMB-32 a task that was replaced under its name is another one; switched off it is the same");
         check(AmbientEngine.ImportError("""{"lights":4}""") == null && AmbientEngine.ImportError("""{"error":"a lamp does not answer"}""") == "A lamp does not answer." && AmbientEngine.ImportError("") != null && AmbientEngine.ImportError("{}") != null,
             "AMB-31 what the import says is read, and silence is no success");
 
@@ -60,19 +74,33 @@ public partial class MainWindow
         async Task<string> Failing(string step)
         {
             steps.Fails = step;
+            steps.Ended = false;
             await part.OverAsync(import: true);
             steps.Fails = "";
             return steps.Take();
         }
         string note = Path.Combine(AmbientEngine.Folder, "before.json");
+        steps.Noted = () => File.Exists(note);
         try
         {
             await part.OfferAsync(running);
             bool Offers(UIElement one) => one.Visibility == Visibility.Visible;
             check(part.Offered && Offers(part.OverForVerification) && !Offers(part.BoxForVerification) && !Offers(part.BackForVerification), "AMB-32 while the OpenRGB light program runs, the change-over is offered in place of the switch");
             string first = await Failing("task off"), second = await Failing("end 7"), third = await Failing("import old"), fourth = await Failing("engine on");
-            check((first, second, third, fourth) == ("task off", "task off, end 7, task on", "task off, end 7, import old, task on, start", "task off, end 7, import old, engine on, engine off, task on, start")
+            check((first, second, third, fourth) == ("task off, task on", "task off, end 7, task on", "task off, end 7, import old, task on, start", "task off, end 7, import old, engine on, engine off, task on, start")
                 && part.SaidForVerification == "Not now." && !ThermalsSettings.Read().Ambient && !File.Exists(note), $"AMB-32 when a step fails everything is as before, and why is said: {first}; {second}; {third}; {fourth}");
+
+            // putting back fails too: each other step is still done, and the way back stays
+            string stuck = await Failing("engine on|engine off");
+            bool kept = File.Exists(note) && part.SaidForVerification?.Contains("Not everything could be put back") == true;
+            await part.OfferAsync(null);
+            check(stuck == "task off, end 7, import old, engine on, engine off, task on" && kept && Offers(part.BackForVerification), "AMB-32 when putting back fails as well, the rest is put back, no second program begins, and the way back stays: " + stuck);
+            await part.OfferAsync(running);
+            stuck = await Failing("import old|task on");
+            check(stuck == "task off, end 7, import old, task on, start" && File.Exists(note), "AMB-32 a task that cannot be switched on again does not keep the old program from starting: " + stuck);
+            ThermalsSettings.Set(ThermalsSettings.AmbientKey, false);
+            File.Delete(note);
+            await part.OfferAsync(running);
 
             RenderThemeCaptures(part, 560, 110, "settings-ambient-over");
             check(Whole(part.OverForVerification), "AMB-32 the caption of the change-over is shown whole");
@@ -89,6 +117,13 @@ public partial class MainWindow
             await part.OfferAsync(null);
             RenderThemeCaptures(part, 560, 110, "settings-ambient-back");
             check(Whole(part.BackForVerification), "AMB-32 the caption of the way back is shown whole");
+            steps.Fails = "start";
+            AmbientClick(part.BackForVerification);
+            bool stays = await AmbientUntil(() => part.IsEnabled && part.SaidForVerification != null);
+            string returned = steps.Take();
+            steps.Fails = "";
+            check(stays && returned == "engine off, task on, start, task off, engine on" && ThermalsSettings.Read().Ambient && File.Exists(note), "AMB-32 when the old program cannot be started, the lights go on as they were and the way back stays: " + returned);
+            await part.OfferAsync(null);
             AmbientClick(part.BackForVerification);
             bool back = await AmbientUntil(() => part.IsEnabled && !ThermalsSettings.Read().Ambient && !File.Exists(note));
             done = steps.Take();

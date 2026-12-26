@@ -10,6 +10,7 @@ use crate::{
     events::Signals,
     eyes::Eyes,
     gamma::{Displays, Gamma},
+    import,
     lights::Family,
     log::Log,
     outside::Outside,
@@ -21,18 +22,20 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     any::Any,
+    fs::{self, File},
     io,
+    os::windows::fs::OpenOptionsExt,
     path::Path,
     ptr::null,
     sync::Arc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_TIMEOUT},
+    Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SHARING_VIOLATION, HANDLE, WAIT_TIMEOUT},
     System::Threading::{CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, INFINITE},
 };
 
-/// How often to look whether the other light program still runs.
+/// How often to look whether the one that has the lights still runs.
 const LOOK: Duration = Duration::from_secs(1);
 
 /// Names in the user's session that Pathweft's helper knows too (`Ambient/AmbientEngine.cs`).
@@ -43,13 +46,17 @@ pub struct Names {
     end: String,
     /// Set by it when the shortcut for the page was pressed.
     page: String,
+    /// Set by it while it needs the laptop's keyboard and Pathweft's helper has not said that it is free.
+    keyboard: String,
+    /// There from before it touches anything until everything is let go of.
+    active: String,
 }
 
 impl Names {
     /// `tag`: for copies of tests; empty for the real one.
     pub fn of(tag: &str) -> Self {
         let name = |what: &str| format!(r"Local\Pathweft-Lights-{what}{tag}");
-        Self { single: name("Single"), end: name("End"), page: name("Page") }
+        Self { single: name("Single"), end: name("End"), page: name("Page"), keyboard: name("Keyboard"), active: name("Active") }
     }
 }
 
@@ -73,6 +80,8 @@ pub enum Ended {
     Orderly,
     /// Another copy runs already.
     Second,
+    /// It was started with the rights of an administrator, which it never uses.
+    Elevated,
 }
 
 struct Handle(HANDLE);
@@ -124,26 +133,42 @@ fn signal(name: &str) -> io::Result<Handle> {
     made(unsafe { CreateEventW(null(), 0, 0, wide(name).as_ptr()) })
 }
 
+/// The lights and the screen belong to one engine of the user, also when he is signed in twice. `None`: another session has them.
+fn take(folder: &Path) -> io::Result<Option<File>> {
+    fs::create_dir_all(folder)?;
+    match File::options().write(true).create(true).truncate(false).share_mode(0).open(folder.join("lights.lock")) {
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
 /// The thread this is called on becomes the lights' own. `make` is called on it, once this is known to be the only copy.
-/// AMB-32: while `rival` says that the other light program runs, nothing is made or touched, and no page is answered.
+/// AMB-32: while `rival` says that the other light program runs, nothing is made or touched, and no page is answered; so also while
+/// another session of the user has the lights.
 pub fn run(
     folder: &Path,
     names: &Names,
+    elevated: bool,
     mut rival: impl FnMut() -> bool,
     mut make: impl FnMut(&Arc<Signals>, &Arc<Log>) -> io::Result<World>,
 ) -> io::Result<Ended> {
+    if elevated {
+        return Ok(Ended::Elevated);
+    }
     let Some(_single) = single(&names.single)? else { return Ok(Ended::Second) };
-    let (end, page) = (signal(&names.end)?, Arc::new(signal(&names.page)?));
+    let (end, page, keyboard) = (signal(&names.end)?, Arc::new(signal(&names.page)?), Arc::new(signal(&names.keyboard)?));
     let log = Arc::new(Log::new(folder.join("logs").join("lights.jsonl")));
     log.write("engine_start", json!({"version": env!("CARGO_PKG_VERSION")}));
     let done = loop {
-        if rival() {
-            log.write("engine_waits", json!({"for": RIVAL}));
-            if waits(&end, &mut rival) {
-                break Ok(());
-            }
-        }
-        match go(folder, (&end, &page), &Arc::new(Signals::default()), &log, &mut make) {
+        let _lock = match wait(folder, &end, &mut rival, &log) {
+            Ok(Some(lock)) => lock,
+            other => break other.map(drop),
+        };
+        let _active = match signal(&names.active) {
+            Ok(active) => active,
+            Err(e) => break Err(e),
+        };
+        match go(folder, (&end, &page, &keyboard), &Arc::new(Signals::default()), &log, &mut make) {
             Ok(true) => log.write("engine_gives_way", json!({})),
             other => break other.map(drop),
         }
@@ -152,20 +177,31 @@ pub fn run(
     done.map(|()| Ended::Orderly)
 }
 
-/// Until the other program has ended. True: this one is to end.
-fn waits(end: &Handle, rival: &mut impl FnMut() -> bool) -> bool {
-    while rival() {
+/// Until the lights are free; they are ours as long as the file is open. `None`: this one is to end.
+fn wait(folder: &Path, end: &Handle, rival: &mut impl FnMut() -> bool, log: &Log) -> io::Result<Option<File>> {
+    let mut told = "";
+    loop {
+        let by = if rival() {
+            RIVAL
+        } else if let Some(lock) = take(folder)? {
+            return Ok(Some(lock));
+        } else {
+            "another session"
+        };
+        if by != told {
+            log.write("engine_waits", json!({"for": by}));
+            told = by;
+        }
         if end.is_set_within(LOOK) {
-            return true;
+            return Ok(None);
         }
     }
-    false
 }
 
-/// Does `what` as the only copy; `None`: one runs.
-pub fn alone<T>(names: &Names, what: impl FnOnce() -> T) -> io::Result<Option<T>> {
-    let single = single(&names.single)?;
-    Ok(single.map(|_single| what()))
+/// Does `what` as the only copy; `None`: one runs, here or in another session of the user.
+pub fn alone<T>(folder: &Path, names: &Names, what: impl FnOnce() -> T) -> io::Result<Option<T>> {
+    let Some(_single) = single(&names.single)? else { return Ok(None) };
+    Ok(take(folder)?.map(|_lock| what()))
 }
 
 /// Tells the listening thread that everything is over, also after an error: Windows may be waiting for it.
@@ -180,7 +216,7 @@ impl Drop for Over<'_> {
 /// True: it has given way to the other light program.
 fn go(
     folder: &Path,
-    (end, page): (&Handle, &Arc<Handle>),
+    (end, page, keyboard): (&Handle, &Arc<Handle>, &Arc<Handle>),
     signals: &Arc<Signals>,
     log: &Arc<Log>,
     make: &mut impl FnMut(&Arc<Signals>, &Arc<Log>) -> io::Result<World>,
@@ -188,7 +224,7 @@ fn go(
     let World { eyes, camera, displays, power, zone, outside, mut lights, network, listening: _listening } = make(signals, log)?;
     let _over = Over(signals); // dropped before `_listening`
     let mut gamma = Gamma::new(displays, folder.join("displays.json"));
-    let store = Store::open(folder.join("lights.json")).inspect_err(|_| gamma.put_back())?;
+    let store = import::settle(folder).and_then(|()| Store::open(folder.join("lights.json"))).inspect_err(|_| gamma.put_back())?;
     let now = Now { ms: clock::now(), at: Instant::now() };
     let screen = Screen::new(&store, gamma, zone, now)?;
     let awake = Awake::new(&store, power)?;
@@ -196,9 +232,9 @@ fn go(
 
     let parts = engine::Parts { signals: signals.clone(), eyes, camera, gate: Gate::open(folder.join("rest.json")), log: log.clone() };
     let mut engine = Engine::new(parts, Settings::default(), Vec::new(), now.at);
-    let page = page.clone();
-    let show = Box::new(move || page.set());
-    let parts = control::Parts { signals: signals.clone(), log: log.clone(), store, screen, awake, outside, families: lights, network, folder: folder.to_owned(), error, show };
+    let (page, keyboard) = (page.clone(), keyboard.clone());
+    let (show, claim) = (Box::new(move || page.set()), Box::new(move || keyboard.set()));
+    let parts = control::Parts { signals: signals.clone(), log: log.clone(), store, screen, awake, outside, families: lights, network, folder: folder.to_owned(), error, show, claim };
     let (mut house, desk) = House::new(parts, &mut engine)?;
     let handler: Handler = Arc::new(move |_, request| if request.is_null() { Ok(Value::Null) } else { desk.ask(request) });
     let pipe = Pipe::open(folder, handler)?;

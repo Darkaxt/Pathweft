@@ -244,9 +244,12 @@ public partial class MainWindow
             $"LN-14 screen frames send D0 start once and A1 with key colours and RGB average on extra lights: starts={starts} {bitmap}");
 
         // AMB-22: while the light engine drives the keyboard, the service lets go of it at once and asks for no colours.
+        bool held = (await t.Ask("lights_screen")).GetProperty("keyboard_held").GetBoolean();
         int letMark = t.Log.Length;
         var left = await t.Ask("lights_screen", new { keyboard = false });
         bool letGo = await UntilTrue(() => Task.FromResult(t.Log[letMark..].Contains("hid 07D0C0030202")), 1500);
+        bool told = await UntilTrue(async () => !(await t.Ask("lights_screen", new { keyboard = false })).GetProperty("keyboard_held").GetBoolean(), 1500);
+        check(held && told, "AMB-22 the service says that it holds the keyboard while it shows the screen, and that it does not once it has let go");
         await t.Ask("lights_screen", new { keyboard = false, columns = 2, rows = 1, colours = Convert.ToBase64String(frame) });
         await Task.Delay(300);
         bool quiet = !t.Log[letMark..].Any(l => l.StartsWith("hid 07A1", StringComparison.Ordinal));

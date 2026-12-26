@@ -20,7 +20,7 @@ internal sealed class AmbientSwitch : StackPanel
     readonly Button over = Command("Change over from the OpenRGB light program"), back = Command("Back to the OpenRGB light program");
     readonly Action changed;
     AmbientOld old;
-    string before;
+    AmbientTask before;
     bool busy;
 
     internal bool Offered => Visibility == Visibility.Visible;
@@ -101,13 +101,24 @@ internal sealed class AmbientSwitch : StackPanel
     {
         if (on)
         {
-            var follow = (await AmbientEngine.ThereAsync().ConfigureAwait(false))?.Follow ?? [];
+            RefuseAdministrator();
+            if (await AmbientEngine.ThereAsync().ConfigureAwait(false) is not { Follow: var follow }) throw new InvalidOperationException("The light engine did not say which lights are there. Nothing was changed.");
             await AmbientOwner.TakeAsync(lamp => follow.Contains((lamp.Vendor, lamp.Kind)), follow.Length > 0).ConfigureAwait(false);
         }
         ThermalsSettings.Set(ThermalsSettings.AmbientKey, on);
         if (Settings.Profile == null) // a test profile never registers the helper
-            try { await Agent.ApplyAsync(Environment.ProcessPath).ConfigureAwait(false); }
+            try
+            {
+                await Agent.ApplyAsync(Environment.ProcessPath).ConfigureAwait(false);
+                if (on) await AmbientEngine.StartedAsync().ConfigureAwait(false);
+            }
             catch { ThermalsSettings.Set(ThermalsSettings.AmbientKey, !on); throw; }
+    }
+
+    /// AMB-10: the helper it would start, and so the engine, would have the rights of an administrator.
+    internal static void RefuseAdministrator()
+    {
+        if (Environment.IsPrivilegedProcess) throw new InvalidOperationException("Pathweft runs as administrator, and the light engine never does. Start Pathweft as usual for this.");
     }
 
     async Task SetAsync(bool on)

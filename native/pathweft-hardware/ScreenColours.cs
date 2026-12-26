@@ -15,6 +15,8 @@ internal interface IScreenLights
     bool ScreenBoost => false;
     /// AMB-22: the keyboard is left out while Pathweft's light engine drives it.
     bool IsKeyboard => false;
+    /// AMB-22: colours are shown, on their way, or being ended: nobody else may write to it yet.
+    bool ScreenHeld => false;
     /// Three bytes (red, green, blue) per position, row by row from the top left. Newer colours replace ones not shown yet.
     void ScreenFrame(int columns, int rows, byte[] colours);
     /// No more colours come: the device gets its own effect back.
@@ -62,7 +64,7 @@ internal sealed class ScreenColours : IDisposable
                 last = Stopwatch.GetTimestamp();
             }
         }
-        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows, boost = lights.Any(l => Mine(l) && l.ScreenWanted != null && l.ScreenBoost) } : null };
+        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows, boost = lights.Any(l => Mine(l) && l.ScreenWanted != null && l.ScreenBoost) } : null, keyboard_held = lights.Any(l => l.IsKeyboard && l.ScreenHeld) };
     }
 
     /// Each request says it anew, so a sender that ends leaves nothing behind.

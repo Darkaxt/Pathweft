@@ -37,9 +37,10 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
 
     /// The answer's result, or null when the light program is not running. A refusal, or an answer that did not come, throws
     /// InvalidOperationException with words for the user.
-    internal async Task<JsonNode> AskAsync(JsonObject request)
+    /// only: this light program and no other that may have taken its place meanwhile.
+    internal async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null)
     {
-        var at = await Task.Run(find).ConfigureAwait(false);
+        var at = only ?? await Task.Run(find).ConfigureAwait(false);
         Running = at != null;
         if (at == null) return null;
         long id = Interlocked.Increment(ref next);
@@ -85,8 +86,15 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
 
     internal static string Sentence(string text) => char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' ? "" : ".");
 
+    /// For what was chosen while looking at this light program's state.
+    internal static AmbientClient For(AmbientEndpoint at) => at == null ? Shared : new(() => at);
+
     internal async Task<AmbientState> StateAsync()
-        => await AskAsync(new() { ["command"] = "snapshot" }).ConfigureAwait(false) is { } root ? AmbientState.Parse(root) : null;
+    {
+        var at = await Task.Run(find).ConfigureAwait(false);
+        if (at == null) { Running = false; return null; }
+        return await AskAsync(new() { ["command"] = "snapshot" }, at).ConfigureAwait(false) is { } root ? AmbientState.Parse(root) with { At = at } : null;
+    }
 
     /// device null: all lights.
     internal async Task<AmbientLevels> LevelAsync(string device, int level)
@@ -142,8 +150,8 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
     });
 
     /// AMB-26: the light map a page has edited, begun on the map `from`. The settings go back as they are now; a map that was
-    /// changed elsewhere since then is not overwritten.
-    internal Task SaveMapAsync(JsonNode from, JsonArray layout) => SaveWithAsync(async state =>
+    /// changed elsewhere since then is not overwritten. The answer is the state with the saved map.
+    internal Task<JsonNode> SaveMapAsync(JsonNode from, JsonArray layout) => SaveWithAsync(async state =>
     {
         if (!JsonNode.DeepEquals(state.Layout, from)) throw new InvalidOperationException("The light map was changed elsewhere. Discard your changes to see it.");
         await AmbientOwner.TakeAsync(state, layout.Where(l => l.Yes("enabled", true)).Select(l => l.Text("id")).Where(id => !state.Follows(id))).ConfigureAwait(false);
@@ -159,6 +167,9 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
         light["enabled"] = on;
         return new() { ["command"] = "save", ["revision"] = state.Revision, ["settings"] = state.Settings.DeepClone(), ["layout"] = layout };
     }, needed: true);
+
+    /// Pathweft's own effect takes a light that does not follow the screen: an effect chosen for it here is forgotten.
+    internal Task LetGoAsync(string device) => AskAsync(new() { ["command"] = "hardware", ["action"] = "let_go", ["device"] = device });
 
     /// What a light can show by itself. Asked again and again, it stays open for that; an effect is shown at once.
     internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null)
@@ -194,7 +205,8 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
 
     Task SaveAsync(Func<AmbientState, JsonObject> make, bool needed = false) => SaveWithAsync(state => Task.FromResult(make(state)), needed);
 
-    async Task SaveWithAsync(Func<AmbientState, Task<JsonObject>> make, bool needed)
+    /// Read, changed and written with one and the same light program. Null: none runs, and it was not needed.
+    async Task<JsonNode> SaveWithAsync(Func<AmbientState, Task<JsonObject>> make, bool needed)
     {
         await saving.WaitAsync().ConfigureAwait(false);
         try
@@ -204,9 +216,9 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
                 if (await StateAsync().ConfigureAwait(false) is not { } state)
                 {
                     if (needed) throw new InvalidOperationException(NotAnswering); // the draft must not look saved
-                    return;
+                    return null;
                 }
-                try { await AskAsync(await make(state).ConfigureAwait(false)).ConfigureAwait(false); return; }
+                try { return await AskAsync(await make(state).ConfigureAwait(false), state.At).ConfigureAwait(false) ?? throw new InvalidOperationException(NotAnswering); }
                 catch (InvalidOperationException error) when (attempt == 0 && error.Message.Contains("changed in another", StringComparison.OrdinalIgnoreCase)) { }
             }
         }

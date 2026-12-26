@@ -233,6 +233,10 @@ public partial class MainWindow
             WholePagePicture(settings, "settings-ambient-switch");
             AmbientTick(part.BoxForVerification);
             check(await AmbientUntil(() => part.SaidForVerification != null && part.BoxForVerification.IsEnabled) && part.BoxForVerification.IsChecked == false && !ThermalsSettings.Read().Ambient, "AMB-22 the engine is not switched on while Pathweft's own effect does not let go: " + part.SaidForVerification);
+            var known = there; there = null;
+            AmbientTick(part.BoxForVerification);
+            check(await AmbientUntil(() => part.SaidForVerification?.Contains("did not say") == true && part.BoxForVerification.IsEnabled) && !ThermalsSettings.Read().Ambient, "AMB-22 when the engine cannot say which lights it would take, it is not switched on");
+            there = known;
             lets = true;
             AmbientTick(part.BoxForVerification);
             bool begun = await AmbientUntil(() => ThermalsSettings.Read().Ambient && part.BoxForVerification.IsEnabled);

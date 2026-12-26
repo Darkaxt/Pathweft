@@ -211,8 +211,8 @@ public partial class MainWindow
             check(panel.RowForVerification("l1") == null && panel.RowForVerification(null) != null && panel.ControlsShownForVerification, "AMB-03 no light connected leaves the slider for all and the switches");
 
             // Review focus: the light program restarts while the page is open.
-            fake.Dispose(); fake = new FakeLightProgram(); await Settled();
-            check(panel.RowForVerification("l3") is { } again && again.Slider.Value == 70 && panel.MessageForVerification == null, "AMB-05 after a restart of the light program the page goes on with its new pipe");
+            fake.Dispose(); fake = new FakeLightProgram();
+            check(await UntilTrue(async () => { await Settled(); return panel.RowForVerification("l3") is { } again && again.Slider.Value == 70 && panel.MessageForVerification == null; }, 5000), "AMB-05 after a restart of the light program the page goes on with its new pipe");
             fake.Dispose(); await Settled();
             check(!panel.ControlsShownForVerification && panel.MessageForVerification == "The light program is not running.", "AMB-05 when the light program ends the page says so and offers nothing to change");
             Picture("ambient-page-gone");

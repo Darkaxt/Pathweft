@@ -64,6 +64,9 @@ internal sealed class AmbientMap
     readonly HashSet<(int Light, int Group)> picked = [];
     (MapLight[] Before, MapArea[] Areas, MapArea Box)? drag;
 
+    /// What was given to the engine to save, until its answer is known.
+    (MapLight[] Map, JsonNode Layout)? sent;
+
     internal IReadOnlyList<MapLight> Lights => now;
     /// The map this draft was begun on, as it was read.
     internal JsonNode Base { get; private set; }
@@ -81,11 +84,13 @@ internal sealed class AmbientMap
         var layout = snapshot.At("layout") ?? new JsonArray();
         // other settings change the revision too; only another map matters here
         if (!discard && Base != null && JsonNode.DeepEquals(layout, Base)) return true;
+        // a save whose answer was lost did arrive
+        if (!discard && sent is { } given && JsonNode.DeepEquals(layout, given.Layout)) { Accept(snapshot); return true; }
         if (Changed && !discard) return false;
         saved = now = Read(layout);
         standard = Read(snapshot.At("default_layout"));
         Base = layout.DeepClone();
-        undo.Clear(); redo.Clear(); drag = null;
+        undo.Clear(); redo.Clear(); drag = null; sent = null;
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
         if (picked.Count == 0 && now.Length > 0) picked.Add((0, -1));
         Led = -1;
@@ -96,6 +101,33 @@ internal sealed class AmbientMap
     static MapLight[] Read(JsonNode layout) => [.. (layout as JsonArray ?? []).OfType<JsonObject>().Select(MapLight.Read)];
 
     internal JsonArray Write() => new([.. now.Select(l => (JsonNode)l.Write())]);
+
+    /// The map to save. What is changed after this is a new draft.
+    internal JsonArray Send()
+    {
+        var layout = Write();
+        sent = (now, layout.DeepClone());
+        return layout;
+    }
+
+    /// The engine has saved what was sent. Newer changes stay, with the way back.
+    internal void Accept(JsonNode snapshot)
+    {
+        if (sent is not { } given) return;
+        if (drag == null && ReferenceEquals(now, given.Map)) { Load(snapshot.At("layout") == null ? new JsonObject { ["layout"] = given.Layout.DeepClone() } : snapshot, discard: true); return; }
+        sent = null;
+        saved = given.Map;
+        Base = (snapshot.At("layout") ?? given.Layout).DeepClone();
+        Edited?.Invoke();
+    }
+
+    /// Back to the map as it was last read or saved.
+    internal void Discard()
+    {
+        now = saved;
+        undo.Clear(); redo.Clear(); drag = null; sent = null;
+        Edited?.Invoke();
+    }
 
     // ---- what is picked
 

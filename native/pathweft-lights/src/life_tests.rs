@@ -65,6 +65,17 @@ impl Outside for Rival {
     }
 }
 
+/// Something that takes its time at the end, while there is this file.
+struct Slow(PathBuf);
+
+impl Drop for Slow {
+    fn drop(&mut self) {
+        while self.0.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 struct Asleep;
 
 impl Power for Asleep {
@@ -82,8 +93,16 @@ fn names(folder: &Path) -> Names {
 fn child() {
     let Some(folder) = std::env::var_os(FOLDER).map(PathBuf::from) else { return };
     let rival = folder.join("rival");
-    let ended = run(&folder, &names(&folder), || rival.exists(), |_, _| {
+    let ended = run(&folder, &names(&folder), false, || rival.exists(), |_, _| {
         let (told, there, world) = (Told::default(), Arc::new(AtomicBool::new(true)), desktop());
+        let mut lights = vec![
+            pretend("ring", Plan::govee("H6609", 20), &told, &there),
+            pretend("strip", Plan::strip("Strip", 48), &told, &there),
+            pretend("mouse", Plan::mouse(8), &told, &there),
+        ];
+        if folder.join("keyboard").exists() {
+            lights.push(Family { shared: true, ..pretend("keyboard", Plan::strip("Keyboard", 3), &told, &there) });
+        }
         Ok(World {
             eyes: Box::new(FakeEyes(world.clone())),
             camera: Box::new(FakeCamera(world)),
@@ -91,13 +110,9 @@ fn child() {
             power: Box::new(Asleep),
             zone: Box::new(Ahead(1.0)),
             outside: Box::new(Rival(rival.clone())),
-            lights: vec![
-                pretend("ring", Plan::govee("H6609", 20), &told, &there),
-                pretend("strip", Plan::strip("Strip", 48), &told, &there),
-                pretend("mouse", Plan::mouse(8), &told, &there),
-            ],
+            lights,
             network: Arc::new(network::Nowhere),
-            listening: Vec::new(),
+            listening: vec![Box::new(Slow(folder.join("slow")))],
         })
     });
     println!("child: {ended:?}");
@@ -180,7 +195,7 @@ fn it_touches_nothing_while_the_other_light_program_runs() {
     until("that it waits", || log().contains("engine_waits").then_some(()));
     assert!(!record.exists() && display.blue().is_none(), "no page is answered and no display is changed");
     assert!(said(start(folder)).contains("Ok(Second)"));
-    assert!(alone(&names(folder), || ()).unwrap().is_none(), "nothing is taken over meanwhile");
+    assert!(alone(folder, &names(folder), || ()).unwrap().is_none(), "nothing is taken over meanwhile");
 
     fs::remove_file(&rival).unwrap();
     until("its turn", || (record.exists() && is_warm()).then_some(()));
@@ -191,7 +206,36 @@ fn it_touches_nothing_while_the_other_light_program_runs() {
     signal(&names(folder).end).unwrap().set();
     let child = said(child);
     assert!(child.contains("child: Ok(Orderly)"), "{child}");
-    assert_eq!(alone(&names(folder), || 7).unwrap(), Some(7));
+    assert_eq!(alone(folder, &names(folder), || 7).unwrap(), Some(7));
+}
+
+#[test]
+fn of_two_sessions_of_the_user_only_one_has_the_lights() {
+    let scratch = Scratch::new("life-session");
+    let folder = &scratch.0;
+    let log = || fs::read_to_string(folder.join("logs").join("lights.jsonl")).unwrap_or_default();
+    // the other session's names are its own, so only the file tells
+    let other = take(folder).unwrap();
+    assert!(other.is_some() && take(folder).unwrap().is_none());
+    assert!(alone(folder, &names(folder), || ()).unwrap().is_none());
+    let child = start(folder);
+    until("that it waits", || log().contains("another session").then_some(()));
+    assert!(!folder.join(RECORD).exists() && !folder.join("display").exists());
+    drop(other);
+    until("its turn", || folder.join(RECORD).exists().then_some(()));
+    assert!(take(folder).unwrap().is_none());
+    signal(&names(folder).end).unwrap().set();
+    let child = said(child);
+    assert!(child.contains("child: Ok(Orderly)") && take(folder).unwrap().is_some(), "{child}");
+}
+
+#[test]
+fn as_administrator_it_reaches_nothing() {
+    let scratch = Scratch::new("life-elevated");
+    let ended = run(&scratch.0, &names(&scratch.0), true, || panic!("it looks for the other program"), |_, _| panic!("it touches the PC"));
+    assert_eq!(ended.unwrap(), Ended::Elevated);
+    assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
+    crate::token::is_elevated().unwrap();
 }
 
 #[test]

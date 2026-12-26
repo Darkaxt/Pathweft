@@ -25,7 +25,11 @@ internal sealed class LightScreen : IDisposable
     readonly Func<bool> displayOn;
     readonly NetworkClient pipe;
     readonly Thread worker;
-    bool keyboardTaken; // AMB-22: the light engine drives the keyboard; owned by the worker
+    // AMB-22: the light engine has the keyboard, or was promised it. A request is sent under the lock, so none that still has colours for
+    // the keyboard is under way after a promise.
+    static readonly object turn = new();
+    static bool keyboardTaken;
+    static int promises;
 
     internal LightScreen(Func<object, CancellationToken, Task<JsonElement?>> send = null, Func<int, int, byte[]> read = null, Func<bool> displayOn = null)
     {
@@ -87,12 +91,32 @@ internal sealed class LightScreen : IDisposable
         return false;
     }
 
+    /// True when neither the service nor a request of ours writes to the laptop's keyboard any more.
+    internal static async Task<bool> LeaveKeyboardAsync(CancellationToken cancel)
+    {
+        await Task.Run(() => { lock (turn) { keyboardTaken = true; promises++; } }, cancel).ConfigureAwait(false);
+        try
+        {
+            return await LaptopClient.Pipe.RequestAsync("lights_screen", new { keyboard = false }, cancel).ConfigureAwait(false) is { } answer
+                ? !answer.TryGetProperty("keyboard_held", out var held) || held.ValueKind != JsonValueKind.True : LampsClient.NoService();
+        }
+        catch (InvalidOperationException error) when (error.Message == LampsClient.NoSuchPart) { return true; }
+    }
+
+    static int Promises { get { lock (turn) return promises; } }
+
+    /// What the engine has said. That it does not have the keyboard counts only when it was asked after the last promise.
+    static void Heard(bool? taken, int asked)
+    {
+        lock (turn) if (taken is { } now && (now || asked == promises)) keyboardTaken = now;
+    }
+
     void Run()
     {
         var cancel = stop.Token;
         while (!cancel.IsCancellationRequested)
         {
-            if (pipe != null) keyboardTaken = Ambient.AmbientEngine.HasKeyboard(engine);
+            if (pipe != null) { int asked = Promises; Heard(Ambient.AmbientEngine.HasKeyboard(engine), asked); }
             Request wanted = displayOn() ? Send(null, null) : null;
             ThermalsSettings.Values strength = null;
             long readAt = 0;
@@ -126,9 +150,12 @@ internal sealed class LightScreen : IDisposable
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(5));
             string text = colours == null ? null : Convert.ToBase64String(colours);
-            object fields = text == null ? keyboardTaken ? new { keyboard = false } : null
-                : keyboardTaken ? new { keyboard = false, columns = of.Columns, rows = of.Rows, colours = text } : new { columns = of.Columns, rows = of.Rows, colours = text };
-            return send(fields, limit.Token).GetAwaiter().GetResult() is { } answer ? Parse(answer) : null;
+            lock (turn)
+            {
+                object fields = text == null ? keyboardTaken ? new { keyboard = false } : null
+                    : keyboardTaken ? new { keyboard = false, columns = of.Columns, rows = of.Rows, colours = text } : new { columns = of.Columns, rows = of.Rows, colours = text };
+                return send(fields, limit.Token).GetAwaiter().GetResult() is { } answer ? Parse(answer) : null;
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException) { return null; }
     }
@@ -176,9 +203,11 @@ internal sealed class LightScreen : IDisposable
     static readonly Ambient.AmbientClient engine = new(Ambient.AmbientEngine.Find);
 
     /// AMB-35: the light engine is the only reader of the screen while it runs.
-    byte[] ReadColours(int columns, int rows)
+    static byte[] ReadColours(int columns, int rows)
     {
-        var colours = Ambient.AmbientEngine.Grid(engine, columns, rows, out bool runs, out keyboardTaken);
+        int asked = Promises;
+        var colours = Ambient.AmbientEngine.Grid(engine, columns, rows, out bool runs, out var keyboard);
+        Heard(keyboard, asked);
         return runs ? colours : ReadScreen(columns, rows);
     }
 

@@ -34,7 +34,8 @@ internal sealed class AmbientMapTab : DockPanel
     string generation = "";
     string listed = "";
     int rangeFrom;
-    bool reading, saving, filling, drop;
+    bool reading, saving, filling;
+    int saves; // an answer that was asked for before a save says nothing about what is there after it
     string refused, unreachable, picture;
     bool elsewhere;
 
@@ -47,7 +48,7 @@ internal sealed class AmbientMapTab : DockPanel
         chosen.FontWeight = FontWeights.SemiBold;
 
         save = Command("Save", () => _ = SaveAsync(), "Save the light map");
-        discard = Command("Discard", () => { refused = null; _ = ReadAsync(discard: true); }, "Discard the changes to the light map");
+        discard = Command("Discard", () => { refused = null; map.Discard(); _ = ReadAsync(); }, "Discard the changes to the light map");
         drafts.Children.Add(discard); drafts.Children.Add(save);
 
         shown = [Shown("Selected lights", MapShown.Picked), Shown("Selected groups", MapShown.Groups), Shown("All", MapShown.All)];
@@ -213,6 +214,7 @@ internal sealed class AmbientMapTab : DockPanel
         for (int i = 0; i < shown.Length; i++) shown[i].Tag = canvas.Shown == (MapShown)i ? "on" : null;
         drafts.Visibility = map.Changed ? Visibility.Visible : Visibility.Collapsed;
         save.IsEnabled = !saving && !elsewhere;
+        discard.IsEnabled = !saving;
         if (wasChanged != map.Changed) { wasChanged = map.Changed; DraftChanged?.Invoke(); }
         ShowMessage();
     }
@@ -282,37 +284,29 @@ internal sealed class AmbientMapTab : DockPanel
     // ---- talking to the engine
 
     /// The state and the picture, when it is another one than the last.
-    async Task ReadAsync(bool discard = false)
+    async Task ReadAsync()
     {
-        drop |= discard; // also while an older question is still on its way
         if (reading || saving) return;
         reading = true;
         try
         {
-            do
-            {
-                bool dropping = drop;
-                var root = await client().AskAsync(new() { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation });
-                if (saving) return;
-                unreachable = root == null ? "The light program is not running." : null;
-                if (root == null) break;
-                bool again = drop && !dropping;
-                Show(root, dropping);
-                drop = again;
-            }
-            while (drop);
+            int asked = saves;
+            var root = await client().AskAsync(new() { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation });
+            if (asked != saves) return;
+            unreachable = root == null ? "The light program is not running." : null;
+            if (root != null) Show(root);
         }
         catch (InvalidOperationException error) { unreachable = error.Message; }
         finally { reading = false; }
         ShowMap();
     }
 
-    void Show(JsonNode root, bool discard)
+    void Show(JsonNode root)
     {
         there = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
-            elsewhere = !map.Load(root, discard);
+            elsewhere = !map.Load(root);
             depth = Math.Clamp(root.At("settings").Number("depth", 10) / 100, 0.01, 0.5);
             var colours = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
@@ -347,11 +341,12 @@ internal sealed class AmbientMapTab : DockPanel
     async Task SaveAsync()
     {
         if (saving || !map.Changed) return;
-        saving = true; refused = null;
+        saving = true; refused = null; saves++;
         ShowMap();
-        try { await client().SaveMapAsync(map.Base, map.Write()); }
+        try { map.Accept(await client().SaveMapAsync(map.Base, map.Send())); }
         catch (InvalidOperationException error) { refused = error.Message; }
-        finally { saving = false; }
-        await ReadAsync(discard: refused == null);
+        finally { saving = false; saves++; }
+        ShowMap();
+        await ReadAsync();
     }
 }

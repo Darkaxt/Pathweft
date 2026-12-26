@@ -158,14 +158,88 @@ fn a_light_pathweft_drives_too_is_waited_for() {
     let grid = |b: &mut Bench| b.ask(json!({"command": "grid", "columns": 1, "rows": 1})).unwrap()["keyboard"].clone();
     assert_eq!(grid(&mut b), false);
     b.house.lights.push(Held::new(Family { shared: true, ..playing("mouse", false, &b.told) }, None));
+    b.ask(json!({"command": "keyboard_free"})).unwrap(); // from before it was wanted
     (0..5).for_each(|_| b.step());
     assert_eq!((grid(&mut b), b.heard("mouse start")), (json!(true), 0));
     assert_eq!(b.ask(json!({"command": "grid"})).unwrap(), json!({"keyboard": true}));
-    b.house.lights[2].wanted = Instant::now().checked_sub(Duration::from_secs(1));
+    assert!(b.claims.load(SeqCst) >= 5, "asked for until it is free");
+    b.ask(json!({"command": "keyboard_free"})).unwrap();
     b.until("it is opened", |b| b.heard("mouse start") == 1);
+    let claims = b.claims.load(SeqCst);
+    (0..5).for_each(|_| b.step());
+    assert_eq!(b.claims.load(SeqCst), claims);
     b.follow(false);
     b.until("it is let go of", |b| b.house.lights[2].leaving.is_none() && b.house.lights[2].runner.is_none());
     assert_eq!(grid(&mut b), false);
+}
+
+/// Lets go only when it may.
+struct Slow(Pretend, Arc<AtomicBool>);
+
+impl Light for Slow {
+    fn led_count(&self) -> usize {
+        self.0.led_count()
+    }
+    fn plan(&self) -> Plan {
+        self.0.plan()
+    }
+    fn start(&mut self) -> io::Result<()> {
+        self.0.start()
+    }
+    fn show(&mut self, c: &[Rgb]) -> io::Result<()> {
+        self.0.show(c)
+    }
+    fn keep_alive(&mut self, c: &[Rgb]) -> io::Result<()> {
+        self.0.show(c)
+    }
+    fn release(&mut self) -> io::Result<()> {
+        while !self.1.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.0.release()
+    }
+}
+
+#[test]
+fn a_light_is_held_until_its_writer_has_ended() {
+    let mut b = Bench::joined("pages-slow");
+    let (told, may) = (b.told.clone(), Arc::new(AtomicBool::new(false)));
+    let gate = may.clone();
+    let open = move || -> Opener {
+        let (told, gate) = (told.clone(), gate.clone());
+        Box::new(move || Ok(Some(Box::new(Slow(Pretend("mouse".into(), Plan::mouse(8), told.clone()), gate.clone())))))
+    };
+    b.house.lights.push(Held::new(Family { open: Box::new(open), ..playing("mouse", false, &b.told) }, None));
+    b.until("the mouse is lit", |b| b.heard("mouse 90,80,70") == 1);
+    let held = |b: &mut Bench| b.see()["lights"][2]["held"].clone();
+    assert_eq!(held(&mut b), true);
+    assert!(b.ask(json!({"command": "hardware", "action": "let_go", "device": "mouse"})).is_err(), "it follows the screen");
+    b.follow(false);
+    assert_eq!(held(&mut b), true, "the answer comes before the light has been let go of");
+    for _ in 0..20 {
+        b.step();
+        assert_eq!((held(&mut b), b.heard("mouse release")), (json!(true), 0));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    may.store(true, SeqCst);
+    b.until("it is free", |b| b.see()["lights"][2]["held"] == false);
+    assert_eq!(b.heard("mouse release"), 1);
+    assert_eq!(b.see()["lights"][1]["held"], false, "one that was never there and is not in the map");
+}
+
+#[test]
+fn an_effect_the_light_shows_as_long_as_it_is_held_ends_for_pathwefts_own() {
+    let mut b = Bench::with("pages-let-go", true);
+    b.follow(false);
+    b.look();
+    b.until("it is opened", |b| b.look()["online"] == true);
+    b.choose("breathing").unwrap();
+    b.until("it is shown", |b| b.look()["busy"] == false);
+    assert_eq!(b.see()["lights"][2]["held"], true);
+    b.ask(json!({"command": "hardware", "action": "let_go", "device": "mouse"})).unwrap();
+    b.until("it is free", |b| b.see()["lights"][2]["held"] == false);
+    assert_eq!((b.heard("mouse release"), &b.see()["lights"][2]["effect"]), (2, &Value::Null));
+    assert!(b.scratch.store().get(PART).unwrap()["effects"].get("mouse").is_none(), "also at the next start");
 }
 
 struct Home(Told);

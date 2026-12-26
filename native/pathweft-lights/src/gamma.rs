@@ -6,12 +6,19 @@ use crate::{
     levels::Ramp,
 };
 use serde_json::{json, Map, Value};
-use std::{collections::BTreeMap, fs, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Windows takes 1000 (80 nits) to 6000 (480 nits).
 const WHITE: (f64, f64) = (1000.0, 6000.0);
 /// Drivers round a table by a few steps.
 const ROUNDING: u16 = 8;
+/// How long after the found tables could not be kept it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// A display as it was found.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +61,8 @@ pub struct Gamma {
     kept: BTreeMap<String, Kept>,
     /// The displays have to be listed again.
     stale: bool,
+    /// Not before this, because the found tables could not be kept.
+    wait: Option<Instant>,
     again: bool,
     turn: u16,
     last: Option<Tone>,
@@ -88,16 +97,16 @@ impl Gamma {
     pub fn new(displays: Box<dyn Displays>, file: PathBuf) -> Self {
         let saved: Option<Map<String, Value>> = fs::read(&file).ok().and_then(|data| serde_json::from_slice(&data).ok());
         let kept = saved.into_iter().flatten().filter_map(|(name, of)| Some((name, read(&of)?))).collect();
-        Self { displays, file, all: Vec::new(), kept, stale: true, again: true, turn: 0, last: None, valid: false, error: None }
+        Self { displays, file, all: Vec::new(), kept, stale: true, wait: None, again: true, turn: 0, last: None, valid: false, error: None }
     }
 
     /// Everything is set again, also when it seems to be right.
     pub fn refresh(&mut self) {
-        self.again = true;
+        (self.again, self.wait) = (true, None);
     }
 
     pub fn displays_changed(&mut self) {
-        self.stale = true;
+        (self.stale, self.wait) = (true, None);
     }
 
     pub fn count(&self) -> usize {
@@ -121,22 +130,25 @@ impl Gamma {
         self.all.iter().any(|d| d.name == name && d.valid).then_some(shown.brightness)
     }
 
-    fn save(&mut self) {
+    /// False: the file is as it was before, and nothing may be changed that it does not know.
+    fn save(&mut self) -> bool {
         let gone = self.kept.iter().map(|(name, k)| (name, &k.ramp, k.white));
         let here = self.all.iter().map(|d| (&d.name, &d.ramp, d.white));
         let all: Map<String, Value> =
             gone.chain(here).map(|(name, ramp, white)| (name.clone(), json!({"ramp": ramp.concat(), "white": white}))).collect();
         let done = serde_json::to_vec(&all).map_err(io::Error::from).and_then(|data| crate::replace(&self.file, &data));
-        if let Err(e) = done {
+        if let Err(e) = &done {
             self.error = Some(format!("the tables of the displays could not be kept: {e}"));
         }
+        done.is_ok()
     }
 
     /// Every display shows again what it showed without us.
     pub fn restore(&mut self) {
+        let any = !self.all.is_empty();
         for d in self.all.drain(..).filter(|d| d.owned) {
             let done = match d.white {
-                Some(white) => self.displays.set_white(&d.name, white).map(|_| ()),
+                Some(white) => self.displays.set_white(&d.name, white).and_then(|took| if took { Ok(()) } else { Err(io::ErrorKind::Unsupported.into()) }),
                 None => self.displays.set_ramp(&d.name, &d.ramp),
             };
             if let Err(e) = done {
@@ -145,8 +157,12 @@ impl Gamma {
                 self.error = Some(format!("a display could not be put back: {e}"));
             }
         }
-        if self.kept.is_empty() && self.file.exists() {
-            let _ = fs::remove_file(&self.file);
+        if self.kept.is_empty() {
+            if self.file.exists() {
+                let _ = fs::remove_file(&self.file);
+            }
+        } else if any {
+            self.save(); // those that are back are not in it any more
         }
         (self.stale, self.valid) = (true, false);
     }
@@ -154,7 +170,7 @@ impl Gamma {
     /// Puts back what a crash has left, when the warm screen is not wanted any more.
     pub fn put_back(&mut self) {
         if !self.kept.is_empty() {
-            self.list();
+            self.find(); // the file has their tables already
             for d in &mut self.all {
                 d.owned = true;
             }
@@ -170,12 +186,25 @@ impl Gamma {
         (self.valid, self.again) = (false, true);
     }
 
-    fn list(&mut self) {
+    /// False: the tables found could not be kept, so nothing may be changed. After a crash they could not be put back.
+    fn list(&mut self) -> bool {
+        let before = self.find();
+        if self.all.is_empty() || self.save() {
+            return true;
+        }
+        self.all.clear();
+        (self.kept, self.stale, self.wait) = (before, true, Some(Instant::now() + AGAIN));
+        false
+    }
+
+    /// Returns what was still to be put back before.
+    fn find(&mut self) -> BTreeMap<String, Kept> {
         // first put back, so that a dimmed table is never taken for the display's own
         self.restore();
         (self.stale, self.again) = (false, true);
         let (found, error) = self.displays.list();
         self.error = error.or(self.error.take());
+        let before = self.kept.clone();
         for f in found {
             let kept = self.kept.remove(&f.name);
             let ramp = kept.as_ref().map_or(f.ramp, |k| k.ramp);
@@ -192,9 +221,7 @@ impl Gamma {
                 valid: false,
             });
         }
-        if !self.all.is_empty() {
-            self.save();
-        }
+        before
     }
 
     pub fn apply(&mut self, tone: Tone) {
@@ -202,8 +229,8 @@ impl Gamma {
         if !self.stale && !self.again && self.last.as_ref().is_some_and(near) {
             return;
         }
-        if self.stale {
-            self.list();
+        if self.stale && (self.wait.is_some_and(|at| Instant::now() < at) || !self.list()) {
+            return;
         }
         if self.again {
             self.turn = (self.turn + 1) % 5;
@@ -229,8 +256,8 @@ impl Gamma {
     /// Windows does not tell when another program changes a table, so it is looked at from time to time, and set again only
     /// when it is another one.
     pub fn watch(&mut self) {
-        let mut moved = false;
-        for d in self.all.iter_mut().filter(|d| d.owned) {
+        let mut moved = Vec::new();
+        for (i, d) in self.all.iter_mut().enumerate().filter(|(_, d)| d.owned) {
             if let Some(white) = d.white {
                 let Some(now) = self.displays.white(&d.name) else { continue };
                 let brightness = self.last.map_or(1.0, |l| l.brightness);
@@ -240,7 +267,7 @@ impl Gamma {
                     // was moved, and that is the display's own brightness from now on
                     if now != white && brightness > 0.0 {
                         d.white = Some(white_for(now, 1.0 / brightness));
-                        moved = true;
+                        moved.push((i, white));
                     }
                 }
             } else if let Ok(now) = self.displays.ramp(&d.name) {
@@ -250,8 +277,11 @@ impl Gamma {
                 }
             }
         }
-        if moved {
-            self.save();
+        if !moved.is_empty() && !self.save() {
+            // what the file has stays the display's own
+            for (i, white) in moved {
+                self.all[i].white = Some(white);
+            }
         }
     }
 }

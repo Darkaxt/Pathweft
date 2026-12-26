@@ -12,8 +12,8 @@ internal sealed partial class LaptopControl : IScreenLights
     private long screenWantedAt;
     private int screenRefreshing, frameQueued;
     private (int Columns, int Rows, byte[] Colours)? pendingFrame;
-    // Owned by the control thread.
-    private bool screenRunning;
+    // Set by the control thread only.
+    private volatile bool screenRunning, screenSending;
     private int screenProfile;
 
     private string ScreenState
@@ -26,6 +26,9 @@ internal sealed partial class LaptopControl : IScreenLights
     }
 
     public bool IsKeyboard => true;
+
+    /// AMB-22: colours are shown, on their way, or being ended.
+    public bool ScreenHeld { get { lock (screenSync) return screenRunning || screenSending || pendingFrame != null; } }
 
     public (int Columns, int Rows)? ScreenWanted
     {
@@ -117,8 +120,9 @@ internal sealed partial class LaptopControl : IScreenLights
             frame = pendingFrame;
             pendingFrame = null;
             Interlocked.Exchange(ref frameQueued, 0);
+            screenSending = frame != null;
         }
-        if (frame is not { } f || stopped) return;
+        if (frame is not { } f || stopped) { screenSending = false; return; }
         try
         {
             Detect();
@@ -139,16 +143,17 @@ internal sealed partial class LaptopControl : IScreenLights
             screenRunning = false;
             lock (screenSync) screenWanted = null;
         }
+        finally { screenSending = false; }
     }
 
     private void StopScreenIfRunning(int? profile = null)
     {
         if (!screenRunning) return;
-        screenRunning = false;
         try
         {
             if (keyboard?.Kind == "keys") keyboard.ScreenStop(profile ?? keyboard.ActiveProfile());
         }
         catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException) { }
+        finally { screenRunning = false; }
     }
 }

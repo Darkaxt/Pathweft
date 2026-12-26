@@ -33,6 +33,16 @@ internal static class LampsClient
 
     internal static NetworkClient Pipe => LaptopClient.Pipe;
 
+    /// What the service answers when it has nothing that writes to lights on this PC.
+    internal const string NoSuchPart = "unknown op";
+
+    /// Whether there certainly is no hardware service; one that is only slow to answer still has its pipe.
+    internal static bool NoService()
+    {
+        try { return !System.IO.Directory.EnumerateFiles(@"\\.\pipe\").Any(name => name.EndsWith("\\" + Pipe.PipeName, StringComparison.OrdinalIgnoreCase)); }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { return false; }
+    }
+
     internal static async Task<LampsStatusInfo> StatusAsync(CancellationToken cancel)
         => await Pipe.RequestAsync("lamps_status", new { }, cancel).ConfigureAwait(false) is { } root ? LampsStatusInfo.Parse(root) : null;
 
@@ -72,7 +82,7 @@ internal static class LampsClient
     }
 }
 
-internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error, int Vendor = 0);
+internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error, int Vendor = 0, bool Held = false);
 
 internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness, int Speed, bool Smooth)
 {
@@ -92,7 +102,8 @@ internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness,
                     d.TryGetProperty("on", out var o) && o.ValueKind == JsonValueKind.True,
                     d.TryGetProperty("connected", out var c) && c.ValueKind == JsonValueKind.True,
                     d.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null,
-                    d.TryGetProperty("vendor", out var v) && v.TryGetInt32(out int vendor) ? vendor : 0));
+                    d.TryGetProperty("vendor", out var v) && v.TryGetInt32(out int vendor) ? vendor : 0,
+                    d.TryGetProperty("held", out var h) && h.ValueKind == JsonValueKind.True));
             }
         }
         int brightness = root.TryGetProperty("brightness", out var b) && b.TryGetInt32(out int bv) ? bv : 100;

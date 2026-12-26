@@ -1,13 +1,15 @@
 // AMB-22 (docs/AMBILIGHT.md): one writer per light. A light is driven either by the light engine or by Pathweft's own effects in the
 // hardware service, and the side that has it lets go before the other one begins. The laptop's keyboard needs nothing here when the
 // engine takes it: its effects are in the keyboard, and the engine waits until the service has stopped sending it the screen.
+using System.Diagnostics;
 using FileExplorer.Thermals;
 
 namespace FileExplorer.Ambient;
 
 internal static class AmbientOwner
 {
-    static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    internal static TimeSpan Patience = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan Look = TimeSpan.FromMilliseconds(100);
 
 #if DEBUG
     /// The checks' lamps in place of the hardware service's; switching one off is told to the second.
@@ -17,20 +19,32 @@ internal static class AmbientOwner
 
     internal static bool Same(LampDeviceInfo lamp, AmbientDevice light) => light.Vendor != 0 && lamp.Vendor == light.Vendor && lamp.Kind == light.Kind;
 
-    /// The Dynamic Lighting devices Pathweft sets now. No hardware service: nothing is set.
+    /// The Dynamic Lighting devices Pathweft sets now, for showing them. Not known: none.
     internal static async Task<LampDeviceInfo[]> LampsOnAsync()
     {
+        try { return [.. (await LampsAsync().ConfigureAwait(false)).Where(d => d.On)]; }
+        catch (InvalidOperationException) { return []; }
+    }
+
+    /// Those Pathweft sets, or still writes to. None only when that is certain; otherwise it is thrown in words.
+    static async Task<LampDeviceInfo[]> LampsAsync()
+    {
 #if DEBUG
-        if (LampsForVerification != null) return [.. LampsForVerification().Where(d => d.On)];
+        if (LampsForVerification != null) return [.. LampsForVerification().Where(d => d.On || d.Held)];
 #endif
         if (Settings.Profile != null) return [];
         try
         {
             using var cancel = new CancellationTokenSource(Patience);
-            return await LampsClient.StatusAsync(cancel.Token).ConfigureAwait(false) is { } lamps ? [.. lamps.Devices.Where(d => d.On)] : [];
+            if (await LampsClient.StatusAsync(cancel.Token).ConfigureAwait(false) is { } lamps) return [.. lamps.Devices.Where(d => d.On || d.Held)];
+            if (LampsClient.NoService()) return [];
         }
-        catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { return []; }
+        catch (InvalidOperationException error) when (error.Message == LampsClient.NoSuchPart) { return []; }
+        catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { throw new InvalidOperationException(Silent, error); }
+        throw new InvalidOperationException(Silent);
     }
+
+    const string Silent = "The hardware service did not say which lights have Pathweft's own effects. Try again in a moment.";
 
     /// Before lights begin to follow the screen. A refusal is thrown in words, and nothing begins.
     internal static Task TakeAsync(AmbientState state, IEnumerable<string> ids)
@@ -43,12 +57,16 @@ internal static class AmbientOwner
     {
         if (!any) return;
         bool taken = false;
-        foreach (var lamp in (await LampsOnAsync().ConfigureAwait(false)).Where(which))
+        foreach (var lamp in (await LampsAsync().ConfigureAwait(false)).Where(which))
         {
+            if (!lamp.On) continue;
             var answer = await OffAsync(lamp.Id).ConfigureAwait(false);
             if (!answer.Ok) throw new InvalidOperationException($"Pathweft's own effect on {lamp.Name} did not let go of it. " + answer.Message);
             taken = true;
         }
+        // switched off is not yet let go of: a write may be under way
+        for (var clock = Stopwatch.StartNew(); (await LampsAsync().ConfigureAwait(false)).FirstOrDefault(d => d.Held && which(d)) is { } held; await Task.Delay(Look).ConfigureAwait(false))
+            if (clock.Elapsed > Patience) throw new InvalidOperationException($"Pathweft's own effect on {held.Name} has not let go of it yet. Try again in a moment.");
         if (taken) await NoteAsync().ConfigureAwait(false);
     }
 
@@ -81,8 +99,20 @@ internal static class AmbientOwner
 
     static async Task GiveUpAsync(AmbientClient client, Func<AmbientDevice, bool> which)
     {
-        if (await client.StateAsync().ConfigureAwait(false) is not { Own: true } state) return;
-        foreach (var light in state.Devices.Where(d => which(d) && state.Follows(d.Id)))
-            await client.EnableLightAsync(light.Id, false).ConfigureAwait(false);
+        if (await client.StateAsync().ConfigureAwait(false) is not { Own: true } state)
+        {
+            if (AmbientEngine.IsActive()) throw new InvalidOperationException(AmbientClient.NotAnswering);
+            return;
+        }
+        foreach (var light in state.Devices.Where(d => which(d) && (d.Held || state.Follows(d.Id))))
+        {
+            if (state.Follows(light.Id)) await client.EnableLightAsync(light.Id, false).ConfigureAwait(false);
+            await client.LetGoAsync(light.Id).ConfigureAwait(false);
+            for (var clock = Stopwatch.StartNew(); await HoldsAsync(client, light.Id).ConfigureAwait(false); await Task.Delay(Look).ConfigureAwait(false))
+                if (clock.Elapsed > Patience) throw new InvalidOperationException("The ambient lights have not let go of this light yet. Try again in a moment.");
+        }
     }
+
+    static async Task<bool> HoldsAsync(AmbientClient client, string id)
+        => await client.StateAsync().ConfigureAwait(false) is { Own: true } state ? state.Device(id) is { Held: true } : AmbientEngine.IsActive();
 }

@@ -129,3 +129,36 @@ fn what_is_missing_or_broken_changes_nothing() {
     assert_eq!(take_over(&from.0, &to, &Nowhere).unwrap(), 0);
     assert!(to.join("lights.json").exists() && !to.join("keys.bin").exists());
 }
+
+#[test]
+fn settings_and_keys_change_together_or_not_at_all() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (from, to) = written("import-pair", &old());
+    let earlier = Keys::from([("nanoleaf-1".to_owned(), Key::new("earlier").unwrap())]);
+    fs::create_dir_all(&to).unwrap();
+    keys::save(&to.join("keys.bin"), &earlier).unwrap();
+    fs::write(to.join("lights.json"), b"{\"lights\": {}}").unwrap();
+    let same = || {
+        assert!(keys::load(&to.join("keys.bin")).unwrap() == earlier);
+        assert_eq!(fs::read(to.join("lights.json")).unwrap(), b"{\"lights\": {}}");
+        assert!(!to.join(STAGED).exists() && !to.join(BEFORE).exists());
+    };
+    // the second file cannot be replaced: somebody reads it
+    let reader = fs::File::options().read(true).share_mode(1).open(to.join("lights.json")).unwrap();
+    assert!(take_over(&from.0, &to, &Home(Vec::new())).is_err());
+    drop(reader);
+    same();
+    // it ends between the two
+    fs::copy(to.join("keys.bin"), to.join(BEFORE)).unwrap();
+    fs::write(to.join(STAGED), b"{}").unwrap();
+    keys::save(&to.join("keys.bin"), &Keys::new()).unwrap();
+    settle(&to).unwrap();
+    same();
+    // and right after both
+    fs::write(to.join(BEFORE), b"").unwrap();
+    settle(&to).unwrap();
+    same();
+    take_over(&from.0, &to, &Home(Vec::new())).unwrap();
+    assert!(keys::load(&to.join("keys.bin")).unwrap()["nanoleaf-1"] == Key::new("secretkey").unwrap());
+    assert!(!to.join(STAGED).exists() && !to.join(BEFORE).exists());
+}

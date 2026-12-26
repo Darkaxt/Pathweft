@@ -12,13 +12,14 @@ use pathweft_lights::{
     log::Log,
     outside::{self, Outside},
     thread::Com,
+    token::is_elevated,
     usb::{self, Bus},
 };
 use serde_json::json;
 use std::{
     io,
     path::{Path, PathBuf},
-     process::ExitCode,
+    process::ExitCode,
     sync::Arc,
 };
 
@@ -55,9 +56,18 @@ fn there(folder: &Path) -> bool {
     any
 }
 
+/// AMB-10: it never works with the rights of an administrator. When Windows does not say, it does not work either.
+fn elevated() -> bool {
+    is_elevated().unwrap_or(true)
+}
+
 /// `--import <the old program's settings folder> <settings folder>`: AMB-31. Says how many lights were taken over, or why not.
 fn take_over(from: &Path, to: &Path) -> ExitCode {
-    let done = life::alone(&Names::of(""), || import::take_over(from, to, &network::Real));
+    if elevated() {
+        let _ = io::Write::write_all(&mut io::stdout(), json!({"error": "the ambient lights never run as administrator"}).to_string().as_bytes());
+        return ExitCode::from(5);
+    }
+    let done = life::alone(to, &Names::of(""), || import::take_over(from, to, &network::Real));
     let (code, said) = match done {
         Ok(Some(Ok(lights))) => (ExitCode::SUCCESS, json!({"lights": lights})),
         Ok(None) => (ExitCode::from(3), json!({"error": "the ambient lights run already"})),
@@ -67,7 +77,8 @@ fn take_over(from: &Path, to: &Path) -> ExitCode {
     code
 }
 
-/// 0: ended in order, 1: an error (see the log), 2: started wrongly, 3: another copy runs, 4: none of the known lights is there.
+/// 0: ended in order, 1: an error (see the log), 2: started wrongly, 3: another copy runs, 4: none of the known lights is there,
+/// 5: started as administrator.
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let folder = match &args[..] {
@@ -80,9 +91,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let _com = Com::new();
-    match life::run(&folder, &Names::of(""), || outside::Real.runs(RIVAL), world) {
+    match life::run(&folder, &Names::of(""), elevated(), || outside::Real.runs(RIVAL), world) {
         Ok(Ended::Orderly) => ExitCode::SUCCESS,
         Ok(Ended::Second) => ExitCode::from(3),
+        Ok(Ended::Elevated) => ExitCode::from(5),
         Err(_) => ExitCode::FAILURE,
     }
 }

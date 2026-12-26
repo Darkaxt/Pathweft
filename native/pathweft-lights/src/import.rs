@@ -102,6 +102,61 @@ fn renamed(levels: &Value, names: &[(String, String)]) -> Value {
     Value::Object(levels.as_object().map(|all| all.iter().filter_map(one).collect()).unwrap_or_default())
 }
 
+/// The parts of an import that is under way. `lights.staged` is there until the new settings count; `keys.before` has the keys that
+/// belong to the old ones (empty: there were none).
+const STAGED: &str = "lights.staged";
+const BEFORE: &str = "keys.before";
+
+fn gone(path: &Path) -> io::Result<()> {
+    fs::remove_file(path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+/// Ends an import that was cut off: the settings and the keys belong together, both old or both new.
+pub(crate) fn settle(folder: &Path) -> io::Result<()> {
+    let (staged, before, keys) = (folder.join(STAGED), folder.join(BEFORE), folder.join("keys.bin"));
+    if staged.exists() {
+        match fs::read(&before) {
+            Ok(old) if old.is_empty() => gone(&keys)?,
+            Ok(old) => crate::replace(&keys, &old)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {} // the keys were not touched yet
+            Err(e) => return Err(e),
+        }
+    }
+    // in this order: without the old keys the staged settings mean nothing any more
+    if staged.exists() {
+        gone(&staged)?;
+    }
+    gone(&before)
+}
+
+/// Either all of it counts, or everything is as before.
+fn store(to: &Path, all: &Value, new: &Keys) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    settle(to)?;
+    let (staged, keys) = (to.join(STAGED), to.join("keys.bin"));
+    let commit = || {
+        if !new.is_empty() {
+            let old = fs::read(&keys).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(Vec::new()) } else { Err(e) })?;
+            crate::replace(&to.join(BEFORE), &old)?;
+        }
+        crate::replace(&staged, &serde_json::to_vec_pretty(all)?)?;
+        if !new.is_empty() {
+            keys::save(&keys, new)?;
+        }
+        fs::rename(&staged, to.join("lights.json"))
+    };
+    match commit() {
+        Ok(()) => {
+            let _ = settle(to); // what is left over is cleared at the next start
+            Ok(())
+        }
+        Err(e) => {
+            let _ = settle(to);
+            Err(e)
+        }
+    }
+}
+
 /// Returns how many lights were taken over. Nothing may run that uses `to`.
 pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<usize> {
     let mut old = read(from, "office-ambience.json")?.filter(Value::is_object).ok_or_else(|| refused("Ambilight's settings are not there"))?;
@@ -135,11 +190,7 @@ pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<us
     if let Some(old) = read(from, "office-awake.json")? {
         all["awake"] = awake::taken_over(&old)?;
     }
-    fs::create_dir_all(to)?;
-    if !keys.is_empty() {
-        keys::save(&to.join("keys.bin"), &keys)?;
-    }
-    crate::replace(&to.join("lights.json"), &serde_json::to_vec_pretty(&all)?)?;
+    store(to, &all, &keys)?;
     Ok(count)
 }
 

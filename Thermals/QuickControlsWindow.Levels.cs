@@ -10,6 +10,7 @@ internal sealed partial class QuickControlsWindow
 {
     readonly Dictionary<string, (QuickControlLevel Level, int Value)> levelsWaiting = [];
     Task levelsSending = Task.CompletedTask;
+    object openSource; // whose choices are open
     string said; // why the last change was refused, until the next one: the look once a second must not wipe it
 
     static TextBlock Words(string text)

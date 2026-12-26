@@ -178,6 +178,22 @@ public partial class MainWindow
         check(QuickControlTime.Next("18:30", noon) == noon.AddHours(6.5) && QuickControlTime.Next("06:00", noon) == noon.AddHours(18) && QuickControlTime.Next("", noon) == null, "AMB-30 times typed on a clock");
         await Pick("Automatic, by maximised programs");
         await Back();
+
+        // another light program takes the place of the one whose choices are open
+        await Open("Ambient lights");
+        using var next = new FakeLightProgram();
+        var stale = tile("ambient.lights").Levels[0];
+        var slider = All<Slider>().First(s => AutomationProperties.GetName(s) == "All lights level");
+        AmbientClient.UseForVerification(() => next.Endpoint);
+        await stale.SetAsync(41);
+        check(next.Take().Length == 0 && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "41", "AMB-30 a level goes to the light program it was shown for");
+        await Laid();
+        check(panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().First(s => AutomationProperties.GetName(s) == "All lights level").Value == 80, "AMB-30 and the open choices become those of the program that runs now");
+        AmbientClient.UseForVerification(() => null);
+        await Laid();
+        check(panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid, "AMB-30 when no light program is left, its open choices close");
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        await Laid();
     }
 }
 #endif

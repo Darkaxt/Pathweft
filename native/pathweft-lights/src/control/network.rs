@@ -260,6 +260,7 @@ impl House {
                 "shared": light.family.shared,
                 "effects": light.family.effects,
                 "effect": light.chosen.json(),
+                "held": light.is_held(crate::map::find(&self.map, id).map(|e| e["enabled"] != false)),
                 "online": if light.runner.is_some() { light.state.online } else { light.there },
                 "error": light.state.fault.clone().or_else(|| light.chosen.fault()),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),

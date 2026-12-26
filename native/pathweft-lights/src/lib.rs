@@ -33,6 +33,7 @@ pub mod shortcuts;
 pub mod source;
 pub mod store;
 pub mod thread;
+pub mod token;
 pub mod usb;
 pub mod wallpaper;
 

@@ -105,6 +105,20 @@ public partial class MainWindow
         other["layout"][2]["enabled"] = false;
         bool conflict = !map.Load(other) && map.Changed && map.Lights[2].Enabled;
         check(same && conflict && map.Load(other, discard: true) && !map.Changed && !map.Lights[2].Enabled && !map.CanUndo, "AMB-26 a draft stays when other settings change, is not replaced when the map changed elsewhere, and is dropped by Discard");
+        // a save under way
+        map.Pick(0); map.Nudge(0, 0.01);
+        var sent = map.Send();
+        map.Nudge(0, 0.01);
+        double newest = map.Box.Value.Top;
+        var stored = other.DeepClone(); stored["layout"] = sent.DeepClone();
+        map.Accept(stored);
+        bool newer = map.Changed && Near(map.Box.Value.Top, newest) && JsonNode.DeepEquals(map.Base, sent);
+        map.Undo();
+        check(newer && !map.Changed && Near(map.Box.Value.Top, newest - 0.01), "AMB-26 what is changed during a save stays a draft on the saved map, with the way back");
+        map.Nudge(0, 0.01); sent = map.Send(); map.Nudge(0, 0.01);
+        stored["layout"] = sent.DeepClone();
+        check(map.Load(stored) && map.Changed && JsonNode.DeepEquals(map.Base, sent), "AMB-26 a save whose answer was lost but which arrived is no change made elsewhere");
+        map.Load(other, discard: true);
         other["layout"] = new JsonArray();
         check(map.Load(other) && map.Box == null && !map.Turn() && map.Picked.Count == 0, "AMB-26 a map without lights is no fault");
     }
@@ -196,6 +210,34 @@ public partial class MainWindow
             bool blocked = !tab.SaveForVerification.IsEnabled && map.Changed;
             AmbientClick(tab.DiscardForVerification);
             check(told && blocked && await AmbientUntil(() => !map.Changed && !map.Lights[2].Enabled && tab.MessageForVerification == null), "AMB-26 a map changed elsewhere is said and not overwritten; Discard shows it");
+
+            fake.AnswerDelay = 300;
+            map.Nudge(0, 0.005);
+            AmbientClick(tab.SaveForVerification);
+            await Task.Delay(100);
+            map.Nudge(0, 0.005);
+            double during = map.Lights[0].Areas[0].Top;
+            await AmbientUntil(() => Near((double)Stored(0)["regions"][0][1], during - 0.005));
+            await AmbientUntil(() => tab.SaveForVerification.IsEnabled);
+            fake.AnswerDelay = 0;
+            await tab.ReadForVerification(); await tab.ReadForVerification();
+            check(map.Changed && Near(map.Lights[0].Areas[0].Top, during) && Near((double)Stored(0)["regions"][0][1], during - 0.005) && tab.MessageForVerification == null, "AMB-26 a change made while a save is under way is not lost");
+            AmbientClick(tab.SaveForVerification);
+            check(await AmbientUntil(() => !map.Changed) && Near((double)Stored(0)["regions"][0][1], during), "AMB-26 and is saved with the next one");
+
+            // The program ends between the look and the write: nothing may look saved, and nothing goes to another program.
+            using (var other = new FakeLightProgram())
+            {
+                other.MakeOwn();
+                int looks = 0;
+                var leaving = new AmbientClient(() => Interlocked.Increment(ref looks) == 1 ? fake.Endpoint with { Pipe = fake.Endpoint.Pipe + "-gone" } : other.Endpoint);
+                string lost = await AmbientError(() => leaving.SaveMapAsync(map.Base, map.Write()));
+                fake.Meanwhile = null;
+                var state = await AmbientClient.Shared.StateAsync();
+                other.Take();
+                await AmbientClient.For(state.At).LevelAsync(null, 70);
+                check(lost == AmbientClient.NotAnswering && other.Take().Length == 0 && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "70", "AMB-26 AMB-30 a change goes to the program that was looked at or is refused in words: " + lost);
+            }
 
             // Review focus: two windows edit the same map.
             var second = new AmbientMapTab(() => AmbientClient.Shared);

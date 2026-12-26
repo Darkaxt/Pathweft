@@ -1,7 +1,7 @@
 //! AMB-11: the engine's door. A pipe with a name nobody can guess, open to the signed-in user of this PC only, and a record
 //! beside the settings that tells Pathweft the name and a token. One JSON object a line, answered with one line.
 //! After OfficeControlServer.h of Darkaxt/OpenRGB-Ambient at 2fb7f47 (protocol 1).
-use crate::config::refused;
+use crate::{config::refused, token::user};
 use serde_json::{json, Value};
 use std::{
     ffi::c_void,
@@ -17,17 +17,14 @@ use std::{
     },
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE},
     Security::{
-        Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG},
-        GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        SECURITY_ATTRIBUTES,
     },
     Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
-    System::{
-        Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT},
-        Threading::{GetCurrentProcess, OpenProcessToken},
-    },
+    System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT},
 };
 
 /// The largest request; a light map of 512 lights has about 60 KB.
@@ -57,34 +54,6 @@ fn random() -> io::Result<String> {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
-}
-
-/// The signed-in user as Windows writes it.
-fn user() -> io::Result<String> {
-    let mut token = null_mut();
-    // u64 for the alignment of the structure
-    let mut data = [0u64; 32];
-    let mut size = 0;
-    // SAFETY: Windows writes no more than the size it is told; the text is copied before it is given back
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let done = GetTokenInformation(token, TokenUser, data.as_mut_ptr().cast(), size_of::<[u64; 32]>() as u32, &mut size);
-        let error = io::Error::last_os_error();
-        CloseHandle(token);
-        if done == 0 {
-            return Err(error);
-        }
-        let mut text = null_mut();
-        if ConvertSidToStringSidW((*data.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let length = (0..).take_while(|i| *text.add(*i) != 0).count();
-        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-        LocalFree(text.cast());
-        Ok(sid)
-    }
 }
 
 /// One more end of the pipe that a client can take.

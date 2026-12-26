@@ -18,18 +18,29 @@ internal sealed class AmbientEngine : IDisposable
         internal string Single => "Local\\Pathweft-Lights-Single" + Tag;
         internal string EndSignal => "Local\\Pathweft-Lights-End" + Tag;
         internal string PageSignal => "Local\\Pathweft-Lights-Page" + Tag;
+        internal string KeyboardSignal => "Local\\Pathweft-Lights-Keyboard" + Tag;
+        internal string ActiveSignal => "Local\\Pathweft-Lights-Active" + Tag;
     }
 
-    const int Second = 3; // its exit code when another copy runs already
+    const int Second = 3, Elevated = 5; // its exit codes when another copy runs already, and when it was started as administrator
     static readonly TimeSpan[] Again = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(1)];
     static readonly TimeSpan Settled = TimeSpan.FromMinutes(10);
 
-    static AmbientEngine current;
-    static bool used;
+    static readonly AmbientEngineTurns turns = new(() => new(Own, () => Thermals.ThermalsHost.Route(MainWindow.LightsRequest)), () =>
+    {
+        try { End(); }
+        catch (IOException error) { Agent.Log("lights: " + error.Message); }
+    });
     readonly CancellationTokenSource stop = new();
+    readonly object starting = new();
     readonly Copy copy;
-    readonly EventWaitHandle page;
-    readonly RegisteredWaitHandle pageWait;
+    readonly EventWaitHandle page, keyboard;
+    readonly RegisteredWaitHandle pageWait, keyboardWait;
+    readonly Func<CancellationToken, Task<bool>> leaveKeyboard;
+    int leaving;
+
+    /// The engine was asked to end, and this one does not start it again.
+    internal bool Ended { get; private set; }
 
     /// Its settings.
     internal static string Folder => Path.Combine(Settings.Dir, "lights");
@@ -43,33 +54,30 @@ internal sealed class AmbientEngine : IDisposable
         }
     }
 
-    /// showPage: the shortcut that shows the Lights page was pressed (AMB-29).
-    internal AmbientEngine(Copy copy, Action showPage)
+    /// showPage: the shortcut that shows the Lights page was pressed (AMB-29). leaveKeyboard: AMB-22, true when nothing of Pathweft's
+    /// writes to the laptop's keyboard any more.
+    internal AmbientEngine(Copy copy, Action showPage, Func<CancellationToken, Task<bool>> leaveKeyboard = null)
     {
         this.copy = copy;
+        this.leaveKeyboard = leaveKeyboard ?? Thermals.LightScreen.LeaveKeyboardAsync;
         page = new(false, EventResetMode.AutoReset, copy.PageSignal);
         page.Reset(); // pressed while no helper ran
         pageWait = ThreadPool.RegisterWaitForSingleObject(page, (_, _) => showPage(), null, -1, false);
+        keyboard = new(false, EventResetMode.AutoReset, copy.KeyboardSignal);
+        keyboardWait = ThreadPool.RegisterWaitForSingleObject(keyboard, (_, _) => _ = LeaveKeyboardAsync(stop.Token), null, -1, false);
         _ = Task.Run(() => WatchAsync(stop.Token));
     }
 
     /// The helper follows the setting. An engine that an earlier helper left running is ended too when the lights are off now.
     internal static void Use(bool on)
     {
-        if (Settings.Profile != null || used && on == (current != null)) return;
-        used = true;
-        current?.Dispose();
-        current = on ? new(Own, () => Thermals.ThermalsHost.Route(MainWindow.LightsRequest)) : null;
-        if (!on) _ = Task.Run(() => End());
+        if (Settings.Profile == null) turns.Use(on);
     }
 
     /// The helper ends; the engine goes on, and the next helper looks after it.
-    internal static void Leave()
-    {
-        current?.Dispose();
-        current = null;
-    }
+    internal static void Leave() => turns.Leave();
 
+    /// Returns when the engine has ended. An end that cannot be confirmed is an IOException: an update must not go on then.
     internal static void End()
     {
         if (Settings.Profile == null) End(Own);
@@ -86,7 +94,7 @@ internal sealed class AmbientEngine : IDisposable
         try
         {
             var (code, said) = await RunAsync(TimeSpan.FromSeconds(10), "--there", Own.Folder).ConfigureAwait(false);
-            return (code == 0, ReadThere(said));
+            return code is 0 or 4 ? (code == 0, ReadThere(said)) : null;
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or OperationCanceledException) { return null; }
     }
@@ -100,9 +108,19 @@ internal sealed class AmbientEngine : IDisposable
         start.RedirectStandardOutput = true;
         using var process = Process.Start(start) ?? throw new IOException("not started");
         using var limit = new CancellationTokenSource(patience);
-        string said = await process.StandardOutput.ReadToEndAsync(limit.Token).ConfigureAwait(false);
-        await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-        return (process.ExitCode, said);
+        try
+        {
+            string said = await process.StandardOutput.ReadToEndAsync(limit.Token).ConfigureAwait(false);
+            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            return (process.ExitCode, said);
+        }
+        catch (OperationCanceledException)
+        {
+            // what nobody waits for any more must not go on writing
+            try { process.Kill(); process.WaitForExit(5000); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+            throw;
+        }
     }
 
     /// AMB-31: the OpenRGB light program's settings become the engine's. That program must have ended: the lamps are asked which is which.
@@ -129,7 +147,45 @@ internal sealed class AmbientEngine : IDisposable
     internal static Func<(bool, (int, string)[])?> ThereForVerification;
 #endif
 
-    /// The engine's process, or null. Its record says which it is; the record of a crash names one that is gone.
+    /// Whether an engine of this session may be writing to lights or looking at the screen, whether it can be asked or not. One that waits
+    /// for the OpenRGB light program does neither.
+    internal static bool IsActive()
+    {
+#if DEBUG
+        if (ActiveForVerification != null) return ActiveForVerification();
+#endif
+        return Settings.Profile == null && IsActive(Own);
+    }
+
+    internal static bool IsActive(Copy copy) => Exists(() => EventWaitHandle.TryOpenExisting(copy.ActiveSignal, out var active) ? active : null);
+
+    static bool MayRun(Copy copy) => copy == null ? IsActive() : IsActive(copy);
+
+    static bool Exists(Func<WaitHandle> open)
+    {
+        try { using var handle = open(); return handle != null; }
+        catch (UnauthorizedAccessException) { return true; }
+    }
+
+#if DEBUG
+    internal static Func<bool> ActiveForVerification;
+#endif
+
+    /// The engine's program in this session, whatever it is doing.
+    static Process[] Processes(Copy copy)
+    {
+        using var own = Process.GetCurrentProcess();
+        return [.. Process.GetProcessesByName(Path.GetFileNameWithoutExtension(copy.Exe)).Where(process =>
+        {
+            try { if (process.SessionId == own.SessionId && string.Equals(RunningApps.ImagePath(process.Id), copy.Exe, StringComparison.OrdinalIgnoreCase)) return true; }
+            catch (InvalidOperationException) { } // ended meanwhile
+            process.Dispose();
+            return false;
+        })];
+    }
+
+    /// The engine's process, or null. Its record says which it is; the record of a crash names one that is gone, and that of another
+    /// session of this user one that is not ours.
     internal static Process Running(Copy copy)
     {
         if (AmbientClient.ReadRecord(copy.Record, "PathweftLights-") is not { } at) return null;
@@ -138,7 +194,8 @@ internal sealed class AmbientEngine : IDisposable
         {
             process = Process.GetProcessById(at.Pid);
             _ = process.Handle; // keeps its exit code
-            if (!process.HasExited && string.Equals(RunningApps.ImagePath(at.Pid), copy.Exe, StringComparison.OrdinalIgnoreCase)) return process;
+            using var own = Process.GetCurrentProcess();
+            if (!process.HasExited && process.SessionId == own.SessionId && string.Equals(RunningApps.ImagePath(at.Pid), copy.Exe, StringComparison.OrdinalIgnoreCase)) return process;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception) { }
         process?.Dispose();
@@ -154,27 +211,40 @@ internal sealed class AmbientEngine : IDisposable
         return process == null ? null : AmbientClient.ReadRecord(copy.Record, "PathweftLights-");
     }
 
-    internal static void End(Copy copy)
+    /// Asks until nothing of it is left, also one that has just been started or that waits (AMB-32) and has no record.
+    internal static void End(Copy copy, TimeSpan? patience = null)
     {
-        Process process;
-        // one that has just been started, or that waits for the OpenRGB light program to end (AMB-32), has no record
-        for (int waited = 0; (process = Running(copy)) == null; waited += 50)
+        var limit = patience ?? TimeSpan.FromSeconds(10);
+        var clock = Stopwatch.StartNew();
+        for (bool killed = false; ; Thread.Sleep(50))
         {
-            if (waited >= 10_000 || !Mutex.TryOpenExisting(copy.Single, out var single)) return;
-            single.Dispose();
-            if (EventWaitHandle.TryOpenExisting(copy.EndSignal, out var early)) using (early) early.Set();
-            Thread.Sleep(50);
-        }
-        using (process)
+            var all = Processes(copy);
             try
             {
+                if (all.Length == 0 && !Exists(() => Mutex.TryOpenExisting(copy.Single, out var single) ? single : null)) return;
                 if (EventWaitHandle.TryOpenExisting(copy.EndSignal, out var signal)) using (signal) signal.Set();
-                if (process.WaitForExit(10_000)) return;
+                if (clock.Elapsed < limit) continue;
+                if (killed || all.Length == 0) throw new IOException("Pathweft's light engine did not end.");
                 Agent.Log("lights: the engine did not end in time");
-                process.Kill();
-                process.WaitForExit(5000);
+                foreach (var process in all)
+                    try { process.Kill(); }
+                    catch (Exception error) when (error is InvalidOperationException or Win32Exception) { } // whether it is gone is looked at next
+                (killed, limit) = (true, TimeSpan.FromSeconds(5));
+                clock.Restart();
             }
-            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { } // it has ended meanwhile
+            finally { foreach (var process in all) process.Dispose(); }
+        }
+    }
+
+    /// Returns when the engine that was just switched on answers.
+    internal static async Task StartedAsync()
+    {
+        if (Settings.Profile != null) return;
+        var client = new AmbientClient(Find);
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(30); await Task.Delay(200).ConfigureAwait(false))
+            try { if (await client.StateAsync().ConfigureAwait(false) != null) return; }
+            catch (InvalidOperationException) { } // it is still beginning
+        throw new InvalidOperationException("Pathweft's light engine did not start.");
     }
 
     async Task WatchAsync(CancellationToken cancel)
@@ -186,10 +256,19 @@ internal sealed class AmbientEngine : IDisposable
             string what;
             try
             {
-                using var process = Running(copy) ?? Process.Start(copy.Start()) ?? throw new IOException("not started");
+                Process process;
+                // none is started any more once this has been told to stop
+                lock (starting)
+                {
+                    if (cancel.IsCancellationRequested) return;
+                    process = Running(copy) ?? Process.Start(copy.Start()) ?? throw new IOException("not started");
+                }
+                using var watched = process;
                 await process.WaitForExitAsync(cancel).ConfigureAwait(false);
                 // asked to end: by an update, or because the session ends
-                if (process.ExitCode == 0) return;
+                if (process.ExitCode == 0) { Ended = true; return; }
+                // AMB-10: this helper has the rights of an administrator, and whatever it starts would have them too
+                if (process.ExitCode == Elevated) { Agent.Log("lights: Pathweft runs as administrator, and the engine never does"); return; }
                 what = process.ExitCode == Second ? "another copy runs" : "ended with " + process.ExitCode;
             }
             catch (OperationCanceledException) { return; }
@@ -201,23 +280,38 @@ internal sealed class AmbientEngine : IDisposable
         }
     }
 
-    /// AMB-22: whether the engine drives the laptop's keyboard, asked while nothing needs colours from it.
-    internal static bool HasKeyboard(AmbientClient engine)
+    /// AMB-22: the engine needs the laptop's keyboard. It asks every second until it is told that the keyboard is free.
+    async Task LeaveKeyboardAsync(CancellationToken cancel)
     {
-        try { return engine.AskAsync(new() { ["command"] = "grid" }).GetAwaiter().GetResult().Yes("keyboard"); }
-        catch (InvalidOperationException) { return false; }
+        if (Interlocked.Exchange(ref leaving, 1) == 1) return;
+        try { if (await leaveKeyboard(cancel).ConfigureAwait(false)) await new AmbientClient(() => Find(copy)).AskAsync(new() { ["command"] = "keyboard_free" }).ConfigureAwait(false); }
+        catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
+        finally { Volatile.Write(ref leaving, 0); }
     }
 
-    /// The colours for Pathweft's own effect: `runs` is false when the engine does not run and the caller has to look itself.
-    /// Null while it runs: no picture now (locked, or just begun). `keyboard`: the engine drives the laptop's keyboard itself.
-    internal static byte[] Grid(AmbientClient engine, int columns, int rows, out bool runs, out bool keyboard)
+    /// AMB-22: whether the engine drives the laptop's keyboard, asked while nothing needs colours from it. Null: not known now.
+    internal static bool? HasKeyboard(AmbientClient engine, Copy copy = null)
+    {
+        try { return engine.AskAsync(new() { ["command"] = "grid" }).GetAwaiter().GetResult() is { } answer ? answer.Yes("keyboard") : MayRun(copy) ? null : false; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    /// The colours for Pathweft's own effect: `runs` is false when certainly no engine looks at the screen and the caller has to look
+    /// itself. Null while it runs: no picture now (locked, just begun, or it cannot be asked). `keyboard`: the engine drives the laptop's
+    /// keyboard itself; null: not known now.
+    internal static byte[] Grid(AmbientClient engine, int columns, int rows, out bool runs, out bool? keyboard, Copy copy = null)
     {
         runs = true;
-        keyboard = false;
+        keyboard = null;
         try
         {
             var answer = engine.AskAsync(new() { ["command"] = "grid", ["columns"] = columns, ["rows"] = rows }).GetAwaiter().GetResult();
-            runs = answer != null;
+            if (answer == null)
+            {
+                runs = MayRun(copy);
+                if (!runs) keyboard = false;
+                return null;
+            }
             keyboard = answer.Yes("keyboard");
             return answer.Text("colours") is { } text && Convert.FromBase64String(text) is { } colours && colours.Length == columns * rows * 3 ? colours : null;
         }
@@ -226,8 +320,10 @@ internal sealed class AmbientEngine : IDisposable
 
     public void Dispose()
     {
-        stop.Cancel();
+        lock (starting) stop.Cancel();
         pageWait.Unregister(null);
+        keyboardWait.Unregister(null);
         page.Dispose();
+        keyboard.Dispose();
     }
 }
