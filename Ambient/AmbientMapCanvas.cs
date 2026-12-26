@@ -359,7 +359,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
             if (map.At(at.X, at.Y, (light, led) => IsShown(light, led) && Online(light)) is not { } hit) return;
             int group = map.GroupOf(hit.Light, hit.Led);
             // one LED is picked: another one of its group takes its place
-            if (!more && map.Led >= 0 && map.Picked.Contains((hit.Light, group))) map.PickLed(hit.Light, hit.Led);
+            if (!more && map.Led >= 0 && map.Picked.Contains((hit.Light, map.RowOf(hit.Light, hit.Led)))) map.PickLed(hit.Light, hit.Led);
             else map.Pick(hit.Light, group, more);
             if (more) return;
             fresh = true;

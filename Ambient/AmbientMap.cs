@@ -94,6 +94,7 @@ internal sealed class AmbientMap
         Base = layout.DeepClone();
         undo.Clear(); redo.Clear(); drag = null; sent = null;
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
+        foreach (var p in picked.Where(p => p.Group >= 0 && now[p.Light].Groups.Length < 2).ToArray()) { picked.Remove(p); picked.Add((p.Light, -1)); }
         if (picked.Count == 0 && now.Length > 0) picked.Add((0, -1));
         Led = -1;
         Edited?.Invoke();
@@ -135,9 +136,12 @@ internal sealed class AmbientMap
 
     // ---- what is picked
 
+    int RowGroup(int light, int group) => now[light].Groups.Length < 2 ? -1 : group;
+
     internal void Pick(int light, int group = -1, bool more = false)
     {
         if (light < 0 || light >= now.Length || group >= now[light].Groups.Length) return;
+        group = RowGroup(light, group);
         Led = -1;
         if (!more) picked.Clear();
         if (!picked.Remove((light, group))) picked.Add((light, group));
@@ -157,7 +161,7 @@ internal sealed class AmbientMap
         {
             int last = now[light].Groups.Length - 1, begin = light == from.Light ? from.Group : -1, end = light == to.Light ? to.Group : last;
             // the row of a light stands for all of it, unless the range ends among its groups
-            if (begin < 0 && (end < 0 || end >= last)) picked.Add((light, -1));
+            if (last < 1 || (begin < 0 && (end < 0 || end >= last))) picked.Add((light, -1));
             else for (int group = Math.Max(0, begin); group <= Math.Min(end, last); group++) picked.Add((light, group));
         }
         if (picked.Count == 0) picked.Add((Math.Clamp(to.Light, 0, now.Length - 1), -1));
@@ -179,12 +183,13 @@ internal sealed class AmbientMap
     {
         if (light < 0 || light >= now.Length || led < 0 || led >= now[light].Areas.Length) return;
         picked.Clear();
-        picked.Add((light, GroupOf(light, led)));
+        picked.Add((light, RowGroup(light, GroupOf(light, led))));
         Led = led;
         Edited?.Invoke();
     }
 
     internal int GroupOf(int light, int led) => Array.FindIndex(now[light].Groups, g => led >= g.First && led < g.First + g.Count);
+    internal int RowOf(int light, int led) => RowGroup(light, GroupOf(light, led));
 
     internal bool IsPicked(int light, int led) => Led >= 0
         ? led == Led && picked.Any(p => p.Light == light)
