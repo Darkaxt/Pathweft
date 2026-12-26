@@ -38,6 +38,7 @@ internal sealed class AmbientMapTab : DockPanel
     int saves; // an answer that was asked for before a save says nothing about what is there after it
     string refused, unreachable, picture;
     bool elsewhere;
+    AmbientEndpoint source; // the light program whose map the draft was begun on
 
     internal AmbientMapTab(Func<AmbientClient> client)
     {
@@ -291,22 +292,23 @@ internal sealed class AmbientMapTab : DockPanel
         try
         {
             int asked = saves;
-            var root = await client().AskAsync(new() { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation });
+            var (root, at) = await client().LookAsync(new() { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation });
             if (asked != saves) return;
             unreachable = root == null ? "The light program is not running." : null;
-            if (root != null) Show(root);
+            if (root != null) Show(root, at);
         }
         catch (InvalidOperationException error) { unreachable = error.Message; }
         finally { reading = false; }
         ShowMap();
     }
 
-    void Show(JsonNode root)
+    void Show(JsonNode root, AmbientEndpoint at)
     {
         there = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
             elsewhere = !map.Load(root);
+            if (!elsewhere) source = at;
             depth = Math.Clamp(root.At("settings").Number("depth", 10) / 100, 0.01, 0.5);
             var colours = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
@@ -343,7 +345,7 @@ internal sealed class AmbientMapTab : DockPanel
         if (saving || !map.Changed) return;
         saving = true; refused = null; saves++;
         ShowMap();
-        try { map.Accept(await client().SaveMapAsync(map.Base, map.Send())); }
+        try { map.Accept(await (source == null ? client() : AmbientClient.For(source)).SaveMapAsync(map.Base, map.Send())); }
         catch (InvalidOperationException error) { refused = error.Message; }
         finally { saving = false; saves++; }
         ShowMap();

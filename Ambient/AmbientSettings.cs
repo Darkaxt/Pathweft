@@ -44,7 +44,7 @@ internal sealed partial class AmbientSettings : ContentControl
     readonly Dictionary<string, FrameworkElement> controls = [];
     string[] nightIds = [];
     string problem;
-    bool filling, reading;
+    bool filling, reading, asking;
     Thermals.LampDeviceInfo[] lampsOn = [];
     volatile bool wantsPlace; // by place was chosen before there was one
     int changes;
@@ -295,9 +295,9 @@ internal sealed partial class AmbientSettings : ContentControl
         string start = DateTime.Now.AddHours(1).ToString("HH:mm");
         string text;
 #if DEBUG
-        text = AskTimeForVerification != null ? AskTimeForVerification(label) : PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true);
+        text = Asking(() => AskTimeForVerification != null ? AskTimeForVerification(label) : PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true));
 #else
-        text = PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true);
+        text = Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true));
 #endif
         if (text == null) { ShowState(); return; }
         if (ClockTime(text) is not { } time) { problem = $"“{text}” is not a time. Write it as 23:30."; ShowState(); return; }
@@ -311,21 +311,32 @@ internal sealed partial class AmbientSettings : ContentControl
 
     // ---- talking to the light program
 
+    /// While a question is open the page goes on showing the light program it was asked about, so that the answer goes to that one.
+    T Asking<T>(Func<T> question)
+    {
+        asking = true; changes++;
+        try { return question(); }
+        finally { asking = false; }
+    }
+
+    /// The change is for the light program that is shown now, also when another one has taken its place by the time it is sent.
     void Later(string key, Func<AmbientClient, Task> change)
     {
         if (later.Remove(key, out var running)) running.Stop();
+        var at = State?.At;
         var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-        wait.Tick += (_, _) => { wait.Stop(); later.Remove(key); Send(key, change); };
+        wait.Tick += (_, _) => { wait.Stop(); later.Remove(key); Send(key, change, at); };
         later[key] = wait;
         wait.Start();
     }
 
-    void Send(string key, Func<AmbientClient, Task> change) => _ = SendAsync(key, change);
+    /// at: the light program it was chosen for; null: the one that is shown.
+    void Send(string key, Func<AmbientClient, Task> change, AmbientEndpoint at = null) => _ = SendAsync(key, change, at ?? State?.At);
 
-    async Task SendAsync(string key, Func<AmbientClient, Task> change)
+    async Task SendAsync(string key, Func<AmbientClient, Task> change, AmbientEndpoint at)
     {
         sending.Add(key); changes++;
-        try { await change(AmbientClient.Shared); problem = null; }
+        try { await change(AmbientClient.For(at)); problem = null; }
         catch (InvalidOperationException error) { problem = error.Message; }
         finally { sending.Remove(key); changes++; }
         await RefreshAsync();
@@ -334,7 +345,7 @@ internal sealed partial class AmbientSettings : ContentControl
 
     internal async Task RefreshAsync()
     {
-        if (reading) return;
+        if (reading || asking) return;
         reading = true;
         int asked = changes;
         string unreachable = null;

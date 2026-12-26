@@ -352,15 +352,21 @@ internal sealed class KeyboardLightsWindow : Window
         await CommitProfileAsync(next);
     }
 
-    async Task CommitProfileAsync(List<KeyboardLightEffect> next)
+    /// AMB-22: one writer. False: the ambient lights keep the keyboard, and why is said.
+    async Task<bool> GivenUpAsync()
     {
-        try { await Ambient.AmbientOwner.GiveUpKeyboardAsync(Ambient.AmbientClient.Shared); } // AMB-22: one writer
+        try { await Ambient.AmbientOwner.GiveUpKeyboardAsync(Ambient.AmbientClient.Shared); return true; }
         catch (InvalidOperationException error)
         {
             Say(error.Message, "RiskHigh");
             await LoadProfileAsync(activeProfile);
-            return;
+            return false;
         }
+    }
+
+    async Task CommitProfileAsync(List<KeyboardLightEffect> next)
+    {
+        if (!await GivenUpAsync()) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var answer = await KeyboardLightsClient.WriteProfileAsync(activeProfile, [.. next], revision, cancel.Token);
         if (answer == null)
@@ -383,6 +389,7 @@ internal sealed class KeyboardLightsWindow : Window
 
     async Task SwitchProfileAsync(int profile)
     {
+        if (!await GivenUpAsync()) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var answer = await KeyboardLightsClient.SetKeyboardAsync(new { profile }, cancel.Token);
         if (answer is { Done: false }) Say(answer.Message ?? "Refused", "TransferWarn");
@@ -404,7 +411,7 @@ internal sealed class KeyboardLightsWindow : Window
             ChooseForVerification != null ? ChooseForVerification($"Reset keyboard light profile {activeProfile}?", ["Reset", "Cancel"]) :
 #endif
             PromptDialog.Choose(this, $"Reset keyboard light profile {activeProfile}?", "Its effects are replaced by the factory ones.", "Reset", "Cancel");
-        if (choice != 0 || Changed(started)) return;
+        if (choice != 0 || Changed(started) || !await GivenUpAsync()) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var answer = await KeyboardLightsClient.SetKeyboardAsync(new { reset_profile = activeProfile }, cancel.Token);
         if (effects.Any(e => e.Type == "screen")) await LightScreen.NoteAsync(cancel.Token);

@@ -136,10 +136,14 @@ fn signal(name: &str) -> io::Result<Handle> {
 /// The lights and the screen belong to one engine of the user, also when he is signed in twice. `None`: another session has them.
 fn take(folder: &Path) -> io::Result<Option<File>> {
     fs::create_dir_all(folder)?;
-    match File::options().write(true).create(true).truncate(false).share_mode(0).open(folder.join("lights.lock")) {
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => Ok(None),
-        other => other.map(Some),
+    // Pathweft opens it for a moment to see whether it is taken; that is no other engine
+    for _ in 0..3 {
+        match File::options().write(true).create(true).truncate(false).share_mode(0).open(folder.join("lights.lock")) {
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => std::thread::sleep(Duration::from_millis(20)),
+            other => return other.map(Some),
+        }
     }
+    Ok(None)
 }
 
 /// The thread this is called on becomes the lights' own. `make` is called on it, once this is known to be the only copy.

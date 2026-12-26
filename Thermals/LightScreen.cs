@@ -28,17 +28,24 @@ internal sealed class LightScreen : IDisposable
     // AMB-22: the light engine has the keyboard, or was promised it. A request is sent under the lock, so none that still has colours for
     // the keyboard is under way after a promise.
     static readonly object turn = new();
-    static bool keyboardTaken;
-    static int promises;
+    static bool? keyboardTaken; // null: nobody has said yet
+    static int promises, told;
+    readonly Func<bool?> holder;
+    readonly Func<bool> elsewhere;
 
-    internal LightScreen(Func<object, CancellationToken, Task<JsonElement?>> send = null, Func<int, int, byte[]> read = null, Func<bool> displayOn = null)
+    /// holder: whether the light engine has the keyboard; null: not known now. elsewhere: the engine of another Windows session has the lights.
+    internal LightScreen(Func<object, CancellationToken, Task<JsonElement?>> send = null, Func<int, int, byte[]> read = null, Func<bool> displayOn = null, Func<bool?> holder = null, Func<bool> elsewhere = null)
     {
         if (send == null)
         {
             // Its own connection: a slow firmware answer to somebody else must not hold up the colours.
             pipe = new NetworkClient(HardwareClient.Shared.PipeName, "hardware service");
             send = (fields, cancel) => pipe.RequestAsync("lights_screen", fields, cancel);
+            holder ??= () => Ambient.AmbientEngine.HasKeyboard(engine);
+            elsewhere ??= () => Ambient.AmbientEngine.IsElsewhere();
         }
+        this.holder = holder;
+        this.elsewhere = elsewhere;
         this.send = send;
         this.read = read ?? ReadColours;
         this.displayOn = displayOn ?? DisplayPower.IsOn;
@@ -97,11 +104,17 @@ internal sealed class LightScreen : IDisposable
         await Task.Run(() => { lock (turn) { keyboardTaken = true; promises++; } }, cancel).ConfigureAwait(false);
         try
         {
-            return await LaptopClient.Pipe.RequestAsync("lights_screen", new { keyboard = false }, cancel).ConfigureAwait(false) is { } answer
-                ? !answer.TryGetProperty("keyboard_held", out var held) || held.ValueKind != JsonValueKind.True : LampsClient.NoService();
+            if (await LaptopClient.Pipe.RequestAsync("lights_screen", new { keyboard = false }, cancel).ConfigureAwait(false) is not { } answer) return LampsClient.NoService();
+            var left = HasLeft(answer);
+            if (left == null && Interlocked.Exchange(ref told, 1) == 0) Agent.Log("lights: the keyboard stays with the hardware service, an older one that does not say when it has let go of it");
+            return left == true;
         }
         catch (InvalidOperationException error) when (error.Message == LampsClient.NoSuchPart) { return true; }
     }
+
+    /// Whether the service writes to the keyboard no more. Null: it does not say, as one from before the ambient lights.
+    internal static bool? HasLeft(JsonElement answer) => answer.ValueKind != JsonValueKind.Object || !answer.TryGetProperty("keyboard_held", out var held) ? null
+        : held.ValueKind switch { JsonValueKind.False => true, JsonValueKind.True => false, _ => null };
 
     static int Promises { get { lock (turn) return promises; } }
 
@@ -116,7 +129,9 @@ internal sealed class LightScreen : IDisposable
         var cancel = stop.Token;
         while (!cancel.IsCancellationRequested)
         {
-            if (pipe != null) { int asked = Promises; Heard(Ambient.AmbientEngine.HasKeyboard(engine), asked); }
+            // the helper of that session does all of this; whatever this one said would take the keyboard from its engine, or from its effect
+            if (elsewhere?.Invoke() == true) { cancel.WaitHandle.WaitOne(Ask); continue; }
+            if (holder != null) { int asked = Promises; Heard(holder(), asked); }
             Request wanted = displayOn() ? Send(null, null) : null;
             ThermalsSettings.Values strength = null;
             long readAt = 0;
@@ -152,8 +167,9 @@ internal sealed class LightScreen : IDisposable
             string text = colours == null ? null : Convert.ToBase64String(colours);
             lock (turn)
             {
-                object fields = text == null ? keyboardTaken ? new { keyboard = false } : null
-                    : keyboardTaken ? new { keyboard = false, columns = of.Columns, rows = of.Rows, colours = text } : new { columns = of.Columns, rows = of.Rows, colours = text };
+                bool taken = keyboardTaken ?? holder != null; // until the engine has said that it does not have it
+                object fields = text == null ? taken ? new { keyboard = false } : null
+                    : taken ? new { keyboard = false, columns = of.Columns, rows = of.Rows, colours = text } : new { columns = of.Columns, rows = of.Rows, colours = text };
                 return send(fields, limit.Token).GetAwaiter().GetResult() is { } answer ? Parse(answer) : null;
             }
         }

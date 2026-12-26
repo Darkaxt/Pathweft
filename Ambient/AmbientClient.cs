@@ -18,14 +18,15 @@ internal sealed record AmbientEndpoint(string Pipe, string Token, int Pid)
     public override string ToString() => "light program " + Pid;
 }
 
-internal sealed class AmbientClient(Func<AmbientEndpoint> find)
+/// bound: made for one light program. When that one is gone, a request is refused in words instead of finding nobody.
+internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false)
 {
     const int MaxAnswer = 8 * 1024 * 1024;
     internal const string NotAnswering = "The light program does not answer.";
     internal static AmbientClient Shared { get; private set; } = new(FindRunning);
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
-    readonly SemaphoreSlim saving = new(1, 1);
+    static readonly SemaphoreSlim saving = new(1, 1); // of all clients: each reads the settings, changes them and writes them back
     long next;
 
     /// Whether the last request found the light program.
@@ -51,7 +52,12 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
         {
             using var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync((int)ConnectTimeout.TotalMilliseconds).ConfigureAwait(false);
-            if (!AdministratorSession.ServerPid(pipe, out uint owner) || owner != at.Pid) { Running = false; return null; }
+            if (!AdministratorSession.ServerPid(pipe, out uint owner) || owner != at.Pid)
+            {
+                Running = false;
+                if (bound) throw new InvalidOperationException(NotAnswering);
+                return null;
+            }
             using var wait = new CancellationTokenSource(ReplyTimeout);
             var line = Encoding.UTF8.GetBytes(request.ToJsonString() + "\n");
             await pipe.WriteAsync(line, wait.Token).ConfigureAwait(false);
@@ -87,13 +93,20 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find)
     internal static string Sentence(string text) => char.ToUpperInvariant(text[0]) + text[1..] + (text[^1] is '.' or '!' or '?' ? "" : ".");
 
     /// For what was chosen while looking at this light program's state.
-    internal static AmbientClient For(AmbientEndpoint at) => at == null ? Shared : new(() => at);
+    internal static AmbientClient For(AmbientEndpoint at) => at == null ? Shared : new(() => at, bound: true);
 
     internal async Task<AmbientState> StateAsync()
     {
+        var (root, at) = await LookAsync(new() { ["command"] = "snapshot" }).ConfigureAwait(false);
+        return root == null ? null : AmbientState.Parse(root) with { At = at };
+    }
+
+    /// The answer, and the light program that gave it.
+    internal async Task<(JsonNode Root, AmbientEndpoint At)> LookAsync(JsonObject request)
+    {
         var at = await Task.Run(find).ConfigureAwait(false);
-        if (at == null) { Running = false; return null; }
-        return await AskAsync(new() { ["command"] = "snapshot" }, at).ConfigureAwait(false) is { } root ? AmbientState.Parse(root) with { At = at } : null;
+        if (at == null) { Running = false; return default; }
+        return (await AskAsync(request, at).ConfigureAwait(false), at);
     }
 
     /// device null: all lights.

@@ -15,6 +15,7 @@ internal sealed class AmbientEngine : IDisposable
     internal sealed record Copy(string Exe, string Folder, string Tag, Func<ProcessStartInfo> Start)
     {
         internal string Record => Path.Combine(Folder, "lights-control.json");
+        internal string Lock => Path.Combine(Folder, "lights.lock");
         internal string Single => "Local\\Pathweft-Lights-Single" + Tag;
         internal string EndSignal => "Local\\Pathweft-Lights-End" + Tag;
         internal string PageSignal => "Local\\Pathweft-Lights-Page" + Tag;
@@ -147,8 +148,8 @@ internal sealed class AmbientEngine : IDisposable
     internal static Func<(bool, (int, string)[])?> ThereForVerification;
 #endif
 
-    /// Whether an engine of this session may be writing to lights or looking at the screen, whether it can be asked or not. One that waits
-    /// for the OpenRGB light program does neither.
+    /// Whether an engine of this user may be writing to lights or looking at the screen, in this session or another, whether it can be
+    /// asked or not. One that waits for the OpenRGB light program or for another session does neither.
     internal static bool IsActive()
     {
 #if DEBUG
@@ -157,7 +158,27 @@ internal sealed class AmbientEngine : IDisposable
         return Settings.Profile == null && IsActive(Own);
     }
 
-    internal static bool IsActive(Copy copy) => Exists(() => EventWaitHandle.TryOpenExisting(copy.ActiveSignal, out var active) ? active : null);
+    internal static bool IsActive(Copy copy) => IsHere(copy) || IsTaken(copy);
+
+    /// Another Windows session of this user has the lights. Its engine can be neither asked nor ended from here.
+    internal static bool IsElsewhere() => Settings.Profile == null && IsElsewhere(Own);
+
+    internal static bool IsElsewhere(Copy copy) => !IsHere(copy) && IsTaken(copy);
+
+    static bool IsHere(Copy copy) => Exists(() => EventWaitHandle.TryOpenExisting(copy.ActiveSignal, out var active) ? active : null);
+
+    /// The engine keeps this file open for itself alone from before it touches anything until it has let go of everything. Unlike its
+    /// names it is seen from every session.
+    static bool IsTaken(Copy copy)
+    {
+        try
+        {
+            using var file = new FileStream(copy.Lock, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return false;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+    }
 
     static bool MayRun(Copy copy) => copy == null ? IsActive() : IsActive(copy);
 
@@ -186,9 +207,13 @@ internal sealed class AmbientEngine : IDisposable
 
     /// The engine's process, or null. Its record says which it is; the record of a crash names one that is gone, and that of another
     /// session of this user one that is not ours.
-    internal static Process Running(Copy copy)
+    internal static Process Running(Copy copy) => Running(copy, out _);
+
+    /// at: what that very process has written; the record may be another one's a moment later.
+    static Process Running(Copy copy, out AmbientEndpoint at)
     {
-        if (AmbientClient.ReadRecord(copy.Record, "PathweftLights-") is not { } at) return null;
+        at = AmbientClient.ReadRecord(copy.Record, "PathweftLights-");
+        if (at == null) return null;
         Process process = null;
         try
         {
@@ -199,6 +224,7 @@ internal sealed class AmbientEngine : IDisposable
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception) { }
         process?.Dispose();
+        at = null;
         return null;
     }
 
@@ -207,8 +233,34 @@ internal sealed class AmbientEngine : IDisposable
 
     internal static AmbientEndpoint Find(Copy copy)
     {
-        using var process = Running(copy);
-        return process == null ? null : AmbientClient.ReadRecord(copy.Record, "PathweftLights-");
+        using var process = Running(copy, out var at);
+        return at;
+    }
+
+    /// Before an update or a removal replaces the engine's program, and before its settings are moved.
+    internal static void RefuseElsewhere()
+    {
+        if (Settings.Profile == null) RefuseElsewhere(Own);
+    }
+
+    /// An engine of another Windows session is not ours to end, but its program cannot be replaced while it runs: that is an
+    /// IOException. One whose program Windows does not tell, as another user's, counts as well.
+    internal static void RefuseElsewhere(Copy copy, int? session = null)
+    {
+        using var own = Process.GetCurrentProcess();
+        int mine = session ?? own.SessionId;
+        bool any = false;
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(copy.Exe)))
+            using (process)
+                try
+                {
+                    if (process.SessionId == mine) continue;
+                    string image = RunningApps.ImagePath(process.Id);
+                    if (image == null) using (Process.GetProcessById(process.Id)) any = true; // throws when it has ended meanwhile
+                    else any |= string.Equals(image, copy.Exe, StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
+        if (any) throw new IOException("Pathweft's ambient lights run in another Windows session. Sign out there first.");
     }
 
     /// Asks until nothing of it is left, also one that has just been started or that waits (AMB-32) and has no record.

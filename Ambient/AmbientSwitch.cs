@@ -38,7 +38,13 @@ internal sealed class AmbientSwitch : StackPanel
             if (AmbientMove.HasSettings) OverMenu().IsOpen = true;
             else await OverAsync(import: true);
         };
-        back.Click += async (_, _) => await DoAsync(() => AmbientMove.BackAsync(before));
+        back.Click += async (_, _) =>
+        {
+            object caption = back.Content;
+            back.Content = "Going back\u2026"; // until the old program answers, which can take a minute
+            try { await DoAsync(() => AmbientMove.BackAsync(before)); }
+            finally { back.Content = caption; }
+        };
     }
 
     static Button Command(string text)
@@ -103,7 +109,7 @@ internal sealed class AmbientSwitch : StackPanel
         {
             RefuseAdministrator();
             if (await AmbientEngine.ThereAsync().ConfigureAwait(false) is not { Follow: var follow }) throw new InvalidOperationException("The light engine did not say which lights are there. Nothing was changed.");
-            await AmbientOwner.TakeAsync(lamp => follow.Contains((lamp.Vendor, lamp.Kind)), follow.Length > 0).ConfigureAwait(false);
+            await AmbientOwner.TakeAsync(lamp => follow.Any(f => AmbientOwner.Same(lamp, f.Vendor, f.Kind)), follow.Length > 0, follow.Any(f => f.Kind == "keyboard")).ConfigureAwait(false);
         }
         ThermalsSettings.Set(ThermalsSettings.AmbientKey, on);
         if (Settings.Profile == null) // a test profile never registers the helper

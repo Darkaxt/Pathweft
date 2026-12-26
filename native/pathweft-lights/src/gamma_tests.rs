@@ -150,6 +150,53 @@ fn a_panel_that_cannot_be_dimmed_is_left_alone() {
     gamma.apply(WARM);
     assert_eq!((gamma.hdr(), &gamma.error, gamma.brightness("hdr")), ((0, 1), &None, None));
     assert!(fake.is_plain() && fake.0.borrow().displays[0].white == Some(3000));
+    // after a crash it is in the file, but shows its own brightness: nothing stays to be put back
+    std::mem::forget(gamma);
+    let mut next = Gamma::new(Box::new(fake.clone()), scratch.0.join("displays.json"));
+    next.put_back();
+    assert!(next.error.is_none() && !scratch.0.join("displays.json").exists(), "{:?}", next.error);
+}
+
+fn kept_white(scratch: &Scratch) -> Value {
+    let kept: Value = serde_json::from_slice(&std::fs::read(scratch.0.join("displays.json")).unwrap()).unwrap();
+    kept["hdr"]["white"].clone()
+}
+
+#[test]
+fn a_brightness_that_is_refused_again_and_again_is_still_known() {
+    let (scratch, fake) = (Scratch::new("gamma-refused-twice"), Fake::with(&[("hdr", Some(3000))]));
+    let mut first = gamma(&fake, &scratch);
+    first.apply(WARM);
+    fake.0.borrow_mut().fixed = true;
+    // it is listed anew while it still shows ours, takes nothing new, and the engine ends
+    first.displays_changed();
+    first.apply(WARM);
+    assert_eq!((first.hdr(), fake.0.borrow().displays[0].white), ((0, 1), Some(2400)));
+    assert_eq!(kept_white(&scratch), json!(3000));
+    drop(first);
+    assert_eq!(kept_white(&scratch), json!(3000));
+    fake.0.borrow_mut().fixed = false;
+    gamma(&fake, &scratch).put_back();
+    assert_eq!(fake.0.borrow().displays[0].white, Some(3000));
+    assert!(!scratch.0.join("displays.json").exists());
+}
+
+#[test]
+fn a_display_that_does_not_tell_its_brightness_keeps_the_one_to_put_back() {
+    let (scratch, fake) = (Scratch::new("gamma-silent"), Fake::with(&[("hdr", Some(3000))]));
+    let mut first = gamma(&fake, &scratch);
+    first.apply(WARM);
+    std::mem::forget(first);
+    (fake.0.borrow_mut().fixed, fake.0.borrow_mut().displays[0].white) = (true, None);
+    let mut second = gamma(&fake, &scratch);
+    second.apply(WARM);
+    assert_eq!(kept_white(&scratch), json!(3000));
+    drop(second);
+    assert_eq!(kept_white(&scratch), json!(3000));
+    (fake.0.borrow_mut().fixed, fake.0.borrow_mut().displays[0].white) = (false, Some(2400));
+    gamma(&fake, &scratch).put_back();
+    assert_eq!(fake.0.borrow().displays[0].white, Some(3000));
+    assert!(fake.is_plain() && !scratch.0.join("displays.json").exists());
 }
 
 #[test]

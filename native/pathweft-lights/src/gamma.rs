@@ -50,6 +50,11 @@ struct Display {
     fixed: bool,
     /// It shows something of ours.
     owned: bool,
+    /// It may still show something of ours from before it was listed: that was not put back. Whether anything new can be written to it
+    /// does not matter.
+    pending: bool,
+    /// The brightness to put back on a pending display that does not tell its own now.
+    missing: Option<u32>,
     valid: bool,
 }
 
@@ -82,6 +87,16 @@ fn difference(a: &Ramp, b: &Ramp) -> u16 {
 
 fn white_for(baseline: u32, brightness: f64) -> u32 {
     (f64::from(baseline) * brightness).round().clamp(WHITE.0, WHITE.1) as u32
+}
+
+/// Refused, but the display shows it already: then there is nothing left to put back.
+fn put_white(displays: &mut dyn Displays, name: &str, white: u32) -> io::Result<()> {
+    let done = match displays.set_white(name, white) {
+        Ok(true) => return Ok(()),
+        Ok(false) => Err(io::ErrorKind::Unsupported.into()),
+        Err(e) => Err(e),
+    };
+    if displays.white(name) == Some(white) { Ok(()) } else { done }
 }
 
 fn read(of: &Value) -> Option<Kept> {
@@ -133,7 +148,7 @@ impl Gamma {
     /// False: the file is as it was before, and nothing may be changed that it does not know.
     fn save(&mut self) -> bool {
         let gone = self.kept.iter().map(|(name, k)| (name, &k.ramp, k.white));
-        let here = self.all.iter().map(|d| (&d.name, &d.ramp, d.white));
+        let here = self.all.iter().map(|d| (&d.name, &d.ramp, d.white.or(d.missing)));
         let all: Map<String, Value> =
             gone.chain(here).map(|(name, ramp, white)| (name.clone(), json!({"ramp": ramp.concat(), "white": white}))).collect();
         let done = serde_json::to_vec(&all).map_err(io::Error::from).and_then(|data| crate::replace(&self.file, &data));
@@ -146,14 +161,17 @@ impl Gamma {
     /// Every display shows again what it showed without us.
     pub fn restore(&mut self) {
         let any = !self.all.is_empty();
-        for d in self.all.drain(..).filter(|d| d.owned) {
-            let done = match d.white {
-                Some(white) => self.displays.set_white(&d.name, white).and_then(|took| if took { Ok(()) } else { Err(io::ErrorKind::Unsupported.into()) }),
-                None => self.displays.set_ramp(&d.name, &d.ramp),
-            };
+        for d in self.all.drain(..).filter(|d| d.owned || d.pending) {
+            let (white, mut done) = (d.white.or(d.missing), Ok(()));
+            if d.white.is_none() {
+                done = self.displays.set_ramp(&d.name, &d.ramp);
+            }
+            if let Some(white) = white {
+                done = done.and(put_white(self.displays.as_mut(), &d.name, white));
+            }
             if let Err(e) = done {
                 // a display that was unplugged has nothing to put back, but it may return
-                self.kept.insert(d.name, Kept { ramp: d.ramp, white: d.white });
+                self.kept.insert(d.name, Kept { ramp: d.ramp, white });
                 self.error = Some(format!("a display could not be put back: {e}"));
             }
         }
@@ -171,9 +189,6 @@ impl Gamma {
     pub fn put_back(&mut self) {
         if !self.kept.is_empty() {
             self.find(); // the file has their tables already
-            for d in &mut self.all {
-                d.owned = true;
-            }
             self.restore();
         }
     }
@@ -181,7 +196,7 @@ impl Gamma {
     /// Another program does the same now; it must not get our old tables.
     pub fn disown(&mut self) {
         for d in &mut self.all {
-            (d.owned, d.valid) = (false, false);
+            (d.owned, d.pending, d.missing, d.valid) = (false, false, None, false);
         }
         (self.valid, self.again) = (false, true);
     }
@@ -208,16 +223,18 @@ impl Gamma {
         for f in found {
             let kept = self.kept.remove(&f.name);
             let ramp = kept.as_ref().map_or(f.ramp, |k| k.ramp);
-            let white = f.white.map(|now| kept.and_then(|k| k.white).unwrap_or(now));
+            let before = kept.as_ref().and_then(|k| k.white);
             self.all.push(Display {
                 name: f.name,
                 ramp,
                 applied: f.ramp,
                 observed: f.ramp,
-                white,
+                white: f.white.map(|now| before.unwrap_or(now)),
                 white_applied: 0,
                 fixed: false,
                 owned: false,
+                pending: kept.is_some(),
+                missing: before.filter(|_| f.white.is_none()),
                 valid: false,
             });
         }
