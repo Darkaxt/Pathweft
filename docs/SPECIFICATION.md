@@ -1,7 +1,8 @@
 # Pathweft specification
 
-Version 1.249 - 2026-12-26. Owner: Darkaxt.
+Version 1.250 - 2026-12-27. Owner: Darkaxt.
 
+Spec 1.250 adds DL-49 to DL-51 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md), NET-101 in [NETWORK-PARITY.md](NETWORK-PARITY.md) and HOST-18 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md).
 Spec 1.246 adds DL-41 to DL-43, HOST-16 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md) and COLS-10: a double-click on a column's edge fits it at once and the width stays.
 Spec 1.244 adds DL-35 to DL-39, DL-44 to DL-47, NET-100 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md): mirrors and finished downloads.
 Spec 1.243 adds SAB-34, CORE-55, DL-40, IS20 and arrows at the page dots of QUICK-01.
