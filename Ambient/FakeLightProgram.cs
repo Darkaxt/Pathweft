@@ -129,7 +129,7 @@ internal sealed partial class FakeLightProgram : IDisposable
             switch (command, request.Text("action") ?? request.Text("target"))
             {
                 case ("identify" or "identify_all" or "recover", _): return Good(null);
-                case ("calibrate" or "preview_standby" or "stop_test", _): 
+                case ("calibrate" or "preview_standby" or "stop_test", _):
                     State["test_mode"] = command switch { "calibrate" => "calibration", "stop_test" => "none", _ => "standby" };
                     tester = command == "stop_test" ? null : from;
                     return Good(null);

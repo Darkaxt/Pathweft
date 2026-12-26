@@ -154,6 +154,13 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
             bool shownWhenEnabled = await Found("Thinnest band") && await Found("Its middle, from the left");
             settings.SettingsSearchBox.Text = "";
+            settings.Close();
+            settings = new SettingsWindow(this); // the choices are known before the page is first opened
+            HiddenTrialPresentation.Prepare(settings);
+            settings.Show();
+            await settings.LightsOfferForVerification;
+            settings.Body.Visibility = Visibility.Visible;
+            shownWhenEnabled &= await Found("Thinnest band") && await Found("Its middle, from the left");
             check(hiddenBeforeOpen && hiddenAfterRefresh && shownWhenEnabled,
                 $"Audit 539 hidden conditional Lights rows stay out of Settings search until enabled: before={hiddenBeforeOpen}, after={hiddenAfterRefresh}, enabled={shownWhenEnabled}");
         }
