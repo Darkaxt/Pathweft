@@ -46,7 +46,7 @@ pub(super) fn for_the_log(refusal: &str, file: &str) -> String {
 }
 
 fn is_sensitive_word(w: &str) -> bool {
-    if w.contains("://") || w.contains('@') || w.chars().count() > 20 {
+    if w.contains("://") || w.contains(['@', '=']) || w.chars().count() > 20 {
         return true;
     }
     if w.trim_matches(|c| c == '.' || c == ':').contains(['.', ':']) {
@@ -133,6 +133,7 @@ mod tests {
         );
         assert_eq!(for_the_log("Wait 10 min for 192.0.2.1", ""), "Wait 10 min for \u{2026}");
         assert_eq!(for_the_log("See mirror.example.org for MY FILE.ZIP", "my file.zip"), "See \u{2026} for \u{2026}");
+        assert_eq!(for_the_log("Wait 5 min, id=a1b2c3", ""), "Wait 5 min, \u{2026}");
         assert_eq!(for_the_log("Server error 403", ""), "Server error 403");
     }
 

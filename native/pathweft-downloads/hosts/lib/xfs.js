@@ -369,16 +369,11 @@ function checkServerErrors(res) {
   if (/^File Not Found$|<h1>404 Not Found<\/h1>/i.test(text)) throw pw.retry(1800, "Server error 404");
 }
 
-/** A page's own words as one short line, or null (HOST-18, #511). Only the file's name is left out; the log scrubs the rest. */
+/** A page's own words as one short line, or null (HOST-18). Only the row shows them; the log keeps no quote. */
 function plainWords(raw, fileName) {
-  let text = pw.unescape(String(raw ?? "")).replace(/"/g, "'").replace(/\s+/g, " ").trim();
-  const parts = String(fileName ?? "").split(/[\s._-]+/).filter(Boolean).map(escapeRegex);
-  if (parts.length && String(fileName).length > 3) {
-    const name = parts.length > 1 ? `${parts.slice(0, -1).join("[\\s._-]+")}(?:[\\s._-]+${parts[parts.length - 1]})?` : parts[0];
-    text = text.replace(new RegExp(name, "gi"), "\u2026");
-  }
-  text = text.replace(/\u2026(?: \u2026)+/g, "\u2026");
-  if (!/\p{L}{2}/u.test(text)) return null;
+  const text = pw.unescape(raw).replace(/"/g, "'").replace(/\s+/g, " ").trim();
+  const bare = words => String(words ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (!/\p{L}{2}/u.test(text) || bare(text) === bare(fileName)) return null; // the file's name alone says nothing
   return text.length > 140 ? text.slice(0, 139).trimEnd() + "\u2026" : text;
 }
 
@@ -388,7 +383,7 @@ function pageWords(html, fileName) {
   if (page.length <= 100 && !page.includes("<")) return plainWords(page, fileName);
   const kinds = [/err/i, /alert/i, /message/i, /notice/i, /over_player_msg/i];
   const voidTags = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
-  const skipTags = /^(?:script|style|noscript|template)$/;
+  const skipTags = /^(?:noscript|template)$/;
   const found = [null, null, null, null, null];
   let heading = null, title = null;
   const stack = [], open = new Map(); // how many of each tag are open
@@ -398,15 +393,17 @@ function pageWords(html, fileName) {
 
   const finish = frame => {
     open.set(frame.tag, open.get(frame.tag) - 1);
-    if (collecting.delete(frame)) for (const k of [].concat(frame.collect)) taken.delete(k);
+    if (collecting.delete(frame)) for (const k of frame.collect) taken.delete(k);
     if (frame.hidden) hiddenDepth--;
     if (frame.skip) skipDepth--;
-    if (!frame.collect || !frame.buf) return;
+    if (!frame.buf) return;
     const words = plainWords(frame.buf, fileName);
     if (!words) return;
-    if (frame.collect === "title") { if (title === null) title = words; }
-    else if (frame.collect === "heading") { if (heading === null) heading = words; }
-    else for (const k of frame.collect) { if (found[k] === null) found[k] = words; }
+    for (const k of frame.collect) {
+      if (k === "title") title ??= words;
+      else if (k === "heading") heading ??= words;
+      else found[k] ??= words;
+    }
   };
 
   for (let i = 0, n = page.length; i < n; ) {
@@ -440,22 +437,26 @@ function pageWords(html, fileName) {
         const selfClose = j > attrStart && page[j - 1] === "/";
         const attrs = page.slice(attrStart, selfClose ? j - 1 : j);
         i = j < n ? j + 1 : n;
+        if (tag === "script" || tag === "style") { // what is inside is no HTML
+          const close = new RegExp(`</${tag}(?![a-z0-9-])[^>]*>`, "gi");
+          close.lastIndex = i;
+          i = close.exec(page) ? close.lastIndex : n;
+          continue;
+        }
         if (selfClose || voidTags.test(tag)) continue;
 
         const isSkip = skipTags.test(tag);
         const isHidden = /(?<![-\w])hidden(?=\s*=|\s|$)|display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs);
-        let collect = null;
+        const collect = [];
         if (skipDepth === 0 && !isSkip) {
-          if (tag === "title" && title === null && !taken.has("title")) collect = "title";
+          if (tag === "title" && title === null && !taken.has("title")) collect.push("title");
           else if (hiddenDepth === 0 && !isHidden) {
-            if (/^h[1-6]$/.test(tag) && heading === null && !taken.has("heading")) collect = "heading";
-            else if (tag !== "html" && tag !== "head" && tag !== "body") {
+            if (/^h[1-6]$/.test(tag) && heading === null && !taken.has("heading")) collect.push("heading");
+            if (tag !== "html" && tag !== "head" && tag !== "body") {
               const names = [...attrs.matchAll(/\s(?:class|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)]
                 .map(a => a[1] ?? a[2] ?? a[3]).join(" ");
               if (names) {
-                const buckets = [];
-                for (let k = 0; k < kinds.length; k++) if (found[k] === null && !taken.has(k) && kinds[k].test(names)) buckets.push(k);
-                if (buckets.length) collect = buckets;
+                for (let k = 0; k < kinds.length; k++) if (found[k] === null && !taken.has(k) && kinds[k].test(names)) collect.push(k);
               }
             }
           }
@@ -465,7 +466,7 @@ function pageWords(html, fileName) {
         const frame = { tag, hidden: isHidden, skip: isSkip, collect, buf: "" };
         stack.push(frame);
         open.set(tag, (open.get(tag) ?? 0) + 1);
-        if (collect) { collecting.add(frame); for (const k of [].concat(collect)) taken.add(k); }
+        if (collect.length) { collecting.add(frame); for (const k of collect) taken.add(k); }
         continue;
       }
       const gt = page.indexOf(">", i + 1);
@@ -474,9 +475,9 @@ function pageWords(html, fileName) {
       const next = page.indexOf("<", i);
       const end = next < 0 ? n : next;
       if (skipDepth === 0 && hiddenDepth === 0 && collecting.size) {
-        const chunk = page.slice(i, end);
+        const chunk = page.slice(i, end).replace(/(?:\s|&nbsp;|&#160;)+/g, " ");
         for (const f of collecting) {
-          if (f.buf.length < 500) f.buf += (f.buf ? " " : "") + chunk.slice(0, 500 - f.buf.length);
+          if (f.buf.length < 500 && (chunk !== " " || !f.buf.endsWith(" "))) f.buf += (f.buf && !f.buf.endsWith(" ") ? " " : "") + chunk.slice(0, 500);
         }
       }
       i = end;
