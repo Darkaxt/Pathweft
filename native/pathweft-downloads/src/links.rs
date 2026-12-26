@@ -103,7 +103,7 @@ struct Job {
     name: String,
     #[serde(default)]
     size: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     size_precision: Option<crate::resolver::text::SizePrecision>,
     dir: PathBuf,
     /// The share did not say the name; the direct link's answer does.
@@ -197,7 +197,7 @@ struct Handed {
     key: String,
     #[serde(default)]
     size: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     size_precision: Option<crate::resolver::text::SizePrecision>,
     /// When this run handed it over: the engine's list may be older.
     #[serde(skip)]

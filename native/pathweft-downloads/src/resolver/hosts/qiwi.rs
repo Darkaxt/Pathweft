@@ -1,7 +1,7 @@
 //! Qiwi.gg: single files. After JDownloader's hoster/QiwiGg.java and decrypter/QiwiGgFolder.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, size_label};
+use crate::resolver::text::{decode_entities, size_label, SizePrecision};
 use crate::resolver::web::{Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -19,7 +19,7 @@ fn file_id(url: &Url) -> Option<String> {
     }
 }
 
-fn parse_name_size(html: &str) -> (Option<String>, Option<(u64, bool)>) {
+fn parse_name_size(html: &str) -> (Option<String>, Option<(u64, Option<SizePrecision>)>) {
     static H1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<h1 class="page_TextHeading[^"]*"[^>]*>([^<]+)</h1>"#).expect("valid"));
     static OG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta\s+property="og:title"\s+content="([^"]+)""#).expect("valid"));
     static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">\s*Download (?:\([^0-9]*)?(\d+\.\d{1,2}\s*[A-Za-z]{2,5})").expect("valid"));

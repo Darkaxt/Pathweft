@@ -87,7 +87,7 @@ mod tests {
         ]);
         assert_eq!(
             FuckingFast.list(&web, &Url::parse("https://fuckingfast.co/abc123def456").unwrap(), None).await.unwrap(),
-            Listing::labeled_file("https://fuckingfast.co/abc123def456", Some("game.rar".into()), Some((2 * 1024 * 1024, true)))
+            Listing::labeled_file("https://fuckingfast.co/abc123def456", Some("game.rar".into()), Some((2 * 1024 * 1024, Some(crate::resolver::text::SizePrecision { power: 2, decimals: 0 }))))
         );
         assert_eq!(FuckingFast.list(&web, &Url::parse("https://fuckingfast.co/000000000000").unwrap(), None).await, Err(Refusal::Gone));
         let dl = FuckingFast.direct(&web, &Url::parse("https://fuckingfast.co/abc123def456").unwrap(), None).await.unwrap();

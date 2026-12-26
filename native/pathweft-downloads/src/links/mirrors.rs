@@ -592,20 +592,20 @@ mod tests {
         let key = path_key(Path::new("D:\\Out"), "f.zip");
         let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
         let mut s = Store::default();
-        assert!(s.same(&[], &key, (5, false), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, false), "").is_none());
-        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, false), "job-learning"), Some(Same::Download(g)) if g == "g"));
-        assert!(s.same(&[row("g", "active", "5")], &key, (0, false), "").is_none());
-        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, false), "job-learning").is_none());
-        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, true), "job-learning").is_some());
-        assert!(s.same(&[row("g", "active", "5")], &key, (6, false), "").is_none(), "two sizes are two files");
-        assert!(s.same(&[row("g", "complete", "5")], &key, (5, false), "").is_none(), "its file is gone");
+        assert!(s.same(&[], &key, (5, None), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, None), "").is_none());
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, None), "job-learning"), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, (0, None), "").is_none());
+        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, None), "job-learning").is_none());
+        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, Some(crate::resolver::text::SizePrecision { power: 3, decimals: 1 })), "job-learning").is_some());
+        assert!(s.same(&[row("g", "active", "5")], &key, (6, None), "").is_none(), "two sizes are two files");
+        assert!(s.same(&[row("g", "complete", "5")], &key, (5, None), "").is_none(), "its file is gone");
         s.jobs.push(job(Mirrors::default()));
-        assert!(s.same(&[], &key, (5, false), "").is_none());
-        assert!(matches!(s.same(&[], &key, (5, false), "job-learning"), Some(Same::Job(0))));
+        assert!(s.same(&[], &key, (5, None), "").is_none());
+        assert!(matches!(s.same(&[], &key, (5, None), "job-learning"), Some(Same::Job(0))));
         s.jobs[0].size = 5;
-        assert!(matches!(s.same(&[], &key, (5, false), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, false), "job-1").is_none());
+        assert!(matches!(s.same(&[], &key, (5, None), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, None), "job-1").is_none());
         s.jobs[0].unnamed = true;
-        assert!(s.same(&[], &key, (5, false), "").is_none());
+        assert!(s.same(&[], &key, (5, None), "").is_none());
     }
 
     #[test]
