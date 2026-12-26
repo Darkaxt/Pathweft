@@ -135,8 +135,8 @@ public partial class MainWindow
             tab.BlurForVerification.Value = 3;
             bool saved = await AmbientUntil(() => Out().Number("blur") == 3);
             check(saved && Near(tab.CanvasForVerification.Reach, 0.03) && !map.Changed, "AMB-40 the blur is tried in the picture and then saved, apart from the draft");
-            fake.Change(s => s["settings"]["standby"] = "rotate"); await Settled();
-            bool middle = Tool("Middle \u25BE").IsVisible && tab.CanvasForVerification.Middle != null;
+            fake.Change(s => s["settings"]["standby"] = "rotate");
+            bool middle = await UntilTrue(async () => { await Settled(); return Tool("Middle \u25BE").IsVisible && tab.CanvasForVerification.Middle != null; }, 5000);
             tab.MiddleForVerification(new(0.25, 0.75));
             check(middle && await AmbientUntil(() => Out().Number("effect_center_x") == 0.25 && Out().Number("effect_center_y") == 0.75), "AMB-40 the turning effect's middle is set where it is used");
 

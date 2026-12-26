@@ -203,11 +203,11 @@ public partial class MainWindow
         AmbientClient.UseForVerification(() => next.Endpoint);
         await stale.SetAsync(41);
         check(next.Take().Length == 0 && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "41", "AMB-30 a level goes to the light program it was shown for");
-        await Laid();
-        check(panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().First(s => AutomationProperties.GetName(s) == "All lights level").Value == 80, "AMB-30 and the open choices become those of the program that runs now");
+        // a look that had begun before still answers for the program before
+        Task<bool> Becomes(Func<bool> so) => UntilTrue(async () => { await Laid(); return so(); }, 5000);
+        check(await Becomes(() => panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().FirstOrDefault(s => AutomationProperties.GetName(s) == "All lights level")?.Value == 80), "AMB-30 and the open choices become those of the program that runs now");
         AmbientClient.UseForVerification(() => null);
-        await Laid();
-        check(panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid, "AMB-30 when no light program is left, its open choices close");
+        check(await Becomes(() => panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid), "AMB-30 when no light program is left, its open choices close");
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
     }
