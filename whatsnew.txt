@@ -9,7 +9,8 @@
 - **Devices:** each light with its connection, Identify, and the effect it shows when it does not follow the screen.
 - **Settings, Lights** has levels for single programs, programs the warm screen pauses for, shortcuts, and Govee and Nanoleaf lights on the network.
 - **Downloads, Source column:** the site each file comes from, with +2 behind it when the file has two more addresses. The details of such a download have **Mirrors**: every site with its link and what it did.
-- Never two programs on one light: the engine waits while OpenRGB runs, and Pathweft's own effects let go of a light before it starts to follow the screen.
+- Never two programs on one light: the engine waits while OpenRGB runs, and Pathweft's own effects let go of a light before it starts to follow the screen. Of two Windows sessions of one user, one has the lights.
+- The engine never runs with administrator rights. When Pathweft itself runs as administrator, the switch says so and changes nothing.
 
 **Fixes from a full check of the last releases**
 - **Moving files:** Continue after a pause no longer removes the original when the copy has disappeared or changed meanwhile, a move that replaces a file on the same drive keeps that file's permissions, and an interrupted queue is kept when its record cannot be read for a moment.
