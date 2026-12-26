@@ -37,6 +37,10 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     Point? middle, middleBefore;
     (int Light, int Led)? over;
     int pickedCount;
+    readonly List<(string Text, Rect At)> drawnLabels = [];
+#if DEBUG
+    internal IReadOnlyList<(string Text, Rect At)> LabelsForVerification => drawnLabels;
+#endif
 
     internal AmbientMapCanvas(AmbientMap map)
     {
@@ -115,7 +119,8 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         if (light >= map.Lights.Count || led >= map.Lights[light].Areas.Length) return null;
         var of = map.Lights[light];
         int group = map.GroupOf(light, led);
-        return of.Name + (of.Groups.Length > 1 && group >= 0 ? ", " + of.Groups[group].Name : "") + $", LED {led + 1}" + (led < of.Leds.Length && of.Leds[led] is { Length: > 0 } name ? ": " + name : "")
+        string groupName = group >= 0 && of.Groups[group].Name is { Length: > 0 } g && (of.Groups.Length > 1 || g != of.Name) ? ", " + g : "";
+        return of.Name + groupName + $", LED {led + 1}" + (led < of.Leds.Length && of.Leds[led] is { Length: > 0 } name ? ": " + name : "")
             + (Online(light) ? "" : " (not connected)");
     }
 
@@ -177,6 +182,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         dc.PushClip(new RectangleGeometry(place));
         if (grid) DrawGrid(dc, place);
         pickedCount = map.Areas().Length;
+        drawnLabels.Clear();
         var accent = Look("Accent", Colors.SteelBlue);
         // what is picked lies over the others
         foreach (bool picked in new[] { false, true })
@@ -184,6 +190,10 @@ internal sealed class AmbientMapCanvas : FrameworkElement
                 for (int led = 0; led < map.Lights[light].Areas.Length; led++)
                     if (map.IsPicked(light, led) == picked && IsShown(light, led)) DrawLed(dc, place, light, led, picked, accent);
         dc.Pop();
+        if (pickedCount <= 24)
+            for (int light = 0; light < map.Lights.Count; light++)
+                for (int led = 0; led < map.Lights[light].Areas.Length; led++)
+                    if (map.IsPicked(light, led) && IsShown(light, led)) DrawNumber(dc, led, On(place, map.Lights[light].Areas[led]));
         if (map.Box is { } box) DrawBox(dc, place, On(place, box), accent);
         if (middle is { } centre) DrawMiddle(dc, On(place, centre), accent);
         if (over is { } o && Called(o.Light, o.Led) is { } name) DrawOver(dc, On(place, map.Lights[o.Light].Areas[o.Led]), name);
@@ -252,7 +262,6 @@ internal sealed class AmbientMapCanvas : FrameworkElement
             dc.PushOpacity(away);
             dc.DrawRectangle(null, new Pen(muted, 1) { DashStyle = DashStyles.Dot }, box);
             dc.Pop();
-            if (picked) DrawNumber(dc, led, box);
             return;
         }
         int group = map.GroupOf(light, led);
@@ -269,17 +278,36 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         if (!picked) return;
         if (light < used.Length && led < used[light].Length && used[light][led] != of.Areas[led] && !map.Changed)
             dc.DrawRectangle(null, new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash }, On(place, used[light][led]));
-        DrawNumber(dc, led, box);
     }
-
-    bool Numbered(Rect box) => pickedCount <= 10 && box.Width >= 18 && box.Height >= 14;
 
     void DrawNumber(DrawingContext dc, int led, Rect box)
     {
-        if (!Numbered(box)) return;
         string text = (led + 1).ToString(CultureInfo.CurrentCulture);
         var number = Words(text, 11, Brushes.White);
-        Label(dc, text, new(box.X + (box.Width - number.Width) / 2, box.Y + (box.Height - number.Height) / 2));
+        if (box.Width >= Math.Max(18, number.Width + 4) && box.Height >= Math.Max(14, number.Height + 2))
+        {
+            var at = new Point(box.X + (box.Width - number.Width) / 2, box.Y + (box.Height - number.Height) / 2);
+            drawnLabels.Add((text, new(at, new Size(number.Width, number.Height))));
+            Label(dc, text, at);
+            return;
+        }
+        double gap = 3, maxX = Math.Max(2, ActualWidth - number.Width - 2), maxY = Math.Max(2, ActualHeight - number.Height - 2);
+        Point[] candidates =
+        [
+            new(box.X + (box.Width - number.Width) / 2, box.Top - number.Height - gap),
+            new(box.X + (box.Width - number.Width) / 2, box.Bottom + gap),
+            new(box.Right + gap, box.Y + (box.Height - number.Height) / 2),
+            new(box.Left - number.Width - gap, box.Y + (box.Height - number.Height) / 2),
+        ];
+        foreach (var c in candidates)
+        {
+            var at = new Point(Math.Clamp(c.X, 2, maxX), Math.Clamp(c.Y, 2, maxY));
+            var rect = new Rect(at, new Size(number.Width, number.Height));
+            if (drawnLabels.Any(l => l.At.IntersectsWith(rect))) continue;
+            drawnLabels.Add((text, rect));
+            Label(dc, text, at);
+            return;
+        }
     }
 
     void DrawBox(DrawingContext dc, Rect place, Rect box, Brush accent)
@@ -325,8 +353,11 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         dc.DrawEllipse(null, new Pen(Brushes.Black, 4), last, 4, 4);
         dc.DrawEllipse(null, new Pen(Brushes.White, 2), last, 4, 4);
         // without a number on each LED the ends have theirs
-        if (!Numbered(On(place, areas[0]))) Label(dc, (numbers.First + 1).ToString(CultureInfo.CurrentCulture), first + new Vector(5, -18));
-        if (!Numbered(On(place, areas[^1]))) Label(dc, (numbers.Last + 1).ToString(CultureInfo.CurrentCulture), last + new Vector(5, 4));
+        if (pickedCount > 24)
+        {
+            Label(dc, (numbers.First + 1).ToString(CultureInfo.CurrentCulture), first + new Vector(5, -18));
+            Label(dc, (numbers.Last + 1).ToString(CultureInfo.CurrentCulture), last + new Vector(5, 4));
+        }
         // rows and columns, as on a keyboard, have no one way
         if (way.Length < 16 || areas.Length > 40) return;
         way.Normalize();
