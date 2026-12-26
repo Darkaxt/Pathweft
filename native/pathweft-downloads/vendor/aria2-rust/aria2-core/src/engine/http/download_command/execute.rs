@@ -164,7 +164,11 @@ impl DownloadCommand {
         let metadata_allows_probe = response_for_metadata
             .map(|response| response.status().is_success())
             .unwrap_or(known_total_length > 0);
-        let should_probe_range = metadata_allows_probe
+        // Pathweft HOST-13: a single-connection or use-head=false download never
+        // probes ranges; its payload request is the only request.
+        let should_probe_range = options.split > 1
+            && options.use_head
+            && metadata_allows_probe
             && (total_length == 0 || total_length > constants::CONCURRENT_MIN_FILE_SIZE as u64)
             && (total_length > 0 || should_head || known_total_length > 0);
         if should_probe_range {
