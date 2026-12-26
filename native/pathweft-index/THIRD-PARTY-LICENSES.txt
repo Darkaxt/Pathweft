@@ -168,7 +168,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================
-serde 1.0.229 (https://crates.io/crates/serde)
+serde 1.0.230 (https://crates.io/crates/serde)
 ================================================================
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -195,7 +195,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================
-serde_core 1.0.229 (https://crates.io/crates/serde_core)
+serde_core 1.0.230 (https://crates.io/crates/serde_core)
 ================================================================
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
