@@ -64,28 +64,35 @@ internal sealed class TransferRecord
             var record = new TransferRecord(file) { continues = true };
             try { record.stream = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // another Pathweft's
-            if (record.Read()) left.Add(record);
-            else record.End(); // cut off before its first line was whole: nothing had been copied
+            try
+            {
+                if (record.Read()) left.Add(record);
+                else record.End(); // cut off before its first line was whole: nothing had been copied
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                record.Close(); // keep the record for the next scan
+            }
         }
         return left.OrderBy(r => r.Asked.When).ToList();
     }
 
     bool Read()
     {
-        try
+        using (var reader = new StreamReader(stream, new UTF8Encoding(false), false, 4096, leaveOpen: true))
         {
-            using (var reader = new StreamReader(stream, new UTF8Encoding(false), false, 4096, leaveOpen: true))
-            {
-                Asked = JsonSerializer.Deserialize<Request>(reader.ReadLine() ?? "");
-                if (Asked?.Sources is not { Count: > 0 } || string.IsNullOrEmpty(Asked.Destination)) return false;
-                while (reader.ReadLine() is { } line) Take(line.Split('\t'));
-            }
-            stream.Seek(0, SeekOrigin.End);
-            writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
-            writer.WriteLine(); // ends a line that was cut off
-            return true;
+            try { Asked = JsonSerializer.Deserialize<Request>(reader.ReadLine() ?? ""); }
+            catch (JsonException) { return false; }
+            if (Asked?.Sources is not { Count: > 0 } || string.IsNullOrEmpty(Asked.Destination)) return false;
+            while (reader.ReadLine() is { } line) Take(line.Split('\t'));
         }
-        catch (Exception ex) when (ex is IOException or JsonException) { return false; }
+        stream.Seek(0, SeekOrigin.End);
+        writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
+#if DEBUG
+        BeforeRecoveryAppendForVerification?.Invoke();
+#endif
+        writer.WriteLine(); // ends a line that was cut off
+        return true;
     }
 
     void Take(string[] line)
@@ -163,15 +170,22 @@ internal sealed class TransferRecord
 
     void GiveUp()
     {
-        ended = true;
-        var held = stream;
-        writer = null; stream = null;
-        if (held == null) return;
-        try { held.Dispose(); } catch (IOException) { }
+        if (!Close()) return;
         try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    bool Close()
+    {
+        ended = true;
+        var held = stream;
+        writer = null; stream = null;
+        if (held == null) return false;
+        try { held.Dispose(); } catch (IOException) { }
+        return true;
+    }
+
 #if DEBUG
+    internal static Action BeforeRecoveryAppendForVerification;
     /// As a crash leaves it: the file stays, held by nobody.
     internal void AbandonForVerification() { lock (gate) { ended = true; var held = stream; writer = null; stream = null; held?.Dispose(); } }
     internal static string[] FilesForVerification => Directory.Exists(Folder) ? Directory.GetFiles(Folder) : [];

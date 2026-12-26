@@ -188,7 +188,18 @@ public partial class MainWindow
             var interrupted = TransferRecord.For(new Job { Sources = new() { retained, conflict }, Destination = target, IsMove = true });
             interrupted.Open(); interrupted.Arrived(retained, Ferry.Stamp(retained), arrival, Ferry.Stamp(arrival));
             interrupted.AbandonForVerification();
+            var journalPath = TransferRecord.FilesForVerification.Single();
+            var journalBytes = File.ReadAllBytes(journalPath);
+            TransferRecord.BeforeRecoveryAppendForVerification = () => throw new IOException("Simulated journal write failure");
+            try
+            {
+                check(TransferRecord.Left().Count == 0 && File.Exists(journalPath) && File.ReadAllBytes(journalPath).SequenceEqual(journalBytes),
+                    "TRANSFER-22: a failed append leaves the recovery record intact");
+            }
+            finally { TransferRecord.BeforeRecoveryAppendForVerification = null; }
             var offer = TransferRecord.Left().Single();
+            check(offer.ArrivedFiles == 1 && TransferRecord.Left().Count == 0,
+                "TRANSFER-22: after the write recovers, the arrival is offered once");
             Ferry.VerificationBoundary = (phase, job, _, _) =>
             {
                 if (phase != "conflicts") return;
