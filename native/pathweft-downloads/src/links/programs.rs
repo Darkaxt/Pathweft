@@ -139,7 +139,7 @@ impl Book {
             i.missing = None;
             found = true;
         }
-        if !found && self.adding.is_some() {
+        if self.adding.is_some() {
             self.moves.push((old.to_string(), new.to_string()));
         }
         found
@@ -600,6 +600,20 @@ mod tests {
         assert_eq!(b.submissions[0].items[0].state, State::Failed);
         assert!(b.follow("g2", "g3"));
         assert_eq!((b.submissions[0].items[0].id.as_str(), b.submissions[0].items[0].state), ("g3", State::Open));
+    }
+
+    #[test]
+    fn both_submissions_follow_a_shared_download_that_moves_during_add() {
+        let mut b = Book::default();
+        let first = b.begin(order("p1", "k", "f"), &links(1));
+        b.added(&first, &[(0, "job-1".into())], &[]);
+        let second = b.begin(order("p2", "k", "f"), &links(1));
+        assert!(b.follow("job-1", "g1"));
+        b.added(&second, &[(0, "job-1".into())], &[]);
+        b.look(&ids(&["g1"]), &HashMap::from([("g1".into(), seen("complete", "file.bin"))]), Instant::now());
+        for s in &b.submissions {
+            assert_eq!((s.items[0].id.as_str(), s.items[0].state), ("g1", State::Complete));
+        }
     }
 
     #[test]
