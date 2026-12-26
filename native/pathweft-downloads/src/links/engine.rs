@@ -185,14 +185,16 @@ fn not_given(j: &mut Job, why: NotGiven, host: bool) {
         return j.next_mirror(why);
     }
     let NotGiven { message, retry, unresolved } = why;
-    j.note = message;
     j.unresolved = unresolved.unwrap_or_default();
     if !(host && retry.is_some()) {
         j.tries += 1;
     }
     match retry {
-        Some(s) if j.tries < 10 => j.after = now() + s.max(5),
-        _ => j.step = Step::Failed,
+        Some(s) if j.tries < 10 => {
+            j.after = now() + s.max(5);
+            j.note = message;
+        }
+        _ => j.fail(message),
     }
 }
 
@@ -563,8 +565,7 @@ impl Links {
                 if refused && j.mirrors.several() {
                     return j.next_mirror(format!("{}: {e}", site_name(source)).into());
                 }
-                j.step = Step::Failed;
-                j.note = e;
+                j.fail(e);
             }),
         }
         let _ = self.save();
@@ -719,7 +720,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -729,6 +730,7 @@ impl Job {
     /// A failed one starts from the beginning.
     pub(super) fn anew(&mut self) {
         self.restart_416_used = false;
+        self.failure_episode.clear();
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
         (self.after, self.tries, self.since) = (0, 0, now());
         self.unresolved.clear();
@@ -853,7 +855,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]

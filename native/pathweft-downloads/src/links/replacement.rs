@@ -1,6 +1,6 @@
 //! A stopped engine row has one replacement owner until the queue is durable.
 
-use super::{Handed, Job, Links, Step, Store};
+use super::{Handed, Job, Links, Store};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -40,6 +40,9 @@ impl Links {
         self.store().replace_handed(gid, retain, |h| job_for(id.clone(), h, had, dir, name, options, next),
             |s| crate::modules::write_json_atomic(&self.dir.join("links.json"), s))?;
         self.programs.moved(gid, &id);
+        if matches!(next, Next::BadPage(None)) {
+            self.signal_failure();
+        }
         let _ = self.rpc.remove_download_result(gid).await;
         self.share_owned();
         let _ = self.rpc.save_session().await;
@@ -73,8 +76,7 @@ pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &st
     let reason = matches!(next, Next::BadPage(None)).then(|| h.mirrors.words());
     let mut job = Job::replacement(id, h, had, dir, name, options, mirror);
     if let Some(reason) = reason {
-        job.step = Step::Failed;
-        job.note = reason;
+        job.fail(reason);
     }
     job
 }

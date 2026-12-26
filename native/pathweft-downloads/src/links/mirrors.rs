@@ -225,8 +225,7 @@ impl Job {
         match self.mirrors.next(now()) {
             Some(to) => self.go_to(to),
             None => {
-                self.step = Step::Failed;
-                self.note = self.mirrors.words();
+                self.fail(self.mirrors.words());
                 self.unresolved = why.unresolved.unwrap_or_default();
             }
         }

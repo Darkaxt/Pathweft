@@ -22,6 +22,7 @@ use url::Url;
 mod add;
 mod blocked;
 mod engine;
+mod failure;
 mod finished;
 mod mirrors;
 mod programs;
@@ -109,6 +110,8 @@ struct Job {
     plain: bool,
     #[serde(default)]
     step: Step,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    failure_episode: String,
     #[serde(default)]
     note: String,
     #[serde(default)]
@@ -251,11 +254,15 @@ impl Links {
             Err(_) => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
+        let migrated = store.migrate_failure_episodes();
         let again = store.newer_hosts(crate::resolver::ext::load::current_revision(downloads_dir));
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
         let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
+        if migrated {
+            let _ = links.save();
+        }
         links.share_owned();
         Arc::new(links)
     }
@@ -288,9 +295,8 @@ impl Links {
             change(j);
             !before && j.step == Step::Failed
         });
-        // An open Pathweft tells the user.
-        if let Some(event) = self.ask_event.get().filter(|_| failed) {
-            crate::win::signal_event(event);
+        if failed {
+            self.signal_failure();
         }
     }
 
@@ -458,12 +464,12 @@ impl Links {
         let s = self.store();
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-            json!({
+            j.with_failure_episode(json!({
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
                 "done": (j.progress * j.size as f64) as u64, "speed": j.speed,
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
                 "note": j.note, "unresolved": j.unresolved,
-            })
+            }))
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
         json!({ "jobs": jobs, "notes": notes })
@@ -643,7 +649,7 @@ impl Links {
             return;
         }
         if !e.unreachable {
-            self.edit(&job.id, |j| { j.step = Step::Failed; j.note = e.message; });
+            self.edit(&job.id, |j| j.fail(e.message));
             return;
         }
         if job.tries < 1 {
@@ -662,7 +668,7 @@ impl Links {
                 let own = Url::parse(link).ok().and_then(|u| host_for(&u));
                 self.edit(&job.id, |j| match own {
                     Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note.clear(); }
-                    None => { j.step = Step::Failed; j.note = e.message; }
+                    None => j.fail(e.message),
                 });
                 return;
             }
@@ -674,8 +680,8 @@ impl Links {
                 self.store().jobs.retain(|j| j.id != job.id);
                 let _ = self.rpc.save_session().await;
             }
-            Err(CallError::Rejected(e)) => self.edit(&job.id, |j| { j.step = Step::Failed; j.note = plain_error(&e); }),
-            Err(CallError::Uncertain(_)) => self.edit(&job.id, |j| { j.step = Step::Failed; j.note = "The engine's answer was lost; look at the list before trying again".into(); }),
+            Err(CallError::Rejected(e)) => self.edit(&job.id, |j| j.fail(plain_error(&e))),
+            Err(CallError::Uncertain(_)) => self.edit(&job.id, |j| j.fail("The engine's answer was lost; look at the list before trying again")),
         }
     }
 
@@ -707,15 +713,14 @@ impl Links {
                             j.since = now();
                             j.note = "Waiting for a free place in TorBox".into();
                         } else if now().saturating_sub(j.since) > 90 {
-                            j.step = Step::Failed;
                             j.remote = None;
-                            j.note = "TorBox no longer has this download".into();
+                            j.fail("TorBox no longer has this download");
                         }
                     });
                     continue;
                 };
                 if let Some(error) = &e.error {
-                    self.edit(&job.id, |j| { j.step = Step::Failed; j.remote = None; j.note = format!("TorBox: {error}"); });
+                    self.edit(&job.id, |j| { j.remote = None; j.fail(format!("TorBox: {error}")); });
                 } else if e.ready && !e.files.is_empty() {
                     self.split(&job, section, e);
                 } else {
@@ -740,10 +745,7 @@ impl Links {
         } else {
             let matched = match_torbox_files(&e.files, &job.selected_paths, &e.name);
             if matched.len() != job.selected_paths.len() {
-                self.edit(&job.id, |j| {
-                    j.step = Step::Failed;
-                    j.note = "A chosen file was not found in TorBox".into();
-                });
+                self.edit(&job.id, |j| j.fail("A chosen file was not found in TorBox"));
                 return;
             }
             matched
@@ -757,7 +759,7 @@ impl Links {
             }
             let name = unique(&mut taken, &dir, &text::safe_name(&f.name));
             Job {
-                id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, dir, unnamed: false, plain: job.plain, step: Step::Waiting,
+                id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, dir, unnamed: false, plain: job.plain, step: Step::Waiting, failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
                 paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
             }
@@ -871,7 +873,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: String::new(), size: 0, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1 }).unwrap();
         assert!(!text.contains("secret"));
