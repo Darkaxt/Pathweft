@@ -793,7 +793,8 @@ pub(super) fn page_json(resp: &Resp) -> String {
     let short = !resp.cut && resp.body.len() <= FILE_TEXT;
     let prefix = &resp.body[..resp.body.len().min(512)];
     let html = short && !prefix.contains(&0) && String::from_utf8_lossy(prefix).trim_start_matches('\u{feff}').trim_start().starts_with('<');
-    let file = attachment || resp.is_file() && !html;
+    let image = resp.header("content-type").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("image/"));
+    let file = attachment || (image || resp.is_file()) && !html;
     if file {
         tracing::debug!(status = resp.status, kind = resp.header("content-type"), length = resp.header("content-length"), read = resp.body.len(), "a site answered its script with a file");
     }

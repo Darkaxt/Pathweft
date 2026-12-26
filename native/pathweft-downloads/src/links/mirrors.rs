@@ -515,6 +515,9 @@ mod tests {
         assert!(s.same(&[row("g", "active", "5")], &key, (6, false), "").is_none(), "two sizes are two files");
         assert!(s.same(&[row("g", "complete", "5")], &key, (5, false), "").is_none(), "its file is gone");
         s.jobs.push(job(Mirrors::default()));
+        assert!(s.same(&[], &key, (5, false), "").is_none());
+        assert!(matches!(s.same(&[], &key, (5, false), "job-learning"), Some(Same::Job(0))));
+        s.jobs[0].size = 5;
         assert!(matches!(s.same(&[], &key, (5, false), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, false), "job-1").is_none());
         s.jobs[0].unnamed = true;
         assert!(s.same(&[], &key, (5, false), "").is_none());
