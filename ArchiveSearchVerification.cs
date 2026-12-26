@@ -272,16 +272,25 @@ public partial class MainWindow
         await ArchiveUntil(() => opened != null, 15);
         check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message + (opened == null ? "not opened" : ""));
 
+        // a finished copy or drag lists the results again: the row shown now is the one to choose
+        async Task<Entry> SelectShown(Entry entry)
+        {
+            Entry shown = null;
+            if (!await ArchiveUntil(() => (shown = Left.ListForVerification.Items.OfType<Entry>().FirstOrDefault(x => x.HitKey == entry.HitKey)) != null, 15))
+                throw new InvalidOperationException("The result is not listed any more: " + entry.Name);
+            Select(shown);
+            return shown;
+        }
         async Task OpenAfterReplacement(string why, bool shouldOpen, params (string Name, byte[] Data)[] entries)
         {
             string replacement = At("replacement.zip");
             MakeZip(replacement, entries); File.Move(replacement, At("found.zip"), overwrite: true);
-            opened = null; Select(hit); Left.OpenSelected();
+            opened = null; hit = await SelectShown(hit); Left.OpenSelected();
             await ArchiveUntil(() => opened != null || !string.IsNullOrEmpty(hit.Message), 15);
             check(shouldOpen ? opened != null && File.ReadAllBytes(opened).SequenceEqual(report)
                 : opened == null && hit.Message?.Contains("Run the search again") == true, "ARCS-06: " + why);
             // the same result dragged: into Pathweft it takes what the search knew along, another program gets the file or nothing
-            Select(hit);
+            hit = await SelectShown(hit);
             var drag = Left.CreateDragData();
             string[] given = (string[])drag.GetData(DataFormats.FileDrop);
             check(ArchiveDragData.Hits(drag) is [{ } carried] && carried == ArchiveHitSnapshot.From(hit)
@@ -311,7 +320,7 @@ public partial class MainWindow
             $"ARCS-06: outer archive stamp allows untouched archive and refuses file and folder hits after a time change ({untouchedOk}, {fileRefused}, {folderRefused})");
 
         // the pane opens no archive that holds one path twice, and says so
-        var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();
+        opened = null; var twice = await SelectShown(found.First(x => x.Name == "twice.txt")); Left.OpenSelected();
         await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);
         check(opened == null && twice.Message?.StartsWith("Could not open archive entry: ") == true, "ARCS-06: a result in an archive the pane cannot open says why: " + twice.Message);
 
