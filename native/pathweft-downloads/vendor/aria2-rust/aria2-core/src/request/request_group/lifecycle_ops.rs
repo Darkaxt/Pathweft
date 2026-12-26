@@ -47,8 +47,9 @@ impl super::RequestGroup {
         *status = DownloadStatus::Active;
         *start_time = Some(std::time::Instant::now());
         self.progress.reset_network_activity();
+        let _ = self.progress.take_download_payload_bytes();
         // The speed of the run before says nothing about this one.
-        self.progress.set_download_speed(0);
+        self.invalidate_speed_sample();
         self.progress.set_upload_speed(0);
         self.notify_lifecycle_changed();
 
@@ -101,6 +102,10 @@ impl super::RequestGroup {
             } else {
                 DownloadStatus::Waiting
             };
+            // A quick unpause while the command is still live returns straight
+            // to Active without passing through start().
+            self.invalidate_speed_sample();
+            self.progress.set_upload_speed(0);
             self.clear_command_failure();
             self.clear_pause();
             self.control_flags.clear_halt();

@@ -88,6 +88,12 @@ impl super::RequestGroup {
         self.progress.last_network_activity()
     }
 
+    /// Clear the published download speed and advance the sample epoch so
+    /// no previous rate can be republished before a fresh interval.
+    pub(crate) fn invalidate_speed_sample(&self) {
+        self.progress.invalidate_speed_sample();
+    }
+
     /// Download progress as a percentage (0.0 - 100.0).
     pub fn progress(&self) -> f64 {
         let total = self.progress.total_length();
