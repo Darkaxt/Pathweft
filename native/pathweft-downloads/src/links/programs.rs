@@ -2,6 +2,7 @@
 //! A file is recorded as uncertain before it is added and gets its id afterwards, so a crash in between never adds it twice
 //! (PROG-03, PROG-06). Its id changes when its link is renewed; every part that adds a download again says so through `moved`.
 
+use super::engine::done;
 use super::{Links, Plan, Step, now};
 use crate::modules::write_json_atomic;
 use crate::resolver::{Found, Kind};
@@ -111,6 +112,7 @@ pub fn moved(old: &str, new: &str) {
     if let Some(p) = PROGRAMS.get() {
         p.moved(old, new);
     }
+    super::replacement::note_replaced(old);
 }
 
 fn refused(reason: &str, message: &str) -> Value {
@@ -355,7 +357,13 @@ impl Links {
         if ids.iter().any(|i| !i.starts_with("job-")) {
             for d in self.everything().await? {
                 if let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g)) {
-                    seen.insert(gid.to_string(), from_engine(&d));
+                    let mut row = from_engine(&d);
+                    // DL-36: a page that came in place of the file is about to be passed over.
+                    let page = row.live.state == "complete" && self.store().downloads.get(gid).is_some_and(|h| h.not_the_file(done(&d)));
+                    if page || row.live.state == "failed" && self.comes_back(&d) {
+                        (row.live.state, row.error) = ("waiting", String::new());
+                    }
+                    seen.insert(gid.to_string(), row);
                 }
             }
         }

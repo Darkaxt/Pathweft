@@ -4,6 +4,7 @@
 use super::mirrors::{CAPTCHA, Mirror, WAIT, address_failed, folder_and_name, site_name};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, key_of, now, options, path_key, plain_error};
 use super::replacement::Next;
+use super::retry::{self, OUT_OF_REACH};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
@@ -170,6 +171,8 @@ pub(super) struct NotGiven {
     pub(super) message: String,
     pub(super) retry: Option<u64>,
     pub(super) unresolved: Option<String>,
+    /// The site gave no answer at all (DL-46).
+    pub(super) out_of_reach: bool,
 }
 
 impl From<String> for NotGiven {
@@ -180,11 +183,17 @@ impl From<String> for NotGiven {
 
 /// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
 /// (HOST-04); other sources get ten tries.
-fn not_given(j: &mut Job, why: NotGiven, host: bool) {
+fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
+    if why.out_of_reach {
+        // DL-36: a name without an address ends a mirror for good.
+        let ends = j.busy >= OUT_OF_REACH || j.mirrors.several() && why.unresolved.is_some();
+        why.retry = (!ends).then(|| retry::wait(j.busy));
+        j.busy += 1;
+    }
     if j.mirrors.several() {
         return j.next_mirror(why);
     }
-    let NotGiven { message, retry, unresolved } = why;
+    let NotGiven { message, retry, unresolved, .. } = why;
     j.unresolved = unresolved.unwrap_or_default();
     if !(host && retry.is_some()) {
         j.tries += 1;
@@ -228,7 +237,8 @@ impl Links {
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
         let mut errors = Vec::new();
-        for d in self.rpc.tell_stopped_all().await?.iter().filter(|d| d["status"] == "error") {
+        let replaced = self.store().replaced.clone();
+        for d in self.rpc.tell_stopped_all().await?.iter().filter(|d| d["status"] == "error" && !replaced.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
                 let path = d["files"][0]["path"].as_str().unwrap_or("");
                 let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("A download");
@@ -243,74 +253,6 @@ impl Links {
     pub(super) async fn try_again(&self, gid: &str) -> Result<String, String> {
         let _reservation = self.reserve_replacement(gid).ok_or("This download is being added again already")?;
         self.add_again(gid).await
-    }
-
-    async fn add_again(&self, gid: &str) -> Result<String, String> {
-        let status = self.rpc.tell_status(gid).await?;
-        if status["status"] != "error" {
-            return Err("Only a failed download can be tried again".into());
-        }
-        let mut o = self.kept_options(gid).await;
-
-        // A download that came from a resolver or TorBox asks its source for a fresh link even
-        // when its one automatic DL-16 try was already used.
-        let handed = self.store().downloads.get(gid).cloned();
-        if handed.is_some() {
-            let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
-            return self.back_to_waiting(gid, done(&status), &dir, &name, o, Next::Restart).await;
-        }
-
-        let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            let mut magnet = format!("magnet:?xt=urn:btih:{info_hash}");
-            if let Some(name) = status["bittorrent"]["info"]["name"].as_str().filter(|s| !s.is_empty()) {
-                let encoded = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
-                magnet.push_str(&format!("&dn={encoded}"));
-            }
-            if let Some(tiers) = status["bittorrent"]["announceList"].as_array() {
-                for tier in tiers {
-                    for tr in tier.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                        if !tr.is_empty() {
-                            let encoded = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect::<String>();
-                            magnet.push_str(&format!("&tr={encoded}"));
-                        }
-                    }
-                }
-            }
-            // Preserve file selection from status if not already in options.
-            if !o.contains_key("select-file") {
-                if let Some(files) = status["files"].as_array() {
-                    let selected: Vec<String> = files
-                        .iter()
-                        .filter(|f| f["selected"] == "true")
-                        .filter_map(|f| f["index"].as_str().map(str::to_string))
-                        .collect();
-                    if !selected.is_empty() && selected.len() < files.len() {
-                        o.insert("select-file".into(), json!(selected.join(",")));
-                    }
-                }
-            }
-            vec![magnet]
-        } else {
-            let list: Vec<String> = status["files"][0]["uris"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|u| u["uri"].as_str().map(str::to_string))
-                .collect();
-            if list.is_empty() {
-                return Err("This download has no address to try again".into());
-            }
-            list
-        };
-
-        let new_gid = self.rpc.add_uri(&uris, &o).await.map_err(|e| match e {
-            CallError::Rejected(m) => plain_error(&m),
-            CallError::Uncertain(_) => "The engine's answer was lost".into(),
-        })?;
-        self.programs.moved(gid, &new_gid);
-        let _ = self.rpc.remove_download_result(gid).await;
-        let _ = self.rpc.save_session().await;
-        Ok(new_gid)
     }
 
     /// What was set for this download alone.
@@ -333,11 +275,11 @@ impl Links {
             // Mirrors may have come to it while it was handed over (DL-38).
             let mirrors = s.jobs.iter().find(|j| j.id == job.id).map_or_else(|| job.mirrors.clone(), |j| j.mirrors.clone());
             let place = mirrors.place();
-            let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if fresh { "Fresh link" } else { "" }];
+            let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if !fresh { "" } else if matches!(source, Source::Direct { .. }) { "Tried again" } else { "Fresh link" }];
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, about: job.about, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh && job.busy == 0, had: job.had, busy: job.busy, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, about: job.about, at: now(), password: job.password.clone() });
         }
         self.programs.moved(&job.id, &gid);
         self.share_owned();
@@ -358,10 +300,10 @@ impl Links {
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_with(&web, &url, password, hooks).await.map_err(|e| match e {
-                    Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved() },
-                    other => NotGiven { message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
+                    Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false },
+                    other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
-                web.refuse_private(&direct.url).await.map_err(|e| NotGiven { message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
+                web.refuse_private(&direct.url).await.map_err(|e| NotGiven { out_of_reach: no_answer(&e), message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
                 Ok((direct, web))
             }
             Source::Direct { url, referer, cookie } => {
@@ -370,7 +312,7 @@ impl Links {
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or_else(|| "TorBox has no key in Settings".to_string())?;
-                let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, unresolved: None })?;
+                let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, ..Default::default() })?;
                 Ok((Direct { url, ..Default::default() }, web))
             }
         }
@@ -531,7 +473,7 @@ impl Links {
                 .collect();
             if job.again {
                 o.insert("header".into(), json!(existing_headers));
-                o = with_own_options(job.options.clone(), o);
+                o = with_own_options(job.options.clone(), o, source);
             } else {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
@@ -574,7 +516,9 @@ impl Links {
 
     /// DL-16: a download whose link stopped working gets one new link and goes on with what it has.
     pub(super) async fn freshen(&self) {
-        if self.store().downloads.values().all(Handed::settled) {
+        let Ok(stat) = self.rpc.get_global_stat().await else { return };
+        let counts = ["numStopped", "numStoppedTotal"].map(|n| stat[n].as_str().unwrap_or("")).join(":");
+        if self.store().downloads.values().all(Handed::settled) && *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) == counts {
             return;
         }
         let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
@@ -589,10 +533,15 @@ impl Links {
             }
             if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
         }
+        let mut open = false;
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
             let had = done(d);
-            let Some(_reservation) = self.reserve_replacement(gid) else { continue };
+            let Some(_reservation) = self.reserve_replacement(gid) else { open = true; continue };
+            if !self.store().downloads.contains_key(gid) {
+                open |= self.plain_again_later(d).await;
+                continue;
+            }
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
             let message = d["errorMessage"].as_str().unwrap_or("");
             let status = replacement_status(message);
@@ -604,6 +553,9 @@ impl Links {
                 if let Err(e) = self.back_to_waiting(gid, 0, &dir, &name, options, Next::RestartFromZero).await {
                     tracing::warn!("{e}");
                 }
+                continue;
+            }
+            if !one_use_416 && self.again_later(d, h.clone()).await {
                 continue;
             }
             let expired = matches!(status, Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
@@ -639,19 +591,23 @@ impl Links {
                     let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
                     let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
                     let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
-                    let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, Some(name), plain, &direct, &web, &h.source));
+                    let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, Some(name), plain, &direct, &web, &h.source), &h.source);
                     self.rpc.add_uri(&[direct.url.clone()], &o).await.map_err(|e| match e { CallError::Rejected(e) => plain_error(&e), CallError::Uncertain(_) => "the engine's answer was lost".into() })
                 }
                 Err(e) => Err(e.message),
             };
             match outcome {
                 Ok(new) => {
-                    let _ = self.rpc.remove_download_result(gid).await;
                     let note = if h.note.is_empty() { "Fresh link".into() } else { format!("{}, fresh link", h.note) };
                     self.programs.moved(gid, &new);
-                    let mut s = self.store();
-                    s.downloads.remove(gid);
-                    s.downloads.insert(new, Handed { note, refreshed: true, had, ..h });
+                    {
+                        let mut s = self.store();
+                        s.downloads.remove(gid);
+                        s.replaced.insert(gid.to_string());
+                        s.downloads.insert(new, Handed { note, refreshed: true, had, ..h });
+                    }
+                    let _ = self.save();
+                    self.drop_result(gid).await;
                 }
                 Err(e) => if let Some(h) = self.store().downloads.get_mut(gid) { h.note = format!("No fresh link: {e}") },
             }
@@ -659,6 +615,7 @@ impl Links {
             let _ = self.save();
             let _ = self.rpc.save_session().await;
         }
+        *self.looked_at.lock().unwrap_or_else(|e| e.into_inner()) = if open { String::new() } else { counts };
     }
 
     /// DL-36: the address in use is done with; the next mirror goes on, or the row fails.
@@ -694,6 +651,7 @@ impl Links {
         let there: HashSet<&str> = all.iter().filter_map(|d| d["gid"].as_str()).collect();
         let before = self.store().downloads.len();
         self.store().downloads.retain(|g, _| there.contains(g.as_str()));
+        self.stays_failed.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| there.contains(g.as_str()));
         if self.store().downloads.len() != before {
             self.share_owned();
             let _ = self.save();
@@ -724,7 +682,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, about: h.about, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, about: h.about, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -736,7 +694,7 @@ impl Job {
         self.restart_416_used = false;
         self.failure_episode.clear();
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
-        (self.after, self.tries, self.since) = (0, 0, now());
+        (self.after, self.tries, self.busy, self.since) = (0, 0, 0, now());
         self.unresolved.clear();
         self.note.clear();
         if self.mirrors.several() {
@@ -749,7 +707,7 @@ impl Job {
 impl Handed {
     /// DL-34: addresses rarely outlive a restart, so each start of the service may ask once more.
     pub(super) fn after_a_start(&mut self) {
-        (self.refreshed, self.had) = (false, 0);
+        (self.refreshed, self.had, self.busy) = (false, 0, 0);
     }
 
     fn retry_after_416(&self, status: Option<u16>, done: u64) -> Option<bool> {
@@ -767,7 +725,7 @@ impl Handed {
     }
 
     pub(super) fn settled(&self) -> bool {
-        self.rejected_page || self.refreshed && self.had == u64::MAX
+        self.refreshed && self.had == u64::MAX
     }
 }
 
@@ -782,6 +740,11 @@ fn replacement_status(message: &str) -> Option<u16> {
 
 pub(super) fn done(d: &Value) -> u64 {
     d["completedLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// The words of resolver/web.rs for a site that gave no answer.
+fn no_answer(message: &str) -> bool {
+    ["could not be reached", "did not answer in time", "connection to the site failed"].iter().any(|w| message.contains(w))
 }
 
 fn may_ask(source: &Source) -> bool {
@@ -804,13 +767,13 @@ pub(super) fn typed_header(options: &BTreeMap<String, Value>, name: &str) -> Opt
 }
 
 /// A download's own options with what its source gives now on top. Headers typed for it stay; one the source gives again, and an
-/// old cookie, do not.
-fn with_own_options(mut own: Map<String, Value>, fresh: Map<String, Value>) -> Map<String, Value> {
+/// old cookie of a site that gives its own, do not.
+fn with_own_options(mut own: Map<String, Value>, fresh: Map<String, Value>, source: &Source) -> Map<String, Value> {
     let name = |line: &str| line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
     let old = lines(own.remove("header"));
     own.extend(fresh);
     let mut headers = lines(own.remove("header"));
-    let given: HashSet<String> = headers.iter().map(|h| name(h)).chain(["cookie".to_string()]).collect();
+    let given: HashSet<String> = headers.iter().map(|h| name(h)).chain((!matches!(source, Source::Direct { .. })).then(|| "cookie".to_string())).collect();
     headers.extend(old.into_iter().filter(|h| !h.trim().is_empty() && !given.contains(&name(h))));
     if !headers.is_empty() {
         own.insert("header".into(), json!(headers));
@@ -859,7 +822,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -867,10 +830,10 @@ mod tests {
         let mut store = Store::default();
         let old: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/file" } })).unwrap();
         store.downloads.insert("old".into(), old);
-        assert!(store.replace_handed("old", false, |_| a_job(), |_| Err("write failed".into())).is_err());
+        assert!(store.replace_handed("old", |_| a_job(), |_| Err("write failed".into())).is_err());
         assert!(store.jobs.is_empty() && store.downloads.contains_key("old"));
-        store.replace_handed("old", false, |_| a_job(), |_| Ok(())).unwrap();
-        assert!(store.replace_handed("old", false, |_| panic!("second replacement"), |_| Ok(())).is_err());
+        store.replace_handed("old", |_| a_job(), |_| Ok(())).unwrap();
+        assert!(store.replace_handed("old", |_| panic!("second replacement"), |_| Ok(())).is_err());
         assert_eq!(store.jobs.len(), 1);
     }
 
@@ -890,14 +853,14 @@ mod tests {
     fn a_host_that_names_a_time_is_asked_again_without_end() {
         let mut j = a_job();
         for _ in 0..50 {
-            not_given(&mut j, NotGiven { message: "One at a time".into(), retry: Some(300), unresolved: None }, true);
+            not_given(&mut j, NotGiven { message: "One at a time".into(), retry: Some(300), ..Default::default() }, true);
         }
         assert!(j.step == Step::Waiting && j.after >= now() + 290 && j.note == "One at a time");
-        not_given(&mut j, NotGiven { message: "Gone".into(), retry: None, unresolved: Some("a.example".into()) }, true);
+        not_given(&mut j, NotGiven { message: "Gone".into(), retry: None, unresolved: Some("a.example".into()), out_of_reach: false }, true);
         assert!(j.step == Step::Failed && j.unresolved == "a.example");
         let mut j = a_job();
         for n in 1..=10 {
-            not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), unresolved: None }, false);
+            not_given(&mut j, NotGiven { message: "Busy".into(), retry: Some(30), ..Default::default() }, false);
             assert_eq!(j.step == Step::Failed, n == 10);
         }
     }
@@ -935,7 +898,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Default::default(), key: String::new(), size: 0, about: false, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Default::default(), key: String::new(), size: 0, about: false, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());
@@ -964,8 +927,12 @@ mod tests {
             ("max-download-limit".to_string(), json!("5")),
         ]);
         let fresh = Map::from_iter([("header".to_string(), json!(["Referer: b", "Cookie: new=1"])), ("out".to_string(), json!("n"))]);
-        let o = with_own_options(own, fresh);
+        let host = Source::Host { host: "a".into(), page: "https://a.example/f".into() };
+        let o = with_own_options(own.clone(), fresh, &host);
         assert_eq!(o["header"], json!(["Referer: b", "Cookie: new=1", "X-Mine: 1"]));
+        // A plain link's cookie came from the user: nobody gives it again.
+        let direct = Source::Direct { url: "https://a.example/f".into(), referer: None, cookie: None };
+        assert_eq!(with_own_options(own, Map::new(), &direct)["header"], json!(["X-Mine: 1", "Cookie: old=1", "Referer: a"]));
         assert_eq!((o["max-download-limit"].as_str(), o["out"].as_str()), (Some("5"), Some("n")));
     }
 }

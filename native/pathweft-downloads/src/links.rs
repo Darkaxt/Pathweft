@@ -12,7 +12,7 @@ use crate::torbox::{Entry, Hoster, Section, TorBox, TorBoxError};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,6 +28,7 @@ mod finished;
 mod mirrors;
 mod programs;
 mod replacement;
+mod retry;
 pub use add::{Plan, separate};
 use mirrors::Mirrors;
 pub use programs::{Order, moved};
@@ -155,6 +156,9 @@ struct Job {
     restart_416_used: bool,
     #[serde(default)]
     single_use: bool,
+    /// Tries in a row that found the site busy or out of reach (DL-46).
+    #[serde(default)]
+    busy: u32,
     /// The name that gave no usable address when the link was last asked for (DL-32).
     #[serde(default)]
     unresolved: String,
@@ -184,8 +188,8 @@ struct Handed {
     restart_416_used: bool,
     #[serde(default)]
     single_use: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    rejected_page: bool,
+    #[serde(default)]
+    busy: u32,
     #[serde(default)]
     mirrors: Mirrors,
     /// Where its file was meant to go, for comparing; empty when the site gave no name (DL-38).
@@ -208,6 +212,9 @@ struct Store {
     jobs: Vec<Job>,
     #[serde(default)]
     downloads: BTreeMap<String, Handed>,
+    /// Rows of the engine whose download goes on under another id, until the engine has let go of them.
+    #[serde(default)]
+    replaced: BTreeSet<String>,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
@@ -224,6 +231,9 @@ pub struct Links {
     hosters: Mutex<Option<(Instant, Vec<Hoster>)>>,
     /// Downloads being added again this moment (DL-26): two calls must not make two of one.
     again: Mutex<HashSet<String>>,
+    /// Failed downloads that only the user starts again, and the engine's counts when they were last looked at (DL-46).
+    stays_failed: Mutex<HashSet<String>>,
+    looked_at: Mutex<String>,
     /// Magnet child GIDs that have already been started once (DL-24).
     started_gids: Mutex<HashSet<String>>,
     /// What other programs submitted (docs/DOWNLOADS-PROGRAMS.md).
@@ -264,7 +274,7 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir), finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }
@@ -282,7 +292,8 @@ impl Links {
 
     fn share_owned(&self) {
         if let Ok(mut o) = self.owned.write() {
-            *o = self.store().downloads.keys().cloned().collect();
+            let s = self.store();
+            *o = s.downloads.keys().chain(&s.replaced).cloned().collect();
         }
     }
 
@@ -466,6 +477,7 @@ impl Links {
 
     /// The jobs as rows, and the notes of the downloads that came from them.
     pub fn view(&self) -> Value {
+        let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
         let s = self.store();
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
@@ -473,12 +485,13 @@ impl Links {
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
                 "done": (j.progress * j.size as f64) as u64, "speed": j.speed,
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
-                "note": j.note, "unresolved": j.unresolved, "from": j.from(),
+                "note": j.note, "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
+                "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
             }))
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
         let sources: Map<String, Value> = s.downloads.iter().map(|(g, d)| (g.clone(), d.from())).collect();
-        json!({ "jobs": jobs, "notes": notes, "sources": sources })
+        json!({ "jobs": jobs, "notes": notes, "sources": sources, "replaced": s.replaced })
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.
@@ -512,7 +525,7 @@ impl Links {
             } else if j.step == Step::Failed {
                 j.anew();
             } else {
-                (j.after, j.tries) = (0, 0);
+                (j.after, j.tries, j.busy) = (0, 0, 0);
                 j.unresolved.clear();
             }
             changed += 1;
@@ -550,6 +563,7 @@ impl Links {
                 _ = self.wake.notified() => {}
             }
             let round = async {
+                self.drop_replaced().await;
                 self.freshen().await;
                 self.send_to_torbox().await;
                 if torbox_at.elapsed() >= TORBOX_EVERY {
@@ -767,7 +781,7 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, about: false, dir, unnamed: false, plain: job.plain, step: Step::Waiting, failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
+                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
             }
         }).collect();
         if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -879,8 +893,8 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: String::new(), size: 0, about: false, at: 0, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
+        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Mirrors::default(), key: String::new(), size: 0, about: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1 }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();

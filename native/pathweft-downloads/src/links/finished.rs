@@ -1,7 +1,7 @@
 //! When each file finished (DL-39): kept here because the engine forgets it at its next start.
 
 use super::mirrors::folder_and_name;
-use super::{Handed, Links, now};
+use super::{Links, Store, now};
 use crate::modules::write_json_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -116,8 +116,8 @@ impl Finished {
     }
 }
 
-fn rejects_finish(handed: Option<&Handed>, size: u64) -> bool {
-    handed.is_some_and(|h| h.rejected_page || h.not_the_file(size))
+fn rejects_finish(store: &Store, gid: &str, size: u64) -> bool {
+    store.replaced.contains(gid) || store.downloads.get(gid).is_some_and(|h| h.not_the_file(size))
 }
 
 impl Links {
@@ -143,8 +143,7 @@ impl Links {
             // A page that came in place of the file is taken away again.
             let (rejected, pending) = {
                 let store = self.store();
-                let handed = store.downloads.get(&f.gid);
-                (rejects_finish(handed, f.size), handed.is_some_and(|h| !h.rejected_page))
+                (rejects_finish(&store, &f.gid, f.size), !store.replaced.contains(&f.gid))
             };
             if rejected {
                 if pending { self.finished.state().counts.clear(); }
@@ -174,7 +173,7 @@ mod tests {
 
     #[test]
     fn an_exhausted_short_page_becomes_a_failure_and_cannot_enter_history() {
-        use super::super::{Step, Store, replacement::{Next, job_for}};
+        use super::super::{Handed, Step, replacement::{Next, job_for}};
         let handed: Handed = serde_json::from_value(json!({
             "source": { "kind": "direct", "url": "https://b.example/file" }, "size": 100,
             "mirrors": { "at": 1, "list": [
@@ -184,12 +183,12 @@ mod tests {
         })).unwrap();
         let mut store = Store::default();
         store.downloads.insert("b".into(), handed);
-        assert!(rejects_finish(store.downloads.get("b"), 5));
-        store.replace_handed("b", true, |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None, true)), |_| Ok(())).unwrap();
+        assert!(rejects_finish(&store, "b", 5));
+        store.replace_handed("b", |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None, true)), |_| Ok(())).unwrap();
         assert_eq!(store.jobs[0].step, Step::Failed);
         assert_eq!(store.jobs[0].note, "A: gone; B: returned a page");
         assert_eq!(store.jobs[0].options["allow-overwrite"], "false");
-        assert!(rejects_finish(store.downloads.get("b"), 5));
+        assert!(rejects_finish(&store, "b", 5));
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub(super) struct Mirror {
 }
 
 impl Mirror {
-    fn new(source: Source, password: Option<String>) -> Self {
+    pub fn new(source: Source, password: Option<String>) -> Self {
         Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), password }
     }
 
@@ -118,7 +118,7 @@ impl Mirrors {
     }
 
     /// The one in use names a time.
-    fn later(&mut self, said: String, seconds: u64, now: u64) {
+    pub fn later(&mut self, said: String, seconds: u64, now: u64) {
         if let Some(m) = self.list.get_mut(self.at) {
             m.rank = if m.rank >= WAIT { AGAIN } else { WAIT };
             (m.wait, m.after, m.said) = (0, now + seconds, said);
@@ -150,21 +150,22 @@ impl Mirrors {
     }
 
     /// Each address for Details (DL-45), as far as it is known here; none is asked for it.
-    fn shown(&self, now: u64) -> Vec<Value> {
+    fn shown(&self, now: u64, at: &Now) -> Vec<Value> {
         if !self.several() {
             return Vec::new();
         }
         let row = |(i, m): (usize, &Mirror)| {
             let left = m.after.saturating_sub(now);
+            let said = if i == self.at && !m.ended && !at.said.is_empty() { at.said } else { &m.said };
             let (state, seconds) = match m.rank {
                 _ if m.ended => ("failed", 0),
-                _ if i == self.at => ("used", 0),
+                _ if i == self.at => (at.state, at.seconds),
                 _ if left > 0 => ("wait", left),
                 WAIT => ("wait", m.wait),
                 CAPTCHA => ("captcha", 0),
                 _ => ("open", 0),
             };
-            json!({ "site": site_name(&m.source), "link": page(&m.source), "state": state, "seconds": seconds, "said": m.said })
+            json!({ "site": site_name(&m.source), "link": page(&m.source), "state": state, "seconds": seconds, "said": said })
         };
         self.list.iter().enumerate().map(row).collect()
     }
@@ -205,14 +206,21 @@ fn page(source: &Source) -> &str {
     }
 }
 
+/// What the address in use is doing (DL-45): used, next, wait or captcha.
+struct Now<'a> {
+    state: &'static str,
+    seconds: u64,
+    said: &'a str,
+}
+
 /// Where a row's file comes from (DL-44).
-fn shown(source: &Source, mirrors: &Mirrors) -> Value {
-    json!({ "site": site_name(source), "link": page(source), "mirrors": mirrors.shown(now()) })
+fn shown(source: &Source, mirrors: &Mirrors, at: &Now) -> Value {
+    json!({ "torbox": matches!(source, Source::TorBox { .. }), "site": site_name(source), "link": page(source), "mirrors": mirrors.shown(now(), at) })
 }
 
 impl Handed {
     pub(super) fn from(&self) -> Value {
-        shown(&self.source, &self.mirrors)
+        shown(&self.source, &self.mirrors, &Now { state: "used", seconds: 0, said: "" })
     }
 }
 
@@ -229,11 +237,14 @@ pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
 }
 
 impl Job {
-    pub(super) fn from(&self) -> Value {
+    pub(super) fn from(&self, asking: bool) -> Value {
+        let left = self.after.saturating_sub(now());
+        let state = if asking { "captcha" } else if left > 0 { "wait" } else { "next" };
         match &self.work {
-            Work::File { source } => shown(source, &self.mirrors),
-            Work::Link { link } => shown(&Source::Direct { url: link.clone(), referer: None, cookie: None }, &self.mirrors),
-            Work::Magnet { .. } | Work::Torrent { .. } => json!({ "site": "Torrent" }),
+            Work::File { source } => shown(source, &self.mirrors, &Now { state, seconds: left, said: &self.note }),
+            // DL-47: TorBox fetches these.
+            Work::Link { link } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": link }),
+            Work::Torrent { .. } => json!({ "torbox": true, "site": "TorBox" }),
         }
     }
 
@@ -318,7 +329,7 @@ impl Store {
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            !h.rejected_page && h.key == key && matches_size((h.size, h.about)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size((h.size, h.about)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -327,7 +338,7 @@ impl Store {
             let gid = d["gid"].as_str()?;
             let path = d["files"][0]["path"].as_str()?;
             let handed = self.downloads.get(gid);
-            if handed.is_some_and(|h| h.rejected_page || d["status"] == "complete" && h.not_the_file(total(d))) {
+            if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(total(d))) {
                 return None;
             }
             let there = match handed {
@@ -396,7 +407,7 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, about: size.1, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: Mirrors::default(), key: key.into(), size: size.0, about: size.1, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
                         if size.0 > 0 && (h.size == 0 || h.about && !size.1) { (h.size, h.about) = size; }
@@ -499,11 +510,11 @@ mod tests {
         let mut mirrors = Mirrors::default();
         mirrors.add(direct(0), vec![direct(1)]);
         let mut first = job(mirrors);
-        first.next_mirror(NotGiven { message: "A: wait".into(), retry: Some(300), unresolved: None });
+        first.next_mirror(NotGiven { message: "A: wait".into(), retry: Some(300), ..Default::default() });
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: first.mirrors, key: String::new(), size: 0, about: false, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, mirrors: first.mirrors, key: String::new(), size: 0, about: false, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));
@@ -530,29 +541,35 @@ mod tests {
     #[test]
     fn a_site_that_names_a_time_is_asked_then_and_after_that_last() {
         let mut j = job(three());
-        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), ..Default::default() });
         assert!(at(&j) == 1 && j.after == 0);
         assert!(j.put_back(CAPTCHA, 0) && at(&j) == 2);
         assert!(j.put_back(CAPTCHA, 0) && at(&j) == 0);
         assert!(j.after >= now() + 290 && j.note == "A: one at a time");
-        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
+        j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), ..Default::default() });
         assert!(at(&j) == 1 && j.after == 0, "its wait brought nothing");
     }
 
     #[test]
     fn details_are_told_what_each_address_did() {
         let mut j = job(three());
-        let states = |j: &Job| j.from()["mirrors"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(states(&j), ["used", "open", "open"]);
+        let states = |j: &Job| j.from(false)["mirrors"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(states(&j), ["next", "open", "open"]);
         assert!(j.put_back(CAPTCHA, 0) && j.put_back(WAIT, 60));
-        assert_eq!(states(&j), ["captcha", "wait", "used"]);
-        assert_eq!(j.from()["mirrors"][1]["seconds"], 60);
-        j.next_mirror(NotGiven { message: "C: one at a time".into(), retry: Some(300), unresolved: None });
-        let third = &j.from()["mirrors"][2];
+        assert_eq!(states(&j), ["captcha", "wait", "next"]);
+        assert_eq!(j.from(false)["mirrors"][1]["seconds"], 60);
+        j.next_mirror(NotGiven { message: "C: one at a time".into(), retry: Some(300), ..Default::default() });
+        let third = &j.from(false)["mirrors"][2];
         assert!(third["state"] == "wait" && third["seconds"].as_u64().is_some_and(|s| s > 290) && third["said"] == "C: one at a time");
         j.next_mirror("B: gone".to_string().into());
-        assert!(j.from()["mirrors"][1]["state"] == "failed" && j.from()["mirrors"][1]["said"] == "B: gone");
-        let one = job(Mirrors::default()).from();
+        assert!(j.from(false)["mirrors"][1]["state"] == "failed" && j.from(false)["mirrors"][1]["said"] == "B: gone");
+        // The one in use tells its own wait and question.
+        (j.after, j.note) = (now() + 200_000, "A: come back later".into());
+        let at = j.mirrors.at;
+        let row = |asking: bool| j.from(asking)["mirrors"][at].clone();
+        assert!(row(false)["state"] == "wait" && row(false)["seconds"].as_u64().is_some_and(|s| s > 199_000) && row(false)["said"] == "A: come back later");
+        assert_eq!(row(true)["state"], "captcha");
+        let one = job(Mirrors::default()).from(false);
         assert!(one["mirrors"].as_array().is_some_and(Vec::is_empty) && one["site"].as_str().is_some_and(|s| !s.is_empty()) && one["link"].as_str().is_some_and(|s| s.starts_with("https://")));
     }
 

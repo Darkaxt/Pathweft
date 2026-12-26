@@ -8,7 +8,7 @@ use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 use url::Url;
 
@@ -118,6 +118,13 @@ pub struct RetryOnceTracker {
     retried_urls: HashSet<String>,
 }
 
+static DONE: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Whether Byparr leaves this failed download as it is: only then does it wait for its next try (DL-46).
+pub fn is_done_with(gid: &str) -> bool {
+    DONE.lock().unwrap_or_else(|e| e.into_inner()).contains(gid)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
     Retry,
@@ -152,6 +159,7 @@ impl RetryOnceTracker {
     }
 
     pub fn mark_handled(&mut self, gid: &str) {
+        DONE.lock().unwrap_or_else(|e| e.into_inner()).insert(gid.to_string());
         self.handled_gids.insert(gid.to_string());
     }
 
@@ -175,7 +183,7 @@ impl RetryOnceTracker {
                 self.handled_gids.insert(old.clone());
                 self.retried_gids.insert(gid.clone());
             } else {
-                self.handled_gids.insert(gid.clone());
+                self.mark_handled(gid);
             }
         }
     }
