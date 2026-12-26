@@ -302,9 +302,8 @@ impl Links {
         let from = learned.as_ref().map(|(j, _)| j.id.clone());
         let id = {
             let mut s = self.store();
-            let mine = from.as_ref().map(|id| s.jobs.iter().position(|j| j.id == *id));
-            if mine == Some(None) {
-                return from; // removed meanwhile
+            if from.as_deref().is_some_and(|id| !s.can_hand_over(id)) {
+                return from; // paused or removed meanwhile
             }
             let found = s.same(all, key, size, from.as_deref().unwrap_or("")).filter(|f| from.is_some() || !matches!(f, Same::Done(_)));
             let Some(found) = found else {

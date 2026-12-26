@@ -110,6 +110,9 @@ impl DirectHooks for JobHooks {
         let user_agent = web.user_agent(spec.page.as_deref().unwrap_or(""));
         {
             let mut list = self.links.captchas.lock().unwrap_or_else(|e| e.into_inner());
+            if *cancel.borrow() {
+                return Err(Refusal::Other("Cancelled".into()));
+            }
             list.push(PendingCaptcha {
                 id: cap_id.clone(),
                 job: self.job_id.clone(),
@@ -459,22 +462,19 @@ impl Links {
         {
             let s = self.store();
             let asked: HashSet<String> = s.jobs.iter().filter(|j| asking.contains(&j.id)).filter_map(site).collect();
+            let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             for j in s.jobs.iter().filter(|j| ready(j) && site(j).is_none_or(|s| !asked.contains(&s))) {
                 if busy + to_start.len() >= limit {
                     break;
                 }
-                to_start.push(j.clone());
+                if let std::collections::hash_map::Entry::Vacant(slot) = flights.entry(j.id.clone()) {
+                    let (cancel_tx, cancel_rx) = watch::channel(false);
+                    slot.insert(cancel_tx);
+                    to_start.push((j.clone(), cancel_rx));
+                }
             }
         }
-        for job in to_start {
-            let (cancel_tx, cancel_rx) = watch::channel(false);
-            {
-                let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-                if map.contains_key(&job.id) {
-                    continue;
-                }
-                map.insert(job.id.clone(), cancel_tx);
-            }
+        for (job, cancel_rx) in to_start {
             let links = Arc::clone(self);
             tokio::spawn(async move {
                 links.hand_over_one(job, cancel_rx).await;
@@ -485,6 +485,9 @@ impl Links {
     async fn hand_over_one(self: &Arc<Self>, mut job: Job, mut cancel_rx: watch::Receiver<bool>) {
         let job_id = job.id.clone();
         let _flight = Flight { links: Arc::clone(self), job_id: job_id.clone() };
+        if !self.store().can_hand_over(&job_id) {
+            return;
+        }
         let work = job.work.clone();
         let Work::File { source } = &work else {
             return;
@@ -526,7 +529,8 @@ impl Links {
                 let there = self.everything().await.unwrap_or_default();
                 let (key, size) = (path_key(&job.dir, &n), job.size);
                 let mine = Mirror::from_job(&job);
-                if self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {
+                let cancelled = *cancel_rx.borrow();
+                if cancelled || self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {
                     return;
                 }
             }
@@ -708,6 +712,10 @@ impl Links {
 const ENOUGH: u64 = 8 << 20;
 
 impl Store {
+    pub(super) fn can_hand_over(&self, id: &str) -> bool {
+        self.jobs.iter().any(|j| j.id == id && j.step == Step::Waiting && !j.paused)
+    }
+
     /// DL-34: what failed at a site is tried once more when the site files are newer than those it failed with. How many that is.
     pub(super) fn newer_hosts(&mut self, revision: u64) -> usize {
         if revision <= self.hosts {
@@ -843,6 +851,18 @@ mod tests {
 
     fn a_job() -> Job {
         Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+    }
+
+    #[test]
+    fn a_paused_or_removed_job_is_not_eligible_for_launch_or_join() {
+        let mut store = Store::default();
+        let snapshot = a_job();
+        store.jobs.push(snapshot.clone());
+        assert!(store.can_hand_over(&snapshot.id));
+        store.jobs[0].paused = true;
+        assert!(!store.can_hand_over(&snapshot.id));
+        store.jobs.clear();
+        assert!(!store.can_hand_over(&snapshot.id));
     }
 
     #[test]
