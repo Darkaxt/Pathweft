@@ -406,7 +406,7 @@ mod cli {
         let arg = |a: &Args| a.list.first().cloned().ok_or(format!("archives {sub} needs a folder"));
         match sub.as_str() {
             "status" => {
-                println!("{}", serde_json::to_string_pretty(&call(pipe, &Request::ArchiveStatus)?.archives).unwrap());
+                println!("{}", serde_json::to_string_pretty(&call(pipe, &Request::ArchiveStatus { version: 0 })?.archives).unwrap());
                 Ok(())
             }
             "scopes" => {

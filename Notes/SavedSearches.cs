@@ -62,10 +62,10 @@ internal sealed class SavedSearchDialog : AuxDialog
         path = Check("Match the full path", options.HasFlag(SearchMatchOptions.Path));
         regex = Check("Regular expression", options.HasFlag(SearchMatchOptions.Regex));
         foreach (var box in new[] { matchCase, word, path, regex }) Body.Children.Add(box);
-        // ARCS-05: offered where archives are listed, and for a search that has it already
+        // ARCS-05/08: offered where archives are listed, and for a search that has it already; not shown, the choice is kept
         archives = Choice("Search inside archives", "Files only", "Files and what is inside archives", "Only what is inside archives");
         archives.SelectedIndex = options.HasFlag(SearchMatchOptions.OnlyArchives) ? 2 : options.HasFlag(SearchMatchOptions.Archives) ? 1 : 0;
-        if (ArchiveIndexing.HasScopes || archives.SelectedIndex > 0) { Body.Children.Add(Label("Archives")); Body.Children.Add(archives); }
+        if (ArchiveIndexing.Offered(archives.SelectedIndex > 0)) { Body.Children.Add(Label("Archives")); Body.Children.Add(archives); }
         Body.Children.Add(Note("Opening it searches again through the index, so the results are always current. Removing it never touches files."));
         problem = Note(""); Body.Children.Add(problem);
         Loaded += (_, _) => { name.Focus(); name.SelectAll(); };

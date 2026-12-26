@@ -47,6 +47,7 @@ is recorded in SPEC.md.
 | IS15 | COMPLETE | – | – | IS15 record below; released in Pathweft 1.1.274, corrected in 1.1.276 |
 | IS16 | ACTIVE (released in Pathweft 1.1.275; installed check passed as far as possible without an archive scope; left: the application's worker on the installed service) | – | – | IS16 record below |
 | IS17 | PLANNED (download measured; the pass starts by itself with IS19) | – | – | IS17 record below |
+| IS21 what the audit found in archive search | ACTIVE: source, unit tests, release build and the application's checks passed; installed check after the next release | IDX-23, ARCS-01, 02, 03, 08 | unit tests, `content-index` scenario, comparison with 7-Zip, installed check | IS21 record |
 | IS20 one archive held up all others | ACTIVE: unit tests and release build passed; installed check after the next release | IDX-02, IDX-23 | unit tests, installed check | IS20 record |
 | IS19 archives everywhere | ACTIVE: released in 1.1.280; roots right on the installed service, the pass stopped (IS20) | IDX-22 | unit tests, private console instance, installed check | IS19 record |
 | IS18 names that differ only in case | ACTIVE: verified on private instances; installed check after the next release | IDX-03 | unit tests, replay beside the released service, installed check | IS18 record |
@@ -182,6 +183,39 @@ their exact size.
 Found on the way (IS18): on a network share a new tree had fewer entries than the
 one before it. The first reading, that folders the scan could not list had lost
 their contents, was wrong: see the IS18 record.
+
+## IS21 record (2026-12-26): what the audit found in archive search
+
+All six findings were right. Each has a check that fails with its repair undone
+(tried on a throwaway copy).
+
+| Issue | Repair |
+| --- | --- |
+| #406 | One marker file per worker run and reading, held open until the reading really ends; a Pathweft counts only its own workers' markers, under the count file's lock. |
+| #408 | `archive_status` takes the worker's `version` and counts by the same condition as `archive_next`. |
+| #409 | A set (.001) whose last volume is missing is `partial`, also with no entry; a file cut short stays `unreadable`. |
+| #411 | 7z properties are read from 7-Zip directly, so an absent time or checksum is absent and a future time stays; packed size; device names and names Windows cannot store are `unsafe`. |
+| #433 | The archive option is shown only when the service can search archives; hidden, it keeps the choice. |
+| #437 | No commit without a look at the file after the reading. |
+
+Rulings:
+- a set counts as lacking its end when its last part is as long as the first one, or
+  is the first one - splitters cut equal parts and leave the rest in the last - if
+  wrong, a damaged set whose size divides evenly reads partial instead of unreadable;
+- the reader's version is 3, so partial and unreadable archives are read again;
+  complete ones are not, and keep what version 2 stored (7z without packed sizes and
+  future times, device names unmarked) until they change - nothing searched for is
+  missing from them;
+- a worker that ends with a late reading beside the next one counts both archives -
+  which of the two ended it cannot be known; the late one then waits as busy, so the
+  other is read by itself.
+
+Gate: ticket 6ddfecc9 (renewed from 4310df02) attempts 1 (63 library, 72 service, 3
+ignored) and 2 (release build) passed; application debug build 3ba7c48d. Scenarios
+without a failure: content-index 82, index-service 32, settings 45, full. The new 7z
+reader gave the same names, sizes, checksums and packed sizes as 7-Zip for all local
+archives compared but one, where a folder's packed size is absent instead of 0, and
+the same times as the reader before it.
 
 ## IS20 record (2026-12-25): one archive held up all others
 

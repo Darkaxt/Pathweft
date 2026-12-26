@@ -223,6 +223,10 @@ pub fn open_dir(dir: &Path, protect: bool) -> Result<ArchiveStore, String> {
     }
 }
 
+/// The archives for a worker of version ?1: those not listed as they are now, and
+/// those an older worker could not read or not wholly.
+const WANTED: &str = "paused = 0 AND (state IN (0, 2) OR (state = 1 AND outcome IN ('partial', 'unreadable') AND version < ?1))";
+
 impl ArchiveStore {
     /// `None`: in memory (tests).
     pub fn open(file: Option<&Path>) -> Result<ArchiveStore, String> {
@@ -556,7 +560,6 @@ impl ArchiveStore {
         let t = Instant::now();
         leases.retain(|_, l| l.until > t);
         let conn = lock(&self.conn);
-        const WANTED: &str = "paused = 0 AND (state IN (0, 2) OR (state = 1 AND outcome IN ('partial', 'unreadable') AND version < ?1))";
         let time = now();
         let mut st = conn
             .prepare(&format!("SELECT id, path, size, modified, cloud FROM archives WHERE {WANTED} AND retry <= ?2 ORDER BY cloud, size, id LIMIT ?3"))
@@ -746,7 +749,8 @@ impl ArchiveStore {
         Ok(out.into())
     }
 
-    pub fn status(&self) -> Result<Value, String> {
+    /// `waiting` counts what a worker of `version` is handed, now or once due.
+    pub fn status(&self, version: u32) -> Result<Value, String> {
         let memory = self.mem().memory_bytes();
         let conn = lock(&self.conn);
         let mut scopes = Vec::new();
@@ -764,7 +768,7 @@ impl ArchiveStore {
         while let Some(r) = rows.next().map_err(db)? {
             outcomes[r.get::<_, String>(0).map_err(db)?] = r.get::<_, i64>(1).map_err(db)?.into();
         }
-        let waiting: i64 = conn.query_row("SELECT count(*) FROM archives WHERE state IN (0, 2) AND paused = 0", [], |r| r.get(0)).map_err(db)?;
+        let waiting: i64 = conn.query_row(&format!("SELECT count(*) FROM archives WHERE {WANTED}"), [version], |r| r.get(0)).map_err(db)?;
         let mut bytes = 0;
         for suffix in ["", "-wal", "-shm"] {
             if let Some(f) = &self.file {

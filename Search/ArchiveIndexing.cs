@@ -15,6 +15,9 @@ internal static class ArchiveIndexing
     internal static bool Available => available;
     internal static IReadOnlyList<string> Scopes => scopes;
     internal static bool HasScopes => scopes.Length > 0;
+    /// ARCS-05/08: whether a choice about archives is shown: never with a service that cannot search them. `chosen`: it is
+    /// on now, and stays within reach also after the last drive was switched off.
+    internal static bool Offered(bool chosen) => available && (HasScopes || chosen);
 
     static IndexServiceClient Service => IndexedSearch.Service;
 
@@ -24,15 +27,17 @@ internal static class ArchiveIndexing
     /// Null status: the service is absent.
     internal static async Task Check(IndexServiceStatus status)
     {
+        bool before = available;
         available = status?.HasArchiveIndex == true;
+        if (available != before) ContentIndexing.RaiseChanged();
         if (!available) { Learn([]); return; }
         ArchiveStatus archives;
         try { archives = await Service.ArchiveStatusAsync(CancellationToken.None).ConfigureAwait(false); }
         catch (IndexServiceRefusedException error) { System.Diagnostics.Trace.WriteLine("Archive index: " + error.Message); return; } // its store could not be opened
         if (archives == null) return;
         Learn(archives);
-        long now = Environment.TickCount64, before = Interlocked.Exchange(ref lastWaiting, archives.Waiting);
-        if (archives.Waiting == 0 || archives.Waiting == before && now - Interlocked.Read(ref lastKick) < (long)Again.TotalMilliseconds) return;
+        long now = Environment.TickCount64, last = Interlocked.Exchange(ref lastWaiting, archives.Waiting);
+        if (archives.Waiting == 0 || archives.Waiting == last && now - Interlocked.Read(ref lastKick) < (long)Again.TotalMilliseconds) return;
         Interlocked.Exchange(ref lastKick, now);
         ContentIndexing.Kick();
     }
