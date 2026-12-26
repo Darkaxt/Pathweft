@@ -4,8 +4,8 @@
 Extracts the exact tree of the resolved commit via `git archive` into a
 temporary directory, validates all required crates before replacing anything,
 copies the four crates (aria2, aria2-core, aria2-protocol, aria2-rpc) — their
-Cargo.toml, src/, include/ and build.rs if present, dropping tests/benches/
-examples/docs — plus LICENSE and Cargo.lock into
+Cargo.toml, src/, include/, tests/fixtures/ and build.rs if present, dropping the
+other tests, benches, examples and docs — plus LICENSE and Cargo.lock into
 native/pathweft-downloads/vendor/aria2-rust/, then prints which files recorded
 in PATHWEFT-CHANGES.md changed upstream and need Pathweft's changes re-applied.
 """
@@ -71,7 +71,7 @@ def copy_crate(src_crate: Path, dst_crate: Path) -> None:
     dst_crate.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_crate / "Cargo.toml", dst_crate / "Cargo.toml")
     shutil.copytree(src_crate / "src", dst_crate / "src")
-    for optional_dir in ("include",):
+    for optional_dir in ("include", "tests/fixtures"):  # the unit tests in src/ read the fixtures
         src_opt = src_crate / optional_dir
         if src_opt.is_dir():
             shutil.copytree(src_opt, dst_crate / optional_dir)

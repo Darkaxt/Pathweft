@@ -212,7 +212,7 @@ async fn unverified_206_restarts_once_from_zero_and_mismatched_one_use_returns_4
         continue_download: true,
         always_resume: false,
         use_head: true,
-        split: 1,
+        split: Some(1),
         dir: Some(dir.path().to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
@@ -251,7 +251,7 @@ async fn unverified_206_restarts_once_from_zero_and_mismatched_one_use_returns_4
         continue_download: true,
         always_resume: false,
         use_head: false,
-        split: 1,
+        split: Some(1),
         dir: Some(dir2.path().to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
@@ -305,7 +305,7 @@ async fn one_use_416_with_saved_checkpoint_resets_progress_and_sends_one_request
         continue_download: true,
         always_resume: false,
         use_head: false,
-        split: 1,
+        split: Some(1),
         dir: Some(dir.path().to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
@@ -372,7 +372,7 @@ async fn single_connection_and_no_head_downloads_never_send_range_probe() {
     let options = DownloadOptions {
         continue_download: true,
         use_head: false,
-        split: 1,
+        split: Some(1),
         dir: Some(dir.path().to_string_lossy().into_owned()),
         ..DownloadOptions::default()
     };
@@ -401,7 +401,7 @@ async fn single_connection_and_no_head_downloads_never_send_range_probe() {
     let options2 = DownloadOptions {
         allow_overwrite: true,
         use_head: false,
-        split: 1,
+        split: Some(1),
         dir: Some(dir2.path().to_string_lossy().into_owned()),
         ..DownloadOptions::default()
     };

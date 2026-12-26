@@ -7,6 +7,7 @@ Every change made to files under `native/pathweft-downloads/vendor/aria2-rust/` 
 
 | File | What | Why |
 | --- | --- | --- |
+| `aria2-core/tests/fixtures/` | Kept as upstream has it (the ten files the unit tests in `src/` read); the integration tests beside it are dropped. | `cargo test -p aria2-core --lib` builds. |
 | `aria2/Cargo.toml` | Removed `[[test]]` entries (`test_rpc_api_compatibility`, `test_rpc_bt_live_snapshots`, `test_cli_options`, `test_config_file`, `test_rpc_notifications`). | Integration `tests/` directory is dropped during vendoring. |
 | `aria2-core/Cargo.toml` | Removed all `[[bench]]` entries. | `benches/` directory is dropped during vendoring. |
 | `aria2-protocol/Cargo.toml` | Removed `[[bench]]` entries (`protocol_bench`, `bitfield_bench`). | `benches/` directory is dropped during vendoring. |
