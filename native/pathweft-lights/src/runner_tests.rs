@@ -224,11 +224,13 @@ impl Light for Plays {
         let _ = self.said.send("start".into());
         Ok(())
     }
-    fn show(&mut self, _: &[Rgb]) -> io::Result<()> {
-        unreachable!()
+    fn show(&mut self, c: &[Rgb]) -> io::Result<()> {
+        let _ = self.said.send(format!("show {},{},{}", c[0].0, c[0].1, c[0].2));
+        Ok(())
     }
-    fn keep_alive(&mut self, _: &[Rgb]) -> io::Result<()> {
-        unreachable!()
+    fn keep_alive(&mut self, c: &[Rgb]) -> io::Result<()> {
+        let _ = self.said.send(format!("keep {},{},{}", c[0].0, c[0].1, c[0].2));
+        Ok(())
     }
     fn release(&mut self) -> io::Result<()> {
         let _ = self.said.send("release".into());
@@ -256,7 +258,7 @@ fn own(holds: bool, held: Option<Choice>) -> (Runner, Receiver<String>, Switch) 
         let _ = said.send("open".into());
         Ok(Some(Box::new(Plays { said: said.clone(), holds, fail: theirs.clone() })))
     });
-    (Runner::own("own", opener, times(&[1], 1), held).unwrap(), heard, fail)
+    (Runner::own("own", opener, times(&[1], 1), held, Override::None).unwrap(), heard, fail)
 }
 
 fn effect(id: &str) -> Choice {
@@ -305,6 +307,35 @@ fn an_effect_that_has_to_be_held_comes_back_and_ends_with_a_release() {
     *fail.lock().unwrap() = true;
     runner.play(effect("wave"));
     assert_eq!([next(&heard), next(&heard), next(&heard)], ["wave", "open", "wave"]);
+    assert!(runner.finish(SOON));
+    assert_eq!(next(&heard), "release");
+}
+
+#[test]
+fn per_led_effect_is_held_and_dark_override_never_calls_play() {
+    let (said, heard) = channel();
+    let fail = Switch::default();
+    let theirs = fail.clone();
+    let opener: Opener = Box::new(move || {
+        let _ = said.send("open".into());
+        Ok(Some(Box::new(Plays { said: said.clone(), holds: false, fail: theirs.clone() })))
+    });
+    let runner = Runner::own("own-dark", opener, times(&[1], 60_000), None, Override::None).unwrap();
+    assert_eq!(next(&heard), "open");
+    runner.play(effect("rain"));
+    assert_eq!(next(&heard), "rain");
+    settled(&runner);
+    // dark and back on a non-holding light: start + black, then release, zero play calls
+    runner.set_override(Override::Dark);
+    assert_eq!([next(&heard), next(&heard)], ["start", "show 0,0,0"]);
+    runner.set_override(Override::None);
+    assert_eq!(next(&heard), "release");
+    assert!(heard.recv_timeout(ms(30)).is_err(), "no flash write on return");
+    // per-LED effect is held with start and show, then released on stop
+    let leds = Choice { id: LEDS.into(), leds: vec![Rgb(10, 20, 30), Rgb(40, 50, 60)], ..Choice::default() };
+    runner.play(leds);
+    assert_eq!([next(&heard), next(&heard)], ["start", "show 10,20,30"]);
+    settled(&runner);
     assert!(runner.finish(SOON));
     assert_eq!(next(&heard), "release");
 }

@@ -372,3 +372,5 @@ fn settings_that_make_no_sense_start_nothing() {
 
 #[path = "control/pages_tests.rs"]
 mod pages;
+#[path = "control/parity_tests.rs"]
+mod parity;
