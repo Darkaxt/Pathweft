@@ -44,6 +44,7 @@ public partial class MainWindow
             await VerifyAmbientMove(check);
             await VerifyAmbientOwners(root, check);
             await VerifyAmbientEngine(root, check);
+            await VerifyAmbientAuditMap(check);
         }
         finally
         {

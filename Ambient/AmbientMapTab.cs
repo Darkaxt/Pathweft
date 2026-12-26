@@ -136,6 +136,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     internal void AnimationsForVerification() => OpenAnimations();
     internal TextBox[] NumbersForVerification => numbers;
     internal string GenerationForVerification => generation;
+    internal double DepthForVerification => depth;
     internal Task ReadForVerification() => ReadAsync();
 #endif
 
