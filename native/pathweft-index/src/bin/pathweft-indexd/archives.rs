@@ -227,6 +227,11 @@ pub fn open_dir(dir: &Path, protect: bool) -> Result<ArchiveStore, String> {
 /// those an older worker could not read or not wholly.
 const WANTED: &str = "paused = 0 AND (state IN (0, 2) OR (state = 1 AND outcome IN ('partial', 'unreadable') AND version < ?1))";
 
+/// The stamp of a listing from its columns `lsize` and `lmodified`.
+fn listed_at(size: i64, modified: i64) -> Option<Stamp> {
+    Some(Stamp { size: size.try_into().ok()?, modified: modified.try_into().ok()? })
+}
+
 impl ArchiveStore {
     /// `None`: in memory (tests).
     pub fn open(file: Option<&Path>) -> Result<ArchiveStore, String> {
@@ -271,14 +276,14 @@ impl ArchiveStore {
     pub fn load(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
         let _c = lock(&self.changes);
         let t = Instant::now();
-        let all: Vec<(i64, String)> = {
+        let all: Vec<(i64, String, Option<Stamp>)> = {
             let conn = lock(&self.conn);
-            let mut st = conn.prepare("SELECT id, path FROM archives WHERE entries > 0 ORDER BY id").map_err(db)?;
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?.collect::<Result<_, _>>().map_err(db)?;
+            let mut st = conn.prepare("SELECT id, path, lsize, lmodified FROM archives WHERE entries > 0 ORDER BY id").map_err(db)?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, listed_at(r.get(2)?, r.get(3)?)))).map_err(db)?.collect::<Result<_, _>>().map_err(db)?;
             v
         };
         let mut total = 0;
-        for (id, path) in &all {
+        for (id, path, read) in &all {
             if stopping() {
                 return Ok(());
             }
@@ -286,7 +291,7 @@ impl ArchiveStore {
             match items {
                 Ok(items) => {
                     total += items.len();
-                    self.mem.write().unwrap_or_else(PoisonError::into_inner).insert(*id, path, &items);
+                    self.mem.write().unwrap_or_else(PoisonError::into_inner).insert(*id, path, *read, &items);
                 }
                 Err(e) => {
                     warning!("{path}: {e}; it will be listed again");
@@ -663,13 +668,15 @@ impl ArchiveStore {
         };
         let error: Option<String> = c.error.as_ref().map(|e| e.chars().take(1000).collect());
         let _c = lock(&self.changes);
-        let state = {
+        let (state, read) = {
             let mut leases = lock(&self.leases);
             let l = Self::leased(&mut leases, id, &c.lease)?;
             let Some(b) = &l.listing else { return Err(format!("archive {id}: call archive_begin first")) };
             if c.batches != b.seq || (empty && b.seq != 0) {
                 return Err(format!("archive {id}: {} batches were received; the commit names {} with the outcome {}", b.seq, c.batches, c.outcome));
             }
+            // Read while it changed: no stamp it could match later.
+            let read = (b.read == c.after).then_some(b.read);
             let mut conn = lock(&self.conn);
             let tx = conn.transaction().map_err(db)?;
             let state: Option<i64> = tx.query_row("SELECT state FROM archives WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db)?;
@@ -681,15 +688,13 @@ impl ArchiveStore {
                 Self::drop_rows(&tx, id)?;
                 tx.execute("UPDATE rows SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
                 tx.execute("UPDATE blake SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
-                let steady = b.read == c.after;
                 let state = match present {
                     None if old == UNAVAILABLE => UNAVAILABLE,
-                    p if steady && p == Some(b.read) => CURRENT,
+                    p if read.is_some() && p == read => CURRENT,
                     _ => STALE,
                 };
-                // Read while it changed: no stamp it could match later.
                 let retry = if state == STALE { now() + STALE_SECS * FILETIME_SEC } else { 0 };
-                let at = if steady { (b.read.size as i64, b.read.modified as i64) } else { (-1, -1) };
+                let at = read.map_or((-1, -1), |s| (s.size as i64, s.modified as i64));
                 tx.execute(
                     "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11 WHERE id = ?1",
                     params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, now() as i64, b.version, retry as i64],
@@ -699,13 +704,13 @@ impl ArchiveStore {
             };
             tx.commit().map_err(db)?;
             leases.remove(&id);
-            state
+            (state, read)
         };
         if c.outcome != "busy" {
             let (path, items) = (self.path_of(id).unwrap_or_default(), self.items(id)?);
             // Until `load` has run it may still bring this archive in itself,
             // but it holds `changes` for that, so the result is the same.
-            self.change_mem(|m| m.insert(id, &path, &items));
+            self.change_mem(|m| m.insert(id, &path, read, &items));
         }
         Ok(state_name(state))
     }

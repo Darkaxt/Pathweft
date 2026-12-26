@@ -477,7 +477,9 @@ three formats store a checksum and a time for nearly every file.
   result. Different files can share a CRC32: a match is a candidate, not proof,
   and gets much stronger with an equal size.
 - Each hit has the archive's path and id, the stored path, the entry's number
-  in the listing, checksum, time zone flag and the worker's flags.
+  in the listing, checksum, time zone flag and the worker's flags, and the size
+  and modified time the archive file had when it was listed (absent if it changed
+  while being read), so a client can tell that it was replaced.
 - A local time is converted with this PC's time zone for `dm:` and sorting.
 - An entry is returned only if the caller may read the archive (IDX-18);
   otherwise it is dropped, not flagged. Entries never count in folder sizes.

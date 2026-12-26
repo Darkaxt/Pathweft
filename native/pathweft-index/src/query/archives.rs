@@ -2,7 +2,7 @@
 //! terms that work differently there, and what a hit says about its archive.
 
 use super::{eval, fold_path, path_term, Cand, Node, StoreRef, Top};
-use crate::protocol::{ArchiveSum, Hit};
+use crate::protocol::{ArchiveSum, Hit, Stamp};
 use crate::store::ATTR_DIRECTORY;
 use std::collections::{HashMap, HashSet};
 
@@ -29,6 +29,9 @@ pub mod entry {
 pub struct ArchiveInfo {
     pub id: i64,
     pub path: String,
+    /// The archive file when this listing was read, which may no longer be the
+    /// file at `path`; none when it changed meanwhile.
+    pub read: Option<Stamp>,
     /// The archive's own record, parent of its top entries; never a hit.
     pub rec: u32,
 }
@@ -150,6 +153,10 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
             }
             let flags: Vec<&str> = entry::FLAGS.iter().filter(|(bit, _)| rec.attrs & bit != 0).map(|(_, name)| *name).collect();
             let mut about = serde_json::json!({"id": a.id, "path": a.path, "zone": if rec.attrs & entry::LOCAL != 0 { "local" } else { "utc" }, "flags": flags});
+            if let Some(read) = a.read {
+                about["size"] = read.size.into();
+                about["modified"] = read.modified.into();
+            }
             if rec.attrs & entry::IMPLIED == 0 {
                 about["index"] = (rec.ctime as u32).into();
                 wanted.push((i, (a.id, rec.ctime as u32)));

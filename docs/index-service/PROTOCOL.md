@@ -290,7 +290,8 @@ Hits inside an archive have the usual fields plus `archive`:
 ```json
 {"path":"X:\\a.7z\\docs\\report.pdf","visible":true,"folder":false,"size":2048,
  "modified":133700000000000000,"created":0,"attributes":0,
- "archive":{"id":17,"path":"X:\\a.7z","stored":"docs/report.pdf","index":0,
+ "archive":{"id":17,"path":"X:\\a.7z","size":52480,
+  "modified":133800000000000000,"stored":"docs/report.pdf","index":0,
   "sum":{"algo":"crc32","value":"9ae0daf8"},"zone":"local","flags":[]}}
 ```
 
@@ -298,5 +299,9 @@ Hits inside an archive have the usual fields plus `archive`:
 the entries in the order the worker sent them, so duplicate paths stay apart; it
 is absent for a folder the archive only implies, as is `stored`. `modified` in a
 hit is always UTC; `"zone":"local"` says it was converted from local time.
+`archive.size` and `archive.modified` are the size and modified time (FILETIME,
+UTC) the archive file had when this listing was read, not what it has now: if the
+file differs, the hit is from an older version of it. Both are absent when the
+archive changed while it was being read.
 A client that opens a hit re-reads the archive and must not trust `stored` as a
 file system path.

@@ -435,6 +435,40 @@ fn an_archive_that_changes_while_read_is_stale() {
 }
 
 #[test]
+fn a_hit_says_which_archive_file_was_listed() {
+    let (a, sr) = ready();
+    let zip = r"Q:\Docs\a.zip";
+    let stamp = |a: &ArchiveStore| {
+        let h = hits_as(a, &sr, "report", ArchiveMode::Only, &ME).unwrap()[0].archive.clone().unwrap();
+        (h.get("size").cloned(), h.get("modified").cloned())
+    };
+    let of = |size: u64, modified: u64| (Some(json!(size)), Some(json!(modified)));
+    list(&a, &lease(&a, 1)[zip], 100, sample());
+    assert_eq!(stamp(&a), of(100, T0));
+    // Replaced, not listed again yet: the hits still are from the old file.
+    let new = Stamp { size: 120, modified: T0 + 5 };
+    sr.store.write().unwrap().set(30, Some(&Entry { mtime: new.modified, ..file(20, "a.zip", new.size, false, 7) }));
+    reconcile(&a, &sr);
+    assert_eq!(stamp(&a), of(100, T0));
+    // Not readable just now: the old listing stays, and so does its stamp.
+    let again = |after: Stamp, outcome: &str| {
+        lock(&a.leases).clear();
+        lock(&a.conn).execute("UPDATE archives SET retry = 0", []).unwrap();
+        let (id, l) = lease(&a, 1)[zip].clone();
+        a.begin(id, &l, 1, new).unwrap();
+        let batches = if outcome == "busy" { 0 } else { a.put(id, &l, 0, sample()).map(|_| 1).unwrap() };
+        a.commit(&commit(id, &l, batches, after, outcome), Some(new)).unwrap();
+    };
+    again(new, "busy");
+    assert_eq!(stamp(&a), of(100, T0));
+    // It changed while it was read: no stamp to compare with.
+    again(at(130), "complete");
+    assert_eq!(stamp(&a), (None, None));
+    again(new, "complete");
+    assert_eq!(stamp(&a), of(120, T0 + 5));
+}
+
+#[test]
 fn searching_entries() {
     let (a, sr) = ready();
     let l = lease(&a, 1);
@@ -481,7 +515,7 @@ fn searching_entries() {
     let id = l[r"Q:\Docs\a.zip"].0;
     assert_eq!(
         h.archive,
-        Some(json!({"id": id, "path": r"Q:\Docs\a.zip", "stored": "docs/deep/report.pdf", "index": 0, "sum": {"algo": "crc32", "value": "9ae0daf8"}, "zone": "utc", "flags": []}))
+        Some(json!({"id": id, "path": r"Q:\Docs\a.zip", "size": 100, "modified": T0, "stored": "docs/deep/report.pdf", "index": 0, "sum": {"algo": "crc32", "value": "9ae0daf8"}, "zone": "utc", "flags": []}))
     );
     let h = &mode("x.dll", ArchiveMode::Only).unwrap()[0].archive.clone().unwrap();
     assert_eq!((&h["stored"], &h["flags"], &h["sum"]["value"]), (&json!("../x.dll"), &json!(["encrypted", "unsafe"]), &json!(BLAKE)));
