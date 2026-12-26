@@ -17,7 +17,7 @@ internal sealed record AmbientOld(int Pid, string Folder, AmbientTask Task);
 /// What a change-over does to the PC; the checks have their own.
 internal class AmbientMoveSteps
 {
-    static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(30), Returning = TimeSpan.FromMinutes(3); // its start script waits for lamps on the network
 
     /// Null: it does not run, or no task certainly starts it again.
     internal virtual AmbientOld Find()
@@ -58,6 +58,30 @@ internal class AmbientMoveSteps
         try { using var process = Process.GetProcessById(pid); return !process.HasExited && process.ProcessName.Equals("OpenRGB", StringComparison.OrdinalIgnoreCase); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
         catch (Win32Exception) { return true; }
+    }
+
+    /// Any of this session, whether it answers or not.
+    internal virtual bool Runs()
+    {
+        using var own = Process.GetCurrentProcess();
+        bool any = false;
+        foreach (var process in Process.GetProcessesByName("OpenRGB"))
+            using (process)
+                try { any |= process.SessionId == own.SessionId; }
+                catch (InvalidOperationException) { } // ended meanwhile
+        return any;
+    }
+
+    /// Returns when the old program runs and answers. That its task was started does not say so: the task may only start a script.
+    internal virtual async Task ReturnedAsync()
+    {
+        for (var clock = Stopwatch.StartNew(); ; await Task.Delay(1000).ConfigureAwait(false))
+        {
+            if (AmbientClient.FindOpenRgb() is { } found)
+                try { if (await AmbientClient.For(found.At).StateAsync().ConfigureAwait(false) != null) return; }
+                catch (InvalidOperationException) { } // it is still beginning
+            if (clock.Elapsed > Returning) throw new InvalidOperationException(Runs() ? "The OpenRGB light program has started but does not answer." : "The OpenRGB light program did not start.");
+        }
     }
 
     /// It lets go of its lights and of the screen before it ends.
@@ -126,7 +150,7 @@ internal static class AmbientMove
     static Task<string> TryAsync(Action step) => TryAsync(() => { step(); return Task.CompletedTask; });
 
     /// import: with the old program's map, levels, times and network lights. What goes wrong is thrown in words. The way back is written
-    /// down before anything is changed, and struck out only when everything is as it was.
+    /// down before anything is changed, and struck out only when everything is as it was, the old program seen running included.
     internal static Task OverAsync(AmbientOld old, bool import) => Task.Run(async () =>
     {
         bool engine = false, begun = false;
@@ -152,7 +176,12 @@ internal static class AmbientMove
                 Failed(still);
                 Failed(await TryAsync(() => steps.Enable(old.Task, true)).ConfigureAwait(false));
                 // two programs on the same lights would be worse than none
-                if (still == null && !steps.Runs(old.Pid)) Failed(await TryAsync(() => steps.Start(old.Task)).ConfigureAwait(false));
+                if (still == null)
+                {
+                    string start = steps.Runs(old.Pid) ? null : await TryAsync(() => steps.Start(old.Task)).ConfigureAwait(false);
+                    // one that was asked to end and did not in time may still do so
+                    Failed(start ?? await TryAsync(() => steps.ReturnedAsync()).ConfigureAwait(false));
+                }
                 if (left.Count == 0) await TryAsync(() => File.Delete(Note)).ConfigureAwait(false);
             }
             throw new InvalidOperationException(left.Count == 0 ? error.Message : error.Message + " Not everything could be put back: " + string.Join(" ", left.Distinct()), error);
@@ -161,16 +190,19 @@ internal static class AmbientMove
 
     internal static Task BackAsync(AmbientTask task) => Task.Run(async () =>
     {
-        bool was = ThermalsSettings.Read().Ambient, enabled = false;
+        bool was = ThermalsSettings.Read().Ambient, enabled = false, started = false;
         try
         {
             await steps.UseAsync(false).ConfigureAwait(false);
             enabled = true;
             steps.Enable(task, true);
             steps.Start(task);
+            started = true;
+            await steps.ReturnedAsync().ConfigureAwait(false);
         }
         catch (Exception error) when (Expected(error))
         {
+            if (started && steps.Runs()) throw new InvalidOperationException(error.Message + " Pathweft's own lights stay off, because both would drive the same lights.", error);
             // the lights go on as they were, and the way back stays
             string left = enabled ? await TryAsync(() => steps.Enable(task, false)).ConfigureAwait(false) : null;
             if (was) left = await TryAsync(() => steps.UseAsync(true)).ConfigureAwait(false) ?? left;

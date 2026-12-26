@@ -82,7 +82,11 @@ internal static class LampsClient
     }
 }
 
-internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error, int Vendor = 0, bool Held = false);
+internal sealed record LampDeviceInfo(string Id, string Name, string Kind, int Lamps, bool On, bool Connected, string Error, int Vendor = 0, bool? Held = false)
+{
+    /// The service did not say who made it. Held: the service may still write to it; null: it did not say.
+    internal const int NotSaid = -1;
+}
 
 internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness, int Speed, bool Smooth)
 {
@@ -102,8 +106,8 @@ internal sealed record LampsStatusInfo(LampDeviceInfo[] Devices, int Brightness,
                     d.TryGetProperty("on", out var o) && o.ValueKind == JsonValueKind.True,
                     d.TryGetProperty("connected", out var c) && c.ValueKind == JsonValueKind.True,
                     d.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null,
-                    d.TryGetProperty("vendor", out var v) && v.TryGetInt32(out int vendor) ? vendor : 0,
-                    d.TryGetProperty("held", out var h) && h.ValueKind == JsonValueKind.True));
+                    d.TryGetProperty("vendor", out var v) && v.TryGetInt32(out int vendor) ? vendor : LampDeviceInfo.NotSaid,
+                    d.TryGetProperty("held", out var h) && (h.ValueKind is JsonValueKind.True or JsonValueKind.False) ? h.ValueKind == JsonValueKind.True : null));
             }
         }
         int brightness = root.TryGetProperty("brightness", out var b) && b.TryGetInt32(out int bv) ? bv : 100;

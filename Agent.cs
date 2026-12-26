@@ -162,7 +162,13 @@ public static class Agent
     {
         get{using var key=Registry.CurrentUser.OpenSubKey(StartupKey);return key?.GetValue(RunValue) as string==Command(Environment.ProcessPath);}
     }
-    internal static void StopForUpdate(){if(OwnsStartup)StopOwned();Ambient.AmbientEngine.End();}
+    internal static void StopForUpdate()
+    {
+        Ambient.AmbientEngine.RefuseElsewhere(); // before anything of this session ends
+        if(OwnsStartup)StopOwned();
+        Ambient.AmbientEngine.End();
+        Ambient.AmbientEngine.RefuseElsewhere(); // one may have begun meanwhile
+    }
     static void StopOwned()
     {
         using var process=OwnedProcess();

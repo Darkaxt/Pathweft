@@ -161,7 +161,7 @@ internal sealed class AmbientDevicesTab : DockPanel
     {
         busy++;
         string said = null;
-        try { await change(client()); }
+        try { await change(state?.At is { } at ? AmbientClient.For(at) : client()); } // the one whose lights are shown
         catch (InvalidOperationException error) { said = error.Message; }
         finally { busy--; }
         message.Text = said ?? "";

@@ -33,6 +33,7 @@ public partial class MainWindow
             await VerifyAmbientLists(check);
             await VerifyAmbientSwitch(check);
             await VerifyAmbientMove(check);
+            await VerifyAmbientOwners(root, check);
             await VerifyAmbientEngine(root, check);
         }
         finally
@@ -266,6 +267,24 @@ public partial class MainWindow
             Get<Slider>("saturation").Value = 150; Tick("enabled"); Get<ComboBox>("strategy").SelectedIndex = 4;
             await Settled();
             check(fake.Read(s => s["settings"]) is { } o && o.Number("saturation") == 1.5 && !o.Yes("enabled", true) && o.Text("strategy") == "dominant" && o.At("a_later_setting") != null, "AMB-07 three settings changed at once all arrive");
+            // another light program takes the place of the one that is shown, while a slider still waits
+            using (var other = new FakeLightProgram())
+            {
+                double? Night(FakeLightProgram of) => of.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature");
+                fake.Take();
+                Get<Slider>("NightT").Value = 3450;
+                AmbientClient.UseForVerification(() => other.Endpoint);
+                await page.RefreshAsync(); await Settled();
+                bool shown = await AmbientUntil(() => Get<Slider>("NightT").Value == 3900);
+                check(shown && Night(fake) == 3450 && Night(other) == 3900 && other.Take().Length == 0, "AMB-07 a delayed change goes to the light program it was made for, not to its successor");
+                fake.Take();
+                Get<Slider>("NightT").Value = 3600;
+                other.Dispose();
+                AmbientClient.UseForVerification(() => fake.Endpoint);
+                await Settled();
+                check(Night(fake) == 3450 && fake.Take().Length == 0 && page.NotesForVerification.Contains(AmbientClient.NotAnswering), "AMB-07 when that program is gone, the change is refused in words and nobody else gets it: " + string.Join(" | ", page.NotesForVerification));
+                await AmbientUntil(() => Get<Slider>("NightT").Value == 3450);
+            }
             Tick("enabled"); Tick("follow:l3"); await Settled();
             bool own = Get<Slider>("night:l3").IsVisible && Get<Slider>("night:l3").Value == 85;
             Get<Slider>("night:l3").Value = 15; await Settled();

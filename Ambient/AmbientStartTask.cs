@@ -12,8 +12,8 @@ internal sealed record AmbientTask(string Path, string Definition);
 
 internal static partial class AmbientStartTask
 {
-    /// (//switches) "the script", and nothing after it.
-    [GeneratedRegex("""^\s*(?://\S+\s+)*(?:"(?<script>[^"]+)"|(?<script>\S+))\s*$""")]
+    /// Without a window or a banner, "the script", and nothing after it.
+    [GeneratedRegex("""^\s*(?://(?:B|Nologo)\s+)*(?:"(?<script>[^"]+)"|(?<script>\S+))\s*$""", RegexOptions.IgnoreCase)]
     private static partial Regex ScriptLine();
 
     internal static string Definition(string xml)
@@ -21,6 +21,9 @@ internal static partial class AmbientStartTask
         try { return string.Concat(XDocument.Parse(xml).Root.Elements().Where(e => e.Name.LocalName is "Triggers" or "Principals" or "Actions").OrderBy(e => e.Name.LocalName).Select(e => e.ToString(SaveOptions.DisableFormatting))); }
         catch (System.Xml.XmlException) { return ""; }
     }
+
+    /// What only shows or hides the program's window, or keeps it from looking for another one.
+    static readonly string[] Startup = ["--startminimized", "--gui", "--noautoconnect"];
 
     /// program: the folder of OpenRGB.exe. me: the names of the user, his SID among them.
     internal static bool Starts(string xml, string program, IReadOnlyCollection<string> me)
@@ -33,10 +36,13 @@ internal static partial class AmbientStartTask
         bool Mine(string user) => me.Contains(user, StringComparer.OrdinalIgnoreCase);
 
         if (Only(root, "Principals")?.Elements().ToArray() is not [var principal] || !Mine(Text(principal, "UserId"))) return false;
-        if (Only(root, "Triggers")?.Elements().Any(t => t.Name.LocalName == "LogonTrigger" && Text(t, "Enabled") != "false" && (Text(t, "UserId") is "" || Mine(Text(t, "UserId")))) != true) return false;
+        // switched off, a task with another trigger beside it would no longer do that either
+        if (Only(root, "Triggers")?.Elements().ToArray() is not [{ Name.LocalName: "LogonTrigger" } logon]
+            || logon.Elements().Any(e => e.Name.LocalName is not ("Enabled" or "UserId" or "Delay" or "StartBoundary" or "ExecutionTimeLimit"))
+            || Text(logon, "Enabled") is "false" or "0" || Text(logon, "UserId") is { Length: > 0 } whose && !Mine(whose)) return false;
         if (Only(root, "Actions")?.Elements().ToArray() is not [{ Name.LocalName: "Exec" } exec]) return false;
         string command = Full(Text(exec, "Command"));
-        if (Same(command, Path.Combine(program, "OpenRGB.exe"))) return true;
+        if (Same(command, Path.Combine(program, "OpenRGB.exe"))) return Text(exec, "Arguments").Split(' ', StringSplitOptions.RemoveEmptyEntries).All(a => Startup.Contains(a));
         if (!Same(command, "wscript.exe") && !Same(command, Path.Combine(Environment.SystemDirectory, "wscript.exe"))) return false;
         return Path.GetDirectoryName(program) is { } around && ScriptLine().Match(Text(exec, "Arguments")) is { Success: true } line
             && Same(Full(line.Groups["script"].Value), Path.Combine(around, "automation", "Start-AtLogon.vbs"));
