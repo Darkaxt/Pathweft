@@ -513,6 +513,7 @@ impl Links {
         for id in open {
             self.cancel_in_flight(&id);
         }
+        self.finished.flush();
     }
 
     async fn rounds(self: &Arc<Self>, mut shutdown: watch::Receiver<bool>) {

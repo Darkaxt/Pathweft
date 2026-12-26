@@ -25,6 +25,8 @@ struct State {
     list: Vec<Finish>,
     /// The engine's counts when its list was last read.
     counts: String,
+    dirty: bool,
+    loaded: bool,
 }
 
 pub(super) struct Finished {
@@ -62,6 +64,7 @@ impl State {
     fn note(&mut self, f: Finish, torrent: bool) -> bool {
         let known = self.list.iter().any(|k| k.gid == f.gid || torrent && k.name == f.name && k.dir == f.dir && k.size == f.size);
         if !known {
+            self.dirty = true;
             self.list.push(f);
             let over = self.list.len().saturating_sub(KEPT);
             self.list.drain(..over);
@@ -72,9 +75,40 @@ impl State {
 
 impl Finished {
     pub fn open(dir: &Path) -> Self {
-        let file = dir.join("finished.json");
-        let list = std::fs::read(&file).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
-        Self { file, state: Mutex::new(State { list, counts: String::new() }) }
+        let history = Self { file: dir.join("finished.json"), state: Mutex::default() };
+        history.flush();
+        history
+    }
+
+    fn load(&self) -> Result<Vec<Finish>, String> {
+        match std::fs::read(&self.file) {
+            Ok(raw) => serde_json::from_slice(&raw).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub(super) fn flush(&self) {
+        if let Err(e) = self.try_flush() {
+            tracing::warn!("Finish history: {e}");
+        }
+    }
+
+    fn try_flush(&self) -> Result<(), String> {
+        let mut state = self.state();
+        if !state.loaded {
+            let list = self.load()?;
+            let pending = std::mem::replace(&mut state.list, list);
+            for f in pending {
+                state.note(f, false);
+            }
+            state.loaded = true;
+        }
+        if state.dirty {
+            write_json_atomic(&self.file, &state.list)?;
+            state.dirty = false;
+        }
+        Ok(())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -84,6 +118,7 @@ impl Finished {
 
 impl Links {
     pub(super) async fn follow_finished(&self) {
+        self.finished.flush();
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
         let count = |n: &str| stat[n].as_str().unwrap_or("").to_string();
         let counts = ["numActive", "numWaiting", "numStopped", "numStoppedTotal"].map(count).join(":");
@@ -109,10 +144,7 @@ impl Links {
             new |= self.finished.state().note(f, d.get("infoHash").is_some());
         }
         if new {
-            let list = self.finished.state().list.clone();
-            if let Err(e) = write_json_atomic(&self.finished.file, &list) {
-                tracing::warn!("{e}");
-            }
+            self.finished.flush();
         }
     }
 
@@ -142,6 +174,19 @@ mod tests {
             s.note(finish(&row(&format!("n{n}"), "complete"), 10).unwrap(), false);
         }
         assert!(s.list.len() == KEPT && s.list[0].gid == "n0");
+    }
+
+    #[test]
+    fn an_unsaved_finish_is_retried_without_another_finish() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        let history = Finished::open(&dir);
+        history.state().note(finish(&row("a", "complete"), 1).unwrap(), false);
+        assert!(history.try_flush().is_err());
+        std::fs::create_dir(&dir).unwrap();
+        history.try_flush().unwrap();
+        let reopened = Finished::open(&dir);
+        assert_eq!(reopened.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["a"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
