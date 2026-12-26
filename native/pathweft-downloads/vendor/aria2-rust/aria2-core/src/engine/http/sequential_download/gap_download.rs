@@ -145,6 +145,7 @@ impl SequentialDownloader {
 
             let status = response.status();
             if status.as_u16() != 206 {
+                crate::util::pathweft_crypt::note_limit(&response);
                 tracing::warn!(
                     "Gap download failed with HTTP status {} ({}), cleaning up partial data",
                     status,

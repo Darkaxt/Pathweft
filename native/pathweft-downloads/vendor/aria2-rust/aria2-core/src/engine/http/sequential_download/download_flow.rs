@@ -584,6 +584,7 @@ impl SequentialDownloader {
                 if status_code == 404 {
                     return Err(self.classify_file_not_found());
                 }
+                crate::util::pathweft_crypt::note_limit(&response);
                 return Err(classify_http_status(status));
             }
 

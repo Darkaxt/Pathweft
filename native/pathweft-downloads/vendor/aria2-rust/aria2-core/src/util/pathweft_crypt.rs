@@ -9,6 +9,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
 
 use aes_gcm::aes::Aes128;
@@ -109,6 +110,26 @@ pub fn get(gid: u64) -> Option<Arc<Cipher>> {
 
 pub fn forget(gid: u64) {
     table().remove(&gid);
+}
+
+/// When Mega's limit on transfers ends, in seconds since 1970. It holds for the whole connection to the internet, not for one file.
+static LIMIT_ENDS: AtomicU64 = AtomicU64::new(0);
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Keeps the time a refusal of Mega's file servers names; other answers have none.
+pub(crate) fn note_limit(response: &reqwest::Response) {
+    let left = response.headers().get("x-mega-time-left").filter(|_| response.status().as_u16() == 509);
+    if let Some(left) = left.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok()) {
+        LIMIT_ENDS.store(now().saturating_add(left), Ordering::Relaxed);
+    }
+}
+
+/// The seconds until Mega gives files again, as it said itself; 0 when it named no time or the time is over.
+pub fn limit_left() -> u64 {
+    LIMIT_ENDS.load(Ordering::Relaxed).saturating_sub(now())
 }
 
 /// What a download's bytes go through on their way to the disk: None for one that is not marked, an error for one whose key is missing.

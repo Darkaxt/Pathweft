@@ -86,11 +86,11 @@ impl Links {
     }
 }
 
-/// The words for a failure of one of Mega's file servers that passes, and how long to wait. The time Mega names with its limit does not
-/// come through the engine, so it is the half hour the reference waits without one.
-pub(super) fn passing(message: &str, source: &Source) -> Option<(&'static str, u64)> {
+/// The words for a failure of one of Mega's file servers that passes, and how long to wait: with the limit as long as Mega said, which
+/// is `left`, and at least the half hour the reference waits.
+pub(super) fn passing(message: &str, source: &Source, left: u64) -> Option<(&'static str, u64)> {
     match http_status(message).filter(|_| is_mega(source))? {
-        509 => Some(("Mega's transfer limit is reached", 1800)),
+        509 => Some(("Mega's transfer limit is reached", left.max(1800))),
         503 => Some(("Mega is busy (503)", 300)),
         _ => None,
     }

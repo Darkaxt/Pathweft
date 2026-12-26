@@ -63,6 +63,7 @@ impl DownloadCommand {
             && let Some(prepared) = prepared_get.as_ref()
             && !prepared.response.status().is_success()
         {
+            crate::util::pathweft_crypt::note_limit(&prepared.response);
             let status = prepared.response.status();
             let status_code = status.as_u16();
             let error = if status_code == 401 || status_code == 407 {

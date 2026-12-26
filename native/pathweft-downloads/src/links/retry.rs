@@ -50,7 +50,7 @@ pub(super) fn passing(d: &Value, site: &str) -> Option<(String, bool)> {
 
 /// The same with what the source's own site means by it, and the wait it wants, in seconds (HOST-17).
 fn passing_at(d: &Value, source: &Source) -> Option<(String, bool, Option<u64>)> {
-    if let Some((why, seconds)) = keys::passing(d["errorMessage"].as_str().unwrap_or(""), source) {
+    if let Some((why, seconds)) = keys::passing(d["errorMessage"].as_str().unwrap_or(""), source, aria2_core::util::pathweft_crypt::limit_left()) {
         return Some((why.into(), true, Some(seconds)));
     }
     passing(d, &site_name(source)).map(|(why, answered)| (why, answered, None))

@@ -45,6 +45,8 @@ struct Site {
     limit: Mutex<Option<(u64, &'static str)>>,
     /// What the file server answers instead; 0 for the file.
     refuses: AtomicU16,
+    /// The seconds of X-MEGA-Time-Left it refuses with; 0 is none.
+    names: AtomicU64,
     slow: AtomicBool,
     /// Where the requests for files began.
     sent: Mutex<Vec<usize>>,
@@ -56,7 +58,7 @@ impl Site {
         // The same cipher, so its name opens, and another check value.
         let mismatch = Kept { key: file_key([9; 8]), ..Kept::new("other.bin", 200 * KIB) };
         let files = [("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
-        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), slow: AtomicBool::new(false), sent: Mutex::default() });
+        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), sent: Mutex::default() });
         let serving = Arc::clone(&site);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -123,7 +125,11 @@ impl Site {
         }
         let refused = if number < self.oldest.load(SeqCst) { 403 } else { self.refuses.load(SeqCst) };
         if refused != 0 {
-            let _ = stream.write_all(format!("HTTP/1.1 {refused} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+            let named = match self.names.load(SeqCst) {
+                0 => String::new(),
+                seconds => format!("X-MEGA-Time-Left: {seconds}\r\n"),
+            };
+            let _ = stream.write_all(format!("HTTP/1.1 {refused} No\r\n{named}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
             return;
         }
         let (status, (from, to)) = match range {
@@ -416,9 +422,10 @@ async fn a_transfer_limit_waits_by_itself() {
     let job = waits(7200, "The transfer limit is reached").await;
     assert!(s.links.remove(&job) && site.sent.lock().unwrap().is_empty());
     *site.limit.lock().unwrap() = None;
-    // The server of the file names no time that comes through the engine.
-    for (status, seconds, why) in [(509, 1800, "Mega's transfer limit is reached"), (503, 300, "Mega is busy (503)")] {
+    // The server of the file names a time with its limit, or none.
+    for (status, named, seconds, why) in [(509, 0, 1800, "Mega's transfer limit is reached"), (503, 0, 300, "Mega is busy (503)"), (509, 9000, 9000, "Mega's transfer limit is reached")] {
         site.refuses.store(status, SeqCst);
+        site.names.store(named, SeqCst);
         s.add(&session, 1).await;
         let job = waits(seconds, why).await;
         assert!(s.links.remove(&job));
@@ -452,7 +459,8 @@ fn only_mega_has_these_waits() {
     let mega = Source::Host { host: "mega".into(), page: folder_link(), key: None };
     let other = Source::Host { host: "example".into(), page: "https://a.example/f".into(), key: None };
     let said = |status: u16| format!("Recoverable error: Server returned error: {status}");
-    assert_eq!(passing(&said(509), &mega), Some(("Mega's transfer limit is reached", 1800)));
-    assert_eq!(passing(&said(503), &mega), Some(("Mega is busy (503)", 300)));
-    assert!(passing(&said(500), &mega).is_none() && passing(&said(509), &other).is_none());
+    assert_eq!(passing(&said(509), &mega, 0), Some(("Mega's transfer limit is reached", 1800)));
+    assert_eq!(passing(&said(509), &mega, 9000), Some(("Mega's transfer limit is reached", 9000)));
+    assert_eq!(passing(&said(503), &mega, 9000), Some(("Mega is busy (503)", 300)));
+    assert!(passing(&said(500), &mega, 0).is_none() && passing(&said(509), &other, 0).is_none());
 }
