@@ -390,7 +390,7 @@ impl Engine {
         }
         self.read_brightness(now);
         self.take_picture();
-        if matches!(self.test, Test::Identify(_)) && now.saturating_duration_since(self.test_from) >= IDENTIFY {
+        if matches!(self.test, Test::Identify { .. }) && now.saturating_duration_since(self.test_from) >= IDENTIFY {
             self.test = Test::None;
         }
         self.show(now);

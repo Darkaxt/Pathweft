@@ -39,7 +39,7 @@ fn only_a_changed_light_gets_data() {
 fn the_first_black_is_sent_and_dark_needs_no_picture() {
     let (s, map) = (settings(json!({})), [place("a", 1)]);
     let mut out = Output::default();
-    let dark = Moment { dark: true, test: &Test::Identify(None), ..moment(&s, &map, &[]) };
+    let dark = Moment { dark: true, test: &Test::Identify { which: None, except: vec![] }, ..moment(&s, &map, &[]) };
     assert_eq!(sent(out.step(&dark)), [Some(vec![Rgb::default()])]);
     assert_eq!(sent(out.step(&dark)), [None]);
     out.step(&moment(&s, &map, &[C]));
@@ -96,7 +96,7 @@ fn a_light_or_group_switched_off_is_black() {
     let black = Rgb::default();
     assert_eq!(sent(out.step(&moment(&s, &map, &[C; 4]))), [Some(vec![black, black, C]), Some(vec![black])]);
     // but it can be found
-    let all = Moment { test: &Test::Identify(None), ..moment(&s, &map, &[C; 4]) };
+    let all = Moment { test: &Test::Identify { which: None, except: vec![] }, ..moment(&s, &map, &[C; 4]) };
     assert_eq!(sent(out.step(&all)), [Some(vec![Rgb(255, 255, 255); 3]), Some(vec![Rgb(255, 255, 255)])]);
 }
 
@@ -105,7 +105,7 @@ fn identify_and_calibration_ignore_levels_and_smoothing() {
     let (s, map) = (settings(json!({})), [place("a", 2), place("b", 1)]);
     let mut out = Output::default();
     out.step(&moment(&s, &map, &[C; 3]));
-    let one = Test::Identify(Some("b".into()));
+    let one = Test::Identify { which: Some("b".into()), except: vec![] };
     let one = Moment { test: &one, gains: &[0.1, 0.1], ..moment(&s, &map, &[]) };
     assert_eq!(sent(out.step(&one)), [Some(vec![Rgb::default(); 2]), Some(vec![Rgb(255, 255, 255)])]);
     let pattern = Moment { test: &Test::Calibration, gains: &[0.1, 0.1], ..moment(&s, &map, &[]) };

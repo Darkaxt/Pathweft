@@ -118,6 +118,12 @@ impl Answer {
     }
 }
 
+/// Lights a request names; none when it does not.
+fn light_ids(of: &Value) -> io::Result<Vec<String>> {
+    let all = if of.is_null() { Some(Vec::new()) } else { of.as_array().and_then(|all| all.iter().map(|id| id.as_str().map(str::to_owned)).collect()) };
+    all.ok_or_else(|| refused("the list of lights is not readable"))
+}
+
 struct Ask {
     request: Value,
     /// In place of a request; never from outside.
@@ -424,7 +430,7 @@ impl House {
                 }
                 let identify = !light.family.shared
                     && !globally_dark
-                    && matches!(&current_test, Test::Identify(which) if which.as_ref().is_none_or(|w| w == id));
+                    && matches!(&current_test, Test::Identify { which, except } if which.as_ref().is_none_or(|w| w == id) && !except.contains(id));
                 let dark = !light.family.shared && light.chosen.has_effect() && engine.is_dark_for(id);
                 let override_ = if identify {
                     Override::Identify
@@ -613,7 +619,7 @@ impl House {
             "preview_error": "",
             "test_mode": match engine.current_test() {
                 Test::None => "none",
-                Test::Identify(_) => "identify",
+                Test::Identify { .. } => "identify",
                 Test::Calibration => "calibration",
                 Test::Standby => "standby",
             },
@@ -778,10 +784,13 @@ impl House {
             "stop_test" => test(engine, Test::None),
             "preview_standby" => test(engine, Test::Standby),
             "calibrate" => test(engine, Test::Calibration),
-            "identify_all" => test(engine, Test::Identify(None)),
+            "identify_all" => test(engine, Test::Identify { which: None, except: light_ids(&request["except"])? }),
             "identify" => {
-                let id = self.known_light(&request["device"])?;
-                test(engine, Test::Identify(Some(id)))
+                let (id, except) = (self.known_light(&request["device"])?, light_ids(&request["except"])?);
+                if except.contains(&id) && !self.follows(&id) {
+                    return Err(refused("Pathweft's own effect has this light"));
+                }
+                test(engine, Test::Identify { which: Some(id), except })
             }
             "save" => {
                 self.save(request, engine)?;

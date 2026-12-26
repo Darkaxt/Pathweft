@@ -279,3 +279,20 @@ fn an_effect_is_dark_at_a_night_level_of_0_and_comes_back_without_being_sent() {
     b.go_on();
     assert_eq!(played.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn identify_leaves_alone_what_pathwefts_own_effect_has() {
+    let (mut b, _, _) = left_alone("audit-identify", false);
+    let one = |name: &str| json!({"command": "identify", "device": name, "except": ["lamp", "ring"]});
+    b.ask(json!({"command": "identify_all", "except": ["lamp", "ring"]})).unwrap();
+    b.until("the ring follows the screen and is white", |b| b.heard("ring 255,255,255") >= 1);
+    b.go_on();
+    assert_eq!((b.heard("lamp start"), b.heard("lamp 255,255,255")), (1, 0));
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    assert!(b.ask(one("lamp")).unwrap_err().to_string().contains("Pathweft's own effect has this light"));
+    assert_eq!(b.see()["test_mode"], "none");
+    b.ask(one("ring")).unwrap();
+    assert!(b.ask(json!({"command": "identify_all", "except": "lamp"})).is_err());
+    b.ask(json!({"command": "identify", "device": "lamp"})).unwrap();
+    b.until("without the list it is white", |b| b.heard("lamp 255,255,255") >= 1);
+}
