@@ -8,7 +8,7 @@ namespace FileExplorer.Search;
 internal static class ArchiveIndexer
 {
     /// Raised when a later Pathweft reads what this one could not: the service then hands those archives out again.
-    internal const int Version = 2;
+    internal const int Version = 3; // 3: a split set without its last volume is partial
     const int PutChars = 1 << 20;
     internal static TimeSpan ReadTimeout = TimeSpan.FromMinutes(8); // the lease lasts ten
 
@@ -42,75 +42,146 @@ internal static class ArchiveIndexer
             await ContentIndexer.Call(() => service.ArchivePutAsync(work, seq, batch, token));
             at = end;
         }
-        var after = ContentIndexer.Stat(work.Path) ?? read;
+        // Without a look at the file after the reading nothing says it stayed the same: the list is dropped with its
+        // lease, and the archive is handed out again.
+        if (ContentIndexer.Stat(work.Path) is not { } after) { ContentIndexer.Note($"left {work.Path}"); return; }
         await ContentIndexer.Call(() => service.ArchiveCommitAsync(work, batches, after, list.Outcome, list.Skipped, list.Error, token));
         ContentIndexer.Note($"listed {work.Path} {list.Outcome} entries={list.Entries.Count} read={list.BytesRead}");
     }
 
     static ArchiveList Failed(string outcome, string error) => new(outcome, [], 0, error, 0);
 
-    static async Task<ArchiveList> Read(string path, ContentStamp stamp, ArchiveLimits limits, CancellationToken token)
+#if DEBUG
+    internal static Func<string, ArchiveLimits, CancellationToken, ArchiveList> Lister = ArchiveLister.Read;
+#else
+    static ArchiveList Lister(string path, ArchiveLimits limits, CancellationToken token) => ArchiveLister.Read(path, limits, token);
+#endif
+
+    internal static async Task<ArchiveList> Read(string path, ContentStamp stamp, ArchiveLimits limits, CancellationToken token)
     {
         using var time = CancellationTokenSource.CreateLinkedTokenSource(token);
         time.CancelAfter(ReadTimeout);
-        ArchiveGuard.Begin(path, stamp, Version);
-        try
-        {
-            // WaitAsync: a drive that never answers holds its own thread, not the worker.
-            return await Task.Run(() => ArchiveLister.Read(path, limits, time.Token), time.Token).WaitAsync(time.Token);
-        }
+        var until = time.Token;
+        var marker = ArchiveGuard.Begin(path, stamp, Version);
+        // The marker lasts as long as the reading itself, which can go on after the worker stopped waiting for it.
+        var reading = Task.Run(() => { using (marker) return Lister(path, limits, until); });
+        try { return await reading.WaitAsync(until); } // a drive that never answers holds its own thread, not the worker
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return Failed("busy", $"Reading the list took longer than {ReadTimeout.TotalMinutes:0} minutes."); }
         catch (Exception error) when (error is not OperationCanceledException) { return Failed("unreadable", "Reading the list failed: " + error.Message); }
-        finally { ArchiveGuard.End(); }
     }
 }
 
 /// ARCS-02: an archive whose reading ends the whole worker process (a crash in 7-Zip's code, memory) must not be tried
-/// for ever. The worker names the archive in a file before it reads it and removes the file afterwards; Pathweft counts
-/// the runs that failed and left the file behind. Each file has one writer.
+/// for ever. Each reading has a marker file of its own, named after the worker's run, from its start until it really
+/// ends; the Pathweft that started the worker counts the markers a failed run left behind. Several Pathwefts of one
+/// account share the folder: each touches only the markers of its own workers.
 internal static class ArchiveGuard
 {
     internal sealed record Reading(string Path, long Size, long Modified, int Version, int Ended = 0);
     const int Attempts = 3, Kept = 100;
-    static string ReadingFile => System.IO.Path.Combine(Settings.Dir, "archive-reading.json");
+    const string Markers = "archive-reading-run-";
+    /// The name of a worker's run, given to it by the Pathweft that starts it.
+    internal const string RunVariable = "PATHWEFT_ARCHIVE_RUN";
+    internal static readonly string Run = Environment.GetEnvironmentVariable(RunVariable) ?? NewRun();
+    internal static string NewRun() => Guid.NewGuid().ToString("N");
+    static int readings;
     static string EndedFile => System.IO.Path.Combine(Settings.Dir, "archive-reading-ended.json");
 
     // ---- the worker ----
-    internal static void Begin(string path, ContentStamp stamp, int version)
+    /// Held open while the reading lasts, so that nobody else can remove it.
+    internal sealed class Marker(string file, FileStream held) : IDisposable
     {
-        try { File.WriteAllText(ReadingFile, JsonSerializer.Serialize(new Reading(path, stamp.Size, stamp.Modified, version))); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        public void Dispose() { held?.Dispose(); Remove(file); }
+#if DEBUG
+        /// What the end of the process leaves: the file, closed.
+        internal void CrashForVerification() => held?.Dispose();
+#endif
     }
-    internal static void End()
+    internal static Marker Begin(string path, ContentStamp stamp, int version, string run = null)
     {
-        try { File.Delete(ReadingFile); }
+        string file = System.IO.Path.Combine(Settings.Dir, $"{Markers}{run ?? Run}-{Interlocked.Increment(ref readings)}.json");
+        FileStream held = null;
+        try
+        {
+            held = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read);
+            JsonSerializer.Serialize(held, new Reading(path, stamp.Size, stamp.Modified, version));
+            held.Flush();
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return new Marker(file, held);
     }
     internal static bool GivenUp(string path, ContentStamp stamp, int version) =>
-        Load<List<Reading>>(EndedFile)?.Any(r => Same(r, path, stamp.Size, stamp.Modified, version) && r.Ended >= Attempts) == true;
+        WithEnded(FileAccess.Read, file => Load<List<Reading>>(file)?.Any(r => Same(r, path, stamp.Size, stamp.Modified, version) && r.Ended >= Attempts) == true);
 
     // ---- Pathweft ----
-    /// After a worker ended, and before one starts. `failed`: it ended with an error, not because it was finished or Pathweft closed.
-    internal static void WorkerEnded(bool failed)
+    /// After the worker of `run` ended. `failed`: with an error, not because it was finished or Pathweft closed.
+    /// More than one marker: a reading it had stopped waiting for went on beside the next. Either may have ended it, so
+    /// both count; the innocent one is read by itself while the other waits its hour as busy.
+    internal static void WorkerEnded(string run, bool failed)
     {
-        if (!File.Exists(ReadingFile)) return;
-        if (failed && Load<Reading>(ReadingFile) is { Path: not null } reading)
+        var left = Files(Markers + run + "-*.json");
+        if (left.Length == 0) return;
+        var ended = failed ? left.Select(ReadMarker).Where(r => r?.Path != null).ToList() : [];
+        if (ended.Count > 0) WithEnded(FileAccess.ReadWrite, file => { Count(file, ended); return true; });
+        foreach (string marker in left) Remove(marker);
+    }
+    static void Count(FileStream file, List<Reading> ended)
+    {
+        var all = Load<List<Reading>>(file) ?? [];
+        foreach (var reading in ended)
         {
-            var ended = Load<List<Reading>>(EndedFile) ?? [];
-            int before = ended.FirstOrDefault(r => Same(r, reading.Path, reading.Size, reading.Modified, reading.Version))?.Ended ?? 0;
-            ended.RemoveAll(r => string.Equals(r.Path, reading.Path, StringComparison.OrdinalIgnoreCase));
-            ended.Add(reading with { Ended = before + 1 });
-            try { File.WriteAllText(EndedFile, JsonSerializer.Serialize(ended.TakeLast(Kept))); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            int before = all.FirstOrDefault(r => Same(r, reading.Path, reading.Size, reading.Modified, reading.Version))?.Ended ?? 0;
+            all.RemoveAll(r => string.Equals(r.Path, reading.Path, StringComparison.OrdinalIgnoreCase));
+            all.Add(reading with { Ended = before + 1 });
         }
-        End();
+        file.SetLength(0);
+        JsonSerializer.Serialize(file, all.TakeLast(Kept));
+    }
+    /// Markers nobody will count: their Pathweft ended with its worker. One in use is held open and stays.
+    internal static void Sweep()
+    {
+        foreach (string file in Files(Markers + "*.json").Append(System.IO.Path.Combine(Settings.Dir, "archive-reading.json"))) // the last one: up to 1.1.287
+            if (File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-1)) Remove(file);
+    }
+
+    // The counts are read and written under the file's own lock, which other sessions of the account respect too.
+    static bool WithEnded(FileAccess access, Func<FileStream, bool> use)
+    {
+        for (int attempt = 0; ; attempt++)
+            try
+            {
+                using var file = new FileStream(EndedFile, access == FileAccess.Read ? FileMode.Open : FileMode.OpenOrCreate, access, access == FileAccess.Read ? FileShare.Read : FileShare.None);
+                return use(file);
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { return false; }
+            catch (IOException) when (attempt < 100) { Thread.Sleep(10); }
+            catch (IOException error) { System.Diagnostics.Trace.WriteLine("Archive guard: " + error.Message); return false; }
     }
 
     static bool Same(Reading r, string path, long size, long modified, int version) =>
         r.Size == size && r.Modified == modified && r.Version == version && string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase);
-    static T Load<T>(string file) where T : class
+    static T Load<T>(FileStream file) where T : class
     {
-        try { return File.Exists(file) ? JsonSerializer.Deserialize<T>(File.ReadAllText(file)) : null; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        try { return file.Length == 0 ? null : JsonSerializer.Deserialize<T>(file); }
+        catch (JsonException) { return null; }
+        finally { file.Position = 0; }
     }
+    static Reading ReadMarker(string file)
+    {
+        try { using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); return Load<Reading>(stream); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+    static string[] Files(string pattern)
+    {
+        try { return Directory.GetFiles(Settings.Dir, pattern); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return []; }
+    }
+    static void Remove(string file)
+    {
+        try { File.Delete(file); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+#if DEBUG
+    internal static int MarkersForVerification(string run) => Files(Markers + run + "-*.json").Length;
+#endif
 }

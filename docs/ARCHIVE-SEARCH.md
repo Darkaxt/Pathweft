@@ -12,17 +12,23 @@ switches and the results. Nothing is unpacked and no archive is ever changed by 
 alone, with small reads and without a copy, so a cloud file downloads only what its list needs. Each entry carries its
 stored name, whether it is a folder, size, packed size, checksum, time (UTC where the archive has it, otherwise its
 wall-clock time marked local) and the flags encrypted, link, unsafe and duplicate. A missing checksum or time is left
-out, never sent as 0. Split sets are read across their volumes from the first one.
+out, never sent as 0; a time in the future is kept as it is. Files packed together in a 7z have one packed size, on
+the first of them. Unsafe also marks device names and names Windows cannot store. Split sets are read across their
+volumes from the first one.
 
 **ARCS-02 What cannot be read says so.** Encrypted names, a damaged list, a missing volume, more entries than the
 service takes and an archive in use each end in their own outcome (names_encrypted, unreadable, partial, truncated,
 busy). A hostile or damaged archive never stops the others: header sizes are bounded, and an archive whose reading
-ended the worker three times is reported unreadable instead of being tried again.
+ended the worker three times is reported unreadable instead of being tried again. The three are counted for the worker
+that read it, whatever other sessions of the account do, and also when it was read on after its time limit. A split
+set whose last volume is missing is partial, also when nothing could be read from the volumes that are there.
 
 **ARCS-03 The worker.** The content index's worker (background priority, 2 GB, one per session, ends with Pathweft)
 lists archives after the files waiting for content. It takes one archive at a time, waits until a file has been still
 for two seconds, sends batches the service accepts, and stops when nothing is due. Pathweft starts it when the number
-waiting changes, and at most every ten minutes while it does not.
+waiting changes, and at most every ten minutes while it does not. What an older reader could not read, or not wholly,
+counts as waiting for a newer one. An archive that cannot be looked at after its reading is not reported; it is
+handed out again when its lease ends.
 
 **ARCS-04 Settings.** Settings → File index → Files inside archives: a card for every local drive and folder
 of the file index, Google Drive included, with progress, what could not be read, an error in words, Pause and Resume.
@@ -43,7 +49,8 @@ this way, and still open in their reader from a folder.
 **ARCS-07 Other programs.** `search_files` (MCP) takes `archives` (hide, include, only; hide by default) and gives the
 archive, the checksum and the flags of each entry found. Whether a result exists is asked of its archive.
 
-**ARCS-08 An older index service** (protocol 1 or 2) shows none of this and is asked nothing of it.
+**ARCS-08 An older index service** (protocol 1 or 2) shows none of this and is asked nothing of it. A search saved
+with archives then searches files and says so; its choice is kept for a service that can do it.
 
 ## Rulings
 

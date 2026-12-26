@@ -48,7 +48,7 @@ static class ZipDirectory
             if (after == tail.Length) { found = i; break; }
             if (after < tail.Length && found < 0) found = i; // data behind the archive
         }
-        if (found < 0) throw new ArchiveDamagedException("The archive's list is missing: it is cut short, or not a zip.");
+        if (found < 0) throw source.EndMissing("The archive's list is missing: it is cut short, or not a zip.");
         long endAt = tailStart + found, recordAt = endAt;
         int disk = U16(tail, found + 4), startDisk = U16(tail, found + 6);
         ulong total = U16(tail, found + 10), size = U32(tail, found + 12), offset = U32(tail, found + 16);
@@ -168,7 +168,7 @@ static partial class RarHeaders
                 volume = Next(volume, five || numbered);
                 if (source != first) source.Dispose();
                 source = null;
-                if (volume == null || !File.Exists(volume)) { Close(sink, ref open, whole: false); return "A later volume is missing."; }
+                if (volume == null || !File.Exists(volume)) { Close(sink, ref open, whole: false); throw new ArchiveVolumeMissingException(); }
                 source = ArchiveSource.Open(volume, token);
             }
             return "The archive has too many volumes.";

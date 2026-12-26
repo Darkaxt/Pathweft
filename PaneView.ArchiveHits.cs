@@ -24,8 +24,8 @@ public partial class PaneView
     void ShowArchiveToggle()
     {
         if (MatchArchives == null) return;
-        // while it is on it stays reachable, also after the last drive was switched off
-        MatchArchives.Visibility = ArchiveIndexing.HasScopes || MatchArchives.IsChecked != false ? Visibility.Visible : Visibility.Collapsed;
+        // Hidden, it keeps what was chosen or restored from a saved search for a service that can do it (ARCS-08).
+        MatchArchives.Visibility = ArchiveIndexing.Offered(MatchArchives.IsChecked != false) ? Visibility.Visible : Visibility.Collapsed;
         string state = MatchArchives.IsChecked switch { false => "Files only", true => "Files and what is inside archives", null => "Only what is inside archives" };
         MatchArchives.ToolTip = "Search inside archives: " + state;
         System.Windows.Automation.AutomationProperties.SetItemStatus(MatchArchives, state);

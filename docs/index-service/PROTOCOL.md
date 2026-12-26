@@ -233,7 +233,7 @@ Locations are whatever the worker sent. Pathweft's convention:
  "after":{"size":52428800,"modified":133700000000000000},
  "outcome":"partial","skipped":2,"error":"2 entries without a name"}
 {"op":"archive_state","folder":"X:\\Downloads"}
-{"op":"archive_status"}
+{"op":"archive_status","version":1}
 {"op":"query","query":"report ext:pdf","count":50,"archives":"include"}
 {"op":"query","query":"crc32:9ae0daf8 size:2048","count":50,"archives":"only"}
 ```
@@ -257,6 +257,9 @@ Replies:
   for the archives directly in the folder.
   States: `pending`, `current`, `stale`, `online_only`, `unavailable`.
 - `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"paused":false,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
+  `waiting` counts the archives `archive_next` would hand a worker of the same
+  `version`, now or once due. Without `version` (up to 1.1.287) it leaves out
+  those only a newer worker reads again.
 
 Worker rules:
 - `"cloud":true` marks an archive on a folder root such as Google Drive, where
@@ -273,8 +276,8 @@ Worker rules:
   `{"ok":false,"error":"the lease on archive 17 has ended"}` and the archive is
   handed out again: drop it and call `archive_next`. Ask for few archives at a
   time, one when they are `cloud`.
-- A first volume the worker cannot list yet (`.7z.001`) is `unreadable`; a later
-  worker with a higher `version` gets it again.
+- What is `partial` or `unreadable` goes to a later worker with a higher
+  `version` again. A set without its last volume is `partial`, also with 0 batches.
 - `path` may be omitted when it is `stored` with `/` replaced by `\` and no
   trailing separator. `flags`: `encrypted`, `link`, `unsafe`, `duplicate`.
 - `sum.algo`: `crc32` (8 hex digits) or `blake2sp` (64). Leave `sum` out when

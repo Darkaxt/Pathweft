@@ -447,7 +447,7 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
         | Request::ArchivePut { .. }
         | Request::ArchiveCommit(_)
         | Request::ArchiveState { .. }
-        | Request::ArchiveStatus) => done(archives(svc).and_then(|a| archive_op(svc, client, a, req))),
+        | Request::ArchiveStatus { .. }) => done(archives(svc).and_then(|a| archive_op(svc, client, a, req))),
         other => match store(svc) {
             Ok(c) => content_op(svc, client, c, other),
             Err(r) => r,
@@ -498,7 +498,7 @@ fn archive_op(svc: &Arc<Service>, client: &ClientToken, a: &ArchiveStore, req: R
             }
             Response { archives: Some(a.state(&folder)?), ..ok }
         }
-        Request::ArchiveStatus => Response { archives: Some(a.status()?), ..ok },
+        Request::ArchiveStatus { version } => Response { archives: Some(a.status(version)?), ..ok },
         _ => return Err("unexpected request".into()),
     })
 }
