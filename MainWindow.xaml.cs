@@ -915,7 +915,7 @@ public partial class MainWindow : Window
         string RelativeParent(string path) => Path.GetRelativePath(root, Path.GetDirectoryName(path.TrimEnd('\\')) ?? root) is var r && r != "." ? r : "";
         bool below = p.ShownCollection == null && !RemoteAddress.IsRemote(dest) && !PaneView.IsVirtual(root) && !sel.Any(e => e.InArchive) && p.SelectionIsNested(sel)
             && paths.All(s => s.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) && paths.Select(RelativeParent).Any(r => r.Length > 0);
-        if (!below) { Submit(paths, dest, move); return; }
+        if (!below) { SubmitWithArchiveHits(paths, dest, move, ArchiveHitSnapshot.Capture(sel)); return; }
         int choice = PromptDialog.Choose(this, $"{(move ? "Move" : "Copy")} {paths.Count:N0} items from folders below {root}?",
             $"Keep folder structure recreates the folders between {root} and each item in {dest}. Flatten puts every item directly in {dest}.",
             "Keep folder structure", "Flatten", "Cancel");
@@ -1160,7 +1160,7 @@ public partial class MainWindow : Window
     uint lastOwnedClipboardSequence;
     string s4ClipboardFixtureRoot;
 #endif
-    sealed record ArchiveClipboard(string Token, string[] Paths, bool Move);
+    sealed record ArchiveClipboard(string Token, string[] Paths, bool Move, ArchiveHitSnapshot[] Hits = null);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     void ClipboardPut(bool cut) => clipboardOperation = PutClipboard(cut);
     async Task PutClipboard(bool cut)
@@ -1172,14 +1172,15 @@ public partial class MainWindow : Window
         if (sel.Count == 0) return;
         if (pane.IsRemoteFolder) { Status.Text = "Remote items are not files on this PC: use Copy to other pane (F5) or Move (F6)"; return; }
         uint expectedSequence = GetClipboardSequenceNumber();
-        string[] files = null; byte[] archiveSelection = null;
+        string[] files = null; byte[] archiveSelection = null; ArchiveHitSnapshot[] archiveHits = null;
         var at = pane.ArchiveRoot;
         if (cut && RefusedInArchive(sel)) return;
         if (at != null || sel.Any(e => e.InArchive))
         {
             if (cut && !Archive.CanChange(at.Value.Archive)) { Status.Text = "This archive is read-only; use Copy."; return; }
             if (!ArchivePasswords(sel.Select(e => e.Path))) return; // asked now: other apps' paste can't show it
-            archiveSelection = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new ArchiveClipboard(Guid.NewGuid().ToString("N"), sel.Select(e => e.Path).ToArray(), cut));
+            archiveHits = ArchiveHitSnapshot.Capture(sel);
+            archiveSelection = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new ArchiveClipboard(Guid.NewGuid().ToString("N"), sel.Select(e => e.Path).ToArray(), cut, archiveHits));
         }
         else
         {
@@ -1191,6 +1192,7 @@ public partial class MainWindow : Window
         bool delayFiles = archiveSelection != null && !cut;
         uint ownedSequence = WriteTransferClipboard(files, archiveSelection, cut, expectedSequence, delayFiles);
         pendingArchiveExport = delayFiles ? (sel.Select(e => e.Path).ToList(), ownedSequence) : null;
+        pendingArchiveHitExport = delayFiles ? (ownedSequence, archiveHits) : default;
 #if DEBUG
         lastOwnedClipboardSequence = ownedSequence;
 #endif
@@ -1206,14 +1208,14 @@ public partial class MainWindow : Window
     /// Into the folder shown, or into `folder` (right-click → Paste on a folder or a shortcut to one, as in Explorer).
     void ClipboardPaste(string folder = null)
     {
-        List<string> files; bool move; uint sequence;
+        List<string> files; bool move; uint sequence; ArchiveHitSnapshot[] archiveHits = null;
         if (HasArchiveClipboard())
         {
             ArchiveClipboard selection;
             try { selection = ReadArchiveClipboard(out sequence); }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException) { Status.Text = "Invalid or unavailable archive clipboard data: " + ex.Message; return; }
             if (selection?.Paths is not { Length: > 0 }) return;
-            files = selection.Paths.ToList(); move = selection.Move;
+            files = selection.Paths.ToList(); move = selection.Move; archiveHits = selection.Hits;
         }
         else
         {
@@ -1226,7 +1228,7 @@ public partial class MainWindow : Window
         if (s4ClipboardFixtureRoot != null && files.Any(path => !Path.GetFullPath(path).StartsWith(s4ClipboardFixtureRoot + "\\", StringComparison.OrdinalIgnoreCase)))
         { Status.Text = "Verification paste refused unrelated clipboard contents; current clipboard preserved."; return; }
 #endif
-        var job = Submit(files, into, move);
+        var job = SubmitWithArchiveHits(files, into, move, archiveHits);
         if (move && job != null) clipboardOperation = CompleteCut(job, sequence);
     }
     async Task CompleteCut(Job job, uint sequence)
@@ -1702,7 +1704,7 @@ public partial class MainWindow : Window
             case Key.F1: OpenHelp(); break;
             case Key.T when ctrl && shift: ReopenClosedTab(); break;
             case Key.T when ctrl: active.NewStartTab(); break;
-            case Key.B when ctrl: if (active.Selected.Count > 0) AddToBin(active.Selected.Select(x => x.Path)); break;
+            case Key.B when ctrl: if (active.Selected.Count > 0) AddToBin(active.Selected); break;
             case Key.W when ctrl: active.CloseTab(); break;
             case Key.L when ctrl: active.EditPath(); break;
             case Key.F when ctrl: active.FocusFilter(); break;
