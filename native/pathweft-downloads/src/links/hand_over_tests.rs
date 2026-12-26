@@ -148,8 +148,13 @@ async fn a_page_in_place_of_the_file_is_not_a_finished_download() {
 #[tokio::test]
 async fn a_sign_in_typed_into_a_link_is_written_nowhere() {
     let (links, dir, asked) = engine(|_| json!(A)).await;
-    let found = |kind, url: &str| crate::resolver::Found { kind, url: url.into(), name: Some("f.zip".into()), state: crate::resolver::State::Online, referer: Some("https://me:typed@a.example/list".into()), ..Default::default() };
-    let host = crate::resolver::Kind::Host("mediafire".into());
+    let found = |kind, url: &str| {
+        let mut f = crate::resolver::Found::default();
+        (f.kind, f.url, f.name) = (kind, url.into(), Some("f.zip".into()));
+        (f.state, f.referer) = (crate::resolver::State::Online, Some("https://me:typed@a.example/list".into()));
+        f
+    };
+    let host = crate::resolver::Kind::Host("mediafire");
     let plan = || Plan { dir: Some(dir.join("out")), start: "paused".into(), ..Default::default() };
     links.add(vec![(0, Some(found(host, "https://me:typed@www.mediafire.com/file/1")))], plan()).await;
     links.add(vec![(0, Some(found(crate::resolver::Kind::Direct, "https://me:typed@a.example/f.zip"))), (1, Some(found(crate::resolver::Kind::Direct, "https://b.example/f.zip")))], plan()).await;
