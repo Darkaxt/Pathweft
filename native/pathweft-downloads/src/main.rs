@@ -424,6 +424,8 @@ async fn start_links(
     resolver::ext::init(downloads_dir);
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), permits, downloads_dir, Arc::clone(owned))?;
     links.serve_modules();
+    // Before the first round closes a move and the modules read their notes.
+    modules::drop_answered(downloads_dir, &links.answers_for());
     let event = win::derive_grab_event_name(profile);
     let _ = links.ask_event.set(event.clone());
     let api = server::Api::new(secret, Arc::clone(&links), state, event);

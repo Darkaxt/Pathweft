@@ -193,6 +193,20 @@ pub fn preserved_download_options(
     out
 }
 
+/// A module's reservation, or its lost answer, for a row that the list of links was adding again when the service stopped: that list knows
+/// or finds out what became of it, so the link's next failure is a new one for the module (#501). Any other reservation stays.
+pub fn drop_answered(downloads_dir: &Path, moved: &std::collections::HashSet<String>) {
+    let file = downloads_dir.join("modules.json");
+    let mut notes = load_notes(&file);
+    let before = notes.len();
+    notes.retain(|gid, n| n.url.is_none() || !moved.contains(gid));
+    if notes.len() < before {
+        if let Err(e) = write_json_atomic(&file, &notes) {
+            tracing::warn!("{e}");
+        }
+    }
+}
+
 fn load_notes(path: &Path) -> BTreeMap<String, ModuleNote> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return BTreeMap::new();

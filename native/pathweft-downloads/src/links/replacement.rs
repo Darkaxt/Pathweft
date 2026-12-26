@@ -67,9 +67,13 @@ pub(super) struct Row {
 }
 
 impl Row {
-    /// The options of a new start. Something whole under its name, with no word of what it is, is neither gone on with nor written over.
+    /// The options of a new start, into the file it had: the engine may have chosen another name than was asked for (#502). Something whole under its name, with no word of what it is, is neither gone on with nor written over.
     fn anew(&self) -> Map<String, Value> {
         let mut options = self.options.clone();
+        options.insert("dir".into(), json!(self.dir));
+        if !self.name.is_empty() {
+            options.insert("out".into(), json!(self.name));
+        }
         let file = self.dir.join(&self.name);
         if !self.name.is_empty() && file.exists() && !file.with_file_name(format!("{}.aria2", self.name)).exists() {
             options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
@@ -98,6 +102,12 @@ impl Links {
         let s = self.store();
         // One that is still a job is its hand-over's alone (#484), and both rows of an open move are the move's (#495).
         (!s.replaced.contains(gid) && !s.in_moves().any(|g| g == gid) && !s.adding().any(|g| g == gid)).then_some(mine)
+    }
+
+    /// The rows that are being added again, or were: what became of them is this list's to know.
+    pub fn answers_for(&self) -> std::collections::HashSet<String> {
+        let s = self.store();
+        s.moving.keys().chain(&s.replaced).cloned().collect()
     }
 
     /// From now on `add_instead` goes through this list.
@@ -828,7 +838,7 @@ pub(super) mod tests {
             }
         }).await;
         let (links, dir) = test_links(rpc);
-        let o = Map::from_iter([("http-user", "me-secret"), ("http-passwd", "pw-secret"), ("split", "3")].map(|(k, v)| (k.to_string(), json!(v))));
+        let o = Map::from_iter([("http-user", "me-secret"), ("http-passwd", "pw-secret"), ("split", "3"), ("out", "asked-for")].map(|(k, v)| (k.to_string(), json!(v))));
         let to = links.replace_if_failed("old", &["https://a.example/f".into()], &o).await.unwrap();
         assert!(!std::fs::read_to_string(dir.join("links.json")).unwrap().contains("secret"));
         phase.store(1, SeqCst);
@@ -838,7 +848,7 @@ pub(super) mod tests {
         phase.store(2, SeqCst);
         links.settle_moving().await;
         let adds = adds.lock().unwrap();
-        assert!(adds.len() == 2 && adds[0]["http-user"] == "me-secret" && adds[1].get("http-user").is_none() && adds[1]["split"] == "3" && adds[1]["gid"] == json!(to));
+        assert!(adds.len() == 2 && adds[0]["http-user"] == "me-secret" && adds[1].get("http-user").is_none() && adds[1]["split"] == "3" && adds[0]["out"] == "asked-for" && adds[1]["out"] == "f" && adds[1]["dir"] == "D:/nowhere" && adds[1]["gid"] == json!(to));
         let s = links.store();
         assert!(s.moving.is_empty() && s.jobs.is_empty() && s.downloads.is_empty());
         drop(s);

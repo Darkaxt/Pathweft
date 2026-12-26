@@ -332,6 +332,22 @@ mod tests {
         assert!(!is_auth_failure("https", "Authentication failed (password)"));
     }
 
+    /// #501: the service stopped after the reservation and the open move were written, and before the note of the outcome was.
+    #[test]
+    fn a_reservation_of_a_move_the_list_answers_for_does_not_hold_up_the_next_refusal() {
+        let dir = std::env::temp_dir().join(format!("pathweft-auth-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reserved = |url: &str| ModuleNote { module: "site_auth".into(), note: RESERVED_NOTE.into(), replaces: None, url: Some(url.into()) };
+        let notes = BTreeMap::from([("moved".to_string(), reserved("https://a.example/f")), ("other".to_string(), reserved("https://b.example/f"))]);
+        super::super::write_json_atomic(&dir.join("modules.json"), &notes).unwrap();
+        super::super::drop_answered(&dir, &HashSet::from(["moved".to_string()]));
+        let mut m = SiteAuthModule::new();
+        m.restore(&super::super::load_notes(&dir.join("modules.json")));
+        assert!(!m.reserved_urls.contains("https://a.example/f") && !m.handled_gids.contains("moved"));
+        assert!(m.reserved_urls.contains("https://b.example/f") && m.handled_gids.contains("other"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn restore_allows_signed_in_downloads_to_reauthenticate_after_restart() {
         let mut m = SiteAuthModule::new();
