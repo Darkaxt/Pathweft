@@ -42,6 +42,8 @@ public sealed class DownloadRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
     }
 
+    static string Soon(long seconds) => seconds < 60 ? "under a minute" : seconds <= 90 * 60 ? $"{(seconds + 59) / 60} min" : seconds <= 48 * 3600 ? $"{(seconds + 3599) / 3600} h" : $"{(seconds + 86399) / 86400} days";
+
     internal void Update(DownloadItem item, string extraNote)
     {
         Item = item;
@@ -62,6 +64,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
             _ => item.Status
         };
         string note = !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
+        if (item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal)) note += ", tries again in " + Soon(item.Again);
         if (item.Blocked != null) status = item.Blocked.Text;
         else if (!string.IsNullOrEmpty(note))
             status = string.IsNullOrEmpty(status) ? note : $"{status} ({note})";

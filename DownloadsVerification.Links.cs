@@ -30,6 +30,7 @@ internal static partial class DownloadsVerification
         internal int FreshPages, DeadPages, ProgramPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
         volatile bool expired;
         internal volatile bool Revived;
+        internal volatile bool Busy = true; // DL-46: the site answers 503
         internal volatile bool Allowed; // DL-32: the site's own server has an address
         readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> gates = new();
         internal int Gates(string name) => gates.GetValueOrDefault(name);
@@ -47,7 +48,7 @@ internal static partial class DownloadsVerification
             DownloadsSecrets.TargetPrefix = Secrets;
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
-                credential = Credential, clicknload = ClickPort, secrets = Secrets,
+                credential = Credential, clicknload = ClickPort, secrets = Secrets, busywait = 5,
                 routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port, [OtherHost] = Port }
             }));
         }
@@ -144,6 +145,8 @@ internal static partial class DownloadsVerification
                 if (path.StartsWith("/named/", StringComparison.Ordinal)) c.Response.AddHeader("Content-Disposition", "attachment; filename=\"from-answer.bin\"");
                 await SendFile(c, path == "/once/1/f" ? 40 * 1024 : int.MaxValue);
             }
+            else if (path == "/busy/busy.bin" && Busy) { gates.AddOrUpdate("busy", 1, (_, n) => n + 1); await Send(c, "come back later", 503); }
+            else if (path == "/busy/busy.bin") await SendFile(c, int.MaxValue);
             else if (path.StartsWith("/half/", StringComparison.Ordinal)) { c.Response.ContentType = "application/octet-stream"; c.Response.ContentLength64 = Data.Length / 2; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(Data.AsMemory(0, Data.Length / 2)); }
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
             else if (path == "/expire/1/fresh.bin") 
@@ -333,6 +336,23 @@ internal static partial class DownloadsVerification
         await Task.Delay(5000);
         check(gaveUp && web.DeadPages == 2, $"DL-16 a link that stays dead is asked for again once, not in a loop (asked {web.DeadPages} times)");
         await ResumeFailedAsync(client, web, () => Whole(Path.Combine(outDir, "dead.bin")), check);
+
+        // --- DL-46: a busy site ---
+        await client.AddUriAsync(web.At("/busy/busy.bin"), new Dictionary<string, string> { ["dir"] = outDir, ["max-tries"] = "1" });
+        DownloadItem[] BusyRows(DownloadItem[] all) => [.. all.Where(i => i.Name == "busy.bin")];
+        var line = new DownloadRow();
+        bool waits = await WaitUntilAsync(async () =>
+        {
+            if (BusyRows(await Rows()) is not [{ Status: "waiting", Again: > 0 } one]) return false;
+            line.Update(one, null);
+            return true;
+        }, TimeSpan.FromSeconds(30));
+        bool askedAgain = await WaitUntilAsync(() => Task.FromResult(web.Gates("busy") >= 2), TimeSpan.FromSeconds(30));
+        web.Busy = false;
+        bool came = await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "busy.bin"))), TimeSpan.FromSeconds(40));
+        bool single = await WaitUntilAsync(async () => BusyRows(await Rows()) is [{ Status: "complete" }], TimeSpan.FromSeconds(10));
+        check(waits && askedAgain && came && single && line.StatusText.StartsWith("Waiting (", StringComparison.Ordinal) && line.StatusText.Contains("busy (503), tries again in ", StringComparison.Ordinal),
+            $"DL-46 a site that is busy is asked again by itself and the file arrives in one row, without a click: \"{line.StatusText}\", {web.Gates("busy")} refusals (waits {waits}, again {askedAgain}, arrived {came}, one row {single})");
 
         // --- DL-14: TorBox ---
         var saved = client.ReadSettings();

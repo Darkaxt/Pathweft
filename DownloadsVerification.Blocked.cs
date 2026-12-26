@@ -72,10 +72,10 @@ internal static partial class DownloadsVerification
             DownloadRow Row(string name) => rows.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Name == name + ".bin");
             string Text(string name) => Row(name)?.StatusText ?? "";
             async Task<bool> Until(Func<bool> there, int seconds = 30) => await WaitUntilAsync(async () => { await panel.RefreshDownloadsAsync(); return there(); }, TimeSpan.FromSeconds(seconds));
-            bool shown = await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("mal").StartsWith("Blocked", StringComparison.Ordinal) && Text("slow").StartsWith("Blocked", StringComparison.Ordinal) && Row("fine")?.Item.Status == "error" && Row("none")?.Item.Status == "error");
+            bool shown = await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("mal").StartsWith("Blocked", StringComparison.Ordinal) && Text("slow").StartsWith("Blocked", StringComparison.Ordinal) && Row("fine")?.Item.Status == "waiting" && Text("fine").Contains("tries again") && Row("none")?.Item.Status == "waiting" && Text("none").Contains("tries again"));
             string all = string.Join("; ", names.Append("plain").Select(n => $"{n}: {Text(n)}"));
             check(shown && Text("ads") == "Blocked by Control D (Filter: Ads small)" && Text("mal") == "Blocked by Control D as malware (Filter: Malware)", "DL-32 a blocked name is named on the row with its filter, malware too: " + all);
-            check(Text("fine").StartsWith("Error: ", StringComparison.Ordinal) && Text("none").StartsWith("Error: ", StringComparison.Ordinal) && !all.Contains(BlockedNames), "DL-32 a name that was allowed last, or that only another device was refused, keeps its error: " + all);
+            check(Text("fine").StartsWith("Waiting (", StringComparison.Ordinal) && Text("none").StartsWith("Waiting (", StringComparison.Ordinal) && !all.Contains(BlockedNames), "DL-32, DL-46 a name that was allowed last, or that only another device was refused, is not called blocked and is tried again: " + all);
             check(await Until(() => Row("slow")?.Item.Status == "paused") && Volatile.Read(ref pauseAttempts) >= 2,
                 $"DL-32 a refused pause is retried and stops the waiting job: {Row("slow")?.Item.Status}, attempts {pauseAttempts}");
             check(await Until(() => Text("plain") == "Blocked by Control D (Filter: New Registered Domains)", 60), "DL-32 a plain link of the engine too: " + Text("plain"));
@@ -85,7 +85,7 @@ internal static partial class DownloadsVerification
             check(names.Sum(web.Gates) == before && web.Gates("ads") == 1, $"DL-32 no second request before the rule: {before}, {names.Sum(web.Gates)}");
 
             Settings.ControlD = false; await panel.RefreshDownloadsAsync();
-            check(Text("ads").StartsWith("Error: ", StringComparison.Ordinal), "DL-32 with Control D off the row keeps its error: " + Text("ads"));
+            check(!Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("ads").Length > 0, "DL-32 with Control D off the row says nothing of a block: " + Text("ads"));
             Settings.ControlD = true;
             check(await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal)), "DL-32 and with it on it says what blocks it again");
 
@@ -94,7 +94,7 @@ internal static partial class DownloadsVerification
             rows.SelectedItem = Row("ads"); await panel.RefreshDownloadsAsync();
             check(panel.AllowShownForVerification, "DL-32 a blocked row offers Allow");
             await Picture(window, Path.Combine(Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? pictures, "downloads-blocked.png"));
-            rows.SelectedItem = Row("none"); check(!panel.AllowShownForVerification, "DL-32 another failed row does not");
+            rows.SelectedItem = Row("none"); check(!panel.AllowShownForVerification, "DL-32 another row without an address does not");
             rows.SelectedItem = Row("ads");
             await panel.AllowBlockedDownloadAsync();
             (int Do, int Status, int? Group, string Comment) rule; lock (fake.Rules) fake.Rules.TryGetValue("ads." + BlockedNames, out rule);

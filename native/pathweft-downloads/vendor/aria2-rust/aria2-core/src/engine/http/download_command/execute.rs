@@ -166,7 +166,7 @@ impl DownloadCommand {
             .unwrap_or(known_total_length > 0);
         // Pathweft HOST-13: a single-connection or use-head=false download never
         // probes ranges; its payload request is the only request.
-        let should_probe_range = options.split > 1
+        let should_probe_range = options.split.unwrap_or(constants::DEFAULT_SPLIT) > 1
             && options.use_head
             && metadata_allows_probe
             && (total_length == 0 || total_length > constants::CONCURRENT_MIN_FILE_SIZE as u64)

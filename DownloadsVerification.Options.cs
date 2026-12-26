@@ -321,8 +321,10 @@ internal static partial class DownloadsVerification
             await Add("http://files.pathweft.invalid/through.bin", "through.bin");
             bool through = await WaitUntilAsync(() => Task.FromResult(Is("through.bin", proxy.Data)), TimeSpan.FromSeconds(30));
             var (_, looked) = await DownloadAdds.LookAsync(client, ["http://files.pathweft.invalid/looked.bin"], null);
-            string bypassed = await Add("http://bypassed.invalid/direct.bin", "bypassed.bin");
-            bool direct = await WaitUntilAsync(async () => (await Item(bypassed))?.Status == "error", TimeSpan.FromSeconds(60));
+            await Add("http://bypassed.invalid/direct.bin", "bypassed.bin");
+            DownloadItem unreached = null;
+            bool direct = await WaitUntilAsync(async () => (unreached = await ByName("bypassed.bin")) is { Status: "waiting", Again: > 0 }, TimeSpan.FromSeconds(60));
+            if (direct) await client.RemoveAndDeleteAsync(unreached.Gid, false);
             string shownError = (await ByName("through.bin"))?.ErrorMessage;
             check(through && proxy.Served.Any(l => l.Contains("through.bin")) && looked.Links is [{ State: "online" }] && proxy.Served.Any(l => l.Contains("looked.bin")), $"DL-20 downloads and link checks go through the proxy with its sign-in (download {through} {shownError}, check {looked.Links.FirstOrDefault()?.State} {looked.Links.FirstOrDefault()?.Detail})");
             check(direct && !proxy.Served.Any(l => l.Contains("bypassed")), "DL-20 a host on the bypass list does not go through the proxy");

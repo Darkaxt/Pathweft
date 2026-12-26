@@ -17,7 +17,8 @@ internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
-    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null)
+    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
+    long Again = 0) // DL-46: seconds until it is tried again by itself
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -485,8 +486,9 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var (jobs, notes, sources, jobsError) = await ReadJobsAsync(cancel);
+        var (jobs, notes, sources, replaced, jobsError) = await ReadJobsAsync(cancel);
         if (jobsError != null) { complete = false; error ??= jobsError; }
+        list.RemoveAll(i => replaced.Contains(i.Gid)); // the engine still lets go of it; its successor is in the list
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
         for (int i = 0; i < list.Count; i++)
@@ -573,6 +575,8 @@ internal sealed partial class DownloadsClient
         long up = ParseLong(el, "uploadSpeed");
         string errCode = Str(el, "errorCode") ?? "";
         string errMsg = Str(el, "errorMessage") ?? "";
+        const string engineWord = "Recoverable error: ";
+        if (errMsg.StartsWith(engineWord, StringComparison.Ordinal)) errMsg = errMsg[engineWord.Length..];
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
         var lengths = new List<long>();

@@ -8,16 +8,22 @@ using System.Windows.Media;
 
 namespace FileExplorer;
 
-/// One address of a file and what it did. State: used, failed, wait, captcha or open.
+/// One address of a file and what it did. State: used, next, failed, wait, captcha or open.
 internal sealed record DownloadMirror(string Site, string Link, string State, long Seconds, string Said);
 
-/// DL-44: where a download's file comes from. Link is the address the user gave, not the short-lived one behind it.
-internal sealed record DownloadSource(string Site, string Link, DownloadMirror[] Mirrors)
+/// DL-44, DL-47: where a download's file comes from, and whether TorBox fetches it. Link is the address the user gave, not the short-lived one behind it.
+internal sealed record DownloadSource(string Site, string Link, DownloadMirror[] Mirrors, bool TorBox = false)
 {
     internal static readonly DownloadSource Torrent = new("Torrent", null, []);
 
     internal string Text => Mirrors.Length > 1 ? $"{Site} +{Mirrors.Length - 1}" : Site;
-    internal string Tip => Mirrors.Length > 1 ? $"{Site}\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : Site;
+    internal string Tip => (TorBox ? "Through TorBox" : ReferenceEquals(this, Torrent) ? Site : $"Directly from {Site}") + (Mirrors.Length > 1 ? $"\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : "");
+    /// The Source line of Details; `address` stands in when the service gave no link.
+    internal string Line(string address)
+    {
+        string link = Shown(Link is { Length: > 0 } ? Link : address ?? ""), way = TorBox ? "Through TorBox" : ReferenceEquals(this, Torrent) ? "" : "Direct";
+        return way.Length == 0 ? link : link.Length == 0 ? way : $"{way} · {link}";
+    }
 
     internal static DownloadSource Of(string address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Host.Length > 0 ? new(Short(u.Host), Shown(address), []) : null;
@@ -56,7 +62,7 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
         DownloadMirror[] mirrors = from.TryGetProperty("mirrors", out var all) && all.ValueKind == JsonValueKind.Array
             ? [.. all.EnumerateArray().Select(m => new DownloadMirror(Short(Str(m, "site") ?? ""), Shown(Str(m, "link") ?? ""), Str(m, "state") ?? "",
                 m.TryGetProperty("seconds", out var s) && s.TryGetInt64(out long n) ? n : 0, Str(m, "said") ?? ""))] : [];
-        return new(Short(site), Shown(Str(from, "link")), mirrors);
+        return new(Short(site), Shown(Str(from, "link")), mirrors, from.TryGetProperty("torbox", out var t) && t.ValueKind == JsonValueKind.True);
     }
 
     static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -71,10 +77,13 @@ internal sealed record DownloadMirrorRow(string Site, string StateText, string L
     {
         "failed" => m.Said.Length > 0 ? m.Said : "Gave no file",
         "used" => status switch { "complete" => "Gave the file", "error" => "Failed", _ => "In use" },
-        "wait" => $"{(m.Said.Length > 0 ? m.Said : "Makes you wait")} · {TimeSpan.FromSeconds(m.Seconds):h\\:mm\\:ss}",
+        "wait" => $"{(m.Said.Length > 0 ? m.Said : "Makes you wait")} · {Clock(TimeSpan.FromSeconds(m.Seconds))}",
+        "next" => m.Said.Length > 0 ? m.Said : "Next",
         "captcha" => "Wants a CAPTCHA",
         _ => status == "complete" ? "Not needed" : "Not needed yet"
     };
+
+    static string Clock(TimeSpan left) => (left.Days switch { 0 => "", 1 => "1 day ", var days => $"{days} days " }) + left.ToString("h\\:mm\\:ss");
 }
 
 internal sealed partial class PerformancePanel

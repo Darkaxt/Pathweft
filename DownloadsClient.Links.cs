@@ -148,15 +148,16 @@ internal sealed partial class DownloadsClient
         return new(ids.Count + errors.Count, ids, errors, unknown, 0);
     }
 
-    async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, string Error)> ReadJobsAsync(CancellationToken cancel)
+    async Task<(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, HashSet<string> Replaced, string Error)> ReadJobsAsync(CancellationToken cancel)
     {
         var jobs = new List<DownloadItem>();
         var notes = new Dictionary<string, string>(StringComparer.Ordinal);
         var sources = new Dictionary<string, DownloadSource>(StringComparer.Ordinal);
+        var replaced = new HashSet<string>(StringComparer.Ordinal);
         if (ReadRpcInfo() is not { } info || info.Resolver == 0)
-            return (jobs, notes, sources, "The downloads service descriptor could not be read.");
+            return (jobs, notes, sources, replaced, "The downloads service descriptor could not be read.");
         if (info.Resolver is not int port) // only a readable pre-resolver descriptor for a live service proves no jobs list
-            return (jobs, notes, sources, IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
+            return (jobs, notes, sources, replaced, IsDownloaddProcess(info.Pid) ? null : "The downloads service is unavailable.");
         try
         {
 #if DEBUG
@@ -170,17 +171,19 @@ internal sealed partial class DownloadsClient
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", failed ? note : "", false, failed ? "" : note, [], Unresolved: Str(j, "unresolved"),
                     FailureEpisode: failed ? Str(j, "failureEpisode") : null,
-                    From: j.TryGetProperty("from", out var from) ? DownloadSource.Read(from) : null));
+                    From: j.TryGetProperty("from", out var from) ? DownloadSource.Read(from) : null, Again: ParseLong(j, "again")));
             }
             foreach (var n in r.GetProperty("notes").EnumerateObject()) notes[n.Name] = n.Value.GetString();
             if (r.TryGetProperty("sources", out var known) && known.ValueKind == JsonValueKind.Object)
                 foreach (var s in known.EnumerateObject())
                     if (DownloadSource.Read(s.Value) is { } source) sources[s.Name] = source;
+            if (r.TryGetProperty("replaced", out var gone) && gone.ValueKind == JsonValueKind.Array)
+                replaced.UnionWith(gone.EnumerateArray().Select(g => g.GetString()));
             ClickNLoadProblem = Str(r, "clicknload");
-            return (jobs, notes, sources, null);
+            return (jobs, notes, sources, replaced, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
-            || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return ([], new(StringComparer.Ordinal), new(StringComparer.Ordinal), Reason(ex)); }
+            || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return ([], new(StringComparer.Ordinal), new(StringComparer.Ordinal), [], Reason(ex)); }
     }
 
     /// DL-32: which of these failed downloads stand on a name without a usable address ("" for the others).
