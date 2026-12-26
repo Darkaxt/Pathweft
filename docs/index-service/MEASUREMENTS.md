@@ -259,5 +259,10 @@ installed release before it, which holds all listings in memory.
 - Searching all archives: 63 to 235 ms, before 60 to 304 ms. Simple names take the
   same time; what no name can rule out (sizes, dates, `!e`) takes 150 to 200 ms
   instead of 60 to 75.
-- Searching one folder: 78 to 114 ms the first time and 26 to 40 ms from the cache,
-  before 68 to 84 ms.
+- Searching whole drives, archives only: 97 to 327 ms, before 145 to 423 ms with
+  the two instances measured at the same time. With files 262 to 958 ms, before
+  235 to 1186 ms. (A first build kept what it read of branches larger than the
+  cache and took two to three times as long; it no longer does.)
+- Searching one folder, time in the service, four folders with 550 to 5,600
+  archives: 26 to 60 ms, before 77 to 105 ms; one with very many entries 111 to
+  141 ms, before 346 to 352 ms.
