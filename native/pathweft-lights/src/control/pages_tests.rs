@@ -87,13 +87,14 @@ impl Bench {
 }
 
 #[test]
-fn an_effect_can_be_chosen_only_while_the_light_does_not_follow_the_screen() {
+fn an_effect_can_be_chosen_while_following_or_when_switched_off() {
     let mut b = Bench::with("pages-held", true);
-    assert!(b.ask(json!({"command": "hardware", "device": "mouse"})).is_err(), "it follows the screen");
+    // AMB-45: hardware query works while following, through the existing runner
+    b.until("effects queried through followed runner", |b| b.look()["effects"].is_array());
+    assert_eq!(b.heard("mouse start"), 1, "never opened a second time");
     assert!(b.ask(json!({"command": "hardware", "device": "ring"})).is_err());
     b.follow(false);
     b.until("it is let go of", |b| b.heard("mouse release") == 1);
-    assert_eq!(b.look()["effects"], Value::Null);
     assert!(b.choose("breathing").is_err(), "not open yet");
     b.until("it is opened", |b| b.look()["online"] == true);
     let seen = b.look();
@@ -118,7 +119,7 @@ fn an_effect_can_be_chosen_only_while_the_light_does_not_follow_the_screen() {
     b.until("it is back", |b| b.heard("mouse breathing") == 2);
     let saved = b.scratch.store().get(PART).unwrap()["effects"]["mouse"].clone();
     let mut again = Held::new(playing("mouse", true, &b.told), Some(&saved));
-    again.keep_own(Instant::now(), &Log::none());
+    again.keep_own(Instant::now(), Override::None, &Log::none());
     for _ in 0..1000 {
         if b.heard("mouse breathing") == 3 {
             break;

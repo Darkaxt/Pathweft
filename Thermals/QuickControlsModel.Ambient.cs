@@ -6,17 +6,8 @@ namespace FileExplorer.Thermals;
 /// A slider among a tile's choices, 0 to 100.
 internal sealed record QuickControlLevel(string Id, string Label, int Value, Func<int, Task> SetAsync);
 
-/// A line with a time to type among a tile's choices.
-internal sealed record QuickControlTime(string Label, bool Selected, Func<DateTime, CancellationToken, Task> ApplyAsync)
-{
-    /// The next time the clock shows this, today or tomorrow; null for words that are no time.
-    internal static DateTime? Next(string typed, DateTime now)
-    {
-        if (!TimeOnly.TryParse(typed?.Trim(), out var time)) return null;
-        var today = now.Date + time.ToTimeSpan();
-        return today > now ? today : today.AddDays(1);
-    }
-}
+/// A line with a time, or a date and a time, to type among a tile's choices.
+internal sealed record QuickControlTime(string Label, bool Selected, Func<DateTime, CancellationToken, Task> ApplyAsync);
 
 internal sealed partial class QuickControlsController
 {
@@ -73,7 +64,7 @@ internal sealed partial class QuickControlsController
         ];
         QuickControlTile Tile(string id, string glyph, string label, string says, bool on, Func<AmbientClient, Task> toggle, QuickControlChoice[] choices)
             => new(id, glyph, label, says, Available: true, Active: on, Unavailable: s.AmbientSilent, UnavailableReason: s.AmbientSilent ? AmbientClient.NotAnswering : null,
-                ToggleAsync: _ => ChangeAmbientAsync(at, toggle), Choices: choices, Source: at);
+                ToggleAsync: _ => ChangeAmbientAsync(at, toggle), Choices: choices, Source: at, Page: MainWindow.LightsRequest, Says: says);
 
         all.Add(Tile("ambient.lights", "\uEA80", "Ambient lights", state.Levels.All > 0 || state.LightsSay != "On" ? state.LightsSay : "Level 0", state.Lit,
             c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state))) with
@@ -88,7 +79,7 @@ internal sealed partial class QuickControlsController
             !screen.Managed ? null : [
                 .. warm ? AmbientPage.ScreenSteps.Select(step => Choice(step.Label, step.Label, false, c => c.OffsetAsync(step.Name, step.Delta))) : [],
                 .. warm && screen.Adjusted ? new[] { Choice("schedule", "Back to the schedule", false, c => c.ScreenAsync("offset_reset")) } : [],
-                .. PauseChoices("screen", screen.Pause, warm, Warm)]) with { Says = warm ? screen.Say : null });
+                .. PauseChoices("screen", screen.Pause, warm, Warm)]));
 
         var awake = state.Awake;
         all.Add(Tile("ambient.awake", "\uEC32", "Keep awake", awake.Say, awake.Mode != "off", c => c.AwakeAsync(awake.Mode == "off" ? "automatic" : "off"),
@@ -101,6 +92,7 @@ internal sealed partial class QuickControlsController
                 .. awake.Mode is "automatic" or "off" ? [] : new[] { Choice("display", "Keep the screen on too", awake.KeepDisplay, c => c.KeepDisplayAsync(!awake.KeepDisplay)) },
             ]) with
         {
+            Says = state.AwakeSay,
             Time = new("Until", awake.Mode == "expiration", (until, _) => ChangeAmbientAsync(at, c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
         });
     }

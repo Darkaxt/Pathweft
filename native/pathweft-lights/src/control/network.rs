@@ -136,7 +136,7 @@ fn meet(network: &dyn Network, kind: &str, address: IpAddr, sections: Option<u64
 }
 
 impl House {
-    fn saved_network(&self) -> Vec<Value> {
+    pub(super) fn saved_network(&self) -> Vec<Value> {
         self.store.get(PART).and_then(|l| l["network"].as_array()).cloned().unwrap_or_default()
     }
 
@@ -227,7 +227,11 @@ impl House {
         if let Some(all) = saved.get_mut("effects").and_then(Value::as_object_mut) {
             all.remove(id);
         }
+        if let Some(all) = saved.get_mut("plans").and_then(Value::as_object_mut) {
+            all.remove(id);
+        }
         self.store.set(PART, saved)?;
+        self.saved_plans.remove(id);
         self.settings = settings;
         self.map.retain(|e| e["id"] != id);
         self.revision += 1;
@@ -253,6 +257,21 @@ impl House {
         let one = |light: &Held| {
             let id = &light.family.id;
             let own = network.iter().find(|n| n["id"] == **id);
+            let online = if light.runner.is_some() {
+                light.state.online
+            } else if let Some(r) = &light.chosen.runner {
+                if r.attempts() > 0 { r.state().online } else { light.there }
+            } else {
+                light.there
+            };
+            let leds = if light.runner.is_some() && light.state.online {
+                light.state.leds
+            } else if let Some(r) = light.chosen.runner.as_ref().filter(|r| r.state().online) {
+                r.state().leds
+            } else {
+                crate::map::find(&self.map, id).map_or(0, crate::map::count)
+            };
+            let can_identify = online && (!light.family.shared || light.runner.is_some());
             json!({
                 "id": id,
                 "vendor": light.family.usb.map(|u| u.0),
@@ -261,7 +280,10 @@ impl House {
                 "effects": light.family.effects,
                 "effect": light.chosen.json(),
                 "held": light.is_held(crate::map::find(&self.map, id).map(|e| e["enabled"] != false)),
-                "online": if light.runner.is_some() { light.state.online } else { light.there },
+                "online": online,
+                "leds": leds,
+                "info": light.info.json(),
+                "can_identify": can_identify,
                 "error": light.state.fault.clone().or_else(|| light.chosen.fault()),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),
             })

@@ -10,7 +10,7 @@ use crate::{
         plan::Plan,
         qmk_signal::{self, QmkSignal},
         spectrum::{self, Spectrum},
-        Hid, Light, Rgb,
+        Hid, Info, Light, Rgb,
     },
     keys::{Key, Keys},
     net,
@@ -119,6 +119,9 @@ impl Light for Plugged {
     fn plan(&self) -> Plan {
         self.light.plan()
     }
+    fn info(&self) -> Info {
+        self.light.info()
+    }
     fn start(&mut self) -> io::Result<()> {
         self.light.start()
     }
@@ -201,7 +204,13 @@ pub fn govee(mut place: Place, model: Option<String>, mut find: FindGovee) -> Op
         let Some(model) = model else { return Ok(None) };
         let port = net::datagrams((place.address, govee::CONTROL_PORT).into())?;
         match Govee::open(Box::new(port), &model) {
-            Some(light) => Ok(Some(Box::new(light))),
+            Some(light) => {
+                let light = match place.id.clone() {
+                    Some(serial) => light.with_serial(serial),
+                    None => light,
+                };
+                Ok(Some(Box::new(light)))
+            }
             None => Err(io::Error::new(io::ErrorKind::Unsupported, "a model whose light order is not known")),
         }
     })
@@ -284,7 +293,7 @@ pub fn usb_families(bus: &Arc<dyn Bus>) -> Vec<Family> {
     };
     vec![
         family("corsair", CORSAIR, "keyboard", true, Times::default(), corsair),
-        family("qmk", QMK, "keyboard", false, Times::default(), qmk_signal),
+        family("qmk", QMK, "keyboard", true, Times::default(), qmk_signal),
         family("lenovo", SPECTRUM, "keyboard", false, Times::default(), spectrum),
         family("logitech", LOGITECH, "mouse", true, logitech_times(), logitech),
     ]

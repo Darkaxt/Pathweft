@@ -304,9 +304,13 @@ fn it_gets_its_own_effect_back() {
 #[test]
 fn one_of_its_own_effects_is_held_until_it_is_let_go_of() {
     let (fake, mut light) = mouse();
-    let names: Vec<String> = light.effects().unwrap().into_iter().map(|e| e.id).collect();
+    let effects = light.effects().unwrap();
+    let names: Vec<String> = effects.iter().map(|e| e.id.clone()).collect();
     assert_eq!(names, [STORED, "off", "static", "breathing", "wave", "sound"]);
-    let choice = |id: &str| Choice { id: id.into(), speed: 3, brightness: 80, colours: vec![Rgb(1, 2, 3)], direction: "left".into() };
+    assert_eq!(effects.iter().find(|e| e.id == "breathing").unwrap().speeds, 100);
+    assert_eq!(effects.iter().find(|e| e.id == "static").unwrap().speeds, 0);
+    assert_eq!((light.info().maker.as_str(), light.info().connection.as_str()), ("Logitech", "Wireless"));
+    let choice = |id: &str| Choice { id: id.into(), speed: 100, brightness: 80, colours: vec![Rgb(1, 2, 3)], direction: "left".into(), ..Choice::default() };
     fake.requests();
     light.play(&choice("breathing")).unwrap();
     let set = |sent: Vec<Vec<u8>>| sent.into_iter().filter(|r| r[..2] == [10, SET_EFFECT | US] && r[2] != 0xFF).collect::<Vec<_>>();
@@ -333,7 +337,7 @@ fn one_of_its_own_effects_is_held_until_it_is_let_go_of() {
 
 #[test]
 fn every_kind_of_effect_has_its_own_order_of_values() {
-    let choice = Choice { id: String::new(), speed: 1, brightness: 50, colours: vec![Rgb(1, 2, 3)], direction: "down".into() };
+    let choice = Choice { id: String::new(), speed: 1, brightness: 50, colours: vec![Rgb(1, 2, 3)], direction: "down".into(), ..Choice::default() };
     let values = |kind| effect_values(kind, &choice);
     assert_eq!(values(0x01), [1, 2, 3, 2, 0, 0, 0, 0, 0, 0]);
     assert_eq!(values(0x03), [0, 0, 0, 0, 0, 0x2E, 0xE0, 50, 0, 0]);
@@ -344,4 +348,9 @@ fn every_kind_of_effect_has_its_own_order_of_values() {
     assert_eq!(values(0x15), [0, 0xFF, 0, 0, 0, 0, 0x2E, 0xE0, 50, 0]);
     assert_eq!(values(0x17), [1, 2, 3, 0xFF, 0, 0, 0, 140, 0, 0]);
     assert_eq!(effect_values(0x01, &Choice::default())[..4], [0; 4]);
+    let mid = Choice { speed: 63, ..choice.clone() };
+    assert_eq!(u16::from_be_bytes([effect_values(0x03, &mid)[5], effect_values(0x03, &mid)[6]]), 6051);
+    let fast = Choice { speed: 100, ..choice };
+    assert_eq!(u16::from_be_bytes([effect_values(0x03, &fast)[5], effect_values(0x03, &fast)[6]]), 2500);
+    assert_eq!(u16::from_be_bytes([effect_values(0x0B, &fast)[4], effect_values(0x0B, &fast)[5]]), 20);
 }

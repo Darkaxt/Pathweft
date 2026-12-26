@@ -28,7 +28,16 @@ public partial class MainWindow
             VerifyAmbientCanvas(check);
             await VerifyAmbientMapTab(check);
             await VerifyAmbientTabs(check);
+            await VerifyAmbientDoing(check);
+            await VerifyAmbientDay(check);
+            await VerifyAmbientMapTools(check);
+            VerifyAmbientTimes(check);
             await VerifyAmbientDevices(check);
+            await VerifyAmbientDeviceParity(check);
+            await VerifyAmbientDeviceDraft(check);
+            await VerifyAmbientOldModes(check);
+            await VerifyAmbientOldDevices(check);
+            VerifyAmbientEffectDialog(check);
             await VerifyAmbientLooks(check);
             await VerifyAmbientLists(check);
             await VerifyAmbientSwitch(check);
@@ -162,7 +171,7 @@ public partial class MainWindow
             check(await AmbientUntil(() => fake.Snapshots >= before + 3), "AMB-09 an open page asks about once a second");
             await Settled();
             var (all, desk, keys) = (panel.RowForVerification(null), panel.RowForVerification("l1"), panel.RowForVerification("l3"));
-            check(all.Slider.Value == 80 && desk.Value.Text == "90" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2").Root.Visibility == Visibility.Collapsed, "AMB-03 one slider for all lights and one for each connected light, with its level");
+            check(all.Slider.Value == 80 && desk.Value.Text == "90%" && keys.Name.Text == "Keyboard" && panel.RowForVerification("l2").Root.Visibility == Visibility.Collapsed, "AMB-03 one slider for all lights and one for each connected light, with its level");
             check(panel.SwitchesForVerification.All(s => s.State.Foreground is System.Windows.Media.SolidColorBrush { Color: { R: > 120, G: > 120, B: > 120 } }), "AMB-04 the states are readable on the dark page");
             Picture("ambient-page");
 
@@ -172,7 +181,7 @@ public partial class MainWindow
             desk.Slider.ValueChanged += (_, e) => back = Math.Max(back, e.NewValue);
             await Settled(); fake.AnswerDelay = 0;
             var sent = fake.Take();
-            check(lowest == 10 && back == 0 && sent.Length is > 0 and < 12 && sent[^1].Contains("\"value\":10") && sent.All(s => s.Contains("\"l1\"")) && desk.Value.Text == "10",
+            check(lowest == 10 && back == 0 && sent.Length is > 0 and < 12 && sent[^1].Contains("\"value\":10") && sent.All(s => s.Contains("\"l1\"")) && desk.Value.Text == "10%",
                 $"AMB-03 a fast drag sends only the newest values, ends on the last and is never moved back: {sent.Length} requests, highest afterwards {back}");
             Click(desk.Mute); await Settled();
             bool dark = desk.Slider.Value == 0 && fake.Take().Single().Contains("\"value\":0");
@@ -186,7 +195,9 @@ public partial class MainWindow
             string pause = await Choose(panel.LightsMenu(), "Turn off for a time", "For 30 minutes");
             check(pause == """{"command":"screen","action":"pause","target":"lighting","mode":"duration","minutes":30}""" && panel.SwitchesForVerification[0].State.Text.StartsWith("Off until ", StringComparison.Ordinal) && panel.MessageForVerification == null,
                 "AMB-04 lights off for a time, with the end shown: " + pause);
-            check(((ItemsControl)AmbientItem(panel.ScreenMenu(), "Turn off for a time")).Items.Count == 9 && panel.LightsMenu().Items.Count == 1, "AMB-04 nine spans; while off only Turn on is offered");
+            check(((ItemsControl)AmbientItem(panel.ScreenMenu(), "Turn off for a time")).Items.Count == 9 && AmbientEntry(panel.LightsMenu(), "Turn on") != null && AmbientEntry(panel.LightsMenu(), "Turn off until sunrise") is { IsChecked: false }, "AMB-04 AMB-48 nine spans; while off another pause can be chosen, and Turn on");
+            string changed = await Choose(panel.LightsMenu(), "Turn off until sunrise");
+            check(changed.Contains("\"sunrise\"") && AmbientEntry(panel.LightsMenu(), "Turn off until sunrise").IsChecked, "AMB-48 a pause is changed into another without turning on in between: " + changed);
             string on = await Choose(panel.LightsMenu(), "Turn on");
             string sunrise = await Choose(panel.LightsMenu(), "Turn off until sunrise"), on2 = await Choose(panel.LightsMenu(), "Turn on"), forever = await Choose(panel.ScreenMenu(), "Turn off until turned on again");
             check(on.Contains("\"enable\"") && sunrise.Contains("\"sunrise\"") && on2.Contains("\"enable\"") && forever == """{"command":"screen","action":"pause","target":"screen","mode":"forever"}""" && panel.SwitchesForVerification[1].State.Text == "Off", "AMB-04 on again, until sunrise, and the warm screen by itself");
@@ -302,7 +313,7 @@ public partial class MainWindow
 
             page.AskTimeForVerification = _ => "23:59"; Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
             var until = DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]).Whole("until_ms", 0)).LocalDateTime;
-            check(until > DateTime.Now && until.TimeOfDay == new TimeSpan(23, 59, 0) && AmbientSettings.Next(new(7, 0, 0), new(2026, 1, 31, 8, 0, 0)) == new DateTime(2026, 2, 1, 7, 0, 0), "AMB-06 keep awake until a time, today or tomorrow");
+            check(until > DateTime.Now && until.TimeOfDay == new TimeSpan(23, 59, 0) && AmbientTime.Next(new(7, 0, 0), new(2026, 1, 31, 8, 0, 0)) == new DateTime(2026, 2, 1, 7, 0, 0), "AMB-06 keep awake until a time, today or tomorrow");
             page.AskTimeForVerification = _ => null; Get<ComboBox>("awake").SelectedIndex = 1; await Settled(); fake.Take();
             Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
             check(fake.Take().Length == 0 && Get<ComboBox>("awake").SelectedIndex == 1, "AMB-06 a cancelled question leaves the mode as it was");
@@ -311,7 +322,7 @@ public partial class MainWindow
             check(!Get<Slider>("NightT").IsVisible && !fake.Read(s => s["screen"]).Yes("managed"), "AMB-06 warm screen off hides its settings");
             WholePagePicture(settings, "settings-ambient-warm-off");
 
-            settings.SettingsSearchBox.Text = "stands still";
+            settings.SettingsSearchBox.Text = "standby effect";
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle); await Task.Delay(300);
             check(settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights), "AMB-06 Settings search finds the light program's settings");
             settings.SettingsSearchBox.Text = "";

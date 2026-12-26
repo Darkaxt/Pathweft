@@ -16,13 +16,25 @@ internal static class AmbientShortcut
 
     internal static string Text(JsonNode of)
     {
-        if (of is JsonValue v && v.TryGetValue(out string text)) return text;
+        if (of is JsonValue v && v.TryGetValue(out string text)) return text.Replace("Meta+", "Win+");
         if (Older(of.Whole("Key", 0)) is not { } key) return "";
         long held = of.Whole("Modifiers", 0);
         return Join((held & 2) != 0, (held & 1) != 0, (held & 4) != 0, (held & 8) != 0, key);
     }
 
-    /// Null: no shortcut yet, or a key the engine does not take. A letter or a digit alone would be lost for typing.
+    /// As the light program stores it. OpenRGB's calls the Windows key Meta, and an empty text is no shortcut there.
+    internal static string Write(string text, bool openRgb) => openRgb ? text.Replace("Win+", "Meta+") : text.Length == 0 ? null : text;
+
+    /// Which shortcuts Windows did not give, with their names here in place of the settings' own.
+    internal static string Refused(string error, (string Key, string Label)[] names)
+    {
+        if (string.IsNullOrEmpty(error)) return "";
+        foreach (var (key, label) in names) error = error.Replace(key, "\u201C" + label + "\u201D");
+        return AmbientClient.Sentence(error);
+    }
+
+    /// Null: no shortcut yet, or a key the engine does not take. A letter, a digit or an arrow alone would be lost for typing; the
+    /// function keys from F13 on have no other use.
     internal static string Text(ModifierKeys held, int key)
     {
         string name = key switch
@@ -31,6 +43,8 @@ internal static class AmbientShortcut
             0x20 => "Space", 0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down", _ => null,
         };
         bool strong = (held & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0;
+        bool function = key is >= 0x70 and <= 0x87, arrow = key is >= 0x25 and <= 0x28;
+        strong |= held.HasFlag(ModifierKeys.Shift) && (function || arrow) || key is >= 0x7C and <= 0x87;
         return name == null || !strong ? null : Join(held.HasFlag(ModifierKeys.Control), held.HasFlag(ModifierKeys.Alt), held.HasFlag(ModifierKeys.Shift), held.HasFlag(ModifierKeys.Windows), name);
     }
 

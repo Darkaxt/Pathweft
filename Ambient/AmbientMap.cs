@@ -53,7 +53,9 @@ internal enum MapEdge { Top, Right, Bottom, Left, Columns }
 
 internal sealed class AmbientMap
 {
-    internal const double Grid = 0.01, Smallest = 0.001;
+    internal const double Smallest = 0.001;
+    /// The lines of the grid and the steps of Snap, as a share of the picture.
+    internal double Grid { get; set; } = 0.01;
     /// The proportions of the picture: a quarter turn keeps an area's shape on the screen, not in the numbers.
     internal double Aspect { get; set; } = 16.0 / 9;
     internal bool Snap { get; set; }
@@ -121,11 +123,13 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    /// Back to the map as it was last read or saved.
-    internal void Discard()
+    /// Back to the map as it was last read or saved. keep: Undo brings the draft back.
+    internal void Discard(bool keep = false)
     {
+        if (drag is { } from) now = from.Before;
+        if (keep && Changed) undo.Add(now); else undo.Clear();
         now = saved;
-        undo.Clear(); redo.Clear(); drag = null; sent = null;
+        redo.Clear(); drag = null; sent = null;
         Edited?.Invoke();
     }
 
@@ -143,13 +147,33 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    /// Shift: everything between two rows of the list.
-    internal void PickRange(int from, int to)
+    /// Shift: everything between two rows of the list, which has a row for each light and one for each of its groups.
+    internal void PickRange((int Light, int Group) from, (int Light, int Group) to)
     {
+        if (now.Length == 0) return;
+        if (from.CompareTo(to) > 0) (from, to) = (to, from);
         picked.Clear(); Led = -1;
-        for (int i = Math.Max(0, Math.Min(from, to)); i <= Math.Max(from, to) && i < now.Length; i++) picked.Add((i, -1));
+        for (int light = Math.Max(0, from.Light); light <= to.Light && light < now.Length; light++)
+        {
+            int last = now[light].Groups.Length - 1, begin = light == from.Light ? from.Group : -1, end = light == to.Light ? to.Group : last;
+            // the row of a light stands for all of it, unless the range ends among its groups
+            if (begin < 0 && (end < 0 || end >= last)) picked.Add((light, -1));
+            else for (int group = Math.Max(0, begin); group <= Math.Min(end, last); group++) picked.Add((light, group));
+        }
+        if (picked.Count == 0) picked.Add((Math.Clamp(to.Light, 0, now.Length - 1), -1));
         Edited?.Invoke();
     }
+
+    /// The one light that is picked, and its one group or -1; null: several.
+    internal (int Light, int Group)? One => picked.Count == 1 && picked.First() is var p ? (p.Light, p.Group < 0 && now[p.Light].Groups.Length == 1 ? 0 : p.Group) : null;
+
+    /// The first and the last LED of the one light that is picked.
+    internal (int First, int Last)? Numbers => One is not { } one ? null : Targets().Select(t => t.Led).ToArray() is { Length: > 0 } leds ? (leds[0], leds[^1]) : null;
+
+    internal bool IsRenamed(int light, int group) => standard.FirstOrDefault(s => s.Id == now[light].Id) is { } usual && group < usual.Groups.Length && usual.Groups[group].Name != now[light].Groups[group].Name;
+
+    /// Its place was changed since the map was read or saved: the light still shows the colours of the old place.
+    internal bool IsMoved(int light, int led) => !ReferenceEquals(now[light], saved[light]) && now[light].Areas[led] != saved[light].Areas[led];
 
     internal void PickLed(int light, int led)
     {
@@ -226,7 +250,7 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    static double Near(double value) => Math.Round(value / Grid) * Grid;
+    double Near(double value) => Math.Round(value / Grid) * Grid;
 
     static MapArea[] Moved(MapArea[] areas, MapArea box, double dx, double dy)
     {
@@ -289,6 +313,29 @@ internal sealed class AmbientMap
         })]));
     }
 
+    /// Every group as a strip across the picture, one under the other. LEDs in rows and columns keep their order in it.
+    internal void Arrange()
+    {
+        int groups = now.Sum(l => l.Groups.Length), row = 0;
+        if (drag != null || groups == 0) return;
+        double height = Math.Min(0.08, 1.0 / groups);
+        Set(now.Select(light =>
+        {
+            var all = (MapArea[])light.Areas.Clone();
+            foreach (var group in light.Groups)
+            {
+                double top = (double)row++ / groups;
+                if (group.Count < 1) continue;
+                var part = all[group.First..(group.First + group.Count)];
+                Fitted(part, MapArea.Around(part), new(0.05, top, 0.95, top + height)).CopyTo(all, group.First);
+            }
+            return light with { Areas = all };
+        }).ToArray());
+    }
+
+    /// The program knows a usual place for one of the picked lights.
+    internal bool CanReset => picked.Any(p => standard.Any(s => s.Id == now[p.Light].Id && s.Areas.Length == now[p.Light].Areas.Length));
+
     /// The picked lights as they come from the program.
     internal void Reset()
     {
@@ -309,7 +356,7 @@ internal sealed class AmbientMap
 
     internal void Rename(int light, int group, string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 120 || name == now[light].Groups[group].Name) return;
+        if (group < 0 || string.IsNullOrWhiteSpace(name) || name.Length > 120 || name == now[light].Groups[group].Name) return;
         var next = (MapLight[])now.Clone();
         next[light] = now[light] with { Groups = [.. now[light].Groups.Select((g, i) => i == group ? g with { Name = name.Trim() } : g)] };
         Set(next);

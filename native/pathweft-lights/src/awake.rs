@@ -263,7 +263,10 @@ pub(crate) mod tests {
         let (scratch, mut store, fake, mut awake) = bench("awake-time");
         awake.tick(THERE, 1000, &mut store);
         let status = awake.command(&json!({"action": "mode", "mode": "interval", "seconds": 60}), 1000, &mut store).unwrap();
-        assert_eq!((&status["until_ms"], &status["active"], &status["display_required"]), (&json!(61000), &json!(true), &json!(false)));
+        assert_eq!(
+            (&status["until_ms"], &status["active"], &status["system_required"], &status["display_required"]),
+            (&json!(61000), &json!(true), &json!(true), &json!(false))
+        );
         // without the screen, a dark display does not matter
         awake.tick(Context { display_on: false, ..THERE }, 60_999, &mut store);
         assert_eq!(fake.0.borrow().0, [SYSTEM]);

@@ -246,10 +246,10 @@ public static class Agent
         // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them.
         if(keys&&!EnsureKeyboardHook(startMenu)){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
         // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
-        if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
+        if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent||thermals.Ambient){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
         var accentWatcher = new Thermals.ThermalsSettingsWatcher(() =>
         {
-            if (Thermals.ThermalsHost.Current == null && Thermals.ThermalsSettings.Read().CoolerAccent)
+            if (Thermals.ThermalsHost.Current == null && Thermals.ThermalsSettings.Read() is { CoolerAccent: true } or { Ambient: true })
             {
                 if (!startMenu) Appearance.Initialize();
                 Thermals.ThermalsHost.Start();

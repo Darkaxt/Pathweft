@@ -25,6 +25,9 @@ public partial class SettingsWindow
         public string Location => string.IsNullOrEmpty(Heading) ? PageTitle : $"{PageTitle} · {Heading}";
     }
 
+    /// The tag of a part that this PC or program does not have: the search passes over it.
+    internal const string NotHere = "not here";
+
     List<SearchEntry> searchIndex;
     bool latePagesBuilt;
     Adorner activeHighlight;
@@ -118,6 +121,7 @@ public partial class SettingsWindow
     void WalkLogical(DependencyObject node, SettingsPageEntry page, Style hintStyle, ref string heading, ref SearchEntry lastEntry, HashSet<string> seen)
     {
         if (node == null) return;
+        if (node is FrameworkElement { Tag: NotHere }) return;
         if (node is FrameworkElement fe)
         {
             string tip = fe.ToolTip as string ?? "";

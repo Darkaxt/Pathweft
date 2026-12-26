@@ -31,7 +31,7 @@ internal sealed partial class AmbientSettings : ContentControl
     ];
     static readonly Choice[] Modes =
     [
-        new("automatic", "While a program fills the screen"), new("indefinite", "Always"), new("expiration", "Until a time…"), new("off", "Off"),
+        new("automatic", "While a program fills the screen"), new("indefinite", "Always"), new("expiration", "Until a time or a date…"), new("off", "Off"),
     ];
 
     readonly StackPanel page = new();
@@ -126,15 +126,26 @@ internal sealed partial class AmbientSettings : ContentControl
     FrameworkElement Range(Panel to, string key, string label, double low, double high, double step, Func<double, string> say, Func<AmbientState, double> read, Func<AmbientClient, double, Task> write, Func<AmbientState, bool> when = null)
     {
         var slider = new Slider { Minimum = low, Maximum = high, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5, Width = 180, VerticalAlignment = VerticalAlignment.Center };
-        var value = new TextBlock { Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        Bind(key, slider, label, s => { if (!slider.IsMouseCaptureWithin) { double v = read(s); slider.Value = v; value.Text = say(v); } });
+        // AMB-38: the value can be typed too, finer than the slider's steps
+        var value = new TextBox { Width = 72, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
+        AutomationProperties.SetName(value, label + ": value");
+        controls[key + ".value"] = value;
+        Bind(key, slider, label, s => { if (!slider.IsMouseCaptureWithin) { double v = read(s); slider.Value = v; if (!value.IsKeyboardFocused) value.Text = say(v); } });
         slider.ValueChanged += (_, _) =>
         {
             if (filling) return;
-            double v = slider.Value;
+            double v = Math.Round(slider.Value, 2);
             value.Text = say(v);
             Later(key, c => write(c, v));
         };
+        void Typed()
+        {
+            string text = value.Text.Trim();
+            if (text != say(slider.Value) && (string.Equals(text, say(high), StringComparison.CurrentCultureIgnoreCase) ? high : Amount(text)) is { } typed) slider.Value = Math.Clamp(typed, low, high);
+            value.Text = say(slider.Value);
+        }
+        value.LostKeyboardFocus += (_, _) => Typed();
+        value.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
         var row = Row(label, new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, value } });
         to.Children.Add(row);
         if (when != null) bindings.Add((key, s => row.Visibility = when(s) ? Visibility.Visible : Visibility.Collapsed));
@@ -168,6 +179,14 @@ internal sealed partial class AmbientSettings : ContentControl
     }
 
     static string Percent(double v) => $"{v:0}%";
+    static string Tenth(double v) => v.ToString("0.#", CultureInfo.CurrentCulture) + "%";
+
+    /// The number in a value as it is shown or typed, like 12.5%; null without one.
+    internal static double? Amount(string text)
+    {
+        var digits = System.Text.RegularExpressions.Regex.Match(text, @"^\d+([.,]\d+)?");
+        return digits.Success ? double.Parse(digits.Value.Replace(',', '.'), CultureInfo.InvariantCulture) : null;
+    }
     static double Out(AmbientState s, string key, double otherwise) => s.Settings.Number(key, otherwise);
 
     void BuildOutput()
@@ -178,11 +197,11 @@ internal sealed partial class AmbientSettings : ContentControl
         Range(output, "saturation", "Colour strength", 0, 250, 5, Percent, s => Out(s, "saturation", 1) * 100, (c, v) => c.SaveOutputAsync("saturation", Math.Round(v) / 100));
         Range(output, "brightness", "Brightness", 0, 200, 5, Percent, s => Out(s, "brightness", 1) * 100, (c, v) => c.SaveOutputAsync("brightness", Math.Round(v) / 100));
         BuildSmoothing();
-        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), (c, v) => c.SaveOutputAsync("smoothing_ms", (int)v), s => !s.Own || !Shares(s));
+        Range(output, "smoothing", "Smooth changes", 0, 2000, 20, v => $"{v:0} ms", s => Out(s, "smoothing_ms", 140), (c, v) => c.SaveOutputAsync("smoothing_ms", (int)v), s => !Shares(s));
         Range(output, "fps", "Updates per second", 1, 60, 1, v => $"{v:0}", s => Out(s, "fps", 15), (c, v) => c.SaveOutputAsync("fps", (int)v));
         Pick(output, "strategy", "Colour of a light", Strategies, s => s.Settings.Text("strategy"), id => Send("strategy", c => c.SaveOutputAsync("strategy", id)));
         BuildSampling();
-        Pick(output, "standby", "When the picture stands still", Standby, s => s.Settings.Text("standby"), id => Send("standby", c => c.SaveOutputAsync("standby", id)));
+        Pick(output, "standby", "Standby effect", Standby, s => s.Settings.Text("standby"), id => Send("standby", c => c.SaveOutputAsync("standby", id)));
         BuildStandby();
         Check(output, "black_bar_detect", "Leave out black bars around a film", s => s.Settings.Yes("black_bar_detect"), (c, on) => c.SaveOutputAsync("black_bar_detect", on));
         Check(output, "follow_display_brightness", "Dim with the display", s => s.Settings.Yes("follow_display_brightness", true), (c, on) => c.SaveOutputAsync("follow_display_brightness", on));
@@ -208,8 +227,11 @@ internal sealed partial class AmbientSettings : ContentControl
             string id = light.Id;
             AmbientLight Now(AmbientState s) => s.Levels.Lights.FirstOrDefault(l => l.Id == id) ?? light;
             double Shown(AmbientState s) => Now(s).Night ?? s.Screen.Settings.At("NightConfiguration").Number("Brightness", 0.85) * 100;
-            nightRows.Children.Add(new TextBlock { Text = light.Name, Margin = new(0, 4, 0, 0) });
-            Check(nightRows, "follow:" + id, "Follow the screen", s => Now(s).Night == null, (c, on) => c.NightLevelAsync(id, on ? null : (int)Math.Round(Shown(State))));
+            var line = new DockPanel { Margin = new(0, 4, 0, 0) };
+            nightRows.Children.Add(line);
+            var follow = Check(line, "follow:" + id, "Follows the screen", s => Now(s).Night == null, (c, on) => c.NightLevelAsync(id, on ? null : (int)Math.Round(Shown(State))));
+            DockPanel.SetDock(follow, Dock.Right);
+            line.Children.Add(new TextBlock { Text = light.Name, ToolTip = light.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
             var row = Range(nightRows, "night:" + id, "Level at night", 0, 100, 1, Percent, Shown, (c, v) => c.NightLevelAsync(id, (int)v));
             AutomationProperties.SetName(controls["follow:" + id], light.Name + ": follow the screen at night");
             AutomationProperties.SetName(controls["night:" + id], light.Name + ": level at night");
@@ -223,14 +245,14 @@ internal sealed partial class AmbientSettings : ContentControl
         static JsonObject Part(JsonObject settings, string name) => settings[name] as JsonObject ?? (JsonObject)(settings[name] = new JsonObject());
         void Tone(string part, string name)
         {
-            Range(screenOptions, part + "T", name + " colour temperature", 1000, 10000, 50, v => $"{v:0} K", s => s.Screen.Settings.At(part + "Configuration").Number("Temperature", 6600),
+            Range(screenOptions, part + "T", name + " colour temperature", 500, 20000, 50, v => $"{v:0} K", s => s.Screen.Settings.At(part + "Configuration").Number("Temperature", 6600),
                 (c, v) => c.SaveScreenAsync(j => Part(j, part + "Configuration")["Temperature"] = v));
             Range(screenOptions, part + "B", name + " brightness", 10, 100, 1, Percent, s => s.Screen.Settings.At(part + "Configuration").Number("Brightness", 1) * 100,
                 (c, v) => c.SaveScreenAsync(j => Part(j, part + "Configuration")["Brightness"] = Math.Round(v) / 100));
         }
         void Option(Panel to, string key, string label) => Check(to, key, label, s => s.Screen.Settings.Yes(key), (c, on) => c.SaveScreenAsync(j => j[key] = on));
         void Hour(string key, string label) => Field(clock, key, label, s => TimeSpan.TryParse(s.Screen.Settings.Text(key), CultureInfo.InvariantCulture, out var t) ? t.ToString("hh\\:mm") : "",
-            text => ClockTime(text) is { } t ? c => c.SaveScreenAsync(j => j[key] = t.ToString("hh\\:mm\\:ss")) : null);
+            text => AmbientTime.Clock(text) is { } t ? c => c.SaveScreenAsync(j => j[key] = t.ToString("hh\\:mm\\:ss")) : null);
         void Degrees(string key, string label, double limit) => Field(place, key, label, s => s.Screen.Settings.At("Location").Number(key)?.ToString("0.######") ?? "",
             text => double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double d) && Math.Abs(d) <= limit ? c => c.SaveScreenAsync(j =>
             {
@@ -252,16 +274,19 @@ internal sealed partial class AmbientSettings : ContentControl
         Hour("ManualSunriseTime", "Sunrise"); Hour("ManualSunsetTime", "Sunset");
         Degrees("Latitude", "Latitude", 90); Degrees("Longitude", "Longitude", 180);
         screenOptions.Children.Add(clock); screenOptions.Children.Add(place);
-        Range(screenOptions, "transition", "Length of the change", 0, 180, 5, v => $"{v:0} min", s => TimeSpan.TryParse(s.Screen.Settings.Text("ConfigurationTransitionDuration"), CultureInfo.InvariantCulture, out var t) ? t.TotalMinutes : 40,
+        Range(screenOptions, "transition", "Length of the change", 0, 180, 1, v => $"{v:0} min", s => TimeSpan.TryParse(s.Screen.Settings.Text("ConfigurationTransitionDuration"), CultureInfo.InvariantCulture, out var t) ? t.TotalMinutes : 40,
             (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionDuration"] = TimeSpan.FromMinutes(Math.Round(v)).ToString("hh\\:mm\\:ss")));
         Option(screenOptions, "IsConfigurationSmoothingEnabled", "Smooth changes");
         Option(screenOptions, "IsPauseWhenFullScreenEnabled", "Pause in fullscreen programs");
         if (all) { BuildScreenDetails(); BuildLeftOut(); }
-        var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
-        preview.SetResourceReference(StyleProperty, "Tab");
-        Bind("preview", preview, "Preview of a day on the screen", s => preview.Content = s.Screen.Preview ? "Stop the preview" : "Preview a day");
-        preview.Click += (_, _) => Send("preview", c => c.ScreenAsync("preview"));
-        screenOptions.Children.Add(preview);
+        if (all)
+        {
+            var preview = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
+            preview.SetResourceReference(StyleProperty, "Tab");
+            Bind("preview", preview, "Preview of a day on the screen", s => preview.Content = s.Screen.Preview ? "Stop the preview" : "Preview a day");
+            preview.Click += (_, _) => Send("preview", c => c.ScreenAsync("preview"));
+            screenOptions.Children.Add(preview);
+        }
         screen.Children.Add(screenOptions);
         if (all) { BuildShortcuts(); screen.Children.Add(shortcuts); }
         bindings.Add(("", s =>
@@ -281,8 +306,8 @@ internal sealed partial class AmbientSettings : ContentControl
         Pick(awake, "awake", "Keep the PC awake", Modes, s => s.Awake.Mode, ChooseAwake);
         var until = Row("Now", state);
         awake.Children.Add(until);
-        // An interval is started from the light bulb's panel; here it shows as its end.
-        bindings.Add(("", s => { state.Text = s.Awake.Say; until.Visibility = s.Awake.Mode is "interval" or "expiration" ? Visibility.Visible : Visibility.Collapsed; }));
+        // when it ends, and what is kept on
+        bindings.Add(("", s => { state.Text = s.AwakeSay; until.Visibility = s.Awake.Mode == "off" ? Visibility.Collapsed : Visibility.Visible; }));
         var display = Check(awake, "display", "Keep the screen on too", s => s.Awake.KeepDisplay || s.Awake.Mode == "automatic", (c, on) => c.KeepDisplayAsync(on));
         bindings.Add(("", s => display.IsEnabled = s.Awake.Mode is not ("automatic" or "off")));
         BuildIntervals();
@@ -291,8 +316,8 @@ internal sealed partial class AmbientSettings : ContentControl
     void ChooseAwake(string mode)
     {
         if (mode != "expiration") { Send("awake", c => c.AwakeAsync(mode)); return; }
-        const string label = "Keep the PC awake until (hours:minutes, today or tomorrow)";
-        string start = DateTime.Now.AddHours(1).ToString("HH:mm");
+        const string label = AmbientTime.Question;
+        string start = AmbientTime.Start(DateTime.Now);
         string text;
 #if DEBUG
         text = Asking(() => AskTimeForVerification != null ? AskTimeForVerification(label) : PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true));
@@ -300,14 +325,9 @@ internal sealed partial class AmbientSettings : ContentControl
         text = Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Keep awake", label, start, "Keep awake", true));
 #endif
         if (text == null) { ShowState(); return; }
-        if (ClockTime(text) is not { } time) { problem = $"“{text}” is not a time. Write it as 23:30."; ShowState(); return; }
-        Send("awake", c => c.AwakeAsync("expiration", until: new DateTimeOffset(Next(time, DateTime.Now)).ToUnixTimeMilliseconds()));
+        if (AmbientTime.Until(text, DateTime.Now) is not { } until) { problem = AmbientTime.Refused(text); ShowState(); return; }
+        Send("awake", c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()));
     }
-
-    internal static TimeSpan? ClockTime(string text)
-        => DateTime.TryParseExact(text, ["H:mm", "HH:mm", "H.mm", "h:mm tt"], CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var t) ? t.TimeOfDay : null;
-
-    internal static DateTime Next(TimeSpan time, DateTime now) => now.Date + time > now ? now.Date + time : now.Date.AddDays(1) + time;
 
     // ---- talking to the light program
 
@@ -387,11 +407,11 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         Note(problem ?? unreachable, "RiskHigh");
         if (State == null) { network.Visibility = Visibility.Collapsed; return; }
-        Note(TwoWriters(), "TransferWarn");
+        Note(TwoWriters(), "Palette.E8EEF6");
         if (State.Screen.Lights.Active) Note("Lights: " + State.LightsSay.ToLowerInvariant(), "Accent");
         if (State.Screen.Managed && State.Screen.Pause.Active) Note("Warm screen: " + State.Screen.Say.ToLowerInvariant(), "Accent");
-        Note(State.Screen.Error, "TransferWarn");
-        Note(State.Awake.Error, "TransferWarn");
+        Note(State.Screen.Error, "Palette.E8EEF6");
+        Note(State.Awake.Error, "Palette.E8EEF6");
         filling = true;
         try
         {

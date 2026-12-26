@@ -22,6 +22,7 @@ internal sealed record QuickControlTile(
     QuickControlLevel[] Levels = null,
     QuickControlTime Time = null,
     object Source = null, // the program its commands go to
+    string Page = null, // the page of the main window with all of it
     string Says = null) // beside the name while its choices are open: what they change step by step
 {
     internal bool HasChevron => Choices is { Length: > 0 };

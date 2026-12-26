@@ -6,7 +6,7 @@ use crate::{
     capture::Shot,
     clock,
     config::{read_map, refused, Settings},
-    devices::plan::Plan,
+    devices::{effect::Effect, plan::Plan, Info},
     engine::{Adjust, Engine},
     events::Signals,
     lights::Family,
@@ -15,7 +15,7 @@ use crate::{
     output::Test,
     outside::Outside,
     rest::Reason,
-    runner::{Runner, State},
+    runner::{Override, Runner, State},
     screen::{Now, Screen, OTHER},
     shortcuts,
     store::Store,
@@ -34,6 +34,7 @@ use std::{
 
 mod hardware;
 pub mod network;
+mod profiles;
 
 const PART: &str = "lights";
 /// AMB-32: the light program that drives the same lights. While it runs, this one touches nothing.
@@ -150,6 +151,10 @@ struct Held {
     leaving: Option<Arc<Runner>>,
     state: State,
     plan: Option<Arc<Plan>>,
+    /// Cached device info (never logged).
+    info: Info,
+    /// Cached effect list from when this light was open.
+    effects: Option<Arc<Vec<Effect>>>,
     /// For a light that is switched off.
     there: bool,
     /// It is to follow the screen.
@@ -162,8 +167,20 @@ struct Held {
 impl Held {
     /// `chosen`: its own effect, as it is stored.
     fn new(family: Family, chosen: Option<&Value>) -> Self {
-        let chosen = chosen.map(hardware::Chosen::read).unwrap_or_default();
-        Self { family, runner: None, leaving: None, state: State::default(), plan: None, there: false, wanted: false, free: false, chosen }
+        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family.id)).unwrap_or_default();
+        Self {
+            family,
+            runner: None,
+            leaving: None,
+            state: State::default(),
+            plan: None,
+            info: Info::default(),
+            effects: None,
+            there: false,
+            wanted: false,
+            free: false,
+            chosen,
+        }
     }
 }
 
@@ -208,6 +225,9 @@ pub struct House {
     settings: Map<String, Value>,
     /// The saved map, and after it the lights that joined since.
     map: Vec<Value>,
+    /// Last known baseline plan per light id, for `default_layout` before a light opens in this run.
+    saved_plans: Map<String, Value>,
+    rescan: Option<profiles::Rescan>,
     revision: u64,
     asks: Receiver<Ask>,
     /// When somebody asked for something last.
@@ -229,6 +249,7 @@ impl House {
         let saved = store.get(PART).cloned().unwrap_or(json!({}));
         let own = saved.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let map = saved.get("layout").map_or(Ok(Vec::new()), |l| l.as_array().cloned().ok_or_else(|| refused("the light map is not readable")))?;
+        let saved_plans = saved.get("plans").and_then(Value::as_object).cloned().unwrap_or_default();
         let (ask, asks) = channel();
         let desk = Desk(ask, signals.clone());
         let held = |family: Family| {
@@ -253,6 +274,8 @@ impl House {
             woke: 0,
             settings: with_defaults(&own),
             map,
+            saved_plans,
+            rescan: None,
             revision: 1,
             asks,
             asked: None,
@@ -372,6 +395,9 @@ impl House {
         let woke = self.woke != engine.woke();
         self.woke = engine.woke();
         let (mut joined, now) = (std::mem::take(&mut self.changed), Instant::now());
+        self.poll_rescan(now);
+        let globally_dark = engine.is_globally_dark();
+        let current_test = engine.current_test().clone();
         for light in &mut self.lights {
             let id = &light.family.id.clone();
             if light.leaving.as_ref().is_some_and(|r| r.has_ended()) {
@@ -391,7 +417,18 @@ impl House {
                 if let Some(own) = light.chosen.runner.as_ref().filter(|_| woke) {
                     own.renew();
                 }
-                light.keep_own(now, &self.log);
+                let identify = !light.family.shared
+                    && !globally_dark
+                    && matches!(&current_test, Test::Identify(which) if which.as_ref().is_none_or(|w| w == id));
+                let dark = !light.family.shared && light.chosen.has_effect() && engine.is_dark_for(id);
+                let override_ = if identify {
+                    Override::Identify
+                } else if dark {
+                    Override::Dark
+                } else {
+                    Override::None
+                };
+                light.keep_own(now, override_, &self.log);
                 continue;
             }
             if light.runner.is_none() && light.may_start(&*self.claim) {
@@ -410,6 +447,13 @@ impl House {
                 self.log.write("light", json!({"id": id, "online": state.online, "leds": state.leds, "error": state.fault}));
                 light.plan = runner.plan();
                 light.state = state;
+            }
+            let info = runner.info();
+            if !info.is_empty() {
+                light.info = info;
+            }
+            if let Some(effects) = runner.own_effects().effects {
+                light.effects = Some(effects);
             }
             if let (true, None, Some(plan)) = (light.state.online, entry, &light.plan) {
                 if map::join(&mut self.map, id, plan) {
@@ -457,6 +501,9 @@ impl House {
         all["devices"] = json!(self.map.len());
         all["leds"] = json!(self.map.iter().map(map::count).sum::<usize>());
         all["online_devices"] = json!(self.map.iter().filter(|e| self.is_online(e)).count());
+        let (detecting, detection_percent) = self.rescan_status();
+        all["detecting"] = json!(detecting);
+        all["detection_percent"] = json!(detection_percent);
         all["controller_error"] = json!(self.fault().unwrap_or_default());
         all
     }
@@ -484,6 +531,49 @@ impl House {
         })
     }
 
+    fn derived_plan(&self, id: &str, leds: usize) -> Option<Plan> {
+        match id {
+            "corsair" if leds == crate::devices::corsair::LEDS => Some(Plan::k95()),
+            "qmk" if leds == crate::devices::qmk_signal::LEDS => Some(Plan::q6()),
+            "logitech" if leds > 0 => Some(Plan::mouse(leds)),
+            _ => {
+                let net = self.saved_network();
+                let own = net.iter().find(|n| n["id"] == id)?;
+                match own["kind"].as_str()? {
+                    "govee" => Some(Plan::govee(own["model"].as_str().unwrap_or_default(), leds)),
+                    "nanoleaf" if leds > 0 => Some(Plan::strip("Nanoleaf strip", leds)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn default_entry(&self, entry: &Value) -> Value {
+        let id = entry["id"].as_str().unwrap_or_default();
+        if let Some(plan) = self.light(id).and_then(|l| l.plan.as_deref()) {
+            return map::standard(entry, Some(plan));
+        }
+        if let Some(stored) = self.saved_plans.get(id) {
+            return map::standard_from(entry, stored);
+        }
+        if let Some(derived) = self.derived_plan(id, map::count(entry)) {
+            return map::standard(entry, Some(&derived));
+        }
+        Value::Null
+    }
+
+    pub(super) fn save_plans_into(&self, saved: &mut Value) {
+        let mut plans = self.saved_plans.clone();
+        for light in &self.lights {
+            if let Some(plan) = &light.plan {
+                plans.insert(light.family.id.clone(), plan.json(&light.family.id));
+            }
+        }
+        if !plans.is_empty() {
+            saved["plans"] = Value::Object(plans);
+        }
+    }
+
     fn snapshot(&mut self, request: &Value, engine: &Engine, now: Now) -> io::Result<Answer> {
         let blur = match &request["preview_blur"] {
             Value::Null => None,
@@ -499,7 +589,6 @@ impl House {
             effective.push(own.iter().map(|r| [r.0, r.1, r.2, r.3]).collect::<Vec<_>>());
             rest = others;
         }
-        let plan = |entry: &Value| self.light(entry["id"].as_str().unwrap_or_default()).and_then(|l| l.plan.as_deref());
         let all = json!({
             "revision": self.revision,
             "online": self.map.iter().map(|e| self.is_online(e)).collect::<Vec<_>>(),
@@ -507,7 +596,8 @@ impl House {
             "intensity": self.intensity(engine),
             "layout": self.map,
             "lights": self.lights_json(),
-            "default_layout": self.map.iter().map(|e| map::standard(e, plan(e))).collect::<Vec<_>>(),
+            "effect_profiles": self.profile_names(),
+            "default_layout": self.map.iter().map(|e| self.default_entry(e)).collect::<Vec<_>>(),
             "status": self.status(engine, now),
             "screen": self.screen.snapshot(now, &self.store),
             "colors": (0..self.map.len()).map(colours).collect::<Vec<_>>(),
@@ -552,6 +642,7 @@ impl House {
         if let Some(map) = &map {
             saved["layout"] = json!(map);
         }
+        self.save_plans_into(&mut saved);
         self.store.set(PART, saved)?;
         self.settings = settings;
         if let Some(map) = map {
@@ -630,7 +721,7 @@ impl House {
             Ok(Answer::Ready(accepted()))
         };
         // asked for again and again, and nothing changes by it
-        let looks = matches!(name, "snapshot" | "grid") || name == "hardware" && request["effect"].is_null();
+        let looks = matches!(name, "snapshot" | "grid") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
         if !looks {
             self.log.write("control_action", json!({"command": name, "action": request["action"], "target": request["target"]}));
         }
@@ -669,7 +760,11 @@ impl House {
                 Ok(Answer::Ready(json!({"paused": self.screen.lights_paused(now)})))
             }
             "hardware" if request["action"] == "let_go" => self.let_go(&request["device"]),
-            "hardware" => self.hardware(request, now.at),
+            "hardware" if request["action"] == "rescan" => self.rescan(now.at),
+            "hardware" if matches!(request["action"].as_str(), Some("profile_save" | "profile_load" | "profile_remove")) => {
+                self.profile(request, engine, now.at)
+            }
+            "hardware" => self.hardware(request, engine, now.at),
             "keyboard_free" => {
                 self.lights.iter_mut().filter(|l| l.family.shared && l.wanted).for_each(|l| l.free = true);
                 Ok(Answer::Ready(accepted()))

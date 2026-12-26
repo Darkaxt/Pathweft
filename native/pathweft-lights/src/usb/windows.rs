@@ -1,7 +1,7 @@
 //! HID collections of Windows, handled as hidapi does (https://github.com/libusb/hidapi), which the drivers' messages were
 //! made for: writes are filled up to the device's report length, report number 0 is not passed on with an answer.
 use super::{Bus, Want};
-use crate::devices::Hid;
+use crate::devices::{Hid, Info};
 use std::{
     ffi::c_void,
     io,
@@ -180,9 +180,21 @@ fn under_way(started: i32) -> io::Result<()> {
     }
 }
 
+fn hid_string(file: &Handle, ask: unsafe extern "system" fn(HANDLE, *mut c_void, u32) -> bool) -> String {
+    let mut buf = [0u16; 128];
+    // SAFETY: `buf` is owned and its byte length is passed
+    let ok = unsafe { ask(file.0, buf.as_mut_ptr().cast(), (buf.len() * 2) as u32) };
+    if !ok {
+        return String::new();
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end]).trim().to_owned()
+}
+
 struct Port {
     file: Handle,
     caps: HIDP_CAPS,
+    info: Info,
     /// A read stays under way between calls, so no answer is lost when one comes just after the waiting time.
     read: Request,
     reading: bool,
@@ -197,10 +209,17 @@ impl Port {
     fn open(path: &str) -> io::Result<Self> {
         let file = open_file(path, GENERIC_READ | GENERIC_WRITE)?;
         let caps = caps(&file)?;
+        let info = Info {
+            maker: hid_string(&file, HidD_GetManufacturerString),
+            model: hid_string(&file, HidD_GetProductString),
+            firmware: String::new(),
+            serial: hid_string(&file, HidD_GetSerialNumberString),
+            connection: "USB".into(),
+        };
         // SAFETY: an open HID handle; a refusal leaves the usual number
         unsafe { HidD_SetNumInputBuffers(file.0, KEPT) };
         let input = vec![0; usize::from(caps.InputReportByteLength)];
-        Ok(Self { file, caps, read: Request::new()?, reading: false, input, other: Request::new()? })
+        Ok(Self { file, caps, info, read: Request::new()?, reading: false, input, other: Request::new()? })
     }
 
     fn feature(&mut self, code: u32, report: &mut [u8], answer: bool) -> io::Result<usize> {
@@ -268,6 +287,10 @@ impl Hid for Port {
         // number 0 is in the buffer but not in the count
         let n = if all.first() == Some(&0) { n + 1 } else { n };
         Ok(copy(&all[..n.min(all.len())], into))
+    }
+
+    fn info(&self) -> Info {
+        self.info.clone()
     }
 }
 

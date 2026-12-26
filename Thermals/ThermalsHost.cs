@@ -129,7 +129,7 @@ internal sealed class ThermalsHost : IDisposable
     }
 
     /// TRAY-01: thermals without the readout and without the window's icon still needs one place to click.
-    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.Hwinfo || s.CoolerAccent);
+    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.Hwinfo || s.CoolerAccent || s.Ambient);
 
     void ShowTray()
     {

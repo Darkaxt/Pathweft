@@ -2,7 +2,7 @@
 //! brings them to their levels and hands each light what has changed. After OfficeAmbience.cpp of Darkaxt/OpenRGB-Ambient at 2fb7f47.
 use crate::{
     capture::{ending, Camera, Look, Shot},
-    config::{Place, Region, Settings},
+    config::{program_key, Place, Region, Settings},
     devices::Rgb,
     events::Signals,
     eyes::Eyes,
@@ -15,7 +15,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{atomic::Ordering::SeqCst, Arc},
     time::{Duration, Instant},
 };
@@ -82,6 +82,8 @@ struct Source {
     window: isize,
     at: Rect,
     display: Rect,
+    program: String,
+    fullscreen: bool,
     /// `None`: it could not be captured.
     shot: Option<Arc<dyn Shot>>,
 }
@@ -136,6 +138,7 @@ pub struct Engine {
     health: Instant,
     beats: u64,
     sent: u64,
+    frame_times: VecDeque<Instant>,
 }
 
 impl Engine {
@@ -179,6 +182,7 @@ impl Engine {
             health: now,
             beats: 0,
             sent: 0,
+            frame_times: VecDeque::new(),
         }
     }
 
@@ -289,6 +293,16 @@ impl Engine {
         self.adjust.paused || !self.settings.enabled || self.muted()
     }
 
+    /// True when all lights are dark (rest, pause, off, or all muted).
+    pub fn is_globally_dark(&self) -> bool {
+        self.rest.is_some() || self.dark()
+    }
+
+    /// True when this specific light should be dark (rest, pause, off, all-lights level 0, or own level 0).
+    pub fn is_dark_for(&self, id: &str) -> bool {
+        self.rest.is_some() || self.adjust.paused || !self.settings.enabled || levels::own(&self.settings, &self.fullscreen, id) == 0.0
+    }
+
     fn needs_picture(&self, now: Instant) -> bool {
         !self.map.is_empty() && (!self.dark() || self.grid.is_some_and(|at| now.saturating_duration_since(at) < GRID))
     }
@@ -377,6 +391,14 @@ impl Engine {
         self.show(now);
         self.beat = now;
         self.beats += 1;
+        if self.is_idle() {
+            self.frame_times.clear();
+        } else {
+            while self.frame_times.front().is_some_and(|t| now.saturating_duration_since(*t) > Duration::from_secs(1)) {
+                self.frame_times.pop_front();
+            }
+            self.frame_times.push_back(now);
+        }
         if self.rest.is_none() && now.saturating_duration_since(self.health) >= HEALTH {
             self.health = now;
             self.log.write("health", self.report());
@@ -450,11 +472,13 @@ impl Engine {
             }
         }
         let found = match front {
-            Some((kind, w)) => Some((kind, w.handle, w.bounds)),
-            None => source::wallpaper(&self.eyes.hosts(), &display).map(|h| (Kind::Wallpaper, h.handle, h.bounds)),
+            Some((kind, w)) => Some((kind, w.handle, w.bounds, program_key(&w.program), kind == Kind::Screensaver || w.is_fullscreen(&display))),
+            None => source::wallpaper(&self.eyes.hosts(), &display).map(|h| (Kind::Wallpaper, h.handle, h.bounds, String::new(), false)),
         };
         match found {
-            Some((kind, window, at)) => self.follow(Source { kind, window, at, display: display.bounds, shot: None }, now),
+            Some((kind, window, at, program, fullscreen)) => {
+                self.follow(Source { kind, window, at, display: display.bounds, program, fullscreen, shot: None }, now)
+            }
             None => self.follow_nothing(display.bounds, now),
         }
     }
@@ -496,9 +520,11 @@ impl Engine {
     fn follow(&mut self, mut new: Source, now: Instant) {
         self.look = None;
         let force = self.signals.take_invalid();
-        if let Some(old) = &self.source {
+        if let Some(old) = &mut self.source {
             let same = (old.kind, old.window, old.at, old.display) == (new.kind, new.window, new.at, new.display);
             if same && !force {
+                old.program = new.program;
+                old.fullscreen = new.fullscreen;
                 return;
             }
         }
@@ -600,17 +626,31 @@ impl Engine {
     /// The state for pages and the log: no titles, addresses or keys.
     pub fn report(&self) -> Value {
         let look = self.look_at_source().unwrap_or_default();
+        let output_fps = if self.is_idle() { 0.0 } else { self.frame_times.len() as f64 };
+        let (source_kind, source_name) = match &self.source {
+            _ if self.rest.is_some() => ("none", ""),
+            Some(s) => match s.kind {
+                Kind::Wallpaper => ("wallpaper", ""),
+                Kind::Screensaver => ("fullscreen", s.program.as_str()),
+                Kind::App => (if s.fullscreen { "fullscreen" } else { "maximized" }, s.program.as_str()),
+            },
+            None if self.still.is_some() => ("wallpaper", ""),
+            None => ("none", ""),
+        };
+        let fullscreen_profile = self.fullscreen.0.as_ref().is_some_and(|p| self.settings.programs.contains_key(p));
         json!({
             "mode": self.mode(),
             "rest_reason": self.rest.map_or("", Reason::name),
             "rest_error": self.gate.error(),
             "source_generation": self.number,
+            "source": {"kind": source_kind, "name": source_name},
             "capture_paused": !self.captures,
             "capture_active": self.source.as_ref().is_some_and(|s| s.shot.is_some()),
             "capture_releases_pending": ending(),
             "wallpaper_image_active": self.still.is_some(),
             "fullscreen_active": self.fullscreen.0.is_some(),
             "fullscreen_executable": self.fullscreen.0,
+            "fullscreen_profile": fullscreen_profile,
             "intensity_muted": self.muted(),
             "display_brightness_factor": if self.settings.follow_display { self.display.factor } else { 1.0 },
             "display_brightness_error": self.display.error,
@@ -619,6 +659,7 @@ impl Engine {
             "sampling_passes": look.passes,
             "gpu_processing_ms": look.took.as_secs_f64() * 1000.0,
             "output_frames": self.beats,
+            "output_fps": output_fps,
             "device_submissions": self.sent,
             "has_valid_frame": !self.picture.is_empty(),
             "error": self.error,

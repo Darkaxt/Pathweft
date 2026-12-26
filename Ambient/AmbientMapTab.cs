@@ -1,5 +1,6 @@
-// AMB-26 (docs/AMBILIGHT.md): the Light map tab of the Lights page: the lights and their groups, the picture with their areas, and
+// AMB-26 (docs/AMBILIGHT.md), AMB-40, AMB-41 (docs/AMBILIGHT-PARITY.md): the Light map tab of the Lights page: the lights and their groups, the picture with their areas, and
 // what can be done with the selected ones. Everything is a draft until Save.
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -14,7 +15,7 @@ using System.Windows.Threading;
 
 namespace FileExplorer.Ambient;
 
-internal sealed class AmbientMapTab : DockPanel
+internal sealed partial class AmbientMapTab : DockPanel
 {
     const string Elsewhere = "The light map was changed elsewhere. Discard your changes to see it.";
     const string Successor = "Another light program runs now than the one these changes were made for. Discard them to see its map.";
@@ -23,22 +24,24 @@ internal sealed class AmbientMapTab : DockPanel
     readonly AmbientMap map = new();
     readonly AmbientMapCanvas canvas;
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    readonly StackPanel list = new(), selection = new();
     readonly StackPanel drafts = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-    readonly TextBlock chosen = Words("", 13);
-    readonly TextBox[] numbers = new TextBox[4];
-    readonly Button save, discard, undo, redo, turn, reverse, along, reset, grid, snap, fit;
+    readonly Button save, discard, undo, redo, grid, snap, fit, colours, calibrate, centre;
+    readonly TextBox step = new TextBox { Width = 58 }.Styled(true), blurred = new TextBox { Width = 58 }.Styled(true);
+    readonly Slider blur = new() { Maximum = 10, TickFrequency = 0.1, IsSnapToTickEnabled = true, SmallChange = 0.1, LargeChange = 1, IsMoveToPointEnabled = true, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel steps, blurs;
+    readonly DispatcherTimer blurWait = new() { Interval = TimeSpan.FromMilliseconds(600) };
     readonly Button[] shown;
     readonly Border listCard, selectionCard;
     readonly ScrollViewer side;
     string generation = "";
-    string listed = "";
-    int rangeFrom;
     bool reading, saving, filling;
     int saves; // an answer that was asked for before a save says nothing about what is there after it
     string refused, unreachable, picture;
     bool elsewhere, successor;
+    double? wantedBlur; // moved here and not saved yet: only the picture on this page has it
+    string testing = "";
+    AmbientEndpoint latest; // the light program of the last answer
     AmbientEndpoint source; // the light program whose map is shown; a draft stays with it until it is saved or discarded
 
     internal AmbientMapTab(Func<AmbientClient> client)
@@ -47,25 +50,30 @@ internal sealed class AmbientMapTab : DockPanel
         canvas = new(map);
         AutomationProperties.SetName(this, "Light map");
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        chosen.FontWeight = FontWeights.SemiBold;
 
         save = Command("Save", () => _ = SaveAsync(), "Save the light map");
-        discard = Command("Discard", () => { refused = null; map.Discard(); _ = ReadAsync(); }, "Discard the changes to the light map");
+        discard = Command("Discard", () => { refused = null; map.Discard(keep: !successor && !elsewhere); _ = ReadAsync(); }, "Discard the changes to the light map");
         drafts.Children.Add(discard); drafts.Children.Add(save);
 
         shown = [Shown("Selected lights", MapShown.Picked), Shown("Selected groups", MapShown.Groups), Shown("All", MapShown.All)];
+        colours = Command("Colours", () => canvas.Colours = !canvas.Colours, "Show the lights' colours over the picture");
         grid = Command("Grid", () => canvas.ShowGrid = !canvas.ShowGrid, "Show a grid");
-        snap = Command("Snap", () => map.Snap = !map.Snap, "Move in steps of one percent");
+        snap = Command("Snap", () => map.Snap = !map.Snap, "Move in the steps of the grid");
         fit = Command("Whole picture", canvas.Fit, "Show the whole picture");
         undo = Command("Undo", map.Undo, "Undo"); undo.ToolTip = "Undo (Ctrl+Z)";
         redo = Command("Redo", map.Redo, "Redo"); redo.ToolTip = "Redo (Ctrl+Y)";
+        var arrange = Command("Arrange all", map.Arrange, "Place every group as a strip, one under the other"); arrange.ToolTip = "Place every group as a strip, one under the other";
+        calibrate = Command("Calibrate", () => { bool on = testing != "calibration"; _ = AskAsync(c => c.CalibrateAsync(on)); }, "Show on the lights where each LED is in the picture");
+        calibrate.ToolTip = "Red grows to the right and green to the top";
+        centre = Command("Middle \u25BE", () => OpenMenu(centre, [.. Middles.Select(m => (m.Text, (Action)(() => SetMiddle(m.At))))]), "Middle of the turning effect");
+        centre.ToolTip = "Middle of the turning effect; the cross in the picture can be dragged";
+        var animations = Command("Animations", OpenAnimations, "Moving pictures and sound effects to try the lights with, in the browser");
+        animations.ToolTip = "Moving pictures and sound effects to try the lights with, in the browser";
+        steps = BuildSteps();
+        blurs = BuildBlur();
         var tools = new WrapPanel { Margin = new(0, 0, 0, 8) };
-        foreach (var button in shown.Concat([grid, snap, undo, redo, fit])) { button.Margin = new(0, 0, 6, 6); tools.Children.Add(button); }
+        foreach (var part in shown.Concat<FrameworkElement>([colours, grid, snap, steps, undo, redo, fit, arrange, calibrate, animations, centre, blurs])) { part.Margin = new(0, 0, 6, 6); tools.Children.Add(part); }
 
-        turn = Command("Turn", canvas.TurnPicked, "Turn a quarter to the right"); turn.ToolTip = "Turn a quarter to the right (R)";
-        reverse = Command("Reverse", map.Reverse, "Reverse the order of the LEDs");
-        along = Command("Place along \u25BE", OpenEdges, "Place along an edge");
-        reset = Command("As at first", map.Reset, "Put the selected lights back where the program had them");
         BuildSelection();
 
         (listCard, selectionCard) = (Card(list), Card(selection));
@@ -81,21 +89,29 @@ internal sealed class AmbientMapTab : DockPanel
         left.Children.Add(tools); left.Children.Add(canvas);
         Children.Add(message); Children.Add(side); Children.Add(left);
 
-        map.Edited += ShowMap;
+        map.Edited += () => { refused = null; ShowMap(); }; // what was said was about the map before
+        canvas.MiddleSet += SetMiddle;
         canvas.TurnRefused += () => { refused = "Turned, it would not fit into the picture. Make it smaller first."; ShowMessage(); };
-        foreach (var button in new[] { grid, snap }) button.Click += (_, _) => ShowMap();
+        LoadLook();
+        foreach (var button in shown.Concat([colours, grid, snap])) button.Click += (_, _) => { SaveLook(); ShowMap(); };
         poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = ReadAsync(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { poll.Start(); _ = ReadAsync(); }
-            else { poll.Stop(); canvas.Release(cancel: true); }
+            else
+            {
+                poll.Stop(); canvas.Release(cancel: true);
+                if (testing == "calibration") _ = AskAsync(c => c.StopTestAsync());
+            }
         };
+        SizeChanged += (_, e) => side.Width = e.NewSize.Width >= 1000 ? 300 : 252;
         ShowMap();
     }
 
     /// Save and Discard, for the page's heading; there only while there is a draft.
     internal FrameworkElement Drafts => drafts;
     internal bool Changed => map.Changed;
+    internal bool Of(AmbientEndpoint at) => source == null || source == at;
     internal event Action DraftChanged;
     bool wasChanged;
 
@@ -108,6 +124,16 @@ internal sealed class AmbientMapTab : DockPanel
     internal FrameworkElement SelectionForVerification => selectionCard;
     internal Button SaveForVerification => save;
     internal Button DiscardForVerification => discard;
+    internal Button[] ToolsForVerification => [.. shown, colours, grid, snap, undo, redo, fit, calibrate, centre];
+    internal Button[] CommandsForVerification => [turn, reverse, along, reset, identify];
+    internal TextBox NameForVerification => groupName;
+    internal TextBox StepForVerification => step;
+    internal TextBlock CountForVerification => counted;
+    internal ComboBox LedForVerification => oneLed;
+    internal Slider BlurForVerification => blur;
+    internal void MiddleForVerification(Point at) => SetMiddle(at);
+    internal Action<string> OpenPageForVerification;
+    internal void AnimationsForVerification() => OpenAnimations();
     internal TextBox[] NumbersForVerification => numbers;
     internal string GenerationForVerification => generation;
     internal Task ReadForVerification() => ReadAsync();
@@ -138,60 +164,111 @@ internal sealed class AmbientMapTab : DockPanel
         return button;
     }
 
-    Button Shown(string text, MapShown what) => Command(text, () => { canvas.Shown = what; ShowMap(); }, "Show: " + text);
-
-    void BuildSelection()
-    {
-        selection.Children.Add(chosen);
-        var fields = new UniformGrid { Columns = 2, Margin = new(0, 6, 0, 6) };
-        string[] names = ["Left", "Top", "Width", "Height"];
-        for (int i = 0; i < 4; i++)
-        {
-            var box = numbers[i] = new TextBox { Width = 58, HorizontalAlignment = HorizontalAlignment.Right }.Styled(true);
-            AutomationProperties.SetName(box, names[i] + " in percent of the picture");
-            box.LostKeyboardFocus += (_, _) => Typed();
-            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
-            var label = Words(names[i], 12);
-            var row = new DockPanel { Margin = new(i % 2 == 0 ? 0 : 8, 2, 0, 2) };
-            SetDock(box, Dock.Right);
-            row.Children.Add(box); row.Children.Add(label);
-            fields.Children.Add(row);
-        }
-        selection.Children.Add(fields);
-        var commands = new WrapPanel();
-        foreach (var button in new[] { turn, reverse, along, reset }) { button.Margin = new(0, 0, 6, 6); commands.Children.Add(button); }
-        selection.Children.Add(commands);
-    }
-
-    void OpenEdges()
-    {
-        var menu = new ContextMenu { PlacementTarget = along, Placement = PlacementMode.Bottom };
-        foreach (var (text, edge) in new[] { ("Upper edge", MapEdge.Top), ("Right edge", MapEdge.Right), ("Lower edge", MapEdge.Bottom), ("Left edge", MapEdge.Left), ("Columns over the whole height", MapEdge.Columns) })
-        {
-            var item = new MenuItem { Header = text };
-            item.Click += (_, _) => map.Along(edge, depth);
-            menu.Items.Add(item);
-        }
-        menu.IsOpen = true;
-    }
+    Button Shown(string text, MapShown what) => Command(text, () => canvas.Shown = what, "Show: " + text);
 
     /// As deep as the engine looks into the picture for a strip at its edge.
     double depth = 0.1;
 
-    void Typed()
+    // ---- the tool row
+
+    static readonly (string Text, Point At)[] Middles = [("Centre", new(0.5, 0.5)), ("Top", new(0.5, 0)), ("Bottom", new(0.5, 1)), ("Left", new(0, 0.5)), ("Right", new(1, 0.5))];
+
+    /// The distance of the grid's lines and of the steps of Snap.
+    StackPanel BuildSteps()
     {
-        if (filling || map.Box is not { } box) return;
-        var all = numbers.Select(n => double.TryParse(n.Text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out double d) ? d / 100 : double.NaN).ToArray();
-        string[] before = Texts(box);
-        if (numbers.Select(n => n.Text.Trim()).SequenceEqual(before)) return;
-        // a number that was not touched keeps its hidden digits
-        double Value(int i, double exact) => numbers[i].Text.Trim() == before[i] ? exact : all[i];
-        double left = Value(0, box.Left), top = Value(1, box.Top), width = Value(2, box.Width), height = Value(3, box.Height);
-        refused = all.All(double.IsFinite) && map.Place(new(left, top, left + width, top + height)) ? null : "The area has to lie inside the picture: 0 to 100 percent.";
-        ShowMap();
+        AutomationProperties.SetName(step, "Steps of the grid in percent");
+        void Taken()
+        {
+            if (filling) return;
+            if (AmbientSettings.Amount(step.Text.Trim()) is { } typed) { map.Grid = Math.Clamp(typed, 0.5, 20) / 100; canvas.InvalidateVisual(); SaveLook(); }
+            step.Text = Percent(map.Grid * 100);
+        }
+        step.LostKeyboardFocus += (_, _) => Taken();
+        step.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Taken(); e.Handled = true; } };
+        return new() { Orientation = Orientation.Horizontal, Children = { step } };
     }
 
-    static string[] Texts(MapArea box) => [.. new[] { box.Left, box.Top, box.Width, box.Height }.Select(v => (v * 100).ToString("0.#", CultureInfo.CurrentCulture))];
+    /// AMB-40: moved, only the picture here has it; it counts for the lights when it is let go.
+    StackPanel BuildBlur()
+    {
+        AutomationProperties.SetName(blur, "Blur the picture"); AutomationProperties.SetName(blurred, "Blur the picture: value");
+        blur.ValueChanged += (_, _) =>
+        {
+            double v = Math.Round(blur.Value, 1);
+            canvas.Reach = v / 100;
+            if (!blurred.IsKeyboardFocused || !filling) blurred.Text = Percent(v);
+            if (filling) return;
+            wantedBlur = v;
+            blurWait.Stop(); blurWait.Start();
+            _ = ReadAsync();
+        };
+        blurWait.Tick += (_, _) => { if (!blur.IsMouseCaptureWithin) { blurWait.Stop(); _ = SaveBlurAsync(); } };
+        void Taken()
+        {
+            if (!filling && AmbientSettings.Amount(blurred.Text.Trim()) is { } typed) blur.Value = Math.Clamp(typed, 0, 10);
+            blurred.Text = Percent(blur.Value);
+        }
+        blurred.Text = Percent(0);
+        blurred.LostKeyboardFocus += (_, _) => Taken();
+        blurred.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Taken(); e.Handled = true; } };
+        blurred.Margin = new(6, 0, 0, 0);
+        var label = Words("Blur", 12);
+        label.Margin = new(6, 0, 8, 0);
+        return new() { Orientation = Orientation.Horizontal, Children = { label, blur, blurred } };
+    }
+
+    static string Percent(double v) => v.ToString("0.##", CultureInfo.CurrentCulture) + "%";
+
+    async Task SaveBlurAsync()
+    {
+        if (wantedBlur is not { } value) return;
+        await AskAsync(c => c.SaveOutputAsync("blur", value));
+        if (wantedBlur == value) wantedBlur = null; // refused or saved: the next state says which
+        await ReadAsync();
+    }
+
+    void SetMiddle(Point at) => _ = AskAsync(c => c.SaveOutputAsync(s => (s["effect_center_x"], s["effect_center_y"]) = (Math.Round(at.X, 3), Math.Round(at.Y, 3))));
+
+    /// A command to the light program that is shown; the map's draft has nothing to do with it.
+    async Task AskAsync(Func<AmbientClient, Task> run)
+    {
+        saves++;
+        try { await run(latest == null ? client() : AmbientClient.For(latest)); refused = null; }
+        catch (InvalidOperationException error) { refused = error.Message; }
+        finally { saves++; }
+        ShowMap();
+        await ReadAsync();
+    }
+
+    /// EDAmbilight's page (vendor/EDAmbilight): it draws in the browser and the lights follow it as they do any program.
+    internal static string AnimationsPage => Path.Combine(AppContext.BaseDirectory, "vendor", "EDAmbilight", "preview.html");
+
+    void OpenAnimations()
+    {
+#if DEBUG
+        if (OpenPageForVerification is { } instead) { instead(AnimationsPage); return; }
+#endif
+        try { using var _ = Process.Start(new ProcessStartInfo(AnimationsPage) { UseShellExecute = true }); refused = null; }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { refused = "The page could not be opened: " + error.Message; }
+        ShowMessage();
+    }
+
+    /// What was shown last time: lights, colours, grid, snap and the steps.
+    void LoadLook()
+    {
+        var parts = Settings.AmbientMap.Split(',');
+        if (parts.Length != 5) return;
+        if (Enum.TryParse(parts[0], out MapShown what) && Enum.IsDefined(what)) canvas.Shown = what;
+        (canvas.Colours, canvas.ShowGrid, map.Snap) = (parts[1] != "0", parts[2] == "1", parts[3] == "1");
+        if (double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double each) && each is >= 0.005 and <= 0.2) map.Grid = each;
+    }
+
+    void SaveLook()
+    {
+        Settings.AmbientMap = string.Create(CultureInfo.InvariantCulture, $"{canvas.Shown},{(canvas.Colours ? 1 : 0)},{(canvas.ShowGrid ? 1 : 0)},{(map.Snap ? 1 : 0)},{map.Grid:0.####}");
+        Settings.Save();
+    }
+
 
     // ---- showing
 
@@ -200,19 +277,18 @@ internal sealed class AmbientMapTab : DockPanel
         filling = true;
         try
         {
-            string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order()) + map.Led;
-            if (now != listed) { listed = now; BuildList(); }
-            // a card with nothing in it is not shown
+            ShowList();
             side.Visibility = map.Lights.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            selectionCard.Visibility = map.Box != null ? Visibility.Visible : Visibility.Collapsed;
-            var texts = map.Box is { } box ? Texts(box) : ["", "", "", ""];
-            for (int i = 0; i < 4; i++) if (!numbers[i].IsKeyboardFocused) numbers[i].Text = texts[i];
+            ShowSelection();
+            if (!step.IsKeyboardFocused) step.Text = Percent(map.Grid * 100);
         }
         finally { filling = false; }
-        chosen.Text = Chosen();
-        reverse.IsEnabled = along.IsEnabled = map.IsOneRow;
         undo.IsEnabled = map.CanUndo; redo.IsEnabled = map.CanRedo;
-        grid.Tag = canvas.ShowGrid ? "on" : null; snap.Tag = map.Snap ? "on" : null;
+        grid.Tag = canvas.ShowGrid ? "on" : null; snap.Tag = map.Snap ? "on" : null; colours.Tag = canvas.Colours ? "on" : null;
+        steps.Visibility = canvas.ShowGrid || map.Snap ? Visibility.Visible : Visibility.Collapsed;
+        calibrate.Tag = testing == "calibration" ? "on" : null;
+        calibrate.Content = testing == "calibration" ? "Stop calibrating" : "Calibrate";
+        centre.Visibility = canvas.Middle != null ? Visibility.Visible : Visibility.Collapsed;
         for (int i = 0; i < shown.Length; i++) shown[i].Tag = canvas.Shown == (MapShown)i ? "on" : null;
         drafts.Visibility = map.Changed ? Visibility.Visible : Visibility.Collapsed;
         save.IsEnabled = !saving && !elsewhere;
@@ -221,66 +297,11 @@ internal sealed class AmbientMapTab : DockPanel
         ShowMessage();
     }
 
-    string Chosen()
-    {
-        if (map.Picked.Count == 0) return "";
-        var first = map.Picked.First();
-        var light = map.Lights[first.Light];
-        if (map.Led >= 0) return map.Led < light.Leds.Length ? $"{light.Name}: {light.Leds[map.Led]}" : $"{light.Name}: LED {map.Led + 1}";
-        int leds = map.Areas().Length;
-        string many = leds == 1 ? "1 LED" : $"{leds} LEDs";
-        return map.Picked.Count > 1 ? $"{map.Picked.Count} selected, {many}" : (first.Group < 0 ? light.Name : light.Groups[first.Group].Name) + ", " + many;
-    }
-
     void ShowMessage()
     {
         string text = refused ?? unreachable ?? (successor ? Successor : elsewhere ? Elsewhere : null) ?? picture;
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    bool[] there = [];
-
-    void BuildList()
-    {
-        list.Children.Clear();
-        for (int i = 0; i < map.Lights.Count; i++)
-        {
-            var light = map.Lights[i];
-            bool away = i < there.Length && !there[i];
-            list.Children.Add(Entry(i, -1, light.Name, light.Enabled, away));
-            if (light.Groups.Length > 1)
-                for (int g = 0; g < light.Groups.Length; g++) list.Children.Add(Entry(i, g, light.Groups[g].Name, light.Groups[g].Enabled, away));
-        }
-    }
-
-    /// A light, or a group of its LEDs: a switch for Ambilight, and its name, which selects it.
-    FrameworkElement Entry(int light, int group, string name, bool on, bool away)
-    {
-        var used = new CheckBox { IsChecked = on, VerticalAlignment = VerticalAlignment.Center, Margin = new(group < 0 ? 0 : 18, 0, 4, 0), ToolTip = on ? "Follows the screen" : "Left alone" };
-        AutomationProperties.SetName(used, name + " follows the screen");
-        used.Click += (_, _) => map.Enable(light, group, used.IsChecked == true);
-        var text = Words(name, 12);
-        if (away) text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var pick = new Button { Content = text, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new(8, 4, 8, 4), Tag = map.Picked.Contains((light, group)) ? "on" : null, ToolTip = away ? name + " (not connected)" : name };
-        pick.SetResourceReference(StyleProperty, "Ghost");
-        AutomationProperties.SetName(pick, name + (away ? ", not connected" : ""));
-        pick.Click += (_, _) =>
-        {
-            if (group < 0 && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) { map.PickRange(rangeFrom, light); return; }
-            rangeFrom = light;
-            map.Pick(light, group, Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
-        };
-        if (group >= 0) pick.ContextMenu = NameMenu(light, group, name);
-        SetDock(used, Dock.Left);
-        return new DockPanel { Children = { used, pick }, Margin = new(0, 1, 0, 1) };
-    }
-
-    ContextMenu NameMenu(int light, int group, string name)
-    {
-        var rename = new MenuItem { Header = "Rename\u2026" };
-        rename.Click += (_, _) => { if (PromptDialog.Ask(Window.GetWindow(this), "Rename the group", "Name", name, "Rename", true) is { } next) map.Rename(light, group, next); };
-        return new ContextMenu { Items = { rename } };
     }
 
     // ---- talking to the engine
@@ -293,7 +314,9 @@ internal sealed class AmbientMapTab : DockPanel
         try
         {
             int asked = saves;
-            var (root, at) = await client().LookAsync(new() { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation });
+            var request = new JsonObject { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation };
+            if (wantedBlur is { } trying) request["preview_blur"] = trying;
+            var (root, at) = await client().LookAsync(request);
             if (asked != saves) return;
             unreachable = root == null ? "The light program is not running." : null;
             if (root != null) Show(root, at);
@@ -305,6 +328,15 @@ internal sealed class AmbientMapTab : DockPanel
 
     void Show(JsonNode root, AmbientEndpoint at)
     {
+        (latest, testing) = (at, root.Text("test_mode") ?? "");
+        var settings = root.At("settings");
+        canvas.Middle = settings.Text("standby") == "rotate" ? new Point(Math.Clamp(settings.Number("effect_center_x", 0.5), 0, 1), Math.Clamp(settings.Number("effect_center_y", 0.5), 0, 1)) : null;
+        if (wantedBlur == null)
+        {
+            filling = true;
+            try { blur.Value = Math.Clamp(settings.Number("blur", 0), 0, 10); }
+            finally { filling = false; }
+        }
         there = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
@@ -315,10 +347,11 @@ internal sealed class AmbientMapTab : DockPanel
                 elsewhere = !map.Load(root);
                 if (!elsewhere) source = at;
             }
-            depth = Math.Clamp(root.At("settings").Number("depth", 10) / 100, 0.01, 0.5);
-            var colours = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
+            depth = Math.Clamp(settings.Number("depth", 10) / 100, 0.01, 0.5);
+            var shows = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
-            canvas.SetLive(colours, used, there);
+            canvas.SetLive(shows, used, there);
+            PickWanted();
         }
         catch (Exception error) when (error is InvalidOperationException or FormatException or ArgumentOutOfRangeException or InvalidCastException or NullReferenceException)
         {
