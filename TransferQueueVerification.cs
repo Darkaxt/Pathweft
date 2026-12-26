@@ -108,6 +108,13 @@ public partial class MainWindow
             check(Ferry.Stamp(old) == stamp && File.ReadAllBytes(old).AsSpan().SequenceEqual(before) && Temporary(target).Length == 1, "TRANSFER-20: a crash in the middle leaves the old file");
             var done = await GoOn(await Offered(), Choice.Overwrite);
             check(done.Successful && Same(source, old) && Temporary(target).Length == 0 && Clean(), "TRANSFER-23: Continue removes the half-written file and replaces the old one: " + done.ErrorDetail);
+            byte[] incoming = File.ReadAllBytes(source);
+            var moved = Submit(new() { source }, target, true);
+            moved.Resolve(Choice.Overwrite);
+            await moved.Completion.WaitAsync(TimeSpan.FromSeconds(30)); await Settle();
+            check(moved.Successful && !File.Exists(source) && File.ReadAllBytes(old).SequenceEqual(incoming)
+                && new FileInfo(old).GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access) == rules
+                && Temporary(target).Length == 0 && Clean(), "TRANSFER-20: a same-volume safe move preserves the replaced file's permissions");
             Settings.SafeOverwrite = false;
 
             // ---- TRANSFER-21: the record lives as long as the transfer ----

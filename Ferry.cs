@@ -315,7 +315,7 @@ public static class Ferry
                 CheckTarget(w.Target, w.Overwrite);
                 job.Current = job.Concurrent ? $"{job.ParallelWorkers} active files" : e.Relative;
                 if (!job.Concurrent) { job.CurrentSize = e.Size; job.CurrentDone = 0; }
-                if (job.IsMove)
+                if (job.IsMove && !(job.SafeOverwrite && w.Overwrite))
                 {
                     Boundary("before-rename", job, e.Source, w.Target); Check(job);
                     TransferFile.RequireCurrent(e.Source, e.Snapshot);
