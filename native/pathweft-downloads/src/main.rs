@@ -11,6 +11,7 @@ mod engine_queue_tests;
 mod log_tests;
 mod folders;
 mod links;
+mod mega;
 mod modules;
 mod options;
 mod proxy_sync;
