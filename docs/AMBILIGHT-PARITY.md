@@ -46,7 +46,7 @@ Protocol 1; every addition is optional for the reader.
 
 | Stage | Outcome | Requirements | Checks |
 | --- | --- | --- | --- |
-| S280 - Full parity with Office Ambilight | The old panel has nothing that Pathweft does not have | AMB-36 to AMB-48, AMB-29 (Help) | Engine tests with fakes for the new commands, rest with own effects and profiles; lights, thermals and settings scenarios with both fake programs; rendered pictures in the dark and the light theme, wide and narrow; a row-by-row comparison with the old sources at the end |
+| S281 - Full parity with Office Ambilight | The old panel has nothing that Pathweft does not have | AMB-36 to AMB-48, AMB-29 (Help) | Engine tests with fakes for the new commands, rest with own effects and profiles; lights, thermals and settings scenarios with both fake programs; rendered pictures in the dark and the light theme, wide and narrow; a row-by-row comparison with the old sources at the end |
 
 ## Rulings
 
