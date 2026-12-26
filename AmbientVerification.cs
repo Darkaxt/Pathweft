@@ -29,6 +29,11 @@ public partial class MainWindow
             await VerifyAmbientMapTab(check);
             await VerifyAmbientTabs(check);
             await VerifyAmbientDevices(check);
+            await VerifyAmbientDeviceParity(check);
+            await VerifyAmbientDeviceDraft(check);
+            await VerifyAmbientOldModes(check);
+            await VerifyAmbientOldDevices(check);
+            VerifyAmbientEffectDialog(check);
             await VerifyAmbientLooks(check);
             await VerifyAmbientLists(check);
             await VerifyAmbientSwitch(check);
