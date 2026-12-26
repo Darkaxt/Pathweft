@@ -216,8 +216,7 @@ public partial class MainWindow
     {
         page.Select(AmbientTab.Map);
         var map = page.MapForVerification.MapForVerification;
-        await page.MapForVerification.ReadForVerification();
-        await AmbientUntil(() => map.Lights.Count == 5);
+        await AmbientUntil(() => map.Lights.Count == 5 && page.MapForVerification.Of(fake.Endpoint));
         map.Pick(3); map.Nudge(0, 0.05);
         double top = map.Lights[3].Areas[0].Top;
         page.Select(AmbientTab.Devices);
