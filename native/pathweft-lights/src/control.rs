@@ -767,7 +767,7 @@ impl House {
             "hardware" if request["action"] == "let_go" => self.let_go(&request["device"]),
             "hardware" if request["action"] == "rescan" => self.rescan(now.at),
             "hardware" if matches!(request["action"].as_str(), Some("profile_save" | "profile_load" | "profile_remove")) => {
-                self.profile(request, engine, now.at)
+                self.profile(request, engine)
             }
             "hardware" => self.hardware(request, engine, now.at),
             "keyboard_free" => {

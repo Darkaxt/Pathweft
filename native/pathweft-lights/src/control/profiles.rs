@@ -7,11 +7,12 @@ use super::{
 use crate::{
     config::{read_map, refused},
     devices::{
-        effect::Choice,
+        effect::{Choice, LEDS, STORED},
         plan::Plan,
         Info,
     },
     engine::Engine,
+    map,
     output::Test,
     runner::{Runner, State},
 };
@@ -26,6 +27,13 @@ use std::{
 };
 
 const RESCAN_DEADLINE: Duration = Duration::from_secs(15);
+
+/// What a profile makes of one light of the map.
+struct Planned {
+    id: String,
+    follows: bool,
+    choice: Option<Choice>,
+}
 
 type ProbeResult = (bool, Option<Plan>, Info);
 
@@ -166,11 +174,16 @@ impl House {
             .collect()
     }
 
-    pub(super) fn profile(&mut self, request: &Value, engine: &mut Engine, now: Instant) -> io::Result<Answer> {
+    pub(super) fn profile(&mut self, request: &Value, engine: &mut Engine) -> io::Result<Answer> {
         let name = profile_name(&request["name"])?;
         match request["action"].as_str().unwrap_or_default() {
             "profile_save" => self.profile_save(&name),
-            "profile_load" => self.profile_load(&name, engine, now),
+            "profile_load" if request["check"] == true => {
+                let (_, planned) = self.read_profile(&name, engine)?;
+                let taken = |p: &&Planned| p.follows || p.choice.as_ref().is_some_and(|c| c.id != STORED);
+                Ok(Answer::Ready(json!({"lights": planned.iter().filter(taken).map(|p| &p.id).collect::<Vec<_>>()})))
+            }
+            "profile_load" => self.profile_load(&name, engine),
             "profile_remove" => self.profile_remove(&name),
             _ => Err(refused("this command is not known")),
         }
@@ -216,43 +229,59 @@ impl House {
         Ok(Answer::Ready(json!({"accepted": true, "effect_profiles": self.profile_names()})))
     }
 
-    fn profile_load(&mut self, name: &str, engine: &mut Engine, _now: Instant) -> io::Result<Answer> {
+    /// The map as the profile wants it, and what becomes of each light. All of it is checked; nothing changes.
+    fn read_profile(&self, name: &str, engine: &Engine) -> io::Result<(Vec<Value>, Vec<Planned>)> {
         if *engine.current_test() != Test::None {
             return Err(refused("cannot load a profile during a test"));
         }
-        let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
-        let profile = saved["profiles"]
-            .as_array()
+        let broken = || refused("the profile is not readable");
+        let profile = self
+            .store
+            .get(PART)
+            .and_then(|s| s["profiles"].as_array())
             .and_then(|all| all.iter().find(|p| p["name"] == name))
-            .cloned()
             .ok_or_else(|| refused("this profile is not known"))?;
-        let Some(entries) = profile["lights"].as_object() else {
-            return Err(refused("the profile is not readable"));
-        };
         let mut next_map = self.map.clone();
-        let mut planned: Vec<(String, bool, Option<Choice>)> = Vec::new();
-        for (id, spec) in entries {
-            let Some(map_entry) = next_map.iter_mut().find(|e| e["id"] == **id) else {
+        let mut planned = Vec::new();
+        for (id, spec) in profile["lights"].as_object().ok_or_else(broken)? {
+            let Some(entry) = next_map.iter_mut().find(|e| e["id"] == **id) else {
                 continue; // unknown light: passed over and stays in the profile
             };
-            let follows = spec["enabled"].as_bool().unwrap_or(true);
-            map_entry["enabled"] = json!(follows);
-            if let Some(groups) = spec["groups"].as_object() {
-                for g in map_entry["groups"].as_array_mut().into_iter().flatten() {
-                    if let Some(on) = g["id"].as_str().and_then(|gid| groups.get(gid)).and_then(Value::as_bool) {
-                        g["enabled"] = json!(on);
-                    }
+            let follows = spec["enabled"].as_bool().ok_or_else(broken)?;
+            let groups = spec["groups"].as_object().filter(|all| all.values().all(Value::is_boolean)).ok_or_else(broken)?;
+            let choice = match spec.get("effect").ok_or_else(broken)? {
+                Value::Null => None,
+                effect => Some(self.read_choice(id, effect, map::count(entry))?.ok_or_else(broken)?),
+            };
+            entry["enabled"] = json!(follows);
+            for g in entry["groups"].as_array_mut().into_iter().flatten() {
+                if let Some(on) = g["id"].as_str().and_then(|gid| groups.get(gid)) {
+                    g["enabled"] = on.clone();
                 }
             }
-            let choice = if spec["effect"].is_null() { None } else { Some(Choice::read(&spec["effect"])?) };
-            planned.push((id.clone(), follows, choice));
+            planned.push(Planned { id: id.clone(), follows, choice });
         }
         read_map(&json!(next_map))?;
+        Ok((next_map, planned))
+    }
+
+    /// `None`: it is not readable. An error: the light cannot show it.
+    fn read_choice(&self, id: &str, effect: &Value, leds: usize) -> io::Result<Option<Choice>> {
+        let Some(choice) = Choice::read(effect).ok().filter(|c| c.id != LEDS || c.leds.len() == leds) else { return Ok(None) };
+        match self.light(id).and_then(|l| l.effects.as_ref()) {
+            Some(known) => choice.fitted(known).map(Some),
+            None => Ok(Some(choice)),
+        }
+    }
+
+    fn profile_load(&mut self, name: &str, engine: &mut Engine) -> io::Result<Answer> {
+        let (next_map, planned) = self.read_profile(name, engine)?;
+        let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
         saved["layout"] = json!(next_map);
         if !saved["effects"].is_object() {
             saved["effects"] = json!({});
         }
-        for (id, _, choice) in &planned {
+        for Planned { id, choice, .. } in &planned {
             match choice {
                 Some(c) => {
                     let light = self.light(id);
@@ -273,7 +302,7 @@ impl House {
             self.revision += 1;
             let _ = self.apply(engine);
         }
-        for (id, follows, choice) in planned {
+        for Planned { id, follows, choice } in planned {
             let Some(light) = self.lights.iter_mut().find(|l| l.family.id == id) else { continue };
             light.choose(choice);
             if follows {

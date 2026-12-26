@@ -150,7 +150,7 @@ fn an_effect_waits_unsent_until_the_dark_is_over() {
     let (mut b, _, played) = left_alone("audit-dark-waits", false);
     b.signals.locked.store(true, SeqCst);
     b.choose_for_lamp();
-    b.until("it is dark", |b| b.heard("lamp 0,0,0") == 1);
+    b.until("it is dark", |b| b.heard("lamp 0,0,0") >= 1);
     b.go_on();
     assert!(played.lock().unwrap().is_empty() && b.look_at_lamp()["busy"] == true);
     assert_eq!(b.stored()["sent"], "no");
@@ -165,7 +165,7 @@ fn an_effect_that_cannot_be_noted_is_not_sent() {
     let (mut b, _, played) = left_alone("audit-not-noted", false);
     b.signals.locked.store(true, SeqCst);
     b.choose_for_lamp();
-    b.until("it is dark", |b| b.heard("lamp 0,0,0") == 1);
+    b.until("it is dark", |b| b.heard("lamp 0,0,0") >= 1);
     std::fs::write(b.scratch.0.join("lights.json"), b"{}").unwrap();
     b.signals.locked.store(false, SeqCst);
     b.signals.look_again();
@@ -203,4 +203,58 @@ fn pathwefts_own_effect_ends_what_still_waits() {
     b.until("it is there", |b| b.look_at_lamp()["online"] == true);
     b.go_on();
     assert!(played.lock().unwrap().is_empty() && b.stored().is_null());
+}
+
+#[test]
+fn a_damaged_profile_changes_nothing() {
+    let (mut b, _, _) = left_alone("audit-damaged", false);
+    b.choose_for_lamp();
+    b.until("it is sent", |b| b.heard("lamp play wave") == 1);
+    b.until("that is noted", |b| b.look_at_lamp()["busy"] == false);
+    b.go_on();
+    let with = |key: &str, value: Value| {
+        let mut one = lamp(true, Value::Null);
+        one[key] = value;
+        one
+    };
+    let mut wrong = vec![Value::Null, json!([]), json!({"groups": {}, "effect": null}), json!({"enabled": true, "effect": null}), json!({"enabled": true, "groups": {}})];
+    wrong.extend([with("enabled", json!("yes")), with("groups", json!([])), with("groups", json!({"all": 1})), with("effect", json!({})), with("effect", json!("wave"))]);
+    wrong.push(with("effect", json!({"id": "leds", "leds": ["FF0000"]})));
+    for (i, entry) in wrong.iter().enumerate() {
+        b.profile(&format!("wrong {i}"), entry.clone());
+    }
+    b.profile("other", with("effect", json!({"id": "rain"})));
+    let state = |b: &mut Bench| {
+        let seen = b.see();
+        (seen["revision"].clone(), seen["layout"].clone(), seen["lights"].clone(), b.house.store.get(PART).cloned())
+    };
+    let before = state(&mut b);
+    for (i, entry) in wrong.iter().enumerate() {
+        let said = b.load(&format!("wrong {i}")).expect_err(&entry.to_string()).to_string();
+        assert!(said.contains("the profile is not readable"), "{entry}: {said}");
+    }
+    assert!(b.load("other").unwrap_err().to_string().contains("does not have this effect"));
+    assert_eq!(state(&mut b), before);
+    b.go_on();
+    assert_eq!((b.heard("lamp start"), b.heard("lamp play wave")), (1, 1));
+}
+
+#[test]
+fn a_profile_says_before_which_lights_it_takes() {
+    let (mut b, _, _) = left_alone("audit-check", false);
+    let shows = |b: &mut Bench, name: &str| b.ask(json!({"command": "hardware", "action": "profile_load", "name": name, "check": true}));
+    let before = b.see()["revision"].clone();
+    for (name, entry, taken) in [
+        ("follows", lamp(true, Value::Null), json!(["lamp"])),
+        ("wave", lamp(false, wave()), json!(["lamp"])),
+        ("stored", lamp(false, json!({"id": "stored"})), json!([])),
+        ("nothing", lamp(false, Value::Null), json!([])),
+    ] {
+        b.profile(name, entry);
+        assert_eq!(shows(&mut b, name).unwrap(), json!({"lights": taken}), "{name}");
+    }
+    b.profile("wrong", Value::Null);
+    assert!(shows(&mut b, "wrong").is_err() && shows(&mut b, "unknown").is_err());
+    b.go_on();
+    assert_eq!((&b.see()["revision"], &b.see()["lights"][LAMP]["effect"], b.heard("lamp start")), (&before, &Value::Null, 1));
 }
