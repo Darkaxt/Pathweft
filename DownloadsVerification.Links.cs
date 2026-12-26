@@ -381,13 +381,13 @@ internal static partial class DownloadsVerification
 
         // One that reaches the engine after its lists were read and before the service's is in the list all the same.
         string between = null;
-        var (lateId, late) = await Look(web.At("/files/between.bin"));
+        var (betweenId, betweenLinks) = await Look(web.At("/files/between.bin"));
         client.SilentForVerification = method =>
         {
             if (method == "pathweft.jobs" && between == null)
             {
                 between = "";
-                between = Task.Run(() => client.AddResolvedAsync(lateId, late.Links, outDir, subfolders: false, torBox: false)).GetAwaiter().GetResult().Gids.FirstOrDefault();
+                between = Task.Run(() => client.AddResolvedAsync(betweenId, betweenLinks.Links, outDir, subfolders: false, torBox: false)).GetAwaiter().GetResult().Gids.FirstOrDefault();
             }
             return false;
         };
