@@ -32,12 +32,13 @@ internal sealed partial class AmbientPage
     internal AmbientTab Tab => tab;
 
     AmbientMapTab MapTab => tabs[(int)AmbientTab.Map] as AmbientMapTab;
+    AmbientDayTab DayTab => tabs[(int)AmbientTab.Day] as AmbientDayTab;
     AmbientDevicesTab DevicesTab => tabs[(int)AmbientTab.Devices] as AmbientDevicesTab;
 
 #if DEBUG
     internal TabCard[] CardsForVerification => tabCards;
     internal AmbientMapTab MapForVerification => MapTab;
-    internal AmbientDayTab DayForVerification => tabs[(int)AmbientTab.Day] as AmbientDayTab;
+    internal AmbientDayTab DayForVerification => DayTab;
     internal AmbientDevicesTab DevicesForVerification => DevicesTab;
 #endif
 
@@ -84,25 +85,33 @@ internal sealed partial class AmbientPage
         }
     }
 
-    internal void Select(AmbientTab which)
+    void Make(AmbientTab which)
     {
-        tab = which;
         int at = (int)which;
         if (tabs[at] == null)
         {
             tabs[at] = which switch
             {
                 AmbientTab.Map => new AmbientMapTab(client),
-                AmbientTab.Day => new AmbientDayTab(client, ScreenMenu),
+                AmbientTab.Day => new AmbientDayTab(change => RunAsync(change, State?.At), ScreenPauses, () => refused),
                 _ => new AmbientDevicesTab(client, RefreshAsync),
             };
             if (MapTab is { } map && which == AmbientTab.Map) { drafts.Content = map.Drafts; map.DraftChanged += ShowCards; }
+            tabs[at].Visibility = Visibility.Collapsed;
             host.Children.Add(tabs[at]);
         }
+    }
+
+    internal void Select(AmbientTab which)
+    {
+        tab = which;
+        int at = (int)which;
+        Make(which);
         for (int i = 0; i < tabs.Length; i++) if (tabs[i] != null) tabs[i].Visibility = i == at ? Visibility.Visible : Visibility.Collapsed;
         drafts.Visibility = which == AmbientTab.Map ? Visibility.Visible : Visibility.Collapsed;
         title.Text = TabNames[at];
         DevicesTab?.Show(State);
+        DayTab?.Show(State);
         ShowCards();
     }
 
@@ -127,7 +136,10 @@ internal sealed partial class AmbientPage
         int there = lights.Count(l => now.Device(l.Id)?.Online ?? l.Online), follow = lights.Count(l => now.Follows(l.Id));
         Say(AmbientTab.Lights, now.Lit ? $"{now.Levels.All:0}%" : "Off", now.Lit ? "All lights" : now.LightsSay is "On" ? "Level 0" : now.LightsSay);
         Say(AmbientTab.Map, follow.ToString(), draft ?? (follow == 1 ? "light follows the screen" : "lights follow the screen"));
-        Say(AmbientTab.Day, now.Screen.Managed ? $"{now.Screen.Temperature:0} K" : "Off", now.Screen.Managed ? now.Screen.Say : "Warm screen");
+        var screen = now.Screen;
+        bool resting = screen.Pause.Active || screen.PausedBy != "";
+        Say(AmbientTab.Day, !screen.Managed ? "Off" : resting ? "Paused" : screen.Warms ? $"{screen.Temperature:0} K" : $"{screen.Brightness * 100:0}%",
+            !screen.Managed ? "Warm screen" : resting ? screen.Say : screen.Warms ? $"{screen.Brightness * 100:0}% brightness" : "brightness of the screen");
         Say(AmbientTab.Devices, $"{there} of {lights.Length}", "connected");
     }
 }

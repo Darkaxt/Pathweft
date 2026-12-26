@@ -37,7 +37,7 @@ internal sealed partial class AmbientPage : Border
     readonly Dictionary<string, (int Level, AmbientEndpoint At)> pending = []; // each for the light program that was shown when it was chosen
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly StackPanel lights = new(), switches = new();
-    readonly WrapPanel body = new();
+    readonly Grid body = new() { HorizontalAlignment = HorizontalAlignment.Left };
     readonly DockPanel head = new() { MinHeight = 34 };
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
@@ -85,7 +85,10 @@ internal sealed partial class AmbientPage : Border
         screenSwitch = NewSwitch("Warm screen", ScreenMenu);
         awakeSwitch = NewSwitch("Keep awake", AwakeMenu);
         var levels = Card("Brightness", all.Root, lights);
-        var states = Card("On and off", switches);
+        var states = new StackPanel { Children = { BuildState(), Card("On and off", switches) } };
+        ((Border)states.Children[1]).Margin = new(0, 12, 0, 0);
+        body.ColumnDefinitions.Add(new() { Width = new GridLength(1.4, GridUnitType.Star) }); body.ColumnDefinitions.Add(new());
+        body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
         body.Children.Add(levels); body.Children.Add(states);
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
@@ -94,7 +97,9 @@ internal sealed partial class AmbientPage : Border
         {
             double room = Math.Max(0, e.NewSize.Width - 14);
             bool two = room >= 760;
-            levels.Width = states.Width = Math.Min(640, two ? (room - 12) / 2 : room);
+            body.Width = Math.Min(1400, room);
+            Grid.SetColumn(states, two ? 1 : 0); Grid.SetRow(states, two ? 0 : 1);
+            Grid.SetColumnSpan(levels, two ? 1 : 2); Grid.SetColumnSpan(states, two ? 1 : 2);
             levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
         };
         DockPanel.SetDock(head, Dock.Top);
@@ -159,7 +164,7 @@ internal sealed partial class AmbientPage : Border
             Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12), Value = Words("", 12), Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
         };
-        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), new GridLength(40) }) row.Root.ColumnDefinitions.Add(new() { Width = width });
+        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), new GridLength(44) }) row.Root.ColumnDefinitions.Add(new() { Width = width });
         row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto }); row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         row.Name.Margin = new(6, 0, 0, 2);
         row.Slider.Margin = new(4, 0, 4, 0);
@@ -170,9 +175,9 @@ internal sealed partial class AmbientPage : Border
         row.Slider.ValueChanged += (_, e) =>
         {
             int level = (int)Math.Round(e.NewValue);
-            row.Value.Text = level.ToString();
-            ((TextBlock)row.Mute.Content).Opacity = level == 0 ? 0.35 : 1;
-            row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}" : "Turn to 0";
+            row.Value.Text = level + "%";
+            ((TextBlock)row.Mute.Content).Text = level == 0 ? "\uE711" : "\uEA80"; // a cross while it is dark
+            row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}%" : "Turn to 0";
             if (level > 0) row.Remembered = level;
             if (filling) return;
             pending[id] = (level, State?.At);
@@ -229,13 +234,14 @@ internal sealed partial class AmbientPage : Border
         1 => "For 1 minute", < 60 => $"For {minutes} minutes", 60 => "For 1 hour", < 1440 => $"For {minutes / 60} hours", _ => "For a day",
     };
 
-    void AddPause(ItemsControl menu, string what, bool off, string on)
+    /// AMB-48: while it is off, another time can be chosen without turning it on in between.
+    void AddPause(ItemsControl menu, string what, AmbientPause pause)
     {
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (off) { menu.Items.Add(Item(on, () => Run(c => c.PauseAsync(what, "enable")))); return; }
-        menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever"))));
-        menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise"))));
+        if (pause.Active) { menu.Items.Add(Item("Turn on", () => Run(c => c.PauseAsync(what, "enable")))); menu.Items.Add(new Separator()); }
+        menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever")), pause is { Active: true, Until: null, Sunrise: false }));
+        menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise")), pause.Sunrise));
         var spans = Item("Turn off for a time", null);
         foreach (int minutes in PauseMinutes) spans.Items.Add(Item(Span(minutes), () => Run(c => c.PauseAsync(what, "duration", minutes))));
         menu.Items.Add(spans);
@@ -248,7 +254,7 @@ internal sealed partial class AmbientPage : Border
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!State.Settings.Yes("enabled", true)) menu.Items.Add(Item("Turn on", () => Run(c => c.SaveOutputAsync("enabled", true))));
-        else AddPause(menu, "lighting", State.Screen.Lights.Active, "Turn on");
+        else AddPause(menu, "lighting", State.Screen.Lights);
         return menu;
     }
 
@@ -259,7 +265,7 @@ internal sealed partial class AmbientPage : Border
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(c => c.ManageScreenAsync(true)))); return menu; }
-        AddPause(menu, "screen", screen.Pause.Active, "Turn on");
+        AddPause(menu, "screen", screen.Pause);
         menu.Items.Add(new Separator());
         foreach (var (text, name, delta) in ScreenSteps)
         {
@@ -270,6 +276,14 @@ internal sealed partial class AmbientPage : Border
         var back = Item("Back to the schedule", () => Run(c => c.ScreenAsync("offset_reset")));
         back.IsEnabled = screen.Adjusted;
         menu.Items.Add(back);
+        return menu;
+    }
+
+    /// The pauses alone, for the Day and night tab, where the steps are buttons.
+    ContextMenu ScreenPauses()
+    {
+        var menu = new ContextMenu();
+        if (State?.Screen is { Managed: true } screen) AddPause(menu, "screen", screen.Pause);
         return menu;
     }
 
@@ -287,6 +301,7 @@ internal sealed partial class AmbientPage : Border
                 spans.Items.Add(Item(span.Label, () => Run(c => c.AwakeAsync("interval", span.Seconds)), awake.Mode == "interval" && awake.Seconds == span.Seconds));
             menu.Items.Add(spans);
         }
+        menu.Items.Add(Item("Until a time or a date\u2026", () => AskAwake(at), awake.Mode == "expiration"));
         menu.Items.Add(Item("Always", () => Run(c => c.AwakeAsync("indefinite")), awake.Mode == "indefinite"));
         menu.Items.Add(Item("Off (Windows' power plan decides)", () => Run(c => c.AwakeAsync("off")), awake.Mode == "off"));
         menu.Items.Add(new Separator());
@@ -365,12 +380,15 @@ internal sealed partial class AmbientPage : Border
             }
             lightsSwitch.State.Text = State.LightsSay;
             screenSwitch.State.Text = State.Screen.Say;
-            awakeSwitch.State.Text = State.Awake.Say;
+            awakeSwitch.State.Text = State.AwakeSay;
+            awakeSwitch.State.ToolTip = State.AwakeSay;
+            ShowDoing();
         }
         // the light program has gone: the first tab says so; a draft of the map stays where it is
         else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && MapTab is { Changed: true })) Select(AmbientTab.Lights);
         ShowCards();
         DevicesTab?.Show(State);
+        DayTab?.Show(State);
         string text = refused ?? unreachable ?? (State == null ? "The light program is not running." : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
@@ -381,7 +399,7 @@ internal sealed partial class AmbientPage : Border
         var row = rows[id];
         if (pending.ContainsKey(id) || sending == id || row.Slider.IsMouseCaptureWithin) return;
         filling = true;
-        try { row.Slider.Value = level; row.Value.Text = Math.Round(level).ToString(); }
+        try { row.Slider.Value = level; row.Value.Text = Math.Round(level) + "%"; }
         finally { filling = false; }
     }
 }
