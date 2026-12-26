@@ -19,6 +19,8 @@ internal sealed partial class FakeLightProgram : IDisposable
     /// Every request but the snapshots, without its token and number.
     internal readonly ConcurrentQueue<string> Requests = new();
     internal int Snapshots, Strangers;
+    /// Who is connected now; a test of the OpenRGB light program ends when the one who asked for it hangs up.
+    internal int Connected;
     /// Refuses the next change with this text.
     internal string Refuse;
     /// Takes the next change and never answers it.
@@ -72,6 +74,7 @@ internal sealed partial class FakeLightProgram : IDisposable
 
     async Task ServeAsync(NamedPipeServerStream server)
     {
+        Interlocked.Increment(ref Connected);
         using (server)
             try
             {
@@ -90,6 +93,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                 }
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally { Interlocked.Decrement(ref Connected); }
     }
 
     JsonObject Answer(JsonObject request)
@@ -111,6 +115,8 @@ internal sealed partial class FakeLightProgram : IDisposable
             var awake = (JsonObject)State["status"]["awake"];
             switch (command, request.Text("action") ?? request.Text("target"))
             {
+                case ("identify" or "identify_all" or "recover", _): return Good(null);
+                case ("calibrate" or "preview_standby" or "stop_test", _): State["test_mode"] = command switch { "calibrate" => "calibration", "stop_test" => "none", _ => "standby" }; return Good(null);
                 case ("intensity", "master"): State["intensity"]["master"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", var what):

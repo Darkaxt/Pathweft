@@ -27,6 +27,8 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
     static readonly SemaphoreSlim saving = new(1, 1); // of all clients: each reads the settings, changes them and writes them back
+    static long looked; // when this Pathweft asked for the state last
+    static CancellationTokenSource test = new();
     long next;
 
     /// Whether the last request found the light program.
@@ -39,7 +41,20 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// The answer's result, or null when the light program is not running. A refusal, or an answer that did not come, throws
     /// InvalidOperationException with words for the user.
     /// only: this light program and no other that may have taken its place meanwhile.
-    internal async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null)
+    internal Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null) => AskAsync(request, only, null);
+
+    /// The OpenRGB light program ends a test when the one who asked for it hangs up. Done when it is accepted; the connection stays
+    /// until `until`, or until no page has asked for the state for a while.
+    internal Task HoldAsync(JsonObject request, CancellationToken until) => AskAsync(request, null, until);
+
+    static async Task HangUpAsync(IDisposable pipe, CancellationToken until)
+    {
+        using (pipe)
+            try { while (Environment.TickCount64 - Interlocked.Read(ref looked) < 5000) await Task.Delay(200, until).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+    }
+
+    async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only, CancellationToken? hold)
     {
         var at = only ?? await Task.Run(find).ConfigureAwait(false);
         Running = at != null;
@@ -47,10 +62,11 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         long id = Interlocked.Increment(ref next);
         request["id"] = id;
         request["token"] = at.Token;
-        bool sent = false;
+        bool sent = false, held = false;
+        if (hold != null || request.Text("command") == "snapshot") Interlocked.Exchange(ref looked, Environment.TickCount64);
+        var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         try
         {
-            using var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync((int)ConnectTimeout.TotalMilliseconds).ConfigureAwait(false);
             if (!AdministratorSession.ServerPid(pipe, out uint owner) || owner != at.Pid)
             {
@@ -65,6 +81,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
             var answer = JsonNode.Parse(await ReadLineAsync(pipe, wait.Token).ConfigureAwait(false));
             if (answer.Whole("id", -1) != id) throw new IOException("another answer");
             if (!answer.Yes("ok")) throw new InvalidOperationException(answer.Text("error") is { Length: > 0 } why ? Sentence(why) : "The light program refused this.");
+            if (hold is { } until) { held = true; _ = HangUpAsync(pipe, until); }
             return answer.At("result") ?? new JsonObject();
         }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or JsonException)
@@ -72,7 +89,11 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
             throw new InvalidOperationException(error is UnauthorizedAccessException ? "Windows does not let Pathweft talk to the light program."
                 : sent ? "The light program did not answer. It is not known whether the change was made." : NotAnswering, error);
         }
-        finally { request.Remove("token"); }
+        finally
+        {
+            if (!held) pipe.Dispose();
+            request.Remove("token");
+        }
     }
 
     static async Task<string> ReadLineAsync(Stream pipe, CancellationToken cancel)
@@ -210,11 +231,31 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     });
 
     /// The standby effect on the lights; it ends by itself when no page asks any more.
-    internal Task PreviewStandbyAsync(bool on) => AskAsync(new() { ["command"] = on ? "preview_standby" : "stop_test" });
+    internal Task PreviewStandbyAsync(bool on) => on ? TestAsync(new() { ["command"] = "preview_standby" }) : StopTestAsync();
+
+    /// AMB-39: every LED has a colour for its place in the picture, until the test is stopped or no page asks any more.
+    internal Task CalibrateAsync(bool on) => on ? TestAsync(new() { ["command"] = "calibrate" }) : StopTestAsync();
 
     /// AMB-28: device null: all lights, for two seconds.
     internal Task IdentifyAsync(string device)
-        => AskAsync(device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device });
+        => TestAsync(device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device }, TimeSpan.FromSeconds(2.2));
+
+    /// One test at a time, as in the light program.
+    Task TestAsync(JsonObject request, TimeSpan? length = null)
+    {
+        var mine = length is { } time ? new CancellationTokenSource(time) : new();
+        Interlocked.Exchange(ref test, mine).Cancel();
+        return HoldAsync(request, mine.Token);
+    }
+
+    internal Task StopTestAsync()
+    {
+        Interlocked.Exchange(ref test, new()).Cancel();
+        return AskAsync(new() { ["command"] = "stop_test" });
+    }
+
+    /// AMB-37: the capture and the lights are looked for anew.
+    internal Task RecoverAsync() => AskAsync(new() { ["command"] = "recover" });
 
     Task SaveAsync(Func<AmbientState, JsonObject> make, bool needed = false) => SaveWithAsync(state => Task.FromResult(make(state)), needed);
 

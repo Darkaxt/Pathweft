@@ -1,6 +1,6 @@
-// AMB-23, AMB-29 (docs/AMBILIGHT.md): what Pathweft's own engine adds to Settings, Lights: how colours are taken and smoothed in
-// detail, levels for programs, programs the warm screen leaves out, shortcuts, keep awake's intervals and network lights. With the
-// OpenRGB light program these stay hidden.
+// AMB-23, AMB-29 (docs/AMBILIGHT.md), AMB-36, AMB-38 (docs/AMBILIGHT-PARITY.md): the longer parts of Settings, Lights: how colours are
+// taken and smoothed in detail, levels for programs, programs the warm screen leaves out, shortcuts, keep awake's intervals and network
+// lights. The last two are only for Pathweft's own engine: the OpenRGB light program has no commands for them.
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -28,7 +28,7 @@ internal sealed partial class AmbientSettings
     /// The old panel's ready-made values, over the standard ones.
     static readonly (string Name, (string Key, JsonNode Value)[] Values)[] ReadyMade =
     [
-        ("Cinema", [.. Lively(80, 0.2), ("blur", 2)]), ("Gaming", [.. Lively(40, 0.7), ("fps", 30)]), ("Calm", [.. Lively(255, 0.1), ("blur", 4), ("brightness", 0.6)]), ("Standard", []),
+        ("Balanced", Lively(60, 0.35)), ("Cinema", [.. Lively(80, 0.2), ("blur", 2)]), ("Gaming", [.. Lively(40, 0.7), ("fps", 30)]), ("Calm", [.. Lively(255, 0.1), ("blur", 4), ("brightness", 0.6)]), ("Standard", []),
     ];
 
     static (string, JsonNode)[] Lively(double cut, double share)
@@ -53,7 +53,14 @@ internal sealed partial class AmbientSettings
     internal static JsonObject ReadyMadeForVerification(string name) => ReadyMadeValues(name);
 #endif
 
-    void Only(FrameworkElement part, Func<AmbientState, bool> when) => bindings.Add(("", s => part.Visibility = s.Own && when(s) ? Visibility.Visible : Visibility.Collapsed));
+    void Only(FrameworkElement part, Func<AmbientState, bool> when) => bindings.Add(("", s => part.Visibility = when(s) ? Visibility.Visible : Visibility.Collapsed));
+
+    /// AMB-36: what only Pathweft's own engine has. The settings search leaves it out while the other program answers.
+    void OwnOnly(FrameworkElement part)
+    {
+        part.Tag = Thermals.ThermalsSettings.Read().Ambient ? null : SettingsWindow.NotHere;
+        bindings.Add(("", s => { part.Visibility = s.Own ? Visibility.Visible : Visibility.Collapsed; part.Tag = s.Own ? null : SettingsWindow.NotHere; }));
+    }
 
     /// A list is built anew only when it would show something else.
     void Rebuild(string name, string shows, Action build)
@@ -90,20 +97,19 @@ internal sealed partial class AmbientSettings
 
     void BuildSampling()
     {
-        Range(output, "depth", "Depth of the band", 1, 50, 1, Percent, s => Out(s, "depth", 10), (c, v) => c.SaveOutputAsync("depth", v), s => s.Own && s.Settings.Text("strategy") == "fixed");
-        bool Adaptive(AmbientState s) => s.Own && s.Settings.Text("strategy") == "adaptive";
-        Range(output, "adaptive_min", "Thinnest band", 1, 50, 1, Percent, s => Out(s, "adaptive_min", 3), (c, v) => c.SaveOutputAsync(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive);
-        Range(output, "adaptive_max", "Deepest band", 1, 50, 1, Percent, s => Out(s, "adaptive_max", 20), (c, v) => c.SaveOutputAsync(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive);
-        Range(output, "blur", "Blur the picture", 0, 10, 0.5, v => $"{v:0.#}%", s => Out(s, "blur", 0), (c, v) => c.SaveOutputAsync("blur", v), s => s.Own);
-        Range(output, "min_luminance", "Never darker than", 0, 100, 1, Percent, s => Out(s, "min_luminance", 0) / 2.55, (c, v) => c.SaveOutputAsync("min_luminance", Math.Round(v * 2.55)), s => s.Own);
+        Range(output, "depth", "Depth of the band", 0.1, 50, 0.1, Tenth, s => Out(s, "depth", 10), (c, v) => c.SaveOutputAsync("depth", v), s => s.Settings.Text("strategy") == "fixed");
+        bool Adaptive(AmbientState s) => s.Settings.Text("strategy") == "adaptive";
+        Range(output, "adaptive_min", "Thinnest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_min", 3), (c, v) => c.SaveOutputAsync(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive);
+        Range(output, "adaptive_max", "Deepest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_max", 20), (c, v) => c.SaveOutputAsync(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive);
+        Range(output, "blur", "Blur the picture", 0, 10, 0.1, Tenth, s => Out(s, "blur", 0), (c, v) => c.SaveOutputAsync("blur", v));
+        Range(output, "min_luminance", "Never darker than (of 255)", 0, 255, 1, v => $"{v:0}", s => Out(s, "min_luminance", 0), (c, v) => c.SaveOutputAsync("min_luminance", v));
     }
 
     void BuildSmoothing()
     {
-        var way = Pick(output, "smoothing_mode", "How changes are smoothed", Smoothing, s => s.Settings.Text("smoothing_mode"), id => Send("smoothing_mode", c => c.SaveOutputAsync("smoothing_mode", id)));
-        Only(way, _ => true);
-        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, (c, v) => c.SaveOutputAsync("ema_alpha", Math.Round(v) / 100), s => s.Own && Shares(s));
-        Range(output, "scene_cut", "Change at once from a step of", 5, 255, 5, v => v >= 255 ? "Never" : $"{v:0}", s => Out(s, "scene_cut", 255), (c, v) => c.SaveOutputAsync("scene_cut", v), s => s.Own);
+        Pick(output, "smoothing_mode", "How changes are smoothed", Smoothing, s => s.Settings.Text("smoothing_mode"), id => Send("smoothing_mode", c => c.SaveOutputAsync("smoothing_mode", id)));
+        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, (c, v) => c.SaveOutputAsync("ema_alpha", Math.Round(v) / 100), Shares);
+        Range(output, "scene_cut", "Change at once from a step of", 0, 255, 1, v => v >= 255 ? "Never" : $"{v:0}", s => Out(s, "scene_cut", 255), (c, v) => c.SaveOutputAsync("scene_cut", v));
     }
 
     static bool Shares(AmbientState s) => s.Settings.Text("smoothing_mode") == "ema";
@@ -111,10 +117,10 @@ internal sealed partial class AmbientSettings
     void BuildStandby()
     {
         static bool Moves(AmbientState s) => s.Settings.Text("standby") is not ("hold" or "off" or null);
-        Range(output, "standby_brightness", "Its brightness", 0, 100, 1, Percent, s => Out(s, "standby_brightness", 0.15) * 100, (c, v) => c.SaveOutputAsync("standby_brightness", Math.Round(v) / 100), s => s.Own && Moves(s));
-        bool Turns(AmbientState s) => s.Own && s.Settings.Text("standby") == "rotate";
-        Range(output, "effect_center_x", "Its middle, from the left", 0, 100, 1, Percent, s => Out(s, "effect_center_x", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_x", Math.Round(v) / 100), Turns);
-        Range(output, "effect_center_y", "Its middle, from the top", 0, 100, 1, Percent, s => Out(s, "effect_center_y", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_y", Math.Round(v) / 100), Turns);
+        Range(output, "standby_brightness", "Its brightness", 0, 100, 1, Percent, s => Out(s, "standby_brightness", 0.15) * 100, (c, v) => c.SaveOutputAsync("standby_brightness", Math.Round(v) / 100), Moves);
+        bool Turns(AmbientState s) => s.Settings.Text("standby") == "rotate";
+        Range(output, "effect_center_x", "Its middle, from the left", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_x", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_x", Math.Round(v, 1) / 100), Turns);
+        Range(output, "effect_center_y", "Its middle, from the top", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_y", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_y", Math.Round(v, 1) / 100), Turns);
         var show = Act("standby_preview", "Show it on the lights", "Show the standby effect on the lights", () => { bool on = State is { Testing: "standby" }; Send("standby_preview", c => c.PreviewStandbyAsync(!on)); });
         show.HorizontalAlignment = HorizontalAlignment.Left;
         show.Margin = new(0, 2, 0, 6);
@@ -138,7 +144,6 @@ internal sealed partial class AmbientSettings
         open.ContextMenu = menu;
         open.Click += (_, _) => menu.IsOpen = true;
         output.Children.Add(open);
-        Only(open, _ => true);
     }
 
     static JsonObject ReadyMadeValues(string name)
@@ -177,8 +182,6 @@ internal sealed partial class AmbientSettings
         });
         lists.Add(s =>
         {
-            programs.Visibility = s.Own ? Visibility.Visible : Visibility.Collapsed;
-            if (!s.Own) return;
             string[] names = [.. (s.Settings.At("fullscreen_profiles") as JsonObject ?? []).Select(p => p.Key).Order(StringComparer.OrdinalIgnoreCase)];
             if (!names.Contains(programNow)) programNow = names.FirstOrDefault();
             choose.Visibility = remove.Visibility = programNow == null ? Visibility.Collapsed : Visibility.Visible;
@@ -224,8 +227,7 @@ internal sealed partial class AmbientSettings
 
     void BuildLeftOut()
     {
-        var box = Check(screenOptions, Leaving, "Pause for chosen programs", s => s.Screen.Settings.Yes(Leaving), (c, on) => c.SaveScreenAsync(j => j[Leaving] = on));
-        Only(box, _ => true);
+        Check(screenOptions, Leaving, "Pause for chosen programs", s => s.Screen.Settings.Yes(Leaving), (c, on) => c.SaveScreenAsync(j => j[Leaving] = on));
         left.Children.Add(leftRows);
         left.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 6), Children = { Act("left_add", "Add a program\u2026", "Add a program the warm screen pauses for", () => LeaveOut(AskProgram())) } });
         screenOptions.Children.Add(left);
@@ -261,12 +263,12 @@ internal sealed partial class AmbientSettings
     /// What LightBulb has beside its main settings.
     void BuildScreenDetails()
     {
-        Range(screenOptions, "lead", "Part of the change by daylight", 0, 100, 5, Percent, s => s.Screen.Settings.Number("ConfigurationTransitionOffset", 0) * 100,
-            (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionOffset"] = Math.Round(v) / 100), s => s.Own);
+        Range(screenOptions, "lead", "Part of the change by daylight", 0, 100, 1, Percent, s => s.Screen.Settings.Number("ConfigurationTransitionOffset", 0) * 100,
+            (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionOffset"] = Math.Round(v) / 100));
         Range(screenOptions, "gentle", "Longest smooth change", 0, 60, 1, v => $"{v:0} s", s => TimeSpan.TryParse(s.Screen.Settings.Text("ConfigurationSmoothingMaxDuration"), CultureInfo.InvariantCulture, out var t) ? t.TotalSeconds : 5,
-            (c, v) => c.SaveScreenAsync(j => j["ConfigurationSmoothingMaxDuration"] = TimeSpan.FromSeconds(Math.Round(v)).ToString("hh\\:mm\\:ss")), s => s.Own && s.Screen.Settings.Yes("IsConfigurationSmoothingEnabled"));
+            (c, v) => c.SaveScreenAsync(j => j["ConfigurationSmoothingMaxDuration"] = TimeSpan.FromSeconds(Math.Round(v)).ToString("hh\\:mm\\:ss")), s => s.Screen.Settings.Yes("IsConfigurationSmoothingEnabled"));
         foreach (var (key, label) in new[] { ("IsDefaultToDayConfigurationEnabled", "Day colours while paused"), ("IsGammaPollingEnabled", "Set again when another program changes the screen's colours") })
-            Only(Check(screenOptions, key, label, s => s.Screen.Settings.Yes(key), (c, on) => c.SaveScreenAsync(j => j[key] = on)), _ => true);
+            Check(screenOptions, key, label, s => s.Screen.Settings.Yes(key), (c, on) => c.SaveScreenAsync(j => j[key] = on));
     }
 
     // ---- shortcuts
@@ -276,7 +278,7 @@ internal sealed partial class AmbientSettings
         shortcuts.Children.Add(Heading("Shortcuts for the warm screen"));
         foreach (var (key, label) in Shortcuts)
         {
-            var box = new TextBox { Width = 160, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace clears it" }.Styled();
+            var box = new TextBox { Width = 160, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key, Shift with a function or arrow key, or F13 to F24 alone. Backspace clears it" }.Styled();
             Bind(key, box, "Shortcut: " + label, s => box.Text = AmbientShortcut.Text(s.Screen.Settings.At(key)));
             box.PreviewKeyDown += (_, e) =>
             {
@@ -288,6 +290,10 @@ internal sealed partial class AmbientSettings
             };
             shortcuts.Children.Add(Row(label, box));
         }
+        var taken = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 4) };
+        controls["shortcut_error"] = taken;
+        shortcuts.Children.Add(taken);
+        bindings.Add(("", s => { taken.Text = AmbientShortcut.Refused(s.Screen.ShortcutError, Shortcuts); taken.Visibility = taken.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }));
         Only(shortcuts, s => s.Screen.Managed);
     }
 
@@ -295,7 +301,7 @@ internal sealed partial class AmbientSettings
     {
         var taken = Shortcuts.FirstOrDefault(o => text.Length > 0 && o.Key != key && AmbientShortcut.Text(State?.Screen.Settings.At(o.Key)) == text);
         if (taken.Key != null) Problem($"{text} is \u201C{taken.Label}\u201D already.");
-        else Send(key, c => c.SaveScreenAsync(j => j[key] = text.Length == 0 ? null : text));
+        else Send(key, c => c.SaveScreenAsync(j => j[key] = AmbientShortcut.Write(text, State is { Own: false })));
     }
 
     // ---- keep awake's intervals
@@ -306,7 +312,7 @@ internal sealed partial class AmbientSettings
         spans.Children.Add(spanRows);
         spans.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 4), Children = { Act("span_add", "Add a time\u2026", "Add a time to keep awake for", () => AddInterval(Ask("Minutes, or hours:minutes", "90"))) } });
         awake.Children.Add(spans);
-        Only(spans, _ => true);
+        OwnOnly(spans);
         lists.Add(s => Rebuild("span", string.Join("|", s.Awake.Intervals.Select(i => i.Label + i.Seconds)), () =>
         {
             spanRows.Children.Clear();
@@ -364,7 +370,7 @@ internal sealed partial class AmbientSettings
         network.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 4), Children = { find, add } });
         network.Children.Add(foundRows);
         page.Children.Add(network);
-        Only(network, _ => true);
+        OwnOnly(network);
         lists.Add(s =>
         {
             var mine = (s.Devices ?? []).Where(d => d.Network != null).ToArray();
