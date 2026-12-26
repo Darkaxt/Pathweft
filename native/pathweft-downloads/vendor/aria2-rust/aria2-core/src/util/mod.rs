@@ -5,6 +5,7 @@ pub mod format;
 pub mod hash;
 pub mod perf_monitor;
 pub mod random;
+pub(crate) mod received_speed;
 pub mod rwlock_ext;
 pub mod speed_smooth;
 pub mod time;

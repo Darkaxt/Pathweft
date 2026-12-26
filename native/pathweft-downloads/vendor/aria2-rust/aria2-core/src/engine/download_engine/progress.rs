@@ -34,11 +34,21 @@ impl DownloadEngine {
         progress: Arc<crate::request::request_group::AtomicProgress>,
         mut receiver: mpsc::Receiver<ProgressUpdate>,
     ) -> tokio::task::JoinHandle<()> {
+        // What a continued file already has did not arrive now.
+        let mut last_bytes = progress.completed_length();
         tokio::spawn(async move {
-            let mut last_bytes: u64 = 0;
             let mut smoother = SpeedSmoother::with_default_window(); // EMA N=10
+            let mut seen_epoch = progress.speed_sample_epoch();
             while let Some(update) = receiver.recv().await {
-                apply_progress_update(update, &progress, &mut smoother, &mut last_bytes, true);
+                let received = update.completed_bytes.saturating_sub(last_bytes);
+                apply_progress_update(
+                    update,
+                    Some(received),
+                    &progress,
+                    &mut smoother,
+                    &mut last_bytes,
+                    &mut seen_epoch,
+                );
             }
         })
     }
@@ -51,46 +61,55 @@ impl DownloadEngine {
         tokio::spawn(async move {
             let mut last_bytes: u64 = 0;
             let mut smoother = SpeedSmoother::with_default_window(); // EMA N=10
+            let mut seen_epoch = progress.speed_sample_epoch();
             while let Some(message) = receiver.recv().await {
-                let (update, update_speed) = match message {
-                    ProgressMessage::Update(update) => (update, true),
-                    ProgressMessage::LengthOnly(update) => (update, false),
+                let (update, received) = match message {
+                    ProgressMessage::Update { update, received } => (update, Some(received)),
+                    ProgressMessage::LengthOnly(update) => (update, None),
                 };
                 apply_progress_update(
                     update,
+                    received,
                     &progress,
                     &mut smoother,
                     &mut last_bytes,
-                    update_speed,
+                    &mut seen_epoch,
                 );
             }
         })
     }
 }
 
+/// `received` is what arrived since the update before, or nothing when
+/// another component publishes the speed.
 fn apply_progress_update(
     update: ProgressUpdate,
+    received: Option<u64>,
     progress: &crate::request::request_group::AtomicProgress,
     smoother: &mut SpeedSmoother,
     last_bytes: &mut u64,
-    update_speed: bool,
+    seen_epoch: &mut u64,
 ) {
-    if !update_speed {
+    let current_epoch = progress.speed_sample_epoch();
+    if current_epoch != *seen_epoch {
+        smoother.reset();
+        *seen_epoch = current_epoch;
+    }
+    if received.is_none() {
         smoother.reset();
     }
-    if update.completed_bytes == *last_bytes {
+    if update.completed_bytes == *last_bytes && received.unwrap_or(0) == 0 {
         return;
     }
 
-    let delta = update.completed_bytes.saturating_sub(*last_bytes);
-    if update_speed {
-        smoother.record_bytes(delta);
+    if let Some(received) = received {
+        smoother.record_bytes(received);
     }
 
     // Lock-free progress update -- no RwLock acquisition needed.
     progress.set_completed_length(update.completed_bytes);
 
-    if update_speed {
+    if received.is_some() {
         // Speed: use EMA-smoothed speed when available. Preserve the current
         // value when no sample has completed yet.
         let smoothed = smoother.smoothed_speed() as u64;
@@ -253,21 +272,13 @@ mod tests {
             4096,
             "final completed_bytes should be 4096"
         );
-        // Speed is now EMA-smoothed by the aggregator's SpeedSmoother.
-        // We cannot predict the exact EMA value in a unit test, but it must
-        // be > 0 (a positive delta was recorded).
-        assert!(
-            g.get_download_speed_cached() > 0,
-            "smoothed speed should be > 0 after positive delta, got {}",
-            g.get_download_speed_cached()
-        );
+        // No smoothed sample is long enough yet, so the sender's counts.
+        assert_eq!(g.get_download_speed_cached(), 1234);
     }
 
-    /// Verify that the aggregator applies EMA-smoothed speed whenever a
-    /// positive byte delta is recorded, regardless of the sender's raw
-    /// `download_speed` sample.
+    /// DL-51: bytes over a few milliseconds are not a speed.
     #[tokio::test]
-    async fn test_progress_aggregator_applies_smoothed_speed_on_delta() {
+    async fn test_progress_aggregator_does_not_publish_a_short_first_sample() {
         let group = make_group();
         let (tx, rx) = mpsc::channel::<ProgressUpdate>(16);
 
@@ -285,13 +296,15 @@ mod tests {
         );
 
         // Advance bytes but send a 0 speed sample (no fresh measurement).
-        tx.send(ProgressUpdate {
-            completed_bytes: 8192,
-            download_speed: 0,
-            upload_speed: 0,
-        })
-        .await
-        .unwrap();
+        for completed_bytes in [4096, 8192] {
+            tx.send(ProgressUpdate {
+                completed_bytes,
+                download_speed: 0,
+                upload_speed: 0,
+            })
+            .await
+            .unwrap();
+        }
 
         // Deterministic drain.
         drop(tx);
@@ -299,12 +312,51 @@ mod tests {
 
         let g = group.recover();
         assert_eq!(g.get_completed_length(), 8192, "bytes should advance");
-        // The smoothed speed is always computed from the byte delta and
-        // applied to the cached speed (replacing the seeded 5555).
+        assert_eq!(g.get_download_speed_cached(), 5555);
+    }
+
+    /// DL-51: a continued file showed its whole offset as the first sample.
+    #[tokio::test]
+    async fn a_continued_file_shows_no_more_than_what_arrived() {
+        const THERE: u64 = 5 * 1024 * 1024 * 1024;
+        const STEP: u64 = 256 * 1024;
+        let group = make_group();
+        let progress = Arc::clone(&group.recover().progress);
+        let (tx, rx) = mpsc::channel::<ProgressMessage>(16);
+        let handle = DownloadEngine::spawn_progress_message_aggregator(
+            Arc::clone(&group),
+            Arc::clone(&progress),
+            rx,
+        );
+        let mut updater = crate::engine::download_progress::ProgressUpdater::new(
+            Some(tx),
+            None,
+            Arc::clone(&progress),
+            Arc::new(crate::util::perf_monitor::AtomicMetrics::new()),
+            None,
+        );
+        let interval = crate::constants::HTTP_SPEED_UPDATE_INTERVAL_MS;
+        let pause = std::time::Duration::from_millis(interval + 100);
+
+        updater.reset(THERE);
+        updater.update_progress(THERE + STEP, STEP, interval).await;
+        tokio::time::sleep(pause).await;
+        updater
+            .update_progress(THERE + 2 * STEP, STEP, interval)
+            .await;
+        // The site did not continue the file: it starts again from zero.
+        updater.reset(0);
+        updater.update_progress(STEP, STEP, interval).await;
+        tokio::time::sleep(pause).await;
+        updater.update_progress(2 * STEP, STEP, interval).await;
+        drop(updater);
+        handle.await.expect("aggregator task should exit cleanly");
+
+        assert_eq!(progress.completed_length(), 2 * STEP);
+        let speed = progress.download_speed();
         assert!(
-            g.get_download_speed_cached() > 0,
-            "smoothed speed should be applied when delta > 0, got {}",
-            g.get_download_speed_cached()
+            speed > 0 && speed <= 4 * STEP * 1000 / interval,
+            "four steps arrived, but the speed is {speed}"
         );
     }
 

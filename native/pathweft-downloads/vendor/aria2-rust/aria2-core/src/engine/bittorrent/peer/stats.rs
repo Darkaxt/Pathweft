@@ -51,6 +51,12 @@ impl SpeedWindow {
             .any(|(sample_time, _)| now.saturating_duration_since(*sample_time) <= RATE_WINDOW)
     }
 
+    /// How long ago the oldest sample of the window was taken.
+    pub(crate) fn age_at(&self, now: Instant) -> Option<Duration> {
+        let (_, oldest_sample) = self.totals_at(now);
+        oldest_sample.map(|oldest| now.saturating_duration_since(oldest))
+    }
+
     fn totals_at(&self, now: Instant) -> (u64, Option<Instant>) {
         let mut bytes_in_window = 0u64;
         let mut oldest_sample = None;

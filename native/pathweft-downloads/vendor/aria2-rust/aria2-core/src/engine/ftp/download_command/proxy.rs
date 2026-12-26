@@ -16,6 +16,7 @@ use crate::engine::work_commit::SequentialWorkCommitter;
 use crate::error::{Aria2Error, FatalError, RecoverableError};
 use crate::filesystem::disk_writer::{DiskWriter, new_sequential_download_writer};
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig, ThrottledWriter};
+use crate::util::received_speed::ReceivedSpeed;
 use crate::util::rwlock_ext::RwLockRecover;
 
 use super::attempt::truncate_target;
@@ -168,7 +169,7 @@ impl FtpDownloadCommand {
 
         let mut body_bytes = 0u64;
         let mut buffer = vec![0u8; constants::FTP_BUFFER_SIZE];
-        let start_time = Instant::now();
+        let mut speed = ReceivedSpeed::new(write_offset, Instant::now());
         loop {
             let halted = {
                 let group = self.group.recover();
@@ -212,6 +213,9 @@ impl FtpDownloadCommand {
                 return Err(FtpAttemptError::from(error));
             }
             body_bytes = body_bytes.saturating_add(bytes_read as u64);
+            if let Some(sample) = speed.sample(self.completed_bytes, Instant::now()) {
+                self.group.recover().update_speed(sample, 0);
+            }
         }
 
         if let Some(expected_length) = body_length
@@ -273,10 +277,12 @@ impl FtpDownloadCommand {
         }
 
         self.complete_checkpoint().await;
-        let final_speed = start_time.elapsed().as_secs_f64().max(f64::EPSILON);
+        let final_speed = speed
+            .average(self.completed_bytes, Instant::now())
+            .unwrap_or(0);
         {
             let group = self.group.recover();
-            group.update_speed((self.completed_bytes as f64 / final_speed) as u64, 0);
+            group.update_speed(final_speed, 0);
             drop(group);
             self.group.recover_mut().complete()?;
         }

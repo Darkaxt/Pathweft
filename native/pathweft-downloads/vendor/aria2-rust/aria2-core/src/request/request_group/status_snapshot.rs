@@ -1,6 +1,8 @@
 //! Protocol-neutral status snapshots shared by CLI, TUI, and RPC adapters.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::util::received_speed::SPEED_STALE_AFTER;
 
 use super::{BtPeerSnapshot, DownloadStatus};
 
@@ -14,9 +16,9 @@ pub struct DownloadStatusSnapshot {
     pub total_length: u64,
     pub completed_length: u64,
     pub upload_length: u64,
-    /// Current transfer rate, which is zero for terminal download states.
+    /// Current transfer rate, which is zero for downloads that do not run.
     pub download_speed: u64,
-    /// Current transfer rate, which is zero for terminal download states.
+    /// Current transfer rate, which is zero for downloads that do not run.
     pub upload_speed: u64,
     /// Number of currently active protocol connections.
     pub connections: u32,
@@ -89,15 +91,15 @@ impl super::RequestGroup {
         });
 
         let status = self.status();
-        // A stopped result always reports zero live speeds. Keep snapshots
-        // consistent even while a terminal group is still awaiting demotion.
-        let (download_speed, upload_speed) = if status.is_terminal() {
-            (0, 0)
-        } else {
+        // Only a running download has a live speed: a paused one kept its last
+        // sample, and the global speed adds those up too.
+        let (download_speed, upload_speed) = if status.is_running() {
             (
-                self.get_download_speed_cached(),
+                self.live_download_speed_at(Instant::now()),
                 self.get_upload_speed_cached(),
             )
+        } else {
+            (0, 0)
         };
 
         let (http1_connections, http2_sessions, http2_streams) = self.http_connection_counts();
@@ -116,6 +118,23 @@ impl super::RequestGroup {
             elapsed: self.elapsed_time(),
             bt,
         }
+    }
+    /// Return the current download speed if bytes arrived within the staleness
+    /// window, expiring the cached sample once the gap is exceeded.
+    pub(crate) fn live_download_speed_at(&self, now: Instant) -> u64 {
+        let since_last_bytes = now.saturating_duration_since(self.last_network_activity());
+        if since_last_bytes >= SPEED_STALE_AFTER && self.get_download_speed_cached() != 0 {
+            self.invalidate_speed_sample();
+        }
+        shown_download_speed(self.get_download_speed_cached(), since_last_bytes)
+    }
+}
+
+fn shown_download_speed(sample: u64, since_last_bytes: Duration) -> u64 {
+    if since_last_bytes >= SPEED_STALE_AFTER {
+        0
+    } else {
+        sample
     }
 }
 
@@ -142,7 +161,56 @@ fn count_set_pieces(bitfield: &[u8], num_pieces: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::count_set_pieces;
+    use std::time::{Duration, Instant};
+
+    use super::{SPEED_STALE_AFTER, count_set_pieces, shown_download_speed};
+    use crate::request::request_group::{DownloadOptions, DownloadStatus, GroupId, RequestGroup};
+
+    #[test]
+    fn a_speed_without_new_bytes_goes_away() {
+        let just_before = SPEED_STALE_AFTER - Duration::from_millis(1);
+        assert_eq!(shown_download_speed(512, just_before), 512);
+        assert_eq!(shown_download_speed(512, SPEED_STALE_AFTER), 0);
+    }
+
+    #[test]
+    fn quick_unpause_with_live_command_does_not_republish_old_speed() {
+        let mut group = RequestGroup::new(GroupId::new(516), Vec::new(), DownloadOptions::default());
+        group.start().expect("start download");
+        group.inc_commands();
+        group.set_download_speed_cached(512_000);
+        group.set_upload_speed_cached(128_000);
+        assert_eq!(group.status_snapshot().download_speed, 512_000);
+
+        group.pause().expect("pause download");
+        assert_eq!(group.status_snapshot().download_speed, 0);
+
+        group.resume().expect("resume while command is still live");
+        assert_eq!(group.status(), DownloadStatus::Active);
+        let snapshot = group.status_snapshot();
+        assert_eq!(snapshot.download_speed, 0);
+        assert_eq!(snapshot.upload_speed, 0);
+    }
+
+    #[test]
+    fn stale_speed_is_expired_so_fresh_activity_does_not_revive_it() {
+        let mut group = RequestGroup::new(GroupId::new(518), Vec::new(), DownloadOptions::default());
+        group.start().expect("start download");
+        let start = Instant::now();
+        group.progress.record_network_activity_at(start);
+        group.set_download_speed_cached(10_000_000);
+        assert_eq!(group.live_download_speed_at(start), 10_000_000);
+
+        let after_stall = start + SPEED_STALE_AFTER + Duration::from_secs(1);
+        assert_eq!(group.live_download_speed_at(after_stall), 0);
+        assert_eq!(group.get_download_speed_cached(), 0);
+
+        // Renewing activity with a small chunk after the stall must not
+        // resurrect the pre-stall rate.
+        let trickle = after_stall + Duration::from_millis(100);
+        group.progress.record_network_activity_at(trickle);
+        assert_eq!(group.live_download_speed_at(trickle), 0);
+    }
 
     #[test]
     fn count_set_pieces_ignores_trailing_padding_bits() {

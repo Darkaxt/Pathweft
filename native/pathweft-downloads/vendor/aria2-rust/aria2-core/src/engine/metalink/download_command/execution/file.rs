@@ -162,7 +162,6 @@ impl MetalinkDownloadCommand {
                             g.set_total_length(payload.total_length);
                         }
                         g.update_progress(self.completed_bytes);
-                        g.update_speed(self.completed_bytes, 0);
                         drop(g);
                         if complete_group {
                             let mut g = self.group.recover_mut();

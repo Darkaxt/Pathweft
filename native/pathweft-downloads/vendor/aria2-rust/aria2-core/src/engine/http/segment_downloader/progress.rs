@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::constants::HTTP_SPEED_UPDATE_INTERVAL_MS;
 use crate::request::request_group::AtomicProgress;
+use crate::util::received_speed::{MIN_SPEED_SAMPLE, received_speed};
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 const CONCURRENT_SPEED_WINDOW: Duration = Duration::from_secs(10);
@@ -17,6 +17,7 @@ const RECENT_GOODPUT_STALE_NANOS: u64 = 2_000_000_000;
 /// segment. Each segment owns one handle and contributes only its delta.
 pub(crate) struct SegmentProgressTracker {
     total: AtomicU64,
+    initial_completed: u64,
     progress: Arc<AtomicProgress>,
     speed: ProgressSpeed,
     segment_count: AtomicU64,
@@ -70,6 +71,7 @@ impl SegmentProgressTracker {
         let started_at = Instant::now();
         Arc::new(Self {
             total: AtomicU64::new(initial_completed),
+            initial_completed,
             progress,
             speed: ProgressSpeed {
                 started_at,
@@ -98,6 +100,15 @@ impl SegmentProgressTracker {
 
     pub(crate) fn total(&self) -> u64 {
         self.total.load(Ordering::Acquire)
+    }
+
+    /// The average of this run, without what a continued file already had.
+    pub(crate) fn average_speed(&self, completed: u64, elapsed: Option<Duration>) -> u64 {
+        received_speed(
+            completed.saturating_sub(self.initial_completed),
+            elapsed.unwrap_or_default(),
+        )
+        .unwrap_or(0)
     }
 
     pub(crate) fn stats(&self) -> SegmentProgressStats {
@@ -230,7 +241,7 @@ impl ProgressSpeed {
 
     fn sample_at(&self, progress: &AtomicProgress, now_nanos: u64) -> Option<u64> {
         let last_sample_nanos = self.last_sample_nanos.load(Ordering::Acquire);
-        let interval_nanos = HTTP_SPEED_UPDATE_INTERVAL_MS.saturating_mul(1_000_000);
+        let interval_nanos = MIN_SPEED_SAMPLE.as_nanos().min(u128::from(u64::MAX)) as u64;
         if now_nanos.saturating_sub(last_sample_nanos) < interval_nanos
             || self
                 .sampling
@@ -249,12 +260,13 @@ impl ProgressSpeed {
         let sample_bytes = self.sample_bytes.swap(0, Ordering::AcqRel);
         let window_nanos = CONCURRENT_SPEED_WINDOW.as_nanos().min(u128::from(u64::MAX)) as u64;
         let sample_elapsed_nanos = now_nanos.saturating_sub(last_sample_nanos);
-        // A transfer resuming after an idle period starts a fresh sample
-        // window instead of charging its first bytes for the entire pause.
+        // After a longer time than the window only the window's share counts:
+        // charged to one interval, slow bytes looked like a fast burst.
         let sample = if sample_elapsed_nanos >= window_nanos {
             SpeedSample {
-                at_nanos: now_nanos.saturating_sub(interval_nanos),
-                bytes: sample_bytes,
+                at_nanos: now_nanos.saturating_sub(window_nanos),
+                bytes: (u128::from(sample_bytes) * u128::from(window_nanos)
+                    / u128::from(sample_elapsed_nanos)) as u64,
             }
         } else {
             SpeedSample {
@@ -352,6 +364,19 @@ mod tests {
         assert_eq!(progress.completed_length(), 125);
         assert_eq!(tracker.stats().updates, 2);
         assert_eq!(tracker.stats().rollbacks, 1);
+    }
+
+    #[test]
+    fn the_end_of_a_continued_file_counts_only_this_run() {
+        let there = 5 * 1024 * 1024 * 1024;
+        let tracker = SegmentProgressTracker::new(there, Arc::new(AtomicProgress::new()));
+
+        let speed = |arrived, millis| {
+            tracker.average_speed(there + arrived, Some(Duration::from_millis(millis)))
+        };
+        assert_eq!(speed(4096, 2000), 2048);
+        assert_eq!(speed(4096, 3), 0);
+        assert_eq!(tracker.average_speed(4096, Some(Duration::from_secs(1))), 0);
     }
 
     #[test]
@@ -458,7 +483,7 @@ mod tests {
         let after_old_samples_expire = speed
             .record_at(5 * 1024 * 1024, &progress, 11_000_000_000)
             .expect("the next rolling sample should be reported");
-        assert_eq!(after_old_samples_expire, 10 * 1024 * 1024);
+        assert_eq!(after_old_samples_expire, 512 * 1024);
         assert_eq!(progress.download_speed(), after_old_samples_expire);
     }
 
@@ -477,7 +502,7 @@ mod tests {
             .record_at(1024 * 1024, &progress, 30_000_000_000)
             .expect("a late sample should still be emitted");
 
-        assert_eq!(speed_bps, 2 * 1024 * 1024);
+        assert_eq!(speed_bps, 1024 * 1024 / 30);
         assert_eq!(progress.download_speed(), speed_bps);
 
         let expired_speed = speed

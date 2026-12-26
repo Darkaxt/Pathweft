@@ -67,6 +67,7 @@ internal sealed partial class PerformancePanel
         detailsFilesList.View = view;
         detailsFilesList.ItemsSource = detailsFileRows;
         AutomationProperties.SetName(detailsFilesList, "Download files");
+        ClickToCopy.Attach(detailsFilesList);
         detailsFilesRoot.Children.Add(detailsFilesList);
 
         var footer = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };

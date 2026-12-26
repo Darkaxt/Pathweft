@@ -210,6 +210,7 @@ internal sealed partial class PerformancePanel
     readonly Button[] controldPills=[new(),new(),new(),new()];
     readonly TextBlock controldStatus=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
     MaintenanceStatusBar controldBar;
+    Grid controldChipsRow;
     readonly ControlDChart controldChart=new(){Height=190,Margin=new(0,0,0,6)};
     readonly ListView controldList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
     // CTRLD-10: the picker's first entry with more than one endpoint, and the column it adds.
@@ -247,7 +248,11 @@ internal sealed partial class PerformancePanel
     internal (long,long) ControlDChartRangeForVerification=>controldChart.Range;
     internal ControlDChart ControlDChartForVerification=>controldChart;
     internal string ControlDSearchHintForVerification=>controldSearch.Tag as string;
-    internal int[] ControlDRowsOrderForVerification=>[Grid.GetRow((UIElement)controldChart.Parent),Grid.GetRow(controldBar.Root),Grid.GetRow(controldList)];
+    internal int[] ControlDRowsOrderForVerification=>[Grid.GetRow((UIElement)controldChart.Parent),Grid.GetRow(controldChipsRow),Grid.GetRow(controldList)];
+    internal Button[] ControlDDecisionButtonsForVerification=>controldPills;
+    internal Border ControlDDecisionPillForVerification=>controldDecisionPill;
+    internal Grid ControlDChipsRowForVerification=>controldChipsRow;
+    internal ListView ControlDListForVerification=>controldList;
     // what the closed picker draws: the text inside the SelectionText presenter, which sits in the toggle button's own template
     internal string ControlDEndpointTextForVerification=>Named(controldEndpoint,"SelectionText") is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
     static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
@@ -273,10 +278,10 @@ internal sealed partial class PerformancePanel
         bar.Children.Add(controldSearch);
         for(int i=0;i<controldPills.Length;i++)
         {
-            int index=i;NetworkSegment(controldPills[i],i switch{1=>"\uE8F8",2=>"\uE73E",3=>"\uE8AB",_=>"\uE71D"},ControlDDecisions[i],ControlDDecisions[i]+" decisions");
+            int index=i;NetworkSegment(controldPills[i],i switch{1=>"\uE8F8",2=>"\uE73E",3=>"\uE8AB",_=>"\uE71D"},null,ControlDDecisions[i]+" decisions");
             controldPills[i].Click+=(_,_)=>{controldDecision=index;MarkControlDPills();ShowControlD();};
         }
-        var pill=NetworkPill(controldPills);pill.Margin=new Thickness(8,0,8,6);pill.VerticalAlignment=VerticalAlignment.Top;Grid.SetColumn(pill,1);bar.Children.Add(pill);MarkControlDPills();
+        var pill=NetworkPill(controldPills);pill.Margin=new Thickness(8,0,0,6);pill.HorizontalAlignment=HorizontalAlignment.Right;pill.VerticalAlignment=VerticalAlignment.Top;MarkControlDPills();
         var right=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);bar.Children.Add(right);
         controldEndpoint.DisplayMemberPath=nameof(ControlDEndpoint.Name);controldEndpoint.Margin=new Thickness(6,0,0,6);
         controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint: one device, or All devices";
@@ -303,10 +308,13 @@ internal sealed partial class PerformancePanel
         controldFollow.HorizontalAlignment=HorizontalAlignment.Right;controldFollow.VerticalAlignment=VerticalAlignment.Top;
         controldFollow.Click+=(_,_)=>{controldFollowOn=!controldFollowOn;MarkControlDFollow();if(controldFollowOn)LoadControlD();};
         chartHost.Children.Add(controldFollow);MarkControlDFollow();
-        // The chips between the graph and the list, as on the CPU page.
+        // NET-101: the chips between the graph and the list, with the icon-only decision filter pill at the right end.
         var hideEmpty=new Style(typeof(TextBlock));var empty=new Trigger{Property=TextBlock.TextProperty,Value=""};empty.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));hideEmpty.Triggers.Add(empty);
         controldStatus.Style=hideEmpty;controldStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        controldBar=new(controldStatus,(text,tone)=>PerformanceDetailBar.Chip(text,tone));controldBar.Root.Margin=new Thickness(0,0,0,6);Grid.SetRow(controldBar.Root,2);controldPage.Children.Add(controldBar.Root);
+        controldBar=new(controldStatus,(text,tone)=>PerformanceDetailBar.Chip(text,tone));controldBar.Root.Margin=new Thickness(0,0,0,6);
+        controldChipsRow=new Grid();controldChipsRow.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});controldChipsRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        controldChipsRow.Children.Add(controldBar.Root);Grid.SetColumn(pill,1);controldChipsRow.Children.Add(pill);
+        Grid.SetRow(controldChipsRow,2);controldPage.Children.Add(controldChipsRow);
         controldList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(controldList,"Control D decisions");
         VirtualizingPanel.SetIsVirtualizing(controldList,true);VirtualizingPanel.SetVirtualizationMode(controldList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(controldList,true);
         var item=new Style(typeof(ListViewItem)){BasedOn=Application.Current?.TryFindResource(typeof(ListViewItem)) as Style};

@@ -7,6 +7,7 @@ use crate::engine::download_event_hooks::{DownloadEvent, DownloadEventHooks};
 use crate::engine::hook_manager::{DownloadStatus, HookContext};
 use crate::error::Result;
 use crate::request::request_group::DownloadOptions;
+use crate::util::received_speed::received_speed;
 use crate::util::rwlock_ext::RwLockRecover;
 
 impl BtDownloadCommand {
@@ -22,7 +23,11 @@ impl BtDownloadCommand {
         if self.bt_peer_route.take().is_some() {
             tracing::debug!("[BT] Incoming peer route released on completion");
         }
-        let final_speed = elapsed_speed(self.completed_bytes, start_time);
+        let final_speed = received_speed(
+            self.completed_bytes.saturating_sub(self.restored_bytes),
+            start_time.elapsed(),
+        )
+        .unwrap_or(0);
         self.progress.set_completed_length(self.completed_bytes);
         self.progress.set_download_speed(final_speed);
         self.group
@@ -152,15 +157,6 @@ fn remove_unselected_files(context: &DownloadContext) {
                 warn!(path = %path.display(), %error, "Could not remove unselected BitTorrent file")
             }
         }
-    }
-}
-
-fn elapsed_speed(bytes: u64, start_time: Instant) -> u64 {
-    let elapsed = start_time.elapsed().as_secs_f64();
-    if elapsed > 0.0 {
-        (bytes as f64 / elapsed) as u64
-    } else {
-        0
     }
 }
 

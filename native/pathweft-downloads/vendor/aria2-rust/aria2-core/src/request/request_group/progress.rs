@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::util::received_speed::SPEED_STALE_AFTER;
+
 use super::ActivitySignal;
 
 // `Instant` cannot be stored directly in an atomic. Keep one process-wide
@@ -12,11 +14,14 @@ fn activity_clock_start() -> Instant {
     *ACTIVITY_CLOCK_START.get_or_init(Instant::now)
 }
 
-fn current_activity_ticks() -> u64 {
-    Instant::now()
-        .duration_since(activity_clock_start())
+fn activity_ticks_at(now: Instant) -> u64 {
+    now.saturating_duration_since(activity_clock_start())
         .as_nanos()
         .min(u128::from(u64::MAX)) as u64
+}
+
+fn current_activity_ticks() -> u64 {
+    activity_ticks_at(Instant::now())
 }
 
 fn instant_from_activity_ticks(ticks: u64) -> Instant {
@@ -39,6 +44,7 @@ pub struct AtomicProgress {
     download_payload_bytes: AtomicU64,
     download_speed: AtomicU64,
     upload_speed: AtomicU64,
+    speed_sample_epoch: AtomicU64,
     last_network_activity: AtomicU64,
     download_rate_signal: Arc<tokio::sync::Notify>,
     activity_signal: OnceLock<Arc<ActivitySignal>>,
@@ -60,6 +66,7 @@ impl AtomicProgress {
             download_payload_bytes: AtomicU64::new(0),
             download_speed: AtomicU64::new(0),
             upload_speed: AtomicU64::new(0),
+            speed_sample_epoch: AtomicU64::new(0),
             last_network_activity: AtomicU64::new(now),
             download_rate_signal: Arc::new(tokio::sync::Notify::new()),
             activity_signal: OnceLock::new(),
@@ -76,6 +83,17 @@ impl AtomicProgress {
         }
     }
 
+    /// Clear the published download speed and advance the sample epoch so
+    /// smoothers and updaters drop any pre-pause or pre-stall state.
+    pub(crate) fn invalidate_speed_sample(&self) {
+        self.set_download_speed(0);
+        self.speed_sample_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn speed_sample_epoch(&self) -> u64 {
+        self.speed_sample_epoch.load(Ordering::Acquire)
+    }
+
     /// Reset the I/O inactivity clock for a newly started command attempt.
     pub(crate) fn reset_network_activity(&self) {
         self.last_network_activity
@@ -88,8 +106,23 @@ impl AtomicProgress {
     /// be buffered, verified, or waiting for a disk write while the connection
     /// is still healthy.
     pub(crate) fn record_network_activity(&self) {
+        self.record_network_activity_at(Instant::now());
+    }
+
+    pub(crate) fn record_network_activity_at(&self, now: Instant) {
+        let now_ticks = activity_ticks_at(now);
+        let prev = self
+            .last_network_activity
+            .fetch_max(now_ticks, Ordering::AcqRel);
+        if Duration::from_nanos(now_ticks.saturating_sub(prev)) >= SPEED_STALE_AFTER {
+            self.invalidate_speed_sample();
+        }
+    }
+
+    /// Advance the I/O inactivity clock to a child transfer's latest activity.
+    pub(crate) fn advance_network_activity(&self, at: Instant) {
         self.last_network_activity
-            .fetch_max(current_activity_ticks(), Ordering::AcqRel);
+            .fetch_max(activity_ticks_at(at), Ordering::AcqRel);
     }
 
     pub(crate) fn download_rate_signal(&self) -> Arc<tokio::sync::Notify> {

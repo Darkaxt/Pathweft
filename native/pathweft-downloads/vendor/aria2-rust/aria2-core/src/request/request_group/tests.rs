@@ -52,7 +52,8 @@ fn test_bt_peer_snapshots_roundtrip() {
 
 #[test]
 fn status_snapshot_uses_one_bt_peer_source_for_all_consumers() {
-    let group = RequestGroup::new(GroupId::new(100), Vec::new(), DownloadOptions::default());
+    let mut group = RequestGroup::new(GroupId::new(100), Vec::new(), DownloadOptions::default());
+    group.start().expect("start download");
     group.set_total_length_atomic(1000);
     group.set_completed_length(250);
     group.set_uploaded_length(64);
@@ -110,6 +111,21 @@ fn status_snapshot_uses_one_bt_peer_source_for_all_consumers() {
     assert_eq!(bt.num_pieces, 2);
     assert_eq!(bt.piece_length, 512);
     assert_eq!(bt.bitfield, Some(vec![0xC0]));
+}
+
+#[test]
+fn a_paused_or_continued_download_does_not_show_the_speed_from_before() {
+    let mut group = RequestGroup::new(GroupId::new(102), Vec::new(), DownloadOptions::default());
+    group.start().expect("start download");
+    group.set_download_speed_cached(512);
+    assert_eq!(group.status_snapshot().download_speed, 512);
+
+    group.pause().expect("pause download");
+    assert_eq!(group.status_snapshot().download_speed, 0);
+    group.resume().expect("resume download");
+    assert_eq!(group.status_snapshot().download_speed, 0);
+    group.start().expect("start download again");
+    assert_eq!(group.status_snapshot().download_speed, 0);
 }
 
 #[test]

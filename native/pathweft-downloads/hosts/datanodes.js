@@ -75,7 +75,7 @@ function findForm2(html, url, id, base) {
 host(xfs.create({
   id: "datanodes",
   name: "DataNodes",
-  version: 4,
+  version: 5,
   domains: ["datanodes.to"],
 
   // Bypasses DataNodes referer protection.

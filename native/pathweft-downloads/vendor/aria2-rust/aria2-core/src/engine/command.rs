@@ -42,7 +42,12 @@ pub struct ProgressUpdate {
 /// speed sampler to publish length updates without replacing that estimate.
 #[derive(Debug, Clone)]
 pub(crate) enum ProgressMessage {
-    Update(ProgressUpdate),
+    Update {
+        update: ProgressUpdate,
+        /// Bytes that arrived since the message before; `completed_bytes`
+        /// also has those a continued file already had.
+        received: u64,
+    },
     LengthOnly(ProgressUpdate),
 }
 

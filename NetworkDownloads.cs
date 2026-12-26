@@ -122,34 +122,8 @@ internal sealed partial class PerformancePanel
         downloadsPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // GridSplitter
         downloadsPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Details pane
 
-        // Toolbar (#236: every command routed through awaited RunDownloadsCommandAsync)
-        var bar = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
-        Button Tool(string text, Func<Task> action)
-        {
-            var b = new Button { Content = text, Margin = new Thickness(0, 0, 6, 4), VerticalAlignment = VerticalAlignment.Center }; // in line with At once
-            b.SetResourceReference(StyleProperty, "Tab");
-            b.Click += async (_, _) => await RunDownloadsCommandAsync(action);
-            bar.Children.Add(b);
-            return b;
-        }
-        Tool("Add", DownloadsAddAsync);
-        Tool("Add torrent", DownloadsAddTorrentAsync);
-        Tool("Pause", PauseSelectedAsync);
-        Tool("Resume", ResumeSelectedAsync);
-        Tool("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
-        Tool("Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
-        Tool("Resume all", ResumeAllDownloadsAsync);
-        Tool("Clear finished", ClearFinishedDownloadsAsync);
-        downloadsDetailsToggle = Tool("Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
-        var atOnce = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 12, 4) };
-        var atOnceText = new TextBlock { Text = "At once", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        atOnceText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.B4BFCE");
-        atOnce.Children.Add(atOnceText);
-        atOnce.Children.Add(downloadsAtOnce = new(() => Task.Run(DownloadsClientInstance.ReadSettings), KeepDownloadsAtOnceAsync));
-        bar.Children.Add(atOnce);
-        downloadsAllow = Tool("Allow in Control D", AllowBlockedDownloadAsync);
-        downloadsAllow.MaxWidth = 200; downloadsAllow.Visibility = Visibility.Collapsed;
-        downloadsPage.Children.Add(bar);
+        // Toolbar (#236: every command routed through awaited RunDownloadsCommandAsync; DL-49: icon pills + right-aligned At once)
+        downloadsPage.Children.Add(BuildDownloadsToolbar());
 
         // Action status line (#236)
         downloadsActionStatus.SetResourceReference(TextBlock.ForegroundProperty, "TransferWarn");
@@ -192,6 +166,7 @@ internal sealed partial class PerformancePanel
         downloadsList.SelectionChanged += (_, _) => { ShowDownloadsAllow(); OnDownloadSelectionChanged(); };
         downloadsList.PreviewKeyDown += DownloadsList_KeyDown;
         downloadsList.ContextMenu = BuildDownloadsContextMenu();
+        ClickToCopy.Attach(downloadsList);
         Grid.SetRow(downloadsList, 3);
         downloadsPage.Children.Add(downloadsList);
 
@@ -813,6 +788,7 @@ internal sealed partial class PerformancePanel
     internal static Action<string> CopyLinkForVerification;
     internal Button DownloadsCardForVerification => downloadsCard;
     internal ListView DownloadsListForVerification => downloadsList;
+    internal ObservableCollection<DownloadRow> DownloadsRowsForVerification => downloadsRows;
     internal DownloadsAtOnce AtOnceForVerification => downloadsAtOnce;
     internal FrameworkElement DownloadsPageForVerification => downloadsPage;
     internal string DownloadsMessageForVerification => downloadsActionStatus.Text;

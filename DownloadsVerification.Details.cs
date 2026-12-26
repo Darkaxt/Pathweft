@@ -170,14 +170,19 @@ internal static partial class DownloadsVerification
             await panel.RefreshDownloadDetailsAsync();
             string shownMagnet = panel.OverviewSourceForVerification;
             panel.SelectDetailsTabForVerification(4); // Trackers tab
-            await panel.RefreshDownloadDetailsAsync();
+            // Opening the tab reads the trackers too, and only the newest of overlapping reads fills the table.
+            await WaitUntilAsync(async () =>
+            {
+                await panel.RefreshDownloadDetailsAsync();
+                return panel.DetailsTrackersForVerification.Length > 0;
+            }, TimeSpan.FromSeconds(8));
             var trackerRows = panel.DetailsTrackersForVerification;
             var fallbackRow = new DownloadRow { Gid = "fallback" };
             fallbackRow.Update(new DownloadItem("fallback", "https://user:pass@host.example/", "waiting", 0, 0, 0, 0, outDir, [], "", "", false, ""), "");
             check(shownMagnet.StartsWith("Direct · magnet:?", StringComparison.Ordinal) && !shownMagnet.Contains("pass", StringComparison.Ordinal)
                 && trackerRows.Length > 0 && trackerRows.All(tr => !tr.Uri.Contains("pass", StringComparison.Ordinal))
                 && fallbackRow.Name == "https://host.example/",
-                $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: {shownMagnet}");
+                $"DL-44 Details and table Name hide sign-ins in Overview source, trackers and fallback names: {shownMagnet}; trackers {trackerRows.Length}; name {fallbackRow.Name}");
             await client.RemoveAndDeleteAsync(tGid, deleteFiles: false);
         }
 

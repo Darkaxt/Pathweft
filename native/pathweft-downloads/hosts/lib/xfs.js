@@ -343,17 +343,148 @@ function checkErrors(res, isPremiumFn) {
   if (isPremiumFn(res)) throw pw.error("This file is only available for premium users");
 
   if (/>\s*Expired download session/i.test(html)) {
-    throw pw.retry(60, "Expired download session");
+    throw pw.retry(600, "Expired download session");
   }
   if (res.status === 500 || />\s*This server is in maintenance mode/i.test(html) || />\s*Technical Maintenance\s*</i.test(html)) {
     throw pw.retry(1800, "Server is under maintenance");
   }
   if (isOffline(res)) throw pw.gone();
 
+  if (/>\s*Video is processing now/i.test(html)) throw pw.retry(600, "The video is still being processed");
   if (/>\s*Downloads disabled for this file/i.test(html)) throw pw.error("Downloads disabled for this file");
   if (/>\s*Downloads are disabled for your country/i.test(html)) throw pw.error("Downloads are disabled for your country");
   if (/>\s*File was locked by administrator/i.test(html)) throw pw.error("File was locked by administrator");
   if (/>\s*Couldn't generate direct link/i.test(html)) throw pw.retry(60, "Could not generate direct link");
+
+  if (res.status === 403 || res.status === 416) throw pw.retry(300, `Server error ${res.status}`);
+  if (res.status === 503) throw pw.retry(900, "Server error 503: too many connections");
+}
+
+/** A file server's short answers in place of a page (JDownloader's checkServerErrors). */
+function checkServerErrors(res) {
+  const text = String(res?.text ?? "").trim();
+  if (/^(?:No file|error_nofile|Not Found|No such file)$/i.test(text)) throw pw.retry(1800, "The server does not find the file");
+  if (/^Wrong IP$/i.test(text)) throw pw.retry(7200, "The server says: Wrong IP");
+  if (/^Expired$/i.test(text)) throw pw.retry(7200, "The server says: Expired");
+  if (/^File Not Found$|<h1>404 Not Found<\/h1>/i.test(text)) throw pw.retry(1800, "Server error 404");
+}
+
+/** A page's own words as one short line, or null (HOST-18). Only the row shows them; the log keeps no quote. */
+function plainWords(raw, fileName) {
+  const text = pw.unescape(raw).replace(/"/g, "'").replace(/\s+/g, " ").trim();
+  const bare = words => String(words ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  if (!/\p{L}{2}/u.test(text) || bare(text) === bare(fileName)) return null; // the file's name alone says nothing
+  return text.length > 140 ? text.slice(0, 139).trimEnd() + "\u2026" : text;
+}
+
+/** One linear pass over HTML: skips comments, script/style/template/noscript and hidden subtrees (#512, #527). */
+function pageWords(html, fileName) {
+  const page = String(html ?? "");
+  if (page.length <= 100 && !page.includes("<")) return plainWords(page, fileName);
+  const kinds = [/err/i, /alert/i, /message/i, /notice/i, /over_player_msg/i];
+  const voidTags = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+  const skipTags = /^(?:noscript|template)$/;
+  const found = [null, null, null, null, null];
+  let heading = null, title = null;
+  const stack = [], open = new Map(); // how many of each tag are open
+  // An outer element has the words of those inside it, so one at a time collects for each kind: the walk stays linear.
+  const collecting = new Set(), taken = new Set();
+  let hiddenDepth = 0, skipDepth = 0;
+
+  const finish = frame => {
+    open.set(frame.tag, open.get(frame.tag) - 1);
+    if (collecting.delete(frame)) for (const k of frame.collect) taken.delete(k);
+    if (frame.hidden) hiddenDepth--;
+    if (frame.skip) skipDepth--;
+    if (!frame.buf) return;
+    const words = plainWords(frame.buf, fileName);
+    if (!words) return;
+    for (const k of frame.collect) {
+      if (k === "title") title ??= words;
+      else if (k === "heading") heading ??= words;
+      else found[k] ??= words;
+    }
+  };
+
+  for (let i = 0, n = page.length; i < n; ) {
+    if (page[i] === "<") {
+      if (page.startsWith("<!--", i)) {
+        const end = page.indexOf("-->", i + 4);
+        i = end < 0 ? n : end + 3;
+        continue;
+      }
+      if (page[i + 1] === "/" && /[a-z]/i.test(page[i + 2] ?? "")) {
+        const gt = page.indexOf(">", i + 2);
+        const rawEnd = gt < 0 ? n : gt;
+        const tag = page.slice(i + 2, rawEnd).trim().toLowerCase().split(/\s/)[0];
+        if (open.get(tag)) {
+          for (let last = ""; last !== tag; ) { const frame = stack.pop(); finish(frame); last = frame.tag; }
+        }
+        i = gt < 0 ? n : gt + 1;
+        continue;
+      }
+      if (/[a-z]/i.test(page[i + 1] ?? "")) {
+        let j = i + 1;
+        while (j < n && /[a-z0-9-]/i.test(page[j])) j++;
+        const tag = page.slice(i + 1, j).toLowerCase();
+        const attrStart = j;
+        let quote = "";
+        while (j < n && (quote || page[j] !== ">")) {
+          const ch = page[j++];
+          if (quote) { if (ch === quote) quote = ""; }
+          else if (ch === '"' || ch === "'") quote = ch;
+        }
+        const selfClose = j > attrStart && page[j - 1] === "/";
+        const attrs = page.slice(attrStart, selfClose ? j - 1 : j);
+        i = j < n ? j + 1 : n;
+        if (tag === "script" || tag === "style") { // what is inside is no HTML
+          const close = new RegExp(`</${tag}(?![a-z0-9-])[^>]*>`, "gi");
+          close.lastIndex = i;
+          i = close.exec(page) ? close.lastIndex : n;
+          continue;
+        }
+        if (selfClose || voidTags.test(tag)) continue;
+
+        const isSkip = skipTags.test(tag);
+        const isHidden = /(?<![-\w])hidden(?=\s*=|\s|$)|display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs);
+        const collect = [];
+        if (skipDepth === 0 && !isSkip) {
+          if (tag === "title" && title === null && !taken.has("title")) collect.push("title");
+          else if (hiddenDepth === 0 && !isHidden) {
+            if (/^h[1-6]$/.test(tag) && heading === null && !taken.has("heading")) collect.push("heading");
+            if (tag !== "html" && tag !== "head" && tag !== "body") {
+              const names = [...attrs.matchAll(/\s(?:class|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)]
+                .map(a => a[1] ?? a[2] ?? a[3]).join(" ");
+              if (names) {
+                for (let k = 0; k < kinds.length; k++) if (found[k] === null && !taken.has(k) && kinds[k].test(names)) collect.push(k);
+              }
+            }
+          }
+        }
+        if (isHidden) hiddenDepth++;
+        if (isSkip) skipDepth++;
+        const frame = { tag, hidden: isHidden, skip: isSkip, collect, buf: "" };
+        stack.push(frame);
+        open.set(tag, (open.get(tag) ?? 0) + 1);
+        if (collect.length) { collecting.add(frame); for (const k of collect) taken.add(k); }
+        continue;
+      }
+      const gt = page.indexOf(">", i + 1);
+      i = gt < 0 ? n : gt + 1;
+    } else {
+      const next = page.indexOf("<", i);
+      const end = next < 0 ? n : next;
+      if (skipDepth === 0 && hiddenDepth === 0 && collecting.size) {
+        const chunk = page.slice(i, end).replace(/(?:\s|&nbsp;|&#160;)+/g, " ");
+        for (const f of collecting) {
+          if (f.buf.length < 500 && (chunk !== " " || !f.buf.endsWith(" "))) f.buf += (f.buf && !f.buf.endsWith(" ") ? " " : "") + chunk.slice(0, 500);
+        }
+      }
+      i = end;
+    }
+  }
+  while (stack.length > 0) finish(stack.pop());
+  return found[0] ?? found[1] ?? found[2] ?? found[3] ?? found[4] ?? heading ?? title ?? null;
 }
 
 function isDirectDownloadResponse(res) {
@@ -546,7 +677,9 @@ async function directShared(site, url, password) {
   site.checkErrors(res);
   const played = opts.video ? null : await site.video(res, url, id, true);
   if (played) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, played);
-  throw pw.error(`${opts.name} did not give a download link`);
+  checkServerErrors(res);
+  const words = pageWords(res.text, info.name);
+  throw pw.error(`${opts.name} answered with a page without a download link.${words ? ` It says: "${words}"` : ""}`);
 }
 
 function create(opts) {

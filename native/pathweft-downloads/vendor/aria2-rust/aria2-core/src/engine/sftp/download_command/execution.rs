@@ -17,6 +17,7 @@ use crate::error::{Aria2Error, FatalError, Result};
 use crate::filesystem::disk_writer::{DiskWriter, new_sequential_download_writer};
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig, ThrottledWriter};
 use crate::request::request_group::ActiveConnectionGuard;
+use crate::util::received_speed::ReceivedSpeed;
 use crate::util::rwlock_ext::RwLockRecover;
 
 use aria2_protocol::sftp::connection::SshConnection;
@@ -267,36 +268,12 @@ impl SftpDownloadCommand {
             let (algorithm, expected) = checksum_config
                 .as_ref()
                 .expect("complete local checksum candidate has a checksum");
-            let checksum = Checksum::from_type_and_value(algorithm, expected)?;
-            if crate::checksum::check_integrity::man::enqueue_file_checksum_for_group(
-                &crate::checksum::check_integrity::man::shared(),
-                std::sync::Arc::clone(&self.group),
-                &self.output_path,
-                total_length,
-                checksum,
-            )
-            .await?
+            if self
+                .verify_or_reset_complete_local_candidate(total_length, algorithm, expected)
+                .await?
             {
-                self.group.recover().set_checksum_verified(true);
-                self.group.recover().set_completed_length(total_length);
-                self.group.recover_mut().complete()?;
-                self.complete_checkpoint().await;
-                info!(
-                    path = %self.output_path.display(),
-                    size = total_length,
-                    "SFTP target already matches remote size and checksum"
-                );
                 let _ = conn.disconnect().await;
                 return Ok(());
-            }
-
-            warn!(
-                path = %self.output_path.display(),
-                "SFTP target checksum mismatch; restarting from byte zero"
-            );
-            self.completed_bytes = 0;
-            if let Some(checkpoint) = self.checkpoint.as_mut() {
-                checkpoint.update(0, true).await;
             }
         }
 
@@ -363,9 +340,7 @@ impl SftpDownloadCommand {
         // -----------------------------------------------------------------
         // Phase 6: Main Download Loop (Chunked Read + Write)
         // -----------------------------------------------------------------
-        let start_time = Instant::now();
-        let mut last_speed_update = Instant::now();
-        let mut last_completed: u64 = 0;
+        let mut speed = ReceivedSpeed::new(self.completed_bytes, Instant::now());
         info!("[SFTP-CMD] Starting transfer loop: {} bytes", total_length);
 
         loop {
@@ -458,17 +433,8 @@ impl SftpDownloadCommand {
             }
 
             // Update download speed in RequestGroup.
-            {
-                let g = self.group.recover();
-                // Periodic speed calculation (every ~500ms)
-                let elapsed = last_speed_update.elapsed();
-                if elapsed.as_millis() >= constants::SFTP_SPEED_UPDATE_INTERVAL_MS as u128 {
-                    let delta = self.completed_bytes - last_completed;
-                    let speed = (delta as f64 / elapsed.as_secs_f64()) as u64;
-                    g.update_speed(speed, 0);
-                    last_speed_update = Instant::now();
-                    last_completed = self.completed_bytes;
-                }
+            if let Some(sample) = speed.sample(self.completed_bytes, Instant::now()) {
+                self.group.recover().update_speed(sample, 0);
             }
         }
 
@@ -556,14 +522,9 @@ impl SftpDownloadCommand {
         self.complete_checkpoint().await;
 
         // Calculate final statistics
-        let final_speed = {
-            let elapsed = start_time.elapsed().as_secs_f64();
-            if elapsed > 0.0 {
-                (self.completed_bytes as f64 / elapsed) as u64
-            } else {
-                0
-            }
-        };
+        let final_speed = speed
+            .average(self.completed_bytes, Instant::now())
+            .unwrap_or(0);
 
         // Mark RequestGroup as complete
         {
@@ -583,5 +544,49 @@ impl SftpDownloadCommand {
         );
 
         Ok(())
+    }
+
+    pub(super) async fn verify_or_reset_complete_local_candidate(
+        &mut self,
+        total_length: u64,
+        algorithm: &str,
+        expected: &str,
+    ) -> Result<bool> {
+        let checksum = Checksum::from_type_and_value(algorithm, expected)?;
+        if crate::checksum::check_integrity::man::enqueue_file_checksum_for_group(
+            &crate::checksum::check_integrity::man::shared(),
+            std::sync::Arc::clone(&self.group),
+            &self.output_path,
+            total_length,
+            checksum,
+        )
+        .await?
+        {
+            self.group.recover().set_checksum_verified(true);
+            self.group.recover().set_completed_length(total_length);
+            self.group.recover_mut().complete()?;
+            self.complete_checkpoint().await;
+            info!(
+                path = %self.output_path.display(),
+                size = total_length,
+                "SFTP target already matches remote size and checksum"
+            );
+            return Ok(true);
+        }
+
+        warn!(
+            path = %self.output_path.display(),
+            "SFTP target checksum mismatch; restarting from byte zero"
+        );
+        self.completed_bytes = 0;
+        if let Some(checkpoint) = self.checkpoint.as_mut() {
+            checkpoint.update(0, true).await;
+        }
+        {
+            let group = self.group.recover();
+            group.update_progress(0);
+            group.invalidate_speed_sample();
+        }
+        Ok(false)
     }
 }
