@@ -413,7 +413,7 @@ internal sealed partial class PerformancePanel
             if (hasConn)
                 ovConnections.Text = detail.IsTorrent ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)" : detail.Connections.ToString(CultureInfo.InvariantCulture);
 
-            string source = row.Item.From?.Link is { Length: > 0 } page ? page : LinkForDownload(detail) ?? "";
+            string source = DownloadSource.Shown(row.Item.From?.Link is { Length: > 0 } page ? page : LinkForDownload(detail) ?? "");
             ovSourceRow.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ovSource.Text = source;
 
@@ -460,8 +460,9 @@ internal sealed partial class PerformancePanel
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var t in trackers)
             {
-                seen.Add(t.Uri);
-                if (!byKey.TryGetValue(t.Uri, out var tr)) { tr = new DownloadTrackerRow { Uri = t.Uri }; detailsTrackerRows.Add(tr); byKey[t.Uri] = tr; }
+                string uri = DownloadSource.Shown(t.Uri);
+                seen.Add(uri);
+                if (!byKey.TryGetValue(uri, out var tr)) { tr = new DownloadTrackerRow { Uri = uri }; detailsTrackerRows.Add(tr); byKey[uri] = tr; }
                 tr.Status = t.Status;
                 tr.LastAnswer = t.LastAnswer;
                 tr.SeedsText = t.Seeders?.ToString(CultureInfo.InvariantCulture) ?? "—";
@@ -477,7 +478,7 @@ internal sealed partial class PerformancePanel
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in servers)
             {
-                string addr = string.IsNullOrEmpty(s.CurrentUri) ? s.Uri : s.CurrentUri;
+                string addr = DownloadSource.Shown(string.IsNullOrEmpty(s.CurrentUri) ? s.Uri : s.CurrentUri);
                 seen.Add(addr);
                 if (!byKey.TryGetValue(addr, out var sr)) { sr = new DownloadServerRow { Address = addr }; detailsServerRows.Add(sr); byKey[addr] = sr; }
                 sr.SpeedText = s.DownloadSpeed > 0 ? FmtSpeed(s.DownloadSpeed) : "";
@@ -501,9 +502,12 @@ internal sealed partial class PerformancePanel
     internal async Task<string> ResumeForVerification(bool all) { await RunDownloadsCommandAsync(all ? ResumeAllDownloadsAsync : ResumeSelectedAsync); return downloadsActionStatus.Text; }
     internal int ActiveDetailsTabForVerification => (int)activeDetailsTab;
     internal void SelectDetailsTabForVerification(int index) => SelectDetailsTab((DetailsTab)index);
+    internal void OpenDetailsForVerification() { downloadsDetailsOpen = true; UpdateDetailsVisibility(); }
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }
     internal string OverviewStateForVerification => ovState.Text;
     internal string OverviewFolderForVerification => ovFolder.Text;
     internal string OverviewSourceForVerification => ovSource.Text;
+    internal DownloadTrackerRow[] DetailsTrackersForVerification => [.. detailsTrackerRows];
+    internal DownloadServerRow[] DetailsServersForVerification => [.. detailsServerRows];
 #endif
 }

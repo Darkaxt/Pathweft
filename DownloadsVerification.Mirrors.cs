@@ -95,7 +95,13 @@ internal static partial class DownloadsVerification
         check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
             && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
             $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
-        check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" } && DownloadSource.Of("not an address") == null, "DL-44 a sign-in inside an address is not shown");
+        check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" }
+            && DownloadSource.Of("not an address") == null
+            && DownloadSource.Shown("https://name:secret@host.example/") == "https://host.example/"
+            && !DownloadSource.Shown("magnet:?xt=urn:btih:0123456789abcdef&tr=https%3A%2F%2Fname%3Asecret%40tracker.example%2Fannounce").Contains("secret", StringComparison.Ordinal)
+            && DownloadSource.Shown("https://name:secret@tracker.example/announce?next=https%3A%2F%2Fuser%3Apass%40other.example%2Fann") is var cleanTracker
+            && !cleanTracker.Contains("secret", StringComparison.Ordinal) && !cleanTracker.Contains("pass", StringComparison.Ordinal),
+            "DL-44 a sign-in inside an address or its query is not shown");
         var window = new Window { Width = 1500, Height = 620 };
         HiddenTrialPresentation.Prepare(window);
         var shownPage = (FrameworkElement)list.Parent; (shownPage.Parent as Panel)?.Children.Remove(shownPage);

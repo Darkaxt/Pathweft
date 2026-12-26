@@ -66,7 +66,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
         else if (!string.IsNullOrEmpty(note))
             status = string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
 
-        Name = item.Name;
+        Name = DownloadSource.Shown(item.Name);
         SourceText = item.From?.Text ?? "";
         SourceTip = item.From?.Tip;
         Folder = item.Dir;
