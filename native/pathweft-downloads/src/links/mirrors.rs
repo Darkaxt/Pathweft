@@ -266,7 +266,7 @@ impl Store {
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size(h.size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            !h.rejected_page && h.key == key && matches_size(h.size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -275,6 +275,9 @@ impl Store {
             let gid = d["gid"].as_str()?;
             let path = d["files"][0]["path"].as_str()?;
             let handed = self.downloads.get(gid);
+            if handed.is_some_and(|h| h.rejected_page || d["status"] == "complete" && h.not_the_file(total(d))) {
+                return None;
+            }
             let there = match handed {
                 Some(h) if !h.key.is_empty() => h.key == key,
                 _ => key_of(path) == key,
@@ -341,7 +344,7 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
                         first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
@@ -382,7 +385,7 @@ impl Links {
             (Some(to), Some(_), Some((dir, name))) => {
                 let Some(_reservation) = self.reserve_replacement(&id) else { return Some(id.clone()) };
                 let options = self.kept_options(&id).await;
-                Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, Some(to), false).await.unwrap_or_else(|e| {
+                Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, super::replacement::Next::Mirror(to)).await.unwrap_or_else(|e| {
                     tracing::warn!("{e}");
                     id.clone()
                 }))
@@ -447,7 +450,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

@@ -170,6 +170,8 @@ struct Handed {
     refreshed: bool,
     #[serde(default)]
     had: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rejected_page: bool,
     #[serde(default)]
     mirrors: Mirrors,
     /// Where its file was meant to go, for comparing; empty when the site gave no name (DL-38).
@@ -862,7 +864,7 @@ mod tests {
     #[test]
     fn the_store_keeps_no_password() {
         let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, mirrors: Mirrors::default(), key: String::new(), size: 0, at: 0, password: Some("secret".into()) };
+        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, rejected_page: false, mirrors: Mirrors::default(), key: String::new(), size: 0, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1 }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();

@@ -3,6 +3,7 @@
 
 use super::mirrors::{CAPTCHA, Mirror, WAIT, address_failed, folder_and_name, site_name};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, key_of, now, options, path_key, plain_error};
+use super::replacement::Next;
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, Refusal};
@@ -254,7 +255,7 @@ impl Links {
         let handed = self.store().downloads.get(gid).cloned();
         if handed.is_some() {
             let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
-            return self.back_to_waiting(gid, done(&status), &dir, &name, o, None, true).await;
+            return self.back_to_waiting(gid, done(&status), &dir, &name, o, Next::Restart).await;
         }
 
         let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -310,26 +311,6 @@ impl Links {
         Ok(new_gid)
     }
 
-    /// A download asks for its new link as a waiting row again, where a wait, a CAPTCHA (HOST-04, HOST-05) or an error is shown,
-    /// and goes on with the file it has: at the same address, or at another of its mirrors. Gives the row's id.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn back_to_waiting(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>, restart: bool) -> Result<String, String> {
-        let id = super::new_id();
-        self.store().replace_handed(gid, |mut h| {
-            let mirror = if restart && h.mirrors.several() {
-                h.mirrors.restart();
-                Some(0)
-            } else { mirror };
-            Job::replacement(id.clone(), h, had, dir, name, options, mirror)
-        }, |s| crate::modules::write_json_atomic(&self.dir.join("links.json"), s))?;
-        self.programs.moved(gid, &id);
-        let _ = self.rpc.remove_download_result(gid).await;
-        self.share_owned();
-        let _ = self.rpc.save_session().await;
-        self.wake.notify_one();
-        Ok(id)
-    }
-
     /// What was set for this download alone.
     pub(super) async fn kept_options(&self, gid: &str) -> Map<String, Value> {
         let own = self.rpc.get_option(gid).await.unwrap_or_default();
@@ -354,7 +335,7 @@ impl Links {
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
         }
         self.programs.moved(&job.id, &gid);
         self.share_owned();
@@ -599,7 +580,8 @@ impl Links {
             let gid = d["gid"].as_str().unwrap_or("");
             let Some(_reservation) = self.reserve_replacement(gid) else { continue };
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
-            if h.not_the_file(done(d)) && self.next_address(d, h, "sent something else in place of the file").await {
+            if h.not_the_file(done(d)) {
+                self.next_address(d, h, "sent something else in place of the file").await;
                 continue;
             }
             if let Some(h) = self.store().downloads.get_mut(gid) { h.settle(); }
@@ -628,7 +610,7 @@ impl Links {
             let (dir, name) = (dir.as_path(), name.as_str());
             if may_ask(&h.source) || h.mirrors.several() {
                 let options = self.kept_options(gid).await;
-                if let Err(e) = self.back_to_waiting(gid, had, dir, name, options, None, false).await {
+                if let Err(e) = self.back_to_waiting(gid, had, dir, name, options, Next::Refresh).await {
                     tracing::warn!("{e}");
                 }
                 continue;
@@ -665,31 +647,27 @@ impl Links {
         }
     }
 
-    /// DL-36: the address this download was fetched from is done with; the next of its mirrors goes on. False when none is left.
-    async fn next_address(&self, d: &Value, mut h: Handed, said: &str) -> bool {
+    /// DL-36: the address in use is done with; the next mirror goes on, or the row fails.
+    async fn next_address(&self, d: &Value, mut h: Handed, said: &str) {
         let gid = d["gid"].as_str().unwrap_or("");
+        let bad_page = d["status"] == "complete";
         h.mirrors.ended(format!("{}: {said}", site_name(&h.source)));
         let next = h.mirrors.next(now());
-        // Written down before it is asked: a crash does not try one twice.
         if let Some(kept) = self.store().downloads.get_mut(gid) {
-            kept.mirrors = h.mirrors.clone();
-            if next.is_none() {
-                kept.note = h.mirrors.words();
+            kept.mirrors = h.mirrors;
+            if next.is_none() && !bad_page {
+                kept.note = kept.mirrors.words();
                 kept.settle();
             }
         }
-        let _ = self.save();
-        let (Some(to), Some((dir, name))) = (next, folder_and_name(d)) else { return false };
-        let had = if d["status"] == "complete" {
-            let _ = std::fs::remove_file(dir.join(&name));
-            0
-        } else {
-            done(d)
+        let mode = if bad_page { Next::BadPage(next) } else if let Some(to) = next { Next::Mirror(to) } else {
+            let _ = self.save();
+            return;
         };
+        let Some((dir, name)) = folder_and_name(d) else { return };
         let options = self.kept_options(gid).await;
-        match self.back_to_waiting(gid, had, &dir, &name, options, Some(to), false).await {
-            Ok(_) => true,
-            Err(e) => { tracing::warn!("{e}"); false }
+        if let Err(e) = self.back_to_waiting(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, mode).await {
+            tracing::warn!("{e}");
         }
     }
 
@@ -764,7 +742,7 @@ impl Handed {
     }
 
     pub(super) fn settled(&self) -> bool {
-        self.refreshed && self.had == u64::MAX
+        self.rejected_page || self.refreshed && self.had == u64::MAX
     }
 }
 
@@ -856,10 +834,10 @@ mod tests {
         let mut store = Store::default();
         let old: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/file" } })).unwrap();
         store.downloads.insert("old".into(), old);
-        assert!(store.replace_handed("old", |_| a_job(), |_| Err("write failed".into())).is_err());
+        assert!(store.replace_handed("old", false, |_| a_job(), |_| Err("write failed".into())).is_err());
         assert!(store.jobs.is_empty() && store.downloads.contains_key("old"));
-        store.replace_handed("old", |_| a_job(), |_| Ok(())).unwrap();
-        assert!(store.replace_handed("old", |_| panic!("second replacement"), |_| Ok(())).is_err());
+        store.replace_handed("old", false, |_| a_job(), |_| Ok(())).unwrap();
+        assert!(store.replace_handed("old", false, |_| panic!("second replacement"), |_| Ok(())).is_err());
         assert_eq!(store.jobs.len(), 1);
     }
 
@@ -905,7 +883,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());
