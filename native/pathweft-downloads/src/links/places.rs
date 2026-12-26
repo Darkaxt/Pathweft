@@ -265,11 +265,13 @@ mod tests {
         // Admit g1 and g2; g3 waits.
         permits.grant(g1);
         permits.grant(g2);
-        assert_eq!(man.fill_from_reserver().len(), 2);
+        let started = man.fill_from_reserver();
+        assert_eq!(started.len(), 2);
         assert_eq!(man.active_count(), 2);
 
         // When g1 finishes, a promotion pass without a new permit must NOT start g3.
-        man.remove_group(g1).unwrap();
+        let ended = started[0].read().unwrap().create_download_result();
+        assert!(man.demote_group(g1, ended));
         assert_eq!(man.active_count(), 1);
         assert!(man.fill_from_reserver().is_empty(), "finished row must not be replaced without a decision");
         assert_eq!(man.get_waiting_groups().len(), 1);

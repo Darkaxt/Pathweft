@@ -505,6 +505,21 @@ fn or_said<T, E: std::fmt::Display>(outcome: Result<T, E>) -> Option<T> {
     outcome.map_err(|e| eprintln!("{e}")).ok()
 }
 
+/// Starts the engine. By speed (DL-48) its permits are on from the first moment, so the number never admits anything.
+fn start_engine(cli: CliArgs, by_speed: bool, downloads_dir: &Path) -> (Arc<aria2_core::request::request_group_man::StartPermits>, tokio::task::JoinHandle<i32>) {
+    links::filter_session(downloads_dir);
+    let mut app = App::new();
+    let permits = app.start_permits();
+    if by_speed {
+        permits.enable();
+    }
+    (permits, tokio::spawn(async move { app.run(cli).await }))
+}
+
+fn first_state(refused: BTreeMap<String, String>, sched: &schedule::ScheduleState, s: &Settings) -> ServiceState {
+    ServiceState { restart: Vec::new(), refused, schedule_on: sched.on, schedule_until: sched.until.clone(), proxy_warning: s.proxy_engine_warning() }
+}
+
 async fn run_service(profile: PathBuf) -> i32 {
     let downloads_dir = profile.join("downloads");
     if !is_downloads_enabled(&downloads_dir) {
@@ -537,13 +552,7 @@ async fn run_service(profile: PathBuf) -> i32 {
 
     let Some(cli) = engine_arguments(&mut initial_settings, &mut initial_refused, port, &secret, &downloads_dir, initial_proxy_pw.as_deref(), &initial_sched) else { return 1 };
 
-    let shared_state = Arc::new(RwLock::new(ServiceState {
-        restart: Vec::new(),
-        refused: initial_refused,
-        schedule_on: initial_sched.on,
-        schedule_until: initial_sched.until.clone(),
-        proxy_warning: initial_settings.proxy_engine_warning(),
-    }));
+    let shared_state = Arc::new(RwLock::new(first_state(initial_refused, &initial_sched, &initial_settings)));
 
     let Some(rpc) = or_said(RpcClient::new(port, &secret)) else { return 1 };
 
@@ -554,13 +563,7 @@ async fn run_service(profile: PathBuf) -> i32 {
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    links::filter_session(&downloads_dir);
-    let mut app = App::new();
-    let permits = app.start_permits();
-    if initial_settings.concurrent_below_kbps > 0 {
-        permits.enable();
-    }
-    let engine_handle = tokio::spawn(async move { app.run(cli).await });
+    let (permits, engine_handle) = start_engine(cli, initial_settings.concurrent_below_kbps > 0, &downloads_dir);
 
     if !wait_for_rpc_ready(&rpc, &engine_handle).await {
         let _ = shutdown_tx.send(true);
