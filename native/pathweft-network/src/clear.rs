@@ -66,6 +66,11 @@ fn up(t: i64, step: i64) -> i64 {
     -(-t).div_euclid(step) * step
 }
 
+fn fine_trimmed(conn: &Connection) -> Result<bool, String> {
+    Ok(conn.query_row("SELECT value FROM meta WHERE key = 'deleted_through'", [], |r| r.get::<_, String>(0))
+        .optional().map_err(sql)?.is_some_and(|v| v != "0"))
+}
+
 /// The period that can be removed exactly: `start` moves back and `end` on to
 /// the borders of the finest tier that still holds them.
 fn aligned(conn: &Connection, start: i64, end: i64, now: i64, ret: &Retention) -> Result<(i64, i64), String> {
@@ -74,16 +79,19 @@ fn aligned(conn: &Connection, start: i64, end: i64, now: i64, ret: &Retention) -
         return Err("end must be after start".into());
     }
     let minutes = one(conn, "SELECT MIN(t) FROM minute")?.map_or(i64::MAX, |m| m.max(now - ret.minute_hours * 3600));
-    let hours = one(conn, "SELECT MIN(t) FROM hour")?.unwrap_or(i64::MAX);
     let days = one(conn, "SELECT MIN(t) FROM day")?.unwrap_or(i64::MAX);
+    let fine = one(conn, "SELECT MIN(t) FROM fine")?.unwrap_or(i64::MAX);
+    let trimmed = fine_trimmed(conn)?;
     let mut keys = LocalDays::default();
     let mut border = |t: i64, on: bool| {
-        if t >= minutes {
+        // Daily host and adapter totals cannot be split once their detail is gone.
+        let inside = if on { t - 1 } else { t };
+        let midnight = day_start(t);
+        let detail_from = if on { start.max(midnight) } else { t }.div_euclid(60) * 60;
+        if inside >= minutes && detail_from >= minutes.div_euclid(60) * 60 && (!trimmed || detail_from >= fine) {
             if on { up(t, 60) } else { t.div_euclid(60) * 60 }
-        } else if t >= hours {
-            if on { up(t, 3600) } else { t.div_euclid(3600) * 3600 }
-        } else if keys.day(t) >= days {
-            if on && day_start(t) != t { next_day(t) } else { day_start(t) }
+        } else if keys.day(inside) >= days {
+            if on && midnight != t { next_day(t) } else { midnight }
         } else if on && month_start(t) != t {
             next_month(t)
         } else {
@@ -129,8 +137,7 @@ fn subtract(conn: &Connection, tier: &str, less: &Cells) -> Result<(), String> {
 }
 
 /// The totals, hosts, events and gaps of the period, in one transaction.
-fn totals(conn: &Connection, (s, e): (i64, i64), app: Option<i64>) -> Result<Job, String> {
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(sql)?;
+fn totals(tx: Transaction<'_>, (s, e): (i64, i64), app: Option<i64>) -> Result<Job, String> {
     let job = Job { start: s, end: e, app, through: one(&tx, "SELECT MAX(id) FROM fine")?.unwrap_or(0) };
     let of = |a: &str| job.app.map_or(String::new(), |id| format!(" AND {a}app = {id}"));
     let app = of("");
@@ -176,7 +183,7 @@ fn totals(conn: &Connection, (s, e): (i64, i64), app: Option<i64>) -> Result<Job
 
     // Hosts of a day that is partly inside: known per second for the fine days, else the day's go.
     let fine_from = one(&tx, "SELECT MIN(t) FROM fine")?;
-    let trimmed = tx.query_row("SELECT value FROM meta WHERE key = 'deleted_through'", [], |r| r.get::<_, String>(0)).optional().map_err(sql)?.is_some_and(|v| v != "0");
+    let trimmed = fine_trimmed(&tx)?;
     for d in &part_days {
         let (lo, hi, key) = (s.max(*d), e.min(next_day(*d)), days.day(*d));
         if trimmed && fine_from.is_none_or(|f| f > lo) {
@@ -292,11 +299,17 @@ fn shrink(conn: &Connection) -> Result<(), String> {
 /// `clear(start, end, app?)`. `background`: the per-second rows go on a thread of their own.
 pub fn start(conn: Connection, req: &Value, now: i64, ret: &Retention, background: bool) -> Result<Value, String> {
     let (s, e) = times(req)?;
-    if conn.query_row("SELECT 1 FROM meta WHERE key = ?1", [PENDING], |_| Ok(())).optional().map_err(sql)?.is_some() {
+    let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(sql)?;
+    if tx.query_row("SELECT 1 FROM meta WHERE key = ?1", [PENDING], |_| Ok(())).optional().map_err(sql)?.is_some() {
         return Err("history is still being cleared; try again in a moment".into());
     }
-    let (s, e) = aligned(&conn, s, e, now, ret)?;
-    let job = totals(&conn, (s, e), req.get("app").and_then(Value::as_i64))?;
+    let (s, e) = aligned(&tx, s, e, now, ret)?;
+    if req.get("confirmed").and_then(Value::as_bool) == Some(true)
+        && (req["start"].as_i64() != Some(s) || req["end"].as_i64() != Some(e))
+    {
+        return Err("The clearable period has changed. Preview the period again before clearing.".into());
+    }
+    let job = totals(tx, (s, e), req.get("app").and_then(Value::as_i64))?;
     let answer = json!({"start": s, "end": e, "app": job.app});
     let finish = move || {
         let r = rows(&conn, &job, Duration::from_millis(if background { 20 } else { 0 }));
@@ -458,11 +471,39 @@ mod tests {
     }
 
     #[test]
+    fn trimmed_hours_clear_only_after_confirming_the_whole_day() {
+        let mut f = fixture("trimmed-hours");
+        let (a, now) = (f.a, f.now);
+        let d = day_start(now - 30 * 86_400);
+        let key = LocalDays::default().day(d);
+        f.write(&[(d - 3600, a, 3), (d + 7200, a, 5), (d + 10_800, a, 7), (now - 60, a, 11)]);
+        for tier in ["fine", "minute"] {
+            f.store.conn.execute(&format!("DELETE FROM {tier} WHERE t < ?1"), [day_start(now)]).unwrap();
+        }
+        f.store.conn.execute("INSERT OR REPLACE INTO meta VALUES('deleted_through', '3')", []).unwrap();
+        f.store.conn.execute("INSERT INTO adapters_day(t, luid, alias, class, rx, tx) VALUES(?1, 1, 'sample', 'physical', 12, 0), (?2, 1, 'sample', 'physical', 11, 0)", [key, LocalDays::default().day(now)]).unwrap();
+        let raw = json!({"start": d + 7200, "end": d + 10_800, "confirmed": true});
+        let p = period(&f.store.conn, &raw, now, &Retention::default()).unwrap();
+        assert_eq!((p["start"].as_i64(), p["end"].as_i64()), (Some(d), Some(next_day(d))));
+        assert!(start(open_write(&f.path).unwrap(), &raw, now, &Retention::default(), false).is_err());
+        assert_eq!(f.sum("day_hosts", a), 26);
+        f.clear(json!({"start": p["start"], "end": p["end"], "confirmed": true}));
+        for tier in ["hour", "day", "month", "day_hosts"] {
+            assert_eq!(f.sum(tier, a), 14, "{tier}");
+        }
+        for tier in ["fine", "minute"] {
+            assert_eq!(f.sum(tier, a), 11, "{tier}");
+        }
+        assert_eq!(f.count("SELECT SUM(rx) FROM adapters_day"), 11);
+    }
+
+    #[test]
     fn an_interrupted_run_is_finished_at_the_next_start() {
         let mut f = fixture("resume");
         let (a, now) = (f.a, f.now);
         f.write(&[(now - 7200, a, 3), (now - 60, a, 10)]);
-        totals(&f.store.conn, ((now - 3600) / 60 * 60, up(now, 60)), None).unwrap();
+        let tx = Transaction::new_unchecked(&f.store.conn, TransactionBehavior::Immediate).unwrap();
+        totals(tx, ((now - 3600) / 60 * 60, up(now, 60)), None).unwrap();
         // Recorded between the two steps: it stays.
         f.write(&[(now - 3, a, 100)]);
         assert_eq!((f.sum("hour", a), f.sum("fine", a)), (103, 113));

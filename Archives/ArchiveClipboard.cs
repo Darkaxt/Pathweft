@@ -103,13 +103,14 @@ public partial class MainWindow
     // Archive items copied here: Pathweft panes paste them from the archive itself; another app
     // (Explorer, a chat window) gets real files, extracted when it first asks, as a Transfers job.
     (List<string> Paths, uint Sequence)? pendingArchiveExport;
+    (uint Sequence, ArchiveHitSnapshot[] Hits) pendingArchiveHitExport;
     bool renderingArchiveFiles;
     const int WM_RENDERFORMAT = 0x0305, WM_RENDERALLFORMATS = 0x0306, WM_DESTROYCLIPBOARD = 0x0307;
     IntPtr ClipboardRender(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message == WM_DESTROYCLIPBOARD) pendingArchiveExport = null;
+        if (message == WM_DESTROYCLIPBOARD) { pendingArchiveExport = null; pendingArchiveHitExport = default; }
         // closing: no files are extracted on the way out; Pathweft's own format stays on the clipboard
-        else if (message == WM_RENDERALLFORMATS) { pendingArchiveExport = null; handled = true; }
+        else if (message == WM_RENDERALLFORMATS) { pendingArchiveExport = null; pendingArchiveHitExport = default; handled = true; }
         else if (message == WM_RENDERFORMAT && (int)wParam == 15) { handled = true; RenderArchiveFiles(); }
         return IntPtr.Zero;
     }
@@ -137,7 +138,8 @@ public partial class MainWindow
         renderingArchiveFiles = true;
         try
         {
-            if (ExportArchiveItems(export.Paths, "clipboard export") is not { } lease) return;
+            var hits = pendingArchiveHitExport.Sequence == export.Sequence ? pendingArchiveHitExport.Hits : null;
+            if (ExportArchiveItems(export.Paths, "clipboard export", hits) is not { } lease) return;
             byte[] drop = DropFiles(export.Paths.Select(p => Path.Combine(lease.Directory, "data", Path.GetFileName(p.TrimEnd('\\')))).ToArray());
             IntPtr handle = GlobalAlloc(0x42, (nuint)drop.Length);
             if (handle == IntPtr.Zero) return;
@@ -156,14 +158,14 @@ public partial class MainWindow
     }
     /// Archive items given to another app (clipboard, drag out): extracted into a working copy by a Transfers
     /// job, the same as any copy, while the asking app waits. Null when cancelled or failed (the job says why).
-    internal ArchiveContent.Lease ExportArchiveItems(IReadOnlyList<string> paths, string purpose)
+    internal ArchiveContent.Lease ExportArchiveItems(IReadOnlyList<string> paths, string purpose, ArchiveHitSnapshot[] hits = null)
     {
         string directory = null; bool sealedCopy = false;
         try
         {
             if (!ArchivePasswords(paths)) return null;
             string id = ArchiveContent.Reserve(out directory);
-            var job = Submit(paths.ToList(), Path.Combine(directory, "data"), move: false, ask: false, journal: false);
+            var job = SubmitWithArchiveHits(paths.ToList(), Path.Combine(directory, "data"), false, hits, ask: false, journal: false);
             if (job == null) return null;
             var frame = new System.Windows.Threading.DispatcherFrame();
             job.Completion.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);

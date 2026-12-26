@@ -14,6 +14,32 @@ internal static class CaptchaQuiet
     static readonly HashSet<string> forUser = new(StringComparer.Ordinal), answered = new(StringComparer.Ordinal);
     static CaptchaAsk current;
     static IDisposable run;
+    static object runIdentity;
+    static readonly HashSet<Window> owners = [];
+    static long ownerGeneration, requestNumber, lastApplied;
+
+    internal static void Attach(Window window)
+    {
+        if (!owners.Add(window)) return;
+        window.Closed += Closed;
+        void Closed(object sender, EventArgs e)
+        {
+            window.Closed -= Closed;
+            if (!owners.Remove(window) || owners.Count != 0) return;
+            ownerGeneration++;
+            Stop();
+            forUser.Clear(); answered.Clear();
+        }
+    }
+
+    internal static async Task<CaptchaAsk[]> ReadForUserAsync(DownloadsClient client)
+    {
+        long generation = ownerGeneration, request = ++requestNumber;
+        var asks = await client.CaptchasAsync();
+        if (generation != ownerGeneration || request < lastApplied || asks == null) return null;
+        lastApplied = request;
+        return ForUser(client, asks);
+    }
 
     /// A check has ended: the next one may start, or one waits for the user now.
     internal static event Action Changed;
@@ -37,22 +63,34 @@ internal static class CaptchaQuiet
     static void Start(DownloadsClient client, CaptchaAsk ask)
     {
         current = ask;
-        void ToUser() { if (current?.Id != ask.Id) return; forUser.Add(ask.Id); Stop(); Changed?.Invoke(); }
+        var identity = runIdentity = new object();
+        bool IsCurrent() => ReferenceEquals(identity, runIdentity);
+        void ToUser()
+        {
+            if (!IsCurrent()) return;
+            forUser.Add(ask.Id); Stop(); Changed?.Invoke();
+        }
         async void Answer(string token)
         {
-            if (current?.Id != ask.Id || !answered.Add(ask.Id)) return;
-            try { await client.AnswerCaptchaAsync(ask.Id, token); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { answered.Remove(ask.Id); ToUser(); return; }
-            if (current?.Id == ask.Id) Stop();
+            if (!IsCurrent() || !answered.Add(ask.Id)) return;
+            bool accepted = false;
+            try { accepted = await client.AnswerCaptchaAsync(ask.Id, token); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Text.Json.JsonException) { }
+            if (!IsCurrent()) return;
+            if (!accepted) { answered.Remove(ask.Id); ToUser(); return; }
+            Stop();
             Changed?.Invoke();
         }
+        IDisposable started;
 #if DEBUG
-        if (StartForVerification != null) { run = StartForVerification(ask, Answer, ToUser); return; }
+        if (StartForVerification != null) started = StartForVerification(ask, Answer, ToUser);
+        else
 #endif
-        run = new Check(ask, Answer, ToUser);
+        started = new Check(ask, Answer, ToUser);
+        if (IsCurrent()) run = started; else started?.Dispose();
     }
 
-    internal static void Stop() { var ended = run; run = null; current = null; ended?.Dispose(); }
+    internal static void Stop() { var ended = run; run = null; current = null; runIdentity = null; ended?.Dispose(); }
 
 #if DEBUG
     internal static Func<CaptchaAsk, Action<string>, Action, IDisposable> StartForVerification;

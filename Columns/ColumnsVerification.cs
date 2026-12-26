@@ -166,6 +166,19 @@ public partial class MainWindow
         menu = new ContextMenu(); Left.FillHeaderMenu(menu);
         check(Left.ColumnKind == ColumnCatalog.Space && Left.CopyColumns.FirstOrDefault() == "Space used" && menu.Items.OfType<MenuItem>().Any(i => (string)i.Header == "Hashes"),
               "COLS-04: the space analyzer offers the column menu, Space used first for Copy details");
+        // COLS-10: its own four columns fit and stay too, and leave the folder view's widths alone.
+        var widths = new Dictionary<string, double>(Settings.ColumnWidths);
+        GridViewColumn Own(string caption) => ((GridView)Left.List.View).Columns.Single(c => c.Header as string == caption);
+        Left.NameFills = true; await Settle();
+        double filled = Own("Name").ActualWidth;
+        Own("Name").Width = double.NaN; Own("Status").Width = double.NaN; await Settle();
+        double fitted = Own("Name").ActualWidth, status = Own("Status").ActualWidth;
+        await Left.ToggleSpaceAsync(); await Settle(); await Left.ToggleSpaceAsync(); await Left.SpaceCompletion; await Settle();
+        bool kept = !Left.NameFills && Own("Name").ActualWidth == fitted && Own("Status").ActualWidth == status;
+        Left.NameFills = true; await Settle();
+        check(kept && fitted < filled && Own("Name").ActualWidth > fitted && Settings.ColumnWidths.GetValueOrDefault("Name") == widths.GetValueOrDefault("Name"),
+              $"COLS-10: the space analyzer keeps a fitted Name and Status until Name fills the pane again ({filled:0}, {fitted:0}, {status:0}, {Own("Name").ActualWidth:0})");
+        Settings.ColumnWidths.Clear(); foreach (var (key, width) in widths) Settings.ColumnWidths[key] = width;
         await Left.ToggleSpaceAsync(); await Settle();
 
         // ---- TABS-08 ----

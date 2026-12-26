@@ -24,8 +24,8 @@ public partial class PaneView
     void ShowArchiveToggle()
     {
         if (MatchArchives == null) return;
-        // while it is on it stays reachable, also after the last drive was switched off
-        MatchArchives.Visibility = ArchiveIndexing.HasScopes || MatchArchives.IsChecked != false ? Visibility.Visible : Visibility.Collapsed;
+        // Hidden, it keeps what was chosen or restored from a saved search for a service that can do it (ARCS-08).
+        MatchArchives.Visibility = ArchiveIndexing.Offered(MatchArchives.IsChecked != false) ? Visibility.Visible : Visibility.Collapsed;
         string state = MatchArchives.IsChecked switch { false => "Files only", true => "Files and what is inside archives", null => "Only what is inside archives" };
         MatchArchives.ToolTip = "Search inside archives: " + state;
         System.Windows.Automation.AutomationProperties.SetItemStatus(MatchArchives, state);
@@ -56,17 +56,34 @@ public partial class PaneView
         ArchiveOf(entry.Path) is { Inner.Length: > 0 } at ? (at.Archive, at.Inner.LastIndexOf('/') is >= 0 and var cut ? at.Inner[..cut] : "") : null;
 
     /// Enter on a result inside an archive: a folder or an archive in it opens in place, a file as from the open archive.
-    void OpenArchiveHit(Entry entry)
+    async void OpenArchiveHit(Entry entry)
     {
-        if (entry.IsDir || Archive.IsArchiveName(entry.Name)) Navigate(entry.Path);
+        if (entry.IsDir || Archive.IsArchiveName(entry.Name))
+        {
+            if (await CurrentArchiveNavigation(entry)) Navigate(entry.Path);
+        }
         else OpenArchived?.Invoke(entry);
     }
     /// Open file location: the folder inside the archive, with the entry selected.
-    internal void OpenArchiveLocation(Entry entry)
+    internal async void OpenArchiveLocation(Entry entry)
     {
+        if (!await CurrentArchiveNavigation(entry)) return;
         EnterComic(entry.ArchivedIn.Path);
         Navigate(Path.GetDirectoryName(entry.Path), entry.Name);
         FocusList();
+    }
+
+    async Task<bool> CurrentArchiveNavigation(Entry entry)
+    {
+        var hit = ArchiveHitSnapshot.From(entry);
+        int generation = navVersion;
+        try { await Task.Run(() => ArchiveHitSnapshot.RequireCurrent(hit.Archive, [hit])); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (generation == navVersion) entry.Message = ex.Message;
+            return false;
+        }
+        return generation == navVersion && List.SelectedItem == entry;
     }
 
     Entry HitEntry(IndexedHit hit)

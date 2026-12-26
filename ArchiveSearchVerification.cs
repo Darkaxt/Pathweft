@@ -14,7 +14,7 @@ public partial class MainWindow
     sealed class FakeArchive
     {
         internal long Id; internal string Path, Lease, Outcome, Error; internal ContentStamp Stamp;
-        internal bool Refuse, Done; internal int Begun, Batches; internal readonly List<JsonObject> Entries = new();
+        internal bool Refuse, Done; internal int Begun, Batches, Version; internal readonly List<JsonObject> Entries = new();
     }
     /// The archive half of a protocol-3 service: it hands out what it holds and keeps what is sent.
     sealed class FakeArchiveService
@@ -24,7 +24,8 @@ public partial class MainWindow
         internal readonly List<FakeArchive> Archives = new();
         internal readonly Dictionary<string, bool> Scopes = new(StringComparer.OrdinalIgnoreCase); // root, paused
         internal string LocalRoot; internal JsonObject LastQuery; internal Func<JsonObject, JsonArray> Hits = _ => new();
-        internal string RefuseScope;
+        internal string RefuseScope; internal Action<FakeArchive> AfterPut;
+        static bool Due(FakeArchive a, JsonObject request) => a.Done ? a.Outcome is "partial" or "unreadable" && a.Version < (int?)request["version"] : a.Lease == null;
         internal string Broken; // what the worker did against the protocol
         static JsonObject Ok() => new() { ["ok"] = true };
         static JsonObject No(string error) => new() { ["ok"] = false, ["error"] = error };
@@ -48,11 +49,11 @@ public partial class MainWindow
                     case "archive_scope_pause":
                         if (RefuseScope != null) return No(RefuseScope);
                         Scopes[(string)request["path"]] = (bool)request["paused"]; return Ok();
-                    case "archive_status": return Status();
+                    case "archive_status": return Status(request);
                     case "archive_next":
-                        var next = Scopes.Count == 0 ? null : Archives.FirstOrDefault(a => !a.Done && a.Lease == null);
+                        var next = Scopes.Count == 0 ? null : Archives.FirstOrDefault(a => Due(a, request));
                         if (next == null) return new() { ["ok"] = true, ["archives"] = new JsonArray() };
-                        next.Lease = Guid.NewGuid().ToString("N");
+                        next.Done = false; next.Lease = Guid.NewGuid().ToString("N");
                         return new() { ["ok"] = true, ["archives"] = new JsonArray(new JsonObject { ["id"] = next.Id, ["lease"] = next.Lease, ["path"] = next.Path, ["size"] = next.Stamp.Size, ["modified"] = next.Stamp.Modified, ["cloud"] = false }) };
                     case "query":
                         LastQuery = (JsonObject)request.DeepClone();
@@ -70,7 +71,7 @@ public partial class MainWindow
             if (archive.Refuse) return No("the lease on archive has ended");
             if (op == "archive_begin")
             {
-                archive.Begun++; archive.Entries.Clear(); archive.Batches = 0;
+                archive.Begun++; archive.Version = (int)request["version"]; archive.Entries.Clear(); archive.Batches = 0;
                 return new() { ["ok"] = true, ["limits"] = new JsonObject { ["entries"] = 200_000, ["path_bytes"] = 64L << 20, ["batch"] = 100, ["path_chars"] = 32_767 } };
             }
             if (op == "archive_put")
@@ -78,13 +79,14 @@ public partial class MainWindow
                 var entries = request["entries"].AsArray();
                 if ((int)request["seq"] != archive.Batches++ || entries.Count is 0 or > 100) Broken ??= "a batch out of order or too large";
                 foreach (var entry in entries) archive.Entries.Add((JsonObject)entry.DeepClone());
+                AfterPut?.Invoke(archive);
                 return new() { ["ok"] = true, ["entries"] = archive.Entries.Count };
             }
             if ((int)request["batches"] != archive.Batches) Broken ??= "a wrong number of batches";
             archive.Done = true; archive.Outcome = (string)request["outcome"]; archive.Error = (string)request["error"];
             return new() { ["ok"] = true, ["state"] = "current" };
         }
-        JsonObject Status() => new()
+        JsonObject Status(JsonObject request) => new()
         {
             ["ok"] = true,
             ["archives"] = new JsonObject
@@ -95,7 +97,7 @@ public partial class MainWindow
                     ["entries"] = Archives.Sum(a => a.Entries.Count), ["paused"] = s.Value, ["reconciled"] = 133700000000000000L, ["error"] = null,
                 }).ToArray()),
                 ["outcomes"] = new JsonObject(Archives.Where(a => a.Done).GroupBy(a => a.Outcome).Select(g => KeyValuePair.Create(g.Key, (JsonNode)g.Count()))),
-                ["store_bytes"] = 2L << 20, ["waiting"] = Scopes.Count == 0 ? 0 : Archives.Count(a => !a.Done && a.Lease == null),
+                ["store_bytes"] = 2L << 20, ["waiting"] = Scopes.Count == 0 ? 0 : Archives.Count(a => Due(a, request)),
             },
         };
     }
@@ -200,7 +202,7 @@ public partial class MainWindow
 
     static JsonObject ArchiveHit(string archive, string stored, long index, byte[] data, bool folder = false) => new()
     {
-        ["path"] = archive + "\\" + stored.TrimEnd('/').Replace('/', '\\'), ["visible"] = true, ["folder"] = folder, ["size"] = folder ? -1 : data.Length, ["modified"] = 133700000000000000L, ["attributes"] = 0,
+        ["path"] = archive + "\\" + stored.TrimEnd('/').Replace('/', '\\'), ["visible"] = true, ["folder"] = folder, ["size"] = folder ? -1 : data.Length, ["modified"] = folder ? 0L : 133700000000000000L, ["attributes"] = 0,
         ["archive"] = new JsonObject { ["id"] = 1, ["path"] = archive, ["stored"] = stored, ["index"] = index, ["zone"] = "local", ["flags"] = new JsonArray(), ["sum"] = folder ? null : new JsonObject { ["algo"] = "crc32", ["value"] = Crc(data) } },
     };
 
@@ -269,6 +271,20 @@ public partial class MainWindow
         Select(hit); Left.OpenSelected();
         await ArchiveUntil(() => opened != null, 15);
         check(opened != null && !opened.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(opened).SequenceEqual(report), "ARCS-06: Enter opens a copy of the file inside the archive: " + hit.Message + (opened == null ? "not opened" : ""));
+
+        async Task OpenAfterReplacement(string why, bool shouldOpen, params (string Name, byte[] Data)[] entries)
+        {
+            string replacement = At("replacement.zip");
+            MakeZip(replacement, entries); File.Move(replacement, At("found.zip"), overwrite: true);
+            opened = null; Select(hit); Left.OpenSelected();
+            await ArchiveUntil(() => opened != null || !string.IsNullOrEmpty(hit.Message), 15);
+            check(shouldOpen ? opened != null && File.ReadAllBytes(opened).SequenceEqual(report)
+                : opened == null && hit.Message?.Contains("Run the search again") == true, "ARCS-06: " + why);
+        }
+        await OpenAfterReplacement("a same-size change to the selected member refuses the old hit", false, ("docs/", null),
+            ("docs/needle.txt", report.Select(b => (byte)(b ^ 1)).ToArray()));
+        await OpenAfterReplacement("a removed member refuses the old hit", false, ("docs/", null), ("docs/else.txt", other));
+        await OpenAfterReplacement("an unchanged member still opens when another member changes", true, ("docs/", null), ("docs/needle.txt", report), ("docs/else.txt", other));
 
         // the pane opens no archive that holds one path twice, and says so
         var twice = found.First(x => x.Name == "twice.txt"); opened = null; Select(twice); Left.OpenSelected();

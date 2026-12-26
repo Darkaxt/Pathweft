@@ -108,6 +108,13 @@ public partial class MainWindow
             check(Ferry.Stamp(old) == stamp && File.ReadAllBytes(old).AsSpan().SequenceEqual(before) && Temporary(target).Length == 1, "TRANSFER-20: a crash in the middle leaves the old file");
             var done = await GoOn(await Offered(), Choice.Overwrite);
             check(done.Successful && Same(source, old) && Temporary(target).Length == 0 && Clean(), "TRANSFER-23: Continue removes the half-written file and replaces the old one: " + done.ErrorDetail);
+            byte[] incoming = File.ReadAllBytes(source);
+            var moved = Submit(new() { source }, target, true);
+            moved.Resolve(Choice.Overwrite);
+            await moved.Completion.WaitAsync(TimeSpan.FromSeconds(30)); await Settle();
+            check(moved.Successful && !File.Exists(source) && File.ReadAllBytes(old).SequenceEqual(incoming)
+                && new FileInfo(old).GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access) == rules
+                && Temporary(target).Length == 0 && Clean(), "TRANSFER-20: a same-volume safe move preserves the replaced file's permissions");
             Settings.SafeOverwrite = false;
 
             // ---- TRANSFER-21: the record lives as long as the transfer ----
@@ -171,6 +178,42 @@ public partial class MainWindow
                     $"TRANSFER-23: the move ends with every file once: {done.EarlierFiles}, {done.CopiedFiles}, {done.ErrorDetail}");
             }
             else check(true, "A move between volumes was NOT checked: this PC has no second volume for it");
+
+            // An earlier arrival can disappear while Continue asks about a different file.
+            string retained = Make(Path.Combine(at, "in", "retained.bin"), 5000, 7);
+            string arrival = Path.Combine(target, "retained.bin"); File.Copy(retained, arrival);
+            byte[] retainedBytes = File.ReadAllBytes(retained);
+            string conflict = Make(Path.Combine(at, "in", "conflict.bin"), 6000, 8);
+            Make(Path.Combine(target, "conflict.bin"), 7000, 9);
+            var interrupted = TransferRecord.For(new Job { Sources = new() { retained, conflict }, Destination = target, IsMove = true });
+            interrupted.Open(); interrupted.Arrived(retained, Ferry.Stamp(retained), arrival, Ferry.Stamp(arrival));
+            interrupted.AbandonForVerification();
+            var journalPath = TransferRecord.FilesForVerification.Single();
+            var journalBytes = File.ReadAllBytes(journalPath);
+            TransferRecord.BeforeRecoveryAppendForVerification = () => throw new IOException("Simulated journal write failure");
+            try
+            {
+                check(TransferRecord.Left().Count == 0 && File.Exists(journalPath) && File.ReadAllBytes(journalPath).SequenceEqual(journalBytes),
+                    "TRANSFER-22: a failed append leaves the recovery record intact");
+            }
+            finally { TransferRecord.BeforeRecoveryAppendForVerification = null; }
+            var offer = TransferRecord.Left().Single();
+            check(offer.ArrivedFiles == 1 && TransferRecord.Left().Count == 0,
+                "TRANSFER-22: after the write recovers, the arrival is offered once");
+            Ferry.VerificationBoundary = (phase, job, _, _) =>
+            {
+                if (phase != "conflicts") return;
+                File.Delete(arrival);
+                job.Resolve(Choice.Overwrite);
+            };
+            try
+            {
+                var continued = Ferry.Continue(offer, null);
+                await continued.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+                check(continued.Phase == Phase.Failed && File.Exists(retained) && File.ReadAllBytes(retained).SequenceEqual(retainedBytes),
+                    "TRANSFER-23: losing an earlier destination during a conflict keeps the whole source");
+            }
+            finally { Ferry.VerificationBoundary = null; offer.End(); }
 
             // ---- TRANSFER-24: only what is missing ----
             string busy = Path.Combine(at, "in", "busy"), free = Make(Path.Combine(busy, "a.bin"), 5000, 7), locked = Make(Path.Combine(busy, "b.bin"), 5000, 8);

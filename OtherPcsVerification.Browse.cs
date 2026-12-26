@@ -108,6 +108,23 @@ public partial class MainWindow
                     $"CORE-55: meanwhile the row shows the new name dimmed, is not renamed again, and the status line says so: {one.ShownName}, {waits}");
                 check(await Until(() => File.Exists(Path.Combine(many, "renamed.txt")) && undo.LastOrDefault()?.What == "rename to renamed.txt"), "CORE-50: the rename is done and can be undone");
                 check(undo.Count == undos + 1 && !File.Exists(Path.Combine(many, "again.txt")) && !one.Dimmed, $"CORE-55: one undo entry for it ({undo.Count - undos})");
+                // Two at once, the later one done first: the status line goes back to the one still waiting; the refused one leaves no Undo.
+                await S1Verification.Navigate(Left, many);
+                Entry early = Left.Items.Single(e => e.Name == "taken-b.txt"), later = Left.Items.Single(e => e.Name == "b.txt");
+                int before = undo.Count;
+                var refused = new ManualResetEventSlim();
+                Task<bool> slowOne = RunSoon(() => refused.Wait(10_000), "Rename to first.txt", early.Path, "first.txt");
+                string firstWaits = Status.Text;
+                var second = new ManualResetEventSlim();
+                Task<bool> quickOne = RunSoon(() => second.Wait(10_000), "Rename to second.txt", later.Path, "second.txt");
+                string secondWaits = Status.Text;
+                second.Set(); await quickOne;
+                string afterSecond = Status.Text;
+                Status.Text = "Something else"; refused.Set(); await slowOne;
+                check(firstWaits.StartsWith("Rename to first.txt: waiting", StringComparison.Ordinal) && secondWaits.StartsWith("Rename to second.txt: waiting", StringComparison.Ordinal)
+                    && afterSecond == firstWaits && Status.Text == "Something else" && undo.Count == before,
+                    $"CORE-55: with two waiting, the end of the later one shows the earlier one again, and no other message is wiped: {afterSecond}, {Status.Text}");
+                Status.Text = "";
                 Undo(undo.Last()); await undoCompletion;
                 check(File.Exists(Path.Combine(many, "a.txt")) && !File.Exists(Path.Combine(many, "renamed.txt")), "CORE-50: Undo puts the name back");
                 await S1Verification.Navigate(Left, slow);

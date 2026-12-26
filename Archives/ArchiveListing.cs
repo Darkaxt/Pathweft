@@ -1,8 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using SharpSevenZip;
-using SharpSevenZip.Exceptions;
 
 namespace FileExplorer;
 
@@ -24,6 +22,8 @@ internal readonly record struct ArchiveLimits(int Entries, long PathBytes, int B
 
 /// The archive is damaged or cut short; entries read before it are kept.
 internal sealed class ArchiveDamagedException(string message) : Exception(message);
+/// A later volume is not there: the list is partial, also when no entry could be read from the volumes that are.
+sealed class ArchiveVolumeMissingException() : Exception("A later volume is missing.");
 /// Names, and so the list, are encrypted.
 sealed class ArchiveNamesEncryptedException() : Exception("The file names are encrypted.");
 /// The service's limit was reached.
@@ -57,6 +57,7 @@ internal static class ArchiveLister
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (ArchiveFullException error) { return End("truncated", error.Message); }
         catch (ArchiveNamesEncryptedException error) { return End("names_encrypted", error.Message); }
+        catch (ArchiveVolumeMissingException error) { return End("partial", error.Message); }
         catch (ArchiveDamagedException error) { return Damaged(error.Message); }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (UnauthorizedAccessException) { return End("unreadable", "Windows does not let you read this archive."); }
@@ -87,8 +88,7 @@ internal static class ArchiveLister
         };
     }
 
-    // 7-Zip's own reader through the library Pathweft ships. The library swallows errors while it lists: the count
-    // tells, and a failed read is remembered by the source. It fills a missing time with the present one.
+    // The start header says where the list lies; 7-Zip reads it (SevenZipList).
     static string SevenZip(ArchiveSource source, ArchiveSink sink)
     {
         var start = new byte[32];
@@ -97,32 +97,9 @@ internal static class ArchiveLister
         if (offset < 0 || size < 0) throw new ArchiveDamagedException("The archive's list is damaged.");
         if (size == 0) return null; // an empty archive
         if (size > SevenZipHeader) throw new ArchiveDamagedException("The archive's list is too large to read.");
-        if (offset > source.Length - 32 - size) throw new ArchiveDamagedException("The archive is cut short, or a volume is missing.");
+        if (offset > source.Length - 32 - size) throw source.EndMissing("The archive is cut short.");
         if (Archive.HidesNames(source)) throw new ArchiveNamesEncryptedException();
-        Archive.EnsureNative();
-        source.Position = 0;
-        long began = DateTime.UtcNow.AddSeconds(-1).ToFileTimeUtc();
-        try
-        {
-            using var reader = new SharpSevenZipExtractor(source, leaveOpen: true, InArchiveFormat.SevenZip);
-            uint count = reader.FilesCount;
-            var listed = reader.ArchiveFileData;
-            foreach (var entry in listed)
-            {
-                source.Check();
-                long? modified = null;
-                try { modified = entry.LastWriteTime.ToUniversalTime().ToFileTimeUtc() is var time && time > 0 && time < began ? time : null; }
-                catch (ArgumentOutOfRangeException) { }
-                long bytes = entry.Size > long.MaxValue ? 0 : (long)entry.Size;
-                bool link = (entry.Attributes & (uint)FileAttributes.ReparsePoint) != 0 || (entry.Attributes & 0x8000) != 0 && ((entry.Attributes >> 16) & 0xF000) == 0xA000;
-                // a checksum the archive leaves out reads as 0
-                sink.Add(entry.FileName == "[no name]" ? "" : entry.FileName, entry.IsDirectory, bytes, null, entry.Crc == 0 ? null : entry.Crc, null, modified, false, entry.Encrypted, link);
-            }
-            source.Rethrow();
-            return listed.Count < count ? "The archive's list could not be read to its end." : null;
-        }
-        catch (SharpSevenZipException) { source.Rethrow(); throw new ArchiveDamagedException("The archive's list is damaged."); }
-        catch (Exception error) when (error is COMException or InvalidOperationException or ArgumentException or NullReferenceException) { source.Rethrow(); throw new ArchiveDamagedException("The archive's list is damaged."); }
+        return SevenZipList.Read(source, sink);
     }
 }
 
@@ -146,6 +123,7 @@ sealed class ArchiveSink(ArchiveLimits limits)
             if (part == ".") { changed = true; continue; }
             if (part == "..") { unsafePath = changed = true; continue; } // never searched for as a way out of the archive
             if (part.Contains(':')) { unsafePath = changed = true; parts.Add(part.Replace(':', '_')); continue; }
+            if (Archive.Unusable(part)) unsafePath = true; // a device, or a name Windows cannot store: the pane refuses it too
             parts.Add(part);
         }
         if (parts.Count == 0) { if (stored is not ("." or "./" or "/")) Skipped++; return; }
@@ -213,6 +191,7 @@ internal sealed class ArchiveSource : Stream
     readonly List<(FileStream File, long Start)> parts = new();
     readonly CancellationToken token;
     long length, position;
+    bool split;
     Exception failure;
     internal long BytesRead { get; private set; }
 
@@ -223,7 +202,7 @@ internal sealed class ArchiveSource : Stream
         try
         {
             source.Append(path);
-            if (path.EndsWith(".001", StringComparison.Ordinal))
+            if (source.split = path.EndsWith(".001", StringComparison.Ordinal))
                 for (int i = 2; i < 10_000; i++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -240,6 +219,11 @@ internal sealed class ArchiveSource : Stream
         var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.RandomAccess);
         parts.Add((file, length)); length += file.Length;
     }
+
+    /// Why the archive's end is not where it should be. A split set whose last part is as long as the first (or is the
+    /// first) goes on in a part that is not there; any other file is cut short.
+    internal Exception EndMissing(string cut) =>
+        split && (parts.Count == 1 || length - parts[^1].Start == parts[1].Start) ? new ArchiveVolumeMissingException() : new ArchiveDamagedException(cut);
 
     internal void Check() => token.ThrowIfCancellationRequested();
     internal void Rethrow()

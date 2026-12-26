@@ -78,6 +78,7 @@ public partial class MainWindow
         await Task.Run(() => VerifyArchiveLists(root, check));
         VerifyArchiveGuard(check);
         await VerifyArchiveSearching(root, check);
+        await VerifyArchiveRepairs(Path.Combine(root, "repairs"), check);
     }
 
     static ArchiveList Listed(string path, ArchiveLimits? limits = null) => ArchiveLister.Read(path, limits ?? ArchiveLimits.Default, CancellationToken.None);
@@ -113,7 +114,7 @@ public partial class MainWindow
         File.WriteAllBytes(At("split.7z.001"), whole[..1_000_000]); File.WriteAllBytes(At("split.7z.002"), whole[1_000_000..2_000_000]); File.WriteAllBytes(At("split.7z.003"), whole[2_000_000..]);
         var split = Listed(At("split.7z.001"));
         File.Delete(At("split.7z.003")); var missing = Listed(At("split.7z.001"));
-        check(split.Outcome == "complete" && split.Entries.Count == Listed(At("plain.7z")).Entries.Count && missing.Outcome == "unreadable", "ARCS-01/02: a split 7z is listed across its parts, and says when one is missing: " + Shown(split) + " / " + Shown(missing));
+        check(split.Outcome == "complete" && split.Entries.Count == Listed(At("plain.7z")).Entries.Count && missing.Outcome == "partial", "ARCS-01/02: a split 7z is listed across its parts, and says when one is missing: " + Shown(split) + " / " + Shown(missing));
 
         VerifyRarLists(root, check, one, two, local);
 
@@ -162,12 +163,17 @@ public partial class MainWindow
     static void VerifyArchiveGuard(Action<bool, string> check)
     {
         var stamp = new ContentStamp(10, 20); const string path = @"X:\made-up\hostile.7z";
-        ArchiveGuard.Begin(path, stamp, 2); ArchiveGuard.WorkerEnded(failed: false);
+        void Ended(bool failed)
+        {
+            string run = ArchiveGuard.NewRun();
+            ArchiveGuard.Begin(path, stamp, 2, run).CrashForVerification(); ArchiveGuard.WorkerEnded(run, failed);
+        }
+        Ended(failed: false);
         bool closing = ArchiveGuard.GivenUp(path, stamp, 2);
-        for (int i = 0; i < 2; i++) { ArchiveGuard.Begin(path, stamp, 2); ArchiveGuard.WorkerEnded(failed: true); }
+        Ended(failed: true); Ended(failed: true);
         bool twice = ArchiveGuard.GivenUp(path, stamp, 2);
-        ArchiveGuard.WorkerEnded(failed: true); // ended while it read nothing
-        ArchiveGuard.Begin(path, stamp, 2); ArchiveGuard.WorkerEnded(failed: true);
+        ArchiveGuard.WorkerEnded(ArchiveGuard.NewRun(), failed: true); // ended while it read nothing
+        Ended(failed: true);
         check(!closing && !twice && ArchiveGuard.GivenUp(path, stamp, 2) && !ArchiveGuard.GivenUp(path, new(11, 20), 2) && !ArchiveGuard.GivenUp(path, stamp, 3),
             "ARCS-02: an archive whose reading ended the worker three times is given up until it or the reader changes; closing Pathweft does not count");
     }

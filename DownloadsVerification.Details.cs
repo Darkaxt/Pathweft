@@ -82,10 +82,34 @@ internal static partial class DownloadsVerification
         int rowsMeanwhile = panel.DownloadsListForVerification.Items.Count;
         client.SilentForVerification = method => method == "pathweft.jobs";
         bool jobsMissing = await client.ListAllPagedAsync() is { Complete: false };
-        client.SilentForVerification = null;
+        FileStream descriptorLock = null;
+        bool descriptorMissing;
+        try
+        {
+            client.SilentForVerification = method =>
+            {
+                if (method == "aria2.tellStopped")
+                    descriptorLock ??= new FileStream(client.RpcPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                return false;
+            };
+            descriptorMissing = await client.ListAllPagedAsync().WaitAsync(TimeSpan.FromSeconds(15)) is { Complete: false, Error: { } problem }
+                && problem.Contains("descriptor", StringComparison.Ordinal);
+        }
+        finally { client.SilentForVerification = null; descriptorLock?.Dispose(); }
+        bool descriptorRecovered = await client.ListAllPagedAsync().WaitAsync(TimeSpan.FromSeconds(15)) is { Complete: true };
         await panel.RefreshDownloadsAsync();
-        check(rowsBefore > 0 && rowsMeanwhile == rowsBefore && slow.Contains("no answer within 5 seconds", StringComparison.Ordinal) && jobsMissing && panel.DownloadsMessageForVerification.Length == 0,
+        check(rowsBefore > 0 && rowsMeanwhile == rowsBefore && slow.Contains("no answer within 5 seconds", StringComparison.Ordinal) && jobsMissing
+            && descriptorMissing && descriptorRecovered && panel.DownloadsMessageForVerification.Length == 0,
             $"DL-43 a list that came only in part leaves the {rowsBefore} rows, and its line goes with the next answer: {slow}");
+        var notices = new DownloadFailureNotices();
+        var failed = new DownloadItem("job-example", "sample.bin", "error", 10, 0, 0, 0, outDir, [], "", "Failed", false, "", FailureEpisode: "first");
+        var firstFailure = new DownloadListResult([failed], true, null);
+        check(notices.Observe(firstFailure, false).Length == 0
+            && notices.Observe(new([], false, "Timed out"), true).Length == 0 && notices.Observe(null, true).Length == 0
+            && notices.Observe(firstFailure, true).Length == 0
+            && notices.Observe(new([failed with { FailureEpisode = "second" }], true, null), true) is [{ FailureEpisode: "second" }]
+            && notices.Observe(new([failed with { FailureEpisode = "second" }], true, null), true).Length == 0,
+            "A partial list preserves the failure baseline; a second failure of the same job is announced once");
         panel.SelectDetailsTabForVerification(1); // Files tab
         await panel.RefreshDownloadsAsync();
         await panel.RefreshDownloadsAsync();

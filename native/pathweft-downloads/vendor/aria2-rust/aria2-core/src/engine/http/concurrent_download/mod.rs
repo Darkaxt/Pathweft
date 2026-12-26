@@ -1,6 +1,6 @@
 //! Concurrent download module — split into sub-modules for maintainability.
 
-mod fixed_piece_size;
+pub(in crate::engine::http) mod fixed_piece_size;
 mod in_flight;
 mod pipeline;
 mod range_commit;

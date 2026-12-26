@@ -181,7 +181,7 @@ fn scopes_absorb_cover_pause_and_go() {
     sr.store.write().unwrap().set(40, Some(&file(21, "new.zip", 1, false, 7)));
     reconcile(&a, &sr);
     assert_eq!(a.next(20, 1).unwrap(), (vec![], None));
-    assert_eq!(a.status().unwrap()["waiting"], 0);
+    assert_eq!(a.status(1).unwrap()["waiting"], 0);
     a.scope_pause("Q:", false).unwrap();
     let l = lease(&a, 1);
     assert_eq!(l.len(), 5);
@@ -370,7 +370,25 @@ fn outcomes() {
         assert!(!offered(1), "{outcome} stands");
         assert_eq!(offered(2), retried, "{outcome} with a newer worker");
     }
-    assert_eq!(a.status().unwrap()["outcomes"]["unreadable"], 1);
+    assert_eq!(a.status(1).unwrap()["outcomes"]["unreadable"], 1);
+}
+
+/// Only an archive an older worker could not read is left: a newer worker must
+/// learn from the status that there is work, since it starts for nothing else.
+#[test]
+fn a_newer_worker_is_told_what_an_older_one_could_not_read() {
+    let (a, _) = ready();
+    for (id, l) in lease(&a, 1).values() {
+        let read = lock(&a.conn)
+            .query_row("SELECT size, modified FROM archives WHERE id = ?1", [*id], |r| Ok(Stamp { size: r.get::<_, i64>(0)? as u64, modified: r.get::<_, i64>(1)? as u64 }))
+            .unwrap();
+        a.begin(*id, l, 1, read).unwrap();
+        assert_eq!(a.commit(&commit(*id, l, 0, read, "unreadable"), Some(read)).unwrap(), "current");
+    }
+    let waiting = |version: u32| a.status(version).unwrap()["waiting"].as_u64().unwrap() as usize;
+    assert_eq!((waiting(0), waiting(1)), (0, 0));
+    assert_eq!(waiting(2), lease(&a, 2).len());
+    assert!(waiting(2) > 0);
 }
 
 /// Found on the installed service (2026-12-25): the index had a wrong size for

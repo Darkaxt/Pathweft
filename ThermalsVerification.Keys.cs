@@ -80,6 +80,19 @@ public partial class MainWindow
                 check(actions.Count == 0, "KEY-01 leaves keys alone while " + other + " runs");
             }
 
+            // A first press that waits for a second one: switched off, or taken over by another program meanwhile, it does nothing.
+            SpecialKeys.OtherProgramForVerification = "";
+            SpecialKeys.HandleKey(SpecialKeys.FnF9);
+            SpecialKeys.OtherProgramForVerification = "Lenovo Hotkeys";
+            await Task.Delay(700);
+            check(actions.Count == 0, "KEY-01 a press still waiting is dropped when another program takes the keys over");
+            SpecialKeys.OtherProgramForVerification = "";
+            SpecialKeys.HandleKey(SpecialKeys.FnF9);
+            SpecialKeyStore.Write(SpecialKeyStore.Read() with { On = false });
+            SpecialKeys.ReloadForVerification();
+            await Task.Delay(700);
+            check(actions.Count == 0, "KEY-01 a press still waiting is dropped when the switch goes off");
+
             // An action of Pathweft's own on another key's two presses runs that action; two presses without a choice run nothing.
             SpecialKeys.OtherProgramForVerification = "";
             SpecialKeyStore.Write(new(true, [new(SpecialKeys.FnN, "none", "do:refresh_rate")]));

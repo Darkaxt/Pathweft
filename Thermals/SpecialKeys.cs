@@ -149,13 +149,14 @@ internal static class SpecialKeys
 #endif
 
     /// The running program that answers these keys itself, or null. With two of them a key would act twice.
-    internal static string OtherProgram()
+    /// A page may show an answer up to two seconds old; a key acts only on a fresh one.
+    internal static string OtherProgram(bool fresh = false)
     {
 #if DEBUG
         if (OtherProgramForVerification is { } fake) return fake.Length == 0 ? null : fake;
 #endif
         long now = Environment.TickCount64;
-        if (now - otherCheckedAt < 2000) return otherCached;
+        if (!fresh && now - otherCheckedAt < 2000) return otherCached;
         var toolkit = Process.GetProcessesByName("Lenovo Legion Toolkit");
         foreach (var p in toolkit) p.Dispose();
         string other = CheckLenovoHotkeysProcess() ? "Lenovo Hotkeys" : toolkit.Length > 0 ? "Lenovo Legion Toolkit" : null;
@@ -228,6 +229,7 @@ internal static class SpecialKeys
         lock (Sync)
         {
             cachedStore = store;
+            if (!store.On) CancelPendingLocked(); // a first press waiting for its second does nothing any more
             bool wanted = store.On || Notices.ScreenNotice.WantsKeys;
             if (wanted && loopStop == null)
             {
@@ -328,7 +330,7 @@ internal static class SpecialKeys
     {
         SpecialKeyStore.Contents store;
         lock (Sync) store = cachedStore;
-        if (IsDiscovering() || OtherProgram() != null) return;
+        if (IsDiscovering() || OtherProgram(fresh: true) != null) return;
 
         // The notices have a switch of their own (KEY-04); what a key does belongs to this one.
         ShowKeyNotice(key);
@@ -379,7 +381,10 @@ internal static class SpecialKeys
         {
             if (!ReferenceEquals(pending, state)) return;
             CancelPendingLocked();
+            if (!cachedStore.On) return;
         }
+        // Half a second has passed: another program may have taken the keys over, or Add key may be waiting for one.
+        if (IsDiscovering() || OtherProgram(fresh: true) != null) return;
         DispatchAction(state.Key, state.Single, isDouble: false);
     }
 

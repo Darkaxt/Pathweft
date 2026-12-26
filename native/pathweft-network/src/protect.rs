@@ -218,8 +218,10 @@ pub fn change(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, block
     let rule = rule_name(app, dir);
     if !block {
         let _ = runner.run(NETSH, &delete_args(&rule))?;
-        if present(runner, &rule) {
-            return Err(format!("the firewall rule {rule} is still present after deleting it"));
+        match runner.run(NETSH, &show_args(&rule))? {
+            0 => return Err(format!("the firewall rule {rule} is still present after deleting it")),
+            1 => (), // netsh reports no match with exit 1
+            code => return Err(format!("could not confirm deletion of {rule} (netsh exit {code})")),
         }
         conn.execute("DELETE FROM protect WHERE app=?1 AND dir=?2", rusqlite::params![app, dir]).map_err(err)?;
         if allow {

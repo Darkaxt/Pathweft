@@ -17,7 +17,7 @@ internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
-    string Unresolved = null, DownloadBlock Blocked = null)
+    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -210,7 +210,7 @@ internal sealed partial class DownloadsClient
         return ok;
     }
 
-    internal (int Port, string Secret, int Pid, string Engine)? ReadRpcInfo()
+    internal (int Port, string Secret, int Pid, string Engine, int? Resolver)? ReadRpcInfo()
     {
         try
         {
@@ -222,9 +222,12 @@ internal sealed partial class DownloadsClient
             int pid = root.TryGetProperty("pid", out var p) && p.TryGetInt32(out int v) ? v : 0;
             string engine = root.TryGetProperty("engine", out var e) ? e.GetString() : "";
             if (port is <= 0 or > 65535 || string.IsNullOrEmpty(secret)) return null;
-            return (port, secret, pid, engine);
+            int? resolver = root.TryGetProperty("resolver", out var r)
+                ? r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out int resolved) && resolved is > 0 and <= 65535 ? resolved : 0
+                : null; // a valid descriptor without this field is the pre-resolver format
+            return (port, secret, pid, engine, resolver);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             return null;
         }
@@ -448,7 +451,7 @@ internal sealed partial class DownloadsClient
     internal async Task<DownloadListResult> ListAllPagedAsync(CancellationToken cancel = default, bool allowRestart = true)
     {
         var active = await CallReadAsync("aria2.tellActive", null, cancel, allowRestart);
-        if (active == null) return null;
+        if (active is not { ValueKind: JsonValueKind.Array } first) return null;
         var modules = ReadModules();
         var list = new List<DownloadItem>();
         bool complete = true;
@@ -459,7 +462,7 @@ internal sealed partial class DownloadsClient
             foreach (var el in arr.EnumerateArray()) list.Add(ParseItem(el, modules));
         }
 
-        if (active.Value.ValueKind == JsonValueKind.Array) AddArray(active.Value);
+        AddArray(first);
 
         async Task PageMethod(string method)
         {
@@ -487,7 +490,7 @@ internal sealed partial class DownloadsClient
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
         list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
-        Blocks.Mark(list);
+        if (complete) Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }
 
@@ -524,10 +527,23 @@ internal sealed partial class DownloadsClient
         return tr?.ValueKind == JsonValueKind.String ? tr.Value.GetString() : null;
     }
 
-    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default) => IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
+    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
+    {
+        Blocks.UserChangesPause(gid);
+        return IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
+    }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
-    internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default) => IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
-    internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default) { await PauseJobAsync(null, true, cancel); return await CallWriteAsync("aria2.pauseAll", null, cancel); }
+    internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)
+    {
+        Blocks.UserChangesPause(gid);
+        return IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
+    }
+    internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
+    {
+        Blocks.UserChangesPause(null);
+        await PauseJobAsync(null, true, cancel);
+        return await CallWriteAsync("aria2.pauseAll", null, cancel);
+    }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
     internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.purgeDownloadResult", null, cancel);

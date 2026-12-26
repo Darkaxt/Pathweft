@@ -193,7 +193,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (mirrors.Length > 0) rows.Add($"Mirrors, used when one of these gives no file: {mirrors.Length} at {string.Join(", ", mirrors.Select(l => l.Host).Distinct())}");
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
-        var allow = new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", AllowedPrograms.Around(ask.Folder), AllowedPrograms.Lasting(ask.Folder));
+        var folders = AllowedPrograms.Around(ask.Folder);
+        var allow = folders.Length == 0 ? null : new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", folders, AllowedPrograms.Lasting(folders));
 
         ProgramAnswer taken = null; string newKey = null; Exception failed = null;
         await ReviewAsync(ask, files.Length == 1 ? $"{order.Name}: add download?" : $"{order.Name}: add {files.Length} downloads?", rows, why, allow, async cancel =>
@@ -201,7 +202,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             try
             {
                 if (allowed != null) Still(ask);
-                if (allow.Given)
+                if (allow?.Given == true)
                 {
                     var (program, key) = programs.Allow(allowed, order.Name, caller.Path, allow.Folder);
                     (order, newKey) = (order with { Program = program.Id, Name = program.Name }, key);

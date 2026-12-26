@@ -17,10 +17,10 @@ internal sealed partial class IndexServiceClient
 {
     internal Task ArchiveScopePauseAsync(string path, bool paused, CancellationToken token) => Command(new { op = "archive_scope_pause", path, paused }, token);
 
-    /// Null when the service is absent.
+    /// Null when the service is absent. Waiting counts what archive_next would hand this version of the reader, once due.
     internal async Task<ArchiveStatus> ArchiveStatusAsync(CancellationToken token)
     {
-        using var reply = await TryRequestAsync(new { op = "archive_status" }, token).ConfigureAwait(false);
+        using var reply = await TryRequestAsync(new { op = "archive_status", version = ArchiveIndexer.Version }, token).ConfigureAwait(false);
         if (reply == null) return null;
         return Parsed(() =>
         {

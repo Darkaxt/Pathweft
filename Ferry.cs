@@ -125,7 +125,7 @@ public static class Ferry
     class Plan
     {
         public List<FileEntry> Files = new();
-        public List<FileEntry> Arrived = new(); // TRANSFER-23: before the interruption, and unchanged since
+        public List<(FileEntry File, string Target, long Stamp)> Arrived = new(); // TRANSFER-23: unchanged since the interruption
         public List<DirectoryEntry> Dirs = new();
         public List<Conflict> Conflicts = new();
         public bool InBatch;
@@ -182,7 +182,9 @@ public static class Ferry
                 var streams = TransferFile.Streams(f.FullName);
                 if (snapshot.Links > 1 && !job.Notes.Contains("Copies of hard links are independent files; link relationships are not cloned."))
                     job.Notes.Enqueue("Copies of hard links are independent files; link relationships are not cloned.");
-                (job.Record?.Has(f.FullName, snapshot) == true ? plan.Arrived : plan.Files).Add(new FileEntry(f.FullName, rel, snapshot, streams));
+                var entry = new FileEntry(f.FullName, rel, snapshot, streams);
+                if (job.Record?.Delivered(f.FullName, snapshot) is { } delivered) plan.Arrived.Add((entry, delivered.Path, delivered.Stamp));
+                else plan.Files.Add(entry);
                 job.TotalBytes += streams.Sum(s => s.Size); job.TotalFiles++;
             }
         }
@@ -242,12 +244,17 @@ public static class Ferry
             if (!Directory.Exists(target)) { Directory.CreateDirectory(target); job.MadeDir(target); Arrived(directory.Relative); }
         }
 
-        foreach (var e in plan.Arrived)
+        foreach (var (e, target, stamp) in plan.Arrived)
         {
             Check(job);
             try
             {
-                if (job.IsMove) { Boundary("before-source-removal", job, e.Source, null); TransferFile.RemoveCopiedSource(e.Source, e.Snapshot, e.Streams, job); }
+                if (job.IsMove)
+                {
+                    Boundary("before-source-removal", job, e.Source, target);
+                    TransferFile.RemoveCopiedSource(e.Source, e.Snapshot, e.Streams, target, stamp, job);
+                }
+                else if (Stamp(target) != stamp) throw new IOException("The earlier destination changed: " + target);
                 Interlocked.Add(ref job.DoneBytes, e.Size); job.DoneFiles++; job.EarlierFiles++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { job.Errors.Enqueue($"{e.Relative}: {ex.Message}"); }
@@ -308,7 +315,7 @@ public static class Ferry
                 CheckTarget(w.Target, w.Overwrite);
                 job.Current = job.Concurrent ? $"{job.ParallelWorkers} active files" : e.Relative;
                 if (!job.Concurrent) { job.CurrentSize = e.Size; job.CurrentDone = 0; }
-                if (job.IsMove)
+                if (job.IsMove && !(job.SafeOverwrite && w.Overwrite))
                 {
                     Boundary("before-rename", job, e.Source, w.Target); Check(job);
                     TransferFile.RequireCurrent(e.Source, e.Snapshot);
@@ -380,11 +387,15 @@ public static class Ferry
                         if (TransferFile.ApplyMetadata(w.Target, e.Snapshot, out _)) MetadataPrecision(job);
                     }
                     acceptedOutput = true;
-                    job.Record?.Arrived(e.Source, StampOf(e.Snapshot), w.Target, Stamp(w.Target)); // before the source goes
+                    var delivered = TransferFile.Inspect(w.Target);
+                    if (copiedOutput is not { } outputIdentity || delivered.Volume != outputIdentity.Volume || delivered.Id != outputIdentity.Id)
+                        throw new IOException("The destination was replaced during the transfer: " + w.Target);
+                    long deliveredStamp = StampOf(delivered);
+                    job.Record?.Arrived(e.Source, StampOf(e.Snapshot), w.Target, deliveredStamp); // before the source goes
                     if (job.IsMove)
                     {
-                        Boundary("before-source-removal", job, e.Source, w.Target); Check(job);
-                        TransferFile.RemoveCopiedSource(e.Source, e.Snapshot, e.Streams, job);
+                        Boundary("before-source-removal", job, e.Source, w.Target);
+                        TransferFile.RemoveCopiedSource(e.Source, e.Snapshot, e.Streams, w.Target, deliveredStamp, job);
                     }
                     succeeded = true;
                 }

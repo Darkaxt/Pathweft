@@ -81,7 +81,10 @@ pub enum Request {
     ArchivePut { id: i64, lease: String, seq: u32, entries: Vec<ArchiveEntry> },
     ArchiveCommit(ArchiveCommit),
     ArchiveState { folder: String },
-    ArchiveStatus,
+    ArchiveStatus {
+        #[serde(default)]
+        version: u32,
+    },
 }
 
 /// Ends the listing of one archive (SPEC IDX-23).

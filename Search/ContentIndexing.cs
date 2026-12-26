@@ -31,6 +31,7 @@ internal static class ContentIndexing
     static volatile bool available;
     static Timer periodic, progress;
     static Process worker;
+    static string workerRun; // the name of its run (ArchiveGuard)
     static SafeFileHandle job;
     static long lastWaiting = -1;
     static readonly TimeSpan Every = TimeSpan.FromMinutes(1); // the service reconciles its scopes about once a minute
@@ -119,7 +120,8 @@ internal static class ContentIndexing
             lock (gate)
             {
                 if (!available || worker is { HasExited: false }) return;
-                ArchiveGuard.WorkerEnded(worker is { ExitCode: not 0 });
+                if (worker != null) ArchiveGuard.WorkerEnded(workerRun, worker.ExitCode != 0); // before the next one asks what was given up
+                ArchiveGuard.Sweep();
                 worker = Launch();
                 progress ??= new Timer(_ => { if (Running) Changed?.Invoke(); });
                 progress.Change(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
@@ -141,6 +143,7 @@ internal static class ContentIndexing
         }
         var start = new ProcessStartInfo(Program.Executable) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = AppContext.BaseDirectory };
         start.ArgumentList.Add("--content-index-worker"); start.ArgumentList.Add(Environment.ProcessId.ToString());
+        string run = start.Environment[ArchiveGuard.RunVariable] = ArchiveGuard.NewRun();
 #if DEBUG
         if (IndexedSearch.ServiceOverride is { } fake) start.ArgumentList.Add(fake.PipeName); // verification: the worker talks to the fake service
 #endif
@@ -150,13 +153,13 @@ internal static class ContentIndexing
         process.Exited += (_, _) =>
         {
             lock (gate)
-                if (worker == process) // a later one is not stopped or blamed for this one's end
-                {
-                    progress?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                    ArchiveGuard.WorkerEnded(process.ExitCode != 0);
-                }
+            {
+                ArchiveGuard.WorkerEnded(run, process.ExitCode != 0);
+                if (worker == process) progress?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); // a later one is not stopped for this one's end
+            }
             Changed?.Invoke();
         };
+        workerRun = run;
         return process;
     }
 
@@ -166,7 +169,7 @@ internal static class ContentIndexing
     {
         lock (gate)
         {
-            if (worker is { HasExited: false }) { worker.Kill(); worker.WaitForExit(); }
+            if (worker is { HasExited: false }) { worker.Kill(); worker.WaitForExit(); ArchiveGuard.WorkerEnded(workerRun, failed: false); }
             worker = null; scopes = []; available = false; lastWaiting = -1;
             periodic?.Dispose(); periodic = null;
         }

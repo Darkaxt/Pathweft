@@ -50,7 +50,7 @@ internal static class NetworkRecordingPageVerification
             check(askedShort != null && fake.Requests.Count == beforeShorter && page.HistoryValueForVerification("fine_days") == "14",
                 "NET-93 a shorter history time asks first and Cancel sends nothing");
 
-            // 4. Clearing asks with the service's real (wider) period and sends the original one, once.
+            // 4. Clearing asks with the service's real (wider) period and sends that confirmed period once.
             var origFrom = new DateTimeOffset(2026, 6, 10, 10, 15, 0, TimeSpan.Zero);
             var origTo = new DateTimeOffset(2026, 6, 10, 11, 15, 0, TimeSpan.Zero);
             var realFrom = new DateTimeOffset(2026, 6, 10, 10, 0, 0, TimeSpan.Zero);
@@ -70,10 +70,19 @@ internal static class NetworkRecordingPageVerification
             var clearCalls = fake.Requests.Where(r => r.Contains("\"op\":\"clear\"")).ToArray();
             check(askedClear != null && askedClear.Contains(expectedReal)
                 && clearCalls.Length == 1
-                && clearCalls[0].Contains($"\"start\":{origFrom.ToUnixTimeSeconds()}")
-                && clearCalls[0].Contains($"\"end\":{origTo.ToUnixTimeSeconds()}")
+                && clearCalls[0].Contains($"\"start\":{realFrom.ToUnixTimeSeconds()}")
+                && clearCalls[0].Contains($"\"end\":{realTo.ToUnixTimeSeconds()}")
+                && clearCalls[0].Contains("\"confirmed\":true")
                 && clearedEvents == 1,
-                "NET-92 clearing asks with the service's real period, sends the original period once, waits for running to finish, and raises HistoryCleared");
+                "NET-92 clearing sends the confirmed period once, waits for completion, and raises HistoryCleared");
+
+            // An acknowledged clear with no usable status is not a completion.
+            fake.OmitClearStatusAfter = clearCalls.Length + 1;
+            NetworkRecordingPage.HistoryCleared += onCleared;
+            try { await page.ClearForVerification(2).WaitAsync(Limit); }
+            finally { NetworkRecordingPage.HistoryCleared -= onCleared; }
+            check(clearedEvents == 1 && page.ErrorTextForVerification.Contains("Could not confirm"),
+                "NET-92 a missing clear status does not report completion");
 
             // 5. Cancel on clearing sends no clear.
             int clearCountBefore = fake.Requests.Count(r => r.Contains("\"op\":\"clear\""));
@@ -110,6 +119,7 @@ internal static class NetworkRecordingPageVerification
         internal readonly ConcurrentQueue<string> Requests = new();
         internal long RealStart, RealEnd;
         internal int RunningPolls;
+        internal int OmitClearStatusAfter = int.MaxValue;
         bool excludeLocal;
         long[] excludedApps = [];
         long? leftOutSince;
@@ -207,6 +217,8 @@ internal static class NetworkRecordingPageVerification
             if (running) RunningPolls--;
             long s = RealStart != 0 ? RealStart : req["start"]!.GetValue<long>();
             long e = RealEnd != 0 ? RealEnd : req["end"]!.GetValue<long>();
+            if (Requests.Count(r => r.Contains("\"op\":\"clear\"")) >= OmitClearStatusAfter)
+                return new { v = 1, ok = true, start = s, end = e };
             return new { v = 1, ok = true, start = s, end = e, running };
         }
     }

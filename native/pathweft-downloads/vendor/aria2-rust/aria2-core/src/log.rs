@@ -1,9 +1,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use tracing::Level;
-use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::{
     EnvFilter,
     fmt::{self, format::FmtSpan},
@@ -185,19 +185,71 @@ pub fn level_filter(level: Level) -> EnvFilter {
     filter
 }
 
-/// Writes the waiting lines and ends the log. The process calls it last: lines still in the queue are lost otherwise.
+/// Closes admission and waits up to five seconds for the accepted lines to drain.
 pub fn close() {
-    drop(FILE_LOG.lock().ok().and_then(|mut log| log.take()));
+    let log = FILE_LOG.lock().unwrap().take();
+    if let Some(log) = log {
+        log.finish();
+    }
 }
 
-static FILE_LOG: Mutex<Option<WorkerGuard>> = Mutex::new(None);
+static FILE_LOG: Mutex<Option<FileLog>> = Mutex::new(None);
 
-/// A log file written by a thread of its own. Threads that log only put the line in a queue: when the disk makes a
-/// write wait, the engine and its RPC server go on. When 128,000 lines wait, further ones are dropped.
-pub fn in_background(file: Box<dyn Write + Send>) -> NonBlocking {
-    let (writer, guard) = tracing_appender::non_blocking(file);
-    if let Ok(mut log) = FILE_LOG.lock() {
-        *log = Some(guard);
+#[derive(Clone)]
+pub struct BackgroundWriter(Arc<Mutex<Option<mpsc::SyncSender<Vec<u8>>>>>);
+
+impl Write for BackgroundWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(sender) = self.0.lock().unwrap().as_ref() {
+            // Like the original non-blocking appender, discard new lines when full.
+            let _ = sender.try_send(buf.to_vec());
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+impl<'a> fmt::MakeWriter<'a> for BackgroundWriter {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self { self.clone() }
+}
+
+struct FileLog {
+    writer: BackgroundWriter,
+    drained: mpsc::Receiver<io::Result<()>>,
+}
+
+impl FileLog {
+    fn finish(self) {
+        self.writer.0.lock().unwrap().take();
+        match self.drained.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => (),
+            Ok(Err(e)) => eprintln!("File logging failed: {e}"),
+            Err(mpsc::RecvTimeoutError::Timeout) => eprintln!("File logging did not drain within five seconds; queued lines may be lost"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => eprintln!("File logging worker stopped unexpectedly"),
+        }
+    }
+}
+
+/// The engine never waits for disk writes. When 128,000 lines wait, further ones are dropped.
+pub fn in_background(mut file: Box<dyn Write + Send>) -> BackgroundWriter {
+    let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(128_000);
+    let (ack, drained) = mpsc::channel();
+    let writer = BackgroundWriter(Arc::new(Mutex::new(Some(sender))));
+    std::thread::spawn(move || {
+        let mut result = Ok(());
+        for line in receiver {
+            let written = file.write_all(&line);
+            result = result.and(written);
+        }
+        let result = result.and(file.flush());
+        drop(file);
+        let _ = ack.send(result);
+    });
+    let previous = FILE_LOG.lock().unwrap().replace(FileLog { writer: writer.clone(), drained });
+    if let Some(previous) = previous {
+        previous.finish();
     }
     writer
 }

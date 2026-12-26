@@ -230,12 +230,16 @@ internal static partial class Archive
         path = path.TrimEnd('/');
         foreach (string part in path.Split('/'))
         {
-            string stem = part.Split('.')[0].ToUpperInvariant();
-            if (part is "" or "." or ".." || part.EndsWith('.') || part.EndsWith(' ') || part.Any(c => c < 32 || "<>\"|?*".Contains(c)) ||
-                stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" || stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] is >= '0' and <= '9')
-                throw new IOException("Unsafe or ambiguous archive entry name: " + path);
+            if (Unusable(part)) throw new IOException("Unsafe or ambiguous archive entry name: " + path);
         }
         return path;
+    }
+    /// One name of a path that Windows cannot store as it is, or takes for a device.
+    internal static bool Unusable(string part)
+    {
+        string stem = part.Split('.')[0].ToUpperInvariant();
+        return part is "" or "." or ".." || part.EndsWith('.') || part.EndsWith(' ') || part.Any(c => c < 32 || "<>\"|?*".Contains(c)) ||
+            stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" || stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] is >= '0' and <= '9';
     }
     static bool Under(string path, string parent) => path.Equals(parent, StringComparison.OrdinalIgnoreCase) || path.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase);
     static string Prefix(string inner) => Clean(inner) is { Length: > 0 } name ? name + "/" : "";

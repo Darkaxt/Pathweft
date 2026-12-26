@@ -27,7 +27,22 @@ What rom-properties 2.9 has: titles for nearly every console below, icons for 3D
 - Ruling: lists read only types whose readers can give a picture, and keep the small pictures within 64 MB - enlarged ones took up to 790 MB for one folder - after more than that a folder is read again.
 - Ruling: a header's revision number is shown as it is meant: 0 is "Original release", others "Revision N" - "v0" read like a failure (owner, 2026-12-24) - the number itself is no longer shown for 0.
 - Ruling: languages are named from a DS or 3DS file's titles only when each title differs - many files repeat one title in every language - a game translated without a translated title shows no languages.
+- Ruling: a file that has only a banner (GameCube) shows it, made smaller, in lists too - its rows had no picture at all - the wide banner is small there.
 - Ruling: covers from the internet, No-Intro and Redump names, columns and search are later work.
+
+## Missing pictures (S279)
+
+Pictures the files hold and Pathweft does not show yet, found by a review on 2026-12-26 and checked in the code:
+
+| ID | Requirement |
+| --- | --- |
+| GAME-09 | Switch `.nsp`, `.xci`, `.nsz` and `.xcz` show the game's own icon, title, publisher and version once the user has named his own key file in Settings. Off until then. Pathweft ships no keys and never looks for any; the file is only read, its content is never kept, logged or exported. This replaces the ruling "no keys are asked for". The control part is not compressed in `.nsz` and `.xcz`. |
+| GAME-10 | GameCube `.rvz` shows its banner; no keys are needed. |
+| GAME-11 | PSP discs show the wide picture (`PIC1.PNG`) and Wii U `.wua` the wide start picture (`bootTvTex.tga`) in large tiles and the preview; lists keep the icon. |
+| GAME-12 | A picture that was read once is kept on disk with the file's version, so that a file on a cloud drive shows it in lists and tiles from then on. Nothing is read for a whole cloud folder unasked (CORE-51); a folder's command "Get game pictures" asks for it, says how much is read at most and can be cancelled. |
+| GAME-13 | A DS game in an archive shows its icon also when it lies beyond the first 16 MB, up to a fixed limit. |
+
+Without a picture in the file: PlayStation, PS2, Saturn and Mega CD discs, and the cartridges other than DS and 3DS. Not planned: Wii (its banner is an animation, not a picture) and encrypted `.cci` files.
 
 ## Safety of the checks
 

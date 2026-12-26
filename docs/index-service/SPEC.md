@@ -447,7 +447,8 @@ three formats store a checksum and a time for nearly every file.
   which leave no entries; `busy` (in use by another program), which keeps the
   previous entries and is tried again after an hour.
 - Every outcome but `busy` stands until the size or time changes. `unreadable`
-  and `partial` are also tried again when the worker's `version` rises.
+  and `partial` are also tried again when the worker's `version` rises;
+  `archive_status` counts them as waiting for a worker that names its version.
 - Limits, given in the answer to `archive_begin`: 200,000 entries and 64 MiB of
   paths per archive, 5,000 entries per batch, 32,767 characters per path. A
   batch over a limit is refused whole.

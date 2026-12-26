@@ -92,6 +92,15 @@ internal static partial class DownloadsVerification
             var narrow = new AllowedPrograms(Path.Combine(profile, "allowed-narrow.json"));
             var (one, _) = narrow.Allow(null, "Example", "x.exe", job);
             check(narrow.Allow(one, "Example", "x.exe", jobs).Program.Folders.SequenceEqual([jobs]), "PROG-09 a wider folder takes the place of those inside it");
+            string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string users = Path.GetDirectoryName(userHome);
+            bool refused = false;
+            try { narrow.SetFolders(one.Id, _ => [userHome]); } catch (IOException) { refused = true; }
+            check(refused && narrow.List().Single().Folders.SequenceEqual([jobs]) && AllowedPrograms.Around(userHome).Length == 0
+                && AllowedPrograms.Lasting(users) == null && !(one with { Folders = [userHome] }).Covers(userHome)
+                && !FolderPattern.Covers(Path.Combine(users, Path.GetFileName(userHome) + "*"), userHome)
+                && FolderPattern.Covers(Path.Combine(profile, "programs-j*", "*"), job),
+                "PROG-08/12: no lasting permission for protected roots; a narrow nested pattern still works");
             // --- PROG-12: folder patterns ---
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string[] wrong = [@"Job-*", @"D:\*", @"D:\a*", @"D:\Staging", @"D:\Staging\Job-?*", @"D:\Staging\..\Job-*", windows + @"\*", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\*", @"\\?\D:\Job-*", ""];

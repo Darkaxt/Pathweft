@@ -298,8 +298,13 @@ impl DownloadCommand {
         let of_another_size = resume_state.control_file.as_ref().is_some_and(|kept| {
             total_length > 0 && kept.total_length() > 0 && kept.total_length() != total_length
         });
-        if of_another_size {
-            info!(total_length, "The file has another size here, starting over");
+        // A resolver mirror change permits restarting, but raw file length
+        // cannot establish that the partial file belongs to this new mirror.
+        let unverified_mirror = !options.always_resume
+            && resume_state.existing_length > 0
+            && resume_state.control_file.as_ref().is_none_or(|kept| kept.total_length() == 0);
+        if of_another_size || unverified_mirror {
+            info!(total_length, "The existing file cannot be matched to this address, starting over");
             if let Err(error) = self.prepare_fresh_download().await {
                 self.release_output_path().await;
                 return Err(error);
@@ -318,7 +323,7 @@ impl DownloadCommand {
         // much was written; a little less than that is trusted.
         if resume_state.is_complete && resume_state.control_file.is_none() {
             let reached = self.group.recover().completed_length();
-            if reached > 0 && reached < total_length {
+            if (reached > 0 || known_total_length > 0) && reached < total_length {
                 resume_state.is_complete = false;
                 resume_state.start_offset = reached.saturating_sub(16 * 1024 * 1024);
                 resume_state.should_resume = resume_state.start_offset > 0;
@@ -393,89 +398,32 @@ impl DownloadCommand {
                 min_split_size,
             );
 
-            // File allocation can make a new output file look complete even
-            // though no response bytes have been written. Persist an empty
-            // sequential checkpoint before allocation so a pause during the
-            // first request cannot later mistake the preallocated file for a
-            // completed download. Pathweft DL-40: the same for a file that goes
-            // on without a checkpoint, with the part it already has.
-            if total_length > 0
-                && (!resume_state.should_resume || resume_state.control_file.is_none())
-                && !self.should_use_concurrent(total_length, supports_range, split)
-            {
-                let control_path = crate::filesystem::control_file::ControlFile::
-                    control_path_for(&self.output_path);
-                if let Err(error) = crate::filesystem::durability::remove_file(&control_path).await
-                {
-                    warn!(
-                        path = %control_path.display(),
-                        %error,
-                        "Failed to remove stale HTTP control file before allocation"
-                    );
-                }
-                match crate::filesystem::control_file::ControlFile::open_or_create(
-                    &control_path,
-                    total_length,
-                    1,
-                )
-                .await
-                {
-                    Ok(mut control_file) => {
-                        let on_disk = resume_state.should_resume
-                            && crate::filesystem::durability::sync_existing_payload(
-                                &self.output_path,
-                            )
-                            .await
-                            .is_ok();
-                        control_file.record_completed_prefix(if on_disk {
-                            resume_state.start_offset
-                        } else {
-                            0
-                        });
-                        if let Err(error) = control_file.save().await {
-                            warn!(
-                                path = %control_path.display(),
-                                %error,
-                                "Failed to save initial HTTP control file before allocation"
-                            );
-                        }
-                    }
-                    Err(error) => warn!(
-                        path = %control_path.display(),
-                        %error,
-                        "Failed to create initial HTTP control file before allocation"
-                    ),
-                }
-            }
-
-            if total_length > 0 {
-                // Queue the allocation through the shared FileAllocationMan
-                // (mirrors C++ FileAllocationMan + FileAllocationCommand):
-                // the background worker drives chunked allocation sequentially
-                // across downloads and yields between chunks, so a huge
-                // zero-fill never blocks a worker thread or starves other
-                // downloads. This task resumes once the file is ready.
-                let strategy = file_allocation::AllocationStrategy::from_str(&self.file_allocation);
-                if strategy != file_allocation::AllocationStrategy::None {
-                    let gid = self.group.recover().gid().value();
-                    file_allocation_man::enqueue_path(
-                        &file_allocation_man::shared(),
-                        &self.output_path,
-                        total_length,
-                        strategy,
-                        self.secure_falloc,
-                        gid,
+            let concurrent = self.should_use_concurrent(total_length, supports_range, split)
+                && !options.http_accept_gzip;
+            let strategy = file_allocation::AllocationStrategy::from_str(&self.file_allocation);
+            if total_length > 0 && strategy != file_allocation::AllocationStrategy::None {
+                let piece_length = concurrent.then(|| {
+                    crate::engine::http::concurrent_download::fixed_piece_size::resolve_http_piece_length(
+                        total_length, &resume_state, options.piece_length,
                     )
-                    .await?;
+                }).transpose()?;
+                match checkpoint_before_allocation(&self.output_path, total_length, piece_length, &mut resume_state).await {
+                    Ok(true) => {
+                        let gid = self.group.recover().gid().value();
+                        file_allocation_man::enqueue_path(
+                            &file_allocation_man::shared(), &self.output_path, total_length,
+                            strategy, self.secure_falloc, gid,
+                        ).await?;
+                    }
+                    Ok(false) => (),
+                    Err(error) => warn!(%error, "Skipping HTTP allocation without a durable checkpoint"),
                 }
             }
 
             let cookie_helper = self.create_cookie_helper();
             let progress_updater = self.create_progress_updater();
 
-            if self.should_use_concurrent(total_length, supports_range, split)
-                && !options.http_accept_gzip
-            {
+            if concurrent {
                 // A full prepared response cannot satisfy segmented range
                 // requests. Drop it before entering the concurrent adapter.
                 let _ = prepared_get.take();
@@ -614,6 +562,43 @@ impl DownloadCommand {
             .recover()
             .set_resolved_output_path(self.output_path.to_string_lossy());
     }
+}
+
+/// Only allocate after a restart can distinguish the reserved tail from data.
+async fn checkpoint_before_allocation(
+    output: &std::path::Path,
+    total: u64,
+    piece_length: Option<u32>,
+    resume: &mut crate::filesystem::resume_helper::ResumeState,
+) -> Result<bool> {
+    use crate::filesystem::{control_file::ControlFile, durability};
+
+    if let Some(kept) = resume.control_file.as_ref() {
+        // Segment setup replaces a checkpoint of a different layout. Do not
+        // extend the file before that replacement has been saved.
+        return Ok(kept.total_length() == total && !kept.is_torrent_checkpoint()
+            && piece_length.is_none_or(|piece| kept.piece_length() == Some(piece)
+                && kept.bitfield().len() as u64 == total.div_ceil(u64::from(piece)).div_ceil(8)));
+    }
+    let prefix = if resume.should_resume { resume.start_offset } else { 0 };
+    if prefix > 0 {
+        durability::sync_existing_payload(output).await?;
+    }
+    let path = ControlFile::control_path_for(output);
+    durability::remove_file(&path).await?;
+    let mut control = match piece_length {
+        Some(piece) => ControlFile::open_or_create_with_piece_length(&path, total, piece).await?,
+        None => ControlFile::open_or_create(&path, total, 1).await?,
+    };
+    control.record_completed_prefix(prefix);
+    control.save().await?;
+    // Pass the same layout to segmented setup so it does not discard the
+    // sidecar that protects the allocation. Sequential fallback still knows
+    // whether its requested offset originally came from raw file length.
+    if piece_length.is_some() {
+        resume.control_file = Some(control);
+    }
+    Ok(true)
 }
 
 pub(super) fn is_hls_playlist_uri(uri: &str) -> bool {
