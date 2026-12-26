@@ -460,13 +460,13 @@ mod tests {
                 });
             }
         });
+        let _ = rustls::crypto::ring::default_provider().install_default();
         RpcClient::new(port, "s").unwrap()
     }
 
     fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("pathweft-repl-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
         let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
         (Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()), dir)

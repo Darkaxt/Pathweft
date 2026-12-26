@@ -396,8 +396,8 @@ mod tests {
     fn host_with_silent_payload_ends_after_out_of_reach_handovers() {
         let dir = std::env::temp_dir().join(format!("pathweft-retry-{}", hex::encode(rand::random::<[u8; 6]>())));
         std::fs::create_dir_all(&dir).unwrap();
-        let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
         let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
         let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
         let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default());
