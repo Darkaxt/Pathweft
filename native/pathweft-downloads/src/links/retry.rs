@@ -419,7 +419,7 @@ mod tests {
             let next = h.waits(0, "silent".into(), false);
             let job = job_for(format!("job-{n}"), h, 0, Path::new("out"), "f.zip", Map::new(), next);
             let gid = format!("gid-{n}");
-            links.handed(&job, gid.clone(), false);
+            links.handed(&job, &gid, false, false);
             h = links.store().downloads.remove(&gid).unwrap();
             assert_eq!(h.silent, n + 1);
         }
