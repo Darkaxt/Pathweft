@@ -192,6 +192,7 @@ pub(crate) async fn run_engine_loop(
     let mut completion_closed = false;
     let mut first_pass = true;
     let mut schedule_on_next_pass = false;
+    let start_permits = ctx.group_man.start_permits();
 
     // Completion channel: spawned tasks send (GID, TaskResult) here when done.
     let (completion_tx, mut completion_rx) =
@@ -344,6 +345,7 @@ pub(crate) async fn run_engine_loop(
                     None => completion_closed = true,
                 }
             }
+            _ = start_permits.changed() => schedule_on_next_pass = true,
             _ = &mut maintenance_wait => {
                 run_deadline_maintenance(&mut ctx, &mut running_downloads).await;
             }

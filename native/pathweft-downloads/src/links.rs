@@ -30,10 +30,12 @@ mod places;
 mod programs;
 mod replacement;
 mod retry;
+mod session_file;
 pub use add::{Plan, separate};
 use mirrors::Mirrors;
 pub use programs::Order;
 pub(crate) use replacement::add_instead;
+pub use session_file::filter_session;
 
 pub(crate) struct PendingCaptcha {
     pub id: String,
@@ -164,6 +166,9 @@ struct Job {
     /// Those of them in a row that brought no answer at all.
     #[serde(default)]
     silent: u32,
+    /// Tries in a row that got no link from the site at all.
+    #[serde(default)]
+    no_link: u32,
     /// The name that gave no usable address when the link was last asked for (DL-32).
     #[serde(default)]
     unresolved: String,
@@ -531,7 +536,7 @@ impl Links {
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
         let sources: Map<String, Value> = s.downloads.iter().map(|(g, d)| (g.clone(), d.from())).collect();
-        let moved: Map<String, Value> = s.moved.iter().map(|(old, (new, _))| (old.clone(), json!(new))).chain(s.moving.iter().map(|(old, m)| (old.clone(), json!(m.to)))).collect();
+        let moved = s.recent_moved(now());
         Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "replaced": s.replaced, "returning": returning, "moved": moved }))
     }
 
@@ -570,7 +575,7 @@ impl Links {
             } else if j.step == Step::Failed {
                 j.anew();
             } else {
-                (j.after, j.tries, j.busy, j.silent) = (0, 0, 0, 0);
+                (j.after, j.tries, j.busy, j.silent, j.no_link) = (0, 0, 0, 0, 0);
                 j.mirrors.forget_tries();
                 j.unresolved.clear();
             }
@@ -629,7 +634,7 @@ impl Links {
                     self.forget_gone().await;
                     pruned = Instant::now();
                 }
-                self.wake_all();
+                self.admit_wake.notify_one(); // not its own wake: the rounds would never pause
             };
             // A slow site must not hold up the service's stop.
             tokio::select! {
@@ -834,7 +839,7 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
+                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
             }
         }).collect();
         if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -946,7 +951,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

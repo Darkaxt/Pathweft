@@ -42,13 +42,15 @@ pub(super) struct Mirror {
     busy: u32,
     #[serde(default)]
     silent: u32,
+    #[serde(default)]
+    no_link: u32,
     #[serde(skip)]
     password: Option<String>,
 }
 
 impl Mirror {
     pub fn new(source: Source, password: Option<String>) -> Self {
-        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, password }
+        Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, no_link: 0, password }
     }
 
     /// What a job brings to the download it turned out to belong to.
@@ -146,7 +148,7 @@ impl Mirrors {
     }
 
     pub fn forget_tries(&mut self) {
-        self.list.iter_mut().for_each(|m| (m.busy, m.silent) = (0, 0));
+        self.list.iter_mut().for_each(|m| (m.busy, m.silent, m.no_link) = (0, 0, 0));
     }
 
     /// Whether an address beside the one in use may still be asked.
@@ -271,7 +273,7 @@ impl Job {
             own.extend(self.options.remove(k).map(|v| (k.to_string(), v)));
         }
         if let Some(m) = self.mirrors.list.get_mut(self.mirrors.at) {
-            (m.own, m.busy, m.silent) = (own, self.busy, self.silent);
+            (m.own, m.busy, m.silent, m.no_link) = (own, self.busy, self.silent, self.no_link);
         }
         if self.mirrors.at != to {
             self.restart_416_used = false;
@@ -285,7 +287,7 @@ impl Job {
         }
         self.work = Work::File { source: m.source.clone() };
         self.password = m.password.clone();
-        (self.busy, self.silent) = (m.busy, m.silent);
+        (self.busy, self.silent, self.no_link) = (m.busy, m.silent, m.no_link);
         self.step = Step::Waiting;
         (self.after, self.note) = if m.after > now() { (m.after, m.said.clone()) } else { (0, String::new()) };
         (self.tries, self.turned) = (0, true);

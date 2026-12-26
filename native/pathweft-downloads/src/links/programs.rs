@@ -223,6 +223,18 @@ impl Book {
         (lives, changed)
     }
 
+    fn open_ids(&self, only: Option<&str>, failed_too: bool) -> HashSet<String> {
+        self.submissions.iter().filter(|s| only.is_none_or(|o| s.id == o)).flat_map(|s| s.items.iter())
+            .filter(|i| !i.id.is_empty() && (i.state == State::Open || failed_too && i.state == State::Failed)).map(|i| i.id.clone()).collect()
+    }
+
+    fn told(&self, id: &str, lives: &HashMap<String, Live>) -> Value {
+        match self.submissions.iter().find(|s| s.id == id) {
+            Some(s) => json!({ "submission": self.view(s, lives) }),
+            None => refused("unknown_submission", "Pathweft has no such submission."),
+        }
+    }
+
     fn view(&self, s: &Submission, lives: &HashMap<String, Live>) -> Value {
         let mut states = Vec::new();
         let files: Vec<Value> = s.items.iter().enumerate().map(|(n, i)| {
@@ -319,8 +331,7 @@ impl Programs {
     }
 
     fn open_ids(&self, only: Option<&str>, failed_too: bool) -> HashSet<String> {
-        self.book().submissions.iter().filter(|s| only.is_none_or(|o| s.id == o)).flat_map(|s| s.items.iter())
-            .filter(|i| !i.id.is_empty() && (i.state == State::Open || failed_too && i.state == State::Failed)).map(|i| i.id.clone()).collect()
+        self.book().open_ids(only, failed_too)
     }
 }
 
@@ -331,17 +342,21 @@ impl Links {
     }
 
     /// What the open files of this submission do now, or of all of them.
-    async fn look_at(&self, only: Option<&str>, failed_too: bool) -> Result<HashMap<String, Live>, String> {
+    /// Builds the submission view under the same store -> book lock so a move cannot split look and view (#461).
+    async fn look_at(&self, only: Option<&str>, failed_too: bool) -> Result<(HashMap<String, Live>, Option<Value>), String> {
         let asked = self.programs.open_ids(only, failed_too);
         if asked.is_empty() {
-            return Ok(HashMap::new());
+            let lives = HashMap::new();
+            let view = only.map(|id| self.programs.told(id, &lives));
+            return Ok((lives, view));
         }
         let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        let (lives, changed) = {
+        let (lives, view, changed) = {
             // A download changes its id under this lock, here and in the submissions: it is in one of the two lists.
             let s = self.store();
-            let ids = self.programs.open_ids(only, failed_too);
+            let mut b = self.programs.book();
+            let ids = b.open_ids(only, failed_too);
             let mut seen: HashMap<String, Seen> = HashMap::new();
             for d in &rows {
                 let Some(gid) = d["gid"].as_str().filter(|g| ids.contains(*g) && !s.replaced.contains(*g)) else { continue };
@@ -363,12 +378,14 @@ impl Links {
                 let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
-            self.programs.book().look(&ids, &seen, Instant::now())
+            let (lives, changed) = b.look(&ids, &seen, Instant::now());
+            let view = only.map(|id| b.told(id, &lives));
+            (lives, view, changed)
         };
         if changed {
             let _ = self.programs.save();
         }
-        Ok(lives)
+        Ok((lives, view))
     }
 
     /// PROG-03: the submission these links were given for before, if any.
@@ -427,13 +444,15 @@ impl Links {
 
     /// The submission after something was done to it: an engine that does not answer now must not read as "nothing was done".
     async fn after_change(&self, id: &str) -> Result<Value, String> {
-        let lives = self.look_at(Some(id), true).await.unwrap_or_default();
-        Ok(self.programs.told(id, &lives))
+        match self.look_at(Some(id), true).await {
+            Ok((_, Some(view))) => Ok(view),
+            _ => Ok(self.programs.told(id, &HashMap::new())),
+        }
     }
 
     pub async fn program_status(&self, id: &str) -> Result<Value, String> {
-        let lives = self.look_at(Some(id), true).await?;
-        Ok(self.programs.told(id, &lives))
+        let (_, view) = self.look_at(Some(id), true).await?;
+        Ok(view.unwrap_or_else(|| self.programs.told(id, &HashMap::new())))
     }
 
     /// PROG-05: a program that lost the id finds its submission by its own key.
@@ -443,7 +462,7 @@ impl Links {
 
     /// PROG-07: pause, resume or cancel all files of a submission or the named ones (from 1).
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
-        let lives = self.look_at(Some(id), true).await?;
+        let (lives, _) = self.look_at(Some(id), true).await?;
         let items: Vec<Item> = self.programs.book().submissions.iter().find(|s| s.id == id).map(|s| s.items.clone()).unwrap_or_default();
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
@@ -515,11 +534,7 @@ impl Links {
 
 impl Programs {
     fn told(&self, id: &str, lives: &HashMap<String, Live>) -> Value {
-        let b = self.book();
-        match b.submissions.iter().find(|s| s.id == id) {
-            Some(s) => json!({ "submission": b.view(s, lives) }),
-            None => refused("unknown_submission", "Pathweft has no such submission."),
-        }
+        self.book().told(id, lives)
     }
 
     fn cancelled(&self, submission: &str, at: usize, id: &str) {
@@ -653,6 +668,24 @@ mod tests {
         assert_eq!(states(&b), (State::Complete, State::Cancelled));
         assert_eq!(b.view(&b.submissions[0], &HashMap::new())["state"], "cancelled");
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_move_between_look_and_answer_cannot_be_seen_half() {
+        let mut b = Book::default();
+        let id = b.begin(order("p1", "k", "f"), &links(1));
+        b.added(&id, &[(0, "g1".into())], &[]);
+        let live = Live { state: "waiting", note: "Site is busy (503)".into(), retry_at: 1_800_000_000, ..Default::default() };
+        let (lives, _) = b.look(&ids(&["g1"]), &HashMap::from([("g1".into(), Seen { live, size: 4, ..Default::default() })]), Instant::now());
+        // Building the view under the same lock keeps the note and deadline; a move right after cannot split them.
+        let atomic = b.told(&id, &lives);
+        assert!(b.follow("g1", "job-1"));
+        assert_eq!(atomic["submission"]["files"][0]["note"].as_str(), Some("Site is busy (503)"));
+        assert_eq!(atomic["submission"]["files"][0]["retry_at"].as_u64(), Some(1_800_000_000));
+        // By contrast, reading after the move with the old lives would lose both.
+        let split = b.told(&id, &lives);
+        assert!(split["submission"]["files"][0]["note"].is_null());
+        assert!(split["submission"]["files"][0]["retry_at"].is_null());
     }
 
     #[test]

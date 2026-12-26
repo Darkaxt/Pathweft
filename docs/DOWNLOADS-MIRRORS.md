@@ -52,10 +52,15 @@ The owner's list said "List incomplete: The request was canceled due to the conf
 - Ruling: what only seeds, and a file that waits for a CAPTCHA answer, hold no place by speed; close to a speed limit in force (80 %) nothing more starts - more downloads would not be faster - none known.
 - Ruling: the id of a replacement is chosen and saved before the engine is asked to add it - a crash or a lost answer must neither double a download nor lose it - a row may show that it waits for up to 30 seconds.
 - Ruling: a part of a file from an address for one request that gives no name is dropped - a second request would use the address up - that file starts again.
+- Ruling: by speed a finished download is not replaced by itself; every start is a decision of its own, and changing between number and speed pauses nothing - a number lent to the engine let it start rows nobody had decided on - none known.
+- Ruling: Force start by speed starts one more and pauses nothing; by number it changes nothing when the engine's number cannot be read - guessing it paused the wrong download - the user presses it again.
+- Ruling: a sign-in typed into a link stays in memory only, so after a restart such a download asks without it and stays failed - it must not be written to a file - the user adds the link again.
+- Ruling: a site whose name has no address counts as one out of reach and is tried again; when Control D blocks the name the tries stop - a DNS server that is away for a moment is no reason to end a download - none known.
+- Ruling: a replacement starts only while the engine still reports the old download as failed, and the change is final once the session is saved - otherwise a late rescue started the same file twice - none known.
 
 ## Between the service and Pathweft
 
-- `settings.json`: `"concurrent_below_kbps": 0`; above 0 it counts in place of `max_concurrent`, which is kept. The service alone tells the engine its number then.
+- `settings.json`: `"concurrent_below_kbps": 0`; above 0 it counts in place of `max_concurrent`, which is kept. The engine keeps its real number; by speed it starts only the rows the service gives a permit to, each for one start (`pathweft.forceStart` {"gid"} gives one by hand).
 - `pathweft.jobs` takes `{"failed": [ids]}`, the rows the engine lists as failed, and answers with `returning` {id: words} for those that go on by themselves, `moved` {old id: new id} for downloads that got a new id in the last minute, and `replaced` for rows a new try took over from. Pathweft reads the engine's lists first and this second, and asks for a row by its id when it moved in between.
 
 ## Review focus

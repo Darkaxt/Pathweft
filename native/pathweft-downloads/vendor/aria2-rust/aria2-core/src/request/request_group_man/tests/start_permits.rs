@@ -22,6 +22,26 @@ fn permits_off_promotes_by_max_concurrent() {
     assert_eq!(man.reserved.len(), 1);
 }
 
+#[tokio::test]
+async fn a_permit_wakes_the_engine_and_none_outlives_its_mode() {
+    let man = RequestGroupMan::new();
+    man.set_max_concurrent(1);
+    let permits = man.start_permits();
+    let g1 = add_dummy(&man, "a.bin");
+    assert!(!permits.grant(g1) && !permits.has_any(), "off: no permit");
+
+    permits.enable();
+    assert!(permits.grant(g1));
+    tokio::time::timeout(std::time::Duration::from_secs(5), permits.changed())
+        .await
+        .expect("a permit wakes the engine loop");
+    permits.end_at(1);
+    tokio::time::timeout(std::time::Duration::from_secs(5), permits.changed())
+        .await
+        .expect("leaving the mode wakes it too");
+    assert!(permits.settle(1) && !permits.has_any());
+}
+
 #[test]
 fn permits_on_without_permits_starts_nothing() {
     let man = RequestGroupMan::new();

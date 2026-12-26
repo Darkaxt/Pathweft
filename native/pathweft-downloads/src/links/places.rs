@@ -4,7 +4,7 @@
 use super::{Job, Links, Step, Work, now, site};
 use aria2_core::request::request_group::GroupId;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -48,17 +48,6 @@ fn number(v: &Value) -> u64 {
 }
 
 impl Links {
-    /// Wake the engine loop so it runs a promotion pass for newly granted permits.
-    pub(super) async fn wake_engine(&self, max_concurrent: u32) {
-        let _ = self
-            .rpc
-            .change_global_option(&BTreeMap::from([(
-                "max-concurrent-downloads".to_string(),
-                max_concurrent.max(1).to_string(),
-            )]))
-            .await;
-    }
-
     /// Independent admission loop (DL-48): runs every 2 s or when woken, using only local engine reads.
     pub(super) async fn admit_loop(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -72,7 +61,11 @@ impl Links {
             if *shutdown.borrow() {
                 return;
             }
-            self.admit_tick().await;
+            // An engine that does not answer must not hold up the service's stop.
+            tokio::select! {
+                _ = self.admit_tick() => {}
+                _ = async { while !*shutdown.borrow_and_update() { if shutdown.changed().await.is_err() { break } } } => return,
+            }
         }
     }
 
@@ -132,6 +125,10 @@ impl Links {
             .collect();
 
         let active_gids: HashSet<String> = active.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect();
+        // One that runs already was started by another decision: its permit would start it again later without one.
+        for gid in active_gids.iter().filter_map(|g| GroupId::from_hex_string(g)) {
+            self.permits.take(gid);
+        }
         let waiting_rows: Vec<&Value> = waiting.iter().filter(|d| d["status"] == "waiting").collect();
         let waiting_gids: HashSet<String> = waiting_rows.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect();
         let permitted_waiting: HashSet<String> = self
@@ -169,7 +166,6 @@ impl Links {
                 if let Some(gid) = GroupId::from_hex_string(gid_str) {
                     if !self.permits.has(gid) {
                         self.permits.grant(gid);
-                        self.wake_engine(s.max_concurrent).await;
                         return;
                     }
                 }
@@ -227,8 +223,9 @@ impl Links {
         if !is_waiting {
             return Err(format!("Download {gid} is not waiting"));
         }
-        self.permits.grant(parsed);
-        self.wake_engine(s.max_concurrent).await;
+        if !self.permits.grant(parsed) {
+            return Err("How many run at once is being changed; try again in a moment".into());
+        }
         Ok(())
     }
 }

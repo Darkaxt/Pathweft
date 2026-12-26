@@ -36,6 +36,10 @@ pub(super) fn passing(d: &Value, site: &str) -> Option<(String, bool)> {
     }
     // The engine has one code for all that goes wrong on the way; these stay as they are.
     let small = message.to_ascii_lowercase();
+    // A name without an address comes with the code of a file that could not be written.
+    if small.contains("name resolve error") {
+        return Some((format!("The connection to {site} failed"), false));
+    }
     let stays = ["proxy requires", "proxy auth", "redirect", "invalid http", "not satisfiable"].iter().any(|w| small.contains(w));
     match d["errorCode"].as_str() {
         Some("2") => Some((format!("{site} did not answer in time"), false)),
@@ -386,6 +390,34 @@ mod tests {
         assert_eq!(way(&h, &gone), Way::NextMirror);
         // The next one, when the one in use is busy.
         assert!(matches!(h.waits(0, "busy".into(), true), Next::Mirror(1)));
+    }
+
+    #[test]
+    fn host_with_silent_payload_ends_after_out_of_reach_handovers() {
+        let dir = std::env::temp_dir().join(format!("pathweft-retry-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
+        let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
+        let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
+        let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default());
+        let mut h: Handed = serde_json::from_value(json!({
+            "source": { "kind": "host", "host": "example", "page": "https://a.example/file" }
+        })).unwrap();
+        let silent = row(SILENT.0, SILENT.1, "0");
+        let nameless = row("17", "IO error: Name resolve error: DNS resolution failed for a.example: No such host is known. (os error 11001)", "0");
+        assert_eq!(way(&h, &nameless), Way::Later("The connection to a.example failed".into(), false));
+        assert_eq!(way(&h, &row("17", "IO error: Access is denied. (os error 5)", "0")), Way::Stays);
+        for n in 0..OUT_OF_REACH {
+            assert_eq!(way(&h, &silent), Way::Later("a.example did not answer in time".into(), false), "try {n}");
+            let next = h.waits(0, "silent".into(), false);
+            let job = job_for(format!("job-{n}"), h, 0, Path::new("out"), "f.zip", Map::new(), next);
+            let gid = format!("gid-{n}");
+            links.handed(&job, gid.clone());
+            h = links.store().downloads.remove(&gid).unwrap();
+            assert_eq!(h.silent, n + 1);
+        }
+        assert_eq!(way(&h, &silent), Way::Stays);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

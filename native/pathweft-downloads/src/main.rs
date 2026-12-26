@@ -337,9 +337,7 @@ fn spawn_settings_reconciler(
                     }
                     if opts == engine_applied {
                         if leaving_speed {
-                            let target = current.max_concurrent.max(1);
-                            permits.end_at(target);
-                            let _ = rpc.change_global_option(&BTreeMap::from([("max-concurrent-downloads".to_string(), target.to_string())])).await;
+                            permits.end_at(current.max_concurrent.max(1)); // the engine has this number already
                             by_speed = false;
                         }
                         if let Err(e) = proxy.follow(&rpc, &opts).await {
@@ -556,6 +554,7 @@ async fn run_service(profile: PathBuf) -> i32 {
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    links::filter_session(&downloads_dir);
     let mut app = App::new();
     let permits = app.start_permits();
     if initial_settings.concurrent_below_kbps > 0 {

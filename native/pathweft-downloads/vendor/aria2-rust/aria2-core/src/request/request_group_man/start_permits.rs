@@ -6,6 +6,8 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+use tokio::sync::Notify;
+
 use crate::request::request_group::GroupId;
 
 #[derive(Default)]
@@ -19,6 +21,7 @@ struct State {
 #[derive(Default)]
 pub struct StartPermits {
     state: Mutex<State>,
+    changed: Notify,
 }
 
 impl StartPermits {
@@ -32,9 +35,17 @@ impl StartPermits {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Resolves once after `grant` or `end_at`: the engine loop then makes a promotion pass.
+    pub async fn changed(&self) {
+        self.changed.notified().await;
+    }
+
     /// Switch to permit mode; cancels any pending `end_at`.
     pub fn enable(&self) {
         let mut s = self.lock();
+        if !s.enabled {
+            s.permits.clear();
+        }
         s.enabled = true;
         s.end_at = None;
     }
@@ -43,9 +54,17 @@ impl StartPermits {
         self.lock().enabled
     }
 
-    /// Give a start permit to `gid`.
-    pub fn grant(&self, gid: GroupId) {
-        self.lock().permits.insert(gid);
+    /// Give a start permit to `gid`; false when permits are off.
+    pub fn grant(&self, gid: GroupId) -> bool {
+        {
+            let mut s = self.lock();
+            if !s.enabled {
+                return false;
+            }
+            s.permits.insert(gid);
+        }
+        self.changed.notify_one();
+        true
     }
 
     pub fn has(&self, gid: GroupId) -> bool {
@@ -67,10 +86,14 @@ impl StartPermits {
 
     /// Leave permit mode as soon as the engine's `max_concurrent` equals `max_concurrent`.
     pub fn end_at(&self, max_concurrent: u32) {
-        let mut s = self.lock();
-        if s.enabled {
+        {
+            let mut s = self.lock();
+            if !s.enabled {
+                return;
+            }
             s.end_at = Some(max_concurrent);
         }
+        self.changed.notify_one();
     }
 
     /// If a pending `end_at` matches `current_max_concurrent`, disable permit mode and return true.

@@ -26,14 +26,11 @@ static LINKS: OnceLock<Weak<Links>> = OnceLock::new();
 /// Byparr's or a site sign-in's new try in place of a failed row. Refused while something else replaces the row.
 pub(crate) async fn add_instead(rpc: &RpcClient, gid: &str, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
     let Some(links) = LINKS.get().and_then(Weak::upgrade) else { return rpc.add_uri(uris, options).await };
-    let Some(_reservation) = links.reserve_replacement(gid) else {
-        return Err(CallError::Rejected("This download is being added again already".into()));
-    };
-    links.move_in_engine(gid, uris, options).await
+    links.replace_if_failed(gid, uris, options).await
 }
 
 /// How long a list read before a change may still be on its way.
-const RECENT: u64 = 60;
+pub(super) const RECENT: u64 = 60;
 /// An add whose answer was lost may still arrive so long after.
 const LATE: u64 = 30;
 
@@ -78,6 +75,17 @@ impl Links {
         crate::modules::write_json_atomic(&self.dir.join("links.json"), s)
     }
 
+    /// Module replacement under one reservation: revalidates the old row is still failed before adding (#413).
+    pub(super) async fn replace_if_failed(&self, gid: &str, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
+        let Some(_reservation) = self.reserve_replacement(gid) else {
+            return Err(CallError::Rejected("This download is being added again already".into()));
+        };
+        if !matches!(self.rpc.tell_status(gid).await, Ok(status) if status["status"] == "error") {
+            return Err(CallError::Rejected("This download goes on already".into()));
+        }
+        self.move_in_engine(gid, uris, options).await
+    }
+
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation.
     pub(super) async fn move_in_engine(&self, gid: &str, uris: &[String], options: &Map<String, Value>) -> Result<String, CallError> {
         let to = engine_id();
@@ -107,7 +115,10 @@ impl Links {
 
     async fn finish_move(&self, gid: &str, to: &str) {
         // The engine's own list first: after a crash in between the new row is found by its id.
-        let _ = self.rpc.save_session().await;
+        if let Err(e) = self.rpc.save_session().await {
+            tracing::warn!("Could not save session before committing move of {gid}: {e}");
+            return;
+        }
         {
             let mut s = self.store();
             if !s.commit_move(gid, to) {
@@ -149,12 +160,19 @@ impl Links {
         }
     }
 
-    /// Takes the engine's row of a replaced download away. Until that is certain the row counts for nothing: it is not shown, not
-    /// tried again and no finished download.
+    /// Takes the engine's row of a replaced download away. Until that is certain and the session
+    /// no longer has it, the row counts for nothing: it is not shown, not tried again and no finished download.
     pub(super) async fn drop_result(&self, gid: &str) {
         let gone = self.rpc.remove_download_result(gid).await.is_ok()
             || matches!(self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await, Err(CallError::Rejected(e)) if not_there(&e));
-        if gone && self.store().replaced.remove(gid) {
+        if !gone {
+            return;
+        }
+        if let Err(e) = self.rpc.save_session().await {
+            tracing::warn!("Could not save session after removing replaced {gid}: {e}");
+            return;
+        }
+        if self.store().replaced.remove(gid) {
             self.share_owned();
             let _ = self.save();
         }
@@ -193,7 +211,6 @@ impl Links {
         }
         self.share_owned();
         self.drop_result(gid).await;
-        let _ = self.rpc.save_session().await;
         self.wake_all();
         Ok(id)
     }
@@ -324,6 +341,15 @@ impl Store {
         self.moved.insert(old.to_string(), (new.to_string(), at));
     }
 
+    /// Recent committed moves plus all open `moving` intents, filtered by age even when no round pruned `moved` (#471).
+    pub(super) fn recent_moved(&self, at: u64) -> Map<String, Value> {
+        self.moved.iter()
+            .filter(|(_, (_, since))| at.saturating_sub(*since) < RECENT)
+            .map(|(old, (new, _))| (old.clone(), json!(new)))
+            .chain(self.moving.iter().map(|(old, m)| (old.clone(), json!(m.to))))
+            .collect()
+    }
+
     /// The row as it is now goes on under its new id, with every mirror that came to it meanwhile.
     fn commit_move(&mut self, old: &str, new: &str) -> bool {
         if self.moving.remove(old).is_none() {
@@ -394,5 +420,89 @@ mod tests {
         assert!(id.len() == 16 && u64::from_str_radix(&id, 16).is_ok_and(|n| (1 << 40..1 << 50).contains(&n)) && id != engine_id());
         assert!((1u64 << 50) < now() << 20);
         assert!(not_there("RPC aria2.tellStatus error: GID 00ab is not found") && !not_there("Internal error"));
+    }
+
+    #[test]
+    fn recent_moved_drops_old_entries_but_keeps_open_moving_intents() {
+        let mut s = Store::default();
+        s.moved.insert("old".into(), ("gone".into(), 100));
+        s.moved.insert("fresh".into(), ("cur".into(), 150));
+        s.moving.insert("inflight".into(), Moving { to: "next".into(), since: 1 });
+        let m = s.recent_moved(100 + RECENT);
+        assert!(!m.contains_key("old"));
+        assert_eq!(m.get("fresh").and_then(Value::as_str), Some("cur"));
+        assert_eq!(m.get("inflight").and_then(Value::as_str), Some("next"));
+    }
+
+    async fn mock_rpc(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> RpcClient {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handler = Arc::new(handler);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let handler = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let Ok(n) = stream.read(&mut buf).await else { return };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                    let v: Value = serde_json::from_str(body).unwrap_or_default();
+                    let method = v["method"].as_str().unwrap_or("");
+                    let reply = handler(method, &v["params"]);
+                    let payload = serde_json::to_string(&reply).unwrap();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        payload.len(),
+                        payload
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        RpcClient::new(port, "s").unwrap()
+    }
+
+    fn test_links(rpc: RpcClient) -> (Arc<Links>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pathweft-repl-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clients = Arc::new(std::sync::RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
+        let settings = Arc::new(std::sync::RwLock::new(crate::settings::Settings::default()));
+        (Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()), dir)
+    }
+
+    #[tokio::test]
+    async fn a_late_module_after_a_finished_move_adds_nothing() {
+        let added = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let added_c = Arc::clone(&added);
+        let rpc = mock_rpc(move |method, _| {
+            if method == "aria2.addUri" {
+                added_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID old is not found" } })
+        }).await;
+        let (links, dir) = test_links(rpc);
+        let res = links.replace_if_failed("old", &["https://a.example/f".into()], &Map::new()).await;
+        assert!(matches!(res, Err(CallError::Rejected(_))));
+        assert_eq!(added.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(links.again.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_keeps_the_intent_and_the_marker() {
+        let rpc = mock_rpc(|method, _| match method {
+            "aria2.removeDownloadResult" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+            "aria2.saveSession" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "disk full" } }),
+            _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
+        }).await;
+        let (links, dir) = test_links(rpc);
+        links.store().moving.insert("old".into(), Moving { to: "new".into(), since: 1 });
+        links.finish_move("old", "new").await;
+        assert!(links.store().moving.contains_key("old") && !links.store().replaced.contains("old"));
+        links.store().replaced.insert("old2".into());
+        links.drop_result("old2").await;
+        assert!(links.store().replaced.contains("old2"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
