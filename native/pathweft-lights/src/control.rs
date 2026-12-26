@@ -143,6 +143,11 @@ impl Desk {
     }
 }
 
+/// Whether an effect other than the stored one was chosen for the light. `saved`: as it is in the settings.
+pub(crate) fn has_own_effect(saved: &Value, family: &Family) -> bool {
+    hardware::Chosen::read(saved, family).has_effect()
+}
+
 struct Held {
     family: Family,
     /// `None`: switched off in the light map.

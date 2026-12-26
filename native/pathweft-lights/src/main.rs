@@ -47,7 +47,7 @@ fn world(signals: &Arc<Signals>, log: &Arc<Log>) -> io::Result<World> {
 }
 
 /// `--there <settings folder>`: whether one of the USB lights we know is plugged in, without opening any. Those that will follow
-/// the screen are listed, so that Pathweft's own effects can let go of them first.
+/// the screen or have an effect of their own are listed, so that Pathweft's own effects can let go of them first.
 fn there(folder: &Path) -> bool {
     let bus: Arc<dyn Bus> = Arc::new(usb::Windows);
     let (any, follow) = present(&usb_families(&bus), folder);
