@@ -47,6 +47,9 @@ impl super::RequestGroup {
         *status = DownloadStatus::Active;
         *start_time = Some(std::time::Instant::now());
         self.progress.reset_network_activity();
+        // The speed of the run before says nothing about this one.
+        self.progress.set_download_speed(0);
+        self.progress.set_upload_speed(0);
         self.notify_lifecycle_changed();
 
         tracing::info!("Starting download task #{}", self.gid.value());

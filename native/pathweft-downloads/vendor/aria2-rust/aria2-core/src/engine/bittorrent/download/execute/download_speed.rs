@@ -5,8 +5,9 @@ use std::{
 
 use crate::engine::bittorrent::peer::stats::SpeedWindow;
 use crate::request::request_group::AtomicProgress;
+use crate::util::received_speed::MIN_SPEED_SAMPLE;
 
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+const SAMPLE_INTERVAL: Duration = MIN_SPEED_SAMPLE;
 
 struct DownloadSpeedSampler {
     last_sample: Instant,
@@ -29,9 +30,13 @@ impl DownloadSpeedSampler {
         self.window.record(bytes, now);
     }
 
-    fn speed_at(&mut self, now: Instant) -> u64 {
+    /// Nothing while the window is too short to tell.
+    fn speed_at(&mut self, now: Instant) -> Option<u64> {
         self.last_sample = now;
-        self.window.speed_at(now)
+        match self.window.age_at(now) {
+            Some(age) if age < MIN_SPEED_SAMPLE => None,
+            _ => Some(self.window.speed_at(now)),
+        }
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -53,7 +58,9 @@ pub(crate) fn spawn(progress: Arc<AtomicProgress>) -> tokio::task::JoinHandle<()
             let now = Instant::now();
             let bytes = progress.take_download_payload_bytes();
             sampler.record(bytes, now);
-            progress.set_download_speed(sampler.speed_at(now));
+            if let Some(speed) = sampler.speed_at(now) {
+                progress.set_download_speed(speed);
+            }
 
             if let Some(deadline) = sampler.next_deadline() {
                 tokio::select! {
@@ -65,4 +72,22 @@ pub(crate) fn spawn(progress: Arc<AtomicProgress>) -> tokio::task::JoinHandle<()
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_block_is_not_a_speed() {
+        let start = Instant::now();
+        let mut sampler = DownloadSpeedSampler::new(start);
+        assert_eq!(sampler.speed_at(start), Some(0));
+
+        sampler.record(16 * 1024, start);
+        assert_eq!(sampler.speed_at(start), None);
+        assert_eq!(sampler.speed_at(start + Duration::from_millis(499)), None);
+        assert_eq!(sampler.speed_at(start + SAMPLE_INTERVAL), Some(32 * 1024));
+        assert_eq!(sampler.speed_at(start + Duration::from_secs(11)), Some(0));
+    }
 }

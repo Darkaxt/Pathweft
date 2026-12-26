@@ -5,13 +5,12 @@
 // to actual speed changes. Also includes formatting helpers for human-readable
 // display of speeds and durations.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+use super::received_speed::received_speed;
 
 /// Default window size for EMA calculation (number of samples).
 const DEFAULT_WINDOW_SIZE: usize = 10;
-
-/// Sample interval in milliseconds - how often to update EMA.
-const SAMPLE_INTERVAL_MS: u64 = 500;
 
 /// Burst detection threshold multiplier.
 /// Instant speed > threshold * EMA speed is considered a burst.
@@ -53,8 +52,6 @@ pub struct SpeedSmoother {
     ema_speed: f64,
     /// EMA smoothing factor alpha = 2/(N+1).
     alpha: f64,
-    /// Timestamp of last EMA update.
-    last_update: Option<Instant>,
     /// Total bytes accumulated since last sample.
     raw_total_bytes: u64,
     /// Timestamp when current sample window started.
@@ -83,7 +80,6 @@ impl SpeedSmoother {
         Self {
             ema_speed: 0.0,
             alpha: 2.0 / (n as f64 + 1.0),
-            last_update: None,
             raw_total_bytes: 0,
             sample_start: None,
             samples_count: 0,
@@ -105,42 +101,30 @@ impl SpeedSmoother {
     /// # Arguments
     ///
     /// * `bytes` - Number of bytes transferred since last call
+    ///
+    /// The first call only starts the first sample: its bytes came before it.
     pub fn record_bytes(&mut self, bytes: u64) {
-        let now = Instant::now();
+        self.record_bytes_at(bytes, Instant::now());
+    }
 
-        // Initialize sample start time on first call
+    fn record_bytes_at(&mut self, bytes: u64, now: Instant) {
         if self.sample_start.is_none() {
             self.sample_start = Some(now);
+            return;
         }
-
-        // Accumulate bytes
-        self.raw_total_bytes += bytes;
-
-        // Check if enough time has passed for a new sample
-        let should_sample = match self.last_update {
-            Some(last) => now.duration_since(last) >= Duration::from_millis(SAMPLE_INTERVAL_MS),
-            None => true, // First sample
-        };
-
-        if should_sample {
-            self.update_ema(now);
-        }
+        self.raw_total_bytes = self.raw_total_bytes.saturating_add(bytes);
+        self.update_ema(now);
     }
 
     /// Internal method to calculate instant speed and update EMA.
     fn update_ema(&mut self, now: Instant) {
-        // Calculate time elapsed in current sample window
-        let sample_duration = match self.sample_start {
-            Some(start) => now.duration_since(start).as_secs_f64(),
-            None => return,
-        };
-
-        if sample_duration <= 0.0 {
-            return;
-        }
-
         // Calculate instantaneous speed for this sample period
-        let instant_speed = self.raw_total_bytes as f64 / sample_duration;
+        let Some(instant_speed) = self.sample_start.and_then(|start| {
+            received_speed(self.raw_total_bytes, now.saturating_duration_since(start))
+        }) else {
+            return;
+        };
+        let instant_speed = instant_speed as f64;
 
         // Save instant speed before resetting
         self.last_instant_speed = instant_speed;
@@ -156,7 +140,6 @@ impl SpeedSmoother {
         // Reset sample state for next window
         self.raw_total_bytes = 0;
         self.sample_start = Some(now);
-        self.last_update = Some(now);
         self.samples_count += 1;
     }
 
@@ -223,7 +206,6 @@ impl SpeedSmoother {
     /// Useful when starting a new download or after a pause/resume.
     pub fn reset(&mut self) {
         self.ema_speed = 0.0;
-        self.last_update = None;
         self.raw_total_bytes = 0;
         self.sample_start = None;
         self.samples_count = 0;
@@ -286,6 +268,23 @@ mod tests {
             smoother.smoothed_speed() >= 0.0,
             "Speed must be non-negative"
         );
+    }
+
+    #[test]
+    fn the_first_sample_takes_half_a_second_and_leaves_out_what_came_before_it() {
+        let start = Instant::now();
+        let after = |millis| start + std::time::Duration::from_millis(millis);
+        let mut smoother = SpeedSmoother::new(10);
+
+        smoother.record_bytes_at(1_000_000, start);
+        smoother.record_bytes_at(1000, after(2));
+        smoother.record_bytes_at(1000, after(499));
+        assert_eq!(smoother.samples_count(), 0);
+        assert_eq!(smoother.smoothed_speed(), 0.0);
+
+        smoother.record_bytes_at(1000, after(500));
+        assert_eq!(smoother.samples_count(), 1);
+        assert_eq!(smoother.smoothed_speed(), 6000.0);
     }
 
     #[test]

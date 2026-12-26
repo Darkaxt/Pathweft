@@ -12,6 +12,7 @@ use crate::http::response_processor::range::parse_content_range_value;
 use crate::http::skip_response::MAX_REDIRECT_COUNT;
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig};
 use crate::request::request_group::ActiveConnectionGuard;
+use crate::util::received_speed::received_speed;
 use crate::util::rwlock_ext::RwLockRecover;
 
 use super::{GapDownloadResult, SequentialDownloader};
@@ -61,7 +62,8 @@ impl SequentialDownloader {
         let missing_bytes = gaps
             .iter()
             .fold(0u64, |total, (_, length)| total.saturating_add(*length));
-        let mut completed_bytes = total_length.saturating_sub(missing_bytes);
+        let already_there = total_length.saturating_sub(missing_bytes);
+        let mut completed_bytes = already_there;
         self.progress_updater.reset(completed_bytes);
 
         let disk_cache = self.group.recover().options().disk_cache_size_bytes();
@@ -359,16 +361,9 @@ impl SequentialDownloader {
             };
         }
 
-        let final_speed = {
-            let g = self.group.recover();
-            let elapsed = g.elapsed_time();
-            match elapsed {
-                Some(d) if d.as_secs_f64() > 0.0 => {
-                    (completed_bytes as f64 / d.as_secs_f64()) as u64
-                }
-                _ => 0,
-            }
-        };
+        let elapsed = self.group.recover().elapsed_time().unwrap_or_default();
+        let final_speed =
+            received_speed(completed_bytes.saturating_sub(already_there), elapsed).unwrap_or(0);
         {
             self.progress.set_total_length(completed_bytes);
             self.progress.set_completed_length(completed_bytes);

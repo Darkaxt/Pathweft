@@ -75,15 +75,8 @@ pub(super) async fn finish(
         return Ok(ConcurrentDownloadResult::Fallback { completed_ranges });
     }
 
-    let final_speed = {
-        let group = dl.group.recover();
-        match group.elapsed_time() {
-            Some(elapsed) if elapsed.as_secs_f64() > 0.0 => {
-                (completed_bytes as f64 / elapsed.as_secs_f64()) as u64
-            }
-            _ => 0,
-        }
-    };
+    let elapsed = dl.group.recover().elapsed_time();
+    let final_speed = progress_tracker.average_speed(completed_bytes, elapsed);
     dl.progress.set_completed_length(completed_bytes);
     dl.progress.set_download_speed(final_speed);
     dl.progress.set_upload_speed(0);

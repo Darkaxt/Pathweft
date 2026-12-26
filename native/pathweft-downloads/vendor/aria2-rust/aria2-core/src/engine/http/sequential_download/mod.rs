@@ -468,14 +468,8 @@ impl SequentialDownloader {
         .await
         .map_err(|e| Aria2Error::Io(format!("splice download failed: {e}")))?;
 
-        let final_speed = {
-            let g = self.group.recover();
-            let elapsed = g.elapsed_time();
-            match elapsed {
-                Some(d) if d.as_secs_f64() > 0.0 => (bytes as f64 / d.as_secs_f64()) as u64,
-                _ => 0,
-            }
-        };
+        let elapsed = self.group.recover().elapsed_time().unwrap_or_default();
+        let final_speed = crate::util::received_speed::received_speed(bytes, elapsed).unwrap_or(0);
 
         {
             self.progress.set_total_length(bytes);
