@@ -182,16 +182,13 @@ impl Links {
             let asked: HashSet<String> = s.jobs.iter().filter(|j| asking.contains(&j.id)).filter_map(site).collect();
             let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             let ts = now();
-            for j in s.jobs.iter().filter(|j| {
-                matches!(j.work, Work::File { .. })
-                    && j.step == Step::Waiting
-                    && !j.paused
-                    && j.after <= ts
-                    && !flights.contains_key(&j.id)
-                    && site(j).is_none_or(|st| !asked.contains(&st))
-            }) {
+            for j in &s.jobs {
                 if to_start.len() >= count {
                     break;
+                }
+                let ready = matches!(j.work, Work::File { .. }) && j.step == Step::Waiting && !j.paused && j.after <= ts;
+                if !ready || flights.contains_key(&j.id) || site(j).is_some_and(|st| asked.contains(&st)) {
+                    continue;
                 }
                 let (cancel_tx, cancel_rx) = watch::channel(false);
                 flights.insert(j.id.clone(), cancel_tx);
