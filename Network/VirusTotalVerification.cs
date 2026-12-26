@@ -138,6 +138,22 @@ internal static class VirusTotalVerification
                     "500 daily lookups limit returned DayLimit without calling server");
             }
 
+            // An existing store can be read but not replaced while this handle is open.
+            string lockedProfile = Path.Combine(root, "profile-locked");
+            Directory.CreateDirectory(lockedProfile);
+            string lockedStore = Path.Combine(lockedProfile, "virustotal.json");
+            File.WriteAllText(lockedStore, "{}");
+            using (File.Open(lockedStore, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                int requestsBefore = server.Requests;
+                using var first = new VirusTotalClient(lockedProfile, server.BaseAddress, () => clock, FakeWait);
+                using var restarted = new VirusTotalClient(lockedProfile, server.BaseAddress, () => clock, FakeWait);
+                var initial = await first.CheckAsync(cleanFile).WaitAsync(StepLimit);
+                var retry = await restarted.CheckAsync(cleanFile).WaitAsync(StepLimit);
+                check(initial.Status == VirusTotalStatus.Failed && retry.Status == VirusTotalStatus.Failed
+                    && server.Requests == requestsBefore, "No lookup without a saved quota reservation, even after restart");
+            }
+
             // Damaged store is set aside as virustotal.json.damaged and rebuilt.
             string damagedProfile = Path.Combine(root, "profile-damaged");
             Directory.CreateDirectory(damagedProfile);
