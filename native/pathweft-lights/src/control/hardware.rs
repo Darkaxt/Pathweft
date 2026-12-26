@@ -28,13 +28,15 @@ pub(super) struct Chosen {
 }
 
 impl Chosen {
-    /// `of`: as stored under `saved["effects"][id]`.
-    pub(super) fn read(of: &Value) -> Self {
+    /// `of`: as stored under `saved["effects"][id]`. `light`: before "v": 2 a mouse had three speeds, which are 1, 63 and 100 of now.
+    pub(super) fn read(of: &Value, light: &str) -> Self {
         let mut choice = Choice::read(&of["choice"]).ok();
-        if let Some(c) = &mut choice {
-            if of["v"] != 2 {
-                c.legacy_speed = true;
-            }
+        if let Some(c) = choice.as_mut().filter(|_| of["v"] != 2 && light == "logitech") {
+            c.speed = match c.speed {
+                0 | 2 => 63,
+                1 => 1,
+                _ => 100,
+            };
         }
         let hold = choice.as_ref().is_some_and(|c| c.id == LEDS || of["hold"] == true);
         Self { hold, choice, ..Self::default() }

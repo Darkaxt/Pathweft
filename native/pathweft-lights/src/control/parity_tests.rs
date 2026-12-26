@@ -284,7 +284,8 @@ fn old_stored_speed_maps_to_wide_scale_and_status_and_default_layout_work() {
     let (mut b, _, played) = bench_with_lamp("parity-legacy-status", true, 100);
     // old stored entry without "v": 2 (speed 2 on 1..3 scale -> 63 on 1..100 scale)
     let legacy = json!({"choice": {"id": "wave", "speed": 2, "brightness": 50, "colours": ["FFFFFF"], "direction": ""}, "hold": true});
-    let mut held = Held::new(flash_family("legacy", true, 100, &b.told, &Arc::new(AtomicBool::new(true)), &played), Some(&legacy));
+    let mut held = Held::new(flash_family("logitech", true, 100, &b.told, &Arc::new(AtomicBool::new(true)), &played), Some(&legacy));
+    assert_eq!(held.chosen.json()["speed"], 63, "a page and a profile see it in the new steps");
     held.keep_own(Instant::now(), Override::None, &Log::none());
     for _ in 0..500 {
         if played.lock().unwrap().iter().any(|(id, _)| id == "wave") {

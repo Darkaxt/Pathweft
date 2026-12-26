@@ -55,8 +55,6 @@ pub struct Choice {
     /// One colour per LED, for `LEDS`.
     pub leds: Vec<Rgb>,
     pub direction: String,
-    /// True only when read from an old stored entry (before `speeds` > 3 existed).
-    pub legacy_speed: bool,
 }
 
 fn colour(text: &Value) -> Option<Rgb> {
@@ -88,7 +86,7 @@ impl Choice {
             }
         };
         let direction = of["direction"].as_str().unwrap_or_default().to_owned();
-        Ok(Self { id: id.to_owned(), speed: number("speed", 0, 255)?, brightness: number("brightness", 100, 100)?, colours, leds, direction, legacy_speed: false })
+        Ok(Self { id: id.to_owned(), speed: number("speed", 0, 255)?, brightness: number("brightness", 100, 100)?, colours, leds, direction })
     }
 
     pub fn json(&self) -> Value {
@@ -102,17 +100,6 @@ impl Choice {
     /// As this light can show it. An error: it has no such effect, or a value is out of range.
     pub fn fitted(mut self, all: &[Effect]) -> io::Result<Self> {
         let effect = all.iter().find(|e| e.id == self.id).ok_or_else(|| refused("the light does not have this effect"))?;
-        if self.legacy_speed {
-            self.legacy_speed = false;
-            if effect.speeds > 3 {
-                // old 1/2/3 were slow/medium/fast; map to the same periods on the wider scale
-                self.speed = match self.speed {
-                    1 => 1,
-                    2 => 63.min(effect.speeds),
-                    _ => effect.speeds,
-                };
-            }
-        }
         if effect.speeds == 0 {
             self.speed = 0;
         } else if self.speed == 0 {
@@ -159,12 +146,6 @@ mod tests {
         assert_eq!((wave.direction.as_str(), wave.colours.len(), wave.speed), ("left", 0, 0));
         assert!(Choice::read(&json!({"id": "pulse", "speed": 4})).unwrap().fitted(&all).is_err());
         assert!(Choice::read(&json!({"id": "other"})).unwrap().fitted(&all).is_err());
-        // old stored 1/2/3 speeds map to the wider scale
-        for (old, mapped) in [(1, 1), (2, 63), (3, 100)] {
-            let mut c = Choice::read(&json!({"id": "fast", "speed": old})).unwrap();
-            c.legacy_speed = true;
-            assert_eq!(c.fitted(&all).unwrap().speed, mapped);
-        }
         // per-LED effect requires the exact count
         let ok = Choice::read(&json!({"id": LEDS, "leds": ["FF0000", "00FF00", "0000FF"]})).unwrap().fitted(&all).unwrap();
         assert_eq!(ok.leds, [Rgb(255, 0, 0), Rgb(0, 255, 0), Rgb(0, 0, 255)]);
