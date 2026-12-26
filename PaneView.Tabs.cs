@@ -133,7 +133,7 @@ public partial class PaneView : UserControl
             if (TabIndexAt(e.GetPosition(TabStrip)) is not (var i and >= 0) || ArchiveDragData.Files(e.Data) is not { Length: > 0 } files) { e.Effects = DragDropEffects.None; return; }
             var effects = FileDropEffects(e, tabs[i]);
             if (effects == DragDropEffects.None) { e.Effects = effects; return; }
-            FilesDropped?.Invoke(files.ToList(), tabs[i], effects == DragDropEffects.Move);
+            FilesDropped?.Invoke(files.ToList(), tabs[i], effects == DragDropEffects.Move, ArchiveDragData.Hits(e.Data));
             e.Effects = DragDropEffects.Copy; // as Drop_Drop: Ferry moves the files itself
             return;
         }

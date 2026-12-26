@@ -99,7 +99,7 @@ public partial class MainWindow
 
     void Bin_Drop(object s, DragEventArgs e)
     {
-        if (ArchiveDragData.Files(e.Data) is { Length: > 0 } files) AddToBin(files);
+        if (ArchiveDragData.Files(e.Data) is { Length: > 0 } files) AddToBin(files, ArchiveDragData.Hits(e.Data));
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
     }

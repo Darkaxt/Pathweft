@@ -41,7 +41,7 @@ by themselves. A result names the archive in its folder, and shows size and time
 is gone from the disk is left out, like any other.
 
 **ARCS-06 Acting on a result.** Enter opens a file as from the open archive, a folder or an archive inside it in
-place. Open file location, Show the archive, Quick View, Copy, Copy to the other pane, copying the path and Find files
+place. Open file location, Show the archive, Quick View, Copy, Copy to the other pane, dragging it out, copying the path and Find files
 with the same checksum work. Cut, Move, Delete, Rename and Edit are refused with a line that says the file lies inside
 that archive; they stay available after opening its location. Comic archives (cbz, cb7, cbr) can be entered
 this way, and still open in their reader from a folder.

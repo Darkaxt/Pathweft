@@ -280,6 +280,13 @@ public partial class MainWindow
             await ArchiveUntil(() => opened != null || !string.IsNullOrEmpty(hit.Message), 15);
             check(shouldOpen ? opened != null && File.ReadAllBytes(opened).SequenceEqual(report)
                 : opened == null && hit.Message?.Contains("Run the search again") == true, "ARCS-06: " + why);
+            // the same result dragged: into Pathweft it takes what the search knew along, another program gets the file or nothing
+            Select(hit);
+            var drag = Left.CreateDragData();
+            string[] given = (string[])drag.GetData(DataFormats.FileDrop);
+            check(ArchiveDragData.Hits(drag) is [{ } carried] && carried == ArchiveHitSnapshot.From(hit)
+                && (shouldOpen ? given is [var file] && File.ReadAllBytes(file).SequenceEqual(report) : given.Length == 0), "ARCS-06: dragged, " + why + ": " + given.Length);
+            Left.CompleteDrag(DragDropEffects.None);
         }
         await OpenAfterReplacement("a same-size change to the selected member refuses the old hit", false, ("docs/", null),
             ("docs/needle.txt", report.Select(b => (byte)(b ^ 1)).ToArray()));

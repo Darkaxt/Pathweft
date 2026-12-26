@@ -19,7 +19,7 @@
 - **CAPTCHAs:** closing one window no longer ends a check that another window still shows, and pausing or removing a download takes its question away.
 - **Protect:** Block all and Ask before an app connects end when you switch them off, also when the service could not save that at once.
 - **Clear history** says when it has to clear whole days, and says Cleared only once the service has confirmed it.
-- **Search in archives:** a result whose archive has changed since is not opened or copied as another file; Pathweft asks you to search again.
+- **Search in archives:** a result whose archive has changed since is not opened, copied or dragged out as another file; Pathweft asks you to search again.
 - **Allowed programs:** the review no longer offers folders a program may never use, such as Windows' own.
 - **Special keys:** a press that was still waiting does nothing once you switch the keys off or Lenovo's own program takes over.
 - **Space analyzer:** its columns fit their text on a double-click too.

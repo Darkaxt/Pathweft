@@ -91,7 +91,7 @@ public partial class MainWindow : Window
             p.StatsChanged += () => { if (p == active) UpdateStats(); if (p == active || !Settings.SinglePane) PreviewFollow(); FilesShown(); }; // PREVIEW-41: each pane's card follows it
             p.NavigationChanged += () => { if(p==active)UpdateCommandStates(); }; // BROWSE-05: a saved view may change hidden files
             p.Error += msg => Status.Text = msg;
-            p.FilesDropped += (files, dest, move) => Submit(files, dest, move);
+            p.FilesDropped += (files, dest, move, hits) => SubmitWithArchiveHits(files, dest, move, hits);
             p.OpenArchived += e => OpenFromArchive(p, e);
             p.ArchivePasswordNeeded += AskArchivePassword;
             p.InspectRequested += entry=>InspectShellClass(p,entry);

@@ -111,7 +111,7 @@ public partial class MainWindow
                 // Two at once, the later one done first: the status line goes back to the one still waiting; the refused one leaves no Undo.
                 await S1Verification.Navigate(Left, many);
                 Entry early = Left.Items.Single(e => e.Name == "taken-b.txt"), later = Left.Items.Single(e => e.Name == "b.txt");
-                int before = undo.Count;
+                int undoable = undo.Count;
                 var refused = new ManualResetEventSlim();
                 Task<bool> slowOne = RunSoon(() => refused.Wait(10_000), "Rename to first.txt", early.Path, "first.txt");
                 string firstWaits = Status.Text;
@@ -122,7 +122,7 @@ public partial class MainWindow
                 string afterSecond = Status.Text;
                 Status.Text = "Something else"; refused.Set(); await slowOne;
                 check(firstWaits.StartsWith("Rename to first.txt: waiting", StringComparison.Ordinal) && secondWaits.StartsWith("Rename to second.txt: waiting", StringComparison.Ordinal)
-                    && afterSecond == firstWaits && Status.Text == "Something else" && undo.Count == before,
+                    && afterSecond == firstWaits && Status.Text == "Something else" && undo.Count == undoable,
                     $"CORE-55: with two waiting, the end of the later one shows the earlier one again, and no other message is wiped: {afterSecond}, {Status.Text}");
                 Status.Text = "";
                 Undo(undo.Last()); await undoCompletion;

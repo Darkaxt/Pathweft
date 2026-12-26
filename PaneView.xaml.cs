@@ -460,9 +460,9 @@ public partial class PaneView : UserControl
     public event Action<Entry> OpenArchived; // Enter on a file inside an archive: MainWindow opens it from a temp copy
     public event Func<string, bool, bool> ArchivePasswordNeeded; // archive, the last password was wrong: true once its password was given
     /// Archive items given to another app (drag out): extracted through a Transfers job, as the clipboard's are.
-    internal static Func<IReadOnlyList<string>, string, ArchiveContent.Lease> ExportArchive;
+    internal static Func<IReadOnlyList<string>, string, ArchiveHitSnapshot[], ArchiveContent.Lease> ExportArchive;
     internal event Action<Entry> InspectRequested;
-    public event Action<List<string>, string, bool> FilesDropped; // sources, destination, move
+    internal event Action<List<string>, string, bool, ArchiveHitSnapshot[]> FilesDropped; // sources, destination, move
     public event Action RightDragSelected; // a right-button rectangle was let go: the menu for what it selected
     public static event Action<string> Visited;   // every folder a pane shows, for the history menu
     internal event Action<string> FolderVisited;
@@ -943,16 +943,17 @@ public partial class PaneView : UserControl
     {
         if(ArchiveRoot is null&&!Selected.Any(e=>e.InArchive))return new DataObject(DataFormats.FileDrop,Selected.Select(e=>e.Path).ToArray());
         var selected=Selected.Select(e=>(e.Path,e.Name)).ToArray();
+        var hits=ArchiveHitSnapshot.Capture(Selected);
         return new DataObject(new ArchiveDragData(selected.Select(e=>e.Path).ToArray(),()=>
         {
             try
             {
-                var copy=dragExport=ExportArchive?.Invoke(selected.Select(e=>e.Path).ToArray(),"drag export");
+                var copy=dragExport=ExportArchive?.Invoke(selected.Select(e=>e.Path).ToArray(),"drag export",hits);
                 return copy==null?Array.Empty<string>():selected.Select(e=>System.IO.Path.Combine(copy.Directory,"data",e.Name)).ToArray();
             }
             catch(Exception error)when(error is IOException or UnauthorizedAccessException)
             {Error?.Invoke("Cannot prepare archive drag: "+error.Message);return Array.Empty<string>();}
-        }));
+        }){Results=hits});
     }
     internal void CompleteDrag(DragDropEffects outcome)
     {
@@ -2651,7 +2652,7 @@ public partial class PaneView : UserControl
         Drop_Over(s, e);
         ShowDropRow(null);
         if (e.Effects == DragDropEffects.None) return;
-        FilesDropped?.Invoke(files.ToList(), DropTarget(e), e.Effects == DragDropEffects.Move);
+        FilesDropped?.Invoke(files.ToList(), DropTarget(e), e.Effects == DragDropEffects.Move, ArchiveDragData.Hits(e.Data));
         // Report Copy back to the source even for a move: Ferry does the move itself, and a source
         // like Explorer that sees Move might delete the originals while Ferry is still copying.
         e.Effects = DragDropEffects.Copy;
