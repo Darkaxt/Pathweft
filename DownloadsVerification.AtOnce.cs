@@ -125,6 +125,7 @@ internal static partial class DownloadsVerification
         var copied = new List<string>();
         var prevCopy = ClickToCopy.CopyForVerification;
         var prevMod = ClickToCopy.ModifiersForVerification;
+        ClickToCopy.TextXForVerification = 1;
         ClickToCopy.CopyForVerification = s => { copied.Add(s); return null; };
         try
         {
@@ -139,10 +140,11 @@ internal static partial class DownloadsVerification
             var nameCell = item != null ? FindText(item, "very-long-archive-name-for-copy-check.zip") : null;
             static void Click(UIElement target, int count)
             {
-                var down = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                var down = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent };
                 typeof(System.Windows.Input.MouseButtonEventArgs).GetProperty(nameof(System.Windows.Input.MouseButtonEventArgs.ClickCount)).SetValue(down, count);
+                // The left-button events do not travel from the text to the list; WPF raises them from these two.
                 target.RaiseEvent(down);
-                var up = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+                var up = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseUpEvent };
                 target.RaiseEvent(up);
             }
             if (nameCell != null)
@@ -150,6 +152,9 @@ internal static partial class DownloadsVerification
                 Click(nameCell, 1);
                 bool copiedFull = copied.Count == 1 && copied[0] == "very-long-archive-name-for-copy-check.zip";
                 Click(item, 1);
+                ClickToCopy.TextXForVerification = 5000;
+                Click(nameCell, 1);
+                ClickToCopy.TextXForVerification = 1;
                 bool emptyIgnored = copied.Count == 1;
                 ClickToCopy.ModifiersForVerification = System.Windows.Input.ModifierKeys.Control;
                 Click(nameCell, 1);
@@ -159,7 +164,7 @@ internal static partial class DownloadsVerification
                 Click(nameCell, 2);
                 bool doubleOnce = copied.Count == 2;
                 check(copiedFull && emptyIgnored && ctrlIgnored && doubleOnce,
-                    $"DL-50 text click copies full value, empty space and Ctrl+click do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce})");
+                    $"DL-50 text click copies full value, empty space, a click beside the text and Ctrl+click do not, double-click copies once ({copiedFull}, {emptyIgnored}, {ctrlIgnored}, {doubleOnce})");
             }
             else
             {
@@ -170,6 +175,7 @@ internal static partial class DownloadsVerification
         {
             ClickToCopy.CopyForVerification = prevCopy;
             ClickToCopy.ModifiersForVerification = prevMod;
+            ClickToCopy.TextXForVerification = null;
             panel.DownloadsRowsForVerification.Remove(row);
         }
     }

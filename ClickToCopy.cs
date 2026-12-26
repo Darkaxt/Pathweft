@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -13,6 +14,7 @@ internal sealed class ClickToCopy
 #if DEBUG
     internal static Func<string, string> CopyForVerification;
     internal static ModifierKeys? ModifiersForVerification;
+    internal static double? TextXForVerification;
     internal static string LastFeedbackForVerification { get; private set; }
 #endif
 
@@ -47,7 +49,7 @@ internal sealed class ClickToCopy
         if (e.ClickCount != 1) return;
         if ((CurrentModifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return;
         var text = FindCopyableText(e.OriginalSource as DependencyObject, host);
-        if (text == null) return;
+        if (text == null || !OnText(text, e)) return;
         pressed = text;
         pressPoint = e.GetPosition(host);
     }
@@ -73,6 +75,18 @@ internal sealed class ClickToCopy
         string error = ClipboardText.TrySet(value);
 #endif
         ShowNote(target, error ?? "Copied", error != null);
+    }
+
+    // A cell's text block is as wide as its column: beside a short value there is nothing to copy.
+    static bool OnText(TextBlock text, MouseEventArgs e)
+    {
+        double x = e.GetPosition(text).X;
+#if DEBUG
+        x = TextXForVerification ?? x;
+#endif
+        var measured = new FormattedText(text.Text, CultureInfo.CurrentCulture, text.FlowDirection,
+            new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch), text.FontSize, Brushes.Black, VisualTreeHelper.GetDpi(text).PixelsPerDip);
+        return x <= text.Padding.Left + measured.WidthIncludingTrailingWhitespace + 2;
     }
 
     static TextBlock FindCopyableText(DependencyObject origin, UIElement stopAt)
