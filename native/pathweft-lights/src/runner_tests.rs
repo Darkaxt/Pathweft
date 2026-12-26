@@ -298,6 +298,20 @@ fn an_effect_the_light_keeps_is_sent_once_and_never_again() {
 }
 
 #[test]
+fn what_a_light_that_is_away_was_not_given_is_taken_back() {
+    let runner = Runner::own("away", Box::new(|| Ok(None)), times(&[1], 1), None, Override::None).unwrap();
+    assert!(!runner.take_back(), "nothing waits");
+    runner.play(effect("rain"));
+    assert!(runner.take_back() && !runner.own_effects().busy && runner.own_effects().play.is_none());
+    let (runner, heard, _) = own(false, None);
+    assert_eq!(next(&heard), "open");
+    runner.play(effect("rain"));
+    assert_eq!(next(&heard), "rain");
+    settled(&runner);
+    assert!(!runner.take_back(), "it has it");
+}
+
+#[test]
 fn an_effect_that_has_to_be_held_comes_back_and_ends_with_a_release() {
     let (runner, heard, fail) = own(true, Some(effect("rain")));
     assert_eq!([next(&heard), next(&heard)], ["open", "rain"]);

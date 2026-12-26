@@ -311,13 +311,12 @@ fn a_program_that_fills_the_display_keeps_the_pc_awake() {
 #[test]
 fn tests_end_with_the_page_that_began_them() {
     let mut b = Bench::joined("control-tests");
-    b.house.asked = Some(Instant::now());
-    b.ask(json!({"command": "calibrate"})).unwrap();
+    let first = b.ask(json!({"command": "calibrate"})).unwrap()["test"].clone();
     b.step();
     assert_eq!(b.see()["test_mode"], "calibration");
-    // a page that asks keeps it going; Pathweft's own effect, which asks for the grid all the time, does not
-    for (request, then) in [(json!({"command": "snapshot"}), "calibration"), (json!({"command": "grid", "columns": 1, "rows": 1}), "none")] {
-        b.house.asked = Instant::now().checked_sub(FORGOTTEN);
+    // only its own page keeps it going, not another one that asks for something
+    for (request, then) in [(json!({"command": "keep_test", "test": first}), "calibration"), (json!({"command": "snapshot"}), "none")] {
+        b.house.kept = Instant::now().checked_sub(FORGOTTEN);
         b.desk.0.send(Ask { request, join: None, reply: sync_channel(1).0 }).unwrap();
         b.step();
         assert_eq!(b.see()["test_mode"], then);
@@ -374,3 +373,5 @@ fn settings_that_make_no_sense_start_nothing() {
 mod pages;
 #[path = "control/parity_tests.rs"]
 mod parity;
+#[path = "control/audit_tests.rs"]
+mod audit;

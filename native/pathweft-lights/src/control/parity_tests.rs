@@ -53,7 +53,7 @@ impl Light for FlashLight {
     }
 }
 
-fn flash_family(id: &str, holds: bool, speeds: u8, told: &Told, there: &Arc<AtomicBool>, played: &Arc<Mutex<Vec<(String, u8)>>>) -> Family {
+pub(super) fn flash_family(id: &str, holds: bool, speeds: u8, told: &Told, there: &Arc<AtomicBool>, played: &Arc<Mutex<Vec<(String, u8)>>>) -> Family {
     let (name, told_c, there_c, played_c) = (id.to_owned(), told.clone(), there.clone(), played.clone());
     let open = move || -> Opener {
         let (name, told, there, played) = (name.clone(), told_c.clone(), there_c.clone(), played_c.clone());
@@ -75,7 +75,7 @@ fn flash_family(id: &str, holds: bool, speeds: u8, told: &Told, there: &Arc<Atom
     Family { open: Box::new(open), effects: true, holds, ..base }
 }
 
-fn bench_with_lamp(name: &str, holds: bool, speeds: u8) -> (Bench, Arc<AtomicBool>, Arc<Mutex<Vec<(String, u8)>>>) {
+pub(super) fn bench_with_lamp(name: &str, holds: bool, speeds: u8) -> (Bench, Arc<AtomicBool>, Arc<Mutex<Vec<(String, u8)>>>) {
     let mut b = Bench::joined(name);
     let there = Arc::new(AtomicBool::new(true));
     let played = Arc::new(Mutex::new(Vec::new()));
@@ -84,7 +84,7 @@ fn bench_with_lamp(name: &str, holds: bool, speeds: u8) -> (Bench, Arc<AtomicBoo
     (b, there, played)
 }
 
-fn set_follow(b: &mut Bench, index: usize, on: bool) {
+pub(super) fn set_follow(b: &mut Bench, index: usize, on: bool) {
     let mut seen = b.see();
     seen["layout"][index]["enabled"] = json!(on);
     b.ask(json!({"command": "save", "revision": seen["revision"], "settings": seen["settings"], "layout": seen["layout"]})).unwrap();
@@ -286,7 +286,7 @@ fn old_stored_speed_maps_to_wide_scale_and_status_and_default_layout_work() {
     let legacy = json!({"choice": {"id": "wave", "speed": 2, "brightness": 50, "colours": ["FFFFFF"], "direction": ""}, "hold": true});
     let mut held = Held::new(flash_family("logitech", true, 100, &b.told, &Arc::new(AtomicBool::new(true)), &played), Some(&legacy));
     assert_eq!(held.chosen.json()["speed"], 63, "a page and a profile see it in the new steps");
-    held.keep_own(Instant::now(), Override::None, &Log::none());
+    held.keep_own(Instant::now(), Override::None, &mut b.scratch.store(), &Log::none());
     for _ in 0..500 {
         if played.lock().unwrap().iter().any(|(id, _)| id == "wave") {
             break;

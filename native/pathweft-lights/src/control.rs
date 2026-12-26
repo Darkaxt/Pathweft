@@ -44,7 +44,7 @@ const MOVING: Duration = Duration::from_millis(50);
 const CALM: Duration = Duration::from_secs(1);
 /// How often to look for a program that changes the lights or the screen too.
 const OTHERS: Duration = Duration::from_secs(3);
-/// A test ends when no page has asked for anything for so long: the page is gone.
+/// A test ends when the page that began it has not kept it for so long: the page is gone. Nor are effects looked at any more.
 const FORGOTTEN: Duration = Duration::from_secs(5);
 /// A page waits 10 s for an answer.
 const PATIENCE: Duration = Duration::from_secs(9);
@@ -118,6 +118,12 @@ impl Answer {
     }
 }
 
+/// Lights a request names; none when it does not.
+fn light_ids(of: &Value) -> io::Result<Vec<String>> {
+    let all = if of.is_null() { Some(Vec::new()) } else { of.as_array().and_then(|all| all.iter().map(|id| id.as_str().map(str::to_owned)).collect()) };
+    all.ok_or_else(|| refused("the list of lights is not readable"))
+}
+
 struct Ask {
     request: Value,
     /// In place of a request; never from outside.
@@ -141,6 +147,11 @@ impl Desk {
         self.1.ring();
         answer.recv_timeout(PATIENCE).map_err(|_| ended(()))??.finish()
     }
+}
+
+/// Whether an effect other than the stored one was chosen for the light. `saved`: as it is in the settings.
+pub(crate) fn has_own_effect(saved: &Value, family: &Family) -> bool {
+    hardware::Chosen::read(saved, family).has_effect()
 }
 
 struct Held {
@@ -167,7 +178,7 @@ struct Held {
 impl Held {
     /// `chosen`: its own effect, as it is stored.
     fn new(family: Family, chosen: Option<&Value>) -> Self {
-        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family.id)).unwrap_or_default();
+        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family)).unwrap_or_default();
         Self {
             family,
             runner: None,
@@ -230,8 +241,9 @@ pub struct House {
     rescan: Option<profiles::Rescan>,
     revision: u64,
     asks: Receiver<Ask>,
-    /// When somebody asked for something last.
-    asked: Option<Instant>,
+    /// The number of the last calibration or standby test, and when its page kept it last.
+    test: u64,
+    kept: Option<Instant>,
     others: Option<Instant>,
     /// The other light program has been started.
     gives_way: bool,
@@ -278,7 +290,9 @@ impl House {
             rescan: None,
             revision: 1,
             asks,
-            asked: None,
+            // a page of an earlier start does not have the number of a test of this one
+            test: clock::now() as u64,
+            kept: None,
             others: None,
             gives_way: false,
             keys_changed: true,
@@ -309,10 +323,6 @@ impl House {
             return None;
         }
         while let Ok(ask) = self.asks.try_recv() {
-            // Pathweft's own effect asks for the grid all the time, also when no page is open
-            if ask.request["command"] != "grid" {
-                self.asked = Some(now.at);
-            }
             let answer = match ask.join {
                 Some(join) => self.join(join).map(Answer::Ready),
                 None => self.answer(&ask.request, engine, now),
@@ -321,7 +331,7 @@ impl House {
             let _ = ask.reply.send(answer);
             self.signals.ring(); // the next beat shows it
         }
-        let forgotten = self.asked.is_none_or(|at| now.at.saturating_duration_since(at) >= FORGOTTEN);
+        let forgotten = self.kept.is_none_or(|at| now.at.saturating_duration_since(at) >= FORGOTTEN);
         if forgotten && matches!(engine.current_test(), Test::Calibration | Test::Standby) {
             engine.test(Test::None, now.at);
         }
@@ -419,7 +429,7 @@ impl House {
                 }
                 let identify = !light.family.shared
                     && !globally_dark
-                    && matches!(&current_test, Test::Identify(which) if which.as_ref().is_none_or(|w| w == id));
+                    && matches!(&current_test, Test::Identify { which, except } if which.as_ref().is_none_or(|w| w == id) && !except.contains(id));
                 let dark = !light.family.shared && light.chosen.has_effect() && engine.is_dark_for(id);
                 let override_ = if identify {
                     Override::Identify
@@ -428,7 +438,7 @@ impl House {
                 } else {
                     Override::None
                 };
-                light.keep_own(now, override_, &self.log);
+                light.keep_own(now, override_, &mut self.store, &self.log);
                 continue;
             }
             if light.runner.is_none() && light.may_start(&*self.claim) {
@@ -595,7 +605,7 @@ impl House {
             "settings": self.settings,
             "intensity": self.intensity(engine),
             "layout": self.map,
-            "lights": self.lights_json(),
+            "lights": self.lights_json(engine),
             "effect_profiles": self.profile_names(),
             "default_layout": self.map.iter().map(|e| self.default_entry(e)).collect::<Vec<_>>(),
             "status": self.status(engine, now),
@@ -608,7 +618,7 @@ impl House {
             "preview_error": "",
             "test_mode": match engine.current_test() {
                 Test::None => "none",
-                Test::Identify(_) => "identify",
+                Test::Identify { .. } => "identify",
                 Test::Calibration => "calibration",
                 Test::Standby => "standby",
             },
@@ -713,6 +723,18 @@ impl House {
         self.keep(next, map, engine)
     }
 
+    /// A test that lasts as long as its page keeps it.
+    fn begin_test(&mut self, test: Test, engine: &mut Engine, now: Now) -> Answer {
+        engine.test(test, now.at);
+        (self.test, self.kept) = (self.test + 1, Some(now.at));
+        Answer::Ready(json!({"accepted": true, "test": self.test}))
+    }
+
+    /// Whether the test with this number still goes on.
+    fn is_test(&self, number: &Value, engine: &Engine) -> bool {
+        number.as_u64() == Some(self.test) && matches!(engine.current_test(), Test::Calibration | Test::Standby)
+    }
+
     fn answer(&mut self, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
         let name = request["command"].as_str().unwrap_or_default();
         let accepted = || json!({"accepted": true});
@@ -721,7 +743,7 @@ impl House {
             Ok(Answer::Ready(accepted()))
         };
         // asked for again and again, and nothing changes by it
-        let looks = matches!(name, "snapshot" | "grid") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
+        let looks = matches!(name, "snapshot" | "grid" | "keep_test") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
         if !looks {
             self.log.write("control_action", json!({"command": name, "action": request["action"], "target": request["target"]}));
         }
@@ -762,7 +784,7 @@ impl House {
             "hardware" if request["action"] == "let_go" => self.let_go(&request["device"]),
             "hardware" if request["action"] == "rescan" => self.rescan(now.at),
             "hardware" if matches!(request["action"].as_str(), Some("profile_save" | "profile_load" | "profile_remove")) => {
-                self.profile(request, engine, now.at)
+                self.profile(request, engine)
             }
             "hardware" => self.hardware(request, engine, now.at),
             "keyboard_free" => {
@@ -770,13 +792,24 @@ impl House {
                 Ok(Answer::Ready(accepted()))
             }
             "network" => self.network(request),
+            "stop_test" if !request["test"].is_null() && !self.is_test(&request["test"], engine) => Ok(Answer::Ready(accepted())),
             "stop_test" => test(engine, Test::None),
-            "preview_standby" => test(engine, Test::Standby),
-            "calibrate" => test(engine, Test::Calibration),
-            "identify_all" => test(engine, Test::Identify(None)),
+            "preview_standby" => Ok(self.begin_test(Test::Standby, engine, now)),
+            "calibrate" => Ok(self.begin_test(Test::Calibration, engine, now)),
+            "keep_test" => {
+                let present = self.is_test(&request["test"], engine);
+                if present {
+                    self.kept = Some(now.at);
+                }
+                Ok(Answer::Ready(json!({"accepted": present})))
+            }
+            "identify_all" => test(engine, Test::Identify { which: None, except: light_ids(&request["except"])? }),
             "identify" => {
-                let id = self.known_light(&request["device"])?;
-                test(engine, Test::Identify(Some(id)))
+                let (id, except) = (self.known_light(&request["device"])?, light_ids(&request["except"])?);
+                if except.contains(&id) && !self.follows(&id) {
+                    return Err(refused("Pathweft's own effect has this light"));
+                }
+                test(engine, Test::Identify { which: Some(id), except })
             }
             "save" => {
                 self.save(request, engine)?;

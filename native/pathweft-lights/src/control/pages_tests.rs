@@ -119,7 +119,7 @@ fn an_effect_can_be_chosen_while_following_or_when_switched_off() {
     b.until("it is back", |b| b.heard("mouse breathing") == 2);
     let saved = b.scratch.store().get(PART).unwrap()["effects"]["mouse"].clone();
     let mut again = Held::new(playing("mouse", true, &b.told), Some(&saved));
-    again.keep_own(Instant::now(), Override::None, &Log::none());
+    again.keep_own(Instant::now(), Override::None, &mut b.scratch.store(), &Log::none());
     for _ in 0..1000 {
         if b.heard("mouse breathing") == 3 {
             break;

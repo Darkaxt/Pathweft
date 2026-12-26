@@ -7,6 +7,7 @@ use crate::{
         govee::{self, Found},
         nanoleaf::{Api, API_PORT, MAGRGB},
     },
+    engine::Engine,
     keys::{self, Key, Keys},
     lights::{network_family, Family},
     net::{self, Http, Strip},
@@ -252,10 +253,11 @@ impl House {
     }
 
     /// What a page shows of the lights beyond the light map.
-    pub(super) fn lights_json(&self) -> Vec<Value> {
+    pub(super) fn lights_json(&self, engine: &Engine) -> Vec<Value> {
         let network = self.saved_network();
         let one = |light: &Held| {
             let id = &light.family.id;
+            let follows = crate::map::find(&self.map, id).map(|e| e["enabled"] != false);
             let own = network.iter().find(|n| n["id"] == **id);
             let online = if light.runner.is_some() {
                 light.state.online
@@ -279,12 +281,13 @@ impl House {
                 "shared": light.family.shared,
                 "effects": light.family.effects,
                 "effect": light.chosen.json(),
-                "held": light.is_held(crate::map::find(&self.map, id).map(|e| e["enabled"] != false)),
+                "held": light.is_held(follows),
                 "online": online,
+                "dark": engine.is_dark_for(id),
                 "leds": leds,
                 "info": light.info.json(),
                 "can_identify": can_identify,
-                "error": light.state.fault.clone().or_else(|| light.chosen.fault()),
+                "error": light.state.fault.clone().or_else(|| light.chosen.fault().filter(|_| follows == Some(false))),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),
             })
         };

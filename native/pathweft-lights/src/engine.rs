@@ -298,9 +298,14 @@ impl Engine {
         self.rest.is_some() || self.dark()
     }
 
-    /// True when this specific light should be dark (rest, pause, off, all-lights level 0, or own level 0).
+    /// How bright a light is now, from 0 to 1, with its level, the program's, the night's and the display's.
+    fn gain(&self, id: &str) -> f64 {
+        levels::day_and_night(&self.settings, id, self.adjust.night, self.display.factor) * levels::own(&self.settings, &self.fullscreen, id)
+    }
+
+    /// True when this specific light should be dark (rest, pause, off, or nothing is left of its brightness).
     pub fn is_dark_for(&self, id: &str) -> bool {
-        self.rest.is_some() || self.adjust.paused || !self.settings.enabled || levels::own(&self.settings, &self.fullscreen, id) == 0.0
+        self.rest.is_some() || self.adjust.paused || !self.settings.enabled || self.gain(id) == 0.0
     }
 
     fn needs_picture(&self, now: Instant) -> bool {
@@ -385,7 +390,7 @@ impl Engine {
         }
         self.read_brightness(now);
         self.take_picture();
-        if matches!(self.test, Test::Identify(_)) && now.saturating_duration_since(self.test_from) >= IDENTIFY {
+        if matches!(self.test, Test::Identify { .. }) && now.saturating_duration_since(self.test_from) >= IDENTIFY {
             self.test = Test::None;
         }
         self.show(now);
@@ -588,14 +593,7 @@ impl Engine {
     }
 
     fn show(&mut self, now: Instant) {
-        let gains: Vec<f64> = self
-            .map
-            .iter()
-            .map(|p| {
-                levels::day_and_night(&self.settings, &p.id, self.adjust.night, self.display.factor)
-                    * levels::own(&self.settings, &self.fullscreen, &p.id)
-            })
-            .collect();
+        let gains: Vec<f64> = self.map.iter().map(|p| self.gain(&p.id)).collect();
         let moment = Moment {
             settings: &self.settings,
             map: &self.map,

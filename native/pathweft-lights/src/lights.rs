@@ -1,9 +1,10 @@
 //! AMB-19, AMB-20: how each family of lights is found and handed to its driver.
 use crate::{
     config::refused,
+    control::has_own_effect,
     devices::{
         corsair::{self, K95},
-        effect::{Choice, Effect},
+        effect::{Choice, Effect, LEDS, STORED},
         govee::{self, Found, Govee},
         logitech::{self, Mouse},
         nanoleaf::{self, Nanoleaf, Own},
@@ -275,6 +276,13 @@ pub struct Family {
     pub there: Box<dyn Fn() -> Option<bool> + Send>,
 }
 
+impl Family {
+    /// Whether the light shows this only as long as we hold it. Everything else goes into its memory.
+    pub fn is_held(&self, choice: &Choice) -> bool {
+        choice.id == LEDS || self.holds && choice.id != STORED
+    }
+}
+
 /// One light of each kind that is connected by USB. The ids are what the light map and the levels know them by.
 pub fn usb_families(bus: &Arc<dyn Bus>) -> Vec<Family> {
     let family = |id: &str, want: Want, kind: &'static str, effects: bool, times: Times, opener: fn(Arc<dyn Bus>) -> Opener| {
@@ -299,13 +307,14 @@ pub fn usb_families(bus: &Arc<dyn Bus>) -> Vec<Family> {
     ]
 }
 
-/// Whether any of them is plugged in, and a line with the maker and the kind of each such light that the light map lets follow the
-/// screen. A light that is new to the map follows it.
+/// Whether any of them is plugged in, and a line with the maker and the kind of each such light that the engine will write to: the
+/// light map lets it follow the screen, or it has an effect of its own. A light that is new to the map follows the screen.
 pub fn present(families: &[Family], folder: &Path) -> (bool, String) {
     let lights = Store::open(folder.join("lights.json")).ok().and_then(|s| s.get("lights").cloned()).unwrap_or_default();
     let left_alone = |id: &str| lights["layout"].as_array().is_some_and(|all| all.iter().any(|l| l["id"] == id && l["enabled"] == false));
+    let has_effect = |f: &Family| !f.shared && has_own_effect(&lights["effects"][&f.id], f);
     let there: Vec<&Family> = families.iter().filter(|f| (f.there)() == Some(true)).collect();
-    let line = |f: &&Family| f.usb.filter(|_| !left_alone(&f.id)).map(|(vendor, kind)| format!("{vendor} {kind}\n"));
+    let line = |f: &&Family| f.usb.filter(|_| !left_alone(&f.id) || has_effect(f)).map(|(vendor, kind)| format!("{vendor} {kind}\n"));
     (!there.is_empty(), there.iter().filter_map(line).collect())
 }
 
