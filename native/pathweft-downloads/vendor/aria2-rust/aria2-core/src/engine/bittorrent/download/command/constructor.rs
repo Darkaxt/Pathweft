@@ -388,6 +388,7 @@ impl BtDownloadCommand {
             started: false,
             started_at: None,
             completed_bytes: 0,
+            restored_bytes: 0,
             torrent_data: torrent_bytes.to_vec(),
             local_metadata,
             // An explicit seed-time=0 is the original way to disable

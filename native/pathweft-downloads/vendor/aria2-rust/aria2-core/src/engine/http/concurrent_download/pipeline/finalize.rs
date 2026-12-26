@@ -75,14 +75,8 @@ pub(super) async fn finish(
     }
 
     let completed_bytes = coordinator.completed_bytes();
-    let final_speed = {
-        let g = dl.group.recover();
-        let elapsed = g.elapsed_time();
-        match elapsed {
-            Some(d) if d.as_secs_f64() > 0.0 => (completed_bytes as f64 / d.as_secs_f64()) as u64,
-            _ => 0,
-        }
-    };
+    let elapsed = dl.group.recover().elapsed_time();
+    let final_speed = progress_tracker.average_speed(completed_bytes, elapsed);
 
     {
         dl.progress.set_total_length(completed_bytes);

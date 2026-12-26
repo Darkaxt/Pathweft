@@ -14,9 +14,9 @@ pub struct DownloadStatusSnapshot {
     pub total_length: u64,
     pub completed_length: u64,
     pub upload_length: u64,
-    /// Current transfer rate, which is zero for terminal download states.
+    /// Current transfer rate, which is zero for downloads that do not run.
     pub download_speed: u64,
-    /// Current transfer rate, which is zero for terminal download states.
+    /// Current transfer rate, which is zero for downloads that do not run.
     pub upload_speed: u64,
     /// Number of currently active protocol connections.
     pub connections: u32,
@@ -89,15 +89,18 @@ impl super::RequestGroup {
         });
 
         let status = self.status();
-        // A stopped result always reports zero live speeds. Keep snapshots
-        // consistent even while a terminal group is still awaiting demotion.
-        let (download_speed, upload_speed) = if status.is_terminal() {
-            (0, 0)
-        } else {
+        // Only a running download has a live speed: a paused one kept its last
+        // sample, and the global speed adds those up too.
+        let (download_speed, upload_speed) = if status.is_running() {
             (
-                self.get_download_speed_cached(),
+                shown_download_speed(
+                    self.get_download_speed_cached(),
+                    self.last_network_activity().elapsed(),
+                ),
                 self.get_upload_speed_cached(),
             )
+        } else {
+            (0, 0)
         };
 
         let (http1_connections, http2_sessions, http2_streams) = self.http_connection_counts();
@@ -116,6 +119,18 @@ impl super::RequestGroup {
             elapsed: self.elapsed_time(),
             bt,
         }
+    }
+}
+
+/// A sample is taken when bytes arrive, so the last one stays when no more
+/// come. The time is that of the segment and torrent speed windows.
+const SPEED_STALE_AFTER: Duration = Duration::from_secs(10);
+
+fn shown_download_speed(sample: u64, since_last_bytes: Duration) -> u64 {
+    if since_last_bytes >= SPEED_STALE_AFTER {
+        0
+    } else {
+        sample
     }
 }
 
@@ -142,7 +157,14 @@ fn count_set_pieces(bitfield: &[u8], num_pieces: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::count_set_pieces;
+    use super::{SPEED_STALE_AFTER, count_set_pieces, shown_download_speed};
+
+    #[test]
+    fn a_speed_without_new_bytes_goes_away() {
+        let just_before = SPEED_STALE_AFTER - std::time::Duration::from_millis(1);
+        assert_eq!(shown_download_speed(512, just_before), 512);
+        assert_eq!(shown_download_speed(512, SPEED_STALE_AFTER), 0);
+    }
 
     #[test]
     fn count_set_pieces_ignores_trailing_padding_bits() {

@@ -115,6 +115,8 @@ pub struct BtDownloadCommand {
     /// Monotonic timestamp captured when execution begins.
     pub(crate) started_at: Option<Instant>,
     pub(crate) completed_bytes: u64,
+    /// Bytes that were there before this run asked any peer.
+    pub(crate) restored_bytes: u64,
     pub(crate) torrent_data: Vec<u8>,
     /// Canonical bencoded `info` dictionary shared with peers through BEP 9.
     pub(crate) local_metadata: Arc<[u8]>,

@@ -343,17 +343,75 @@ function checkErrors(res, isPremiumFn) {
   if (isPremiumFn(res)) throw pw.error("This file is only available for premium users");
 
   if (/>\s*Expired download session/i.test(html)) {
-    throw pw.retry(60, "Expired download session");
+    throw pw.retry(600, "Expired download session");
   }
   if (res.status === 500 || />\s*This server is in maintenance mode/i.test(html) || />\s*Technical Maintenance\s*</i.test(html)) {
     throw pw.retry(1800, "Server is under maintenance");
   }
   if (isOffline(res)) throw pw.gone();
 
+  if (/>\s*Video is processing now/i.test(html)) throw pw.retry(600, "The video is still being processed");
   if (/>\s*Downloads disabled for this file/i.test(html)) throw pw.error("Downloads disabled for this file");
   if (/>\s*Downloads are disabled for your country/i.test(html)) throw pw.error("Downloads are disabled for your country");
   if (/>\s*File was locked by administrator/i.test(html)) throw pw.error("File was locked by administrator");
   if (/>\s*Couldn't generate direct link/i.test(html)) throw pw.retry(60, "Could not generate direct link");
+
+  if (res.status === 403 || res.status === 416) throw pw.retry(300, `Server error ${res.status}`);
+  if (res.status === 503) throw pw.retry(900, "Server error 503: too many connections");
+}
+
+/** A file server's short answers in place of a page (JDownloader's checkServerErrors). */
+function checkServerErrors(res) {
+  const text = String(res?.text ?? "").trim();
+  if (/^(?:No file|error_nofile|Not Found|No such file)$/i.test(text)) throw pw.retry(1800, "The server does not find the file");
+  if (/^Wrong IP$/i.test(text)) throw pw.retry(7200, "The server says: Wrong IP");
+  if (/^Expired$/i.test(text)) throw pw.retry(7200, "The server says: Expired");
+  if (/^File Not Found$|<h1>404 Not Found<\/h1>/i.test(text)) throw pw.retry(1800, "Server error 404");
+}
+
+/** What stands between an opening tag and its own closing tag. */
+function inside(html, tag, from) {
+  const tags = new RegExp(`<(/?)${tag}(?![a-z0-9-])[^>]*>`, "gi");
+  tags.lastIndex = from;
+  for (let depth = 1, m; (m = tags.exec(html)); ) {
+    depth += m[1] ? -1 : 1;
+    if (!depth) return html.slice(from, m.index);
+  }
+  return html.slice(from);
+}
+
+/** A page's own words as one short line, or null (HOST-18). The file's name and anything like an address or a key are left out. */
+function plainWords(html, fileName) {
+  let text = pw.unescape(String(html).replace(/<[^>]*>/g, " ")).replace(/"/g, "'").replace(/\s+/g, " ").trim();
+  const parts = String(fileName ?? "").split(/[\s._-]+/).filter(Boolean).map(escapeRegex);
+  if (parts.length && String(fileName).length > 3) {
+    const name = parts.length > 1 ? `${parts.slice(0, -1).join("[\\s._-]+")}(?:[\\s._-]+${parts[parts.length - 1]})?` : parts[0];
+    text = text.replace(new RegExp(name, "gi"), "\u2026");
+  }
+  text = text.split(" ").map(w => (w.length > 20 || /@|:\/\/|^www\.|[a-z0-9]\.[a-z]{2,}\/|\d+\.\d+\.\d+\.\d+|[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*[0-9a-f]{3}/i.test(w) ? "\u2026" : w)).join(" ").replace(/\u2026(?: \u2026)+/g, "\u2026");
+  if (!/\p{L}{2}/u.test(text)) return null;
+  return text.length > 140 ? text.slice(0, 139).trimEnd() + "\u2026" : text;
+}
+
+/** What the page itself says: its message, else its first heading, else its title. */
+function pageWords(html, fileName) {
+  const page = String(html ?? "").replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|template)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
+  const messages = [];
+  for (const m of page.matchAll(/<([a-z][a-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    if (/^(?:html|head|body|input|img|br|hr|link|meta)$/i.test(m[1]) || /\shidden(?=[\s=]|$)|display\s*:\s*none/i.test(m[2])) continue; // nobody sees those
+    const names = [...m[2].matchAll(/\s(?:class|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map(a => a[1] ?? a[2] ?? a[3]).join(" ");
+    if (/err|alert|message|notice|over_player_msg/i.test(names)) messages.push({ names, tag: m[1], from: m.index + m[0].length });
+  }
+  for (const kind of [/err/i, /alert/i, /message/i, /notice/i, /over_player_msg/i]) {
+    for (const e of messages) {
+      const words = kind.test(e.names) ? plainWords(inside(page, e.tag, e.from), fileName) : null;
+      if (words) return words;
+    }
+  }
+  const heading = page.match(/<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1\s*>/i)?.[2];
+  const title = page.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1];
+  // A short answer without any tags is the message itself.
+  return plainWords(heading ?? "", fileName) ?? plainWords(title ?? "", fileName) ?? (page.length <= 100 && !page.includes("<") ? plainWords(page, fileName) : null);
 }
 
 function isDirectDownloadResponse(res) {
@@ -546,7 +604,9 @@ async function directShared(site, url, password) {
   site.checkErrors(res);
   const played = opts.video ? null : await site.video(res, url, id, true);
   if (played) return Object.assign({ connections: opts.connections ?? 1, name: info.name }, played);
-  throw pw.error(`${opts.name} did not give a download link`);
+  checkServerErrors(res);
+  const words = pageWords(res.text, info.name);
+  throw pw.error(`${opts.name} answered with a page without a download link.${words ? ` It says: "${words}"` : ""}`);
 }
 
 function create(opts) {

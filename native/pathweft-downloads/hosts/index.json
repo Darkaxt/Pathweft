@@ -1,5 +1,5 @@
 {
- "revision": 19,
+ "revision": 20,
  "files": [
   {
    "path": "1fichier.js",
@@ -79,7 +79,7 @@
   },
   {
    "path": "datanodes.js",
-   "sha256": "87394c0d312d3af979d45c278d795f1deead2a1c6cfb90f877368fa7d32b973c"
+   "sha256": "d9d26220dd3d531cf6305a501ab19686acba19047d26997fc2eab1704744ddde"
   },
   {
    "path": "datpiff.js",
@@ -191,7 +191,7 @@
   },
   {
    "path": "filehosts3.js",
-   "sha256": "f6ac2c34091d41f6843c081407a31a3b4097f889c684e0afbc424a955070a9af"
+   "sha256": "c04fecf425805b030ea7448efae3a3828046f4831275e0ef6e379440b57209f2"
   },
   {
    "path": "filehosts4.js",
@@ -203,7 +203,7 @@
   },
   {
    "path": "filekeeper.js",
-   "sha256": "364b9fd82bea3486e05133c7fa9e303eb42743d38c47af5b90eef7bf6bafe850"
+   "sha256": "7f749e89c6b5f53a4153568345adbb31812d9c03f1ed591789f46fa7b30d0651"
   },
   {
    "path": "filernet.js",
@@ -515,7 +515,7 @@
   },
   {
    "path": "xfilesharing.js",
-   "sha256": "3cbaff96256eafc26fba93f8f466fadd202a003f0a1a541cf2204712eff0de51"
+   "sha256": "9c74890f5d0e8c46f38220e97820c1962bc9923aa9aeea29518ef1daec632397"
   },
   {
    "path": "xunniupan.js",
@@ -655,7 +655,7 @@
   },
   {
    "path": "lib/xfs-rules-files2.js",
-   "sha256": "b2b880750d157e5d6d5dbd235c316c463cb0cd9ec047121dfcaa8544bde49c4e"
+   "sha256": "842099678912e18b71af35cd585e870a84b5db013a8b6e3e941a8ce2c7af0a90"
   },
   {
    "path": "lib/xfs-rules-video.js",
@@ -667,7 +667,7 @@
   },
   {
    "path": "lib/xfs.js",
-   "sha256": "d1e20e0de25352479c9435d038860a7660d5f7e946f72c81952559a49d67e637"
+   "sha256": "91cde49bdfa71aeb359d02765b600cab2e222bb9ee66bb149dcbd15110b3b0e7"
   },
   {
    "path": "lib/yeti-rules.js",

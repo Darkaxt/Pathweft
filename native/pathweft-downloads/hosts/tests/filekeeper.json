@@ -180,7 +180,7 @@
     ],
     "error": {
       "kind": "error",
-      "text": "FileKeeper did not give a download link"
+      "text": "FileKeeper answered with a page without a download link. It says: \"Unexpected layout\""
     }
   },
   {
@@ -282,6 +282,244 @@
     "result": {
       "url": "https://dl1.filekeeper.net/d/tok123/sample-pack.zip",
       "connections": 1
+    }
+  },
+  {
+    "name": "an odd page: its error comes before its other messages, heading and title",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<title>FileKeeper</title><h1>Download</h1><p class=\"notice\">Note</p><div class=\"alert\"><b>Too&nbsp;busy</b></div><div id=\"error_box\"><script>var a;</script><div>Free slots</div> are <b>full &amp; closed</b></div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Free slots are full & closed\""
+    }
+  },
+  {
+    "name": "an odd page: a hidden error is not quoted",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div class=\"err\" style=\"display:none\">Turn on JavaScript</div><h2></h2><div class=\"message\">Come back tomorrow</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Come back tomorrow\""
+    }
+  },
+  {
+    "name": "an odd page: the file's name alone says nothing",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div link=\"https://filekeeper.net/unkn00000001/sample-pack.zip\"></div><h1>sample-pack.zip</h1><title>Download sample pack zip</title>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Download …\""
+    }
+  },
+  {
+    "name": "an odd page: no words",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div link=\"https://filekeeper.net/unkn00000001/sample-pack.zip\"></div><h1>sample-pack.zip</h1>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link."
+    }
+  },
+  {
+    "name": "an odd page: no address, e-mail or key",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div class=\"err\">Your IP 192.0.2.7 is blocked, ask help@example.com or https://example.com/help with 0123456789abcdef01234567</div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Your IP … is blocked, ask … or … with …\""
+    }
+  },
+  {
+    "name": "an odd page: at most 140 characters",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div class=\"err\">word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </div>"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word…\""
+    }
+  },
+  {
+    "name": "a short answer that is no page",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "Traffic is used up"
+      }
+    ],
+    "error": {
+      "kind": "error",
+      "text": "FileKeeper answered with a page without a download link. It says: \"Traffic is used up\""
+    }
+  },
+  {
+    "name": "the server says Wrong IP",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "Wrong IP\n"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 7200
+    }
+  },
+  {
+    "name": "the server says Expired",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "Expired"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 7200
+    }
+  },
+  {
+    "name": "the server has no file",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "No file"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 1800
+    }
+  },
+  {
+    "name": "expired session",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div class=\"err\">Expired download session</div>"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 600
+    }
+  },
+  {
+    "name": "a video that is not ready",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 200,
+        "text": "<div id=\"over_player_msg\">Video is processing now. <br></div>"
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 600
+    }
+  },
+  {
+    "name": "HTTP 403",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 403,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 300
+    }
+  },
+  {
+    "name": "HTTP 503",
+    "call": "direct",
+    "url": "https://filekeeper.net/unkn00000001",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://filekeeper.net/unkn00000001",
+        "status": 503,
+        "text": ""
+      }
+    ],
+    "error": {
+      "kind": "retry",
+      "seconds": 900
     }
   }
 ]

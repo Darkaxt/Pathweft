@@ -7,6 +7,7 @@ use crate::constants;
 use crate::engine::command::ProgressUpdate;
 use crate::engine::http::segment_downloader::progress::SegmentProgress;
 use crate::error::{Aria2Error, RecoverableError, Result};
+use crate::util::received_speed::MIN_SPEED_SAMPLE;
 
 use super::{
     HttpSegmentDownloader, QueuedWriteChunk, RangeDownloadFailure, WRITE_QUEUE_BUDGET_BYTES,
@@ -150,6 +151,7 @@ impl HttpSegmentDownloader {
         let mut current_offset = offset;
         let mut total_written = 0u64;
         let mut last_reported_progress = 0u64;
+        let mut last_reported_at = Instant::now();
         let mut response_body_wait = Duration::ZERO;
         let mut write_queue_wait = Duration::ZERO;
         let mut response_chunks = 0u64;
@@ -207,9 +209,12 @@ impl HttpSegmentDownloader {
             total_written += chunk_len;
 
             // Report progress at the same byte threshold without scheduling a
-            // receiver task for every segment.
+            // receiver task for every segment. A slow one also reports by time,
+            // or its bytes reach the speed long after they arrived.
             if progress.is_some()
-                && total_written - last_reported_progress >= constants::PROGRESS_UPDATE_BYTES as u64
+                && (total_written - last_reported_progress
+                    >= constants::PROGRESS_UPDATE_BYTES as u64
+                    || last_reported_at.elapsed() >= MIN_SPEED_SAMPLE)
             {
                 match progress {
                     Some(StreamingProgress::Channel(tx)) => {
@@ -226,6 +231,7 @@ impl HttpSegmentDownloader {
                     None => unreachable!("progress presence checked above"),
                 }
                 last_reported_progress = total_written;
+                last_reported_at = Instant::now();
             }
         }
 

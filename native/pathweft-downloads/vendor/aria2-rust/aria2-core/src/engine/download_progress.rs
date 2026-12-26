@@ -6,6 +6,7 @@ use crate::engine::command::{ProgressMessage, ProgressUpdate};
 use crate::request::global_net_stat::GlobalNetStat;
 use crate::request::request_group::AtomicProgress;
 use crate::util::perf_monitor::{AtomicMetrics, PerformanceMonitor};
+use crate::util::received_speed::received_speed;
 
 pub struct ProgressUpdater {
     progress_sender: Option<mpsc::Sender<ProgressMessage>>,
@@ -119,10 +120,12 @@ impl ProgressUpdater {
         let elapsed = self.last_speed_update.elapsed();
         let speed = if elapsed.as_millis() >= speed_update_interval_ms as u128 {
             let delta = completed_bytes.saturating_sub(self.last_completed);
-            let s = (delta as f64 / elapsed.as_secs_f64()) as u64;
-            self.last_speed_update = Instant::now();
-            self.last_completed = completed_bytes;
-            s
+            let sample = received_speed(delta, elapsed);
+            if sample.is_some() {
+                self.last_speed_update = Instant::now();
+                self.last_completed = completed_bytes;
+            }
+            sample.unwrap_or(0)
         } else {
             0
         };
@@ -134,7 +137,10 @@ impl ProgressUpdater {
                 upload_speed: 0,
             };
             let message = if publish_speed {
-                ProgressMessage::Update(update)
+                ProgressMessage::Update {
+                    update,
+                    received: completed_bytes.saturating_sub(self.last_progress_update),
+                }
             } else {
                 ProgressMessage::LengthOnly(update)
             };

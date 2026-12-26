@@ -47,7 +47,10 @@ impl DownloadCommand {
     fn send_progress_update(&self, update: ProgressUpdate) {
         if let Some(ref sender) = self.progress_sender {
             sender
-                .try_send(ProgressMessage::Update(update))
+                .try_send(ProgressMessage::Update {
+                    received: update.completed_bytes,
+                    update,
+                })
                 .expect("progress test channel should accept the update");
         } else {
             panic!("test called send_progress_update but no sender is set");

@@ -6,6 +6,7 @@ use crate::filesystem::control_file::ControlFile;
 use crate::filesystem::disk_writer::{DefaultDiskWriter, DiskWriter};
 use crate::filesystem::resume_helper::ResumeState;
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig, ThrottledWriter};
+use crate::util::received_speed::received_speed;
 use crate::util::rwlock_ext::RwLockRecover;
 
 use super::SequentialDownloader;
@@ -316,16 +317,9 @@ impl SequentialDownloader {
             Aria2Error::FileIo(format!("Failed to finalize downloaded file: {error}"))
         })?;
 
-        let final_speed = {
-            let g = self.group.recover();
-            let elapsed = g.elapsed_time();
-            match elapsed {
-                Some(d) if d.as_secs_f64() > 0.0 => {
-                    (completed_bytes as f64 / d.as_secs_f64()) as u64
-                }
-                _ => 0,
-            }
-        };
+        let elapsed = self.group.recover().elapsed_time().unwrap_or_default();
+        let final_speed =
+            received_speed(completed_bytes.saturating_sub(start_offset), elapsed).unwrap_or(0);
         {
             self.progress.set_completed_length(completed_bytes);
             self.progress.set_download_speed(final_speed);

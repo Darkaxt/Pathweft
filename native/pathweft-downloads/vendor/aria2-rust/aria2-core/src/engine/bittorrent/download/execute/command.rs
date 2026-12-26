@@ -144,6 +144,7 @@ impl Command for BtDownloadCommand {
             info!(
                 "Integrity check completed; bt-hash-check-seed disabled, stopping without seeding"
             );
+            self.restored_bytes = self.completed_bytes;
             let started_at = self.started_at.unwrap_or_else(Instant::now);
             self.finalize_download(started_at, &meta).await?;
             self.shutdown_unclaimed_peer_swarm().await;
@@ -250,6 +251,7 @@ impl Command for BtDownloadCommand {
             .prepare_torrent_session(&meta, piece_length, total_size, network_info_hash)
             .await?;
 
+        self.restored_bytes = self.completed_bytes;
         let speed_reporter = super::spawn_download_speed_reporter(Arc::clone(&self.progress));
         let transfer_result = async {
             let piece_result = self

@@ -11,6 +11,7 @@ use crate::engine::work_commit::SequentialWorkCommitter;
 use crate::error::{Aria2Error, FatalError, RecoverableError};
 use crate::filesystem::disk_writer::{DiskWriter, new_sequential_download_writer};
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig, ThrottledWriter};
+use crate::util::received_speed::ReceivedSpeed;
 use crate::util::rwlock_ext::RwLockRecover;
 use aria2_protocol::ftp::tls::FtpDataStream;
 
@@ -99,9 +100,7 @@ impl FtpDownloadCommand {
             g.update_progress(write_offset);
         }
         let mut buffer = vec![0u8; constants::FTP_BUFFER_SIZE];
-        let start_time = Instant::now();
-        let mut last_speed_update = Instant::now();
-        let mut last_completed = 0u64;
+        let mut speed = ReceivedSpeed::new(write_offset, Instant::now());
 
         info!("Starting data reception from FTP server");
 
@@ -225,21 +224,8 @@ impl FtpDownloadCommand {
             }
 
             // Update download speed in the request group.
-            {
-                let g = self.group.recover();
-                // Update speed calculation every 500ms
-                let elapsed = last_speed_update.elapsed();
-                if elapsed.as_millis() >= constants::FTP_SPEED_UPDATE_INTERVAL_MS as u128 {
-                    let delta = self.completed_bytes - last_completed;
-                    let speed = if elapsed.as_secs_f64() > 0.0 {
-                        (delta as f64 / elapsed.as_secs_f64()) as u64
-                    } else {
-                        0
-                    };
-                    g.update_speed(speed, 0);
-                    last_speed_update = Instant::now();
-                    last_completed = self.completed_bytes;
-                }
+            if let Some(sample) = speed.sample(self.completed_bytes, Instant::now()) {
+                self.group.recover().update_speed(sample, 0);
             }
         }
 
@@ -323,14 +309,9 @@ impl FtpDownloadCommand {
             .await;
 
         // Calculate final statistics
-        let final_speed = {
-            let elapsed = start_time.elapsed().as_secs_f64();
-            if elapsed > 0.0 {
-                (self.completed_bytes as f64 / elapsed) as u64
-            } else {
-                0
-            }
-        };
+        let final_speed = speed
+            .average(self.completed_bytes, Instant::now())
+            .unwrap_or(0);
 
         // Update final status in request group
         {
