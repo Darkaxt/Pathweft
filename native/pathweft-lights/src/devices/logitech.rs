@@ -2,7 +2,7 @@
 //! (fork Darkaxt/OpenRGB at 3b7f97cd449). Only the path of mice with effect cards is here; others are not offered.
 use super::{
     effect::{Choice, Effect, STORED},
-    wrong_count, Hid, Light, Rgb,
+    wrong_count, Hid, Info, Light, Rgb,
 };
 use std::{
     collections::BTreeMap,
@@ -70,9 +70,10 @@ const OWN_EFFECTS: [(u16, &str, &str, bool, usize, &[&str]); 12] = [
 /// The ten values of an effect, after its number. Every kind has its own order.
 fn effect_values(kind: u16, choice: &Choice) -> [u8; 10] {
     let c = choice.colours.first().copied().unwrap_or_default();
-    // slow, medium, fast; a ripple is a quick thing
-    let speed = usize::from(choice.speed.clamp(1, 3)) - 1;
-    let period: u16 = if matches!(kind, 0x0B | 0x17) { [140, 60, 20] } else { [12_000, 6_000, 2_500] }[speed];
+    // 1 (slowest) to 100 (fastest); a ripple is a quick thing
+    let s = u32::from(choice.speed.clamp(1, 100) - 1);
+    let (slow, fast) = if matches!(kind, 0x0B | 0x17) { (140u32, 20u32) } else { (12_000u32, 2_500u32) };
+    let period = (slow - (slow - fast) * s / 99) as u16;
     let ([high, low], level) = (period.to_be_bytes(), choice.brightness.max(1));
     let way = match choice.direction.as_str() {
         "left" => 6,
@@ -118,6 +119,7 @@ struct Packet {
 
 pub struct Mouse {
     hid: Box<dyn Hid>,
+    info: Info,
     index: u8,
     effects: u8,
     per_light: u8,
@@ -151,8 +153,17 @@ pub struct Mouse {
 impl Mouse {
     /// `None`: nothing answered under this number, now. An error of kind `Unsupported`: it answered and is no such mouse.
     pub fn open(hid: Box<dyn Hid>, index: u8) -> io::Result<Option<Self>> {
+        let hid_info = hid.info();
+        let info = Info {
+            maker: if hid_info.maker.is_empty() { "Logitech".into() } else { hid_info.maker },
+            model: if hid_info.model.is_empty() { "Logitech mouse".into() } else { hid_info.model },
+            firmware: String::new(),
+            serial: hid_info.serial,
+            connection: if index == WIRED { "USB".into() } else { "Wireless".into() },
+        };
         let mut m = Self {
             hid,
+            info,
             index,
             effects: 0,
             per_light: 0,
@@ -578,6 +589,10 @@ impl Light for Mouse {
         super::plan::Plan::mouse(self.led_count())
     }
 
+    fn info(&self) -> Info {
+        self.info.clone()
+    }
+
     fn start(&mut self) -> io::Result<()> {
         self.claimed = false;
         Ok(())
@@ -630,7 +645,7 @@ impl Light for Mouse {
         for &(kind, id, name, level, colours, directions) in &OWN_EFFECTS {
             if self.kinds.iter().any(|k| k.2 == kind) && !all.iter().any(|e| e.id == id) {
                 let brightness = if level { 100 } else { 0 };
-                all.push(Effect { speed: kind != 1, brightness, colours, random: kind == SOUND, directions, ..Effect::new(id, name) });
+                all.push(Effect { speeds: if kind != 1 { 100 } else { 0 }, brightness, colours, random: kind == SOUND, directions, ..Effect::new(id, name) });
             }
         }
         Ok(all)

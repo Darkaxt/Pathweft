@@ -1,6 +1,6 @@
 //! Lenovo Spectrum keyboards of generation 8, after OpenRGB's LenovoUSBController_Gen7_8 (fork Darkaxt/OpenRGB at 3b7f97cd449).
 //! Colours are direct and temporary; the saved profiles are neither read nor written.
-use super::{wrong_count, Hid, Light, Rgb};
+use super::{wrong_count, Hid, Info, Light, Rgb};
 use std::io;
 
 pub const VENDOR: u16 = 0x048D;
@@ -32,6 +32,7 @@ pub struct Spectrum {
     hid: Box<dyn Hid>,
     layout: Layout,
     profile: u8,
+    info: Info,
 }
 
 fn id_at(page: &[u8], column: usize) -> Option<u16> {
@@ -42,7 +43,15 @@ fn id_at(page: &[u8], column: usize) -> Option<u16> {
 impl Spectrum {
     /// `None`: the keyboard does not describe a layout this driver knows.
     pub fn open(hid: Box<dyn Hid>) -> io::Result<Option<Self>> {
-        let mut light = Self { hid, layout: Layout::default(), profile: 1 };
+        let hid_info = hid.info();
+        let info = Info {
+            maker: if hid_info.maker.is_empty() { "Lenovo".into() } else { hid_info.maker },
+            model: if hid_info.model.is_empty() { "Legion".into() } else { hid_info.model },
+            firmware: String::new(),
+            serial: hid_info.serial,
+            connection: if hid_info.connection.is_empty() { "USB".into() } else { hid_info.connection },
+        };
+        let mut light = Self { hid, layout: Layout::default(), profile: 1, info };
         let Some(layout) = light.read_layout()? else { return Ok(None) };
         light.layout = layout;
         Ok(Some(light))
@@ -129,6 +138,10 @@ impl Light for Spectrum {
     fn plan(&self) -> super::plan::Plan {
         let l = &self.layout;
         super::plan::Plan::laptop(&l.ids, l.keys, l.front, &l.grid, COLUMNS)
+    }
+
+    fn info(&self) -> Info {
+        self.info.clone()
     }
 
     fn start(&mut self) -> io::Result<()> {

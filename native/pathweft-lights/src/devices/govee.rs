@@ -1,7 +1,7 @@
 //! Govee lights with the LAN control, after OpenRGB's GoveeController (fork Darkaxt/OpenRGB at 3b7f97cd449).
 use super::{
     effect::{Choice, Effect},
-    wrong_count, Datagrams, Light, Rgb,
+    wrong_count, Datagrams, Info, Light, Rgb,
 };
 use serde_json::{json, Value};
 use std::{io, net::IpAddr};
@@ -73,13 +73,20 @@ pub struct Govee {
     port: Box<dyn Datagrams>,
     model: String,
     leds: usize,
+    info: Info,
     /// A message was lost on this PC: the light may have left stream mode.
     interrupted: bool,
 }
 
 impl Govee {
     pub fn open(port: Box<dyn Datagrams>, model: &str) -> Option<Self> {
-        Some(Self { port, model: model.to_owned(), leds: leds(model)?, interrupted: false })
+        let info = Info { maker: "Govee".into(), model: model.to_owned(), firmware: String::new(), serial: String::new(), connection: "LAN".into() };
+        Some(Self { port, model: model.to_owned(), leds: leds(model)?, info, interrupted: false })
+    }
+
+    pub fn with_serial(mut self, serial: String) -> Self {
+        self.info.serial = serial;
+        self
     }
 
     fn send(&mut self, data: &[u8]) -> io::Result<()> {
@@ -96,6 +103,10 @@ impl Light for Govee {
 
     fn plan(&self) -> super::plan::Plan {
         super::plan::Plan::govee(&self.model, self.leds)
+    }
+
+    fn info(&self) -> Info {
+        self.info.clone()
     }
 
     fn start(&mut self) -> io::Result<()> {

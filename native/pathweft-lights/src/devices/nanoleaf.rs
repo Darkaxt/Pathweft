@@ -2,7 +2,7 @@
 //! The pairing key is part of every address, so requests and their errors are never logged (AMB-23).
 use super::{
     effect::{Choice, Effect},
-    wrong_count, Datagrams, Light, Rgb,
+    wrong_count, Datagrams, Info, Light, Rgb,
 };
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,7 @@ pub struct Nanoleaf {
     api: Box<dyn Api>,
     port: Box<dyn Datagrams>,
     leds: usize,
+    info: Info,
     own_effect: Own,
 }
 
@@ -38,7 +39,16 @@ impl Nanoleaf {
         if about.get("model").and_then(Value::as_str) != Some(MAGRGB) || !(1..=255).contains(&sections) {
             return Ok(None);
         }
-        Ok(Some(Self { api, port, leds: sections, own_effect }))
+        let text = |key: &str| about.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let maker = text("manufacturer");
+        let info = Info {
+            maker: if maker.is_empty() { "Nanoleaf".into() } else { maker },
+            model: text("model"),
+            firmware: text("firmwareVersion"),
+            serial: text("serialNo"),
+            connection: "LAN".into(),
+        };
+        Ok(Some(Self { api, port, leds: sections, info, own_effect }))
     }
 
     /// The name of its own effect, when it shows one.
@@ -59,6 +69,10 @@ impl Light for Nanoleaf {
 
     fn plan(&self) -> super::plan::Plan {
         super::plan::Plan::strip("Nanoleaf strip", self.leds)
+    }
+
+    fn info(&self) -> Info {
+        self.info.clone()
     }
 
     fn start(&mut self) -> io::Result<()> {
