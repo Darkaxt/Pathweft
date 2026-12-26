@@ -95,6 +95,13 @@ internal static partial class DownloadsVerification
         check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
             && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
             $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
+        string Said(string state, long seconds, string said) => DownloadMirrorRow.Of(new DownloadItem("job-example", "a.zip", "waiting", 0, 0, 0, 0, "", [], "", "", false, "", From: new("a", "", [new("a", "", state, seconds, said)])))[0].StateText;
+        string[] waits = [Said("wait", 2 * 86400 + 3 * 3600, "Busy"), Said("wait", 86400, ""), Said("wait", 65, ""), Said("next", 0, "a is busy (503)"), Said("next", 0, "")];
+        check(waits.SequenceEqual(["Busy · 2 days 3:00:00", "Makes you wait · 1 day 0:00:00", "Makes you wait · 0:01:05", "a is busy (503)", "Next"]), "DL-45, DL-46 a mirror's wait names its days, and the next one says why it waits: " + string.Join("; ", waits));
+        string Again(long seconds, string note = "a is busy (503)") { var r = new DownloadRow(); r.Update(new DownloadItem("job-example", "a.zip", "waiting", 0, 0, 0, 0, "", [], "", note, false, "", Again: seconds), null); return r.StatusText; }
+        string[] agains = [Again(5), Again(61), Again(900), Again(3 * 3600), Again(3 * 86400), Again(60, "TorBox is busy (next try in 5 min)"), Again(0)];
+        check(agains.SequenceEqual(["Waiting (a is busy (503), tries again in under a minute)", "Waiting (a is busy (503), tries again in 2 min)", "Waiting (a is busy (503), tries again in 15 min)", "Waiting (a is busy (503), tries again in 3 h)",
+            "Waiting (a is busy (503), tries again in 3 days)", "Waiting (TorBox is busy (next try in 5 min))", "Waiting (a is busy (503))"]), "DL-46 a waiting row says when it is tried again: " + string.Join("; ", agains));
         check(DownloadSource.Of("https://name:secret@www.example.com/a.zip") is { Site: "example.com", Link: "https://example.com/a.zip" or "https://www.example.com/a.zip" }
             && DownloadSource.Of("not an address") == null
             && DownloadSource.Shown("https://name:secret@host.example/") == "https://host.example/"

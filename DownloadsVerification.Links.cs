@@ -393,6 +393,11 @@ internal static partial class DownloadsVerification
         check(showed && landed && web.Creates == 2 && after.Any(i => i.Name == "film.bin" && i.ModuleNote == "Through TorBox") && !after.Any(i => DownloadsClient.IsJob(i.Gid)),
             $"DL-14 a magnet and a hoster link complete through TorBox into their folders, also over a restart of the service (progress shown {showed}, landed {landed}, sent {web.Creates})");
 
+        DownloadSource Of(string name) => after.FirstOrDefault(i => i.Name == name)?.From;
+        check(Of("hosted.bin") is { TorBox: true, Text: "TorBox", Tip: "Through TorBox" } through && through.Line("").StartsWith("Through TorBox · https://rapid-fixture.example/", StringComparison.Ordinal)
+            && Of("film.bin") is { TorBox: true } && Of("busy.bin") is { TorBox: false, Text: "127.0.0.1", Tip: "Directly from 127.0.0.1" } direct && direct.Line("").StartsWith("Direct · http://127.0.0.1", StringComparison.Ordinal),
+            $"DL-47 a download says whether TorBox fetches it or it comes directly: {Of("hosted.bin")}; {Of("film.bin")}; {Of("busy.bin")}");
+
         await Look("https://rapid-fixture.example/file/11/x.bin"); // after its restart the service asks for the host list again
         web.TorBoxDown = true;
         var (downId, down) = await Look("https://rapid-fixture.example/file/10/other.bin");
