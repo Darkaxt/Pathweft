@@ -177,7 +177,7 @@ internal static partial class DownloadsVerification
                 bool dragBackIgnored = copied.Count == 2;
 
                 // #515: wrapped value copies on the long first line at x, not beside the short second line at the same x.
-                var wrapped = new TextBlock { Text = "first line is much longer than the second\nhi", TextWrapping = TextWrapping.Wrap, Width = 260 };
+                var wrapped = new TextBlock { Text = "first line is much longer than the second\nhi", TextWrapping = TextWrapping.Wrap, Width = 260, VerticalAlignment = VerticalAlignment.Top };
                 ClickToCopy.Attach(wrapped);
                 var wrapHost = new Window { Width = 300, Height = 120, Content = wrapped };
                 HiddenTrialPresentation.Prepare(wrapHost);
