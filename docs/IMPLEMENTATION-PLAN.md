@@ -10,7 +10,6 @@ in [verification](verification).
 
 | Stage | Issue | Requirements / complete outcome | Prerequisites | Acceptance evidence |
 | --- | --- | --- | --- | --- |
-| S280 - Downloads and Control D pages, copying cells, honest speeds | #504 | DL-49 to DL-51, NET-101 and HOST-18, the owner's requests of 2026-12-26 | S276 | Service and engine tests, host tests, downloads, network and settings scenarios, audit, release |
 | S278 - Public links of mega.nz | #439 | Owner 2026-12-26 on leaving Mega out: "this is not an excuse not to fix it". Requirements, the choice (the service speaks the public link protocol itself) and what was not chosen (MEGAcmd, the SDK) in issue 439; they become HOST-17 | S276 | Service tests with made-up files against a local server, downloads scenario, audit, release |
 | S279 - The pictures game files hold | #440 | Owner 2026-12-26: "review that most ROMs that support it gets their banner extracted?" GAME-09 to GAME-13 in [GAMES.md](GAMES.md) | S278 | Games scenario with made-up files and keys, settings scenario, audit, release |
 | S249 - Downloads: many more sites of JDownloader, and names that Control D blocks | #441 | HOST-01 to HOST-11 for the remaining file hosts, then the shared video-sharing script and media sites; DL-32 (with S248) | S246 | Host tests with invented answers for each site, each script compared with its Java source; downloads scenario for DL-32; audit before every push of host files. |
