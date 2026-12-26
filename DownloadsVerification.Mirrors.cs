@@ -1,5 +1,7 @@
 #if DEBUG
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace FileExplorer;
 
@@ -73,6 +75,34 @@ internal static partial class DownloadsVerification
         bool failed = await WaitUntilAsync(async () => (await Rows("nowhere")) is [{ Status: "error" }], TimeSpan.FromSeconds(30));
         string said = await Told("nowhere");
         check(failed && said.Contains("Site A no longer has the file") && said.Contains("Site B no longer has the file"), "DL-36 with none left the row fails and names what each site said: " + said);
+
+        // DL-44, DL-45: the table and Details, in a window that is only drawn.
+        var panel = new PerformancePanel { DownloadsClientInstance = client };
+        panel.BuildDownloadsForVerification();
+        await panel.RefreshDownloadsAsync();
+        var list = panel.DownloadsListForVerification;
+        async Task<string[]> Mirrors(string name)
+        {
+            list.SelectedItem = list.Items.OfType<DownloadRow>().First(r => r.Name == name);
+            panel.ShowMirrorsTabForVerification();
+            await panel.RefreshDownloadDetailsAsync();
+            return [.. panel.MirrorRowsForVerification.Select(r => $"{r.Site}: {r.StateText}")];
+        }
+        string Source(string name) => list.Items.OfType<DownloadRow>().First(r => r.Name == name).SourceText;
+        string[] gone = await Mirrors("nowhere.bin"), left = await Mirrors("waited.bin"), first = await Mirrors("several.bin");
+        check(Source("several.bin") == "Site A +2" && Source("waited.bin") == "Site B +1" && panel.MirrorsTabShownForVerification,
+            $"DL-44 the table names the site in use and how many mirrors there are: {Source("several.bin")}, {Source("waited.bin")}");
+        check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
+            && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
+            $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
+        var window = new Window { Width = 1500, Height = 620 };
+        HiddenTrialPresentation.Prepare(window);
+        var shownPage = (FrameworkElement)list.Parent; (shownPage.Parent as Panel)?.Children.Remove(shownPage);
+        window.Content = new Grid { Background = MainWindow.Tint(), Children = { shownPage } };
+        window.Show();
+        await Mirrors("several.bin");
+        await Picture(window, Path.Combine(pictures, "downloads-mirrors.png"));
+        window.Close();
 
         // Nothing is known of these before their sites are asked for the file.
         await Add(A("later.bin/-/unnamed/ok/8"));

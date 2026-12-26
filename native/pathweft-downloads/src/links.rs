@@ -473,11 +473,12 @@ impl Links {
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
                 "done": (j.progress * j.size as f64) as u64, "speed": j.speed,
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
-                "note": j.note, "unresolved": j.unresolved,
+                "note": j.note, "unresolved": j.unresolved, "from": j.from(),
             }))
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
-        json!({ "jobs": jobs, "notes": notes })
+        let sources: Map<String, Value> = s.downloads.iter().map(|(g, d)| (g.clone(), d.from())).collect();
+        json!({ "jobs": jobs, "notes": notes, "sources": sources })
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.

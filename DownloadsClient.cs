@@ -17,7 +17,7 @@ internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
-    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null)
+    string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -485,10 +485,12 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var (jobs, notes, jobsError) = await ReadJobsAsync(cancel);
+        var (jobs, notes, sources, jobsError) = await ReadJobsAsync(cancel);
         if (jobsError != null) { complete = false; error ??= jobsError; }
         for (int i = 0; i < list.Count; i++)
             if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
+        for (int i = 0; i < list.Count; i++)
+            if (sources.TryGetValue(list[i].Gid, out var from)) list[i] = list[i] with { From = from };
         list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
         if (complete) Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
@@ -574,7 +576,7 @@ internal sealed partial class DownloadsClient
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
         var lengths = new List<long>();
-        string name = null;
+        string name = null, address = null;
         if (isTorrent && bt.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
             name = Str(info, "name");
         if (el.TryGetProperty("files", out var fl) && fl.ValueKind == JsonValueKind.Array)
@@ -582,6 +584,7 @@ internal sealed partial class DownloadsClient
             foreach (var f in fl.EnumerateArray())
             {
                 string p = Str(f, "path");
+                if (address == null && f.TryGetProperty("uris", out var given) && given.ValueKind == JsonValueKind.Array && given.GetArrayLength() > 0) address = Str(given[0], "uri");
                 bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
                 if (!string.IsNullOrEmpty(p))
                 {
@@ -602,7 +605,8 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true");
+        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true",
+            From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address));
     }
 
     static string Str(JsonElement el, string prop) =>

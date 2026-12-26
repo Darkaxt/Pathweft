@@ -95,7 +95,7 @@ internal sealed class DownloadServerRow : INotifyPropertyChanged
 
 internal sealed partial class PerformancePanel
 {
-    enum DetailsTab { Overview, Files, Peers, Trackers, Servers, Options }
+    enum DetailsTab { Overview, Files, Mirrors, Peers, Trackers, Servers, Options }
 
     readonly GridSplitter downloadsSplitter = new()
     {
@@ -111,8 +111,8 @@ internal sealed partial class PerformancePanel
         Padding = new Thickness(12, 8, 12, 10),
         CornerRadius = new CornerRadius(6)
     };
-    readonly Button[] detailsTabButtons = new Button[6];
-    readonly UIElement[] detailsTabViews = new UIElement[6];
+    readonly Button[] detailsTabButtons = new Button[7];
+    readonly UIElement[] detailsTabViews = new UIElement[7];
     readonly Dictionary<string, List<(DateTimeOffset Time, double? Speed)>> downloadSpeedHistory = new(StringComparer.Ordinal);
 
     // Overview controls and collapsible rows
@@ -160,9 +160,9 @@ internal sealed partial class PerformancePanel
         DockPanel.SetDock(closeBtn, Dock.Right);
         header.Children.Add(closeBtn);
 
-        string[] labels = ["Overview", "Files", "Peers", "Trackers", "Servers", "Options"];
-        string[] glyphs = ["\uE946", "\uE8B7", "\uE716", "\uE774", "\uE968", "\uE713"];
-        for (int i = 0; i < 6; i++)
+        string[] labels = ["Overview", "Files", "Mirrors", "Peers", "Trackers", "Servers", "Options"];
+        string[] glyphs = ["\uE946", "\uE8B7", "\uE71B", "\uE716", "\uE774", "\uE968", "\uE713"];
+        for (int i = 0; i < labels.Length; i++)
         {
             int idx = i;
             var btn = new Button();
@@ -177,6 +177,7 @@ internal sealed partial class PerformancePanel
 
         detailsTabViews[(int)DetailsTab.Overview] = BuildOverviewTab();
         detailsTabViews[(int)DetailsTab.Files] = detailsFilesRoot;
+        detailsTabViews[(int)DetailsTab.Mirrors] = BuildMirrorsTab();
         detailsTabViews[(int)DetailsTab.Peers] = BuildPeersTab();
         detailsTabViews[(int)DetailsTab.Trackers] = BuildTrackersTab();
         detailsTabViews[(int)DetailsTab.Servers] = BuildServersTab();
@@ -331,6 +332,7 @@ internal sealed partial class PerformancePanel
         bool isJob = DownloadsClient.IsJob(item.Gid);
         detailsTabButtons[(int)DetailsTab.Overview].Visibility = Visibility.Visible;
         detailsTabButtons[(int)DetailsTab.Files].Visibility = !isJob ? Visibility.Visible : Visibility.Collapsed;
+        detailsTabButtons[(int)DetailsTab.Mirrors].Visibility = item.From?.Mirrors.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Peers].Visibility = !isJob && item.IsTorrent ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Trackers].Visibility = !isJob && item.IsTorrent ? Visibility.Visible : Visibility.Collapsed;
         detailsTabButtons[(int)DetailsTab.Servers].Visibility = !isJob && !item.IsTorrent ? Visibility.Visible : Visibility.Collapsed;
@@ -343,7 +345,7 @@ internal sealed partial class PerformancePanel
     void ApplyActiveDetailsTabVisuals(DetailsTab tab)
     {
         activeDetailsTab = tab;
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < detailsTabButtons.Length; i++)
         {
             bool on = i == (int)tab;
             detailsTabButtons[i].Tag = on ? "on" : null;
@@ -411,7 +413,7 @@ internal sealed partial class PerformancePanel
             if (hasConn)
                 ovConnections.Text = detail.IsTorrent ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)" : detail.Connections.ToString(CultureInfo.InvariantCulture);
 
-            string source = LinkForDownload(detail) ?? "";
+            string source = row.Item.From?.Link is { Length: > 0 } page ? page : LinkForDownload(detail) ?? "";
             ovSourceRow.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ovSource.Text = source;
 
@@ -426,6 +428,10 @@ internal sealed partial class PerformancePanel
                 ovSpeedGraph.Set(hist.ToArray());
             else
                 ovSpeedGraph.Set(Array.Empty<(DateTimeOffset, double?)>());
+        }
+        else if (tab == DetailsTab.Mirrors)
+        {
+            ShowMirrors(row.Item);
         }
         else if (tab == DetailsTab.Peers)
         {

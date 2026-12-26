@@ -149,6 +149,26 @@ impl Mirrors {
         all.join("; ")
     }
 
+    /// Each address for Details (DL-45), as far as it is known here; none is asked for it.
+    fn shown(&self, now: u64) -> Vec<Value> {
+        if !self.several() {
+            return Vec::new();
+        }
+        let row = |(i, m): (usize, &Mirror)| {
+            let left = m.after.saturating_sub(now);
+            let (state, seconds) = match m.rank {
+                _ if m.ended => ("failed", 0),
+                _ if i == self.at => ("used", 0),
+                _ if left > 0 => ("wait", left),
+                WAIT => ("wait", m.wait),
+                CAPTCHA => ("captcha", 0),
+                _ => ("open", 0),
+            };
+            json!({ "site": site_name(&m.source), "link": page(&m.source), "state": state, "seconds": seconds, "said": m.said })
+        };
+        self.list.iter().enumerate().map(row).collect()
+    }
+
     /// "Mirror 2 of 3", empty for a download with one address.
     pub fn place(&self) -> String {
         if self.several() { format!("Mirror {} of {}", self.at + 1, self.list.len()) } else { String::new() }
@@ -176,6 +196,26 @@ pub(super) fn site_name(source: &Source) -> String {
     }
 }
 
+/// The address the user gave; the direct link behind it changes.
+fn page(source: &Source) -> &str {
+    match source {
+        Source::Host { page, .. } => page,
+        Source::Direct { url, .. } => url,
+        Source::TorBox { .. } => "",
+    }
+}
+
+/// Where a row's file comes from (DL-44).
+fn shown(source: &Source, mirrors: &Mirrors) -> Value {
+    json!({ "site": site_name(source), "link": page(source), "mirrors": mirrors.shown(now()) })
+}
+
+impl Handed {
+    pub(super) fn from(&self) -> Value {
+        shown(&self.source, &self.mirrors)
+    }
+}
+
 /// The engine's codes for an address that does not work, as against a full disk or a file that cannot be written: not found, slow,
 /// network, no resume, name, protocol, redirects, sign-in, service.
 pub(super) fn address_failed(d: &Value) -> bool {
@@ -189,6 +229,14 @@ pub(super) fn folder_and_name(d: &Value) -> Option<(PathBuf, String)> {
 }
 
 impl Job {
+    pub(super) fn from(&self) -> Value {
+        match &self.work {
+            Work::File { source } => shown(source, &self.mirrors),
+            Work::Link { link } => shown(&Source::Direct { url: link.clone(), referer: None, cookie: None }, &self.mirrors),
+            Work::Magnet { .. } | Work::Torrent { .. } => json!({ "site": "Torrent" }),
+        }
+    }
+
     /// Asks this address next. What belongs to the last one stays with it.
     pub(super) fn go_to(&mut self, to: usize) {
         let mut own = Map::new();
@@ -489,6 +537,23 @@ mod tests {
         assert!(j.after >= now() + 290 && j.note == "A: one at a time");
         j.next_mirror(NotGiven { message: "A: one at a time".into(), retry: Some(300), unresolved: None });
         assert!(at(&j) == 1 && j.after == 0, "its wait brought nothing");
+    }
+
+    #[test]
+    fn details_are_told_what_each_address_did() {
+        let mut j = job(three());
+        let states = |j: &Job| j.from()["mirrors"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(states(&j), ["used", "open", "open"]);
+        assert!(j.put_back(CAPTCHA, 0) && j.put_back(WAIT, 60));
+        assert_eq!(states(&j), ["captcha", "wait", "used"]);
+        assert_eq!(j.from()["mirrors"][1]["seconds"], 60);
+        j.next_mirror(NotGiven { message: "C: one at a time".into(), retry: Some(300), unresolved: None });
+        let third = &j.from()["mirrors"][2];
+        assert!(third["state"] == "wait" && third["seconds"].as_u64().is_some_and(|s| s > 290) && third["said"] == "C: one at a time");
+        j.next_mirror("B: gone".to_string().into());
+        assert!(j.from()["mirrors"][1]["state"] == "failed" && j.from()["mirrors"][1]["said"] == "B: gone");
+        let one = job(Mirrors::default()).from();
+        assert!(one["mirrors"].as_array().is_some_and(Vec::is_empty) && one["site"].as_str().is_some_and(|s| !s.is_empty()) && one["link"].as_str().is_some_and(|s| s.starts_with("https://")));
     }
 
     #[test]

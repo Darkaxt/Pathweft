@@ -1,0 +1,112 @@
+using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+
+namespace FileExplorer;
+
+/// One address of a file and what it did. State: used, failed, wait, captcha or open.
+internal sealed record DownloadMirror(string Site, string Link, string State, long Seconds, string Said);
+
+/// DL-44: where a download's file comes from. Link is the address the user gave, not the short-lived one behind it.
+internal sealed record DownloadSource(string Site, string Link, DownloadMirror[] Mirrors)
+{
+    internal static readonly DownloadSource Torrent = new("Torrent", null, []);
+
+    internal string Text => Mirrors.Length > 1 ? $"{Site} +{Mirrors.Length - 1}" : Site;
+    internal string Tip => Mirrors.Length > 1 ? $"{Site}\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : Site;
+
+    internal static DownloadSource Of(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Host.Length > 0 ? new(Short(u.Host), address, []) : null;
+
+    static string Short(string site) => site.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? site[4..] : site;
+
+    /// What the service says of a row; null from a service before 1.1.288.
+    internal static DownloadSource Read(JsonElement from)
+    {
+        if (from.ValueKind != JsonValueKind.Object || Str(from, "site") is not { Length: > 0 } site) return null;
+        DownloadMirror[] mirrors = from.TryGetProperty("mirrors", out var all) && all.ValueKind == JsonValueKind.Array
+            ? [.. all.EnumerateArray().Select(m => new DownloadMirror(Short(Str(m, "site") ?? ""), Str(m, "link") ?? "", Str(m, "state") ?? "",
+                m.TryGetProperty("seconds", out var s) && s.TryGetInt64(out long n) ? n : 0, Str(m, "said") ?? ""))] : [];
+        return new(Short(site), Str(from, "link"), mirrors);
+    }
+
+    static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
+
+/// DL-45: a line of Details, Mirrors.
+internal sealed record DownloadMirrorRow(string Site, string StateText, string Link)
+{
+    internal static DownloadMirrorRow[] Of(DownloadItem item) => [.. (item.From?.Mirrors ?? []).Select(m => new DownloadMirrorRow(m.Site, State(m, item.Status), m.Link))];
+
+    static string State(DownloadMirror m, string status) => m.State switch
+    {
+        "failed" => m.Said.Length > 0 ? m.Said : "Gave no file",
+        "used" => status switch { "complete" => "Gave the file", "error" => "Failed", _ => "In use" },
+        "wait" => $"{(m.Said.Length > 0 ? m.Said : "Makes you wait")} · {TimeSpan.FromSeconds(m.Seconds):h\\:mm\\:ss}",
+        "captcha" => "Wants a CAPTCHA",
+        _ => status == "complete" ? "Not needed" : "Not needed yet"
+    };
+}
+
+internal sealed partial class PerformancePanel
+{
+    readonly ListView detailsMirrorsList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly ObservableCollection<DownloadMirrorRow> detailsMirrorRows = new();
+
+    UIElement BuildMirrorsTab()
+    {
+        var view = new GridView();
+        view.Columns.Add(new GridViewColumn { Header = "Site", CellTemplate = TextCell(nameof(DownloadMirrorRow.Site)), Width = 150 });
+        view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = TextCell(nameof(DownloadMirrorRow.StateText)), Width = 300 });
+        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell(nameof(DownloadMirrorRow.Link)), Width = 420 });
+        detailsMirrorsList.View = view;
+        detailsMirrorsList.ItemsSource = detailsMirrorRows;
+        AutomationProperties.SetName(detailsMirrorsList, "Download mirrors");
+        return detailsMirrorsList;
+    }
+
+    void ShowMirrors(DownloadItem item)
+    {
+        var rows = DownloadMirrorRow.Of(item);
+        for (int i = 0; i < rows.Length; i++)
+            if (i == detailsMirrorRows.Count) detailsMirrorRows.Add(rows[i]);
+            else if (detailsMirrorRows[i] != rows[i]) detailsMirrorRows[i] = rows[i];
+        while (detailsMirrorRows.Count > rows.Length) detailsMirrorRows.RemoveAt(detailsMirrorRows.Count - 1);
+    }
+
+    /// The site in the look of PerformanceDetailBar.Chip; nothing for a row without one.
+    static DataTemplate SourceCell()
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding(nameof(DownloadRow.SourceText)));
+        text.SetValue(TextBlock.FontSizeProperty, 11.0);
+        text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        text.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        var chip = new FrameworkElementFactory(typeof(Border));
+        chip.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
+        chip.SetValue(Border.PaddingProperty, new Thickness(8, 1, 8, 2));
+        chip.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        chip.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        chip.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        chip.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        chip.SetBinding(FrameworkElement.ToolTipProperty, new Binding(nameof(DownloadRow.SourceTip)));
+        chip.AppendChild(text);
+        var none = new DataTrigger { Binding = new Binding(nameof(DownloadRow.SourceText)), Value = "" };
+        var template = new DataTemplate { VisualTree = chip };
+        none.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed));
+        var style = new Style(typeof(Border)); style.Triggers.Add(none);
+        chip.SetValue(FrameworkElement.StyleProperty, style);
+        return template;
+    }
+
+#if DEBUG
+    internal bool MirrorsTabShownForVerification => detailsTabButtons[(int)DetailsTab.Mirrors].Visibility == Visibility.Visible;
+    internal DownloadMirrorRow[] MirrorRowsForVerification => [.. detailsMirrorRows];
+    internal void ShowMirrorsTabForVerification() => SelectDetailsTab(DetailsTab.Mirrors);
+#endif
+}

@@ -73,7 +73,7 @@ internal static partial class DownloadsVerification
         await panel.RefreshDownloadDetailsAsync();
         bool overviewOk = panel.DownloadsDetailsVisibleForVerification
             && panel.OverviewFolderForVerification.Equals(outDir, StringComparison.OrdinalIgnoreCase)
-            && panel.OverviewSourceForVerification == url;
+            && panel.OverviewSourceForVerification == url && okRow?.SourceText == "127.0.0.1" && !panel.MirrorsTabShownForVerification;
         // DL-43: a list the service gave only in part changes no row, says so, and the line goes with the next whole answer.
         int rowsBefore = panel.DownloadsListForVerification.Items.Count;
         client.SilentForVerification = method => method == "aria2.tellStopped";
@@ -114,9 +114,9 @@ internal static partial class DownloadsVerification
         await panel.RefreshDownloadsAsync();
         await panel.RefreshDownloadsAsync();
         bool filesStayed = panel.ActiveDetailsTabForVerification == 1 && panel.DetailsFilesForVerification.Count == 1;
-        panel.SelectDetailsTabForVerification(5); // Options tab
+        panel.SelectDetailsTabForVerification(6); // Options tab
         await panel.RefreshDownloadsAsync();
-        bool optionsStayed = panel.ActiveDetailsTabForVerification == 5;
+        bool optionsStayed = panel.ActiveDetailsTabForVerification == 6;
         panel.CloseDetailsForVerification();
         bool closedOk = !panel.DownloadsDetailsVisibleForVerification;
         check(overviewOk && filesStayed && optionsStayed && closedOk,

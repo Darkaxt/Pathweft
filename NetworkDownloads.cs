@@ -19,10 +19,12 @@ namespace FileExplorer;
 public sealed class DownloadRow : INotifyPropertyChanged
 {
     public string Gid { get; init; }
-    string name, folder, sizeText, progressText, downSpeedText, upSpeedText, etaText, statusText;
+    string name, sourceText = "", sourceTip, folder, sizeText, progressText, downSpeedText, upSpeedText, etaText, statusText;
     internal DownloadItem Item { get; private set; }
 
     public string Name { get => name; private set => Set(ref name, value, nameof(Name)); }
+    public string SourceText { get => sourceText; private set => Set(ref sourceText, value, nameof(SourceText)); }
+    public string SourceTip { get => sourceTip; private set => Set(ref sourceTip, value, nameof(SourceTip)); }
     public string Folder { get => folder; private set => Set(ref folder, value, nameof(Folder)); }
     public string SizeText { get => sizeText; private set => Set(ref sizeText, value, nameof(SizeText)); }
     public string ProgressText { get => progressText; private set => Set(ref progressText, value, nameof(ProgressText)); }
@@ -65,6 +67,8 @@ public sealed class DownloadRow : INotifyPropertyChanged
             status = string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
 
         Name = item.Name;
+        SourceText = item.From?.Text ?? "";
+        SourceTip = item.From?.Tip;
         Folder = item.Dir;
         SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
         ProgressText = $"{item.Progress:0.#}%";
@@ -162,6 +166,7 @@ internal sealed partial class PerformancePanel
         // GridView ListView (DL-05, DL-23, DL-25)
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = TextCell("Name"), Width = 260 });
+        view.Columns.Add(new GridViewColumn { Header = "Source", CellTemplate = SourceCell(), Width = 140 }); // DL-44
         view.Columns.Add(new GridViewColumn { Header = "Folder", CellTemplate = TextCell("Folder"), Width = 180 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = TextCell("SizeText"), Width = 90 });
         view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell("ProgressText"), Width = 80 });

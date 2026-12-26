@@ -8,6 +8,7 @@
 - **Day and night:** the day as a ring, the warm screen's temperatures and times, and each light's level at night.
 - **Devices:** each light with its connection, Identify, and the effect it shows when it does not follow the screen.
 - **Settings, Lights** has levels for single programs, programs the warm screen pauses for, shortcuts, and Govee and Nanoleaf lights on the network.
+- **Downloads, Source column:** the site each file comes from, with +2 behind it when the file has two more addresses. The details of such a download have **Mirrors**: every site with its link and what it did.
 - Never two programs on one light: the engine waits while OpenRGB runs, and Pathweft's own effects let go of a light before it starts to follow the screen.
 
 **Fixes from a full check of the last releases**
