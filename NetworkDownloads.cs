@@ -656,6 +656,8 @@ internal sealed partial class PerformancePanel
         catch (InvalidOperationException ex) { refused = ex.Message; }
         // One that was still stopping runs on at once and has no place in the queue (#479).
         if (refused != null && (await client.TellStatusAsync(row.Gid))?.Status == "active") return;
+        // By speed since then: it has its start, and no other is paused for it (#478).
+        if (await client.ForceStartAsync(row.Gid)) return;
         if (refused != null) throw new InvalidOperationException(refused);
         if (active.Count < places || active.Count == 0) return;
         var last = active[^1];
@@ -670,6 +672,9 @@ internal sealed partial class PerformancePanel
         finally
         {
             if (pauseSent && await client.ResumeAfterOwnPauseAsync(last.Gid)) await GoesOnAfterOwnPauseAsync(last.Gid);
+            // The rule may have changed during the pause: then the chosen one needs a start of its own too.
+            try { await client.ForceStartAsync(row.Gid); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
         }
     }
 

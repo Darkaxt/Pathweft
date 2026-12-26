@@ -82,10 +82,19 @@ impl Finished {
 
     fn load(&self) -> Result<Vec<Finish>, String> {
         match std::fs::read(&self.file) {
-            Ok(raw) => serde_json::from_slice(&raw).map_err(|e| e.to_string()),
+            Ok(raw) => serde_json::from_slice(&raw).or_else(|e| {
+                // A damaged one is kept beside the new one; nothing could be noted any more otherwise.
+                std::fs::rename(&self.file, self.file.with_extension("damaged.json")).map_err(|_| e.to_string())?;
+                tracing::warn!("finished.json was damaged and is set aside");
+                Ok(Vec::new())
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    pub(super) fn has(&self, gid: &str) -> bool {
+        self.state().list.iter().any(|f| f.gid == gid)
     }
 
     pub(super) fn flush(&self) {
@@ -121,6 +130,14 @@ fn rejects_finish(store: &Store, gid: &str, size: u64) -> bool {
 }
 
 impl Links {
+    /// Notes a finish at once. False when it could not be saved.
+    pub(super) fn keep_finish(&self, d: &Value) -> bool {
+        if let Some(f) = finish(d, now()) {
+            self.finished.state().note(f, d.get("infoHash").is_some());
+        }
+        self.finished.try_flush().map_err(|e| tracing::warn!("Finish history: {e}")).is_ok()
+    }
+
     pub(super) async fn follow_finished(&self) {
         self.finished.flush();
         let Ok(stat) = self.rpc.get_global_stat().await else { return };
@@ -214,6 +231,18 @@ mod tests {
         history.try_flush().unwrap();
         let reopened = Finished::open(&dir);
         assert_eq!(reopened.state().list.iter().map(|f| f.gid.as_str()).collect::<Vec<_>>(), ["a"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("pathweft-finish-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("finished.json"), "[{").unwrap();
+        let history = Finished::open(&dir);
+        history.state().note(finish(&row("a", "complete"), 1).unwrap(), false);
+        history.try_flush().unwrap();
+        assert!(Finished::open(&dir).has("a") && dir.join("finished.damaged.json").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

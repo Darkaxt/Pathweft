@@ -27,6 +27,9 @@ fn job(mirrors: &[&str]) -> Job {
     j
 }
 
+/// An error that leaves open whether the engine did it.
+const LOST: &str = "The answer was lost";
+
 /// The methods asked for, in order.
 type Asked = Arc<Mutex<Vec<String>>>;
 
@@ -50,7 +53,7 @@ async fn engine_with(reply: impl Fn(&Links, &str, &Value) -> Result<Value, &'sta
         kept.lock().unwrap().push(method.into());
         match reply(list.get().unwrap(), method, params) {
             Ok(v) => answer(v),
-            Err(e) => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": e } }),
+            Err(e) => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": if e == LOST { -32000 } else { 1 }, "message": e } }),
         }
     })
     .await;
@@ -94,7 +97,7 @@ async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stay
     links.store().jobs.push(job(&[]));
     let (_stop, cancel) = watch::channel(false);
     links.hand_over_one(job(&[]), cancel).await;
-    assert_eq!(*asked.lock().unwrap(), ["aria2.addUri", "aria2.pause", "aria2.unpause", "aria2.saveSession"]);
+    assert_eq!(*asked.lock().unwrap(), ["aria2.addUri", "aria2.pause", "aria2.unpause", "aria2.saveSession", "aria2.tellStatus"]);
     assert!(!early.load(std::sync::atomic::Ordering::SeqCst), "it is in one of the two saved lists at every moment");
     let s = links.store();
     let gid = s.downloads.keys().next().unwrap();
@@ -105,21 +108,146 @@ async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stay
 
 #[tokio::test]
 async fn a_restart_finds_out_by_the_id_what_became_of_a_hand_over() {
-    let (links, dir, asked) = engine_with(|_, method, params| match method {
-        "aria2.tellStatus" if params[1] == A => Ok(json!({ "status": "waiting" })),
+    let paused = std::sync::atomic::AtomicBool::new(false);
+    let (links, dir, asked) = engine_with(move |_, method, params| match method {
+        "aria2.tellStatus" if params[1] == A => Ok(json!({ "status": if paused.load(std::sync::atomic::Ordering::SeqCst) { "paused" } else { "waiting" } })),
+        "aria2.pause" => {
+            paused.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!("OK"))
+        }
         "aria2.tellStatus" => Err("GID 000000000000000b is not found"),
         _ => Ok(json!("OK")),
     })
     .await;
     links.store().jobs.push(adding(A, true));
-    links.after_restart().await;
-    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.pause", "aria2.saveSession"]);
+    for going in links.after_restart().await {
+        going.await.unwrap();
+    }
+    assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.pause", "aria2.saveSession", "aria2.tellStatus"]);
     assert!(links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
     links.store().jobs.push(adding(B, true));
     links.after_restart().await;
     let s = links.store();
     assert!(s.jobs[0].step == Step::Waiting && s.jobs[0].gid.is_empty() && s.jobs[0].paused && s.downloads.len() == 1);
     drop(s);
+    // One whose finish is noted does not start over.
+    links.store().jobs = vec![adding(B, false)];
+    assert!(links.keep_finish(&json!({ "gid": B, "status": "complete", "files": [{ "path": "D:/Out/f.zip" }] })));
+    links.after_restart().await;
+    assert!(links.store().jobs.is_empty() && links.store().downloads.len() == 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An engine with one row in the given state, whose pause works.
+fn row_in(state: Arc<Mutex<Value>>) -> impl Fn(&str) -> Result<Value, &'static str> + Send + Sync + 'static {
+    move |method| {
+        let mut row = state.lock().unwrap();
+        let turn = |row: &mut Value, from: &[&str], to: &str| {
+            if !from.contains(&row["status"].as_str().unwrap()) {
+                return Err("GID#a cannot be changed now");
+            }
+            row["status"] = json!(to);
+            Ok(json!(A))
+        };
+        match method {
+            "aria2.pause" => turn(&mut row, &["active", "waiting"], "paused"),
+            "aria2.unpause" => turn(&mut row, &["paused"], "waiting"),
+            "aria2.tellStatus" => Ok(row.clone()),
+            "aria2.getOption" | "aria2.getGlobalOption" => Ok(json!({})),
+            _ => Ok(json!("OK")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_lost_answer_to_a_pause_is_no_answer() {
+    let state = Arc::new(Mutex::new(json!({ "gid": A, "status": "waiting" })));
+    let row = row_in(Arc::clone(&state));
+    let (links, dir, _) = engine_with(move |links, method, _| {
+        let answer = row(method);
+        if method == "aria2.pause" {
+            // It is paused, nobody is told, and the user resumes it.
+            links.pause(Some("job-1"), false);
+            return Err(LOST);
+        }
+        answer
+    })
+    .await;
+    let j = adding(A, true);
+    links.store().jobs.push(j.clone());
+    links.settle(&j, A, Some(false), false).await;
+    assert_eq!(state.lock().unwrap()["status"], "waiting");
+    assert!(links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn it_stays_a_job_as_long_as_the_engine_cannot_save_it_and_nobody_else_adds_it_again() {
+    let saves = std::sync::atomic::AtomicU32::new(0);
+    let (links, dir, _) = engine_with(move |links, method, _| {
+        let s = links.store();
+        let here = s.jobs.first().is_some_and(|j| j.step == Step::Adding && j.gid == A) && s.downloads.is_empty();
+        drop(s);
+        match method {
+            _ if !here || links.reserve_replacement(A).is_some() => Err("It was let go too early"),
+            "aria2.saveSession" if saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 => Err("disk full"),
+            "aria2.saveSession" if links.store().jobs[0].note.is_empty() => Err("Nobody says why"),
+            _ => Ok(json!({ "gid": A, "status": "error", "errorCode": "29" })),
+        }
+    })
+    .await;
+    let j = Job { step: Step::Adding, gid: A.into(), ..job(&["https://b.example/f.zip"]) };
+    links.store().jobs.push(j.clone());
+    links.settle(&j, A, Some(false), false).await;
+    assert!(links.store().downloads[A].mirrors.several() && links.store().jobs.is_empty());
+    assert!(links.reserve_replacement(A).is_some(), "now its failure is looked at");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn what_ends_before_it_is_handed_over_is_saved_as_what_it_was() {
+    let ended = |status: &str, got: &str| json!({ "gid": A, "status": status, "completedLength": got, "totalLength": got, "files": [{ "path": "D:/Pathweft-none/f.zip" }] });
+    let state = Arc::new(Mutex::new(ended("complete", "100000")));
+    let row = row_in(Arc::clone(&state));
+    let (links, dir, _) = engine_with(move |_, method, _| row(method)).await;
+    let two = |paused| Job { step: Step::Adding, gid: A.into(), paused, ..job(&["https://b.example/f.zip"]) };
+    let saved = || serde_json::from_slice::<Store>(&std::fs::read(links.dir.join("links.json")).unwrap()).unwrap();
+    // The file.
+    links.store().jobs.push(two(false));
+    links.settle(&two(false), A, Some(false), false).await;
+    assert!(links.finished.has(A) && links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
+    // A page: the next address, written down before anything else is.
+    links.store().downloads.clear();
+    *state.lock().unwrap() = ended("complete", "20");
+    links.store().jobs.push(two(false));
+    links.settle(&two(false), A, Some(false), false).await;
+    let s = saved();
+    assert!(s.downloads.is_empty() && s.jobs[0].step == Step::Waiting && s.jobs[0].gid.is_empty() && !s.jobs[0].paused);
+    assert!(matches!(&s.jobs[0].work, Work::File { source } if *source == plain("https://b.example/f.zip")));
+    // A failure the user paused.
+    links.store().jobs.clear();
+    *state.lock().unwrap() = ended("error", "20");
+    links.store().jobs.push(two(true));
+    links.settle(&two(true), A, Some(false), false).await;
+    let s = saved();
+    assert!(s.downloads.is_empty() && s.jobs[0].paused && s.jobs[0].step == Step::Waiting && s.jobs[0].had == 20);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_page_is_told_also_when_its_row_is_handed_over_while_the_list_is_read() {
+    let (links, dir, _) = engine_with(|links, method, _| {
+        if method == "aria2.tellStopped" {
+            links.handed(&job(&["https://b.example/f.zip"]), A, false, false);
+        }
+        Ok(json!([{ "gid": A, "status": "complete", "completedLength": "20", "totalLength": "20" }]))
+    })
+    .await;
+    links.store().jobs.push(adding(A, false));
+    // Both addresses are the job's own by the time it is handed over.
+    links.store().jobs[0].mirrors = job(&["https://b.example/f.zip"]).mirrors;
+    let seen = links.view(vec![], vec![A.into()]).await.unwrap();
+    assert!(seen["jobs"] == json!([]) && seen["returning"][A] == "Going on with another address", "{seen}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -157,6 +285,24 @@ async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
     assert!(!links.permits.is_enabled());
     assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.unpause", "aria2.changePosition"]);
     let _ = std::fs::remove_dir_all(&dir);
+    // Refused its place in the line: done only if it runs.
+    for (then, done) in [("active", true), ("waiting", false)] {
+        let resumed = std::sync::atomic::AtomicBool::new(false);
+        let (links, dir, _) = engine_with(move |links, method, _| match method {
+            "aria2.unpause" => {
+                resumed.store(true, std::sync::atomic::Ordering::SeqCst);
+                links.permits.end_at(5);
+                links.permits.settle(5);
+                Ok(json!(A))
+            }
+            "aria2.tellStatus" => Ok(json!({ "status": if resumed.load(std::sync::atomic::Ordering::SeqCst) { then } else { "paused" } })),
+            _ => Err("GID#a not found in the waiting queue"),
+        })
+        .await;
+        links.permits.enable();
+        assert_eq!(links.force_start(A).await.is_ok(), done);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test]
@@ -231,7 +377,8 @@ async fn a_name_without_an_address_stays_with_its_own_mirror() {
     assert!(links.store().note_unresolved("job-1", &first, after, "a.example"));
     assert!(links.store().waits_for("job-1", &second).is_none());
     // And when that one failed and is a job once more. Its turn come round, the first keeps the name for a look at the rules.
-    let h = links.store().downloads.remove(A).unwrap();
+    let mut h = links.store().downloads.remove(A).unwrap();
+    h.after_a_start(); // also after the service was started again meanwhile
     let mut back = replacement::job_for("job-2".into(), h, 0, Path::new("out"), "f.zip", Map::new(), replacement::Next::Mirror(1));
     links.store().jobs.push(back.clone());
     links.store().note_moved(A, "job-2");

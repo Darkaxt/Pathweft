@@ -63,7 +63,8 @@ impl Links {
         }
         let mine = Replacement { links: self, gid };
         let s = self.store();
-        (!s.replaced.contains(gid) && !s.moving.contains_key(gid)).then_some(mine)
+        // One that is still a job is its hand-over's alone (#484).
+        (!s.replaced.contains(gid) && !s.moving.contains_key(gid) && !s.adding().any(|g| g == gid)).then_some(mine)
     }
 
     /// From now on `add_instead` goes through this list.
@@ -71,7 +72,7 @@ impl Links {
         let _ = LINKS.set(Arc::downgrade(self));
     }
 
-    fn write(&self, s: &Store) -> Result<(), String> {
+    pub(super) fn write(&self, s: &Store) -> Result<(), String> {
         crate::modules::write_json_atomic(&self.dir.join("links.json"), s)
     }
 

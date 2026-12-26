@@ -234,7 +234,8 @@ impl FileLog {
 
 /// Pathweft (#469): a sign-in typed into an address (`https://name:password@host`) stays in memory; no line of the log keeps it.
 fn without_sign_ins(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    let ends = |b: &u8| b.is_ascii_whitespace() || b"/?#\\\"'<>`".contains(b);
+    // Quotes and other punctuation may be part of a password; only these end the part of an address that can hold one.
+    let ends = |b: &u8| b.is_ascii_whitespace() || b"/?#".contains(b);
     let (mut kept, mut from, mut at) = (Vec::new(), 0, 0);
     while let Some(found) = line[at..].windows(3).position(|w| w == b"://") {
         at += found + 3;
@@ -384,6 +385,9 @@ mod tests {
             "GET https://a.example/f?x=1 uris=[\"ftp://b.example\"] http://c.example/me@d\n"
         );
         assert_eq!(clean("from=http://http://me:pw@a.example"), "from=http://http://a.example");
+        for typed in ["it's", "a\"b", "!$&'()*+,;=", "<x>`y`", "b\\c"] {
+            assert_eq!(clean(&format!("[\"https://b.example\",\"https://me:{typed}@a.example/f\"]")), "[\"https://b.example\",\"https://a.example/f\"]");
+        }
         assert_eq!(clean("mail me@a.example, no address"), "mail me@a.example, no address");
     }
 

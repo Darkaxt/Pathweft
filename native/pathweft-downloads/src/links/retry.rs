@@ -169,10 +169,11 @@ impl Links {
         failed.iter().any(|g| !stays.contains(g) && !s.replaced.contains(g) && !s.moving.contains_key(g) && !s.downloads.get(g).is_some_and(Handed::settled))
     }
 
-    /// Whether one of these complete rows may hold a page in place of its file: it has another address and was not looked at yet.
+    /// Whether one of these complete rows may hold a page in place of its file: it has another address and was not looked at yet, or it may
+    /// be handed over before the engine has answered (#470).
     pub(super) fn may_be_a_page(&self, complete: &[String]) -> bool {
         let s = self.store();
-        complete.iter().any(|g| s.downloads.get(g).is_some_and(|h| h.mirrors.several() && !h.settled()))
+        complete.iter().any(|g| s.adding().any(|a| a == g) || s.downloads.get(g).is_some_and(|h| h.mirrors.several() && !h.settled()))
     }
 
     /// Those of the failed and complete rows that go on by themselves, with what they wait for.

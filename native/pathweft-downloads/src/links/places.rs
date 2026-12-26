@@ -231,9 +231,11 @@ impl Links {
             // One that was still stopping runs on at once; its permit is taken back at the next look (#479).
             Some("paused") => {
                 self.engine_does("aria2.unpause", gid).await?;
-                if !self.permits.grant(id) {
-                    // From this moment it goes by number: it is the first in line, and no other is paused for it (#478).
-                    let _ = self.rpc.change_position(gid, 0, "POS_SET").await;
+                // From this moment it may go by number: then it is the first in line, and no other is paused for it (#478).
+                if !self.permits.grant(id) && self.rpc.change_position(gid, 0, "POS_SET").await.is_err() {
+                    // One that runs already has no place in the line.
+                    let runs = matches!(self.rpc.tell_status(gid).await, Ok(d) if d["status"] == "active");
+                    return if runs { Ok(true) } else { Err("It could not be put first in line; use Force start again".into()) };
                 }
                 return Ok(true);
             }

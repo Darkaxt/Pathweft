@@ -443,7 +443,7 @@ impl Links {
                 if job.start == "next" {
                     let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
                 }
-                self.settle(&job, &gid, false, starts).await;
+                self.settle(&job, &gid, Some(false), starts).await;
             }
             Some((e, refused)) => {
                 self.edit(&job_id, |j| {
@@ -481,7 +481,7 @@ impl Links {
                 page
             };
             if page {
-                open |= self.next_address(d, "sent something else in place of the file").await;
+                open |= self.next_address(d, NOT_THE_FILE).await;
             }
         }
         for d in stopped.iter().filter(|d| d["status"] == "error") {
@@ -606,6 +606,9 @@ impl Links {
         }
     }
 }
+
+/// What a mirror did that ended with a page.
+pub(super) const NOT_THE_FILE: &str = "sent something else in place of the file";
 
 /// DL-34: so much more of the file, and the next address that ends may be replaced again. A site that gives an address every time and
 /// next to nothing with it is not asked without end.

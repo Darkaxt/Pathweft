@@ -587,6 +587,7 @@ impl Links {
             } else {
                 (j.after, j.tries, j.busy, j.silent, j.no_link) = (0, 0, 0, 0, 0);
                 j.mirrors.forget_tries();
+                j.mirrors.forget_names();
                 j.unresolved.clear();
             }
             changed += 1;

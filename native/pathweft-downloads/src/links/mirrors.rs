@@ -152,13 +152,16 @@ impl Mirrors {
             m.said.clear();
         }
         self.forget_tries();
+        self.forget_names();
     }
 
     pub fn forget_tries(&mut self) {
-        for m in &mut self.list {
-            (m.busy, m.silent, m.no_link) = (0, 0, 0);
-            m.unresolved.clear();
-        }
+        self.list.iter_mut().for_each(|m| (m.busy, m.silent, m.no_link) = (0, 0, 0));
+    }
+
+    /// Only the user's own start does that: a start of the service keeps the names that had no address (#477).
+    pub fn forget_names(&mut self) {
+        self.list.iter_mut().for_each(|m| m.unresolved.clear());
     }
 
     /// The one in use gave a link: its name has an address.

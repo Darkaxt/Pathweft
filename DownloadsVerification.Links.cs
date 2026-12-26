@@ -383,14 +383,14 @@ internal static partial class DownloadsVerification
         try
         {
             web.Busy = true;
-            await client.AddUriAsync(web.At("/busy/busy.bin").Replace("://", "://me:typed@", StringComparison.Ordinal), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "signed.bin", ["max-tries"] = "1" });
+            await client.AddUriAsync(web.At("/busy/busy.bin").Replace("://", "://me:it's-typed@", StringComparison.Ordinal), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "signed.bin", ["max-tries"] = "1" });
             bool ended = await WaitUntilAsync(async () => (await Rows()).Any(i => i.Name == "signed.bin" && i.Status == "error"), TimeSpan.FromSeconds(20));
             int asked = web.Gates("busy");
             await Task.Delay(9000); // longer than the wait before a second try
             check(ended && web.Gates("busy") == asked && (await Rows()).Count(i => i.Name == "signed.bin" && i.Status == "error") == 1, $"DL-46 a busy link with a typed sign-in stays failed and is not asked again by itself ({ended}, {web.Gates("busy") - asked} more requests)");
             string[] holding = [.. new[] { "session.txt", "links.json", "modules.json" }.Where(f => Kept(f).Contains("typed", StringComparison.Ordinal))];
             string[] logs = [.. new[] { "", ".1", ".2", ".3", ".4" }.Select(n => Kept(Path.Combine("logs", "service.log" + n)))];
-            check(logs[0].Length > 0 && !logs.Any(l => l.Contains("me:typed", StringComparison.Ordinal)), $"DL-46 the service's log does not hold the typed sign-in ({logs.Sum(l => l.Length)} characters read)");
+            check(logs[0].Length > 0 && !logs.Any(l => l.Contains("s-typed", StringComparison.Ordinal)), $"DL-46 the service's log does not hold the typed sign-in ({logs.Sum(l => l.Length)} characters read)");
             check(holding.Length == 0, "DL-46 the typed sign-in is in none of the service's files: " + string.Join(", ", holding));
             web.Busy = false;
         }

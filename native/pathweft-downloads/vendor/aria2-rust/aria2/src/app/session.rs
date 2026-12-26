@@ -13,6 +13,7 @@ use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use aria2_core::session::session_entry::SessionEntry;
+use aria2_core::session::session_serializer::load_from_bytes;
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use std::path::PathBuf;
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
@@ -54,8 +55,8 @@ impl App {
         let session_path = PathBuf::from(&input_file);
         // Pathweft (#481): only a missing file is a first start. One that cannot be read may hold every download, and the list of an engine
         // that started without them would be saved over it.
-        match tokio::fs::read(&session_path).await {
-            Ok(bytes) if Self::looks_like_session(&bytes) => {}
+        let bytes = match tokio::fs::read(&session_path).await {
+            Ok(bytes) if Self::looks_like_session(&bytes) => bytes,
             Ok(_) => return Ok(0),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 info!(
@@ -65,21 +66,16 @@ impl App {
                 return Ok(0);
             }
             Err(e) => return Err(format!("{input_file}: {e}")),
-        }
+        };
 
         info!("Restoring download tasks from session file: {}", input_file);
 
-        let mgr = ActiveSessionManager::new(session_path.clone());
-
-        let entries = match mgr.load_session().await {
+        // It is read once: a second read could find it held by another program and take that for damage.
+        let entries = match load_from_bytes(&session_path, &bytes) {
             Ok(entries) => entries,
             Err(e) => {
                 warn!("Failed to load session file: {}", e);
-                // A damaged one stays damaged; one that can no longer be read may be whole.
-                return match tokio::fs::read(&session_path).await {
-                    Ok(_) => Ok(0),
-                    Err(e) => Err(format!("{input_file}: {e}")),
-                };
+                return Ok(0);
             }
         };
 
