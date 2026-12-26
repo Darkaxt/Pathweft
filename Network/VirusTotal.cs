@@ -115,7 +115,7 @@ internal sealed class VirusTotalClient : IDisposable
         if (!info.Exists) return null;
         lock (sync)
         {
-            EnsureLoaded();
+            if (!EnsureLoaded()) return null;
             if (!store.Files.TryGetValue(fullPath, out var fileEntry)) return null;
             if (fileEntry.Size != info.Length || fileEntry.WriteUtcTicks != info.LastWriteTimeUtc.Ticks) return null;
             if (!store.Hashes.TryGetValue(fileEntry.Sha256, out var hashEntry)) return null;
@@ -157,7 +157,7 @@ internal sealed class VirusTotalClient : IDisposable
 
             lock (sync)
             {
-                EnsureLoaded();
+                if (!EnsureLoaded()) return QuotaUnavailable(fullPath, sha256);
                 if (store.Hashes.TryGetValue(sha256, out var byHash))
                 {
                     store.Files[fullPath] = new FileEntry { Size = size, WriteUtcTicks = writeTicks, Sha256 = sha256 };
@@ -236,8 +236,10 @@ internal sealed class VirusTotalClient : IDisposable
                 {
                     store.Recent.Add(current.UtcTicks);
                     store.DayCount++;
-                    SaveStore();
-                    return null;
+                    if (SaveStore()) return null;
+                    store.Recent.RemoveAt(store.Recent.Count - 1);
+                    store.DayCount--;
+                    return QuotaUnavailable(fullPath, sha256);
                 }
 
                 delay = TimeSpan.FromTicks(store.Recent.Min() + TimeSpan.TicksPerMinute - current.UtcTicks);
@@ -366,42 +368,46 @@ internal sealed class VirusTotalClient : IDisposable
             new DateTimeOffset(entry.CheckedUtcTicks, TimeSpan.Zero),
             null);
 
-    void EnsureLoaded()
+    VirusTotalResult QuotaUnavailable(string path, string hash) =>
+        new(path, hash, VirusTotalStatus.Failed, 0, 0, 0, null, now(), "Could not save or read the lookup quota");
+
+    bool EnsureLoaded()
     {
-        if (store != null) return;
-        if (!File.Exists(storePath))
-        {
-            store = NewStore();
-            return;
-        }
+        if (store != null) return true;
         try
         {
             var loaded = JsonSerializer.Deserialize<StoreData>(File.ReadAllText(storePath));
             if (loaded == null) throw new JsonException("Empty store");
             store = NormalizeStore(loaded);
         }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            store = NewStore();
+        }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            SetAsideDamaged();
+            if (!SetAsideDamaged()) return false;
             store = NewStore();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            store = NewStore(); // unreadable just now, not damaged
+            return false;
         }
+        return true;
     }
 
-    void SetAsideDamaged()
+    bool SetAsideDamaged()
     {
         try
         {
             string damaged = storePath + ".damaged";
             File.Move(storePath, damaged, overwrite: true);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    void SaveStore()
+    bool SaveStore()
     {
         // Drop entries for files that no longer exist so the cache stays bounded.
         var missing = store.Files.Keys.Where(p => !File.Exists(p)).ToList();
@@ -415,8 +421,9 @@ internal sealed class VirusTotalClient : IDisposable
             Directory.CreateDirectory(profileFolder);
             File.WriteAllText(tmp, JsonSerializer.Serialize(store));
             File.Move(tmp, storePath, overwrite: true);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the answer still counts; it is asked again after a restart
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         finally
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); }

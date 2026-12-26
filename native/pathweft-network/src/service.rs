@@ -523,7 +523,7 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
         problems: Mutex::default(),
     });
     // Before anything is collected, so no program slips past Ask to connect.
-    if let Err(e) = live.modes.start(&store.conn, now) {
+    if let Err(e) = live.modes.start(&store.conn, &crate::protect::SystemRunner, now) {
         warning!("Protect's mode: {e}");
     }
 

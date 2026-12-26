@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPTION_VOLATILE};
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
@@ -175,8 +175,11 @@ impl Wall for SystemWall {
         let name = wide(MARK);
         unsafe {
             if !on {
-                RegDeleteKeyW(HKEY_LOCAL_MACHINE, name.as_ptr());
-                return Ok(());
+                let rc = RegDeleteKeyW(HKEY_LOCAL_MACHINE, name.as_ptr());
+                return match rc {
+                    ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+                    _ => Err(format!("the mark for the next restart could not be removed: error {rc}")),
+                };
             }
             let mut key = std::ptr::null_mut();
             let rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, name.as_ptr(), 0, std::ptr::null(), REG_OPTION_VOLATILE, KEY_WRITE, std::ptr::null(), &mut key, std::ptr::null_mut());
