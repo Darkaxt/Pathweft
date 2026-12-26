@@ -34,12 +34,12 @@ impl ReceivedSpeed {
         }
     }
 
-    /// The speed since the last sample, once that is long enough ago; after a long idle time a new one starts.
+    /// The speed since the last sample, once that is long enough ago; after a long idle time it is zero and a new one starts.
     pub(crate) fn sample(&mut self, completed: u64, now: Instant) -> Option<u64> {
         if now.saturating_duration_since(self.last_sample) >= SPEED_STALE_AFTER {
             self.last_sample = now;
             self.last_completed = completed;
-            return None;
+            return Some(0); // or the speed from before the idle time would stay
         }
         let speed = received_speed(
             completed.saturating_sub(self.last_completed),
@@ -100,7 +100,7 @@ mod tests {
         let mut speed = ReceivedSpeed::new(0, start);
         assert_eq!(speed.sample(8192, start + Duration::from_millis(100)), None);
         let late = start + Duration::from_secs(11);
-        assert_eq!(speed.sample(9216, late), None);
+        assert_eq!(speed.sample(9216, late), Some(0));
         assert_eq!(
             speed.sample(10240, late + Duration::from_secs(1)),
             Some(1024)
