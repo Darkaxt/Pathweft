@@ -27,8 +27,6 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
     static readonly SemaphoreSlim saving = new(1, 1); // of all clients: each reads the settings, changes them and writes them back
-    static long looked; // when this Pathweft asked for the state last
-    static CancellationTokenSource test = new();
     long next;
 
     /// Whether the last request found the light program.
@@ -43,18 +41,10 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// only: this light program and no other that may have taken its place meanwhile.
     internal Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null) => AskAsync(request, only, null);
 
-    /// The OpenRGB light program ends a test when the one who asked for it hangs up. Done when it is accepted; the connection stays
-    /// until `until`, or until no page has asked for the state for a while.
-    internal Task HoldAsync(JsonObject request, CancellationToken until) => AskAsync(request, null, until);
+    /// keep: is given the connection when the request was accepted, and closes it.
+    internal Task<JsonNode> AskAsync(JsonObject request, Action<IDisposable> keep) => AskAsync(request, null, keep);
 
-    static async Task HangUpAsync(IDisposable pipe, CancellationToken until)
-    {
-        using (pipe)
-            try { while (Environment.TickCount64 - Interlocked.Read(ref looked) < 5000) await Task.Delay(200, until).ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
-    }
-
-    async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only, CancellationToken? hold)
+    async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only, Action<IDisposable> keep)
     {
         var at = only ?? await Task.Run(find).ConfigureAwait(false);
         Running = at != null;
@@ -63,7 +53,6 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         request["id"] = id;
         request["token"] = at.Token;
         bool sent = false, held = false;
-        if (hold != null || request.Text("command") == "snapshot") Interlocked.Exchange(ref looked, Environment.TickCount64);
         var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         try
         {
@@ -81,7 +70,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
             var answer = JsonNode.Parse(await ReadLineAsync(pipe, wait.Token).ConfigureAwait(false));
             if (answer.Whole("id", -1) != id) throw new IOException("another answer");
             if (!answer.Yes("ok")) throw new InvalidOperationException(answer.Text("error") is { Length: > 0 } why ? Sentence(why) : "The light program refused this.");
-            if (hold is { } until) { held = true; _ = HangUpAsync(pipe, until); }
+            if (keep != null) { held = true; keep(pipe); }
             return answer.At("result") ?? new JsonObject();
         }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or JsonException)
@@ -230,27 +219,23 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         ["command"] = "awake", ["action"] = "intervals", ["intervals"] = new JsonArray([.. all.Select(i => (JsonNode)new JsonObject { ["label"] = i.Label, ["seconds"] = i.Seconds })]),
     });
 
-    /// The standby effect on the lights; it ends by itself when no page asks any more.
-    internal Task PreviewStandbyAsync(bool on) => on ? TestAsync(new() { ["command"] = "preview_standby" }) : StopTestAsync();
-
-    /// AMB-39: every LED has a colour for its place in the picture, until the test is stopped or no page asks any more.
-    internal Task CalibrateAsync(bool on) => on ? TestAsync(new() { ["command"] = "calibrate" }) : StopTestAsync();
-
-    /// AMB-28: device null: all lights, for two seconds.
-    internal Task IdentifyAsync(string device)
-        => TestAsync(device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device }, TimeSpan.FromSeconds(2.2));
-
-    /// One test at a time, as in the light program.
-    Task TestAsync(JsonObject request, TimeSpan? length = null)
+    /// AMB-28: device null: all lights, for two seconds. AMB-22: not those that Pathweft's own effects have.
+    internal async Task IdentifyAsync(string device)
     {
-        var mine = length is { } time ? new CancellationTokenSource(time) : new();
-        Interlocked.Exchange(ref test, mine).Cancel();
-        return HoldAsync(request, mine.Token);
+        var request = device == null ? new JsonObject { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device };
+        if (await StateAsync().ConfigureAwait(false) is { Own: true } state)
+        {
+            var taken = await AmbientOwner.TakenAsync(state, device == null ? state.Devices.Select(d => d.Id) : [device]).ConfigureAwait(false);
+            if (device != null && taken.Length > 0) throw new InvalidOperationException("Pathweft's own effect has this light.");
+            if (taken.Length > 0) request["except"] = new JsonArray([.. taken.Select(id => (JsonNode)id)]);
+        }
+        await AmbientTest.IdentifyAsync(this, request).ConfigureAwait(false);
     }
 
+    /// Whichever test it is, also another view's.
     internal Task StopTestAsync()
     {
-        Interlocked.Exchange(ref test, new()).Cancel();
+        AmbientTest.EndPresent();
         return AskAsync(new() { ["command"] = "stop_test" });
     }
 

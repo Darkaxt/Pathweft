@@ -10,6 +10,7 @@ namespace FileExplorer;
 public partial class SettingsWindow
 {
     static bool lightsHere, ambientHere, engineHere;
+    Ambient.AmbientState ambientState; // as it was when this window opened
 #if DEBUG
     internal LampsView LampsViewForVerification => LightsHost.Content as LampsView;
     internal bool LightsListedForVerification => PageEntry(SettingsPage.Lights).Visible;
@@ -27,8 +28,12 @@ public partial class SettingsWindow
         LightsHost.Content ??= new LampsView();
         EnsureAmbientSwitch();
         AmbientHost.Content ??= new Ambient.AmbientSettings();
+        AmbientForSearch();
         ShowLightsParts();
     }
+
+    /// The search leaves out rows that another choice hides, so they have to know the choices before the page is first shown.
+    void AmbientForSearch() => (AmbientHost.Content as Ambient.AmbientSettings)?.Know(ambientState);
 
     Ambient.AmbientSwitch EnsureAmbientSwitch() => (Ambient.AmbientSwitch)(AmbientSwitchHost.Content ??= new Ambient.AmbientSwitch(() => _ = AskAmbient()));
 
@@ -67,6 +72,8 @@ public partial class SettingsWindow
         Ambient.AmbientState state = null;
         try { ambientHere = (state = await Ambient.AmbientClient.Shared.StateAsync()) != null; }
         catch (InvalidOperationException) { ambientHere = true; } // it runs, and the page says what is wrong
+        ambientState = state;
+        AmbientForSearch();
         var engine = EnsureAmbientSwitch();
         await engine.OfferAsync(state);
         engineHere = engine.Offered;

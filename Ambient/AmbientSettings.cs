@@ -72,10 +72,14 @@ internal sealed partial class AmbientSettings : ContentControl
         if (all) BuildNetwork();
         else if (parts[0].Children[0] is TextBlock first) first.Margin = new(0, 0, 0, 6); // nothing stands above it
         Visibility = Visibility.Collapsed;
-        poll.Tick += (_, _) => _ = RefreshAsync();
+        poll.Tick += (_, _) =>
+        {
+            if (Window.GetWindow(this)?.WindowState == WindowState.Minimized) EndTest();
+            _ = RefreshAsync();
+        };
         // The parent's visibility: this control hides itself while there is no light program, and still has to look for it.
         Loaded += (_, _) => Follow();
-        Unloaded += (_, _) => poll.Stop();
+        Unloaded += (_, _) => { poll.Stop(); EndTest(); };
     }
 
     void Follow()
@@ -89,7 +93,7 @@ internal sealed partial class AmbientSettings : ContentControl
     void ParentShown(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (((FrameworkElement)sender).IsVisible) { poll.Start(); _ = LookAtLampsAsync(); _ = RefreshAsync(); }
-        else poll.Stop();
+        else { poll.Stop(); EndTest(); }
     }
 
     // ---- the rows
@@ -361,6 +365,14 @@ internal sealed partial class AmbientSettings : ContentControl
         finally { sending.Remove(key); changes++; }
         await RefreshAsync();
         if (problem != null) notes.BringIntoView();
+    }
+
+    /// What was read before the page asked itself.
+    internal void Know(AmbientState known)
+    {
+        if (State != null || known == null) return;
+        State = known;
+        ShowState();
     }
 
     internal async Task RefreshAsync()

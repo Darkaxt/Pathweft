@@ -93,7 +93,7 @@ internal sealed partial class AmbientDevicesTab
         card.Follows.ToolTip = card.Follows.IsEnabled ? null : "Not while the lights are off, resting, tested or looked for";
         ShowGroups(card, light.Id, here && follows);
 
-        Shown(card.Effect, !pathweft && (state.Own ? here && device is { Effects: true } : there && old is { Modes.Length: > 0 } && !Refuses));
+        Shown(card.Effect, !pathweft && (state.Own ? here && device is { Effects: true } && (device.CanIdentify != null || !followed) : there && old is { Modes.Length: > 0 } && !Refuses));
         Shown(card.Keyboard, there && device is { Shared: true });
         Shown(card.Identify, here && CanIdentify(light));
         Shown(card.Keep, there && old?.Keepable != null && !Refuses);
@@ -141,9 +141,11 @@ internal sealed partial class AmbientDevicesTab
             if (Darkness() is { } why) return "Dark: " + why;
             if (state.Testing is not (null or "" or "none")) return "A test is running";
         }
+        // the OpenRGB program leaves the light's own level out of an effect; the map's groups are for the screen's colours alone
+        if ((followed || effect != null && state.Own) && (Darkness(light, groups: followed) ?? (device?.Dark == true ? "" : null)) is { } own) return own == "" ? "Dark" : "Dark: " + own;
         if (effect != null) return "Shows its own effect: " + effect;
         if (!state.Own && Old == null) return null;
-        if (followed) return Darkness(light) is { } own ? "Dark: " + own : "Shows the screen's colours";
+        if (followed) return "Shows the screen's colours";
         return state.Own ? "Shows what is stored in it" : "Dark: it does not follow the screen";
     }
 
@@ -156,13 +158,13 @@ internal sealed partial class AmbientDevicesTab
         return state.Settings.Yes("enabled", true) ? "all lights are at level 0" : "the lights are off in Settings";
     }
 
-    /// Why this light that follows the screen is dark, or null.
-    string Darkness(AmbientLight light)
+    /// Why this light is dark while the others are not, or null.
+    string Darkness(AmbientLight light, bool groups)
     {
         if (light.Level <= 0) return "its level is 0";
         if (light.Night is <= 0 && state.Levels.NightNow is >= 1) return "its level at night is 0";
         if (state.Status is { Fullscreen: true } status && (state.Settings.At("fullscreen_profiles").At(status.FullscreenProgram).Number(light.Id) ?? state.Levels.Fullscreen) <= 0) return "its level for the fullscreen program is 0";
-        return Groups(light.Id) is { Length: > 0 } groups && groups.All(g => !g.Yes("enabled", true)) ? "its groups are switched off" : null;
+        return groups && Groups(light.Id) is { Length: > 0 } all && all.All(g => !g.Yes("enabled", true)) ? "its groups are switched off" : null;
     }
 
     /// The engine tells an effect's name only while the light is open.

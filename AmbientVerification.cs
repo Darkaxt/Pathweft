@@ -35,6 +35,11 @@ public partial class MainWindow
             await VerifyAmbientDevices(check);
             await VerifyAmbientDeviceParity(check);
             await VerifyAmbientDeviceDraft(check);
+            await VerifyAmbientHandOver(check);
+            await VerifyAmbientTests(check);
+            await VerifyAmbientOlderEngine(check);
+            await VerifyAmbientOwnDark(check);
+            await VerifyAmbientOldDraft(check);
             await VerifyAmbientOldModes(check);
             await VerifyAmbientOldDevices(check);
             VerifyAmbientEffectDialog(check);

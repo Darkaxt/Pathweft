@@ -28,6 +28,9 @@ internal sealed partial class FakeLightProgram : IDisposable
     /// Runs between a snapshot and the change after it: another panel's change.
     internal Action<JsonObject> Meanwhile;
     internal int AnswerDelay;
+    /// The number of the last test the own engine began, how often it was kept, and which connection the OpenRGB program's test hangs on.
+    internal int Test, Kept;
+    NamedPipeServerStream tester;
 
     internal AmbientEndpoint Endpoint => stop.IsCancellationRequested ? null : new(pipe, token, Environment.ProcessId);
     internal string[] Take() { var all = Requests.ToArray(); Requests.Clear(); return all; }
@@ -84,7 +87,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                     var request = (JsonObject)JsonNode.Parse(line);
                     if (request.Text("token") != token) { Interlocked.Increment(ref Strangers); return; }
                     if (AnswerDelay > 0) await Task.Delay(AnswerDelay, stop.Token);
-                    if (Answer(request) is not { } answer) { await Task.Delay(Timeout.Infinite, stop.Token); return; }
+                    if (Answer(request, server) is not { } answer) { await Task.Delay(Timeout.Infinite, stop.Token); return; }
                     var bytes = Encoding.UTF8.GetBytes(answer.ToJsonString() + "\n");
                     // in two parts, as a long answer arrives
                     await server.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), stop.Token);
@@ -93,10 +96,14 @@ internal sealed partial class FakeLightProgram : IDisposable
                 }
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
-            finally { Interlocked.Decrement(ref Connected); }
+            finally
+            {
+                lock (gate) if (tester == server) (tester, State["test_mode"]) = (null, "none");
+                Interlocked.Decrement(ref Connected);
+            }
     }
 
-    JsonObject Answer(JsonObject request)
+    JsonObject Answer(JsonObject request, NamedPipeServerStream from)
     {
         long id = request.Whole("id", 0);
         JsonObject Good(JsonNode result) => new() { ["id"] = id, ["ok"] = true, ["result"] = result?.DeepClone() ?? new JsonObject() };
@@ -105,6 +112,12 @@ internal sealed partial class FakeLightProgram : IDisposable
         {
             string command = request.Text("command");
             if (command == "snapshot") { Snapshots++; return Good(Snapshot(request)); }
+            if (command == "keep_test")
+            {
+                bool runs = State.Text("test_mode") != "none" && request.Whole("test", 0) == Test;
+                if (runs) Kept++;
+                return Good(new JsonObject { ["accepted"] = runs });
+            }
             if (Meanwhile is { } other) { Meanwhile = null; other(State); }
             request.Remove("id"); request.Remove("token");
             Requests.Enqueue(request.ToJsonString());
@@ -116,7 +129,10 @@ internal sealed partial class FakeLightProgram : IDisposable
             switch (command, request.Text("action") ?? request.Text("target"))
             {
                 case ("identify" or "identify_all" or "recover", _): return Good(null);
-                case ("calibrate" or "preview_standby" or "stop_test", _): State["test_mode"] = command switch { "calibrate" => "calibration", "stop_test" => "none", _ => "standby" }; return Good(null);
+                case ("calibrate" or "preview_standby" or "stop_test", _): 
+                    State["test_mode"] = command switch { "calibrate" => "calibration", "stop_test" => "none", _ => "standby" };
+                    tester = command == "stop_test" ? null : from;
+                    return Good(null);
                 case ("intensity", "master"): State["intensity"]["master"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", var what):

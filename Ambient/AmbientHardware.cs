@@ -153,6 +153,16 @@ internal static class AmbientHardwareRequests
     /// what: save, load or remove; the OpenRGB program has no remove.
     internal static Task ProfileAsync(this AmbientClient client, string what, string name) => SendAsync(client, new() { ["command"] = "hardware", ["action"] = "profile_" + what, ["name"] = name });
 
+    /// AMB-22, AMB-47: a profile of Pathweft's own engine. The lights it takes are let go of by Pathweft's own effects first.
+    internal static async Task LoadProfileAsync(this AmbientClient client, string name)
+    {
+        var would = await client.AskAsync(new() { ["command"] = "hardware", ["action"] = "profile_load", ["name"] = name, ["check"] = true }).ConfigureAwait(false);
+        if (would == null || await client.StateAsync().ConfigureAwait(false) is not { } state) throw new InvalidOperationException(AmbientClient.NotAnswering);
+        if (would.At("lights") is not JsonArray lights) throw new InvalidOperationException("The light engine did not say which lights the profile takes. Nothing was changed.");
+        await AmbientOwner.TakeAsync(state, lights.Select(l => l?.ToString())).ConfigureAwait(false);
+        await client.ProfileAsync("load", name).ConfigureAwait(false);
+    }
+
     /// AMB-36: an effect of its own for a light of the OpenRGB program, which then no longer follows the screen.
     internal static Task ShowOldAsync(this AmbientClient client, AmbientOldLight light, LightEffectChoice choice)
     {

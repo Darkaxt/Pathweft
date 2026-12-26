@@ -106,7 +106,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     /// Whether the light is to follow the screen, a draft of the light map included.
     bool Follows(string id) => (draft.Changed ? draft.Enabled(id, null) : state.Follows(id)) && OldLight(id) is not { Own: true };
 
-    bool CanIdentify(AmbientLight light) => state.Own ? state.Device(light.Id) is { CanIdentify: true } : light.Online && !Rests && !state.Screen.Lights.Active && state.Levels.All > 0;
+    /// An engine that does not say it identifies the lights that follow the screen.
+    bool CanIdentify(AmbientLight light) => state.Own ? state.Device(light.Id) is { } device && (device.CanIdentify ?? device.Online && state.Follows(light.Id)) : light.Online && !Rests && !state.Screen.Lights.Active && state.Levels.All > 0;
 
     // ---- showing
 
@@ -157,7 +158,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         bool searching = state is { Own: true } ? state.Status is { Detecting: true } : Old is { Detecting: true };
         again.Content = searching ? $"Looking, {(state.Own ? state.Status.DetectionPercent : Old.Percent)}%" : "Look again";
         again.IsEnabled = !searching && busy == 0;
-        Shown(again, state != null);
+        Shown(again, state != null && (!state.Own || state.Status.Finds));
         Shown(profiles, ProfileNames != null);
         profiles.IsEnabled = busy == 0 && state != null && !Refuses;
         profiles.ToolTip = profiles.IsEnabled || busy > 0 ? "Which lights follow the screen, and what the others show" : "Not while the lights are off, resting, tested or looked for";
@@ -187,12 +188,17 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     {
         bool joins = draft.Changed, already = state.Follows(id);
         var own = group == null && on && OldLight(id) is { Own: true } light ? light : null; // has an effect of its own: that ends
-        if (joins && draft.Enabled(id, group) != on) draft.Enable(id, group, on);
-        if (joins && own == null) { Show(state); return; }
+        if (joins && own == null)
+        {
+            if (draft.Enabled(id, group) != on) draft.Enable(id, group, on);
+            Show(state);
+            return;
+        }
         _ = RunAsync(async c =>
         {
+            KeepDraft(own != null); // the effect would be gone although the draft is discarded
             if (own != null) await c.GiveBackAsync(own);
-            if (joins || own != null && already) return;
+            if (own != null && already) return;
             await (group == null ? c.EnableLightAsync(id, on) : c.EnableGroupAsync(id, group, on));
         }, look: true);
     }
@@ -219,6 +225,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         try { choice = Pick(card.Name.Text, kinds, AmbientEffects.Choice(now.Chosen), MapLeds(card.Id, null, null)); }
         finally { open.Stop(); }
         if (choice == null) return;
+        if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
+        await AmbientOwner.TakeAsync(fresh, [card.Id]); // AMB-22: one writer
         await engine.EffectsAsync(card.Id, AmbientEffects.Write(choice));
         // while the lights are dark it is kept, and shown when they come back
         bool dark = Darkness() != null;
@@ -286,7 +294,12 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             if (click != null) item.Click += (_, _) => click();
             return item;
         }
-        void Send(string what, string name) => _ = RunAsync(c => { KeepDraft(what == "load" && state.Own); return c.ProfileAsync(what, name); }, look: true);
+        void Send(string what, string name) => _ = RunAsync(c =>
+        {
+            bool takes = what == "load" && state.Own;
+            KeepDraft(takes);
+            return takes ? c.LoadProfileAsync(name) : c.ProfileAsync(what, name);
+        }, look: true);
         foreach (string name in known) menu.Items.Add(Item(name, () => Send("load", name)));
         if (known.Length > 0) menu.Items.Add(new Separator());
         menu.Items.Add(Item("Save as\u2026", () => { if (AskName(known) is { } name) Send("save", name); }));

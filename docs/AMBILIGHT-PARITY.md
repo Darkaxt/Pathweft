@@ -35,7 +35,10 @@ Read from the program with its lights present: no light has driver options, effe
 Protocol 1; every addition is optional for the reader.
 
 - `snapshot.status` also has `output_fps` (number), `source` (`{"kind": "fullscreen" | "maximized" | "wallpaper" | "none", "name": "player.exe" or ""}`), `fullscreen_profile` (bool), `detecting` (bool), `detection_percent` (0 to 100).
-- `snapshot.lights[]` also has `leds` (number), `info` (`{"maker", "model", "firmware", "serial", "connection"}`, each text, empty when not known) and `can_identify` (bool).
+- `snapshot.lights[]` also has `leds` (number), `info` (`{"maker", "model", "firmware", "serial", "connection"}`, each text, empty when not known), `can_identify` (bool) and `dark` (bool: the light is dark now, for whatever reason).
+- `calibrate` and `preview_standby` answer with `test`, a number. `{"command": "keep_test", "test"}` keeps that test and answers `accepted`; one that is not kept for five seconds ends, whatever else is asked. `stop_test` with `test` ends only that one, without it any.
+- `identify` and `identify_all` take `except`, a list of lights that are not to be opened: Pathweft's own effects have them.
+- `hardware` with `{"action": "profile_load", "name", "check": true}` changes nothing and answers `lights`: those the profile would let follow the screen or give an effect. Pathweft's own effects let go of these before the profile is loaded.
 - `snapshot.effect_profiles`: names in order.
 - `hardware` with `{"device"}` also while the light follows the screen: what it can show, without taking it from the screen. `effects[]` has `speeds` (0, or the number of its steps; `speed` stays as it was) and `leds` (0, or how many colours the effect takes, one for each LED). `chosen` and `effect` have `speed` from 1 to `speeds` and `leds` (a list of RRGGBB).
 - `hardware` with `{"device", "effect"}` for a light that follows the screen: the light is switched off in the map and shows the effect, in one step.

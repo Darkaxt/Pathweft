@@ -203,7 +203,7 @@ public partial class MainWindow
         var menu = tab.MenuForVerification();
         AmbientChoose(AmbientEntry(menu, "Evening")); await Settled();
         AmbientChoose(AmbientEntry(AmbientEntry(menu, "Remove"), "Evening")); await Settled();
-        check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"profile_save","name":"Evening"} {"command":"hardware","action":"profile_load","name":"Evening"} {"command":"hardware","action":"profile_remove","name":"Evening"}"""
+        check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"profile_save","name":"Evening"} {"command":"hardware","action":"profile_load","name":"Evening","check":true} {"command":"hardware","action":"profile_load","name":"Evening"} {"command":"hardware","action":"profile_remove","name":"Evening"}"""
             && AmbientEntry(tab.MenuForVerification(), "Remove") == null && tab.MessageForVerification == null, "AMB-47 a profile is saved, loaded and removed by its name: " + tab.MessageForVerification);
         AmbientClick(tab.AgainForVerification); await Settled();
         bool looks = tab.AgainForVerification.Content as string == "Looking, 40%" && !tab.AgainForVerification.IsEnabled;

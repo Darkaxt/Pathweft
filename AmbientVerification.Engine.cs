@@ -68,9 +68,14 @@ public partial class MainWindow
             check(alone && await Reads(s => s.Follows(light) && new AmbientMap() is var again && again.Load(new System.Text.Json.Nodes.JsonObject { ["layout"] = s.Layout.DeepClone() }) && again.Box is { } box && Math.Abs(box.Left - 0.25) < 1e-6 && Math.Abs(box.Bottom - 0.5) < 1e-6),
                 "AMB-26 a light is switched off and on, and its place in the map is taken");
             await client.IdentifyAsync(light); await client.IdentifyAsync(null);
-            await client.PreviewStandbyAsync(true); bool shows = await Reads(s => s.Testing == "standby");
-            await client.PreviewStandbyAsync(false);
-            check(shows && await Reads(s => s.Testing != "standby"), "AMB-28 AMB-29 lights are identified, and the standby effect is shown and stopped");
+            using (var test = new AmbientTest())
+            {
+                await test.ShowStandbyAsync(client); bool shows = await Reads(s => s.Testing == "standby");
+                await Task.Delay(6500); // longer than the engine waits for one that is not kept
+                bool kept = await Reads(s => s.Testing == "standby", 100);
+                test.Dispose();
+                check(shows && kept && await Reads(s => s.Testing != "standby"), $"AMB-28 AMB-29 lights are identified, and the standby effect is shown for as long as its page has it: {shows} {kept}");
+            }
             await client.IntervalsAsync([new("5 minutes", 300), .. state.Awake.Intervals]);
             await client.SaveOutputAsync(o => o["fullscreen_profiles"] = new System.Text.Json.Nodes.JsonObject { ["player.exe"] = new System.Text.Json.Nodes.JsonObject { [light] = 40 } });
             await client.SaveScreenAsync(j => { j["FocusWindowHotKey"] = "Ctrl+Alt+L"; j["ToggleHotKey"] = null; });

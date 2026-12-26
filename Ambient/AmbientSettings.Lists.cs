@@ -121,13 +121,22 @@ internal sealed partial class AmbientSettings
         bool Turns(AmbientState s) => s.Settings.Text("standby") == "rotate";
         Range(output, "effect_center_x", "Its middle, from the left", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_x", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_x", Math.Round(v, 1) / 100), Turns);
         Range(output, "effect_center_y", "Its middle, from the top", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_y", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_y", Math.Round(v, 1) / 100), Turns);
-        var show = Act("standby_preview", "Show it on the lights", "Show the standby effect on the lights", () => { bool on = State is { Testing: "standby" }; Send("standby_preview", c => c.PreviewStandbyAsync(!on)); });
+        var show = Act("standby_preview", "Show it on the lights", "Show the standby effect on the lights", () =>
+        {
+            if (State is { Testing: "standby" }) { Send("standby_preview", c => c.StopTestAsync()); return; }
+            EndTest();
+            var mine = test = new();
+            Send("standby_preview", mine.ShowStandbyAsync);
+        });
         show.HorizontalAlignment = HorizontalAlignment.Left;
         show.Margin = new(0, 2, 0, 6);
         output.Children.Add(show);
         Only(show, Moves);
         bindings.Add(("", s => show.Content = s.Testing == "standby" ? "Stop showing it" : "Show it on the lights"));
     }
+
+    AmbientTest test; // these rows' own
+    void EndTest() { test?.Dispose(); test = null; }
 
     void BuildReadyMade()
     {

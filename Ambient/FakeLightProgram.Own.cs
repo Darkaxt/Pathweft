@@ -21,6 +21,8 @@ internal sealed partial class FakeLightProgram
     readonly Dictionary<string, int> lingering = [];
     /// What the network search finds.
     internal JsonArray Found = [];
+    /// The lights a profile would take.
+    internal string[] Takes = [];
 
     /// l1 on the network, l2 on the network and not connected, l3 a keyboard, l4 a mouse, l5 the laptop's keyboard; more are strips.
     internal void MakeOwn(int count = 5)
@@ -56,6 +58,7 @@ internal sealed partial class FakeLightProgram
             }
             (s["layout"], s["default_layout"], s["lights"], s["online"], s["colors"], s["effective_regions"], s["test_mode"]) = (layout, layout.DeepClone(), lights, online, colours, used, "none");
             s["effect_profiles"] = new JsonArray();
+            (s["status"]["mode"], s["status"]["source"], s["status"]["detecting"]) = ("wallpaper", new JsonObject { ["kind"] = "wallpaper", ["name"] = "" }, false);
             var settings = (JsonObject)s["settings"];
             (settings["fullscreen_profiles"], settings["smoothing_mode"]) = (new JsonObject { ["player.exe"] = new JsonObject { ["l1"] = 40 } }, "time");
             var screen = (JsonObject)s["screen"];
@@ -120,16 +123,24 @@ internal sealed partial class FakeLightProgram
         switch (command, request.Text("action"))
         {
             case ("identify" or "identify_all", _): return good(null);
-            case ("preview_standby", _): State["test_mode"] = "standby"; return good(null);
-            case ("stop_test", _): State["test_mode"] = "none"; return good(null);
+            case ("calibrate" or "preview_standby", _):
+                State["test_mode"] = command == "calibrate" ? "calibration" : "standby";
+                return good(new JsonObject { ["accepted"] = true, ["test"] = ++Test });
+            case ("stop_test", _):
+                if (request.At("test") == null || request.Whole("test", 0) == Test) State["test_mode"] = "none";
+                return good(null);
             case ("awake", "intervals"): State["status"]["awake"]["intervals"] = request["intervals"].DeepClone(); return good(State["status"]["awake"]);
-            case ("hardware", "let_go"): return Light(request.Text("device")) == null ? bad("unknown light") : good(null);
+            case ("hardware", "let_go"):
+                if (Light(request.Text("device")) is not { } gives) return bad("unknown light");
+                gives["effect"] = null;
+                return good(null);
             case ("hardware", "rescan"): (State["status"]["detecting"], State["status"]["detection_percent"]) = (true, 40); return good(null);
             case ("hardware", "profile_save" or "profile_load" or "profile_remove"):
                 var profiles = (JsonArray)State["effect_profiles"];
                 var named = profiles.FirstOrDefault(p => (string)p == request.Text("name"));
                 if (request.Text("action") == "profile_save") { if (named == null) profiles.Add((JsonNode)request.Text("name")); return good(null); }
                 if (named == null) return bad("there is no such profile");
+                if (request.Yes("check")) return good(new JsonObject { ["lights"] = new JsonArray([.. Takes.Select(id => (JsonNode)id)]) });
                 if (request.Text("action") == "profile_remove") profiles.Remove(named);
                 return good(null);
             case ("hardware", _):

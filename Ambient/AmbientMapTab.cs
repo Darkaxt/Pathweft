@@ -41,6 +41,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     bool elsewhere, successor;
     double? wantedBlur; // moved here and not saved yet: only the picture on this page has it
     string testing = "";
+    AmbientTest test; // this tab's own
     AmbientEndpoint latest; // the light program of the last answer
     AmbientEndpoint source; // the light program whose map is shown; a draft stays with it until it is saved or discarded
 
@@ -63,7 +64,7 @@ internal sealed partial class AmbientMapTab : DockPanel
         undo = Command("Undo", map.Undo, "Undo"); undo.ToolTip = "Undo (Ctrl+Z)";
         redo = Command("Redo", map.Redo, "Redo"); redo.ToolTip = "Redo (Ctrl+Y)";
         var arrange = Command("Arrange all", map.Arrange, "Place every group as a strip, one under the other"); arrange.ToolTip = "Place every group as a strip, one under the other";
-        calibrate = Command("Calibrate", () => { bool on = testing != "calibration"; _ = AskAsync(c => c.CalibrateAsync(on)); }, "Show on the lights where each LED is in the picture");
+        calibrate = Command("Calibrate", Calibrate, "Show on the lights where each LED is in the picture");
         calibrate.ToolTip = "Red grows to the right and green to the top";
         centre = Command("Middle \u25BE", () => OpenMenu(centre, [.. Middles.Select(m => (m.Text, (Action)(() => SetMiddle(m.At))))]), "Middle of the turning effect");
         centre.ToolTip = "Middle of the turning effect; the cross in the picture can be dragged";
@@ -94,14 +95,14 @@ internal sealed partial class AmbientMapTab : DockPanel
         canvas.TurnRefused += () => { refused = "Turned, it would not fit into the picture. Make it smaller first."; ShowMessage(); };
         LoadLook();
         foreach (var button in shown.Concat([colours, grid, snap])) button.Click += (_, _) => { SaveLook(); ShowMap(); };
-        poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = ReadAsync(); };
+        poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = ReadAsync(); else EndTest(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { poll.Start(); _ = ReadAsync(); }
             else
             {
                 poll.Stop(); canvas.Release(cancel: true);
-                if (testing == "calibration") _ = AskAsync(c => c.StopTestAsync());
+                EndTest();
             }
         };
         SizeChanged += (_, e) => side.Width = e.NewSize.Width >= 1000 ? 300 : 252;
@@ -172,6 +173,16 @@ internal sealed partial class AmbientMapTab : DockPanel
     // ---- the tool row
 
     static readonly (string Text, Point At)[] Middles = [("Centre", new(0.5, 0.5)), ("Top", new(0.5, 0)), ("Bottom", new(0.5, 1)), ("Left", new(0, 0.5)), ("Right", new(1, 0.5))];
+
+    void Calibrate()
+    {
+        if (testing == "calibration") { _ = AskAsync(c => c.StopTestAsync()); return; }
+        EndTest();
+        var mine = test = new();
+        _ = AskAsync(mine.CalibrateAsync);
+    }
+
+    void EndTest() { test?.Dispose(); test = null; }
 
     /// The distance of the grid's lines and of the steps of Snap.
     StackPanel BuildSteps()

@@ -78,13 +78,15 @@ internal sealed record AmbientNetworkLight(string Kind, string Address, string M
 
 /// AMB-22, AMB-28: what Pathweft's own engine tells of a light beyond its level. Vendor and Kind find it among Windows' Dynamic
 /// Lighting devices; Held: the engine writes to it or will; Shared: it is the laptop's keyboard, which has Pathweft's own effects; Effects: it has effects of its own.
+/// CanIdentify: null: an engine from before that was told. Dark: it is dark now, whatever for; null: not told.
 internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network, bool Held = false,
-    int Leds = 0, AmbientLightInfo Info = null, bool CanIdentify = false)
+    int Leds = 0, AmbientLightInfo Info = null, bool? CanIdentify = null, bool? Dark = null)
 {
     internal static AmbientDevice[] Parse(JsonNode of) => of is not JsonArray all ? null : [.. all.Where(d => d.Text("id") is { Length: > 0 }).Select(d => new AmbientDevice(
         d.Text("id"), (int)Math.Clamp(d.Whole("vendor", 0), 0, 0xFFFF), d.Text("kind") ?? "", d.Yes("shared"), d.Yes("effects"), d.At("effect"), d.Yes("online"), d.Text("error"),
         d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held"),
-        (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info")), d.Yes("can_identify")))];
+        (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info")),
+        d.At("can_identify") == null ? null : d.Yes("can_identify"), d.At("dark") == null ? null : d.Yes("dark")))];
 }
 
 /// AMB-44: what a light says of itself; an empty text where it says nothing.
@@ -103,7 +105,13 @@ internal sealed record AmbientStatus(string Mode, string Rest, string Source, bo
         root.Yes("fullscreen_active"), root.Text("fullscreen_executable") ?? "", root.Yes("fullscreen_profile"), root.Number("output_fps"), root.Whole("device_submissions", 0),
         root.Text("display_brightness_error") is { Length: > 0 } ? null : root.Number("display_brightness_factor"), root.Text("display_brightness_error") ?? "",
         root.Text("error") ?? "", root.Text("controller_error") ?? "", root.Text("diagnostic_error") ?? "", root.Yes("detecting"), (int)Math.Clamp(root.Number("detection_percent", 0), 0, 100),
-        root.At("awake").Yes("system_required"), root.At("awake").Yes("display_required"));
+        root.At("awake").Yes("system_required"), root.At("awake").Yes("display_required"))
+    { SourceKind = root.At("source").Text("kind") ?? "", Finds = root.At("detecting") != null };
+
+    /// Pathweft's own engine says here what the picture is from; its Mode is the way it is taken. The OpenRGB program says it in Mode.
+    internal string SourceKind { get; init; }
+    /// It can look for lights again.
+    internal bool Finds { get; init; }
 
     /// Why the lights are dark, in words; null: they are not at rest.
     internal string RestSay => Rest switch
@@ -125,7 +133,7 @@ internal sealed record AmbientStatus(string Mode, string Rest, string Source, bo
         get
         {
             string program = Source != "" ? Source : FullscreenProgram;
-            return Mode switch
+            return (SourceKind != "" ? SourceKind : Mode) switch
             {
                 "fullscreen" => (program == "" ? "A fullscreen program" : program + ", fullscreen") + (FullscreenProfile ? ", with levels of its own" : ""),
                 "maximized" => Source == "" ? "A maximised program" : Source + ", maximised",

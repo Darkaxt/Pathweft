@@ -140,12 +140,12 @@ public partial class MainWindow
             tab.MiddleForVerification(new(0.25, 0.75));
             check(middle && await AmbientUntil(() => Out().Number("effect_center_x") == 0.25 && Out().Number("effect_center_y") == 0.75), "AMB-40 the turning effect's middle is set where it is used");
 
-            // a test belongs to the one who asked: it ends when this program hangs up or the tab is left
+            // a test belongs to the tab: it is kept while the tab is there and ends when it is left, although the page goes on asking
             AmbientClick(Tool("Calibrate"));
-            bool begun = await AmbientUntil(() => fake.Requests.Any(r => r.Contains("calibrate", StringComparison.Ordinal)));
-            check(begun && await AmbientUntil(() => fake.Connected > 0), "AMB-40 Calibrate asks the lights to show where each LED is, and stays connected");
+            bool begun = await AmbientUntil(() => fake.Read(s => s["test_mode"])?.ToString() == "calibration");
+            check(begun && await AmbientUntil(() => fake.Kept > 0), "AMB-40 Calibrate asks the lights to show where each LED is, and keeps the test");
             page.Select(AmbientTab.Lights);
-            check(await AmbientUntil(() => fake.Connected == 0, 12_000), $"AMB-40 the test ends when the tab is left: {fake.Connected} still connected");
+            check(await AmbientUntil(() => fake.Read(s => s["test_mode"])?.ToString() == "none", 2000), "AMB-40 the test ends when the tab is left");
             page.Select(AmbientTab.Map); await Settled();
 
             string opened = null;

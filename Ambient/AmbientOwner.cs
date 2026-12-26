@@ -60,6 +60,15 @@ internal static class AmbientOwner
         return TakeAsync(lamp => lights.Any(l => Same(lamp, l)), lights.Length > 0, lights.Any(l => l.Shared));
     }
 
+    /// Those of `ids` that Pathweft's own effects have or may have. A light that follows the screen has been taken already. Thrown in words when that is not known.
+    internal static async Task<string[]> TakenAsync(AmbientState state, IEnumerable<string> ids)
+    {
+        var lights = ids.Where(id => !state.Follows(id)).Select(state.Device).Where(d => d is { Vendor: not 0 }).ToArray();
+        if (lights.Length == 0) return [];
+        var lamps = await LampsAsync().ConfigureAwait(false);
+        return [.. lights.Where(l => lamps.Any(p => Same(p, l))).Select(l => l.Id)];
+    }
+
     /// keyboard: the laptop's keyboard may be among them. The engine takes that one itself, but only from a service that says when it is free.
     internal static async Task TakeAsync(Func<LampDeviceInfo, bool> which, bool any = true, bool keyboard = false)
     {
@@ -138,7 +147,8 @@ internal static class AmbientOwner
             if (AmbientEngine.IsActive()) throw new InvalidOperationException(AmbientClient.NotAnswering);
             return;
         }
-        foreach (var light in state.Devices.Where(d => which(d) && (d.Held || state.Follows(d.Id))))
+        // an effect chosen for it here is not held all the time, but the engine writes when all lights go dark or come back
+        foreach (var light in state.Devices.Where(d => which(d) && (d.Held || d.Effect != null || state.Follows(d.Id))))
         {
             if (state.Follows(light.Id)) await client.EnableLightAsync(light.Id, false).ConfigureAwait(false);
             await client.LetGoAsync(light.Id).ConfigureAwait(false);
