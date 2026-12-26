@@ -104,9 +104,13 @@ impl Resp {
     pub fn gone(&self) -> bool {
         matches!(self.status, 404 | 410)
     }
+    pub fn attachment(&self) -> bool {
+        self.header("content-disposition").is_some_and(|d| d.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment")))
+    }
+
     /// A file rather than something to read: by its headers, or by its first bytes when a site calls everything a page.
     pub fn is_file(&self) -> bool {
-        if self.header("content-disposition").is_some_and(|d| d.to_ascii_lowercase().contains("attachment")) {
+        if self.attachment() {
             return true;
         }
         let kind = self.header("content-type").unwrap_or("").to_ascii_lowercase();

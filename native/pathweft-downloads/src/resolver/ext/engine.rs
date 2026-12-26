@@ -775,12 +775,16 @@ fn fail(text: impl Into<String>) -> String {
 /// More of a file than this is not handed to a script: as text it takes many times its size (HOST-16).
 const FILE_TEXT: usize = 1024 * 1024;
 
-fn page_json(resp: &Resp) -> String {
-    let file = resp.is_file();
+pub(super) fn page_json(resp: &Resp) -> String {
+    let attachment = resp.attachment();
+    let short = !resp.cut && resp.body.len() <= FILE_TEXT;
+    let prefix = &resp.body[..resp.body.len().min(512)];
+    let html = short && !prefix.contains(&0) && String::from_utf8_lossy(prefix).trim_start_matches('\u{feff}').trim_start().starts_with('<');
+    let file = attachment || resp.is_file() && !html;
     if file {
         tracing::debug!(status = resp.status, kind = resp.header("content-type"), length = resp.header("content-length"), read = resp.body.len(), "a site answered its script with a file");
     }
-    let text = if file && (resp.cut || resp.body.len() > FILE_TEXT) { String::new() } else { resp.text() };
+    let text = if attachment || file && !short { String::new() } else { resp.text() };
     let headers: Map<String, Json> = resp.headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), Json::String(v.clone()))).collect();
     json!({ "status": resp.status, "ok": resp.ok(), "gone": resp.gone(), "url": resp.url, "headers": headers, "file": file, "text": text }).to_string()
 }

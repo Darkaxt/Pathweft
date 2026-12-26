@@ -25,6 +25,24 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn a_small_attachment_is_not_decoded_and_mislabeled_html_stays_a_page() {
+    let mut resp = Resp {
+        status: 200,
+        headers: vec![("content-type".into(), "application/octet-stream".into())],
+        body: b"<!doctype html><form></form>".to_vec(),
+        ..Resp::default()
+    };
+    let page = |resp| serde_json::from_str::<Value>(&super::engine::page_json(resp)).unwrap();
+    let html = page(&resp);
+    assert_eq!(html["file"], false);
+    assert_eq!(html["text"], "<!doctype html><form></form>");
+    resp.headers.push(("content-disposition".into(), "Attachment; filename=sample.html".into()));
+    let attachment = page(&resp);
+    assert_eq!(attachment["file"], true);
+    assert_eq!(attachment["text"], "");
+}
+
+#[test]
 fn contract_helpers_match_reference() {
     assert_eq!(unescape_html("a&amp;b &lt;c&gt; &nbsp;&middot;&#65;&#x42;"), "a&b <c> \u{00a0}\u{00b7}AB");
     assert_eq!(parse_size("1.5 GB"), Some(1_610_612_736));
