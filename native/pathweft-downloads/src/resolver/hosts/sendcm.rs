@@ -1,7 +1,7 @@
 //! Send.cm / Send.now: single files. After JDownloader's hoster/SendCm.java and decrypter/SendCmFolder.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, parse_size, title};
+use crate::resolver::text::{decode_entities, size_label, title};
 use crate::resolver::web::{Body, Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -46,8 +46,8 @@ impl Host for SendCm {
         static FNAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"name="fname"\s+value="([^"]+)""#).expect("valid"));
         static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Download\s*\(([^)]+)\)").expect("valid"));
         let name = FNAME.captures(&html).map(|c| decode_entities(&c[1])).or_else(|| title(&html));
-        let size = SIZE.captures(&html).and_then(|c| parse_size(&c[1]));
-        Ok(Listing::file(page, name, size))
+        let size = SIZE.captures(&html).and_then(|c| size_label(&c[1]));
+        Ok(Listing::labeled_file(page, name, size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal> {
@@ -93,7 +93,7 @@ mod tests {
             ("https://send.now/pw1234567890", 200, "<input placeholder=\"Enter File Password\">"),
         ])
         .with_header("https://send.now/abc123def456", "location", "https://s1.send.now/d/tok/pack.rar");
-        assert_eq!(SendCm.list(&web, &Url::parse("https://send.cm/abc123def456").unwrap(), None).await.unwrap(), Listing::file("https://send.now/abc123def456", Some("pack.rar".into()), Some(4 * 1024 * 1024)));
+        assert_eq!(SendCm.list(&web, &Url::parse("https://send.cm/abc123def456").unwrap(), None).await.unwrap(), Listing::labeled_file("https://send.now/abc123def456", Some("pack.rar".into()), Some((4 * 1024 * 1024, true))));
         assert_eq!(SendCm.list(&web, &Url::parse("https://send.now/000000000000").unwrap(), None).await, Err(Refusal::Gone));
         assert_eq!(SendCm.direct(&web, &Url::parse("https://send.now/pw1234567890").unwrap(), None).await, Err(Refusal::Password));
         let dl = SendCm.direct(&web, &Url::parse("https://send.now/abc123def456").unwrap(), None).await.unwrap();

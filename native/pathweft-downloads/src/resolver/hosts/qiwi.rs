@@ -1,7 +1,7 @@
 //! Qiwi.gg: single files. After JDownloader's hoster/QiwiGg.java and decrypter/QiwiGgFolder.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, parse_size};
+use crate::resolver::text::{decode_entities, size_label};
 use crate::resolver::web::{Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -19,7 +19,7 @@ fn file_id(url: &Url) -> Option<String> {
     }
 }
 
-fn parse_name_size(html: &str) -> (Option<String>, Option<u64>) {
+fn parse_name_size(html: &str) -> (Option<String>, Option<(u64, bool)>) {
     static H1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<h1 class="page_TextHeading[^"]*"[^>]*>([^<]+)</h1>"#).expect("valid"));
     static OG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)<meta\s+property="og:title"\s+content="([^"]+)""#).expect("valid"));
     static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">\s*Download (?:\([^0-9]*)?(\d+\.\d{1,2}\s*[A-Za-z]{2,5})").expect("valid"));
@@ -27,7 +27,7 @@ fn parse_name_size(html: &str) -> (Option<String>, Option<u64>) {
         let s = decode_entities(&c[1]);
         s.trim().strip_suffix(" • Download").unwrap_or(s.trim()).to_string()
     });
-    let size = SIZE.captures(html).and_then(|c| parse_size(&c[1]));
+    let size = SIZE.captures(html).and_then(|c| size_label(&c[1]));
     (name, size)
 }
 
@@ -52,7 +52,7 @@ impl Host for Qiwi {
             return Err(Refusal::Gone);
         }
         let (name, size) = parse_name_size(&resp.text());
-        Ok(Listing::file(page, name, size))
+        Ok(Listing::labeled_file(page, name, size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
@@ -78,7 +78,7 @@ mod tests {
             ("https://qiwi.gg/file/abc-1", 200, r#"<h1 class="page_TextHeading_x">pack.zip</h1><button>Download 1.50 MB</button>"#),
             ("https://qiwi.gg/file/gone", 404, ""),
         ]);
-        assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap(), Listing::file("https://qiwi.gg/file/abc-1", Some("pack.zip".into()), Some(1_572_864)));
+        assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap(), Listing::labeled_file("https://qiwi.gg/file/abc-1", Some("pack.zip".into()), Some((1_572_864, true))));
         assert_eq!(Qiwi.list(&web, &Url::parse("https://qiwi.gg/file/gone").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Qiwi.direct(&web, &Url::parse("https://qiwi.gg/file/abc-1").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://spyderrock.com/abc-1.zip", Some(1)));

@@ -337,7 +337,7 @@ impl Links {
             let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
             let key = if job.unnamed { String::new() } else { path_key(&job.dir, &job.name) };
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, at: now(), password: job.password.clone() });
+            s.downloads.insert(gid.clone(), Handed { source: source.clone(), note, refreshed: fresh, had: if fresh { job.had } else { 0 }, rejected_page: false, restart_416_used: job.restart_416_used, single_use: job.single_use, mirrors, key, size: job.size, about: job.about, at: now(), password: job.password.clone() });
         }
         self.programs.moved(&job.id, &gid);
         self.share_owned();
@@ -502,7 +502,7 @@ impl Links {
             if let Some(n) = direct.name.as_deref().map(text::safe_name) {
                 // DL-38: now its name is known, it may be a file that is in the list already.
                 let there = self.everything().await.unwrap_or_default();
-                let (key, size) = (path_key(&job.dir, &n), job.size);
+                let (key, size) = (path_key(&job.dir, &n), (job.size, job.about));
                 let mine = Mirror::from_job(&job);
                 let cancelled = *cancel_rx.borrow();
                 if cancelled || self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {
@@ -720,7 +720,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, about: h.about, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, unresolved: String::new(), mirrors: h.mirrors, turned: false, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -855,7 +855,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, about: false, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Default::default(), key: String::new(), size: 0, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Default::default(), key: String::new(), size: 0, about: false, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

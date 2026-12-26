@@ -1,7 +1,7 @@
 //! FuckingFast: single files. After JDownloader's hoster/FuckingfastCo.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, parse_size, percent_decode};
+use crate::resolver::text::{decode_entities, size_label, percent_decode};
 use crate::resolver::web::{Body, Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -45,8 +45,8 @@ impl Host for FuckingFast {
             .map(|c| decode_entities(&c[1]).trim().to_string())
             .filter(|s| !s.is_empty())
             .or_else(|| url.fragment().map(percent_decode));
-        let size = SIZE.captures(&html).and_then(|c| parse_size(&c[1]));
-        Ok(Listing::file(url.as_str(), name, size))
+        let size = SIZE.captures(&html).and_then(|c| size_label(&c[1]));
+        Ok(Listing::labeled_file(url.as_str(), name, size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
@@ -87,7 +87,7 @@ mod tests {
         ]);
         assert_eq!(
             FuckingFast.list(&web, &Url::parse("https://fuckingfast.co/abc123def456").unwrap(), None).await.unwrap(),
-            Listing::file("https://fuckingfast.co/abc123def456", Some("game.rar".into()), Some(2 * 1024 * 1024))
+            Listing::labeled_file("https://fuckingfast.co/abc123def456", Some("game.rar".into()), Some((2 * 1024 * 1024, true)))
         );
         assert_eq!(FuckingFast.list(&web, &Url::parse("https://fuckingfast.co/000000000000").unwrap(), None).await, Err(Refusal::Gone));
         let dl = FuckingFast.direct(&web, &Url::parse("https://fuckingfast.co/abc123def456").unwrap(), None).await.unwrap();

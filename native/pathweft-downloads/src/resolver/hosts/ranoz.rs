@@ -1,7 +1,7 @@
 //! Ranoz.gg: single files. After JDownloader's hoster/RanozGg.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, parse_size, title};
+use crate::resolver::text::{decode_entities, size_label, title};
 use crate::resolver::web::{Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -42,8 +42,8 @@ impl Host for Ranoz {
         let html = resp.text();
         static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d+(?:\.\d+)?\s*[KMGT]?B)").expect("valid"));
         let name = title(&html).map(|t| t.strip_suffix(" - Ranoz").unwrap_or(&t).trim().to_string());
-        let size = SIZE.captures(&html).and_then(|c| parse_size(&c[1]));
-        Ok(Listing::file(page, name, size))
+        let size = SIZE.captures(&html).and_then(|c| size_label(&c[1]));
+        Ok(Listing::labeled_file(page, name, size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
@@ -70,7 +70,7 @@ mod tests {
             ("https://ranoz.gg/file/abc12345", 200, r#"<title>demo.zip - Ranoz</title><span>3 MB</span><a href="https://st1.ranoz.gg/abc12345-demo.zip">Download</a>"#),
             ("https://ranoz.gg/file/00000000", 404, ""),
         ]);
-        assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap(), Listing::file("https://ranoz.gg/file/abc12345", Some("demo.zip".into()), Some(3 * 1024 * 1024)));
+        assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap(), Listing::labeled_file("https://ranoz.gg/file/abc12345", Some("demo.zip".into()), Some((3 * 1024 * 1024, true))));
         assert_eq!(Ranoz.list(&web, &Url::parse("https://ranoz.gg/file/00000000").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Ranoz.direct(&web, &Url::parse("https://ranoz.gg/file/abc12345").unwrap(), None).await.unwrap();
         assert_eq!(dl.url, "https://st1.ranoz.gg/abc12345-demo.zip");

@@ -11,7 +11,7 @@ use rquickjs::function::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Object, Promise, Value};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -41,6 +41,7 @@ pub struct ScriptMeta {
 /// (excluding waits and CAPTCHAs) for the QuickJS interrupt handler.
 struct ComputeClock {
     state: Mutex<ClockState>,
+    rounded_sizes: Mutex<HashSet<u64>>,
     compute_limit: Duration,
     call_limit: Duration,
 }
@@ -68,6 +69,7 @@ impl ComputeClock {
                 wait_depth: 0,
                 interrupted: None,
             }),
+            rounded_sizes: Mutex::default(),
             compute_limit,
             call_limit,
         })
@@ -284,6 +286,7 @@ pub fn parse_forms_json(html: &str) -> Json {
 }
 
 /// Contract helper: `pw.size(text)`. Reuses `resolver::text::parse_size`.
+#[cfg(test)]
 pub fn parse_size(s: &str) -> Option<u64> {
     text::parse_size(s)
 }
@@ -509,6 +512,7 @@ async fn run_call_inner(
         _ => return Err(Refusal::Other("Invalid script call".into())),
     };
 
+    let size_labels = Arc::clone(&clock);
     let result: Result<String, Refusal> = rquickjs::async_with!(ctx => |ctx| {
             install_helpers(
                 &ctx,
@@ -545,8 +549,12 @@ async fn run_call_inner(
         })
         .await;
 
-    serde_json::from_str(&result?)
-        .map_err(|e| Refusal::Other(format!("{host_name} returned unreadable data: {e}")))
+    let mut value = serde_json::from_str::<Json>(&result?)
+        .map_err(|e| Refusal::Other(format!("{host_name} returned unreadable data: {e}")))?;
+    if matches!(call, CallKind::List) {
+        super::size_labels::mark(&mut value, &size_labels.rounded_sizes.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    Ok(value)
 }
 
 fn eval_host_script(ctx: &Ctx<'_>, source: &str) -> Result<(), String> {
@@ -605,8 +613,13 @@ fn install_helpers(
     .map_err(|e| e.to_string())?;
     globals.set("__pwUrl", url_fn).map_err(|e| e.to_string())?;
 
-    let size_fn = Function::new(ctx.clone(), |s: Option<String>| -> Option<f64> {
-        parse_size(s.as_deref()?).map(|n| n as f64)
+    let size_clock = Arc::clone(clock);
+    let size_fn = Function::new(ctx.clone(), move |s: Option<String>| -> Option<f64> {
+        let (bytes, about) = text::size_label(s.as_deref()?)?;
+        if about && matches!(call, CallKind::List) {
+            size_clock.rounded_sizes.lock().unwrap_or_else(|e| e.into_inner()).insert(bytes);
+        }
+        Some(bytes as f64)
     })
     .map_err(|e| e.to_string())?;
     globals.set("__pwSize", size_fn).map_err(|e| e.to_string())?;
@@ -931,6 +944,7 @@ pub fn parse_listing(v: Json) -> Result<Listing, Refusal> {
                 page: o.get("page")?.as_str()?.to_string(),
                 name: o.get("name").and_then(Json::as_str).map(str::to_string),
                 size: o.get("size").and_then(Json::as_u64),
+                about: o.get("about").and_then(Json::as_bool).unwrap_or(false),
                 folder: o
                     .get("folder")
                     .and_then(Json::as_array)

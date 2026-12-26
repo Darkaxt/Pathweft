@@ -1,7 +1,7 @@
 //! Buzzheavier: files and folders. After JDownloader's hoster/BuzzheavierCom.java and decrypter/BuzzheavierComFolder.java.
 
 use super::{Direct, Host, HostFile, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, is_file_answer, parse_size};
+use crate::resolver::text::{decode_entities, is_file_answer, size_label};
 use crate::resolver::web::{Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -60,8 +60,8 @@ impl Host for Buzzheavier {
             }
         }
         static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Size - ([^<]+)\s*\|\s*Views - \d+").expect("valid"));
-        let size = SIZE.captures(&html).and_then(|c| parse_size(&c[1]));
-        Ok(Listing::file(resp.url, meta_title(&html), size))
+        let size = SIZE.captures(&html).and_then(|c| size_label(&c[1]));
+        Ok(Listing::labeled_file(resp.url, meta_title(&html), size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
@@ -103,7 +103,7 @@ mod tests {
         ])
         .with_header("https://buzzheavier.com/abc123def456/download", "hx-redirect", "https://dl.buzzheavier.com/file/pack.7z");
         let list = async |a: &str| Buzzheavier.list(&web, &Url::parse(a).unwrap(), None).await;
-        assert_eq!(list("https://buzzheavier.com/abc123def456").await.unwrap(), Listing::file("https://buzzheavier.com/abc123def456", Some("pack.7z".into()), Some(10 * 1024 * 1024)));
+        assert_eq!(list("https://buzzheavier.com/abc123def456").await.unwrap(), Listing::labeled_file("https://buzzheavier.com/abc123def456", Some("pack.7z".into()), Some((10 * 1024 * 1024, true))));
         assert_eq!(list("https://buzzheavier.com/000000000000").await, Err(Refusal::Gone));
         assert_eq!(list("https://buzzheavier.com/fld123456789").await.unwrap().files.len(), 1);
         let dl = Buzzheavier.direct(&web, &Url::parse("https://buzzheavier.com/abc123def456").unwrap(), None).await.unwrap();

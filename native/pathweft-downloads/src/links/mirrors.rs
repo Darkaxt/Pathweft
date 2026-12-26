@@ -259,16 +259,18 @@ enum Same {
 
 impl Store {
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
-    fn same(&self, all: &[Value], key: &str, size: u64, not: &str) -> Option<Same> {
-        let matches_size = |known| if not.is_empty() { size > 0 && known == size } else { same_size(known, size) };
+    fn same(&self, all: &[Value], key: &str, size: (u64, bool), not: &str) -> Option<Same> {
+        let matches_size = |known: (u64, bool)| {
+            if size.0 == 0 || known.0 == 0 { !not.is_empty() } else { same_size(known, size) }
+        };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
-        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(j.size)) {
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.about))) {
             return Some(Same::Job(i));
         }
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            !h.rejected_page && h.key == key && matches_size(h.size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            !h.rejected_page && h.key == key && matches_size((h.size, h.about)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -285,7 +287,7 @@ impl Store {
                 _ => key_of(path) == key,
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
-            let size_of = match total(d) { 0 => handed.map_or(0, |h| h.size), n => n };
+            let size_of = match total(d) { 0 => handed.map_or((0, false), |h| (h.size, h.about)), n => (n, false) };
             if !there || !web || !matches_size(size_of) {
                 return None;
             }
@@ -301,7 +303,7 @@ impl Store {
 impl Links {
     /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
     /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
-    pub(super) async fn join(&self, all: &[Value], key: &str, size: u64, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
+    pub(super) async fn join(&self, all: &[Value], key: &str, size: (u64, bool), new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
         let mut first = None;
         let mut failed = None;
         let mut plain = false;
@@ -330,8 +332,8 @@ impl Links {
                     if let Work::File { source } = &j.work {
                         first = j.mirrors.add(Mirror::new(source.clone(), j.password.clone()), new);
                     }
-                    if j.size == 0 {
-                        j.size = size;
+                    if size.0 > 0 && (j.size == 0 || j.about && !size.1) {
+                        (j.size, j.about) = size;
                     }
                     match first {
                         _ if j.step != Step::Failed => {}
@@ -346,9 +348,10 @@ impl Links {
                     plain = !s.downloads.contains_key(&gid);
                     if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                         let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: key.into(), size, at: now(), password: None });
+                        s.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, about: size.1, at: now(), password: None });
                     }
                     if let Some(h) = s.downloads.get_mut(&gid) {
+                        if size.0 > 0 && (h.size == 0 || h.about && !size.1) { (h.size, h.about) = size; }
                         first = h.mirrors.add(Mirror::new(h.source.clone(), h.password.clone()), new);
                         if first.is_some() {
                             // Another address: what was given up may go on.
@@ -452,7 +455,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: first.mirrors, key: String::new(), size: 0, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, rejected_page: false, restart_416_used: false, single_use: false, mirrors: first.mirrors, key: String::new(), size: 0, about: false, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));
@@ -504,16 +507,17 @@ mod tests {
         let key = path_key(Path::new("D:\\Out"), "f.zip");
         let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
         let mut s = Store::default();
-        assert!(s.same(&[], &key, 5, "").is_none() && s.same(&[row("g", "removed", "5")], &key, 5, "").is_none());
-        assert!(matches!(s.same(&[row("g", "active", "5")], &key, 0, "job-learning"), Some(Same::Download(g)) if g == "g"));
-        assert!(s.same(&[row("g", "active", "5")], &key, 0, "").is_none());
-        assert!(s.same(&[row("g", "active", "1048576")], &key, 2097152, "job-learning").is_none());
-        assert!(s.same(&[row("g", "active", "5")], &key, 6, "").is_none(), "two sizes are two files");
-        assert!(s.same(&[row("g", "complete", "5")], &key, 5, "").is_none(), "its file is gone");
+        assert!(s.same(&[], &key, (5, false), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, false), "").is_none());
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, false), "job-learning"), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, (0, false), "").is_none());
+        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, false), "job-learning").is_none());
+        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, true), "job-learning").is_some());
+        assert!(s.same(&[row("g", "active", "5")], &key, (6, false), "").is_none(), "two sizes are two files");
+        assert!(s.same(&[row("g", "complete", "5")], &key, (5, false), "").is_none(), "its file is gone");
         s.jobs.push(job(Mirrors::default()));
-        assert!(matches!(s.same(&[], &key, 5, ""), Some(Same::Job(0))) && s.same(&[], &key, 5, "job-1").is_none());
+        assert!(matches!(s.same(&[], &key, (5, false), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, false), "job-1").is_none());
         s.jobs[0].unnamed = true;
-        assert!(s.same(&[], &key, 5, "").is_none());
+        assert!(s.same(&[], &key, (5, false), "").is_none());
     }
 
     #[test]

@@ -32,6 +32,7 @@ The owner's list said "List incomplete: The request was canceled due to the conf
 
 - Ruling: no joining by hand - the owner prefers that the downloads tell by themselves - links whose site never gives the real name download twice.
 - Ruling: names are compared before the number for a taken name is added - otherwise no two would ever be equal - none known.
+- Ruling: measured byte counts must be equal, and only an explicit rounded size label has tolerance (less than its last digit); unknown sizes start separately and an exact size replaces a label when a mirror joins.
 - Ruling: headers and a sign-in typed for one address do not go to another site - they were given to that site - a mirror that needs the same ones fails and the next is used.
 - Ruling: a plain link whose name the look did not give goes to the engine at once and is not joined later - only a site's link learns its name before the download starts, and asking a plain one again would be an added request - such a file may come twice.
 - Ruling: a file that goes through TorBox takes no mirrors - TorBox fetches it itself - none known.

@@ -77,6 +77,7 @@ pub struct Found {
     pub url: String,
     pub name: Option<String>,
     pub size: Option<u64>,
+    pub about: bool,
     pub state: State,
     pub package: Option<String>,
     pub folder: Vec<String>,
@@ -334,7 +335,7 @@ impl Crawl {
             out.found.push(Found {
                 kind: Kind::Host(host.id()),
                 name: f.name,
-                size: f.size,
+                size: f.size, about: f.about,
                 state: if f.gone { State::Offline } else { State::Online },
                 package: package.clone(),
                 folder: join(&f.folder),
@@ -406,7 +407,10 @@ impl Crawl {
             return Outcome { found: Vec::new(), next };
         }
         let sizes = text::listing_sizes(page, &base);
-        let found = files.into_iter().map(|f| Found { state: State::Online, name: text::name_of(&f.url), size: sizes.get(&f.url).copied(), ..f.found() }).collect();
+        let found = files.into_iter().map(|f| {
+            let size = sizes.get(&f.url).copied();
+            Found { state: State::Online, name: text::name_of(&f.url), size: size.map(|s| s.0), about: size.is_some_and(|s| s.1), ..f.found() }
+        }).collect();
         Outcome { found, next }
     }
 }
@@ -729,7 +733,7 @@ fn arrange(found: &mut Vec<Found>) {
     let mut met = text::SameFiles::default();
     for (n, f) in found.iter_mut().enumerate() {
         if let Some(file) = f.file_name() {
-            f.mirror = met.meet(format!("{}\\{file}", f.folder.join("\\").to_lowercase()), f.size, n).is_some();
+            f.mirror = met.meet(format!("{}\\{file}", f.folder.join("\\").to_lowercase()), f.size, f.about, n).is_some();
         }
     }
 }

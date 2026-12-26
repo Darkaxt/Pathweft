@@ -204,7 +204,7 @@ pub fn is_listing(page: &str) -> bool {
 }
 
 /// The sizes a web server's listing writes after each file: "1536" is exact, "1.5K" rounded.
-pub fn listing_sizes(page: &str, base: &Url) -> std::collections::HashMap<String, u64> {
+pub fn listing_sizes(page: &str, base: &Url) -> std::collections::HashMap<String, (u64, bool)> {
     static ROW: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?is)<a\s[^>]*?href="([^"]+)"[^>]*>.*?</a>(.*?)(?:</tr>|\n|$)"#));
     static TAG: LazyLock<Regex> = LazyLock::new(|| rx(r"<[^>]*>"));
     static LAST: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(?:^|\s)(\d+(?:\.\d+)?)([KMGT]?)(?:i?B)?\s*$"));
@@ -213,7 +213,7 @@ pub fn listing_sizes(page: &str, base: &Url) -> std::collections::HashMap<String
             let rest = TAG.replace_all(&c[2], " ").replace("&nbsp;", " ");
             let n = LAST.captures(&rest)?;
             let power = match n[2].to_ascii_uppercase().as_str() { "K" => 1, "M" => 2, "G" => 3, "T" => 4, _ => 0 };
-            Some((base.join(&decode_entities(&c[1])).ok()?.to_string(), (n[1].parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64))
+            Some((base.join(&decode_entities(&c[1])).ok()?.to_string(), ((n[1].parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64, power > 0)))
         })
         .collect()
 }
@@ -290,9 +290,17 @@ pub fn size_from_answer(resp: &Resp) -> Option<u64> {
 }
 
 /// "1.5 GB", "734,2 MB" or "1024 bytes" in bytes, as pages write sizes.
+#[cfg(test)]
 pub fn parse_size(text: &str) -> Option<u64> {
+    size_label(text).map(|(bytes, _)| bytes)
+}
+
+/// The byte estimate and whether its unit makes it a rounded label.
+pub fn size_label(text: &str) -> Option<(u64, bool)> {
     static SIZE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(\d[\d.,\s]*)\s*(bytes?|[kmgtp]i?b|[kmgtp]o|b|o)\b"));
-    let c = SIZE.captures(text)?;
+    let trimmed = text.trim();
+    if let Ok(bytes) = trimmed.parse::<u64>() { return Some((bytes, false)); }
+    let c = SIZE.captures(trimmed)?;
     let mut n: String = c[1].chars().filter(|c| !c.is_whitespace()).collect();
     n = n.trim_end_matches([',', '.']).to_string();
     // The last mark is the decimal one when both are used, or when one or two digits follow it.
@@ -304,30 +312,60 @@ pub fn parse_size(text: &str) -> Option<u64> {
     };
     let unit = c[2].to_ascii_lowercase();
     let power = match unit.as_bytes()[0] { b'k' => 1, b'm' => 2, b'g' => 3, b't' => 4, b'p' => 5, _ => 0 };
-    Some((digits.parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64)
+    Some(((digits.parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64, power > 0))
 }
 
-/// Late joining may finish learning the size after the name. Never infer that a byte count
-/// is rounded from its divisibility: exact powers of two are common file lengths.
-pub fn same_size(a: u64, b: u64) -> bool {
-    a == 0 || b == 0 || a == b
-}
-
-/// During Add, only a known, equal size is enough to group links.
-#[derive(Default)]
-pub struct SameFiles(HashMap<(String, u64), usize>);
-
-impl SameFiles {
-    /// The number the same file was met with first, None for a new one.
-    pub fn meet(&mut self, file: String, size: Option<u64>, number: usize) -> Option<usize> {
-        let key = (file, size?);
-        match self.0.entry(key) {
-            std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
-            std::collections::hash_map::Entry::Vacant(at) => {
-                at.insert(number);
-                None
+/// How far the real size can be from one a page wrote ("1.5 GB"), and how much smaller it is when the page counted in thousands.
+/// None for a size that does not look rounded.
+fn rounding(size: u64) -> Option<(f64, f64)> {
+    for power in (1..=4).rev() {
+        let unit = 1024f64.powi(power);
+        if (size as f64) < unit {
+            continue;
+        }
+        for decimals in 0..=2 {
+            let step = unit / 10f64.powi(decimals);
+            let steps = (size as f64 / step).round();
+            if (steps * step - size as f64).abs() <= 1.0 {
+                return Some((step, (1000f64 / 1024f64).powi(power)));
             }
         }
+        return None;
+    }
+    None
+}
+
+/// Compare two known sizes. Tolerance belongs only to a size read from a label.
+pub fn same_size(a: (u64, bool), b: (u64, bool)) -> bool {
+    let fits = |(written, about), (other, _)| {
+        about && rounding(written).is_some_and(|(step, thousands)| {
+            let (w, o) = (written as f64, other as f64);
+            (w - o).abs() < step || (w * thousands - o).abs() < step * thousands
+        })
+    };
+    if a.0 == b.0 { return true; }
+    // Do not mix decimal and binary interpretations of two labels with the same unit.
+    if a.1 && b.1 {
+        return rounding(a.0).is_some_and(|(step, _)| (a.0.abs_diff(b.0) as f64) < step)
+            || rounding(b.0).is_some_and(|(step, _)| (b.0.abs_diff(a.0) as f64) < step);
+    }
+    fits(a,b) || fits(b,a)
+}
+
+/// During Add, only a known, matching size is enough to group links.
+#[derive(Default)]
+pub struct SameFiles(HashMap<String, Vec<((u64, bool), usize)>>);
+
+impl SameFiles {
+    pub fn meet(&mut self, file: String, size: Option<u64>, about: bool, number: usize) -> Option<usize> {
+        let size = (size?, about);
+        let met = self.0.entry(file).or_default();
+        if let Some((known, first)) = met.iter_mut().find(|(known, _)| same_size(*known, size)) {
+            if known.1 && !size.1 { *known = size; }
+            return Some(*first);
+        }
+        met.push((size, number));
+        None
     }
 }
 
@@ -397,12 +435,22 @@ mod tests {
 
     #[test]
     fn exact_power_of_two_sizes_and_unknowns_stay_separate_at_add() {
-        assert!(!same_size(1 << 20, 2 << 20));
+        let label = |s| size_label(s).unwrap();
+        assert_eq!(label("1,024 bytes"), (1024, false));
+        assert_eq!(label("1024"), (1024, false));
+        assert!(!same_size((1 << 20, false), (2 << 20, false)));
+        assert!(same_size(label("1.5 GB"), (1_612_345_678, false)));
+        assert!(same_size(label("1.5 GB"), label("1.46 GB")));
+        assert!(!same_size(label("1 MB"), label("2 MB")));
+        assert!(!same_size(label("700 MB"), label("1.4 GB")));
         let mut met = SameFiles::default();
         for (number, size) in [Some(1 << 20), Some(2 << 20), None, None].into_iter().enumerate() {
-            assert_eq!(met.meet("a.zip".into(), size, number), None);
+            assert_eq!(met.meet("a.zip".into(), size, false, number), None);
         }
-        assert_eq!(met.meet("a.zip".into(), Some(1 << 20), 4), Some(0));
+        assert_eq!(met.meet("a.zip".into(), Some(1 << 20), false, 4), Some(0));
+        assert_eq!(met.meet("b.zip".into(), Some(label("1.5 GB").0), true, 5), None);
+        assert_eq!(met.meet("b.zip".into(), Some(1_612_345_678), false, 6), Some(5));
+        assert_eq!(met.meet("b.zip".into(), Some(1_612_345_679), false, 7), None);
     }
 
     #[test]

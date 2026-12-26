@@ -2,6 +2,7 @@
 
 pub mod engine;
 pub mod load;
+mod size_labels;
 pub mod update;
 #[cfg(test)]
 mod tests;

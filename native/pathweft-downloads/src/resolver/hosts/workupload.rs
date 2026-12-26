@@ -1,7 +1,7 @@
 //! Workupload: single files. After JDownloader's hoster/WorkuploadCom.java and decrypter/WorkuploadComFolder.java.
 
 use super::{Direct, Host, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, parse_size, title};
+use crate::resolver::text::{decode_entities, size_label, title};
 use crate::resolver::web::{Body, Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
@@ -54,8 +54,8 @@ impl Host for Workupload {
         static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<td>\s*Dateiname\s*:\s*(?:&nbsp;)?\s*</td><td[^>]*>\s*([^<>]+?)\s*<").expect("valid"));
         static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<td>\s*Dateigröße:\s*(?:&nbsp;)?\s*</td><td[^>]*>\s*([^<>]+?)\s*<").expect("valid"));
         let name = NAME.captures(&html).map(|c| decode_entities(&c[1]).trim().to_string()).or_else(|| title(&html));
-        let size = SIZE.captures(&html).and_then(|c| parse_size(&c[1]));
-        Ok(Listing::file(page, name, size))
+        let size = SIZE.captures(&html).and_then(|c| size_label(&c[1]));
+        Ok(Listing::labeled_file(page, name, size))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal> {
@@ -104,7 +104,7 @@ mod tests {
             ("https://workupload.com/start/abc12", 200, ""),
             ("https://workupload.com/api/file/getDownloadServer/abc12", 200, r#"{"success":true,"data":{"url":"https://s1.workupload.com/dl/abc12"}}"#),
         ]);
-        assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap(), Listing::file("https://workupload.com/file/abc12", Some("doc.zip".into()), Some(2 * 1024 * 1024)));
+        assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap(), Listing::labeled_file("https://workupload.com/file/abc12", Some("doc.zip".into()), Some((2 * 1024 * 1024, true))));
         assert_eq!(Workupload.list(&web, &Url::parse("https://workupload.com/file/gone1").unwrap(), None).await, Err(Refusal::Gone));
         let dl = Workupload.direct(&web, &Url::parse("https://workupload.com/file/abc12").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://s1.workupload.com/dl/abc12", Some(1)));

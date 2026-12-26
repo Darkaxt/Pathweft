@@ -42,7 +42,7 @@ fn collect(contents: &[Value], base_url: &str, folder: &[String], out: &mut List
                 name: item["name"].as_str().map(str::to_string),
                 size: item["size"].as_u64(),
                 folder: folder.to_vec(),
-                gone: false,
+                about: false, gone: false,
             });
         }
     }

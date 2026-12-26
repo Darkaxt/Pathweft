@@ -70,7 +70,7 @@ impl Host for ArchiveOrg {
                 Some((n, dir)) => (Some(n.clone()), dir.to_vec()),
                 None => (Some(raw_name.to_string()), Vec::new()),
             };
-            out.files.push(HostFile { page: file_url(&id, raw_name), name, size, folder, gone: false });
+            out.files.push(HostFile { page: file_url(&id, raw_name), name, size, folder, about: false, gone: false });
         }
         if out.files.is_empty() {
             return Err(Refusal::Gone);
