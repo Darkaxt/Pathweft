@@ -94,7 +94,7 @@ internal sealed partial class AmbientPage
             {
                 AmbientTab.Map => new AmbientMapTab(client),
                 AmbientTab.Day => new AmbientDayTab(client, ScreenMenu),
-                _ => new AmbientDevicesTab(client, RefreshAsync),
+                _ => new AmbientDevicesTab(client, RefreshAsync, this),
             };
             if (MapTab is { } map && which == AmbientTab.Map) { drafts.Content = map.Drafts; map.DraftChanged += ShowCards; }
             host.Children.Add(tabs[at]);
