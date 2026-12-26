@@ -22,8 +22,30 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
     internal static DownloadSource Of(string address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Host.Length > 0 ? new(Short(u.Host), Shown(address), []) : null;
 
-    /// Without a sign-in typed into it.
-    static string Shown(string address) => Uri.TryCreate(address, UriKind.Absolute, out var u) && u.UserInfo.Length > 0 ? new UriBuilder(u) { UserName = "", Password = "" }.Uri.AbsoluteUri : address;
+    /// Without a sign-in typed into it, including in addresses carried inside its query.
+    internal static string Shown(string address)
+    {
+        if (string.IsNullOrEmpty(address) || !Uri.TryCreate(address, UriKind.Absolute, out var u)) return address;
+        string shown = u.UserInfo.Length > 0 ? new UriBuilder(u) { UserName = "", Password = "" }.Uri.AbsoluteUri : address;
+        int q = shown.IndexOf('?');
+        if (q < 0) return shown;
+        int end = shown.IndexOf('#', q);
+        string query = end < 0 ? shown[(q + 1)..] : shown[(q + 1)..end];
+        if (query.Length == 0) return shown;
+        string[] parts = query.Split('&');
+        bool changed = false;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            int eq = parts[i].IndexOf('=');
+            if (eq < 0) continue;
+            string decoded;
+            try { decoded = Uri.UnescapeDataString(parts[i][(eq + 1)..]); } catch (UriFormatException) { continue; }
+            if (!Uri.TryCreate(decoded, UriKind.Absolute, out var inner) || inner.UserInfo.Length == 0) continue;
+            parts[i] = parts[i][..(eq + 1)] + Uri.EscapeDataString(Shown(decoded));
+            changed = true;
+        }
+        return changed ? shown[..(q + 1)] + string.Join('&', parts) + (end < 0 ? "" : shown[end..]) : shown;
+    }
 
     static string Short(string site) => site.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? site[4..] : site;
 

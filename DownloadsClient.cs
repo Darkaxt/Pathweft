@@ -598,7 +598,7 @@ internal sealed partial class DownloadsClient
                     {
                         if (Uri.TryCreate(u, UriKind.Absolute, out var parsed))
                             name = Path.GetFileName(parsed.LocalPath);
-                        if (string.IsNullOrEmpty(name)) name = u;
+                        if (string.IsNullOrEmpty(name)) name = DownloadSource.Shown(u);
                     }
                 }
             }
