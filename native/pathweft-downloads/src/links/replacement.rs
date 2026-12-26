@@ -2,10 +2,12 @@
 
 use super::mirrors::{folder_and_name, site_name};
 use super::engine::{NOT_THE_FILE, done};
-use super::{Handed, Job, Links, Moving, Store, now, plain_error};
+use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
+use crate::resolver::text::signed_in;
 use crate::rpc_client::{CallError, RpcClient};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
 #[derive(Clone, Copy)]
@@ -48,6 +50,18 @@ pub(super) fn not_there(refusal: &str) -> bool {
     refusal.contains("is not found") || refusal.contains("No such download")
 }
 
+/// A failed row as its next try needs it. Nothing in it is a password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Row {
+    dir: PathBuf,
+    name: String,
+    options: Map<String, Value>,
+    size: u64,
+    /// The address of a plain link; what came from a site or another list has its source there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+}
+
 pub(super) struct Replacement<'a> {
     links: &'a Links,
     gid: &'a str,
@@ -66,8 +80,8 @@ impl Links {
         }
         let mine = Replacement { links: self, gid };
         let s = self.store();
-        // One that is still a job is its hand-over's alone (#484).
-        (!s.replaced.contains(gid) && !s.moving.contains_key(gid) && !s.adding().any(|g| g == gid)).then_some(mine)
+        // One that is still a job is its hand-over's alone (#484), and both rows of an open move are the move's (#495).
+        (!s.replaced.contains(gid) && !s.in_moves().any(|g| g == gid) && !s.adding().any(|g| g == gid)).then_some(mine)
     }
 
     /// From now on `add_instead` goes through this list.
@@ -95,9 +109,10 @@ impl Links {
         let to = engine_id();
         let mut options = options.clone();
         options.insert("gid".into(), json!(to));
+        let row = self.row_of(gid, uris).await;
         {
             let mut s = self.store();
-            s.moving.insert(gid.into(), Moving { to: to.clone(), since: now() });
+            s.moving.insert(gid.into(), Moving { to: to.clone(), since: now(), row });
             if let Err(e) = self.write(&s) {
                 s.moving.remove(gid);
                 return Err(CallError::Rejected(e));
@@ -115,6 +130,48 @@ impl Links {
         }
         self.finish_move(gid, &to).await;
         Ok(to)
+    }
+
+    /// None for a torrent, and for a plain link with a sign-in, which is not written down.
+    async fn row_of(&self, gid: &str, uris: &[String]) -> Option<Row> {
+        let d = self.rpc.tell_status(gid).await.ok().filter(|d| d.get("infoHash").is_none())?;
+        let (dir, name) = folder_and_name(&d)?;
+        let options = self.kept_options(gid).await.ok()?;
+        let named = ["http-user", "ftp-user"].iter().any(|k| options.get(*k).and_then(Value::as_str).is_some_and(|u| !u.is_empty()));
+        let url = uris.first().filter(|u| !named && u.contains("://") && !signed_in(u)).cloned();
+        let size = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
+        Some(Row { dir, name, options, size, url })
+    }
+
+    /// Neither row of a move is left, and nothing says that it finished: its download is a waiting one again (#494). False when it is not
+    /// known how to start it.
+    fn starts_over(&self, gid: &str, m: &Moving) -> bool {
+        let Some(row) = &m.row else { return false };
+        {
+            let mut s = self.store();
+            let plain = || Some(Handed::plain(Source::Direct { url: row.url.clone()?, referer: None, cookie: None }, path_key(&row.dir, &row.name), (row.size, None)));
+            let Some(h) = s.downloads.get(gid).cloned().or_else(plain) else { return false };
+            let mut options = row.options.clone();
+            let file = row.dir.join(&row.name);
+            // Something whole under its name, with no word of what it is, is neither gone on with nor written over.
+            if file.exists() && !file.with_file_name(format!("{}.aria2", row.name)).exists() {
+                options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
+            }
+            let id = super::new_id();
+            let change = |s: &mut Store| {
+                s.moving.remove(gid);
+                s.downloads.remove(gid);
+                s.jobs.push(job_for(id.clone(), h, 0, &row.dir, &row.name, options, Next::Restart));
+                Ok(())
+            };
+            // Not written down, the move stays open for the next round.
+            if self.change_id(&mut s, gid, &id, change).is_ok() {
+                s.note_moved(&m.to, &id);
+            }
+        }
+        self.share_owned();
+        self.wake_all();
+        true
     }
 
     /// Leaves the move open, for the next round, when a step of it could not be saved.
@@ -191,7 +248,11 @@ impl Links {
                 // It arrived when it has finished since: the engine forgot that at its start (#492). A history not read says neither.
                 Err(CallError::Rejected(e)) if not_there(&e) => match self.finished.has(&m.to) {
                     Ok(true) => self.finish_move(&gid, &m.to).await,
-                    Ok(false) if now().saturating_sub(m.since) > LATE => self.not_moved(&gid),
+                    Ok(false) if now().saturating_sub(m.since) > LATE => match self.rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await {
+                        Ok(_) => self.not_moved(&gid),
+                        Err(CallError::Rejected(e)) if not_there(&e) => if !self.starts_over(&gid, &m) { self.not_moved(&gid) },
+                        Err(_) => {}
+                    },
                     _ => {}
                 },
                 Err(_) => {}
@@ -402,6 +463,16 @@ impl Store {
         Ok(())
     }
 
+    /// Both ids of every open move.
+    pub(super) fn in_moves(&self) -> impl Iterator<Item = &String> {
+        self.moving.iter().flat_map(|(old, m)| [old, &m.to])
+    }
+
+    /// The id under which this list has a row of the engine: the old one while its move is open.
+    pub(super) fn owner(&self, gid: &str) -> String {
+        self.moving.iter().find(|(_, m)| m.to == gid).map_or(gid, |(old, _)| old).to_string()
+    }
+
     /// Whether what came under the new id of an open move is a page in the file's place: the move still has the file's size under the old id.
     pub(super) fn page_in_move(&self, to: &str, size: u64) -> bool {
         self.moving.iter().filter(|(_, m)| m.to == to).any(|(old, _)| self.downloads.get(old).is_some_and(|h| h.not_the_file(size)))
@@ -468,7 +539,7 @@ pub(super) mod tests {
     #[test]
     fn a_row_moves_with_what_came_to_it_meanwhile() {
         let mut s = store();
-        s.moving.insert("old".into(), Moving { to: "new".into(), since: 5 });
+        s.moving.insert("old".into(), Moving { to: "new".into(), since: 5, row: None });
         // What was written down before the add is there after a crash.
         let mut s: Store = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
         assert_eq!((s.moving["old"].to.as_str(), s.moving["old"].since), ("new", 5));
@@ -495,7 +566,7 @@ pub(super) mod tests {
         let mut s = Store::default();
         s.moved.insert("old".into(), ("gone".into(), 100));
         s.moved.insert("fresh".into(), ("cur".into(), 150));
-        s.moving.insert("inflight".into(), Moving { to: "next".into(), since: 1 });
+        s.moving.insert("inflight".into(), Moving { to: "next".into(), since: 1, row: None });
         let m = s.recent_moved(100 + RECENT);
         assert!(!m.contains_key("old"));
         assert_eq!(m.get("fresh").and_then(Value::as_str), Some("cur"));
@@ -568,7 +639,7 @@ pub(super) mod tests {
         let (links, dir) = test_links(rpc);
         assert!(links.keep_finish(&json!({ "gid": "new", "status": "complete", "totalLength": "5", "files": [{ "path": "D:/Out/f" }] })));
         let sub = links.programs.with_file("old");
-        *links.store() = Store { moving: BTreeMap::from([("old".into(), Moving { to: "new".into(), since: 1 })]), ..store() };
+        *links.store() = Store { moving: BTreeMap::from([("old".into(), Moving { to: "new".into(), since: 1, row: None })]), ..store() };
         links.settle_moving().await;
         let s = links.store();
         assert!(s.moving.is_empty() && s.downloads.contains_key("new") && !s.downloads.contains_key("old"));
@@ -602,6 +673,42 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn an_open_move_owns_both_rows_and_starts_over_when_neither_is_left() {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        // 0: the add works and the engine's list cannot be saved; 1: neither row is there any more, as after a stop.
+        let phase = Arc::new(AtomicU8::new(0));
+        let now_in = Arc::clone(&phase);
+        let row = |gid: &str, status: &str| json!({ "gid": gid, "status": status, "completedLength": "7", "totalLength": "100", "files": [{ "path": "D:/nowhere/f", "uris": [{ "uri": "https://a.example/f" }] }] });
+        let rpc = mock_rpc(move |method, params| {
+            let refused = |m: &str| json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": m } });
+            match method {
+                "aria2.tellStatus" if now_in.load(SeqCst) == 1 => refused("GID is not found"),
+                "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": row(params[1].as_str().unwrap(), if params[1] == "old" { "error" } else { "active" }) }),
+                "aria2.saveSession" if now_in.load(SeqCst) == 0 => refused("disk full"),
+                _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
+            }
+        }).await;
+        let (links, dir) = test_links(rpc);
+        links.programs.with_file("old");
+        let to = links.move_in_engine("old", &["https://a.example/f".into()], &Map::new()).await.unwrap();
+        assert!(links.reserve_replacement("old").is_none() && links.reserve_replacement(&to).is_none(), "no second move of either");
+        assert!(links.owned.read().unwrap().contains(&to));
+        // Another submission's address for the same file, given while the new row runs.
+        let more = ["https://a.example/f", "https://b.example/f"].map(|u| super::super::mirrors::Mirror::new(Source::Direct { url: u.into(), referer: None, cookie: None }, None));
+        let key = path_key(Path::new("D:/nowhere"), "f");
+        assert_eq!(links.join(&[row(&to, "active")], &key, (100, None), more.into(), None).await.as_deref(), Some("old"));
+        phase.store(1, SeqCst);
+        links.store().moving.get_mut("old").unwrap().since = 1;
+        links.settle_moving().await;
+        let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
+        assert!(saved.moving.is_empty() && saved.downloads.is_empty() && saved.jobs.len() == 1);
+        assert!(saved.jobs[0].mirrors.several() && saved.jobs[0].name == "f" && saved.jobs[0].step == super::super::Step::Waiting);
+        assert_eq!(links.programs.file_id(), saved.jobs[0].id);
+        assert_eq!(links.store().moved[&to].0, saved.jobs[0].id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_failed_save_keeps_the_intent_and_the_marker() {
         let rpc = mock_rpc(|method, _| match method {
             "aria2.removeDownloadResult" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
@@ -609,7 +716,7 @@ pub(super) mod tests {
             _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": { "gid": "new", "status": "complete", "completedLength": "5", "totalLength": "5", "files": [{ "path": "D:/Out/f" }] } }),
         }).await;
         let (links, dir) = test_links(rpc);
-        links.store().moving.insert("old".into(), Moving { to: "new".into(), since: 1 });
+        links.store().moving.insert("old".into(), Moving { to: "new".into(), since: 1, row: None });
         links.finish_move("old", "new").await;
         assert!(links.store().moving.contains_key("old") && !links.store().replaced.contains("old"));
         assert_eq!(links.finished.has("new"), Ok(true), "a finish the engine's list will not tell of any more");

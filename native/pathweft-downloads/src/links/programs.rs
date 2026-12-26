@@ -643,7 +643,7 @@ mod tests {
         use super::super::replacement::tests::{mock_rpc, test_links};
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
         let sub = l.programs.with_file("a");
-        l.store().moving.insert("a".into(), super::super::Moving { to: "b".into(), since: 1 });
+        l.store().moving.insert("a".into(), super::super::Moving { to: "b".into(), since: 1, row: None });
         let missing = || l.programs.book().submissions[0].items[0].missing.is_some();
         assert_eq!(l.program_status(&sub).await.unwrap()["submission"]["state"], "waiting");
         assert!(!missing());

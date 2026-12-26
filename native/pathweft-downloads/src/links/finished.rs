@@ -219,7 +219,7 @@ mod tests {
         let mut store = Store::default();
         store.downloads.insert("b".into(), handed);
         assert!(rejects_finish(&store, "b", 5));
-        store.moving.insert("b".into(), super::super::Moving { to: "c".into(), since: 1 });
+        store.moving.insert("b".into(), super::super::Moving { to: "c".into(), since: 1, row: None });
         assert!(rejects_finish(&store, "c", 5) && !rejects_finish(&store, "c", 100));
         store.moving.clear();
         store.replace_handed("b", |h| job_for("job-b".into(), h, 0, Path::new("out"), "file.zip", Default::default(), Next::BadPage(None))).unwrap();

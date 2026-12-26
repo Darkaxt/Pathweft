@@ -360,6 +360,11 @@ impl Job {
 }
 
 impl Handed {
+    /// A link the engine had from the start.
+    pub(super) fn plain(source: Source, key: String, size: Size) -> Self {
+        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, at: now(), password: None }
+    }
+
     /// A page in place of the file: far less than the site's own word for its size. Only told of a download that has another address.
     pub(super) fn not_the_file(&self, got: u64) -> bool {
         self.mirrors.several() && self.size > 0 && got < self.size / 2
@@ -435,7 +440,7 @@ impl Store {
         all.iter().find_map(|d| {
             let gid = d["gid"].as_str()?;
             let path = d["files"][0]["path"].as_str()?;
-            let handed = self.downloads.get(gid);
+            let handed = self.downloads.get(&self.owner(gid));
             if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(total(d))) {
                 return None;
             }
@@ -482,11 +487,13 @@ impl Store {
             }
             Same::Download(gid) => {
                 let d = all.iter().find(|d| d["gid"] == gid.as_str());
-                failed = d.filter(|d| d["status"] == "error").cloned();
+                // One that is being added again keeps what comes to it under its old id until that is closed (#496).
+                let gid = self.owner(&gid);
+                failed = d.filter(|d| d["status"] == "error" && d["gid"] == gid.as_str()).cloned();
                 plain = !self.downloads.contains_key(&gid);
                 if let Some(url) = d.and_then(|d| d["files"][0]["uris"][0]["uri"].as_str()).filter(|_| plain) {
                     let source = Source::Direct { url: url.into(), referer: None, cookie: None };
-                    self.downloads.insert(gid.clone(), Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: key.into(), size: size.0, size_precision: size.1, at: now(), password: None });
+                    self.downloads.insert(gid.clone(), Handed::plain(source, key.into(), size));
                 }
                 if let Some(h) = self.downloads.get_mut(&gid) {
                     if size.0 > 0 && (h.size == 0 || h.size_precision.is_some() && size.1.is_none()) { (h.size, h.size_precision) = size; }
@@ -531,7 +538,7 @@ impl Links {
                 return None;
             };
             let id = match &found {
-                Same::Done(gid) | Same::Download(gid) => gid.clone(),
+                Same::Done(gid) | Same::Download(gid) => s.owner(gid),
                 Same::Job(i) => s.jobs[*i].id.clone(),
             };
             if let Some(from) = from {

@@ -256,7 +256,7 @@ impl Links {
         })?;
         let mut errors = Vec::new();
         let stopped = self.rpc.tell_stopped_all().await?;
-        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).chain(s.adding()).cloned().collect() };
+        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
             if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
                 let path = d["files"][0]["path"].as_str().unwrap_or("");

@@ -228,11 +228,14 @@ struct Handed {
 }
 
 /// A failed row of the engine that is being added again: written down before the add, so that a lost answer or a crash neither
-/// doubles nor loses it.
+/// doubles nor loses it. Until it is closed the old id owns both rows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Moving {
     to: String,
     since: u64,
+    /// What it takes to start again when neither row is left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<replacement::Row>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -346,7 +349,7 @@ impl Links {
     fn share_owned(&self) {
         if let Ok(mut o) = self.owned.write() {
             let s = self.store();
-            *o = s.downloads.keys().chain(&s.replaced).chain(s.moving.keys()).chain(s.adding()).cloned().collect();
+            *o = s.downloads.keys().chain(&s.replaced).chain(s.in_moves()).chain(s.adding()).cloned().collect();
         }
     }
 
