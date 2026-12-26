@@ -10,6 +10,19 @@
 - **Settings, Lights** has levels for single programs, programs the warm screen pauses for, shortcuts, and Govee and Nanoleaf lights on the network.
 - Never two programs on one light: the engine waits while OpenRGB runs, and Pathweft's own effects let go of a light before it starts to follow the screen.
 
+**Fixes from a full check of the last releases**
+- **Moving files:** Continue after a pause no longer removes the original when the copy has disappeared or changed meanwhile, a move that replaces a file on the same drive keeps that file's permissions, and an interrupted queue is kept when its record cannot be read for a moment.
+- **Downloads:** two files of one name with different sizes stay two downloads. A web page sent in place of the file is not shown as finished, a file whose mirrors are all used up ends with the reasons instead of starting over, and Resume cannot start one download twice.
+- **Downloads blocked by Control D** wait and go on also when the first try to pause or resume them fails. A failed download is told once each time it fails.
+- **CAPTCHAs:** closing one window no longer ends a check that another window still shows, and pausing or removing a download takes its question away.
+- **Protect:** Block all and Ask before an app connects end when you switch them off, also when the service could not save that at once.
+- **Clear history** says when it has to clear whole days, and says Cleared only once the service has confirmed it.
+- **Search in archives:** a result whose archive has changed since is not opened or copied as another file; Pathweft asks you to search again.
+- **Allowed programs:** the review no longer offers folders a program may never use, such as Windows' own.
+- **Special keys:** a press that was still waiting does nothing once you switch the keys off or Lenovo's own program takes over.
+- **Space analyzer:** its columns fit their text on a double-click too.
+- **GameCube games** show their picture in lists, not only in tiles.
+
 ## 1.1.287 | 2026-12-25 | The Laptop page
 - **No more blank block under Refresh rate** in Settings, Laptop. With many refresh rates their switches ran off the page and squeezed their label into a tall empty column; now they wrap under it.
 - **Special keys: the two lists are headed One press and Two presses**, and both offer Pathweft's own actions: next refresh rate, screen snip, microphone, airplane mode and touchpad. The second one had only Nothing until you made an automation.
