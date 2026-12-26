@@ -194,7 +194,7 @@ impl Links {
         self.share_owned();
         self.drop_result(gid).await;
         let _ = self.rpc.save_session().await;
-        self.wake.notify_one();
+        self.wake_all();
         Ok(id)
     }
 

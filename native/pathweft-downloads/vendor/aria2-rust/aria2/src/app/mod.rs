@@ -128,6 +128,10 @@ impl App {
         }
     }
 
+    pub fn start_permits(&self) -> Arc<aria2_core::request::request_group_man::StartPermits> {
+        self.request_man.start_permits()
+    }
+
     /// Run the complete application lifecycle.
     ///
     /// This is the main entry point that:

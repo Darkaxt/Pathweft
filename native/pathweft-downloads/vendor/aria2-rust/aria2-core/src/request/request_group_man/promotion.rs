@@ -39,15 +39,21 @@ impl super::RequestGroupMan {
     pub fn fill_from_reserver(&self) -> Vec<Arc<std::sync::RwLock<super::RequestGroup>>> {
         let _lifecycle = self.lifecycle_guard();
         let max = self.max_concurrent();
+        self.start_permits.settle(max as u32);
+        let by_permit = self.start_permits.is_enabled();
         let current_active = self.active_count();
         let queued_at_start = self.reserved.len();
 
-        if (max != 0 && current_active >= max) || queued_at_start == 0 {
+        if by_permit {
+            if !self.start_permits.has_any() || queued_at_start == 0 {
+                return Vec::new();
+            }
+        } else if (max != 0 && current_active >= max) || queued_at_start == 0 {
             return Vec::new();
         }
 
         let mut promoted = Vec::new();
-        let mut pending = Vec::new(); // Paused/dependency-blocked groups
+        let mut pending = Vec::new(); // Paused/dependency-blocked/unpermitted groups
         let mut inspected = 0;
 
         // Inspect each group that was queued at the start at most once. A
@@ -55,7 +61,11 @@ impl super::RequestGroupMan {
         // and prevent a later runnable group from being promoted.
         while inspected < queued_at_start
             && !self.reserved.is_empty()
-            && (max == 0 || self.active_count() < max)
+            && (if by_permit {
+                self.start_permits.has_any()
+            } else {
+                max == 0 || self.active_count() < max
+            })
         {
             inspected += 1;
             let group = match self.reserved.pop_front() {
@@ -65,12 +75,20 @@ impl super::RequestGroupMan {
 
             let gid = group.recover().gid();
 
+            if by_permit && !self.start_permits.has(gid) {
+                pending.push(group);
+                continue;
+            }
+
             // Skip if pause requested — collect in pending.
             // C++: `if((*i)->isPauseRequested()) continue;`
             // Unlike the old Rust code which broke on the first paused group,
             // C++ continues iterating (skipping paused groups). We match C++
             // by collecting paused groups into `pending` and continuing.
             if group.recover().is_pause_requested() {
+                if by_permit {
+                    self.start_permits.take(gid);
+                }
                 debug!(
                     gid = gid.value(),
                     "Skipping paused group, adding to pending"
@@ -132,8 +150,15 @@ impl super::RequestGroupMan {
                 }
             };
             if paused {
+                if by_permit {
+                    self.start_permits.take(gid);
+                }
                 pending.push(group);
                 continue;
+            }
+
+            if by_permit {
+                self.start_permits.take(gid);
             }
 
             // Insert into active DashMap.
@@ -191,6 +216,9 @@ impl super::RequestGroupMan {
     ///    This ensures paused downloads automatically resume when the concurrent
     ///    limit is raised again.
     pub fn reduce_to_limit(&self) -> usize {
+        if self.start_permits.is_enabled() {
+            return 0;
+        }
         let max = self.max_concurrent();
         if max == 0 {
             return 0;

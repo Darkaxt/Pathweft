@@ -207,6 +207,11 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            "pathweft.forceStart" => {
+                let gid = text("gid").ok_or("Missing gid")?;
+                self.links.force_start(&gid).await?;
+                Ok(json!({ "started": true }))
+            }
             "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {

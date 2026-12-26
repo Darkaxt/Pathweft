@@ -462,7 +462,7 @@ impl Links {
         }
         self.share_owned();
         let _ = self.save();
-        self.wake.notify_one();
+        self.wake_all();
         let Some(d) = failed else { return Some(id) };
         // One that had failed goes on with the new address, or once more with the one it has.
         let handed = self.store().downloads.contains_key(&id);

@@ -30,7 +30,7 @@ struct Flight {
 impl Drop for Flight {
     fn drop(&mut self) {
         self.links.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.job_id);
-        self.links.wake.notify_one();
+        self.links.wake_all();
     }
 }
 
@@ -352,59 +352,7 @@ impl Links {
         o
     }
 
-    /// Gives the engine the next files while it has free places, so their links are fresh.
-    /// Each job runs `direct` in its own task so waits and CAPTCHAs never block other jobs.
-    pub(super) async fn hand_over(self: &Arc<Self>) {
-        let in_flight: HashSet<String> = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        let ready = |j: &&Job| {
-            matches!(j.work, Work::File { .. })
-                && j.step == Step::Waiting
-                && !j.paused
-                && j.after <= now()
-                && !in_flight.contains(&j.id)
-        };
-        if !self.store().jobs.iter().any(|j| ready(&j)) {
-            return;
-        }
-        let (Ok(active), Ok(waiting)) = (self.rpc.tell_active().await, self.rpc.tell_waiting_all().await) else { return };
-        // HOST-15: one that waits for the user holds no place; meanwhile its site is not asked for the next one.
-        let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
-        let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count() + in_flight.difference(&asking).count();
-        let limit = self.places();
-        if busy >= limit {
-            return;
-        }
-        let mut to_start = Vec::new();
-        {
-            let s = self.store();
-            let asked: HashSet<String> = s.jobs.iter().filter(|j| asking.contains(&j.id)).filter_map(site).collect();
-            let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            for j in s.jobs.iter().filter(|j| ready(j) && site(j).is_none_or(|s| !asked.contains(&s))) {
-                if busy + to_start.len() >= limit {
-                    break;
-                }
-                if let std::collections::hash_map::Entry::Vacant(slot) = flights.entry(j.id.clone()) {
-                    let (cancel_tx, cancel_rx) = watch::channel(false);
-                    slot.insert(cancel_tx);
-                    to_start.push((j.clone(), cancel_rx));
-                }
-            }
-        }
-        for (job, cancel_rx) in to_start {
-            let links = Arc::clone(self);
-            tokio::spawn(async move {
-                links.hand_over_one(job, cancel_rx).await;
-            });
-        }
-    }
-
-    async fn hand_over_one(self: &Arc<Self>, mut job: Job, mut cancel_rx: watch::Receiver<bool>) {
+    pub(super) async fn hand_over_one(self: &Arc<Self>, mut job: Job, mut cancel_rx: watch::Receiver<bool>) {
         let job_id = job.id.clone();
         let _flight = Flight { links: Arc::clone(self), job_id: job_id.clone() };
         if !self.store().can_hand_over(&job_id) {
@@ -497,6 +445,12 @@ impl Links {
             Ok(gid) => {
                 if job.start == "next" {
                     let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
+                }
+                if job.start != "paused" && self.permits.is_enabled() {
+                    if let Some(parsed) = aria2_core::request::request_group::GroupId::from_hex_string(&gid) {
+                        self.permits.grant(parsed);
+                    }
+                    self.wake_engine(self.settings().max_concurrent).await;
                 }
                 Ok(gid)
             }

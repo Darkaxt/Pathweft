@@ -427,7 +427,7 @@ impl Settings {
         let session_path = downloads_dir.join("session.txt");
         let log_path = downloads_dir.join("logs").join("service.log");
         let conn = self.connections_per_server.clamp(1, 16);
-        let max_concurrent = if self.concurrent_below_kbps > 0 { 1 } else { self.max_concurrent.max(1) };
+        let max_concurrent = self.max_concurrent.max(1);
         let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         let mut argv = vec![
@@ -519,10 +519,7 @@ impl Settings {
         let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         opts.insert("dir".to_string(), self.dir.clone());
-        // By speed the number moves, and links/places.rs tells it to the engine.
-        if self.concurrent_below_kbps == 0 {
-            opts.insert("max-concurrent-downloads".to_string(), max_concurrent.to_string());
-        }
+        opts.insert("max-concurrent-downloads".to_string(), max_concurrent.to_string());
         opts.insert("max-connection-per-server".to_string(), conn.to_string());
         if !self.engine.contains_key("split") {
             opts.insert("split".to_string(), conn.to_string());
@@ -642,7 +639,8 @@ mod tests {
 
         let by_speed = Settings { concurrent_below_kbps: 5120, ..s.clone() };
         let told = by_speed.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys).0;
-        assert!(opts.get("max-concurrent-downloads").map(String::as_str) == Some("5") && !told.contains_key("max-concurrent-downloads"));
+        assert_eq!(opts.get("max-concurrent-downloads").map(String::as_str), Some("5"));
+        assert_eq!(told.get("max-concurrent-downloads").map(String::as_str), Some("5"));
 
         let none = Settings { seeding: "none".into(), ..s.clone() };
         assert_eq!(none.seeding_options(), ("0".to_string(), "0".to_string()));
