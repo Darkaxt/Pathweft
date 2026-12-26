@@ -391,10 +391,14 @@ function pageWords(html, fileName) {
   const skipTags = /^(?:script|style|noscript|template)$/;
   const found = [null, null, null, null, null];
   let heading = null, title = null;
-  const stack = [];
+  const stack = [], open = new Map(); // how many of each tag are open
+  // An outer element has the words of those inside it, so one at a time collects for each kind: the walk stays linear.
+  const collecting = new Set(), taken = new Set();
   let hiddenDepth = 0, skipDepth = 0;
 
   const finish = frame => {
+    open.set(frame.tag, open.get(frame.tag) - 1);
+    if (collecting.delete(frame)) for (const k of [].concat(frame.collect)) taken.delete(k);
     if (frame.hidden) hiddenDepth--;
     if (frame.skip) skipDepth--;
     if (!frame.collect || !frame.buf) return;
@@ -416,11 +420,8 @@ function pageWords(html, fileName) {
         const gt = page.indexOf(">", i + 2);
         const rawEnd = gt < 0 ? n : gt;
         const tag = page.slice(i + 2, rawEnd).trim().toLowerCase().split(/\s/)[0];
-        for (let k = stack.length - 1; k >= 0; k--) {
-          if (stack[k].tag === tag) {
-            while (stack.length > k) finish(stack.pop());
-            break;
-          }
+        if (open.get(tag)) {
+          for (let last = ""; last !== tag; ) { const frame = stack.pop(); finish(frame); last = frame.tag; }
         }
         i = gt < 0 ? n : gt + 1;
         continue;
@@ -442,18 +443,18 @@ function pageWords(html, fileName) {
         if (selfClose || voidTags.test(tag)) continue;
 
         const isSkip = skipTags.test(tag);
-        const isHidden = /\bhidden(?=\s*=|\s|$)|display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs);
+        const isHidden = /(?<![-\w])hidden(?=\s*=|\s|$)|display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs);
         let collect = null;
         if (skipDepth === 0 && !isSkip) {
-          if (tag === "title" && title === null) collect = "title";
+          if (tag === "title" && title === null && !taken.has("title")) collect = "title";
           else if (hiddenDepth === 0 && !isHidden) {
-            if (/^h[1-6]$/.test(tag) && heading === null) collect = "heading";
+            if (/^h[1-6]$/.test(tag) && heading === null && !taken.has("heading")) collect = "heading";
             else if (tag !== "html" && tag !== "head" && tag !== "body") {
               const names = [...attrs.matchAll(/\s(?:class|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)]
                 .map(a => a[1] ?? a[2] ?? a[3]).join(" ");
               if (names) {
                 const buckets = [];
-                for (let k = 0; k < kinds.length; k++) if (found[k] === null && kinds[k].test(names)) buckets.push(k);
+                for (let k = 0; k < kinds.length; k++) if (found[k] === null && !taken.has(k) && kinds[k].test(names)) buckets.push(k);
                 if (buckets.length) collect = buckets;
               }
             }
@@ -461,7 +462,10 @@ function pageWords(html, fileName) {
         }
         if (isHidden) hiddenDepth++;
         if (isSkip) skipDepth++;
-        stack.push({ tag, hidden: isHidden, skip: isSkip, collect, buf: "" });
+        const frame = { tag, hidden: isHidden, skip: isSkip, collect, buf: "" };
+        stack.push(frame);
+        open.set(tag, (open.get(tag) ?? 0) + 1);
+        if (collect) { collecting.add(frame); for (const k of [].concat(collect)) taken.add(k); }
         continue;
       }
       const gt = page.indexOf(">", i + 1);
@@ -469,11 +473,10 @@ function pageWords(html, fileName) {
     } else {
       const next = page.indexOf("<", i);
       const end = next < 0 ? n : next;
-      if (skipDepth === 0 && hiddenDepth === 0 && stack.length > 0) {
+      if (skipDepth === 0 && hiddenDepth === 0 && collecting.size) {
         const chunk = page.slice(i, end);
-        for (let k = 0; k < stack.length; k++) {
-          const f = stack[k];
-          if (f.collect && f.buf.length < 500) f.buf += (f.buf ? " " : "") + chunk.slice(0, 500 - f.buf.length);
+        for (const f of collecting) {
+          if (f.buf.length < 500) f.buf += (f.buf ? " " : "") + chunk.slice(0, 500 - f.buf.length);
         }
       }
       i = end;
