@@ -379,9 +379,13 @@ impl Links {
         // One that had failed goes on with the new address, or once more with the one it has.
         let handed = self.store().downloads.get(&id).cloned();
         match (first, handed, folder_and_name(&d)) {
-            (Some(to), Some(h), Some((dir, name))) => {
+            (Some(to), Some(_), Some((dir, name))) => {
+                let Some(_reservation) = self.reserve_replacement(&id) else { return Some(id.clone()) };
                 let options = self.kept_options(&id).await;
-                Some(self.back_to_waiting(&id, h, super::engine::done(&d), &dir, &name, options, Some(to)).await)
+                Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, Some(to), false).await.unwrap_or_else(|e| {
+                    tracing::warn!("{e}");
+                    id.clone()
+                }))
             }
             _ => Some(self.try_again(&id).await.unwrap_or(id)),
         }

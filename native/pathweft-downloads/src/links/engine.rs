@@ -238,12 +238,8 @@ impl Links {
 
     /// DL-26: "Try again" on a failed download.
     pub(super) async fn try_again(&self, gid: &str) -> Result<String, String> {
-        if !self.again.lock().unwrap_or_else(|e| e.into_inner()).insert(gid.to_string()) {
-            return Err("This download is being added again already".into());
-        }
-        let done = self.add_again(gid).await;
-        self.again.lock().unwrap_or_else(|e| e.into_inner()).remove(gid);
-        done
+        let _reservation = self.reserve_replacement(gid).ok_or("This download is being added again already")?;
+        self.add_again(gid).await
     }
 
     async fn add_again(&self, gid: &str) -> Result<String, String> {
@@ -256,14 +252,9 @@ impl Links {
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
         let handed = self.store().downloads.get(gid).cloned();
-        if let Some(mut h) = handed {
+        if handed.is_some() {
             let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
-            // Its mirrors get a new round only on explicit Resume.
-            let first = h.mirrors.several().then_some(0);
-            if first.is_some() {
-                h.mirrors.restart();
-            }
-            return Ok(self.back_to_waiting(gid, h, done(&status), &dir, &name, o, first).await);
+            return self.back_to_waiting(gid, done(&status), &dir, &name, o, None, true).await;
         }
 
         let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
@@ -322,20 +313,21 @@ impl Links {
     /// A download asks for its new link as a waiting row again, where a wait, a CAPTCHA (HOST-04, HOST-05) or an error is shown,
     /// and goes on with the file it has: at the same address, or at another of its mirrors. Gives the row's id.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn back_to_waiting(&self, gid: &str, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> String {
+    pub(super) async fn back_to_waiting(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>, restart: bool) -> Result<String, String> {
         let id = super::new_id();
-        {
-            let mut s = self.store();
-            s.downloads.remove(gid);
-            s.jobs.push(Job::replacement(id.clone(), h, had, dir, name, options, mirror));
-        }
+        self.store().replace_handed(gid, |mut h| {
+            let mirror = if restart && h.mirrors.several() {
+                h.mirrors.restart();
+                Some(0)
+            } else { mirror };
+            Job::replacement(id.clone(), h, had, dir, name, options, mirror)
+        }, |s| crate::modules::write_json_atomic(&self.dir.join("links.json"), s))?;
         self.programs.moved(gid, &id);
-        let _ = self.save();
         let _ = self.rpc.remove_download_result(gid).await;
         self.share_owned();
         let _ = self.rpc.save_session().await;
         self.wake.notify_one();
-        id
+        Ok(id)
     }
 
     /// What was set for this download alone.
@@ -605,6 +597,7 @@ impl Links {
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.
         for d in stopped.iter().filter(|d| d["status"] == "complete") {
             let gid = d["gid"].as_str().unwrap_or("");
+            let Some(_reservation) = self.reserve_replacement(gid) else { continue };
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
             if h.not_the_file(done(d)) && self.next_address(d, h, "sent something else in place of the file").await {
                 continue;
@@ -614,6 +607,7 @@ impl Links {
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
             let had = done(d);
+            let Some(_reservation) = self.reserve_replacement(gid) else { continue };
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.settled()).cloned() else { continue };
             let message = d["errorMessage"].as_str().unwrap_or("");
             let expired = matches!(http_status(message), Some(401 | 403 | 404 | 410)) && !matches!(h.source, Source::Direct { .. });
@@ -632,14 +626,16 @@ impl Links {
             }
             let Some((dir, name)) = folder_and_name(d) else { continue };
             let (dir, name) = (dir.as_path(), name.as_str());
+            if may_ask(&h.source) || h.mirrors.several() {
+                let options = self.kept_options(gid).await;
+                if let Err(e) = self.back_to_waiting(gid, had, dir, name, options, None, false).await {
+                    tracing::warn!("{e}");
+                }
+                continue;
+            }
             // Its one try is used up before it is made: a crash cannot turn into a second one.
             if let Some(h) = self.store().downloads.get_mut(gid) { (h.refreshed, h.had) = (true, had); }
             if self.save().is_err() {
-                continue;
-            }
-            if may_ask(&h.source) || h.mirrors.several() {
-                let options = self.kept_options(gid).await;
-                self.back_to_waiting(gid, h, had, dir, name, options, None).await;
                 continue;
             }
             let outcome = match self.direct(&h.source, h.password.as_deref(), None).await {
@@ -691,8 +687,10 @@ impl Links {
             done(d)
         };
         let options = self.kept_options(gid).await;
-        self.back_to_waiting(gid, h, had, &dir, &name, options, Some(to)).await;
-        true
+        match self.back_to_waiting(gid, had, &dir, &name, options, Some(to), false).await {
+            Ok(_) => true,
+            Err(e) => { tracing::warn!("{e}"); false }
+        }
     }
 
     pub(super) async fn forget_gone(&self) {
@@ -851,6 +849,18 @@ mod tests {
 
     fn a_job() -> Job {
         Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+    }
+
+    #[test]
+    fn replacement_keeps_the_old_row_until_the_queue_is_saved_and_can_commit_only_once() {
+        let mut store = Store::default();
+        let old: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/file" } })).unwrap();
+        store.downloads.insert("old".into(), old);
+        assert!(store.replace_handed("old", |_| a_job(), |_| Err("write failed".into())).is_err());
+        assert!(store.jobs.is_empty() && store.downloads.contains_key("old"));
+        store.replace_handed("old", |_| a_job(), |_| Ok(())).unwrap();
+        assert!(store.replace_handed("old", |_| panic!("second replacement"), |_| Ok(())).is_err());
+        assert_eq!(store.jobs.len(), 1);
     }
 
     #[test]

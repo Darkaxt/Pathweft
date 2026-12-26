@@ -25,6 +25,7 @@ mod engine;
 mod finished;
 mod mirrors;
 mod programs;
+mod replacement;
 pub use add::{Plan, separate};
 use mirrors::Mirrors;
 pub use programs::{Order, moved};
