@@ -269,6 +269,7 @@ public partial class MainWindow
             check(begun && part.SaidForVerification == null && states.SequenceEqual([false, false]), "AMB-22 the own effects of the lights that will follow let go before the engine is switched on, the others stay");
             AmbientTick(part.BoxForVerification);
             check(await AmbientUntil(() => !ThermalsSettings.Read().Ambient && part.BoxForVerification.IsEnabled) && states.Count == 2, "AMB-10 and it is switched off again");
+            await settings.LightsOfferForVerification;
             using var fake = new FakeLightProgram();
             await part.OfferAsync(AmbientState.Parse(fake.Read(s => s)));
             check(!part.Offered, "AMB-32 it is not offered while the OpenRGB light program drives the lights");

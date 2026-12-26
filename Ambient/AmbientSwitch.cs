@@ -22,6 +22,7 @@ internal sealed class AmbientSwitch : StackPanel
     AmbientOld old;
     AmbientTask before;
     bool busy;
+    int asked;
 
     internal bool Offered => Visibility == Visibility.Visible;
 
@@ -80,11 +81,12 @@ internal sealed class AmbientSwitch : StackPanel
     internal async Task OfferAsync(AmbientState state)
     {
         if (busy) return;
+        int mine = ++asked;
         bool on = ThermalsSettings.Read().Ambient, other = state is { Own: false };
         var there = on && !other ? null : await AmbientEngine.ThereAsync();
         old = other && there != null ? await AmbientMove.FindAsync() : null;
         before = await AmbientMove.BeforeAsync();
-        if (busy) return;
+        if (busy || mine != asked) return; // asked again since: that answer counts
         bool offered = on || !other && there is { Any: true };
         box.IsChecked = on;
         Show(box, offered); Show(over, old != null); Show(back, before != null && old == null);

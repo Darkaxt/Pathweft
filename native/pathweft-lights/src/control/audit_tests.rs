@@ -267,13 +267,15 @@ fn an_effect_is_dark_at_a_night_level_of_0_and_comes_back_without_being_sent() {
     b.ask(json!({"command": "intensity", "target": "night", "device": "lamp", "value": 0})).unwrap();
     let black = b.heard("lamp 0,0,0"); // when it was let go of
     b.go_on();
-    assert_eq!((b.heard("lamp 0,0,0"), &b.see()["lights"][LAMP]["dark"]), (black, &json!(false)), "it is day");
+    assert_eq!(b.heard("lamp 0,0,0"), black, "it is day");
+    let day = b.see()["lights"][LAMP]["dark"].clone();
     let released = b.heard("lamp release");
     b.until("it is dark at night", |b| {
         b.engine.adjust.night = Some(1.0); // until the next step
-        b.heard("lamp 0,0,0") > black && b.see()["lights"][LAMP]["dark"] == true
+        b.heard("lamp 0,0,0") > black
     });
-    assert_eq!(b.see()["lights"][0]["dark"], false, "the others are not");
+    let night = b.see()["lights"].clone();
+    assert_eq!((day, &night[LAMP]["dark"], &night[0]["dark"]), (json!(false), &json!(true), &json!(false)), "it is said, and the others are not");
     b.engine.adjust.night = None;
     b.until("it is back", |b| b.heard("lamp release") > released);
     b.go_on();

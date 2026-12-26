@@ -35,7 +35,13 @@ public partial class SettingsWindow
     /// The search leaves out rows that another choice hides, so they have to know the choices before the page is first shown.
     void AmbientForSearch() => (AmbientHost.Content as Ambient.AmbientSettings)?.Know(ambientState);
 
-    Ambient.AmbientSwitch EnsureAmbientSwitch() => (Ambient.AmbientSwitch)(AmbientSwitchHost.Content ??= new Ambient.AmbientSwitch(() => _ = AskAmbient()));
+    Ambient.AmbientSwitch EnsureAmbientSwitch() => (Ambient.AmbientSwitch)(AmbientSwitchHost.Content ??= new Ambient.AmbientSwitch(() =>
+    {
+        var asked = AskAmbient();
+#if DEBUG
+        LightsOfferForVerification = asked;
+#endif
+    }));
 
     /// Each part only where it applies; the Dynamic Lighting part also while none has answered yet.
     void ShowLightsParts()
