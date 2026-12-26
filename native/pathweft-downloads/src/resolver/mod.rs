@@ -865,15 +865,16 @@ pub mod tests {
     fn mirrors_are_told_by_name_folder_and_size() {
         let f = |name: &str, size: Option<u64>, state: State, folder: &str, n: u32| Found { url: format!("https://a.example/{n}"), name: Some(name.into()), size, state, folder: vec![folder.into()], order: vec![n], ..Default::default() };
         let mut l = vec![
-            f("a.zip", Some(5), State::Online, "x", 0),
+            f("a.zip", Some(1 << 20), State::Online, "x", 0),
             f("A.zip", None, State::Online, "X", 1),
-            f("a.zip", Some(6), State::Online, "x", 2),
+            f("a.zip", Some(2 << 20), State::Online, "x", 2),
             f("a.zip", Some(5), State::Unknown, "x", 3),
             f("a.zip", Some(5), State::Online, "y", 4),
+            f("A.ZIP", Some(1 << 20), State::Online, "X", 5),
         ];
         arrange(&mut l);
-        assert_eq!(l.iter().map(|f| f.mirror).collect::<Vec<_>>(), [false, true, false, false, false]);
-        assert_eq!(crate::links::separate(&l.into_iter().map(Some).enumerate().collect::<Vec<_>>()), 4);
+        assert_eq!(l.iter().map(|f| f.mirror).collect::<Vec<_>>(), [false, false, false, false, false, true]);
+        assert_eq!(crate::links::separate(&l.into_iter().map(Some).enumerate().collect::<Vec<_>>()), 5);
     }
 
     #[tokio::test]

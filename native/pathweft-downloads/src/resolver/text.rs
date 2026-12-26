@@ -307,56 +307,27 @@ pub fn parse_size(text: &str) -> Option<u64> {
     Some((digits.parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64)
 }
 
-/// How far the real size can be from one a page wrote ("1.5 GB"), and how much smaller it is when the page counted in thousands.
-/// None for a size that does not look rounded.
-fn rounding(size: u64) -> Option<(f64, f64)> {
-    for power in (1..=4).rev() {
-        let unit = 1024f64.powi(power);
-        if (size as f64) < unit {
-            continue;
-        }
-        for decimals in 0..=2 {
-            let step = unit / 10f64.powi(decimals);
-            let steps = (size as f64 / step).round();
-            if (steps * step - size as f64).abs() <= 1.0 {
-                return Some((step, (1000f64 / 1024f64).powi(power)));
-            }
-        }
-        return None;
-    }
-    None
-}
-
-/// Whether two sizes can be of one file (DL-35, DL-38): the same, one not known, or one a page's rounded words for the other.
+/// Late joining may finish learning the size after the name. Never infer that a byte count
+/// is rounded from its divisibility: exact powers of two are common file lengths.
 pub fn same_size(a: u64, b: u64) -> bool {
-    let fits = |written: u64, other: u64| {
-        rounding(written).is_some_and(|(step, thousands)| {
-            let (w, o) = (written as f64, other as f64);
-            let near = |x: f64, step: f64| (x - o).abs() <= step.max(rounding(other).map_or(0.0, |r| r.0));
-            near(w, step) || near(w * thousands, step * thousands)
-        })
-    };
-    a == 0 || b == 0 || a == b || fits(a, b) || fits(b, a)
+    a == 0 || b == 0 || a == b
 }
 
-/// Files that were met, by name and folder: tells which are one file.
+/// During Add, only a known, equal size is enough to group links.
 #[derive(Default)]
-pub struct SameFiles(HashMap<String, Vec<(u64, usize)>>);
+pub struct SameFiles(HashMap<(String, u64), usize>);
 
 impl SameFiles {
     /// The number the same file was met with first, None for a new one.
     pub fn meet(&mut self, file: String, size: Option<u64>, number: usize) -> Option<usize> {
-        let size = size.unwrap_or(0);
-        let met = self.0.entry(file).or_default();
-        if let Some((known, first)) = met.iter_mut().find(|(known, _)| same_size(*known, size)) {
-            // An exact size tells the next ones apart better than a page's words.
-            if size > 0 && (*known == 0 || rounding(*known).is_some() && rounding(size).is_none()) {
-                *known = size;
+        let key = (file, size?);
+        match self.0.entry(key) {
+            std::collections::hash_map::Entry::Occupied(first) => Some(*first.get()),
+            std::collections::hash_map::Entry::Vacant(at) => {
+                at.insert(number);
+                None
             }
-            return Some(*first);
         }
-        met.push((size, number));
-        None
     }
 }
 
@@ -425,14 +396,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pages_rounded_size_is_not_another_file() {
-        let gb = |t: &str| parse_size(t).unwrap();
-        assert!(same_size(gb("1.5 GB"), 1_612_345_678) && same_size(1_500_123_456, gb("1.5 GB")) && same_size(gb("1.5 GB"), gb("1.46 GB")));
-        assert!(same_size(0, 5) && same_size(5, 0) && same_size(5, 5));
-        assert!(!same_size(5, 6) && !same_size(1_612_345_678, 1_612_345_679) && !same_size(gb("1.5 GB"), 2_000_000_000) && !same_size(gb("700 MB"), gb("1.4 GB")));
+    fn exact_power_of_two_sizes_and_unknowns_stay_separate_at_add() {
+        assert!(!same_size(1 << 20, 2 << 20));
         let mut met = SameFiles::default();
-        assert_eq!([Some(gb("1.5 GB")), Some(1_612_345_678), Some(1_612_345_679), None].map(|s| met.meet("a.zip".into(), s, 7)), [None, Some(7), None, Some(7)]);
-        assert_eq!(met.meet("b.zip".into(), None, 8), None);
+        for (number, size) in [Some(1 << 20), Some(2 << 20), None, None].into_iter().enumerate() {
+            assert_eq!(met.meet("a.zip".into(), size, number), None);
+        }
+        assert_eq!(met.meet("a.zip".into(), Some(1 << 20), 4), Some(0));
     }
 
     #[test]

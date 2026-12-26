@@ -388,10 +388,13 @@ impl Links {
         let Some(links) = links.into_iter().collect::<Option<Vec<Found>>>().filter(|l| !l.is_empty()) else {
             return Ok(refused("not_added", "The list of links is no longer kept; send the request again."));
         };
+        if links.len() > MAX_FILES {
+            return Ok(refused("too_many", "These links lead to more than 256 links."));
+        }
         // PROG: mirrors serve the file they belong to; they are no files of their own.
         let files: Vec<Found> = links.iter().filter(|f| !f.mirror).cloned().collect();
-        if files.is_empty() || files.len() > MAX_FILES {
-            return Ok(refused("too_many", "These links lead to more than 256 files."));
+        if files.is_empty() {
+            return Ok(refused("not_added", "These links do not lead to any files."));
         }
         if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_))) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));

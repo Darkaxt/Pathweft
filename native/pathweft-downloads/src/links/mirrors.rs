@@ -258,14 +258,15 @@ enum Same {
 impl Store {
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
     fn same(&self, all: &[Value], key: &str, size: u64, not: &str) -> Option<Same> {
+        let matches_size = |known| if not.is_empty() { size > 0 && known == size } else { same_size(known, size) };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
-        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && same_size(j.size, size)) {
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(j.size)) {
             return Some(Same::Job(i));
         }
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && same_size(h.size, size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size(h.size) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -280,7 +281,7 @@ impl Store {
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
             let size_of = match total(d) { 0 => handed.map_or(0, |h| h.size), n => n };
-            if !there || !web || !same_size(size_of, size) {
+            if !there || !web || !matches_size(size_of) {
                 return None;
             }
             match d["status"].as_str()? {
@@ -495,7 +496,9 @@ mod tests {
         let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
         let mut s = Store::default();
         assert!(s.same(&[], &key, 5, "").is_none() && s.same(&[row("g", "removed", "5")], &key, 5, "").is_none());
-        assert!(matches!(s.same(&[row("g", "active", "5")], &key, 0, ""), Some(Same::Download(g)) if g == "g"));
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, 0, "job-learning"), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, 0, "").is_none());
+        assert!(s.same(&[row("g", "active", "1048576")], &key, 2097152, "job-learning").is_none());
         assert!(s.same(&[row("g", "active", "5")], &key, 6, "").is_none(), "two sizes are two files");
         assert!(s.same(&[row("g", "complete", "5")], &key, 5, "").is_none(), "its file is gone");
         s.jobs.push(job(Mirrors::default()));

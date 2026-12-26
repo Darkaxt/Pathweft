@@ -81,9 +81,6 @@ impl Links {
             if let Some(one) = first.and_then(|i| files.get_mut(i)) {
                 one.numbers.push(number);
                 one.others.extend(Mirror::of(&f));
-                if one.found.size.is_none() {
-                    one.found.size = f.size;
-                }
                 continue;
             }
             files.push(One { numbers: vec![number], found: f, dir, others: Vec::new() });
