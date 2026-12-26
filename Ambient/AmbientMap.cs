@@ -62,6 +62,7 @@ internal sealed class AmbientMap
 
     readonly List<MapLight[]> undo = [], redo = [];
     MapLight[] saved = [], standard = [], now = [];
+    JsonNode standardBase;
     /// A light, and one of its groups or -1 for all of it.
     readonly HashSet<(int Light, int Group)> picked = [];
     (MapLight[] Before, MapArea[] Areas, MapArea Box)? drag;
@@ -84,13 +85,24 @@ internal sealed class AmbientMap
     internal bool Load(JsonNode snapshot, bool discard = false)
     {
         var layout = snapshot.At("layout") ?? new JsonArray();
+        var defaults = snapshot.At("default_layout");
         // other settings change the revision too; only another map matters here
-        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base)) return true;
+        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base))
+        {
+            if (!JsonNode.DeepEquals(defaults, standardBase))
+            {
+                standard = Read(defaults);
+                standardBase = defaults?.DeepClone();
+                Edited?.Invoke();
+            }
+            return true;
+        }
         // a save whose answer was lost did arrive
         if (!discard && sent is { } given && JsonNode.DeepEquals(layout, given.Layout)) { Accept(snapshot); return true; }
         if (Changed && !discard) return false;
         saved = now = Read(layout);
-        standard = Read(snapshot.At("default_layout"));
+        standard = Read(defaults);
+        standardBase = defaults?.DeepClone();
         Base = layout.DeepClone();
         undo.Clear(); redo.Clear(); drag = null; sent = null;
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
