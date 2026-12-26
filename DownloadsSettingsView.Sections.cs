@@ -17,7 +17,8 @@ internal sealed partial class DownloadsSettingsView
     List<DownloadsFolderRule> folderRules = [];
 
     // Transfers
-    ComboBox concurrentBox, connectionsBox, smallestPartBox, existsBox;
+    DownloadsAtOnce atOnceBox;
+    ComboBox connectionsBox, smallestPartBox, existsBox;
     TextBox triesBox, retryWaitBox, timeoutBox, lowestSpeedBox;
     TextBlock triesErrorText, retryWaitErrorText, timeoutErrorText, lowestSpeedErrorText;
     CheckBox remoteTimeBox;
@@ -184,8 +185,8 @@ internal sealed partial class DownloadsSettingsView
         engineUnavailableNotice.SetResourceReference(StyleProperty, "Hint");
         optionsPanel.Children.Add(engineUnavailableNotice);
 
-        concurrentBox = MakeIntCombo("Simultaneous downloads", Enumerable.Range(1, 16).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray(), SaveMainSettings);
-        LabeledRow("Simultaneous downloads", concurrentBox, 160);
+        atOnceBox = new(() => Task.FromResult(Client.ReadSettings()), change => Task.FromResult(MutateSettings(change)));
+        LabeledRow(DownloadsAtOnce.Label, atOnceBox, 250);
         connectionsBox = MakeIntCombo("Connections per server", Enumerable.Range(1, 16).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray(), SaveMainSettings);
         LabeledRow("Connections per server", connectionsBox, 160);
 
@@ -656,7 +657,7 @@ internal sealed partial class DownloadsSettingsView
             folderRules = s.Folders.Rules.Select(r => new DownloadsFolderRule { Name = r.Name, Types = r.Types.ToList(), Dir = r.Dir }).ToList();
             RebuildFolderRuleRows();
 
-            SelectKey(concurrentBox, s.MaxConcurrent);
+            atOnceBox.Show(s);
             SelectKey(connectionsBox, s.ConnectionsPerServer);
             SelectSpeed(downLimitCombo, s.MaxDownloadKbps);
             SelectSpeed(upLimitCombo, s.MaxUploadKbps);
@@ -760,7 +761,6 @@ internal sealed partial class DownloadsSettingsView
     void SaveMainSettings() => MutateSettings(s =>
     {
         s.Dir = string.IsNullOrWhiteSpace(dirBox.Text) ? DownloadsSettings.DefaultDir() : dirBox.Text.Trim();
-        s.MaxConcurrent = SelectedKey(concurrentBox, 5);
         s.ConnectionsPerServer = SelectedKey(connectionsBox, 8);
         s.Seeding = SelectedKey(seedingBox, "none");
         string ratioText = (seedRatioBox.Text ?? "").Trim().Replace(',', '.');

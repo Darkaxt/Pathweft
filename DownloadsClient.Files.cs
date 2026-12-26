@@ -16,7 +16,7 @@ internal sealed partial class DownloadsClient
     internal async Task<DownloadDeleteResult> RemoveAndDeleteAsync(string gid, bool deleteFiles, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return await RemoveJobAsync(gid, cancel);
-        var item = await TellStatusAsync(gid, cancel);
+        var item = await EngineStatusAsync(gid, cancel);
         if (item == null) return new DownloadDeleteResult(false, [], [], LastError ?? "The download was not found.");
 
         bool stoppedNow = false;
@@ -28,7 +28,7 @@ internal sealed partial class DownloadsClient
             while (DateTime.UtcNow < deadline)
             {
                 cancel.ThrowIfCancellationRequested();
-                var current = await TellStatusAsync(gid, cancel);
+                var current = await EngineStatusAsync(gid, cancel);
                 if (current?.Status is "removed" or "complete" or "error") { stopped = current; break; }
                 await Task.Delay(150, cancel);
             }

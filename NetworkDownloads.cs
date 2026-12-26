@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -86,6 +87,7 @@ internal sealed partial class PerformancePanel
 {
     internal DownloadsClient DownloadsClientInstance = DownloadsClient.Shared;
     Button downloadsCard, downloadsDetailsToggle, downloadsAllow;
+    DownloadsAtOnce downloadsAtOnce;
     readonly TextBlock downloadsCardValue = new(), downloadsCardText = new();
     readonly Grid downloadsCardBar = new() { Height = 6, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid downloadsPage = new();
@@ -139,6 +141,12 @@ internal sealed partial class PerformancePanel
         Tool("Resume all", ResumeAllDownloadsAsync);
         Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
         downloadsDetailsToggle = Tool("Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
+        var atOnce = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 12, 4) };
+        var atOnceText = new TextBlock { Text = "At once", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        atOnceText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.B4BFCE");
+        atOnce.Children.Add(atOnceText);
+        atOnce.Children.Add(downloadsAtOnce = new(() => Task.Run(DownloadsClientInstance.ReadSettings), KeepDownloadsAtOnceAsync));
+        bar.Children.Add(atOnce);
         downloadsAllow = Tool("Allow in Control D", AllowBlockedDownloadAsync);
         downloadsAllow.MaxWidth = 200; downloadsAllow.Visibility = Visibility.Collapsed;
         downloadsPage.Children.Add(bar);
@@ -271,6 +279,14 @@ internal sealed partial class PerformancePanel
     {
         downloadsActionStatus.Text = message ?? "";
         downloadsActionStatus.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// DL-48. The settings may lie on a drive that makes writes wait.
+    async Task<bool> KeepDownloadsAtOnceAsync(Action<DownloadsSettings> change)
+    {
+        bool kept = false;
+        await RunDownloadsCommandAsync(async () => { await Task.Run(() => DownloadsClientInstance.UpdateSettings(change)); kept = true; });
+        return kept;
     }
 
     // #236: single awaited command boundary so no exception escapes WPF handlers.
@@ -564,7 +580,9 @@ internal sealed partial class PerformancePanel
     {
         var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid)).ToArray();
         if (targets.Length == 0) return;
-        int maxConcurrent = DownloadsClientInstance.ReadSettings().MaxConcurrent;
+        // By speed the service moves the number, so the engine is asked how many may run now; 0 is no limit.
+        int maxConcurrent = await DownloadsClientInstance.GetGlobalOptionAsync() is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty("max-concurrent-downloads", out var n)
+            && int.TryParse(n.GetString(), out int places) ? places == 0 ? int.MaxValue : places : DownloadsClientInstance.ReadSettings().MaxConcurrent;
         var active = downloadsRows.Where(r => r.Item.Status == "active" && !DownloadsClient.IsJob(r.Gid)).ToList();
         foreach (var row in targets)
         {
@@ -705,6 +723,8 @@ internal sealed partial class PerformancePanel
     internal static Action<string> CopyLinkForVerification;
     internal Button DownloadsCardForVerification => downloadsCard;
     internal ListView DownloadsListForVerification => downloadsList;
+    internal DownloadsAtOnce AtOnceForVerification => downloadsAtOnce;
+    internal FrameworkElement DownloadsPageForVerification => downloadsPage;
     internal string DownloadsMessageForVerification => downloadsActionStatus.Text;
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;

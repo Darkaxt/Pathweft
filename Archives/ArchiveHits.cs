@@ -6,10 +6,10 @@ namespace FileExplorer;
 
 // The snapshot travels with delayed copies, not just with the search pane that made them.
 internal sealed record ArchiveHitSnapshot(string Path, string Archive, string Stored, long? Index, bool Folder, long Size,
-    DateTime Modified, string Algorithm, string Checksum, long? ArchiveSize = null, DateTime? ArchiveModified = null)
+    DateTime Modified, string Algorithm, string Checksum, long? ArchiveSize = null, DateTime? ArchiveModified = null, bool Unstable = false)
 {
     internal static ArchiveHitSnapshot From(Entry e) => e.ArchivedIn is not { } a ? null
-        : new(e.Path, a.Path, a.Stored, a.Index, e.IsDir, e.Size, e.Modified, a.Algorithm, a.Checksum, a.ArchiveSize, a.ArchiveModified);
+        : new(e.Path, a.Path, a.Stored, a.Index, e.IsDir, e.Size, e.Modified, a.Algorithm, a.Checksum, a.ArchiveSize, a.ArchiveModified, a.Unstable);
 
     internal static ArchiveHitSnapshot[] Capture(IEnumerable<Entry> entries) => entries.Where(e => e.InArchive).Select(From).ToArray();
 
@@ -18,6 +18,7 @@ internal sealed record ArchiveHitSnapshot(string Path, string Archive, string St
     internal static void RequireCurrent(string archive, IEnumerable<ArchiveHitSnapshot> hits)
     {
         var list = hits as IReadOnlyList<ArchiveHitSnapshot> ?? hits.ToArray();
+        if (list.Any(h => h.Unstable)) throw Changed(); // the listing may be of no version of the archive at all
         var before = DiskStamp(archive);
         CheckStamp(before, list);
         var listing = ArchiveLister.Read(archive, ArchiveLimits.Default, CancellationToken.None);

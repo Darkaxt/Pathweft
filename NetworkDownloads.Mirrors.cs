@@ -11,17 +11,17 @@ namespace FileExplorer;
 /// One address of a file and what it did. State: used, next, failed, wait, captcha or open.
 internal sealed record DownloadMirror(string Site, string Link, string State, long Seconds, string Said);
 
-/// DL-44, DL-47: where a download's file comes from, and whether TorBox fetches it. Link is the address the user gave, not the short-lived one behind it.
-internal sealed record DownloadSource(string Site, string Link, DownloadMirror[] Mirrors, bool TorBox = false)
+/// DL-44, DL-47: where a download's file comes from, and whether TorBox fetches it (null: not known). Link is the address the user gave, not the short-lived one behind it.
+internal sealed record DownloadSource(string Site, string Link, DownloadMirror[] Mirrors, bool? TorBox = null)
 {
-    internal static readonly DownloadSource Torrent = new("Torrent", null, []);
+    internal static readonly DownloadSource Torrent = new("Torrent", null, []), ByTorBox = new("TorBox", null, [], true);
 
     internal string Text => Mirrors.Length > 1 ? $"{Site} +{Mirrors.Length - 1}" : Site;
-    internal string Tip => (TorBox ? "Through TorBox" : ReferenceEquals(this, Torrent) ? Site : $"Directly from {Site}") + (Mirrors.Length > 1 ? $"\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : "");
+    internal string Tip => (TorBox switch { true => "Through TorBox", false => this is { Site: "Torrent", Link: null } ? "Directly, as a torrent" : $"Directly from {Site}", _ => Site }) + (Mirrors.Length > 1 ? $"\nMirrors: {string.Join(", ", Mirrors.Select(m => m.Site))}" : "");
     /// The Source line of Details; `address` stands in when the service gave no link.
     internal string Line(string address)
     {
-        string link = Shown(Link is { Length: > 0 } ? Link : address ?? ""), way = TorBox ? "Through TorBox" : ReferenceEquals(this, Torrent) ? "" : "Direct";
+        string link = Shown(Link is { Length: > 0 } ? Link : address ?? ""), way = TorBox switch { true => "Through TorBox", false => "Direct", _ => "" };
         return way.Length == 0 ? link : link.Length == 0 ? way : $"{way} · {link}";
     }
 
@@ -62,8 +62,11 @@ internal sealed record DownloadSource(string Site, string Link, DownloadMirror[]
         DownloadMirror[] mirrors = from.TryGetProperty("mirrors", out var all) && all.ValueKind == JsonValueKind.Array
             ? [.. all.EnumerateArray().Select(m => new DownloadMirror(Short(Str(m, "site") ?? ""), Shown(Str(m, "link") ?? ""), Str(m, "state") ?? "",
                 m.TryGetProperty("seconds", out var s) && s.TryGetInt64(out long n) ? n : 0, Str(m, "said") ?? ""))] : [];
-        return new(Short(site), Shown(Str(from, "link")), mirrors, from.TryGetProperty("torbox", out var t) && t.ValueKind == JsonValueKind.True);
+        return new(Short(site), Shown(Str(from, "link")), mirrors, Route(from));
     }
+
+    /// Whether TorBox fetches it, as far as the service says.
+    internal static bool? Route(JsonElement of) => of.TryGetProperty("torbox", out var t) ? t.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
 
     static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }

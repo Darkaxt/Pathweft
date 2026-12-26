@@ -338,6 +338,19 @@ internal static partial class DownloadsVerification
         await ResumeFailedAsync(client, web, () => Whole(Path.Combine(outDir, "dead.bin")), check);
 
         // --- DL-46: a busy site ---
+        // Every list from the add to the arrival, not only those that are waited for.
+        var seen = new List<string>();
+        using var watched = new CancellationTokenSource();
+        async Task WatchAsync()
+        {
+            while (!watched.IsCancellationRequested)
+            {
+                var all = await client.ListAllPagedAsync();
+                if (all is { Complete: true }) seen.Add(string.Join("+", all.Items.Where(i => i.Name == "busy.bin").Select(i => i.Status)));
+                await Task.Delay(60);
+            }
+        }
+        var watch = WatchAsync();
         await client.AddUriAsync(web.At("/busy/busy.bin"), new Dictionary<string, string> { ["dir"] = outDir, ["max-tries"] = "1" });
         DownloadItem[] BusyRows(DownloadItem[] all) => [.. all.Where(i => i.Name == "busy.bin")];
         var line = new DownloadRow();
@@ -351,8 +364,44 @@ internal static partial class DownloadsVerification
         web.Busy = false;
         bool came = await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "busy.bin"))), TimeSpan.FromSeconds(40));
         bool single = await WaitUntilAsync(async () => BusyRows(await Rows()) is [{ Status: "complete" }], TimeSpan.FromSeconds(10));
+        watched.Cancel();
+        await watch;
+        check(seen.Count > 20 && seen.All(s => !s.Contains('+') && s != "error"), $"DL-46 no list on the way shows it as failed or twice ({seen.Count} lists: {string.Join(", ", seen.Distinct())})");
         check(waits && askedAgain && came && single && line.StatusText.StartsWith("Waiting (", StringComparison.Ordinal) && line.StatusText.Contains("busy (503), tries again in ", StringComparison.Ordinal),
             $"DL-46 a site that is busy is asked again by itself and the file arrives in one row, without a click: \"{line.StatusText}\", {web.Gates("busy")} refusals (waits {waits}, again {askedAgain}, arrived {came}, one row {single})");
+
+        // A sign-in typed into the link is kept nowhere, so nobody asks again.
+        web.Busy = true;
+        await client.AddUriAsync(web.At("/busy/busy.bin").Replace("://", "://me:typed@", StringComparison.Ordinal), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "signed.bin", ["max-tries"] = "1" });
+        bool ended = await WaitUntilAsync(async () => (await Rows()).Any(i => i.Name == "signed.bin" && i.Status == "error"), TimeSpan.FromSeconds(20));
+        int asked = web.Gates("busy");
+        await Task.Delay(9000); // longer than the wait before a second try
+        check(ended && web.Gates("busy") == asked && (await Rows()).Count(i => i.Name == "signed.bin" && i.Status == "error") == 1, $"DL-46 a busy link with a typed sign-in stays failed and is not asked again by itself ({ended}, {web.Gates("busy") - asked} more requests)");
+        web.Busy = false;
+
+        // One that reaches the engine after its lists were read and before the service's is in the list all the same.
+        string between = null;
+        var (lateId, late) = await Look(web.At("/files/between.bin"));
+        client.SilentForVerification = method =>
+        {
+            if (method == "pathweft.jobs" && between == null)
+            {
+                between = "";
+                between = Task.Run(() => client.AddResolvedAsync(lateId, late.Links, outDir, subfolders: false, torBox: false)).GetAwaiter().GetResult().Gids.FirstOrDefault();
+            }
+            return false;
+        };
+        DownloadListResult meanwhile;
+        try { meanwhile = await client.ListAllPagedAsync(); } finally { client.SilentForVerification = null; }
+        check(!string.IsNullOrEmpty(between) && meanwhile is { Complete: true } && meanwhile.Items.Count(i => i.Gid == between) == 1, "DL-46 a download handed over between the two reads of the list is in it once");
+
+        // DL-47: what the service did not say is not called direct.
+        client.SilentForVerification = method => method == "pathweft.jobs";
+        DownloadSource untold;
+        try { untold = (await client.ListAllPagedAsync()).Items.First(i => i.Name == "busy.bin").From; } finally { client.SilentForVerification = null; }
+        var torrentSource = DownloadSource.Torrent with { TorBox = false };
+        check(untold is { TorBox: null, Tip: "127.0.0.1" } && !untold.Line("").StartsWith("Direct", StringComparison.Ordinal) && torrentSource.Tip == "Directly, as a torrent" && torrentSource.Line("magnet:?xt=urn:btih:00").StartsWith("Direct · ", StringComparison.Ordinal),
+            $"DL-47 without the service's answer only the site is named, and a torrent of the engine's own is direct: {untold}; {torrentSource.Tip}");
 
         // --- DL-14: TorBox ---
         var saved = client.ReadSettings();

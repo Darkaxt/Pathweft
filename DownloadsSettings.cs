@@ -9,6 +9,8 @@ internal sealed class DownloadsSettings
 {
     [JsonPropertyName("dir")] public string Dir { get; set; } = DefaultDir();
     [JsonPropertyName("max_concurrent")] public int MaxConcurrent { get; set; } = 5;
+    /// DL-48: above 0 it counts instead of the number: one more starts while all together are slower.
+    [JsonPropertyName("concurrent_below_kbps")] public int ConcurrentBelowKbps { get; set; }
     [JsonPropertyName("connections_per_server")] public int ConnectionsPerServer { get; set; } = 8;
     [JsonPropertyName("max_download_kbps")] public int MaxDownloadKbps { get; set; }
     [JsonPropertyName("max_upload_kbps")] public int MaxUploadKbps { get; set; }
@@ -52,6 +54,7 @@ internal sealed class DownloadsSettings
     {
         Dir = string.IsNullOrWhiteSpace(Dir) ? DefaultDir() : Dir;
         MaxConcurrent = Math.Clamp(MaxConcurrent, 1, 16);
+        ConcurrentBelowKbps = Math.Max(0, ConcurrentBelowKbps);
         ConnectionsPerServer = Math.Clamp(ConnectionsPerServer, 1, 16);
         MaxDownloadKbps = Math.Max(0, MaxDownloadKbps);
         MaxUploadKbps = Math.Max(0, MaxUploadKbps);

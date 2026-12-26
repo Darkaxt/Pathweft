@@ -10,6 +10,7 @@
 - **Settings, Lights** has levels for single programs, programs the warm screen pauses for, shortcuts, and Govee and Nanoleaf lights on the network.
 - **Downloads, Source column:** the site each file comes from, with +2 behind it when the file has two more addresses. The details of such a download have **Mirrors**: every site with its link and what it did.
 - **Busy sites are tried again by themselves.** A download whose site answers "busy" (503) or has a passing fault waits and says when it is asked again: after 2, 5 and 10 minutes, then every 15. Before, it failed and stayed at Error until you pressed Resume.
+- **At once**, in the row of buttons above the downloads, sets how many run together. By number, or by speed: one more starts while all of them together are slower than the speed you choose. Settings, Downloads has the same choice.
 - **TorBox or direct:** Source says TorBox for what TorBox fetches and the site for everything else, and Details says Through TorBox or Direct.
 - Never two programs on one light: the engine waits while OpenRGB runs, and Pathweft's own effects let go of a light before it starts to follow the screen. Of two Windows sessions of one user, one has the lights.
 - The engine never runs with administrator rights. When Pathweft itself runs as administrator, the switch says so and changes nothing.

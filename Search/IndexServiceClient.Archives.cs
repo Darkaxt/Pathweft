@@ -9,9 +9,9 @@ internal sealed record ArchiveWork(long Id, string Lease, string Path, ContentSt
 internal sealed record ArchiveScopeStatus(string Path, long Archives, long Pending, long Current, long Stale, long OnlineOnly, long Unavailable, long Entries, bool Paused, long Reconciled, string Error);
 internal sealed record ArchiveStatus(IReadOnlyList<ArchiveScopeStatus> Scopes, IReadOnlyDictionary<string, long> Outcomes, long StoreBytes, long Waiting);
 /// Where a search result inside an archive lies. Index counts the entries as they were listed; absent for a folder the
-/// archive only implies. Stored is the name in the archive, never a path on disk.
+/// archive only implies. Stored is the name in the archive, never a path on disk. Unstable: the archive changed while it was listed.
 internal sealed record ArchivedHit(long Id, string Path, string Stored, long? Index, string Algorithm, string Checksum, bool Local, IReadOnlyList<string> Flags,
-    long? ArchiveSize = null, DateTime? ArchiveModified = null);
+    long? ArchiveSize = null, DateTime? ArchiveModified = null, bool Unstable = false);
 
 // ARCS-01..08: archive contents, protocol 3 (docs/index-service/PROTOCOL.md "Version 3").
 internal sealed partial class IndexServiceClient
@@ -95,7 +95,7 @@ internal sealed partial class IndexServiceClient
             a.TryGetProperty("index", out var index) && index.ValueKind == JsonValueKind.Number ? index.GetInt64() : null,
             summed ? Str(sum, "algo") : null, summed ? Str(sum, "value") : null, Str(a, "zone") == "local",
             a.TryGetProperty("flags", out var flags) && flags.ValueKind == JsonValueKind.Array ? flags.EnumerateArray().Select(f => f.GetString()).ToArray() : [],
-            archiveSize, archiveModified);
+            archiveSize, archiveModified, a.TryGetProperty("unstable", out var unstable) && unstable.ValueKind == JsonValueKind.True);
     }
 
     static DateTime? TryFileTimeUtc(long fileTime)

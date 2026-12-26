@@ -319,6 +319,16 @@ public partial class MainWindow
         check(untouchedOk && fileRefused && folderRefused,
             $"ARCS-06: outer archive stamp allows untouched archive and refuses file and folder hits after a time change ({untouchedOk}, {fileRefused}, {folderRefused})");
 
+        // ARCS-06: a listing made while the archive was being written is of no version of it; an older service sends neither stamp nor mark
+        string Refusal(ArchiveHitSnapshot snapshot)
+        {
+            try { ArchiveHitSnapshot.RequireCurrent(stampedArchive, [snapshot]); return ""; }
+            catch (IOException ex) { return ex.Message; }
+        }
+        var bare = ArchiveHitSnapshot.From(hit) with { ArchiveSize = null, ArchiveModified = null, Unstable = false };
+        string unmarked = Refusal(bare), marked = Refusal(bare with { Unstable = true });
+        check(unmarked == "" && marked.Contains("Run the search again", StringComparison.Ordinal), $"ARCS-06: a hit marked unstable is refused, one without stamp and mark is compared by its member ({unmarked}; {marked})");
+
         // the pane opens no archive that holds one path twice, and says so
         opened = null; var twice = await SelectShown(found.First(x => x.Name == "twice.txt")); Left.OpenSelected();
         await ArchiveUntil(() => !string.IsNullOrEmpty(twice.Message) || opened != null, 15);

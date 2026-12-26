@@ -370,6 +370,8 @@ internal static partial class DownloadsVerification
                 catch (Exception ex) { Check(false, "The Control D checks stopped: " + ex); }
                 try { await RunDetailsAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check); }
                 catch (Exception ex) { Check(false, "The details checks stopped: " + ex); }
+                try { await RunAtOnceAsync(client, profile, fixturePort, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") ?? Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
+                catch (Exception ex) { Check(false, "The checks of how many run at once stopped: " + ex); }
                 try { await RunUnpackAsync(client, profile, dlDir, fixturePort, Check); }
                 catch (Exception ex) { Check(false, "The unpacking checks stopped: " + ex); }
                 try { await RunOptionsAsync(client, profile, Check); }
@@ -514,9 +516,9 @@ internal static partial class DownloadsVerification
                     if ((path is "/guarded.bin" or "/guarded.torrent") && ctx.Request.HttpMethod == "HEAD") { ctx.Response.ContentLength64 = path == "/guarded.bin" ? data128k.Length : linkedTorrent.Length; ctx.Response.Close(); return; }
                     if ((path is "/guarded.bin" or "/guarded.torrent") && !(ctx.Request.Headers["Cookie"] ?? "").Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
-                    if (path is "/slow.bin" or "/pane.bin")
+                    if (path is "/slow.bin" or "/pane.bin" || path.StartsWith("/atonce/", StringComparison.Ordinal))
                     {
-                        long total = data128k.Length * (path == "/pane.bin" ? 12L : 4L), from = 0;
+                        long total = data128k.Length * (path == "/pane.bin" ? 12L : path == "/slow.bin" ? 4L : 80L), from = 0;
                         // A resumed download asks for the rest.
                         if (ctx.Request.Headers["Range"] is { } range && range.StartsWith("bytes=", StringComparison.Ordinal)
                             && long.TryParse(range["bytes=".Length..].Split('-')[0], out from) && from > 0 && from < total)

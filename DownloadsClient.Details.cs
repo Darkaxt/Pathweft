@@ -35,14 +35,14 @@ internal sealed partial class DownloadsClient
     {
         if (IsJob(gid))
         {
-            var job = (await ReadJobsAsync(cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+            var job = (await ReadJobsAsync([], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
             if (job == null) return null;
             return new DownloadStatusDetail(job.Gid, job.Name, job.Status, job.Dir, job.TotalLength, job.CompletedLength, 0,
                 job.DownloadSpeed, job.UploadSpeed, 0, job.ErrorCode, job.ErrorMessage, false, "", 0, 0, 0, "", 0, false, "", "");
         }
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         if (r is not { ValueKind: JsonValueKind.Object } el) return null;
-        var item = ParseItem(el, ReadModules());
+        var item = await GoesOnAsync(ParseItem(el, ReadModules()), cancel);
         string bitfield = Str(el, "bitfield") ?? "";
         long pieceLength = ParseLong(el, "pieceLength");
         int numPieces = (int)ParseLong(el, "numPieces");
@@ -216,7 +216,7 @@ internal sealed partial class DownloadsClient
         if (!needsRestart)
             return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
 
-        var before = await TellStatusAsync(gid, cancel);
+        var before = await EngineStatusAsync(gid, cancel);
         if (before == null) return false;
         bool pauseSent = false;
         try
@@ -249,7 +249,7 @@ internal sealed partial class DownloadsClient
             try
             {
                 if (await UnpauseAsync(gid, CancellationToken.None) != null) return true;
-                if ((await TellStatusAsync(gid, CancellationToken.None))?.Status is null or "waiting" or "complete" or "error" or "removed") return false;
+                if ((await EngineStatusAsync(gid, CancellationToken.None))?.Status is null or "waiting" or "complete" or "error" or "removed") return false;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
             await Task.Delay(250);
@@ -269,7 +269,7 @@ internal sealed partial class DownloadsClient
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
         {
-            var now = await TellStatusAsync(gid, cancel);
+            var now = await EngineStatusAsync(gid, cancel);
             if (now is { Status: "paused", Stopping: false }) return true;
             if (now == null || now.Status is "complete" or "error" or "removed") return false;
             await Task.Delay(150, cancel);

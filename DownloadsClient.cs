@@ -486,14 +486,9 @@ internal sealed partial class DownloadsClient
         await PageMethod("aria2.tellWaiting");
         await PageMethod("aria2.tellStopped");
         // DL-13, DL-14: files waiting for their link or for TorBox, and what the engine's rows came from.
-        var (jobs, notes, sources, replaced, jobsError) = await ReadJobsAsync(cancel);
-        if (jobsError != null) { complete = false; error ??= jobsError; }
-        list.RemoveAll(i => replaced.Contains(i.Gid)); // the engine still lets go of it; its successor is in the list
-        for (int i = 0; i < list.Count; i++)
-            if (list[i].ModuleNote.Length == 0 && notes.TryGetValue(list[i].Gid, out string note)) list[i] = list[i] with { ModuleNote = note };
-        for (int i = 0; i < list.Count; i++)
-            if (sources.TryGetValue(list[i].Gid, out var from)) list[i] = list[i] with { From = from };
-        list.AddRange(jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
+        var known = await ReadJobsAsync([.. list.Where(i => i.Status == "error").Select(i => i.Gid)], cancel);
+        if (known.Error != null) { complete = false; error ??= known.Error; }
+        list = await OneListAsync(list, known, modules, cancel);
         if (complete) Blocks.Mark(list);
         return new DownloadListResult(list, complete, error);
     }
@@ -501,9 +496,12 @@ internal sealed partial class DownloadsClient
     internal async Task<List<DownloadItem>> ListAllAsync(CancellationToken cancel = default, bool allowRestart = true) =>
         (await ListAllPagedAsync(cancel, allowRestart))?.Items;
 
-    internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default)
+    internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default) => await GoesOnAsync(await EngineStatusAsync(gid, cancel), cancel);
+
+    /// The engine's own word, for the steps that wait until a download has stopped.
+    async Task<DownloadItem> EngineStatusAsync(string gid, CancellationToken cancel = default)
     {
-        if (IsJob(gid)) return (await ReadJobsAsync(cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
+        if (IsJob(gid)) return (await ReadJobsAsync([], cancel)).Jobs.FirstOrDefault(j => j.Gid == gid);
         var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
     }
