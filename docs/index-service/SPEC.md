@@ -499,9 +499,15 @@ three formats store a checksum and a time for nearly every file.
 - For searching, listings are read from the database when a query asks for
   archives and kept by the cache of IDX-26. A query with `hide` reads none, and
   none is loaded at start (owner, 2026-12-26; before, all entries were in memory).
-- Measured with a million entries of real zip files: 107 bytes per entry on disk;
-  in memory 84 after listing them one by one and 71 after a restart, implied
-  folders included.
+- For searching, each listing also has an image on disk: its lowercase names, and
+  apart from them everything else a search reads, both compressed. It is made
+  after the listing is committed, and in the background for listings without one.
+  A missing or damaged image is replaced by the packed entries, never by a
+  missing result; an archive whose packed entries are damaged is listed again.
+- A search limited to a folder or an archive keeps the listings it reads in the
+  cache; a search of everything keeps none.
+- Measured with a million entries of real zip files: 107 bytes per entry on disk
+  for the packed entries.
 - *Accept:* restart test with the same answers before and after; `archive_status`
   shows entries, bytes on disk and memory; ACL inspected on the installed service.
 

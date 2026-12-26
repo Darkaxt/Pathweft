@@ -1,32 +1,109 @@
-//! The entries of every listing as one more name store, which queries search.
+//! What a search in archives holds in memory (SPEC IDX-25, IDX-26): the list of
+//! archives, where the name index has each, and the listings in use. Listings
+//! are read from the database and go again when nobody asks for them.
 
 use super::entries::{Item, Sum};
 use crate::content::same;
-use pathweft_index::protocol::Stamp;
-use pathweft_index::query::{self, entry, Access, ArchiveDetails, ArchiveInfo, ArchiveView, Outcome, StoreRef, Unknown, ARCHIVE_SLOT};
+use pathweft_index::query::{self, entry, Access, ArchiveInfo, ArchiveSource, ArchiveView, Outcome, StoreRef, Unknown};
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Folders deeper than this, or more implied ones than this per archive, are
 /// not split further: the rest of the path becomes the entry's name.
 const MAX_DEPTH: usize = 200;
 const MAX_IMPLIED: usize = 200_000;
 
+/// A listing stays this long after the last search that was limited to it, and
+/// the list of archives after the last search in archives.
+pub(super) const EXPIRY: Duration = Duration::from_secs(600);
+/// All cached listings together; past it the one unused longest goes first.
+pub(super) const LIMIT: u64 = 64 << 20;
+
 /// Where the name index has an archive: its store's slot and record.
 pub(super) type Place = (usize, u32);
 
+struct Held {
+    store: Arc<Store>,
+    bytes: u64,
+    used: Instant,
+}
+
+/// The listings of branches that searches are limited to.
+pub(super) struct Cache {
+    held: HashMap<i64, Held>,
+    pub(super) bytes: u64,
+    limit: u64,
+}
+
+impl Cache {
+    pub(super) fn new(limit: u64) -> Cache {
+        Cache { held: HashMap::new(), bytes: 0, limit }
+    }
+
+    pub(super) fn limit(&self) -> u64 {
+        self.limit
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_limit(&mut self, limit: u64) {
+        self.limit = limit;
+    }
+
+    /// `now` for a search limited to the branch: only that keeps it longer.
+    pub(super) fn get(&mut self, id: i64, now: Option<Instant>) -> Option<Arc<Store>> {
+        let h = self.held.get_mut(&id)?;
+        h.used = now.unwrap_or(h.used);
+        Some(h.store.clone())
+    }
+
+    /// A listing larger than the limit is not kept: it is read each time.
+    pub(super) fn put(&mut self, id: i64, store: &Arc<Store>, now: Instant) {
+        let bytes = store.memory_bytes();
+        self.remove(id);
+        if bytes > self.limit {
+            return;
+        }
+        while self.bytes + bytes > self.limit {
+            let Some(oldest) = self.held.iter().min_by_key(|(_, h)| h.used).map(|(id, _)| *id) else { break };
+            self.remove(oldest);
+        }
+        self.bytes += bytes;
+        self.held.insert(id, Held { store: store.clone(), bytes, used: now });
+    }
+
+    pub(super) fn remove(&mut self, id: i64) {
+        if let Some(h) = self.held.remove(&id) {
+            self.bytes -= h.bytes;
+        }
+    }
+
+    pub(super) fn expire(&mut self, now: Instant) {
+        self.held.retain(|_, h| now.duration_since(h.used) < EXPIRY);
+        self.bytes = self.held.values().map(|h| h.bytes).sum();
+        if self.held.is_empty() {
+            self.held = HashMap::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds(&self, id: i64) -> bool {
+        self.held.contains_key(&id)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.held.len()
+    }
+}
+
 pub struct Mem {
-    pub(super) store: Arc<RwLock<Store>>,
-    list: Vec<Option<ArchiveInfo>>,
-    /// Archive id -> position in `list`.
-    at: HashMap<i64, u32>,
-    /// Keys of each archive's records, parents before children.
-    keys: HashMap<i64, Vec<u32>>,
-    /// Keys of removed records, and the next new one. Keys are indices.
-    free: Vec<u32>,
-    pub(super) next: u32,
+    /// Archives with entries, by id; none while nobody searches in archives.
+    pub(super) list: Option<Vec<ArchiveInfo>>,
+    pub(super) used: Mutex<Instant>,
+    /// Also reached without `mem` by a search, which holds it already.
+    cache: Arc<Mutex<Cache>>,
     /// Set by each reconcile; an archive without a place does not answer.
     pub(super) places: HashMap<i64, Place>,
     /// A search found an archive not at its place: time to reconcile.
@@ -34,123 +111,68 @@ pub struct Mem {
 }
 
 impl Mem {
-    pub(super) fn new() -> Mem {
-        Mem { store: Arc::new(RwLock::new(Store::new(0, "", 1))), list: Vec::new(), at: HashMap::new(), keys: HashMap::new(), free: Vec::new(), next: 1, places: HashMap::new(), misplaced: AtomicBool::new(false) }
+    pub(super) fn new(cache: Arc<Mutex<Cache>>) -> Mem {
+        Mem { list: None, used: Mutex::new(Instant::now()), cache, places: HashMap::new(), misplaced: AtomicBool::new(false) }
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        super::lock(&self.cache)
     }
 
     pub(super) fn remove(&mut self, id: i64) {
-        let mut s = self.store.write().unwrap();
-        // Children first: a removed folder keeps what its children still count.
-        for k in self.keys.remove(&id).unwrap_or_default().into_iter().rev() {
-            s.set(k, None);
-            self.free.push(k);
-        }
-        if let Some(at) = self.at.remove(&id) {
-            self.list[at as usize] = None;
+        self.cache().remove(id);
+        if let Some(l) = &mut self.list {
+            if let Ok(i) = l.binary_search_by_key(&id, |a| a.id) {
+                l.remove(i);
+            }
         }
     }
 
-    pub(super) fn insert(&mut self, id: i64, path: &str, read: Option<Stamp>, items: &[Item]) {
+    /// The archive has a new listing; none when `info` is none.
+    pub(super) fn listed(&mut self, id: i64, info: Option<ArchiveInfo>) {
         self.remove(id);
-        if items.is_empty() {
-            return;
+        if let (Some(l), Some(a)) = (&mut self.list, info) {
+            let i = l.partition_point(|x| x.id < id);
+            l.insert(i, a);
         }
-        let at = self.list.iter().position(Option::is_none).filter(|_| self.at.len() < self.list.len()).unwrap_or(self.list.len()) as u32;
-        let mut s = self.store.write().unwrap();
-        let (free, next) = (&mut self.free, &mut self.next);
-        let mut keys: Vec<u32> = Vec::with_capacity(items.len() + 1);
-        let mut add = |s: &mut Store, parent: u32, name: &str, size: u64, mtime: u64, ctime: u64, attrs: u32| {
-            let k = free.pop().unwrap_or_else(|| {
-                *next += 1;
-                *next - 1
-            });
-            s.set(k, Some(&Entry { parent, name: name.to_string(), size, mtime, ctime, attrs, sec: at }));
-            debug_assert_eq!(s.index_of(k), Some(k));
-            keys.push(k);
-            k
-        };
-        let rec = add(&mut s, 0, path, 0, 0, 0, ATTR_DIRECTORY);
-        // Folders made so far: (parent, name) -> key.
-        let mut folders: HashMap<(u32, &str), u32> = HashMap::new();
-        let mut implied: HashSet<u32> = HashSet::new();
-        for (n, i) in items.iter().enumerate() {
-            let (mut parent, mut rest) = (rec, i.path.as_str());
-            let mut depth = 0;
-            while let Some((dir, below)) = rest.split_once('\\') {
-                let k = match folders.get(&(parent, dir)) {
-                    Some(&k) => k,
-                    None if depth >= MAX_DEPTH || implied.len() >= MAX_IMPLIED => break,
-                    None => {
-                        let k = add(&mut s, parent, dir, 0, 0, 0, ATTR_DIRECTORY | entry::IMPLIED);
-                        folders.insert((parent, dir), k);
-                        implied.insert(k);
-                        k
-                    }
-                };
-                (parent, rest, depth) = (k, below, depth + 1);
-            }
-            let mtime = if i.flags & entry::LOCAL != 0 { query::local_to_utc(i.modified) } else { i.modified };
-            let (mut attrs, mut ctime) = (i.flags, n as u64);
-            if let Sum::Crc(c) = i.sum {
-                attrs |= entry::CRC;
-                ctime |= (c as u64) << 32;
-            }
-            if i.folder {
-                attrs |= ATTR_DIRECTORY;
-                // The archive lists a folder that an earlier entry implied.
-                if let Some(&k) = folders.get(&(parent, rest)).filter(|&&k| implied.contains(&k)) {
-                    implied.remove(&k);
-                    s.set(k, Some(&Entry { parent, name: rest.to_string(), size: 0, mtime, ctime, attrs, sec: at }));
-                    continue;
-                }
-            }
-            let k = add(&mut s, parent, rest, i.size, mtime, ctime, attrs);
-            if i.folder {
-                folders.entry((parent, rest)).or_insert(k);
-            }
-        }
-        drop(s);
-        let info = Some(ArchiveInfo { id, path: path.to_string(), read, rec }); // a key is also its record
-        if at as usize == self.list.len() {
-            self.list.push(info);
-        } else {
-            self.list[at as usize] = info;
-        }
-        self.at.insert(id, at);
-        self.keys.insert(id, keys);
     }
 
     pub(super) fn rename(&mut self, id: i64, path: &str) {
-        let Some(&at) = self.at.get(&id) else { return };
-        let Some(a) = &mut self.list[at as usize] else { return };
-        a.path = path.to_string();
-        self.store.write().unwrap().set(a.rec, Some(&Entry { parent: 0, name: path.to_string(), size: 0, mtime: 0, ctime: 0, attrs: ATTR_DIRECTORY, sec: at }));
-    }
-
-    pub(super) fn compact(&mut self) {
-        let mut s = self.store.write().unwrap();
-        if s.needs_compaction() {
-            let (arena, offsets) = s.compacted();
-            s.install_compacted(arena, offsets);
+        self.cache().remove(id); // it names its archive
+        if let Some(l) = &mut self.list {
+            if let Ok(i) = l.binary_search_by_key(&id, |a| a.id) {
+                l[i].path = path.to_string();
+            }
         }
     }
 
-    pub(super) fn memory_bytes(&self) -> u64 {
-        let keys: usize = self.keys.values().map(|k| k.capacity() * 4 + 48).sum();
-        self.store.read().unwrap().memory_bytes() + (keys + self.free.capacity() * 4 + self.list.capacity() * std::mem::size_of::<Option<ArchiveInfo>>()) as u64
+    /// Lets go of what nobody asked for lately.
+    pub(super) fn expire(&mut self, now: Instant) {
+        self.cache().expire(now);
+        if now.duration_since(*super::lock(&self.used)) >= EXPIRY {
+            self.list = None;
+        }
     }
 
-    /// The store as this caller may search it, or the security IDs whose
+    /// Bytes of the cached listings, and of everything held for searches.
+    pub(super) fn memory_bytes(&self) -> (u64, u64) {
+        let list = self.list.as_ref().map_or(0, |l| l.capacity() * std::mem::size_of::<ArchiveInfo>() + l.iter().map(|a| a.path.capacity()).sum::<usize>());
+        let places = self.places.capacity() * (std::mem::size_of::<(i64, Place)>() + 1);
+        let cached = self.cache().bytes;
+        (cached, cached + (list + places) as u64)
+    }
+
+    /// The archives as this caller may search them, or the security IDs whose
     /// verdict is missing. An archive answers only while the name index has
     /// it at its path and the caller may read the file.
-    pub fn view<'a>(&'a self, refs: &[StoreRef], access: &dyn Access, details: &'a dyn ArchiveDetails) -> Outcome<ArchiveView<'a>> {
-        let mut allowed = vec![false; self.list.len()];
+    pub fn view<'a>(&'a self, refs: &[StoreRef], access: &dyn Access, source: &'a dyn ArchiveSource) -> Outcome<ArchiveView<'a>> {
+        let list = self.list.as_deref().unwrap_or_default();
+        let mut allowed = vec![false; list.len()];
         let mut unknown: HashMap<(usize, u32), u32> = HashMap::new();
         let mut full = String::new();
         for sr in refs {
             let st = sr.store.read().unwrap();
-            for (i, a) in self.list.iter().enumerate() {
-                let Some(a) = a else { continue };
+            for (i, a) in list.iter().enumerate() {
                 let Some(&(_, r)) = self.places.get(&a.id).filter(|p| p.0 == sr.slot) else { continue };
                 let rec = st.get(r).filter(|x| !x.is_dir() && st.full_path(r, &mut full) && same(&full, &a.path));
                 let Some(rec) = rec else {
@@ -168,6 +190,58 @@ impl Mem {
         if !unknown.is_empty() {
             return Outcome::NeedAccess(unknown.into_iter().map(|((slot, sec), dir)| Unknown { slot, sec, dir }).collect());
         }
-        Outcome::Done(ArchiveView { store: StoreRef { slot: ARCHIVE_SLOT, store: self.store.clone() }, list: &self.list, allowed, details })
+        Outcome::Done(ArchiveView { list, allowed, source })
     }
+}
+
+/// The entries of a listing as a store: record 1 is the archive at `path`.
+pub(super) fn build(path: &str, items: &[Item]) -> Store {
+    let mut s = Store::with_capacity(0, "", items.len() + 2, items.len() + 2);
+    let mut next = 1;
+    let mut add = |s: &mut Store, parent: u32, name: &str, size: u64, mtime: u64, ctime: u64, attrs: u32| {
+        s.set(next, Some(&Entry { parent, name: name.to_string(), size, mtime, ctime, attrs, sec: 0 }));
+        next += 1;
+        next - 1
+    };
+    let rec = add(&mut s, 0, path, 0, 0, 0, ATTR_DIRECTORY);
+    // Folders made so far: (parent, name) -> key.
+    let mut folders: HashMap<(u32, &str), u32> = HashMap::new();
+    let mut implied: HashSet<u32> = HashSet::new();
+    for (n, i) in items.iter().enumerate() {
+        let (mut parent, mut rest) = (rec, i.path.as_str());
+        let mut depth = 0;
+        while let Some((dir, below)) = rest.split_once('\\') {
+            let k = match folders.get(&(parent, dir)) {
+                Some(&k) => k,
+                None if depth >= MAX_DEPTH || implied.len() >= MAX_IMPLIED => break,
+                None => {
+                    let k = add(&mut s, parent, dir, 0, 0, 0, ATTR_DIRECTORY | entry::IMPLIED);
+                    folders.insert((parent, dir), k);
+                    implied.insert(k);
+                    k
+                }
+            };
+            (parent, rest, depth) = (k, below, depth + 1);
+        }
+        let mtime = if i.flags & entry::LOCAL != 0 { query::local_to_utc(i.modified) } else { i.modified };
+        let (mut attrs, mut ctime) = (i.flags, n as u64);
+        if let Sum::Crc(c) = i.sum {
+            attrs |= entry::CRC;
+            ctime |= (c as u64) << 32;
+        }
+        if i.folder {
+            attrs |= ATTR_DIRECTORY;
+            // The archive lists a folder that an earlier entry implied.
+            if let Some(&k) = folders.get(&(parent, rest)).filter(|&&k| implied.contains(&k)) {
+                implied.remove(&k);
+                s.set(k, Some(&Entry { parent, name: rest.to_string(), size: 0, mtime, ctime, attrs, sec: 0 }));
+                continue;
+            }
+        }
+        let k = add(&mut s, parent, rest, i.size, mtime, ctime, attrs);
+        if i.folder {
+            folders.entry((parent, rest)).or_insert(k);
+        }
+    }
+    s
 }

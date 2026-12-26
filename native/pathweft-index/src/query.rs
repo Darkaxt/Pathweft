@@ -16,8 +16,8 @@ use std::sync::{Arc, RwLock};
 mod archives;
 mod dates;
 
-use archives::{archive_page, resolve_archives, uses_sums};
-pub use archives::{entry, ArchiveDetail, ArchiveDetails, ArchiveInfo, ArchiveView, ARCHIVE_SLOT};
+use archives::{archive_page, find_sums, uses_sums};
+pub use archives::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, ArchiveView, ARCHIVE_SLOT};
 use dates::{local_midnight, local_today, parse_date};
 pub use dates::{civil_from_days, days_from_civil, local_to_utc};
 
@@ -88,7 +88,7 @@ struct Mods {
     folders: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Matcher {
     Sub(Vec<u8>),
     Glob(Vec<u8>),
@@ -97,7 +97,7 @@ pub enum Matcher {
     Regex(regex::Regex),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Text {
     pub on_path: bool,
     pub case: bool,
@@ -112,7 +112,7 @@ pub struct SizeRange {
     pub hi: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Node {
     All,
     Never,
@@ -144,10 +144,10 @@ pub enum Node {
     Crc(u32),
     /// `blake2sp:` before resolution.
     Blake(String),
-    /// Entries of these archives (positions in the list).
-    InArchives(HashSet<u32>),
-    /// Archive entries by (position in the list, entry number).
-    Entries(HashSet<(u32, u32)>),
+    /// Archive entries by archive id and entry number.
+    Entries(HashMap<i64, HashSet<u32>>),
+    /// `Entries` within one archive.
+    Numbers(HashSet<u32>),
 }
 
 const FUNCTIONS: &str = "path:, nopath:, case:, nocase:, ww:, noww:, wfn:, nowfn:, regex:, noregex:, file:, folder:, ext:, size:, dm:, dc:, parent:, content:, magic:, mismatch:, crc32:, blake2sp:";
@@ -742,11 +742,10 @@ fn eval(n: &Node, c: &mut Cand) -> bool {
             t != 0 && t >= *lo && t < *hi
         }
         Node::Children { slot, rec } => c.slot == *slot && c.rec.parent == *rec && c.r != *rec,
-        Node::Parent(_) | Node::Content(_) | Node::Blake(_) => false, // replaced during resolution
+        Node::Parent(_) | Node::Content(_) | Node::Blake(_) | Node::Entries(_) => false, // replaced during resolution
         // Files outside archives have no stored checksum.
         Node::Crc(v) => c.slot == ARCHIVE_SLOT && c.rec.attrs & entry::CRC != 0 && (c.rec.ctime >> 32) as u32 == *v,
-        Node::InArchives(set) => c.slot == ARCHIVE_SLOT && set.contains(&c.rec.sec),
-        Node::Entries(set) => c.slot == ARCHIVE_SLOT && c.rec.attrs & entry::IMPLIED == 0 && set.contains(&(c.rec.sec, c.rec.ctime as u32)),
+        Node::Numbers(set) => c.slot == ARCHIVE_SLOT && c.rec.attrs & entry::IMPLIED == 0 && set.contains(&(c.rec.ctime as u32)),
         Node::InSet(set) => set.contains(&(c.slot, c.r)),
         Node::Text(t) => {
             if t.on_path {
@@ -1019,13 +1018,15 @@ struct Top {
     num: u64,
     text: String,
     slot: u32,
+    /// In the archives' slot: position of the archive in the view's list.
+    at: u32,
     r: u32,
     desc: bool,
 }
 
 impl Top {
-    fn key_cmp(&self, num: u64, text: &str, slot: u32, r: u32) -> Ordering {
-        let c = (self.num, self.text.as_str(), self.slot, self.r).cmp(&(num, text, slot, r));
+    fn key_cmp(&self, num: u64, text: &str, slot: u32, at: u32, r: u32) -> Ordering {
+        let c = (self.num, self.text.as_str(), self.slot, self.at, self.r).cmp(&(num, text, slot, at, r));
         if self.desc { c.reverse() } else { c }
     }
 }
@@ -1043,7 +1044,7 @@ impl PartialOrd for Top {
 impl Ord for Top {
     /// "Greater" is worse, so the max-heap keeps the worst kept entry on top.
     fn cmp(&self, o: &Self) -> Ordering {
-        self.key_cmp(o.num, &o.text, o.slot, o.r)
+        self.key_cmp(o.num, &o.text, o.slot, o.at, o.r)
     }
 }
 
@@ -1051,6 +1052,12 @@ struct Worker {
     total: u64,
     heap: BinaryHeap<Top>,
     unknown: HashMap<(usize, u32), u32>,
+}
+
+impl Worker {
+    fn new() -> Worker {
+        Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() }
+    }
 }
 
 fn fold_into(out: &mut String, s: &str) {
@@ -1174,13 +1181,14 @@ fn scope(n: &Node) -> Scope {
 }
 
 /// What one query does with each candidate record.
+#[derive(Clone, Copy)]
 struct Exec<'a> {
     node: &'a Node,
     access: &'a dyn Access,
     readable_only: bool,
     visible_only: bool,
-    /// For the archive store: which archives the caller may read.
-    archives: Option<&'a [bool]>,
+    /// The store is the listing of the archive at this position.
+    archive: Option<u32>,
     keep: usize,
     sort: SortKey,
     desc: bool,
@@ -1191,11 +1199,9 @@ impl Exec<'_> {
     /// when it is live, matches and the caller may see it.
     fn consider(&self, w: &mut Worker, scratch: &mut String, st: &Store, slot: usize, r: u32) {
         let Some(rec) = st.get(r) else { return };
-        if let Some(allowed) = self.archives {
-            // An archive itself is a hit of the file stores, not of this one.
-            if rec.parent == st.root || !allowed.get(rec.sec as usize).copied().unwrap_or(false) {
-                return;
-            }
+        // An archive itself is a hit of the file stores, not of its listing.
+        if self.archive.is_some() && rec.parent == st.root {
+            return;
         }
         let mut c = Cand { st, slot, r, rec, name: st.name(r), path: None };
         if !eval(self.node, &mut c) {
@@ -1242,15 +1248,15 @@ impl Exec<'_> {
                 (0, scratch.as_str())
             }
             SortKey::Size => (rec.size, ""),
-            SortKey::Created => (if self.archives.is_some() { 0 } else { rec.ctime }, ""),
+            SortKey::Created => (if self.archive.is_some() { 0 } else { rec.ctime }, ""),
             SortKey::Modified => (rec.mtime, ""),
         };
-        let slot = slot as u32;
+        let (slot, at) = (slot as u32, self.archive.unwrap_or(0));
         if w.heap.len() < self.keep {
-            w.heap.push(Top { num, text: text.to_string(), slot, r, desc: self.desc });
-        } else if w.heap.peek().unwrap().key_cmp(num, text, slot, r) == Ordering::Greater {
+            w.heap.push(Top { num, text: text.to_string(), slot, at, r, desc: self.desc });
+        } else if w.heap.peek().unwrap().key_cmp(num, text, slot, at, r) == Ordering::Greater {
             w.heap.pop();
-            w.heap.push(Top { num, text: text.to_string(), slot, r, desc: self.desc });
+            w.heap.push(Top { num, text: text.to_string(), slot, at, r, desc: self.desc });
         }
     }
 
@@ -1280,7 +1286,7 @@ impl Exec<'_> {
             let handles: Vec<_> = (0..threads)
                 .map(|_| {
                     scope.spawn(move || {
-                        let mut w = Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() };
+                        let mut w = Worker::new();
                         let mut scratch = String::new();
                         loop {
                             let j = next.fetch_add(1, AtomicOrdering::Relaxed);
@@ -1308,7 +1314,7 @@ impl Exec<'_> {
         for &(slot, r) in set {
             by_slot.entry(slot).or_default().push(r);
         }
-        let mut w = Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() };
+        let mut w = Worker::new();
         let mut scratch = String::new();
         for sr in stores {
             let Some(list) = by_slot.get_mut(&sr.slot) else { continue };
@@ -1339,7 +1345,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
 }
 
 /// `query`, also looking inside archives when the request asks for it (SPEC
-/// IDX-24). With `archives: hide` the archive store is not touched.
+/// IDX-24). With `archives: hide` no listing is touched.
 pub fn query_with(
     stores: &[StoreRef],
     req: &QueryRequest,
@@ -1358,7 +1364,7 @@ pub fn query_with(
     let inside = match archives {
         Some(v) => {
             let mut n = compile(req)?;
-            resolve_archives(&mut n, v)?;
+            find_sums(&mut n, v.source)?;
             simplify(n)
         }
         None => Node::Never,
@@ -1384,19 +1390,15 @@ pub fn query_with(
         return Err(format!("offset is limited to {MAX_OFFSET}"));
     }
     let keep = if count == 0 { 0 } else { req.offset as usize + count };
-    let exec = Exec { node: &node, access, readable_only, visible_only: req.visible_only, archives: None, keep, sort: req.sort, desc: req.descending };
+    let exec = Exec { node: &node, access, readable_only, visible_only: req.visible_only, archive: None, keep, sort: req.sort, desc: req.descending };
     let mut workers = match scope(&node) {
         Scope::Any => exec.scan(stores, None),
         Scope::Slots(slots) => exec.scan(stores, Some(&slots)),
         Scope::Records(set) => exec.records(stores, &set),
     };
     if let (Some(v), false) = (archives, matches!(inside, Node::Never)) {
-        let exec = Exec { node: &inside, access, readable_only: false, visible_only: false, archives: Some(&v.allowed), keep, sort: req.sort, desc: req.descending };
-        let store = std::slice::from_ref(&v.store);
-        workers.extend(match scope(&inside) {
-            Scope::Records(set) => exec.records(store, &set),
-            _ => exec.scan(store, None),
-        });
+        let exec = Exec { node: &inside, access, readable_only: false, visible_only: false, archive: Some(0), keep, sort: req.sort, desc: req.descending };
+        workers.extend(exec.archives(v)?);
     }
     let node = &node;
 
@@ -1441,7 +1443,7 @@ pub fn query_with(
         }
     }
     if let Some(v) = archives {
-        archive_page(&page, v, &inside, &mut hits);
+        archive_page(&page, v, &inside, &mut hits)?;
     }
     let mut hits: Vec<Hit> = hits.into_iter().flatten().collect();
     if let (Some(c), true) = (content, readable_only && req.locations > 0) {

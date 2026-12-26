@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 memchr = "2"
+# Archive listings on disk (SPEC IDX-26).
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 # The content index store (daemon only); FTS5 is enabled in the bundled build.
 rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
 

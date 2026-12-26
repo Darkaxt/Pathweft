@@ -229,3 +229,35 @@ was in that cache. "In memory" is the present search on the same data.
 
 Not measured: searches in full paths and regular expressions, searches while
 changes are merged in, the database after weeks of rewriting, a slow disk.
+
+## Archive listings read on demand (IS23, 2026-12-26)
+
+A private console instance of the release build, with the four local NTFS volumes
+(12 million names) and a copy of the archive index (69,000 listings), beside the
+installed release before it, which holds all listings in memory.
+
+| Private memory of the instance | MB |
+| --- | --- |
+| After loading, before any search in archives | 759 |
+| After 84 searches of everything, archives included | 819 |
+| Cache full (64 MB) | 865 to 877 |
+| Ten minutes after the last search | 769 |
+| Of that, names of files and folders (until IS24) | 752 |
+
+- What is neither names nor listings: about 18 MB, against about 104 MB in the
+  installed service. The changes: SQLite's page caches are emptied every minute,
+  and so is free memory the heap holds on to. Not separated: how much each saves,
+  and what folder roots and days of running add; the instance ran 25 minutes
+  without folder roots.
+- Making the search images of all 69,000 listings took 8.9 s in the background,
+  once. Before, every start read all listings into memory for 25 s. The archive
+  database grew to 684 MB, images included.
+- 14 searches, in archives only and with files, limited to the same volumes: the
+  totals are equal, except a search by size that includes files still being
+  written, whose size the installed service had read earlier. Hits with equal
+  names can come in another order: by archive now, by order of loading before.
+- Searching all archives: 63 to 235 ms, before 60 to 304 ms. Simple names take the
+  same time; what no name can rule out (sizes, dates, `!e`) takes 150 to 200 ms
+  instead of 60 to 75.
+- Searching one folder: 78 to 114 ms the first time and 26 to 40 ms from the cache,
+  before 68 to 84 ms.
