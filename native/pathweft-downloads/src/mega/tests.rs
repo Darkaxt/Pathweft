@@ -362,7 +362,7 @@ async fn the_address_comes_alone_or_in_a_list_of_one() {
     let error = api::address(&parts, &a_file(None)).await.unwrap_err();
     assert!(matches!(&error, MegaError::Other(text) if !text.contains("example")));
     let limited = says(json!({ "s": 5, "e": -17 }));
-    assert_eq!(api::address(&limited, &a_file(None)).await, Err(MegaError::Limit { seconds: 1800 }));
+    assert_eq!(api::address(&limited, &a_file(None)).await, Err(MegaError::Limit { seconds: 3600 }));
 }
 
 #[tokio::test]
