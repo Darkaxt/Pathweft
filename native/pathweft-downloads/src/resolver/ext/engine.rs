@@ -947,6 +947,7 @@ pub fn parse_listing(v: Json) -> Result<Listing, Refusal> {
                     .filter_map(|s| s.as_str().map(str::to_string))
                     .collect(),
                 gone: o.get("gone").and_then(Json::as_bool).unwrap_or(false),
+                key: None,
             })
         })
         .collect();
@@ -988,5 +989,5 @@ pub fn parse_direct(v: Json) -> Result<Direct, Refusal> {
         .collect();
     let connections = obj.get("connections").and_then(Json::as_u64).map(|n| n.min(255) as u8);
     let name = obj.get("name").and_then(Json::as_str).map(str::to_string);
-    Ok(Direct { url, headers, connections, name })
+    Ok(Direct { url, headers, connections, name, size: None })
 }

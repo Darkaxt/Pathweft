@@ -156,6 +156,7 @@ impl SequentialDownloader {
                 // cannot preserve the redirect/metadata path established by
                 // an explicit HEAD request.
                 && !options.use_head
+                && !options.pathweft_encrypted
                 && !uri.starts_with("https://")
                 && !self.request_policy.has_custom_headers()
                 && self.cookie_helper.build_cookie_header(uri).is_none()

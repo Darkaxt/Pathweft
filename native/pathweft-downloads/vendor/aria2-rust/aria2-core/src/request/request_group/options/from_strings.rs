@@ -412,6 +412,10 @@ impl DownloadOptions {
                 .get("no-want-digest-header")
                 .map(|v| v == "true")
                 .unwrap_or(false),
+            pathweft_encrypted: options
+                .get("pathweft-encrypted")
+                .map(|v| v == "true")
+                .unwrap_or(false),
             check_certificate: options
                 .get("check-certificate")
                 .map(|v| v != "false")

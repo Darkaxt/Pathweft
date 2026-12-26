@@ -185,6 +185,10 @@ impl super::RequestGroup {
     /// Sets completed_length equal to total_length (mirrors C++ behavior
     /// where the download is considered 100% done).
     pub fn complete(&mut self) -> Result<()> {
+        // Pathweft HOST-17: an encrypted file is only checked after this; `mark_complete` ends the download once the check passed.
+        if self.options.pathweft_encrypted {
+            return Ok(());
+        }
         // Scope the guards so no lock is held while observers run.
         {
             let mut status = self.status.recover_mut();

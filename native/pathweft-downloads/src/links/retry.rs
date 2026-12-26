@@ -5,7 +5,7 @@
 use super::engine::{done, replacement_status, typed_header};
 use super::mirrors::{Mirror, Mirrors, address_failed, folder_and_name, site_name};
 use super::replacement::Next;
-use super::{Handed, Job, Links, Source, Step, Store, key_of, now};
+use super::{Handed, Job, Links, Source, Step, Store, key_of, keys, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
 use crate::resolver::web::unresolved_name;
@@ -48,6 +48,14 @@ pub(super) fn passing(d: &Value, site: &str) -> Option<(String, bool)> {
     }
 }
 
+/// The same with what the source's own site means by it, and the wait it wants, in seconds (HOST-17).
+fn passing_at(d: &Value, source: &Source) -> Option<(String, bool, Option<u64>)> {
+    if let Some((why, seconds)) = keys::passing(d["errorMessage"].as_str().unwrap_or(""), source) {
+        return Some((why.into(), true, Some(seconds)));
+    }
+    passing(d, &site_name(source)).map(|(why, answered)| (why, answered, None))
+}
+
 /// The words of a row that goes on by itself in a moment.
 const RENEWING: &str = "Getting a fresh link";
 const STARTING: &str = "Starting again";
@@ -80,7 +88,7 @@ pub(super) fn way(h: &Handed, d: &Value) -> Way {
         return Way::FromZero;
     }
     if one_use.is_none() {
-        if let Some((why, answered)) = passing(d, &site_name(&h.source)).filter(|(_, answered)| *answered || h.silence_left(had)) {
+        if let Some((why, answered, _)) = passing_at(d, &h.source).filter(|(_, answered, _)| *answered || h.silence_left(had)) {
             return Way::Later(why, answered);
         }
     }
@@ -123,12 +131,12 @@ impl Handed {
         had > self.had || self.silent < OUT_OF_REACH
     }
 
-    /// Counts this try and says when the next one is.
-    fn waits(&mut self, had: u64, why: String, answered: bool) -> Next {
+    /// Counts this try and says when the next one is: after `pause` seconds when the site's own rule names them.
+    fn waits(&mut self, had: u64, why: String, answered: bool, pause: Option<u64>) -> Next {
         if had > self.had {
             (self.busy, self.silent) = (0, 0);
         }
-        let pause = OVERRIDES.busy_wait.filter(|_| answered).unwrap_or_else(|| wait(self.busy));
+        let pause = OVERRIDES.busy_wait.filter(|_| answered).or(pause).unwrap_or_else(|| wait(self.busy));
         self.busy += 1;
         self.silent = if answered { 0 } else { self.silent + 1 };
         if self.mirrors.several() {
@@ -206,8 +214,8 @@ impl Links {
     async fn wait_again(self: &Arc<Self>, d: &Value, options: Map<String, Value>) -> bool {
         let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
         let Some(source) = self.store().downloads.get(gid).map(|h| h.source.clone()) else { return false };
-        let (Some((why, answered)), Some((dir, name))) = (passing(d, &site_name(&source)), folder_and_name(d)) else { return false };
-        match self.back_to_waiting(gid, had, &dir, &name, options, |h| h.waits(had, why, answered)).await {
+        let (Some((why, answered, pause)), Some((dir, name))) = (passing_at(d, &source), folder_and_name(d)) else { return false };
+        match self.back_to_waiting(gid, had, &dir, &name, options, |h| h.waits(had, why, answered, pause)).await {
             Ok(id) => {
                 if let Some(url) = addresses(d).first().and_then(|u| Url::parse(u).ok()).filter(|_| !answered && !self.settings().proxy.enabled) {
                     self.look_up(id, source, url);
@@ -364,18 +372,18 @@ mod tests {
         let mut h = handed(0);
         for n in 0..150 {
             assert_eq!(way(&h, &row(BUSY.0, BUSY.1, "0")), Way::Later("a.example is busy (503)".into(), true), "{n}");
-            assert!(matches!(h.waits(0, "busy".into(), true), Next::Later(_)));
+            assert!(matches!(h.waits(0, "busy".into(), true, None), Next::Later(_)));
         }
         assert_eq!((h.busy, h.silent), (150, 0));
         let silent = row(SILENT.0, SILENT.1, "0");
         for _ in 0..OUT_OF_REACH {
             assert_eq!(way(&h, &silent), Way::Later("a.example did not answer in time".into(), false));
-            h.waits(0, "silent".into(), false);
+            h.waits(0, "silent".into(), false, None);
         }
         assert_eq!(way(&h, &silent), Way::Stays);
         // More of the file, and it starts over.
         assert_eq!(way(&h, &row(SILENT.0, SILENT.1, "9")), Way::Later("a.example did not answer in time".into(), false));
-        assert!(matches!(h.waits(9, "silent".into(), false), Next::Later(120)));
+        assert!(matches!(h.waits(9, "silent".into(), false, None), Next::Later(120)));
         assert_eq!((h.busy, h.silent), (1, 1));
     }
 
@@ -396,7 +404,7 @@ mod tests {
         h.mirrors.add(Mirror::new(h.source.clone(), None), vec![Mirror::new(direct("https://b.example/f.zip", None), None)]);
         assert_eq!(way(&h, &gone), Way::NextMirror);
         // The next one, when the one in use is busy.
-        assert!(matches!(h.waits(0, "busy".into(), true), Next::Mirror(1)));
+        assert!(matches!(h.waits(0, "busy".into(), true, None), Next::Mirror(1)));
     }
 
     #[test]
@@ -417,7 +425,7 @@ mod tests {
         assert_eq!(way(&h, &row("17", "IO error: Access is denied. (os error 5)", "0")), Way::Stays);
         for n in 0..OUT_OF_REACH {
             assert_eq!(way(&h, &silent), Way::Later("a.example did not answer in time".into(), false), "try {n}");
-            let next = h.waits(0, "silent".into(), false);
+            let next = h.waits(0, "silent".into(), false, None);
             let job = job_for(format!("job-{n}"), h, 0, Path::new("out"), "f.zip", Map::new(), next);
             let gid = format!("gid-{n}");
             links.handed(&job, &gid, false, false);

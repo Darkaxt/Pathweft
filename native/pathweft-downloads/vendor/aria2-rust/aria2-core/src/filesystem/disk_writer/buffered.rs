@@ -5,6 +5,7 @@
 //! rate-limiting and direct-write bypass for large payloads.
 
 use crate::error::Result;
+use crate::util::pathweft_crypt::Cipher;
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,6 +39,8 @@ pub struct CachedDiskWriter {
     opened: bool,
     // Rate limiter for write throttling
     rate_limiter: Option<Arc<crate::rate_limiter::RateLimiter>>,
+    /// Pathweft HOST-17: decrypts what comes from the site.
+    cipher: Option<Arc<Cipher>>,
     direct_write_count: u64,
     direct_write_bytes: u64,
 }
@@ -100,6 +103,7 @@ impl CachedDiskWriter {
             total_size,
             opened: false,
             rate_limiter: None,
+            cipher: None,
             direct_write_count: 0,
             direct_write_bytes: 0,
         }
@@ -115,6 +119,19 @@ impl CachedDiskWriter {
     pub fn with_rate_limiter(mut self, limiter: Arc<crate::rate_limiter::RateLimiter>) -> Self {
         self.rate_limiter = Some(limiter);
         self
+    }
+
+    pub fn with_cipher(mut self, cipher: Option<Arc<Cipher>>) -> Self {
+        self.cipher = cipher;
+        self
+    }
+
+    /// Writes zeros as they are: a cipher is only for what comes from the site.
+    pub(crate) async fn clear_at(&mut self, offset: u64, length: usize) -> Result<()> {
+        let cipher = self.cipher.take();
+        let cleared = self.write_at(offset, &vec![0u8; length]).await;
+        self.cipher = cipher;
+        cleared
     }
 
     pub fn is_opened(&self) -> bool {
@@ -174,6 +191,8 @@ impl SeekableDiskWriter for CachedDiskWriter {
     }
 
     async fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<()> {
+        let plain = self.cipher.as_ref().map(|cipher| cipher.decrypted(offset, data));
+        let data = plain.as_deref().unwrap_or(data);
         self.open().await?;
 
         // Match `ThrottledWriter`: a configured limit is a hard ceiling, so
@@ -212,6 +231,10 @@ impl SeekableDiskWriter for CachedDiskWriter {
     /// Bytes is passed by reference to pwrite (no copy).
     async fn write_bytes_at(&mut self, offset: u64, data: bytes::Bytes) -> Result<()> {
         self.open().await?;
+        let data = match &self.cipher {
+            Some(cipher) => cipher.decrypted(offset, &data),
+            None => data,
+        };
         let data_len = data.len();
 
         // Keep the Bytes path subject to the same hard limit as the slice path.

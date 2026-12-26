@@ -2,6 +2,7 @@
 //! of TorBox waits here as a job, because its direct link expires: the link is asked for when the engine has a free place.
 //! One task owns the state in links.json; the service's other parts talk to it through `Links`.
 
+use crate::mega::crypt::FileKey;
 use crate::modules::OwnedGids;
 use crate::resolver::web::{Clients, RealWeb};
 use crate::resolver::{TorBoxScope, host_for, text};
@@ -27,6 +28,7 @@ mod failure;
 mod finished;
 mod hand_over;
 mod in_memory;
+mod keys;
 mod mirrors;
 mod places;
 mod programs;
@@ -36,6 +38,7 @@ mod retry;
 mod hand_over_tests;
 mod session_file;
 pub use add::{Plan, separate};
+pub use keys::lend_keys;
 use mirrors::Mirrors;
 pub use programs::Order;
 pub(crate) use replacement::add_instead;
@@ -66,7 +69,13 @@ const HOSTERS_KEPT: Duration = Duration::from_secs(6 * 3600);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Source {
-    Host { host: String, page: String },
+    Host {
+        host: String,
+        page: String,
+        /// Of a file in a folder of Mega; nothing but this list and the engine gets it (HOST-17).
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "keys::stored")]
+        key: Option<FileKey>,
+    },
     TorBox { section: Section, id: u64, file: u64 },
     /// A plain address, kept when the file has others (DL-35).
     Direct {
@@ -86,7 +95,11 @@ enum Work {
     /// Still to be fetched by TorBox.
     Magnet { link: String },
     Torrent { path: PathBuf },
-    Link { link: String },
+    Link {
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "keys::stored")]
+        key: Option<FileKey>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -268,6 +281,8 @@ pub struct Links {
     settings: Arc<RwLock<Settings>>,
     dir: PathBuf,
     owned: OwnedGids,
+    /// The ids whose keys the engine has from here.
+    lent: Mutex<HashSet<u64>>,
     store: Mutex<Store>,
     /// TorBox's hosts and when they were asked for.
     hosters: Mutex<Option<(Instant, Vec<Hoster>)>>,
@@ -330,7 +345,7 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir)?, finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir)?, finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }
@@ -348,6 +363,7 @@ impl Links {
     }
 
     fn share_owned(&self) {
+        self.lend_keys();
         if let Ok(mut o) = self.owned.write() {
             let s = self.store();
             *o = s.downloads.keys().chain(&s.replaced).chain(s.in_moves()).chain(s.adding()).cloned().collect();
@@ -708,7 +724,7 @@ impl Links {
             Work::Torrent { path } => (Section::Torrents, std::fs::read(path).ok().and_then(|b| aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&b).ok()).map(|m| hex::encode(m.network_info_hash())).unwrap_or_default()),
             _ => (Section::Webdl, String::new()),
         };
-        let link = if let Work::Link { link } = &job.work { Some(link.as_str()) } else { None };
+        let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
         let there = t.list(section).await?.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
         if let Some(e) = there {
             return Ok((Some(e.id), e.hash));
@@ -724,7 +740,7 @@ impl Links {
                 let bytes = std::fs::read(path).map_err(|_| TorBoxError { unreachable: false, retry: None, message: "The kept torrent file is gone".into() })?;
                 t.add_torrent_file(&bytes).await?
             }
-            Work::Link { link } => t.add_link(link, job.password.as_deref()).await?,
+            Work::Link { link, .. } => t.add_link(link, job.password.as_deref()).await?,
             Work::File { .. } => return Err(TorBoxError { unreachable: false, retry: None, message: "Nothing to send".into() }),
         };
         Ok((c.id, if c.hash.is_empty() { hash } else { c.hash }))
@@ -751,10 +767,10 @@ impl Links {
                 Ok(b) => self.rpc.add_file(false, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                 Err(_) => Err(CallError::Rejected("the kept torrent file is gone".into())),
             },
-            Work::Link { link } => {
+            Work::Link { link, key } => {
                 let own = Url::parse(link).ok().and_then(|u| host_for(&u));
                 self.edit(&job.id, |j| match own {
-                    Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note.clear(); }
+                    Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone(), key: key.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note.clear(); }
                     None => j.fail(e.message),
                 });
                 return;
@@ -960,7 +976,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

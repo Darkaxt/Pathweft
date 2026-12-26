@@ -87,6 +87,8 @@ pub struct Found {
     pub referer: Option<String>,
     pub cookie: Option<String>,
     pub password: Option<String>,
+    /// HostFile.key
+    pub key: Option<crate::mega::crypt::FileKey>,
     /// TorBox can take it; `cached` when TorBox has it already.
     pub torbox: bool,
     pub cached: bool,
@@ -340,6 +342,7 @@ impl Crawl {
                 package: package.clone(),
                 folder: join(&f.folder),
                 password: self.password.clone(),
+                key: f.key,
                 torbox,
                 referer: None,
                 ..item.child(f.page, i).found()

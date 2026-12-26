@@ -2,7 +2,7 @@
 //! added once more when the user says so (DL-26).
 
 use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name};
-use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, now, options, path_key, plain_error};
+use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
 use super::replacement::Next;
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
@@ -190,6 +190,14 @@ impl From<String> for NotGiven {
     }
 }
 
+/// The site told the size again with the link: another one than the file had when it was added is another file.
+fn same_file(answer: (Direct, RealWeb), source: &Source, size: (u64, Option<text::SizePrecision>)) -> Result<(Direct, RealWeb), NotGiven> {
+    match answer.0.size {
+        Some(now) if size.0 > 0 && !text::same_size(size, (now, None)) => Err(format!("{}: The file has another size now", site_name(source)).into()),
+        _ => Ok(answer),
+    }
+}
+
 /// No link was given. A host that names a time ("one download at a time, wait 5 minutes") is asked again however often it says so
 /// (HOST-04); other sources get ten tries.
 fn not_given(j: &mut Job, mut why: NotGiven, host: bool) {
@@ -288,13 +296,13 @@ impl Links {
     ) -> Result<(Direct, RealWeb), NotGiven> {
         let web = self.web();
         match source {
-            Source::Host { host, page } => {
+            Source::Host { host, page, key } => {
                 let web = web.public(); // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
-                let direct = h.direct_with(&web, &url, password, hooks).await.map_err(|e| match e {
+                let direct = h.direct_keyed(&web, &url, key.as_ref(), password, hooks).await.map_err(|e| match e {
                     Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false },
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
@@ -339,6 +347,9 @@ impl Links {
             }
             o.insert("split".into(), json!(n));
         }
+        if keys::of(source).is_some() {
+            o.insert(keys::MARK.into(), json!("true"));
+        }
         o
     }
 
@@ -364,7 +375,7 @@ impl Links {
             biased;
             _ = cancelled(&mut cancel_rx) => None,
             _ = cancelled(&mut turned_rx) => return,
-            answer = self.direct(source, job.password.as_deref(), Some(hooks)) => Some(answer),
+            answer = self.direct(source, job.password.as_deref(), Some(hooks)) => Some(answer.and_then(|a| same_file(a, source, (job.size, job.size_precision)))),
         };
         // The site gave up in the same moment as it was put behind another mirror.
         if *turned_rx.borrow() {
@@ -549,7 +560,7 @@ impl Links {
             edit(&|now| (now.refreshed, now.had, now.renewing) = (h.refreshed, h.had, false));
             return true;
         }
-        let failed = match self.direct(&h.source, h.password.as_deref(), None).await {
+        let failed = match self.direct(&h.source, h.password.as_deref(), None).await.and_then(|a| same_file(a, &h.source, (h.size, h.size_precision))) {
             Ok((direct, web)) => {
                 let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
                 let o = with_own_options(kept, self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
@@ -739,6 +750,8 @@ pub(super) fn typed_header(options: &BTreeMap<String, Value>, name: &str) -> Opt
 fn with_own_options(mut own: Map<String, Value>, fresh: Map<String, Value>, source: &Source) -> Map<String, Value> {
     let name = |line: &str| line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
     own = super::in_memory::whole(own);
+    // What comes from another site is not encrypted.
+    own.remove(keys::MARK);
     let old = lines(own.remove("header"));
     own.extend(fresh);
     let mut headers = lines(own.remove("header"));
@@ -791,7 +804,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, password: None }
     }
 
     #[test]
@@ -911,7 +924,7 @@ mod tests {
             ("max-download-limit".to_string(), json!("5")),
         ]);
         let fresh = Map::from_iter([("header".to_string(), json!(["Referer: b", "Cookie: new=1"])), ("out".to_string(), json!("n"))]);
-        let host = Source::Host { host: "a".into(), page: "https://a.example/f".into() };
+        let host = Source::Host { host: "a".into(), page: "https://a.example/f".into(), key: None };
         let o = with_own_options(own.clone(), fresh, &host);
         assert_eq!(o["header"], json!(["Referer: b", "Cookie: new=1", "X-Mine: 1"]));
         // A plain link's cookie came from the user: nobody gives it again.

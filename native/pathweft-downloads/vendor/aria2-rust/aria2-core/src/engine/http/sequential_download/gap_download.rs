@@ -66,13 +66,23 @@ impl SequentialDownloader {
         let mut completed_bytes = already_there;
         self.progress_updater.reset(completed_bytes);
 
+        let cipher = match crate::util::pathweft_crypt::of(&self.group) {
+            Ok(cipher) => cipher,
+            Err(error) => {
+                return GapDownloadResult {
+                    completed_gaps: Vec::new(),
+                    error: Some(error),
+                };
+            }
+        };
         let disk_cache = self.group.recover().options().disk_cache_size_bytes();
         let mut writer = CachedDiskWriter::new_with_mmap_bytes(
             &self.output_path,
             Some(total_length),
             disk_cache,
             false,
-        );
+        )
+        .with_cipher(cipher);
         // The split attempt this falls back from left its checkpoint. Record
         // filled gaps in it, so a retry or the next run keeps them.
         let ctrl_path = ControlFile::control_path_for(&self.output_path);
@@ -512,8 +522,7 @@ impl SequentialDownloader {
             }
             return;
         }
-        let zero_data = vec![0u8; bytes_written as usize];
-        if let Err(error) = writer.write_at(gap_start, &zero_data).await {
+        if let Err(error) = writer.clear_at(gap_start, bytes_written as usize).await {
             tracing::warn!(
                 "Failed to cleanup partial gap at {} ({} bytes): {}",
                 gap_start,

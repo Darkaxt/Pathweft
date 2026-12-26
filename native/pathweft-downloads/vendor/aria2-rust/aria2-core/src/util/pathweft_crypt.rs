@@ -1,0 +1,237 @@
+//! Pathweft HOST-17: files a site keeps encrypted (Mega) are decrypted while they are written.
+//!
+//! The service runs in this process and puts a download's cipher into this table by its id, so the key is in no option, answer, saved
+//! session or log. The option `pathweft-encrypted` marks such a download: without its cipher here it fails before it writes anything.
+//! After JDownloader's MegaConz plugin (https://svn.jdownloader.org/projects/jd).
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
+
+use aes_gcm::aes::Aes128;
+use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
+use async_trait::async_trait;
+
+use crate::checksum::check_integrity::man::{self, CheckIntegrityTask};
+use crate::error::{Aria2Error, FatalError, Result};
+use crate::request::request_group::RequestGroup;
+use crate::util::rwlock_ext::RwLockRecover;
+
+/// The pieces with a check value of their own grow by the first one's size up to the largest.
+const FIRST: usize = 128 * 1024;
+const LARGEST: usize = 1024 * 1024;
+
+/// AES-128 in counter mode, and the value the whole plain file is checked against.
+pub struct Cipher {
+    aes: Aes128,
+    nonce: [u8; 8],
+    check: [u8; 8],
+}
+
+impl fmt::Debug for Cipher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Cipher(hidden)")
+    }
+}
+
+impl Cipher {
+    /// `nonce` is the upper half of the counter; the lower half is the number of the block.
+    pub fn new(key: &[u8; 16], nonce: [u8; 8], check: [u8; 8]) -> Self {
+        Self { aes: Aes128::new_from_slice(key).expect("16 bytes"), nonce, check }
+    }
+
+    fn encrypt(&self, block: [u8; 16]) -> [u8; 16] {
+        let mut block = block.into();
+        self.aes.encrypt_block(&mut block);
+        block.into()
+    }
+
+    /// Decrypts bytes of the file that begin at `offset`, which may lie inside a block. Encrypting is the same.
+    pub fn apply(&self, offset: u64, data: &mut [u8]) {
+        let mut number = offset / 16;
+        let mut skip = (offset % 16) as usize;
+        let mut rest = data;
+        while !rest.is_empty() {
+            let mut counter = [0u8; 16];
+            counter[..8].copy_from_slice(&self.nonce);
+            counter[8..].copy_from_slice(&number.to_be_bytes());
+            let mask = self.encrypt(counter);
+            let length = rest.len().min(16 - skip);
+            let (part, next) = std::mem::take(&mut rest).split_at_mut(length);
+            for (byte, mask) in part.iter_mut().zip(&mask[skip..]) {
+                *byte ^= mask;
+            }
+            rest = next;
+            number = number.wrapping_add(1);
+            skip = 0;
+        }
+    }
+
+    /// The plain form of bytes that begin at `offset`.
+    pub(crate) fn decrypted(&self, offset: u64, data: &[u8]) -> bytes::Bytes {
+        let mut plain = data.to_vec();
+        self.apply(offset, &mut plain);
+        plain.into()
+    }
+
+    /// The check value of one piece of the plain file.
+    fn piece(&self, plain: &[u8]) -> [u8; 16] {
+        let start = std::array::from_fn(|i| self.nonce[i % 8]);
+        plain.chunks(16).fold(start, |mac, part| self.encrypt(xor(mac, part)))
+    }
+}
+
+/// A shorter second part counts as padded with zeros.
+fn xor(mut a: [u8; 16], b: &[u8]) -> [u8; 16] {
+    for (a, b) in a.iter_mut().zip(b) {
+        *a ^= b;
+    }
+    a
+}
+
+static TABLE: LazyLock<Mutex<HashMap<u64, Arc<Cipher>>>> = LazyLock::new(Mutex::default);
+
+fn table() -> MutexGuard<'static, HashMap<u64, Arc<Cipher>>> {
+    TABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Gives the download with this id its cipher.
+pub fn set(gid: u64, cipher: Arc<Cipher>) {
+    table().insert(gid, cipher);
+}
+
+pub fn get(gid: u64) -> Option<Arc<Cipher>> {
+    table().get(&gid).cloned()
+}
+
+pub fn forget(gid: u64) {
+    table().remove(&gid);
+}
+
+/// What a download's bytes go through on their way to the disk: None for one that is not marked, an error for one whose key is missing.
+pub fn of(group: &RwLock<RequestGroup>) -> Result<Option<Arc<Cipher>>> {
+    let group = group.recover();
+    if !group.options().pathweft_encrypted {
+        return Ok(None);
+    }
+    get(group.gid().value()).map(Some).ok_or_else(|| {
+        Aria2Error::Fatal(FatalError::Config("The file is encrypted and its key is missing".into()))
+    })
+}
+
+/// Reads the finished file once and compares it with the check value in its key, as a checksum is compared.
+pub async fn verify(group: &Arc<RwLock<RequestGroup>>, path: PathBuf) -> Result<()> {
+    let Some(cipher) = of(group)? else {
+        return Ok(());
+    };
+    let total = group.recover().total_length();
+    let task = Box::new(FileCheck::new(cipher, path, total));
+    let outcome = man::enqueue_with_outcome_for_group(&man::shared(), Arc::clone(group), task).await?;
+    if !outcome.verified {
+        return Err(Aria2Error::Checksum("the finished file does not match the check value in its key".into()));
+    }
+    Ok(())
+}
+
+/// The state of the check between two pieces.
+struct State {
+    file: Option<File>,
+    buffer: Vec<u8>,
+    size: usize,
+    whole: [u8; 16],
+    done: u64,
+    ended: bool,
+}
+
+struct FileCheck {
+    cipher: Arc<Cipher>,
+    path: PathBuf,
+    total: u64,
+    /// Away while a piece is read; an error in between ends the check.
+    state: Option<State>,
+    done: u64,
+    finished: bool,
+    passed: bool,
+}
+
+impl FileCheck {
+    fn new(cipher: Arc<Cipher>, path: PathBuf, total: u64) -> Self {
+        let state = State { file: None, buffer: Vec::new(), size: FIRST, whole: [0; 16], done: 0, ended: false };
+        Self { cipher, path, total, state: Some(state), done: 0, finished: false, passed: false }
+    }
+}
+
+/// One piece, on a thread that may wait for the disk.
+fn next_piece(cipher: &Cipher, path: &Path, mut state: State) -> Result<State> {
+    let failed = |error: std::io::Error| Aria2Error::Io(format!("The finished file could not be checked: {error}"));
+    let mut file = match state.file.take() {
+        Some(file) => file,
+        None => File::open(path).map_err(failed)?,
+    };
+    state.buffer.resize(state.size, 0);
+    // A short read in between must not shift the pieces.
+    let mut have = 0;
+    while have < state.size {
+        match file.read(&mut state.buffer[have..]) {
+            Ok(0) => break,
+            Ok(n) => have += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    if have > 0 {
+        state.whole = cipher.encrypt(xor(state.whole, &cipher.piece(&state.buffer[..have])));
+    }
+    state.done += have as u64;
+    state.ended = have < state.size;
+    state.size = (state.size + FIRST).min(LARGEST);
+    state.file = Some(file);
+    Ok(state)
+}
+
+#[async_trait]
+impl CheckIntegrityTask for FileCheck {
+    fn total_length(&self) -> u64 {
+        self.total
+    }
+
+    fn current_length(&self) -> u64 {
+        self.done
+    }
+
+    fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    async fn validate_chunk(&mut self) -> Result<()> {
+        if self.finished {
+            return Ok(());
+        }
+        let state = self.state.take().ok_or_else(|| Aria2Error::Io("The check of the finished file broke off".into()))?;
+        let (cipher, path) = (Arc::clone(&self.cipher), self.path.clone());
+        let state = crate::filesystem::disk_io_pool::shared()
+            .run(move || next_piece(&cipher, &path, state), "encrypted file check")
+            .await?;
+        self.done = state.done;
+        if state.ended {
+            let w = &state.whole;
+            let check: [u8; 8] = std::array::from_fn(|i| if i < 4 { w[i] ^ w[i + 4] } else { w[i + 4] ^ w[i + 8] });
+            // An empty file has nothing to check; a length the site did not tell is not compared.
+            self.passed = if state.done == 0 { self.total == 0 } else { (self.total == 0 || self.total == state.done) && check == self.cipher.check };
+            self.finished = true;
+        }
+        self.state = Some(state);
+        Ok(())
+    }
+
+    fn passed(&self) -> bool {
+        self.finished && self.passed
+    }
+}
+
+#[cfg(test)]
+#[path = "pathweft_crypt_tests.rs"]
+mod tests;

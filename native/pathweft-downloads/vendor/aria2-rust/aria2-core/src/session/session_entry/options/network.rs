@@ -92,6 +92,9 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if opts.no_want_digest_header {
         map.insert("no-want-digest-header".to_string(), "true".to_string());
     }
+    if opts.pathweft_encrypted {
+        map.insert("pathweft-encrypted".to_string(), "true".to_string());
+    }
     if !opts.check_certificate {
         map.insert("check-certificate".to_string(), "false".to_string());
     }

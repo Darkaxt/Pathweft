@@ -3,7 +3,7 @@
 use super::MegaError;
 use super::api::{self, Http};
 use super::crypt::{FileKey, FolderKey};
-use super::link::{FileLink, FolderLink};
+use super::link::FolderLink;
 use crate::resolver::text::safe_name;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -28,13 +28,6 @@ pub struct FolderFile {
     pub name: String,
     pub size: u64,
     pub key: FileKey,
-}
-
-impl FolderFile {
-    /// What `api::file_info` and `api::address` take; `folder` is the id in the folder's link.
-    pub fn link(&self, folder: &str) -> FileLink {
-        FileLink { id: self.node.clone(), key: self.key.clone(), folder: Some(folder.into()) }
-    }
 }
 
 struct Folder {

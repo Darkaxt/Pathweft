@@ -274,6 +274,8 @@ pub struct DownloadOptions {
     pub use_head: bool,
     /// Omit the HTTP `Want-Digest` request header. C++ default: `false`.
     pub no_want_digest_header: bool,
+    /// Pathweft HOST-17: the file is encrypted at its site; see `util::pathweft_crypt`.
+    pub pathweft_encrypted: bool,
     /// Verify TLS certificates for HTTPS and the FTPS extension.
     pub check_certificate: bool,
     /// Custom CA certificate bundle used by HTTPS/FTPS TLS adapters.

@@ -51,6 +51,7 @@ impl DownloadCommand {
                     );
                     self.group.recover().set_checksum_verified(true);
                 }
+                crate::util::pathweft_crypt::verify(&self.group, self.output_path.clone()).await?;
 
                 self.completed = true;
                 let group = self.group.recover();

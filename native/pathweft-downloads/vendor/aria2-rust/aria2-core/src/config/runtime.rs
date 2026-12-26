@@ -313,6 +313,7 @@ pub const INITIAL_REQUEST_OPTIONS: &[&str] = &[
     "no-want-digest-header",
     "out",
     "parameterized-uri",
+    "pathweft-encrypted",
     "pause",
     "pause-metadata",
     "piece-length",

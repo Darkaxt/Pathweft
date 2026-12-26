@@ -33,6 +33,8 @@ pub struct FileInfo {
 pub struct Address {
     pub url: String,
     pub size: u64,
+    /// Already a name Windows takes; None when MEGA did not send it.
+    pub name: Option<String>,
 }
 
 impl fmt::Debug for Address {
@@ -67,7 +69,9 @@ pub async fn address(http: &dyn Http, link: &FileLink) -> Result<Address, MegaEr
         _ => return Err(answer.lacks("Mega sent no address for the file")),
     };
     let size = number(&answer.body["s"]).ok_or_else(|| answer.lacks("Mega sent no size for the file"))?;
-    Ok(Address { url: url.clone(), size })
+    // A wrong key shows here, before anything is downloaded.
+    let name = answer.body["at"].as_str().map(|coded| name(coded, &link.key.cipher())).transpose()?;
+    Ok(Address { url: url.clone(), size, name })
 }
 
 fn command(link: &FileLink, mut command: Value) -> Value {
@@ -113,7 +117,7 @@ pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value) -
     let (status, time_left, bytes) = http
         .post(&url, json!([command]))
         .await
-        .map_err(|e| MegaError::Other(format!("Mega could not be reached: {}", e.replace(&url, "its address"))))?;
+        .map_err(|e| MegaError::Other(e.replace(&url, "Mega's address")))?;
     match status {
         200 => {}
         509 => return Err(limit(time_left)),

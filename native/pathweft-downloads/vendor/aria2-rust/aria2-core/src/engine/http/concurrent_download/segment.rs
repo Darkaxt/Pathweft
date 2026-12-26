@@ -105,7 +105,7 @@ pub async fn execute(
         manager.num_segments(),
     );
 
-    let output = output::prepare(dl, &options, total_length);
+    let output = output::prepare(dl, &options, total_length)?;
     let mut writer = output.writer;
     let limiter = output.limiter;
 

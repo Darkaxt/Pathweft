@@ -2,29 +2,28 @@
 
 use super::MegaError;
 use super::api::{self, Http};
-use super::crypt::{self, DecryptError, FileKey, FolderKey, decrypt_file, encrypt};
+use super::crypt::{self, FileKey, FolderKey};
 use super::folder::{self, Listing};
 use super::link::{FileLink, FolderLink, MegaLink, Refusal, parse};
 use aes::Aes128;
-use aes::cipher::KeyInit;
+use aes::cipher::{BlockCipherEncrypt, KeyInit};
+use aria2_core::util::pathweft_crypt::Cipher;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const KIB: usize = 1024;
-const AES_KEY: [u8; 16] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f];
+pub(crate) const KIB: usize = 1024;
+pub(crate) const AES_KEY: [u8; 16] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f];
 const NONCE: [u8; 8] = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7];
-const MASTER: [u8; 16] = [7; 16];
+pub(crate) const MASTER: [u8; 16] = [7; 16];
 /// The value of `sealed(&content(400 KiB + 5))`, from another implementation.
 const KNOWN_KEY: &str = "sLCwsLCwsLB6-dZzr-TjMaChoqOkpaanYuDMaLP5_S4";
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -32,16 +31,22 @@ fn aes(key: &[u8; 16]) -> Aes128 {
     Aes128::new_from_slice(key).unwrap()
 }
 
+fn encrypt(aes: &Aes128, block: [u8; 16]) -> [u8; 16] {
+    let mut block = block.into();
+    aes.encrypt_block(&mut block);
+    block.into()
+}
+
 fn mixed(a: &[u8], b: &[u8]) -> [u8; 16] {
     std::array::from_fn(|i| a[i] ^ b.get(i).copied().unwrap_or(0))
 }
 
-fn content(size: usize) -> Vec<u8> {
+pub(crate) fn content(size: usize) -> Vec<u8> {
     (0..size).map(|i| (i * 7 + i / 251) as u8).collect()
 }
 
 /// The 32 bytes of a file's key around this cipher key and integrity value.
-fn file_key(check: [u8; 8]) -> [u8; 32] {
+pub(crate) fn file_key(check: [u8; 8]) -> [u8; 32] {
     let mut key = [0u8; 32];
     key[16..24].copy_from_slice(&NONCE);
     key[24..].copy_from_slice(&check);
@@ -52,7 +57,7 @@ fn file_key(check: [u8; 8]) -> [u8; 32] {
 }
 
 /// Encrypts as an uploading client does, by the ends of the pieces written out.
-fn sealed(plain: &[u8]) -> (Vec<u8>, [u8; 32]) {
+pub(crate) fn sealed(plain: &[u8]) -> (Vec<u8>, [u8; 32]) {
     let aes = aes(&AES_KEY);
     let mut coded = Vec::with_capacity(plain.len());
     for (i, part) in plain.chunks(16).enumerate() {
@@ -96,44 +101,13 @@ fn sealed_attributes(text: &str, key: &[u8; 16]) -> String {
     base64(&out)
 }
 
-fn sealed_name(name: &str, key: &[u8; 16]) -> String {
+pub(crate) fn sealed_name(name: &str, key: &[u8; 16]) -> String {
     sealed_attributes(&format!("MEGA{}", json!({ "n": name })), key)
 }
 
-fn sealed_key(key: &[u8]) -> String {
+pub(crate) fn sealed_key(key: &[u8]) -> String {
     let aes = aes(&MASTER);
     base64(&key.chunks(16).flat_map(|part| encrypt(&aes, mixed(part, &[]))).collect::<Vec<u8>>())
-}
-
-/// A folder of its own for one test, gone with it.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("pathweft-mega-{}", rand::random::<u64>()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-
-    fn with(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.file(name);
-        std::fs::write(&path, bytes).unwrap();
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn run(source: &Path, target: &Path, key: &[u8; 32]) -> Result<(), DecryptError> {
-    decrypt_file(source, target, &FileKey::from_bytes(key).unwrap(), &|| false, &|_| {})
 }
 
 /// Answers in order and keeps what was asked.
@@ -181,11 +155,15 @@ fn aes_gives_the_standard_answer() {
 
 #[test]
 fn another_implementation_agrees() {
-    let (coded, key) = sealed(&content(400 * KIB + 5));
+    let (mut coded, key) = sealed(&content(400 * KIB + 5));
     assert_eq!(hex::encode(Sha256::digest(&coded)), "158b987a111d998e79a208fd3897011584d0680616968779c3a7fe8cb8b2709b");
     assert_eq!(base64(&key), KNOWN_KEY);
     let key = FileKey::parse(KNOWN_KEY).unwrap();
     assert_eq!(key.encode(), KNOWN_KEY);
+    let (cipher, counter, check) = key.parts();
+    Cipher::new(&cipher, counter, check).apply(0, &mut coded);
+    assert!(coded == content(400 * KIB + 5));
+    assert_eq!(check, [0x62, 0xe0, 0xcc, 0x68, 0xb3, 0xf9, 0xfd, 0x2e]);
     assert_eq!(api::name("QTLLzzN47TAOQuc4ksTThJ_klpvnaHOQo7n9Tb2o8gQ", &key.cipher()), Ok("sample.txt".into()));
 }
 
@@ -264,71 +242,6 @@ fn names_open_only_with_their_key() {
     assert_eq!(crypt::attributes("not base64!", &aes(&AES_KEY)), None);
 }
 
-#[test]
-fn files_of_every_size_come_back() {
-    let dir = Scratch::new();
-    for size in [0, 1, 15, 16, 17, 128 * KIB - 1, 128 * KIB, 128 * KIB + 1, 5 * 1024 * KIB + 7] {
-        let plain = content(size);
-        let (coded, key) = sealed(&plain);
-        let (source, target) = (dir.with("source", &coded), dir.file("target"));
-        let done = Cell::new(0);
-        decrypt_file(&source, &target, &FileKey::from_bytes(&key).unwrap(), &|| false, &|n| {
-            assert!(n > done.replace(n));
-        })
-        .unwrap();
-        assert_eq!(done.get(), size as u64);
-        assert!(std::fs::read(&target).unwrap() == plain, "{size} bytes");
-        assert!(std::fs::read(&source).unwrap() == coded, "{size} bytes");
-        std::fs::remove_file(&target).unwrap();
-    }
-}
-
-#[test]
-fn a_damaged_file_leaves_no_target() {
-    let dir = Scratch::new();
-    let (coded, key) = sealed(&content(300 * KIB + 3));
-    let target = dir.file("target");
-    for at in [0, 128 * KIB, coded.len() - 1] {
-        let mut bad = coded.clone();
-        bad[at] ^= 1;
-        let source = dir.with("source", &bad);
-        assert!(matches!(run(&source, &target, &key), Err(DecryptError::Mismatch)), "byte {at}");
-        assert!(!target.exists());
-        assert!(std::fs::read(&source).unwrap() == bad);
-    }
-    let cut = dir.with("source", &coded[..coded.len() - 1]);
-    assert!(matches!(run(&cut, &target, &key), Err(DecryptError::Mismatch)));
-    let mut wrong = key;
-    wrong[31] ^= 1;
-    let source = dir.with("source", &coded);
-    assert!(matches!(run(&source, &target, &wrong), Err(DecryptError::Mismatch)));
-    assert!(!target.exists());
-}
-
-#[test]
-fn a_stop_leaves_no_target() {
-    let dir = Scratch::new();
-    let (coded, key) = sealed(&content(600 * KIB));
-    let (source, target) = (dir.with("source", &coded), dir.file("target"));
-    let done = Cell::new(0);
-    let result = decrypt_file(&source, &target, &FileKey::from_bytes(&key).unwrap(), &|| done.get() > 0, &|n| done.set(n));
-    assert!(matches!(result, Err(DecryptError::Cancelled)));
-    assert_eq!(done.get(), 128 * KIB as u64);
-    assert!(!target.exists());
-    assert!(std::fs::read(&source).unwrap() == coded);
-}
-
-#[test]
-fn files_that_are_there_stay() {
-    let dir = Scratch::new();
-    let (coded, key) = sealed(&content(20));
-    let (source, target) = (dir.with("source", &coded), dir.with("target", b"mine"));
-    assert!(matches!(run(&source, &target, &key), Err(DecryptError::Io(_))));
-    assert_eq!(std::fs::read(&target).unwrap(), b"mine");
-    assert!(matches!(run(&dir.file("none"), &dir.file("new"), &key), Err(DecryptError::Io(_))));
-    assert!(!dir.file("new").exists());
-}
-
 #[tokio::test]
 async fn a_file_is_asked_for_by_id_or_node() {
     let answer = || json!({ "s": 1234, "at": sealed_name("a:b.txt", &AES_KEY) });
@@ -354,10 +267,13 @@ async fn the_address_comes_alone_or_in_a_list_of_one() {
     for g in [json!("https://files.example/x"), json!(["https://files.example/x"])] {
         let web = says(json!({ "s": 5, "g": g }));
         let address = api::address(&web, &a_file(None)).await.unwrap();
-        assert_eq!((address.url.as_str(), address.size), ("https://files.example/x", 5));
+        assert_eq!((address.url.as_str(), address.size, address.name.as_deref()), ("https://files.example/x", 5, None));
         assert!(!format!("{address:?}").contains("example"));
         assert_eq!(web.asked.lock().unwrap()[0].1, json!([{ "a": "g", "g": 1, "ssl": 2, "v": 1, "p": "AAAAbbbb" }]));
     }
+    let named = |key| says(json!({ "s": 5, "g": "https://files.example/x", "at": sealed_name("a.txt", key) }));
+    assert_eq!(api::address(&named(&AES_KEY), &a_file(None)).await.unwrap().name.as_deref(), Some("a.txt"));
+    assert_eq!(api::address(&named(&MASTER), &a_file(None)).await, Err(MegaError::WrongKey));
     let parts = says(json!({ "s": 5, "g": ["https://a.example/", "https://b.example/"] }));
     let error = api::address(&parts, &a_file(None)).await.unwrap_err();
     assert!(matches!(&error, MegaError::Other(text) if !text.contains("example")));
@@ -395,7 +311,7 @@ async fn http_errors_have_their_meaning() {
     }
 }
 
-fn folder_node(id: &str, parent: &str, name: &str) -> Value {
+pub(crate) fn folder_node(id: &str, parent: &str, name: &str) -> Value {
     let key: [u8; 16] = std::array::from_fn(|i| i as u8 ^ id.as_bytes()[0]);
     json!({ "h": id, "p": parent, "t": 1, "a": sealed_name(name, &key), "k": format!("top00000:{}", sealed_key(&key)) })
 }
@@ -443,9 +359,7 @@ async fn a_folder_lists_its_files_with_safe_paths() {
         ("file0005", "Side", "five.txt"),
     ];
     assert_eq!(rows(&listing), expected.map(|(node, path, name)| (node, path.to_string(), name)));
-    let link = listing.files[0].link("FFFFffff");
-    assert_eq!((link.id.as_str(), link.folder.as_deref()), ("file0001", Some("FFFFffff")));
-    assert_eq!(link.key, FileKey::from_bytes(&file_key([1; 8])).unwrap());
+    assert_eq!(listing.files[0].key, FileKey::from_bytes(&file_key([1; 8])).unwrap());
 }
 
 #[tokio::test]
@@ -483,6 +397,8 @@ async fn folders_inside_each_other_end() {
 async fn nothing_secret_is_shown() {
     let key = FileKey::parse(KNOWN_KEY).unwrap();
     assert_eq!(format!("{key:?}"), "FileKey(hidden)");
+    let (cipher, counter, check) = key.parts();
+    assert_eq!(format!("{:?}", Cipher::new(&cipher, counter, check)), "Cipher(hidden)");
     let link = parse(&format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"));
     assert!(!format!("{link:?}").contains(&KNOWN_KEY[..8]));
     let link = parse(&format!("https://mega.nz/folder/FFFFffff#{}", base64(&MASTER)));

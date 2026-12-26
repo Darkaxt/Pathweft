@@ -70,7 +70,7 @@ impl Mirror {
     pub fn of(f: &Found) -> Option<Self> {
         let source = match &f.kind {
             Kind::Direct => Source::Direct { url: f.url.clone(), referer: f.referer.clone(), cookie: f.cookie.clone() },
-            Kind::Host(host) => Source::Host { host: host.to_string(), page: f.url.clone() },
+            Kind::Host(host) => Source::Host { host: host.to_string(), page: f.url.clone(), key: f.key.clone() },
             _ => return None,
         };
         Some(Self::new(source, f.password.clone()))
@@ -227,6 +227,7 @@ impl Mirrors {
 fn same_address(a: &Source, b: &Source) -> bool {
     match (a, b) {
         (Source::Direct { url: a, .. }, Source::Direct { url: b, .. }) => a == b,
+        (Source::Host { host: a, page: p, .. }, Source::Host { host: b, page: q, .. }) => a == b && p == q,
         _ => a == b,
     }
 }
@@ -234,7 +235,7 @@ fn same_address(a: &Source, b: &Source) -> bool {
 /// The site's name as the rows show it.
 pub(super) fn site_name(source: &Source) -> String {
     let (host, address) = match source {
-        Source::Host { host, page } => (host_by_id(host), page),
+        Source::Host { host, page, .. } => (host_by_id(host), page),
         Source::Direct { url, .. } => (None, url),
         Source::TorBox { .. } => return "TorBox".into(),
     };
@@ -304,7 +305,7 @@ impl Job {
         match &self.work {
             Work::File { source } => shown(source, &self.mirrors, &Now { state, seconds: left, said: &self.note }),
             // DL-47: TorBox fetches these.
-            Work::Link { link } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": link }),
+            Work::Link { link, .. } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": link }),
             Work::Torrent { .. } => json!({ "torbox": true, "site": "TorBox" }),
         }
     }

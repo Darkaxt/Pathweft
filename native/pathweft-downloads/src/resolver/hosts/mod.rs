@@ -2,6 +2,7 @@
 //! the JDownloader plugin named in its file (https://jdownloader.org; docs/DOWNLOADS-JDOWNLOADER.md lists them all).
 
 use super::web::Web;
+use crate::mega::crypt::FileKey;
 use async_trait::async_trait;
 use std::sync::Arc;
 use url::Url;
@@ -54,6 +55,8 @@ pub struct HostFile {
     pub folder: Vec<String>,
     /// The host says this file is gone.
     pub gone: bool,
+    /// What the file is encrypted with, when its page does not say it (HOST-17).
+    pub key: Option<FileKey>,
 }
 
 /// What an address of the host holds.
@@ -89,6 +92,8 @@ pub struct Direct {
     /// The host's limit of connections per file; None for as many as the user allows.
     pub connections: Option<u8>,
     pub name: Option<String>,
+    /// For comparing with the size the file had when it was added.
+    pub size: Option<u64>,
 }
 
 /// A CAPTCHA prompt requested by a host script during `direct` (HOST-05).
@@ -142,6 +147,18 @@ pub trait Host: Send + Sync {
         let _ = hooks;
         self.direct(web, page, password).await
     }
+    /// The same with the HostFile.key that is kept beside the page.
+    async fn direct_keyed(
+        &self,
+        web: &dyn Web,
+        page: &Url,
+        key: Option<&FileKey>,
+        password: Option<&str>,
+        hooks: Option<Arc<dyn DirectHooks>>,
+    ) -> Result<Direct, Refusal> {
+        let _ = key;
+        self.direct_with(web, page, password, hooks).await
+    }
 }
 
 /// `host` is `domain` or a subdomain of it.
@@ -175,6 +192,7 @@ pub mod googledrive;
 pub mod icedrive;
 pub mod mailru;
 pub mod mediafire;
+pub mod mega;
 pub mod onedrive;
 pub mod pcloud;
 pub mod pixeldrain;
@@ -196,6 +214,7 @@ pub fn all() -> Vec<Box<dyn Host>> {
         Box::new(pixeldrain::Pixeldrain),
         Box::new(gofile::Gofile),
         Box::new(mediafire::Mediafire),
+        Box::new(mega::Mega),
         Box::new(googledrive::GoogleDrive),
         Box::new(dropbox::Dropbox),
         Box::new(onedrive::OneDrive),

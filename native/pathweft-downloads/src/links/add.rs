@@ -137,8 +137,8 @@ impl Links {
                     }
                     Work::Torrent { path }
                 }
-                (Kind::Host(_) | Kind::TorBoxOnly, true) => Work::Link { link: f.url.clone() },
-                (Kind::Host(host), false) => Work::File { source: Source::Host { host: host.to_string(), page: f.url.clone() } },
+                (Kind::Host(_) | Kind::TorBoxOnly, true) => Work::Link { link: f.url.clone(), key: f.key.clone() },
+                (Kind::Host(host), false) => Work::File { source: Source::Host { host: host.to_string(), page: f.url.clone(), key: f.key.clone() } },
                 (Kind::Direct, false) if mirrors.several() => Work::File { source: Source::Direct { url: f.url.clone(), referer: f.referer.clone(), cookie: f.cookie.clone() } },
                 _ => {
                     let mut o = options(&dir, plan.plain);

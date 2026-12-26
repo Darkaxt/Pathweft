@@ -326,6 +326,16 @@ pub struct HttpFtpArgs {
     )]
     pub use_head: Option<bool>,
 
+    /// The file is encrypted; the service holds its key
+    #[arg(
+        long = "pathweft-encrypted",
+        num_args(0..=1),
+        require_equals = true,
+        default_missing_value = "true",
+        value_name = "true|false"
+    )]
+    pub pathweft_encrypted: Option<bool>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

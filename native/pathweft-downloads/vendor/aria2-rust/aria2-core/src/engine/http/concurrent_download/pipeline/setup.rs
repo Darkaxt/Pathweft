@@ -115,7 +115,8 @@ pub(super) async fn prepare(
         Some(total_length),
         disk_cache,
         use_mmap,
-    );
+    )
+    .with_cipher(crate::util::pathweft_crypt::of(&dl.group)?);
     let limiter = dl
         .group
         .recover()

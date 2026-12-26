@@ -125,6 +125,7 @@ impl Default for DownloadOptions {
             http_no_cache: false,
             use_head: false,
             no_want_digest_header: false,
+            pathweft_encrypted: false,
             check_certificate: true,
             ca_certificate: None,
             certificate: None,

@@ -60,6 +60,7 @@ impl OptionRegistry {
             | "http-no-cache"
             | "content-disposition-default-utf8"
             | "use-head"
+            | "pathweft-encrypted"
             | "no-want-digest-header"
             | "http-user"
             | "http-passwd"

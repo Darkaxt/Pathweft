@@ -1,14 +1,14 @@
 //! After JDownloader's MegaConz plugin (https://svn.jdownloader.org/projects/jd).
 //!
 //! MEGA's public links without an account: a link gives an id and a key, the API gives the encrypted name and a temporary
-//! address of the encrypted file, and the finished file is decrypted here and checked against the value in its key.
+//! address of the encrypted file. The engine decrypts it while it downloads (util/pathweft_crypt.rs there), with the key links/keys.rs lends it.
 
 pub mod api;
 pub mod crypt;
 pub mod folder;
 pub mod link;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fmt;
 
@@ -31,8 +31,8 @@ impl fmt::Display for MegaError {
         match self {
             Self::Gone => f.write_str("Mega no longer has this file or folder"),
             Self::WrongKey => f.write_str("The key in the link is wrong"),
-            Self::Limit { seconds } => write!(f, "Mega's transfer limit is reached; it ends in {} minutes", seconds.div_ceil(60)),
-            Self::Again { seconds } => write!(f, "Mega is busy; try again in {} minutes", seconds.div_ceil(60)),
+            Self::Limit { seconds } => write!(f, "The transfer limit is reached; it ends in {} minutes", seconds.div_ceil(60)),
+            Self::Again { seconds } => write!(f, "Busy; try again in {} minutes", seconds.div_ceil(60)),
             Self::Other(text) => f.write_str(text),
         }
     }

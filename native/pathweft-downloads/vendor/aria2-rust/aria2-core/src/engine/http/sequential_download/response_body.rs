@@ -102,7 +102,8 @@ impl SequentialDownloader {
             DefaultDiskWriter::new_with_offset(&self.output_path, start_offset)
         } else {
             DefaultDiskWriter::new(&self.output_path)
-        };
+        }
+        .with_cipher(crate::util::pathweft_crypt::of(&self.group)?);
 
         // Build per-download limiter (if max_download_limit is set).
         let per_limiter = match rate_limit {

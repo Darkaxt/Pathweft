@@ -29,6 +29,8 @@ impl DownloadCommand {
         // Re-check cancellation before the metadata probe and filesystem work
         // so a remove issued before execution is honoured immediately.
         self.check_cancelled()?;
+        // Pathweft HOST-17: without its key nothing is asked and nothing is written.
+        let encrypted = crate::util::pathweft_crypt::of(&self.group)?.is_some();
 
         if is_hls_playlist_uri(uri) {
             let result = self.execute_hls_playlist(uri).await;
@@ -421,6 +423,10 @@ impl DownloadCommand {
                 g.set_total_length(self.completed_bytes);
                 g.update_progress(self.completed_bytes);
                 g.set_completed_length(self.completed_bytes);
+            }
+            if encrypted {
+                // The service stopped between the last byte and the check.
+                return self.finalize_attempt(Ok(())).await;
             }
             {
                 let mut g = self.group.recover_mut();

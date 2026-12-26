@@ -446,6 +446,14 @@ impl crate::config::OptionRegistry {
             category: OptionCategory::HttpFtp,
             ..Default::default()
         });
+        self.register(OptionDef {
+            name: "pathweft-encrypted".into(),
+            opt_type: OptionType::Boolean,
+            default_value: OptionValue::Bool(false),
+            description: "The file is encrypted; the service holds its key".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
 
         // --- HTTP Authentication ---
         self.register(OptionDef {
