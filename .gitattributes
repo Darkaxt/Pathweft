@@ -1,1 +1,2 @@
 native/pathweft-downloads/hosts/** text eol=lf
+vendor/EDAmbilight/** -text
