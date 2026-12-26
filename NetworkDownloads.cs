@@ -631,7 +631,7 @@ internal sealed partial class PerformancePanel
                     errors.Add(DownloadsClientInstance.LastError ?? "Could not read how many downloads may run at once; nothing was changed.");
                     break;
                 }
-                await ForceStartByNumberAsync(row, active, most);
+                await ForceStartByNumberAsync(row, active, most, errors);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
         }
@@ -645,7 +645,7 @@ internal sealed partial class PerformancePanel
             && o.TryGetProperty("max-concurrent-downloads", out var n) && int.TryParse(n.GetString(), out int places)
             ? places == 0 ? int.MaxValue : places : null;
 
-    async Task ForceStartByNumberAsync(DownloadRow row, List<DownloadRow> active, int places)
+    async Task ForceStartByNumberAsync(DownloadRow row, List<DownloadRow> active, int places, List<string> errors)
     {
         var client = DownloadsClientInstance;
         // As it is now: the service may have let go of it already.
@@ -671,20 +671,20 @@ internal sealed partial class PerformancePanel
         }
         finally
         {
-            if (pauseSent && await client.ResumeAfterOwnPauseAsync(last.Gid)) await GoesOnAfterOwnPauseAsync(last.Gid);
+            if (pauseSent && await client.ResumeAfterOwnPauseAsync(last.Gid)) await GoesOnAfterOwnPauseAsync(last, errors);
             // The rule may have changed during the pause: then the chosen one needs a start of its own too.
             try { await client.ForceStartAsync(row.Gid); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
         }
     }
 
     // By speed nothing that ran may stay behind: when the rule changed meanwhile it gets its start back (#478).
-    async Task GoesOnAfterOwnPauseAsync(string gid)
+    async Task GoesOnAfterOwnPauseAsync(DownloadRow row, List<string> errors)
     {
         bool started = false;
-        try { started = await DownloadsClientInstance.ForceStartAsync(gid); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
-        if (!started) await DownloadsClientInstance.TryMoveAsync(gid, 1);
+        try { started = await DownloadsClientInstance.ForceStartAsync(row.Gid); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{row.Item.Name}: {ex.Message}"); }
+        if (!started) await DownloadsClientInstance.TryMoveAsync(row.Gid, 1);
     }
 
     // DL-26: Try again keeps all of the download's own options.

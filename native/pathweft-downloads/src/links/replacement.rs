@@ -17,8 +17,11 @@ pub(super) enum Next {
     /// The same address after so many seconds; the row's note says why (DL-46).
     Later(u64),
     /// A successful engine result that is a page instead of the promised file.
-    BadPage(Option<usize>, bool),
+    BadPage(Option<usize>),
 }
+
+/// While a page may still have the file's name, nothing is written over it and nothing goes on with it.
+const ANOTHER_NAME: [(&str, &str); 3] = [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")];
 
 /// The one owner of every download that is added again, for the parts of the service beside it.
 static LINKS: OnceLock<Weak<Links>> = OnceLock::new();
@@ -194,16 +197,26 @@ impl Links {
     /// Queue the replacement before removing the old engine result. `next` sees the row as it is at that moment: a mirror may have
     /// come to it since the caller looked.
     pub(super) async fn back_to_waiting(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, next: impl FnOnce(&mut Handed) -> Next + Send) -> Result<String, String> {
+        self.replace_row(gid, had, dir, name, options, None, next).await
+    }
+
+    /// `page` is the engine's row when it brought a page in the file's place.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn replace_row(&self, gid: &str, had: u64, dir: &Path, name: &str, options: Map<String, Value>, page: Option<&Value>, next: impl FnOnce(&mut Handed) -> Next + Send) -> Result<String, String> {
+        let page = page.map(|d| (d, options.clone()));
         let id = super::new_id();
         let mut failed = false;
         {
             let mut s = self.store();
             let make = |mut h: Handed| {
                 let next = next(&mut h);
-                failed = matches!(next, Next::BadPage(None, _));
+                failed = matches!(next, Next::BadPage(None));
                 job_for(id.clone(), h, had, dir, name, options, next)
             };
             s.replace_handed(gid, make, |s| self.write(s))?;
+            if let Some((d, before)) = &page {
+                self.clear_page(&mut s, &id, &dir.join(name), d, before);
+            }
             s.note_moved(gid, &id);
             self.programs.moved(gid, &id);
         }
@@ -214,6 +227,26 @@ impl Links {
         self.drop_result(gid).await;
         self.wake_all();
         Ok(id)
+    }
+
+    /// Only now that the next address is written down the page goes, and with it the reason for another name (#487). The caller holds the
+    /// list, so the job does not start before that. `before`: the options as they were.
+    pub(super) fn clear_page(&self, s: &mut Store, id: &str, file: &Path, d: &Value, before: &Map<String, Value>) {
+        if !super::bad_output::remove_page(file, super::bad_output::written(d).as_ref()) {
+            return;
+        }
+        if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
+            for (key, _) in ANOTHER_NAME {
+                match before.get(key) {
+                    Some(v) => j.options.insert(key.into(), v.clone()),
+                    None => j.options.remove(key),
+                };
+            }
+        }
+        // Not written down, the next one gets another name after a restart: nothing is lost.
+        if let Err(e) = self.write(s) {
+            tracing::warn!("{e}");
+        }
     }
 
     /// DL-26: adds a failed download once more, or puts it back among the waiting ones.
@@ -284,7 +317,7 @@ impl Links {
 pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &str, mut options: Map<String, Value>, next: Next) -> Job {
     if matches!(next, Next::RestartFromZero) {
         h.restart_416_used = true;
-    } else if matches!(next, Next::Restart | Next::Mirror(_) | Next::BadPage(Some(_), _)) {
+    } else if matches!(next, Next::Restart | Next::Mirror(_) | Next::BadPage(Some(_))) {
         h.restart_416_used = false;
     }
     if matches!(next, Next::Restart) {
@@ -296,19 +329,16 @@ pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &st
             Some(0)
         }
         Next::Mirror(to) => Some(to),
-        Next::BadPage(to, keep) => {
-            if keep {
-                // The path still exists or could not be verified; don't overwrite or resume it.
-                for (key, value) in [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")] {
-                    options.insert(key.into(), json!(value));
-                }
+        Next::BadPage(to) => {
+            for (key, value) in ANOTHER_NAME {
+                options.insert(key.into(), json!(value));
             }
             to
         }
         _ => None,
     };
     let (why, direct, nameless) = (h.note.clone(), matches!(h.source, super::Source::Direct { .. }), h.key.is_empty() && had == 0);
-    let reason = matches!(next, Next::BadPage(None, _)).then(|| h.mirrors.words());
+    let reason = matches!(next, Next::BadPage(None)).then(|| h.mirrors.words());
     let mut job = Job::replacement(id, h, had, dir, name, options, mirror);
     if let Next::Later(seconds) = next {
         (job.after, job.note, job.unnamed) = (now() + seconds, why, direct && nameless);

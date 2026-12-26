@@ -1,7 +1,7 @@
 //! From a job to a download of the engine (#470, #476, #482). The download's id is chosen and saved before the engine is asked to add it, and
 //! the job stays in the list until the engine has it, has it paused or not as the user last wanted, and has saved it.
 
-use super::engine::{NOT_THE_FILE, done};
+use super::engine::{Flight, NOT_THE_FILE, done};
 use super::mirrors::{folder_and_name, site_name};
 use super::replacement::{Next, job_for, not_there};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key};
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 /// So often what fails is tried again once a second, then every 5 seconds.
 const TRIES: u32 = 10;
+const CANNOT_SAVE: &str = "The list of downloads cannot be saved; trying again";
 
 impl Job {
     /// The engine does not have it.
@@ -87,7 +88,7 @@ impl Links {
                 if tries == 0 {
                     tracing::warn!("The engine's list is not saved with a new download: {e}");
                 }
-                self.edit(&job.id, |j| j.note = "The list of downloads cannot be saved; trying again".into());
+                self.edit(&job.id, |j| j.note = CANNOT_SAVE.into());
                 tries += 1;
                 continue;
             }
@@ -104,7 +105,14 @@ impl Links {
                 Some("paused") if !wanted => { paused = None; false }
                 Some("active" | "waiting") if wanted => { paused = None; false }
                 Some("complete") if self.is_a_page(job, source, &d) => self.job_again(job, source, gid, &d, true).await,
-                Some("complete") => self.keep_finish(&d) && self.handed(job, gid, wanted, starts),
+                Some("complete") => {
+                    // Its finish first, then a saved list without it: the one before may still have it running (#485).
+                    let kept = self.keep_finish(&d) && self.rpc.save_session().await.is_ok();
+                    if !kept {
+                        self.edit(&job.id, |j| j.note = CANNOT_SAVE.into());
+                    }
+                    kept && self.handed(job, gid, wanted, starts)
+                }
                 // Paused by the user as it failed: only he starts it again.
                 Some("error") if wanted => self.job_again(job, source, gid, &d, false).await,
                 _ => self.handed(job, gid, wanted, starts),
@@ -122,17 +130,17 @@ impl Links {
 
     /// It ended before it was handed over: the job goes on at once, with its next address or, `page` false, when the user resumes it. False,
     /// with nothing changed, when that could not be read or written down.
-    async fn job_again(&self, job: &Job, source: &Source, gid: &str, d: &Value, page: bool) -> bool {
+    pub(super) async fn job_again(&self, job: &Job, source: &Source, gid: &str, d: &Value, page: bool) -> bool {
         let Ok(options) = self.kept_options(gid).await else { return false };
         let (dir, name) = folder_and_name(d).unwrap_or_else(|| (job.dir.clone(), job.name.clone()));
-        let kept = page && !super::bad_output::remove_page(&dir.join(&name), super::bad_output::written(d).as_ref());
+        let before = page.then(|| options.clone());
         let failed = {
             let mut s = self.store();
             let Some(at) = s.jobs.iter().position(|j| j.id == job.id) else { return true };
             let mut h = job.as_download(source, &s.jobs[at]);
             let next = if page {
                 h.mirrors.ended(format!("{}: {NOT_THE_FILE}", site_name(source)));
-                Next::BadPage(h.mirrors.next(now()), kept)
+                Next::BadPage(h.mirrors.next(now()))
             } else {
                 Next::Restart
             };
@@ -144,8 +152,12 @@ impl Links {
             if let Err(e) = self.write(&s) {
                 tracing::warn!("{e}");
                 s.jobs[at] = old;
+                s.jobs[at].note = CANNOT_SAVE.into();
                 s.replaced.remove(gid);
                 return false;
+            }
+            if let Some(before) = &before {
+                self.clear_page(&mut s, &job.id, &dir.join(&name), d, before);
             }
             failed
         };
@@ -158,8 +170,8 @@ impl Links {
         true
     }
 
-    /// The job is a download of the engine from now on. False, with nothing changed, when the user meanwhile wants it otherwise than the
-    /// engine has it. The start of a decision by speed is given only without a pause.
+    /// The job is a download of the engine from now on, once that is written down (#476). False, with nothing changed, when it could not be
+    /// or the user meanwhile wants it otherwise than the engine has it. The start of a decision by speed is given only without a pause.
     pub(super) fn handed(&self, job: &Job, gid: &str, paused: bool, starts: bool) -> bool {
         let Work::File { source } = &job.work else { return true };
         {
@@ -169,8 +181,17 @@ impl Links {
                 return false;
             }
             let h = job.as_download(source, at.map_or(job, |i| &s.jobs[i]));
-            s.jobs.retain(|j| j.id != job.id);
+            let was = at.map(|i| (i, s.jobs.remove(i)));
             s.downloads.insert(gid.into(), h);
+            if let Err(e) = self.write(&s) {
+                tracing::warn!("{e}");
+                s.downloads.remove(gid);
+                if let Some((i, mut j)) = was {
+                    j.note = CANNOT_SAVE.into();
+                    s.jobs.insert(i, j);
+                }
+                return false;
+            }
             s.note_moved(&job.id, gid);
             self.programs.moved(&job.id, gid);
             if let Some(gid) = GroupId::from_hex_string(gid).filter(|_| starts && !paused) {
@@ -191,37 +212,51 @@ impl Links {
         .collect()
     }
 
-    /// Hand-overs the last run did not finish. One that cannot be finished yet does not hold up the others.
-    pub(super) async fn after_restart(self: &Arc<Self>) -> Vec<tokio::task::JoinHandle<()>> {
+    /// Hand-overs the last run did not finish, each on its own: one that cannot be looked up holds up nothing else (#488). Until it is
+    /// settled its row counts as its job's, so it gets no start.
+    pub(super) fn after_restart(self: &Arc<Self>) -> Vec<tokio::task::JoinHandle<()>> {
         let open: Vec<Job> = self.store().jobs.iter().filter(|j| j.step == Step::Adding).cloned().collect();
-        let mut going = Vec::new();
-        for j in open {
-            // An earlier version did not note the id.
-            let gid = if j.gid.is_empty() { self.find_download(&j.dir, &j.name).await.ok().flatten() } else { Some(j.gid.clone()) };
-            let row = match &gid {
-                Some(gid) => self.there(gid, Duration::ZERO).await,
-                None => None,
-            };
-            match (gid, row) {
-                (Some(gid), Some(d)) => {
-                    self.edit(&j.id, |j| j.gid.clone_from(&gid));
-                    self.share_owned();
-                    let links = Arc::clone(self);
-                    going.push(tokio::spawn(async move {
-                        links.settle(&j, &gid, Some(d["status"] == "paused"), false).await;
-                        let _ = links.save();
-                    }));
-                }
-                // It finished; only the end of its job was not written down any more (#485).
-                (Some(gid), None) if self.finished.has(&gid) => {
-                    self.store().jobs.retain(|k| k.id != j.id);
-                    self.programs.moved(&j.id, &gid);
-                }
-                _ => self.edit(&j.id, Job::not_added),
+        let one = |j: Job| {
+            let (links, flight) = (Arc::clone(self), Flight::of(self, &j.id));
+            tokio::spawn(async move {
+                let _flight = flight;
+                links.recover(j).await;
+                links.share_owned();
+                let _ = links.save();
+            })
+        };
+        open.into_iter().map(one).collect()
+    }
+
+    async fn recover(&self, j: Job) {
+        let mut gid = Some(j.gid.clone()).filter(|g| !g.is_empty());
+        // An earlier version did not note the id.
+        while gid.is_none() {
+            match self.find_download(&j.dir, &j.name).await {
+                Ok(None) => return self.edit(&j.id, Job::not_added),
+                Ok(found) => gid = found,
+                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
             }
-            let _ = self.save();
         }
-        going
+        let gid = gid.unwrap_or_default();
+        if let Some(d) = self.there(&gid, Duration::ZERO).await {
+            self.edit(&j.id, |j| j.gid.clone_from(&gid));
+            self.share_owned();
+            return self.settle(&j, &gid, Some(d["status"] == "paused"), false).await;
+        }
+        // It finished, and only the end of its job was not written down any more (#485), or it never came to the engine. A history that
+        // cannot be read says neither (#486).
+        loop {
+            match self.finished.has(&gid) {
+                Ok(true) => {
+                    self.store().jobs.retain(|k| k.id != j.id);
+                    return self.programs.moved(&j.id, &gid);
+                }
+                Ok(false) => return self.edit(&j.id, Job::not_added),
+                Err(e) => tracing::warn!("Finish history: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
     }
 
     async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {

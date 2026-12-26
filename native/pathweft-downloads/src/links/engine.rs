@@ -22,9 +22,16 @@ use tokio::sync::{oneshot, watch};
 use url::Url;
 
 /// A job's place in `Links::in_flight`, given back however its hand-over ends.
-struct Flight {
+pub(super) struct Flight {
     links: Arc<Links>,
     job_id: String,
+}
+
+impl Flight {
+    pub(super) fn of(links: &Arc<Links>, job_id: &str) -> Self {
+        links.in_flight.lock().unwrap_or_else(|e| e.into_inner()).insert(job_id.into(), watch::channel(false).0);
+        Self { links: Arc::clone(links), job_id: job_id.into() }
+    }
 }
 
 impl Drop for Flight {
@@ -217,7 +224,7 @@ impl Links {
     pub async fn resume(&self, id: &str) -> Result<String, String> {
         const GONE: &str = "It is no longer in the list as it was; look at the list again";
         if id.starts_with("job-") {
-            return if self.pause(Some(id), false) > 0 { Ok(id.into()) } else { Err(GONE.into()) };
+            return if self.pause(Some(id), false)? > 0 { Ok(id.into()) } else { Err(GONE.into()) };
         }
         let status = self.rpc.call_checked("aria2.tellStatus", vec![json!(id)]).await.map_err(|e| match e {
             CallError::Rejected(_) => GONE,
@@ -241,12 +248,12 @@ impl Links {
 
     /// DL-34: Resume all: what is paused and what failed. Gives what could not be started, with its name.
     pub async fn resume_all(&self) -> Result<Vec<String>, String> {
-        self.pause(None, false);
+        // What waits for the engine and what it has are started apart: one that fails does not keep the other from it.
+        let mut errors: Vec<String> = self.pause(None, false).err().into_iter().collect();
         self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
             CallError::Rejected(m) => plain_error(&m),
             CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
         })?;
-        let mut errors = Vec::new();
         let stopped = self.rpc.tell_stopped_all().await?;
         let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.moving.keys()).chain(s.adding()).cloned().collect() };
         for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
@@ -584,13 +591,12 @@ impl Links {
             let _ = self.save();
             return false;
         }
-        let removed = bad_page && super::bad_output::remove_page(&dir.join(&name), super::bad_output::written(d).as_ref());
         let next = |h: &mut Handed| {
             ended(h);
             let to = h.mirrors.next(now());
-            if bad_page { Next::BadPage(to, !removed) } else { Next::Mirror(to.unwrap_or(0)) }
+            if bad_page { Next::BadPage(to) } else { Next::Mirror(to.unwrap_or(0)) }
         };
-        self.back_to_waiting(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, next).await.map_err(|e| tracing::warn!("{e}")).is_err()
+        self.replace_row(gid, if bad_page { 0 } else { done(d) }, &dir, &name, options, bad_page.then_some(d), next).await.map_err(|e| tracing::warn!("{e}")).is_err()
     }
 
     pub(super) async fn forget_gone(&self) {

@@ -69,6 +69,14 @@ pub(super) fn remove_page(path: &Path, written: Option<&WrittenFile>) -> bool {
 #[cfg(not(windows))]
 pub(super) fn remove_page(_path: &Path, _written: Option<&WrittenFile>) -> bool { false }
 
+/// As the engine says it of this file.
+#[cfg(all(test, windows))]
+pub(super) fn said_of(path: &Path) -> String {
+    use std::os::windows::io::AsRawHandle;
+    let w = file_identity(std::fs::File::open(path).unwrap().as_raw_handle()).unwrap();
+    format!("{}-{}-{}-{}", w.volume, w.index, w.len, w.write_time)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;

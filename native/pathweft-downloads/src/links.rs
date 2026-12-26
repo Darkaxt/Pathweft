@@ -571,35 +571,40 @@ impl Links {
         gone.is_some()
     }
 
-    /// Pause, resume, or try a failed one again; None for every job.
-    pub fn pause(&self, id: Option<&str>, paused: bool) -> usize {
-        let mut changed = 0;
-        let mut paused_ids = Vec::new();
-        for j in self.store().jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
+    /// Pause, resume, or try a failed one again; None for every job. Nothing is changed when it cannot be written down (#476).
+    pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
+        let mut changed = Vec::new();
+        let mut s = self.store();
+        let before = s.jobs.clone();
+        for j in s.jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
             if j.step == Step::Failed && paused {
                 continue;
             }
             j.paused = paused;
-            if paused {
-                paused_ids.push(j.id.clone());
-            } else if j.step == Step::Failed {
+            if !paused && j.step == Step::Failed {
                 j.anew();
-            } else {
+            } else if !paused {
                 (j.after, j.tries, j.busy, j.silent, j.no_link) = (0, 0, 0, 0, 0);
                 j.mirrors.forget_tries();
                 j.mirrors.forget_names();
                 j.unresolved.clear();
             }
-            changed += 1;
+            changed.push(j.id.clone());
         }
-        for pid in paused_ids {
-            self.cancel_in_flight(&pid);
+        if changed.is_empty() {
+            return Ok(0);
         }
-        if changed > 0 {
-            let _ = self.save();
-            self.wake_all();
+        if let Err(e) = self.write(&s) {
+            tracing::warn!("{e}");
+            s.jobs = before;
+            return Err("The list of downloads could not be saved, so what waits there was not changed".into());
         }
-        changed
+        drop(s);
+        if paused {
+            changed.iter().for_each(|id| self.cancel_in_flight(id));
+        }
+        self.wake_all();
+        Ok(changed.len())
     }
 
     pub(super) fn wake_all(&self) {
@@ -610,11 +615,7 @@ impl Links {
     // --- the task ---
 
     pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
-        let mut ends = shutdown.clone();
-        tokio::select! {
-            _ = self.after_restart() => {}
-            _ = async { while !*ends.borrow_and_update() { if ends.changed().await.is_err() { break } } } => {}
-        }
+        self.after_restart();
         let admit = tokio::spawn(Arc::clone(&self).admit_loop(shutdown.clone()));
         self.rounds(shutdown).await;
         let _ = admit.await;

@@ -1,6 +1,6 @@
 //! Filters aria2's session.txt against links.json before the engine starts (#463).
 //! Drops entries whose GID is already in `replaced`, and for `moving` {old: to} drops `old`
-//! only when `to` is present in the session file as well.
+//! only when `to` is present in the session file as well. A download whose hand-over was cut short after its finish was noted goes too (#485).
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -13,6 +13,16 @@ struct Pending {
     replaced: BTreeSet<String>,
     #[serde(default)]
     moving: BTreeMap<String, MovingEntry>,
+    #[serde(default)]
+    jobs: Vec<Waiting>,
+}
+
+#[derive(Deserialize)]
+struct Waiting {
+    #[serde(default)]
+    step: super::Step,
+    #[serde(default)]
+    gid: String,
 }
 
 #[derive(Deserialize)]
@@ -42,7 +52,7 @@ fn patiently<T>(most: Duration, mut attempt: impl FnMut() -> Result<T, String>) 
     }
 }
 
-fn read_once(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read_once(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::read(path) {
         Ok(raw) => Ok(Some(raw)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -57,7 +67,13 @@ fn filter_once(downloads_dir: &Path) -> Result<(), String> {
     let Some(session_raw) = read_once(&session_path)? else { return Ok(()) };
     let Some(links_raw) = links_raw else { return Ok(()) };
     // A damaged list is set aside when it is opened: what it knew is lost, and waiting does not bring it back.
-    let Ok(pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
+    let Ok(mut pending) = serde_json::from_slice::<Pending>(&links_raw) else { return Ok(()) };
+    // Only these: a torrent that still seeds is noted as finished as well and goes on.
+    let adding: Vec<String> = pending.jobs.into_iter().filter(|j| j.step == super::Step::Adding && !j.gid.is_empty()).map(|j| j.gid).collect();
+    if !adding.is_empty() {
+        let finished = super::finished::saved_ids(downloads_dir)?;
+        pending.replaced.extend(adding.into_iter().filter(|g| finished.contains(g)));
+    }
     if pending.replaced.is_empty() && pending.moving.is_empty() {
         return Ok(());
     }
@@ -227,6 +243,25 @@ unparseable block without gid
             filter_session(&dir).unwrap();
         }
         assert_eq!(std::fs::read_to_string(dir.join("session.txt")).unwrap(), SAMPLE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_finished_while_it_was_handed_over_does_not_run_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("pathweft-sess-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.txt"), SAMPLE).unwrap();
+        std::fs::write(dir.join("links.json"), r#"{"jobs":[{"step":"adding","gid":"0000010000000001"},{"step":"adding","gid":"0000010000000002"},{"step":"waiting","gid":""}]}"#).unwrap();
+        let done = |gid: &str| serde_json::json!({ "time": 1, "name": "f", "size": 1, "dir": "D:/Out", "gid": gid });
+        std::fs::write(dir.join("finished.json"), serde_json::json!([done("0000010000000001"), done("0000010000000003")]).to_string()).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("finished.json")).unwrap();
+        assert!(patiently(Duration::from_millis(300), || filter_once(&dir)).is_err(), "not read is not unfinished");
+        drop(held);
+        filter_session(&dir).unwrap();
+        let after = std::fs::read_to_string(dir.join("session.txt")).unwrap();
+        assert!(!after.contains("0000010000000001"));
+        assert!(after.contains("0000010000000002") && after.contains("0000010000000003"), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

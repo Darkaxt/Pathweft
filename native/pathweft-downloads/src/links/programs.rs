@@ -505,7 +505,7 @@ impl Links {
         if !id.starts_with("job-") {
             return self.engine_does(if paused { "aria2.pause" } else { "aria2.unpause" }, id).await;
         }
-        if self.pause(Some(id), paused) > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
+        if self.pause(Some(id), paused)? > 0 { Ok(()) } else { Err("It is being handed over this moment; try again".into()) }
     }
 
     /// Off the list; what was downloaded so far stays in its folder.

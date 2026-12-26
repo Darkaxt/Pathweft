@@ -206,7 +206,7 @@ impl Api {
                 Ok(self.links.unresolved(gids).await)
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
-            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
             "pathweft.forceStart" => {
                 let gid = text("gid").ok_or("Missing gid")?;
                 Ok(json!({ "started": self.links.force_start(&gid).await? }))

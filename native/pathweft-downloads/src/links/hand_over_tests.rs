@@ -80,12 +80,12 @@ async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stay
                 if saved.jobs[0].step != Step::Adding || params[2]["gid"] != json!(saved.jobs[0].gid) {
                     return Err("The id was not written down first");
                 }
-                links.pause(Some("job-1"), true);
+                links.pause(Some("job-1"), true).unwrap();
                 Ok(params[2]["gid"].clone())
             }
             // Resume all, before the engine has answered the pause.
             "aria2.pause" => {
-                links.pause(None, false);
+                links.pause(None, false).unwrap();
                 Ok(json!("OK"))
             }
             _ => Ok(json!("OK")),
@@ -106,6 +106,92 @@ async fn the_newest_wish_wins_while_the_engine_takes_a_download_and_the_job_stay
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+async fn recovered(links: &Arc<Links>) {
+    for going in links.after_restart() {
+        going.await.unwrap();
+    }
+}
+
+/// Nothing can be written over a folder.
+fn list_cannot_be_written(dir: &Path, so: bool) {
+    let list = dir.join("links.json");
+    if so {
+        let _ = std::fs::remove_file(&list);
+        std::fs::create_dir(&list).unwrap();
+    } else {
+        std::fs::remove_dir(&list).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn what_cannot_be_written_down_did_not_happen() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+    let (saves, early) = (AtomicU32::new(0), Arc::new(AtomicBool::new(false)));
+    let seen = Arc::clone(&early);
+    let (links, dir, _) = engine_with(move |links, method, _| {
+        if method == "aria2.saveSession" {
+            match saves.fetch_add(1, SeqCst) {
+                0 => list_cannot_be_written(&links.dir, true),
+                1 => {
+                    let s = links.store();
+                    seen.store(s.jobs.len() != 1 || !s.downloads.is_empty() || links.permits.has(id(A)), SeqCst);
+                    drop(s);
+                    list_cannot_be_written(&links.dir, false);
+                }
+                _ => {}
+            }
+        }
+        Ok(json!({ "gid": A, "status": "waiting" }))
+    })
+    .await;
+    let j = adding(A, false);
+    links.store().jobs.push(j.clone());
+    list_cannot_be_written(&dir, true);
+    assert!(links.pause(Some("job-1"), true).is_err(), "the user is told");
+    assert!(!links.store().jobs[0].paused);
+    list_cannot_be_written(&dir, false);
+    links.permits.enable();
+    links.settle(&j, A, Some(false), true).await;
+    assert!(!early.load(SeqCst), "it was let go, or started, before that was written down");
+    let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
+    assert!(saved.jobs.is_empty() && saved.downloads.contains_key(A) && links.permits.has(id(A)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_page_goes_only_once_the_next_address_is_written_down() {
+    let (links, dir, _) = engine(|_| json!({})).await;
+    let file = dir.join("f.zip");
+    std::fs::write(&file, b"page").unwrap();
+    let row = json!({ "gid": A, "status": "complete", "completedLength": "4", "totalLength": "4", "writtenFile": bad_output::said_of(&file), "files": [{ "path": file }] });
+    let j = Job { step: Step::Adding, gid: A.into(), ..job(&["https://b.example/f.zip"]) };
+    let Work::File { source } = &j.work else { panic!() };
+    links.store().jobs.push(j.clone());
+    list_cannot_be_written(&dir, true);
+    assert!(!links.job_again(&j, source, A, &row, true).await);
+    assert!(file.exists() && links.store().jobs[0].step == Step::Adding);
+    list_cannot_be_written(&dir, false);
+    assert!(links.job_again(&j, source, A, &row, true).await);
+    let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
+    assert!(!file.exists() && matches!(&saved.jobs[0].work, Work::File { source } if *source == plain("https://b.example/f.zip")));
+    assert!(!saved.jobs[0].options.contains_key("auto-file-renaming"), "the name is free again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_hand_over_that_cannot_be_looked_up_holds_up_no_other() {
+    let (links, dir, _) = engine_with(|_, method, params| if method == "aria2.tellStatus" && params[1] == A { Err(LOST) } else { Ok(json!({ "gid": B, "status": "waiting" })) }).await;
+    links.store().jobs = vec![adding(A, false), Job { id: "job-2".into(), ..adding(B, false) }];
+    let mut going = links.after_restart();
+    assert_eq!(links.in_flight.lock().unwrap().len(), 2, "their rows get no start meanwhile");
+    going.pop().unwrap().await.unwrap();
+    going.pop().unwrap().abort();
+    let s = links.store();
+    assert!(s.downloads.contains_key(B) && s.jobs.len() == 1 && s.jobs[0].gid == A);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_restart_finds_out_by_the_id_what_became_of_a_hand_over() {
     let paused = std::sync::atomic::AtomicBool::new(false);
@@ -120,20 +206,18 @@ async fn a_restart_finds_out_by_the_id_what_became_of_a_hand_over() {
     })
     .await;
     links.store().jobs.push(adding(A, true));
-    for going in links.after_restart().await {
-        going.await.unwrap();
-    }
+    recovered(&links).await;
     assert_eq!(*asked.lock().unwrap(), ["aria2.tellStatus", "aria2.pause", "aria2.saveSession", "aria2.tellStatus"]);
     assert!(links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
     links.store().jobs.push(adding(B, true));
-    links.after_restart().await;
+    recovered(&links).await;
     let s = links.store();
     assert!(s.jobs[0].step == Step::Waiting && s.jobs[0].gid.is_empty() && s.jobs[0].paused && s.downloads.len() == 1);
     drop(s);
     // One whose finish is noted does not start over.
     links.store().jobs = vec![adding(B, false)];
     assert!(links.keep_finish(&json!({ "gid": B, "status": "complete", "files": [{ "path": "D:/Out/f.zip" }] })));
-    links.after_restart().await;
+    recovered(&links).await;
     assert!(links.store().jobs.is_empty() && links.store().downloads.len() == 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -167,7 +251,7 @@ async fn a_lost_answer_to_a_pause_is_no_answer() {
         let answer = row(method);
         if method == "aria2.pause" {
             // It is paused, nobody is told, and the user resumes it.
-            links.pause(Some("job-1"), false);
+            links.pause(Some("job-1"), false).unwrap();
             return Err(LOST);
         }
         answer
@@ -215,7 +299,7 @@ async fn what_ends_before_it_is_handed_over_is_saved_as_what_it_was() {
     // The file.
     links.store().jobs.push(two(false));
     links.settle(&two(false), A, Some(false), false).await;
-    assert!(links.finished.has(A) && links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
+    assert!(links.finished.has(A) == Ok(true) && links.store().jobs.is_empty() && links.store().downloads.contains_key(A));
     // A page: the next address, written down before anything else is.
     links.store().downloads.clear();
     *state.lock().unwrap() = ended("complete", "20");
