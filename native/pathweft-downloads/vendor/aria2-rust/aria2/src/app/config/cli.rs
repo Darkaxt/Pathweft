@@ -293,6 +293,7 @@ impl App {
         set_bool_true!("use-head", h.use_head);
         set_bool_true!("pathweft-encrypted", h.pathweft_encrypted);
         set_str!("pathweft-output", h.pathweft_output);
+        set_str!("pathweft-size", h.pathweft_size);
         set_bool_true!("no-want-digest-header", h.no_want_digest_header);
         set_str!("http-user", h.http_user);
         set_str!("http-passwd", h.http_passwd);

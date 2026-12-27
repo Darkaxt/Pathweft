@@ -26,6 +26,8 @@ pub(super) enum Next {
 
 /// The engine's word for the file a download has claimed (DL-38). It goes on with that file, whatever other name it was given.
 pub(super) const OUTPUT: &str = "pathweft-output";
+/// The exact size a file was found with (DL-38), for the engine where the site tells it none.
+pub(super) const SIZE: &str = "pathweft-size";
 
 /// While a page may still have the file's name, nothing is written over it and nothing goes on with it.
 const ANOTHER_NAME: [(&str, &str); 3] = [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")];

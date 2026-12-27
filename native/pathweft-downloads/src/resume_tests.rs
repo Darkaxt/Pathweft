@@ -34,6 +34,11 @@ async fn site() -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
 }
 
 async fn site_of(file: &'static [u8]) -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
+    site_with(file, true).await
+}
+
+/// `head`: whether it answers a question for the headers alone.
+pub(crate) async fn site_with(file: &'static [u8], head: bool) -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -49,6 +54,10 @@ async fn site_of(file: &'static [u8]) -> (String, Arc<Mutex<Vec<Option<usize>>>>
                 }
             }
             let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            if !head && request.starts_with("head ") {
+                let _ = s.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                continue;
+            }
             let from = request.split_once("range: bytes=").and_then(|(_, r)| r.split('-').next()).and_then(|n| n.parse::<usize>().ok());
             log.lock().unwrap().push(from);
             let n = file.len();

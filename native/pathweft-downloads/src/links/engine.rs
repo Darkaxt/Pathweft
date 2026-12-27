@@ -1,9 +1,9 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name};
+use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name, told};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
-use super::replacement::{Next, OUTPUT};
+use super::replacement::{Next, OUTPUT, SIZE};
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
@@ -446,6 +446,9 @@ impl Links {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
             keys::at_most(&mut o, &job.options, direct.connections);
+        }
+        if let Some((size, None)) = told((job.size, job.size_precision), source) {
+            o.insert(SIZE.into(), json!(size.to_string()));
         }
         // One of a version that did not write this down yet has got somewhere under its name.
         if job.had > 0 && !job.unnamed && !o.contains_key(OUTPUT) {

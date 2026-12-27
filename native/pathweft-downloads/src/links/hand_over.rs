@@ -3,7 +3,7 @@
 
 use super::engine::{Flight, NOT_THE_FILE, done};
 use super::mirrors::{folder_and_name, site_name, told};
-use super::replacement::{Next, OUTPUT, job_for, not_there};
+use super::replacement::{Next, OUTPUT, SIZE, job_for, not_there};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key};
 use crate::rpc_client::CallError;
 use crate::resolver::text::same_size;
@@ -51,7 +51,8 @@ impl Links {
     /// DL-38: another file may have got a job's name since it came to the list, or its size was not known then (#598). One that has written
     /// something itself keeps its name.
     pub(super) async fn name_now(&self, job: &mut Job, source: &Source) {
-        let Some(size) = told((job.size, job.size_precision), source) else { return };
+        let empty = || job.options.contains_key(SIZE).then_some((0, None));
+        let Some(size) = told((job.size, job.size_precision), source).or_else(empty) else { return };
         if job.unnamed || job.had > 0 || job.options.contains_key(OUTPUT) || !job.dir.join(&job.name).exists() {
             return;
         }

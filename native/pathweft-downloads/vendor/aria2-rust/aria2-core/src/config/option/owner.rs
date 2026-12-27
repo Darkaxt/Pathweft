@@ -62,6 +62,7 @@ impl OptionRegistry {
             | "use-head"
             | "pathweft-encrypted"
             | "pathweft-output"
+            | "pathweft-size"
             | "no-want-digest-header"
             | "http-user"
             | "http-passwd"

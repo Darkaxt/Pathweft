@@ -329,7 +329,10 @@ impl DownloadCommand {
                         auto_file_renaming: options.auto_file_renaming,
                         continue_download: options.continue_download,
                         check_integrity: self.check_integrity,
-                        total_length: (total_length > 0 || empty).then_some(total_length),
+                        // A size the service was told stands in where no answer gave one.
+                        total_length: (total_length > 0 || empty)
+                            .then_some(total_length)
+                            .or(options.pathweft_size),
                         // What the address or its mirror cannot go on with is emptied.
                         from_start: answered || !options.always_resume,
                         own_output: own_output.clone(),

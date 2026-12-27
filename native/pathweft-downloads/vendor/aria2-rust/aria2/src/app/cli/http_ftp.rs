@@ -340,6 +340,10 @@ pub struct HttpFtpArgs {
     #[arg(long = "pathweft-output", value_name = "PATH")]
     pub pathweft_output: Option<String>,
 
+    /// The exact size the file was found with
+    #[arg(long = "pathweft-size", value_name = "BYTES")]
+    pub pathweft_size: Option<String>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

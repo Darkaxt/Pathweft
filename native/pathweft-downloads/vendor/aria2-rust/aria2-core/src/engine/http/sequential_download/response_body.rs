@@ -328,6 +328,21 @@ impl SequentialDownloader {
         writer.finalize().await.map_err(|error| {
             Aria2Error::FileIo(format!("Failed to finalize downloaded file: {error}"))
         })?;
+        if completed_bytes == 0 {
+            // Pathweft DL-38: nothing was written for an empty file, so it is made here.
+            tokio::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&self.output_path)
+                .await
+                .map_err(|error| {
+                    Aria2Error::FileIo(format!(
+                        "Failed to create {}: {error}",
+                        self.output_path.display()
+                    ))
+                })?;
+        }
 
         let elapsed = self.group.recover().elapsed_time().unwrap_or_default();
         let final_speed =

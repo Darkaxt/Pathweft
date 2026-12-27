@@ -278,6 +278,9 @@ pub struct DownloadOptions {
     pub pathweft_encrypted: bool,
     /// Pathweft DL-38: the file this download has claimed. The engine sets it.
     pub pathweft_output: Option<String>,
+    /// Pathweft DL-38: the exact size the file was found with, 0 for an empty
+    /// one. It only tells another file of the same name from this one.
+    pub pathweft_size: Option<u64>,
     /// Verify TLS certificates for HTTPS and the FTPS extension.
     pub check_certificate: bool,
     /// Custom CA certificate bundle used by HTTPS/FTPS TLS adapters.

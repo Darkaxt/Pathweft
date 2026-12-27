@@ -606,6 +606,46 @@ async fn a_typed_name_is_looked_at_again_when_it_starts() {
     s.end().await;
 }
 
+/// DL-38 (#598, #606): the size a plain link was found with is all that tells its file from another one, as the site tells the engine none before
+/// it sends the file.
+#[tokio::test]
+async fn a_plain_link_keeps_the_size_it_was_found_with() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    std::fs::create_dir_all(&s.out).unwrap();
+    // The new file, whether the other one was only begun, and whether that one comes after the link was added.
+    for (n, (file, begun, late)) in [(&b"abcdefgh"[..], true, false), (b"abcdefgh", true, true), (b"abcdefgh", false, true), (b"", false, false), (b"", false, true)].into_iter().enumerate() {
+        let name = format!("plain{n}.bin");
+        let other = async || {
+            std::fs::write(s.out.join(&name), b"abc").unwrap();
+            if begun {
+                let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&s.out.join(&name)), 20, 1).await.unwrap();
+                c.record_completed_prefix(3);
+                c.save().await.unwrap();
+            }
+        };
+        if !late {
+            other().await;
+        }
+        let mut found = crate::resolver::Found::default();
+        (found.kind, found.url, found.name) = (crate::resolver::Kind::Direct, crate::resume_tests::site_with(file, false).await.0, Some(name.clone()));
+        (found.size, found.state) = (Some(file.len() as u64), crate::resolver::State::Online);
+        let plan = Plan { dir: Some(s.out.clone()), start: if late { "paused" } else { "now" }.into(), ..Default::default() };
+        let gid = s.links.add(vec![(0, Some(found))], plan).await.gids.remove(0);
+        if late {
+            other().await;
+            s.rpc.call("aria2.unpause", vec![json!(gid)]).await.unwrap();
+        }
+        s.ended("complete", n + 1).await;
+        let control = ControlFile::control_path_for(&s.out.join(&name));
+        assert!(std::fs::read(s.out.join(&name)).unwrap() == b"abc" && control.exists() == begun, "{n}");
+        let own = |path: &std::path::Path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("plain{n}")) && *path != s.out.join(&name) && *path != control;
+        let new: Vec<_> = std::fs::read_dir(&s.out).unwrap().map(|e| e.unwrap().path()).filter(|p| own(p)).collect();
+        assert!(new.len() == 1 && std::fs::read(&new[0]).unwrap() == file, "{n}: {new:?}");
+    }
+    s.end().await;
+}
+
 /// A folder, and a link with two keys of which only Mega's answer shows the right one: no file until then, and the user looks again.
 #[tokio::test]
 async fn a_limit_before_the_files_are_known_is_no_file_yet() {

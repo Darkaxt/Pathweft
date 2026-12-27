@@ -3,6 +3,7 @@
 
 use super::engine::merge_plan_options;
 use super::mirrors::{Mirror, Mirrors};
+use super::replacement::SIZE;
 use super::{Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error};
 use crate::resolver::{Found, Kind, State, text};
 use crate::rpc_client::CallError;
@@ -124,7 +125,10 @@ impl Links {
                     continue;
                 }
             }
-            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, size);
+            // To choose a name, an attachment without a byte has a size too. As a mirror it stays one of an unknown size: a site may only not say.
+            let measured = size.or_else(|| f.size.filter(|_| matches!(f.kind, Kind::Direct)).map(|size| (size, f.size_precision)));
+            let exact = measured.filter(|size| size.1.is_none()).map(|size| size.0.to_string());
+            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, measured);
             let selected_files = plan.files.get(&index).cloned().unwrap_or_default();
             let selected_paths: Vec<String> = selected_files
                 .iter()
@@ -158,6 +162,9 @@ impl Links {
                     }
                     let mut resolver_headers = Vec::new();
                     if matches!(f.kind, Kind::Direct) {
+                        if let Some(exact) = &exact {
+                            o.insert(SIZE.into(), json!(exact));
+                        }
                         if let Some(n) = custom_out.as_deref().or(known.as_deref().filter(|_| f.state == State::Online)) {
                             o.insert("out".into(), json!(name(n)));
                         }
@@ -189,12 +196,16 @@ impl Links {
             let unnamed = custom_out.is_none() && (known.is_none() || f.state != State::Online);
             let shown = custom_out.clone().or(known).unwrap_or_else(|| "download".into());
             let shown = if matches!(work, Work::File { .. }) { name(&shown) } else { shown };
-            let job_opts: Map<String, Value> = plan
+            let mut job_opts: Map<String, Value> = plan
                 .options
                 .iter()
                 .filter(|(k, _)| !k.ends_with("-passwd") && *k != "out")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            // Any other size is the job's own.
+            if exact.as_deref() == Some("0") {
+                job_opts.insert(SIZE.into(), json!("0"));
+            }
             // The check was told when to ask again: so long this one waits too.
             let (after, note) = match (&work, f.again_at) {
                 (Work::File { source: Source::Host { .. } }, Some(at)) => (at, f.detail.clone().unwrap_or_default()),
