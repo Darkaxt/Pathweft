@@ -699,30 +699,6 @@ fn hits_as_hidden(a: &ArchiveStore, sr: &StoreRef) -> Vec<Hit> {
     }
 }
 
-#[test]
-fn the_cache_keeps_to_its_limit() {
-    let store = |n: u32| {
-        let v: Vec<Item> = (0..n).map(|i| check(plain(&format!("{i}.txt"), 1), 0).unwrap()).collect();
-        Arc::new(Store::from_image(&build("", &v).image().entries, "x").unwrap())
-    };
-    let (small, large) = (store(100), store(1000));
-    let one = small.memory_bytes();
-    let mut c = Cache::new(one * 3 + one / 2);
-    let t = Instant::now();
-    let at = |s| t + Duration::from_secs(s);
-    for id in 1..=3 {
-        c.put(id, &small, at(id as u64));
-    }
-    assert!(c.get(1, Some(at(4))).is_some());
-    c.put(4, &small, at(5));
-    assert_eq!((1..=4).map(|id| c.holds(id)).collect::<Vec<_>>(), [true, false, true, true], "the one unused longest went");
-    assert_eq!(c.bytes, one * 3);
-    c.put(1, &small, at(6));
-    assert_eq!((c.len(), c.bytes), (3, one * 3), "replaced, not counted twice");
-    c.put(5, &large, at(7));
-    assert!(!c.holds(5) && c.len() == 3, "larger than the limit");
-}
-
 /// The images, the packed entries and a cached listing give the same answers.
 #[test]
 fn every_way_to_read_a_listing_answers_alike() {
@@ -751,11 +727,11 @@ fn every_way_to_read_a_listing_answers_alike() {
         assert_eq!(only(&a, &sr, q), all.iter().filter(|p| name(p).contains(want)).cloned().collect::<Vec<_>>(), "{q}");
     }
     assert_eq!(only(&a, &sr, "ext:pdf").len(), 3, "a folder has no extension");
-    lock(&a.conn).execute_batch("DELETE FROM image_names; DELETE FROM image_entries;").unwrap();
+    lock(&a.conn).execute_batch("UPDATE archives SET image_at = 0;").unwrap();
     a.expire(Instant::now() + memory::EXPIRY * 2);
     assert_eq!(ask(), images, "from the packed entries");
     a.make_images(|| false).unwrap();
-    let made: i64 = lock(&a.conn).query_row("SELECT count(*) FROM image_entries", [], |r| r.get(0)).unwrap();
+    let made: i64 = lock(&a.conn).query_row("SELECT count(*) FROM archives WHERE image_at > 0", [], |r| r.get(0)).unwrap();
     assert_eq!(made, 3);
     a.expire(Instant::now() + memory::EXPIRY * 2);
     assert_eq!(ask(), images, "from new images");
@@ -769,13 +745,18 @@ fn a_damaged_listing_is_asked_for_again() {
     list(&a, &l[zip], 100, sample());
     list(&a, &l[r"Q:\Docs\b.7z"], 50, sample());
     let id = l[zip].0;
-    lock(&a.conn).execute("UPDATE image_entries SET data = x'00' WHERE archive = ?1", [id]).unwrap();
+    let image = a.searchable().unwrap().list.as_ref().unwrap().iter().find(|x| x.id == id).unwrap().image;
+    a.images.change(|d| d[image.at as usize + image.len() - 1] ^= 1);
     assert_eq!(only(&a, &sr, "report").len(), 2, "the packed entries replace a damaged image");
     lock(&a.conn).execute("UPDATE rows SET data = x'ffff' WHERE archive = ?1", [id]).unwrap();
     assert_eq!(only(&a, &sr, "report"), [r"Q:\Docs\b.7z\docs\deep\report.pdf"], "the others still answer");
+    assert_eq!(lock(&a.spoiled).len(), 1);
     a.repair().unwrap();
     assert_eq!(info(&a, zip)["state"], "pending");
     lock(&a.leases).clear();
     list(&a, &lease(&a, 1)[zip], 100, sample());
     assert_eq!(only(&a, &sr, "report").len(), 2);
 }
+
+#[path = "archives_search_tests.rs"]
+mod search_tests;

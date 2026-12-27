@@ -499,11 +499,21 @@ three formats store a checksum and a time for nearly every file.
 - For searching, listings are read from the database when a query asks for
   archives and kept by the cache of IDX-26. A query with `hide` reads none, and
   none is loaded at start (owner, 2026-12-26; before, all entries were in memory).
-- For searching, each listing also has an image on disk: its lowercase names, and
-  apart from them everything else a search reads, both compressed. It is made
-  after the listing is committed, and in the background for listings without one.
-  A missing or damaged image is replaced by the packed entries, never by a
-  missing result; an archive whose packed entries are damaged is listed again.
+- For searching, each listing also has an image: its lowercase names, and apart
+  from them everything else a search reads. Images lie in a file of their own
+  beside the database (`images-N.bin`), which can be made again at any time. The
+  database points to an image only once it is written whole. Images are made
+  after the listing is committed, and in the background for listings without one;
+  the file is written anew when most of it is out of date.
+- Both parts of an image carry a check value bound to the archive and to the time
+  it was listed. It is verified before the part is used, also before the names
+  rule a listing out. A missing, foreign or damaged image is replaced by the
+  packed entries, never by a missing result, and made again. An archive whose
+  packed entries or hit details are missing or damaged is listed again.
+- Images hold local times as the archive has them; they are converted when read,
+  so a changed time zone applies at once.
+- One search sees one state of the listings: its total, page, details, sums and
+  stamp agree, also while listings change.
 - A search limited to a folder or an archive keeps the listings it reads in the
   cache; a search of everything keeps none.
 - Measured with a million entries of real zip files: 107 bytes per entry on disk
@@ -520,8 +530,9 @@ three formats store a checksum and a time for nearly every file.
 - A branch is a folder with what is below it, or an archive's listing. A branch
   is loaded into memory when a query is limited to it or keeps reading it, and
   stays pinned until nobody has queried it for a set time. The cache has a total
-  size limit; past it, the branch unused the longest goes first. A branch larger
-  than the limit is read from disk, not loaded.
+  size limit; past it, the branch unused the longest goes first, but none that a
+  search is using. A branch larger than the limit is read from disk, not loaded,
+  and drops nothing from the cache; its size is known before it is read.
 - Besides the cache, memory holds changes not written yet and small fixed
   structures. `status` reports each part, the limit and the disk size.
 - Changes are written in batches, together with the journal position they reach,
@@ -538,7 +549,9 @@ three formats store a checksum and a time for nearly every file.
   warm against the release before, for a common word, an extension, a term of two
   characters and a search in one folder; disk writes per hour under normal use.
   If a search without a folder becomes clearly slower, the owner decides with the
-  figures before it is built.
+  figures before it is built. For archive listings (IDX-25) that is the case for
+  searches no name can narrow, such as sizes and dates: `MEASUREMENTS.md`,
+  "Search images in a file of their own", has the figures.
 
 ## Constraints carried from the brief
 

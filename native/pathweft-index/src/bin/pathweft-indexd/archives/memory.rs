@@ -4,7 +4,7 @@
 
 use super::entries::{Item, Sum};
 use crate::content::same;
-use pathweft_index::query::{self, entry, Access, ArchiveInfo, ArchiveSource, ArchiveView, Outcome, StoreRef, Unknown};
+use pathweft_index::query::{entry, Access, ArchiveInfo, ArchiveSource, ArchiveView, ImageAt, Outcome, StoreRef, Unknown};
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +52,11 @@ impl Cache {
         self.limit = limit;
     }
 
+    pub(super) fn clear(&mut self) {
+        self.held.clear();
+        self.bytes = 0;
+    }
+
     /// `now` for a search limited to the branch: only that keeps it longer.
     pub(super) fn get(&mut self, id: i64, now: Option<Instant>) -> Option<Arc<Store>> {
         let h = self.held.get_mut(&id)?;
@@ -59,19 +64,33 @@ impl Cache {
         Some(h.store.clone())
     }
 
-    /// A listing larger than the limit is not kept: it is read each time.
-    pub(super) fn put(&mut self, id: i64, store: &Arc<Store>, now: Instant) {
-        let bytes = store.memory_bytes();
-        self.remove(id);
-        if bytes > self.limit {
-            return;
+    /// Keeps a listing and returns it, or the one another search put there
+    /// first. Listings in use stay: letting go of them would free nothing. One
+    /// for which there is no room without them is not kept, nor does it cost
+    /// another its place.
+    pub(super) fn put(&mut self, id: i64, store: Arc<Store>, now: Instant) -> Arc<Store> {
+        if let Some(h) = self.held.get_mut(&id) {
+            h.used = h.used.max(now);
+            return h.store.clone();
         }
-        while self.bytes + bytes > self.limit {
-            let Some(oldest) = self.held.iter().min_by_key(|(_, h)| h.used).map(|(id, _)| *id) else { break };
-            self.remove(oldest);
+        let bytes = store.memory_bytes();
+        let mut idle: Vec<(Instant, i64, u64)> = Vec::new();
+        if self.bytes + bytes > self.limit {
+            idle.extend(self.held.iter().filter(|(_, h)| Arc::strong_count(&h.store) == 1).map(|(id, h)| (h.used, *id, h.bytes)));
+            if self.bytes - idle.iter().map(|x| x.2).sum::<u64>() + bytes > self.limit {
+                return store;
+            }
+            idle.sort_unstable();
+        }
+        for (_, old, _) in idle {
+            if self.bytes + bytes <= self.limit {
+                break;
+            }
+            self.remove(old);
         }
         self.bytes += bytes;
         self.held.insert(id, Held { store: store.clone(), bytes, used: now });
+        store
     }
 
     pub(super) fn remove(&mut self, id: i64) {
@@ -128,12 +147,28 @@ impl Mem {
         }
     }
 
+    /// The archive is gone.
+    pub(super) fn forget(&mut self, id: i64) {
+        self.remove(id);
+        self.places.remove(&id);
+    }
+
     /// The archive has a new listing; none when `info` is none.
     pub(super) fn listed(&mut self, id: i64, info: Option<ArchiveInfo>) {
         self.remove(id);
         if let (Some(l), Some(a)) = (&mut self.list, info) {
             let i = l.partition_point(|x| x.id < id);
             l.insert(i, a);
+        }
+    }
+
+    /// Where the archive's image is, and what it takes in the cache.
+    pub(super) fn imaged(&mut self, id: i64, image: ImageAt, bytes: Option<u64>) {
+        if let Some(l) = &mut self.list {
+            if let Ok(i) = l.binary_search_by_key(&id, |a| a.id) {
+                l[i].image = image;
+                l[i].bytes = bytes.unwrap_or(l[i].bytes);
+            }
         }
     }
 
@@ -194,8 +229,9 @@ impl Mem {
     }
 }
 
-/// The entries of a listing as a store: record 1 is the archive at `path`.
-pub(super) fn build(path: &str, items: &[Item]) -> Store {
+/// The entries of a listing as a store, to make its image of: record 1 is the
+/// archive, and local times are as stored.
+pub(super) fn build(items: &[Item]) -> Store {
     let mut s = Store::with_capacity(0, "", items.len() + 2, items.len() + 2);
     let mut next = 1;
     let mut add = |s: &mut Store, parent: u32, name: &str, size: u64, mtime: u64, ctime: u64, attrs: u32| {
@@ -203,7 +239,7 @@ pub(super) fn build(path: &str, items: &[Item]) -> Store {
         next += 1;
         next - 1
     };
-    let rec = add(&mut s, 0, path, 0, 0, 0, ATTR_DIRECTORY);
+    let rec = add(&mut s, 0, "", 0, 0, 0, ATTR_DIRECTORY);
     // Folders made so far: (parent, name) -> key.
     let mut folders: HashMap<(u32, &str), u32> = HashMap::new();
     let mut implied: HashSet<u32> = HashSet::new();
@@ -223,8 +259,7 @@ pub(super) fn build(path: &str, items: &[Item]) -> Store {
             };
             (parent, rest, depth) = (k, below, depth + 1);
         }
-        let mtime = if i.flags & entry::LOCAL != 0 { query::local_to_utc(i.modified) } else { i.modified };
-        let (mut attrs, mut ctime) = (i.flags, n as u64);
+        let (mtime, mut attrs, mut ctime) = (i.modified, i.flags, n as u64);
         if let Sum::Crc(c) = i.sum {
             attrs |= entry::CRC;
             ctime |= (c as u64) << 32;

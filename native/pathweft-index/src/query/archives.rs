@@ -6,20 +6,22 @@
 //! per archive first, so archives outside the searched folder are not read; of
 //! the others the names are read first, and the rest only if they can match.
 
-use super::{eval, fold_path, path_term, simplify, worker_threads, Cand, Exec, Matcher, Node, Top, Worker};
+use super::{eval, fold_path, path_term, simplify, Cand, Exec, Matcher, Node, Top, Worker};
 use crate::protocol::{ArchiveSum, Hit, Stamp};
 use crate::store::image::TOP;
 use crate::store::{Store, ATTR_DIRECTORY};
 use memchr::memmem::Finder;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
 
 /// Slot number of archive listings, which are no volume or folder root.
 pub const ARCHIVE_SLOT: usize = u32::MAX as usize;
 
 /// Archives a thread takes at a time: neighbours on disk are read together.
-const TAKE: usize = 32;
+const TAKE: usize = 64;
+/// Unpacking listings takes most of the time and gains from more threads than
+/// a scan of what is in memory.
+const THREADS: usize = 16;
 
 /// How an archive entry uses its record (SPEC IDX-24): `ctime` holds the
 /// entry's number in the listing (low half) and its CRC32 (high half), and
@@ -37,11 +39,35 @@ pub mod entry {
     pub const FLAGS: [(u32, &str); 4] = [(ENCRYPTED, "encrypted"), (LINK, "link"), (UNSAFE, "unsafe"), (DUPLICATE, "duplicate")];
 }
 
+/// Where a source keeps the image of a listing (`store::image`): the names, then
+/// the entries.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ImageAt {
+    /// 0: there is none.
+    pub at: u64,
+    pub names: u32,
+    pub entries: u32,
+    pub key: u64,
+}
+
+impl ImageAt {
+    pub fn len(&self) -> usize {
+        self.names as usize + self.entries as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.at == 0
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ArchiveInfo {
     pub id: i64,
     pub path: String,
     pub entries: u32,
+    /// Memory of the listing in the cache, without the path; `u64::MAX`: not known yet.
+    pub bytes: u64,
+    pub image: ImageAt,
     /// The archive file when this listing was read, which may no longer be the
     /// file at `path`; none when it changed meanwhile.
     pub read: Option<Stamp>,
@@ -55,22 +81,25 @@ pub struct ArchiveDetail {
     pub sum: Option<ArchiveSum>,
 }
 
+/// Where listings come from. From the making of a view until its last use the
+/// listings, their stamps, details and checksums stay as they are.
 pub trait ArchiveSource: Sync {
     /// Details of entries given as (archive id, entry number).
     fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>>;
     /// Entries with this BLAKE2sp checksum, as (archive id, entry number).
     fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String>;
-    /// Whether listings with this many entries together fit in the cache.
-    fn fits(&self, entries: u64) -> bool;
+    /// Whether listings of this many bytes together fit in the cache.
+    fn fits(&self, bytes: u64) -> bool;
     /// Gives `work`, one thread of a search, a reader of listings. `keep`: the
     /// search is limited to a branch, which the cache should hold (SPEC IDX-26).
     fn read(&self, keep: bool, work: &mut dyn FnMut(&mut dyn ArchiveReader) -> Result<(), String>) -> Result<(), String>;
 }
 
 pub trait ArchiveReader {
-    /// The listing of `a`, unless `may` says of its names (`\0name\0name\0`,
-    /// lowercase) that none can match.
-    fn read(&mut self, a: &ArchiveInfo, may: &dyn Fn(&[u8]) -> bool) -> Result<Option<Arc<Store>>, String>;
+    /// Gives `found` the listings of `wanted`, which is in the order of ids,
+    /// each with its position there. With `may`, only those are read of whose
+    /// names (`\0name\0name\0`, lowercase) it does not say that none can match.
+    fn read(&mut self, wanted: &[&ArchiveInfo], may: Option<&dyn Fn(usize, &[u8]) -> bool>, found: &mut dyn FnMut(usize, &Store)) -> Result<(), String>;
 }
 
 /// The archives as one caller sees them.
@@ -234,6 +263,16 @@ impl Names {
         }
     }
 
+    /// Whether every archive gets through, so the names need not be read.
+    fn any(&self) -> bool {
+        match self {
+            Names::Any => true,
+            Names::None | Names::Has(_) => false,
+            Names::AllOf(v) => v.iter().all(Names::any),
+            Names::OneOf(v) => v.iter().any(Names::any),
+        }
+    }
+
     fn may(&self, names: &[u8]) -> bool {
         match self {
             Names::Any => true,
@@ -261,7 +300,7 @@ impl Exec<'_> {
         }
         // Of a branch larger than the cache nothing would still be there for the
         // next search, and reading it whole takes longer.
-        let keep = limited(self.node) && v.source.fits(jobs.iter().map(|j| v.list[j.0 as usize].entries as u64).sum());
+        let keep = limited(self.node) && v.source.fits(jobs.iter().map(|j| &v.list[j.0 as usize]).fold(0, |n, a| n.saturating_add(a.bytes).saturating_add(a.path.len() as u64)));
         let names = Names::of(self.node);
         let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
         let work = |w: &mut Worker, reader: &mut dyn ArchiveReader| -> Result<(), String> {
@@ -271,21 +310,24 @@ impl Exec<'_> {
                 if from >= jobs.len() || failed.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                for (at, own) in &jobs[from..(from + TAKE).min(jobs.len())] {
-                    let a = &v.list[*at as usize];
-                    let own_names = own.as_ref().map(Names::of);
-                    let filter = own_names.as_ref().unwrap_or(&names);
-                    let Some(st) = reader.read(a, &|n| filter.may(n))? else { continue };
-                    let full = own.is_some().then(|| simplify(narrow(self.node, a, Some(&st))));
-                    let exec = Exec { node: full.as_ref().unwrap_or(self.node), archive: Some(*at), ..*self };
+                let jobs = &jobs[from..(from + TAKE).min(jobs.len())];
+                let wanted: Vec<&ArchiveInfo> = jobs.iter().map(|j| &v.list[j.0 as usize]).collect();
+                let own: Vec<Option<Names>> = jobs.iter().map(|j| j.1.as_ref().map(Names::of)).collect();
+                let filter = |i: usize| own[i].as_ref().unwrap_or(&names);
+                let may = |i: usize, n: &[u8]| filter(i).may(n);
+                let all = (0..jobs.len()).all(|i| filter(i).any());
+                reader.read(&wanted, if all { None } else { Some(&may) }, &mut |i, st| {
+                    let full = jobs[i].1.is_some().then(|| simplify(narrow(self.node, wanted[i], Some(st))));
+                    let exec = Exec { node: full.as_ref().unwrap_or(self.node), archive: Some(jobs[i].0), ..*self };
                     for r in TOP + 1..st.recs.len() as u32 {
-                        exec.consider(w, &mut scratch, &st, ARCHIVE_SLOT, r);
+                        exec.consider(w, &mut scratch, st, ARCHIVE_SLOT, r);
                     }
-                }
+                })?;
             }
         };
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(THREADS).min(jobs.len().div_ceil(TAKE));
         std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..worker_threads(jobs.len().div_ceil(TAKE)))
+            let threads: Vec<_> = (0..threads)
                 .map(|_| {
                     scope.spawn(|| {
                         let mut w = Worker::new();
@@ -314,49 +356,49 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
     v.source.read(false, &mut |reader| {
         for (at, hit) in &by {
             let a = &v.list[*at as usize];
-            let Some(st) = reader.read(a, &|_| true)? else { continue };
-            let own = simplify(narrow(node, a, Some(&st)));
-            for &i in hit {
-                // A new listing may have been committed since the scan: what is
-                // there now must still match.
-                let r = page[i].r;
-                let Some(rec) = st.get(r).filter(|x| x.parent != st.root) else { continue };
-                let mut c = Cand { st: &st, slot: ARCHIVE_SLOT, r, rec, name: st.name(r), path: None };
-                if !eval(&own, &mut c) || !st.full_path(r, &mut path) {
-                    continue;
+            reader.read(&[a], None, &mut |_, st| {
+                let own = simplify(narrow(node, a, Some(st)));
+                for &i in hit {
+                    // The source keeps its listings as they are during a search
+                    // (issue 508); only one found damaged since is missing.
+                    let r = page[i].r;
+                    let Some(rec) = st.get(r).filter(|x| x.parent != st.root) else { continue };
+                    let mut c = Cand { st, slot: ARCHIVE_SLOT, r, rec, name: st.name(r), path: None };
+                    if !eval(&own, &mut c) || !st.full_path(r, &mut path) {
+                        continue;
+                    }
+                    let flags: Vec<&str> = entry::FLAGS.iter().filter(|(bit, _)| rec.attrs & bit != 0).map(|(_, name)| *name).collect();
+                    let mut about = serde_json::json!({"id": a.id, "path": a.path, "zone": if rec.attrs & entry::LOCAL != 0 { "local" } else { "utc" }, "flags": flags});
+                    if let Some(read) = a.read {
+                        about["size"] = read.size.into();
+                        about["modified"] = read.modified.into();
+                    } else {
+                        about["unstable"] = true.into();
+                    }
+                    if rec.attrs & entry::IMPLIED == 0 {
+                        about["index"] = (rec.ctime as u32).into();
+                        wanted.push((i, (a.id, rec.ctime as u32)));
+                    }
+                    hits[i] = Some(Hit {
+                        visible: true,
+                        path: path.clone(),
+                        folder: rec.is_dir(),
+                        size: rec.size as i64,
+                        modified: rec.mtime,
+                        created: 0,
+                        attributes: rec.attrs & ATTR_DIRECTORY,
+                        locations: None,
+                        archive: Some(about),
+                    });
                 }
-                let flags: Vec<&str> = entry::FLAGS.iter().filter(|(bit, _)| rec.attrs & bit != 0).map(|(_, name)| *name).collect();
-                let mut about = serde_json::json!({"id": a.id, "path": a.path, "zone": if rec.attrs & entry::LOCAL != 0 { "local" } else { "utc" }, "flags": flags});
-                if let Some(read) = a.read {
-                    about["size"] = read.size.into();
-                    about["modified"] = read.modified.into();
-                } else {
-                    about["unstable"] = true.into();
-                }
-                if rec.attrs & entry::IMPLIED == 0 {
-                    about["index"] = (rec.ctime as u32).into();
-                    wanted.push((i, (a.id, rec.ctime as u32)));
-                }
-                hits[i] = Some(Hit {
-                    visible: true,
-                    path: path.clone(),
-                    folder: rec.is_dir(),
-                    size: rec.size as i64,
-                    modified: rec.mtime,
-                    created: 0,
-                    attributes: rec.attrs & ATTR_DIRECTORY,
-                    locations: None,
-                    archive: Some(about),
-                });
-            }
+            })?;
         }
         Ok(())
     })?;
     let keys: Vec<(i64, u32)> = wanted.iter().map(|w| w.1).collect();
     for ((i, _), d) in wanted.into_iter().zip(v.source.details(&keys)) {
         let (Some(Hit { path, archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
-        // Only when it still is the same entry: a new listing may have been
-        // committed since the search.
+        // Only when it is the same entry: the details are stored apart.
         if about["path"].as_str().is_some_and(|a| path.len() == a.len() + 1 + d.path.len() && path.ends_with(&d.path)) {
             about["stored"] = d.stored.into();
             if let Some(s) = d.sum {

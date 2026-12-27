@@ -232,6 +232,9 @@ changes are merged in, the database after weeks of rewriting, a slow disk.
 
 ## Archive listings read on demand (IS23, 2026-12-26)
 
+This is the first build, with the images inside the database. The section after it
+measures the build that replaced it; its search times are the current ones.
+
 A private console instance of the release build, with the four local NTFS volumes
 (12 million names) and a copy of the archive index (69,000 listings), beside the
 installed release before it, which holds all listings in memory.
@@ -266,3 +269,53 @@ installed release before it, which holds all listings in memory.
 - Searching one folder, time in the service, four folders with 550 to 5,600
   archives: 26 to 60 ms, before 77 to 105 ms; one with very many entries 111 to
   141 ms, before 346 to 352 ms.
+
+## Search images in a file of their own (IS23, 2026-12-26)
+
+Made-up data, not a real index: 69,000 archives in one folder root with 5.8 million
+records (4.8 million entries and the folders they imply). Three private console
+instances with the same data, side by side: all listings in memory (1.1.287), the
+first build on demand, and this one. Time in the service in ms, archives only,
+median of 5 rounds, with other work running on the machine. Totals and pages were
+equal in all three.
+
+| Search | In memory | First build | This build |
+| --- | --- | --- | --- |
+| `readme` | 89 | 380 | 123 |
+| `ext:pdf` | 65 | 338 | 98 |
+| `report ext:pdf` | 89 | 340 | 110 |
+| `size:>100mb` | 35 | 377 | 95 |
+| `size:>20kb` | 50 | 387 | 97 |
+| `size:1..500` | 39 | 368 | 87 |
+| `dm:2024` | 41 | 359 | 86 |
+| `dm:2024-03-05` | 32 | 328 | 78 |
+| `!e` | 59 | 376 | 101 |
+| `!readme` | 110 | 422 | 112 |
+| (everything) | 57 | 379 | 91 |
+| `readme`, by size | 82 | 356 | 106 |
+| `*.png`, by date | 100 | 345 | 110 |
+| `regex:^a.*z$` | 169 | 383 | 164 |
+| `path:part00 readme` | 354 | 579 | 265 |
+| `crc32:` | 30 | 352 | 73 |
+
+- Three to five times as fast as the first build for most searches. Names and
+  extensions take 98 to 123 ms, in memory 65 to 100; the pattern and the path search
+  are faster than in memory; what no name can rule out (sizes, dates, checksums,
+  `!e`) takes 73 to 101 ms instead of 30 to 59.
+- What remains: a search of everything reads and unpacks about 256 MB of images,
+  and checks access to 69,000 archives, about 15 ms. Only holding the listings in
+  memory would remove it, about 370 to 490 MB private memory with this data.
+- Cause of the slow first build: SQLite took about 145 of 200 ms per thread when 16
+  threads read images from the database at once.
+- Not measured again: whole drives and the real index, which need administrator
+  rights. The real index took less time than this data in the first build.
+
+| Private memory, MB | In memory | First build | This build |
+| --- | --- | --- | --- |
+| Idle | 370 | 8.7 | 8.8 |
+| List of archives held | 485 | 34 | 26 |
+| After 48 searches of everything | 486 | 65 | 32 (peak 103) |
+| Cache full (64 MB) | 488 | 167 | 124 (peak 143) |
+
+On disk: 331 MB, 618 MB and 582 MB, of which the images file is 256 MB. Making all
+images took 12.6 s in the background, once.

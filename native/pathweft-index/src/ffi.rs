@@ -315,6 +315,8 @@ extern "system" {
     pub fn WaitForSingleObject(h: HANDLE, ms: u32) -> u32;
     pub fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
     pub fn GetLocalTime(st: *mut SYSTEMTIME);
+    /// `info`: a TIME_ZONE_INFORMATION.
+    pub fn GetTimeZoneInformation(info: *mut [u32; 43]) -> u32;
     pub fn TzSpecificLocalTimeToSystemTime(tz: *const c_void, local: *const SYSTEMTIME, utc: *mut SYSTEMTIME) -> BOOL;
     pub fn SystemTimeToFileTime(st: *const SYSTEMTIME, ft: *mut FILETIME) -> BOOL;
     pub fn GetOverlappedResult(h: HANDLE, ov: *mut OVERLAPPED, transferred: *mut u32, wait: BOOL) -> BOOL;
