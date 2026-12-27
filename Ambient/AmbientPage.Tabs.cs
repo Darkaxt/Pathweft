@@ -112,6 +112,13 @@ internal sealed partial class AmbientPage
         ShowCards();
     }
 
+    /// From Help. Without a light program the first tab says what is the matter.
+    internal async Task LeadToAsync(AmbientTab which)
+    {
+        if (State == null) await RefreshAsync();
+        if (tabCards[(int)which].Root.IsEnabled) Select(which);
+    }
+
     void ShowCards()
     {
         for (int i = 0; i < tabCards.Length; i++)

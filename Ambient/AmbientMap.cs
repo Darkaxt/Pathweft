@@ -447,6 +447,9 @@ internal sealed class AmbientMap
         Set(next);
     }
 
+    /// Another whole map as a draft, one step back.
+    internal void Put(JsonNode layout) { if (drag == null) Set(Read(layout)); }
+
     internal void Rename(int light, int group, string name)
     {
         if (group < 0 || string.IsNullOrWhiteSpace(name) || name.Length > 120 || name == now[light].Groups[group].Name) return;

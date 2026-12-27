@@ -15,7 +15,7 @@ namespace FileExplorer.Thermals;
 /// helper (Agent.cs). It reads the hardware service once a second (it never opens a sensor itself) and THRM's pipe for
 /// the cooler (read only). Ported from taskbar-thermals OverlayForm.cs (MIT); its 10 min / 1 h / 24 h panel became
 /// the flyout with the shared time windows (ThermalsFlyout). Everything follows thermals.txt at once.
-internal sealed class ThermalsHost : IDisposable
+internal sealed partial class ThermalsHost : IDisposable
 {
     internal static ThermalsHost Current { get; private set; }
     internal static void Start() { if (Current == null) { Current = new ThermalsHost(); Current.Begin(); } }

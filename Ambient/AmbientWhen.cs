@@ -136,7 +136,29 @@ internal sealed class AmbientWhen : StackPanel
 #if DEBUG
         if (AskForVerification != null) return AskForVerification(awake);
 #endif
-        var field = new AmbientWhen(Start(awake));
+        DateTime? answer = null;
+        var window = Build(owner, awake, out var field, at => answer = at);
+        if (window == null) return answer; // a check has answered
+        window.Loaded += (_, _) => { field.time.Focus(); field.time.SelectAll(); };
+        window.ShowDialog();
+        return answer;
+    }
+
+    /// The month of the chosen day, as the calendar shows it.
+    internal FrameworkElement Month()
+    {
+        page = First(chosen);
+        ShowMonth();
+        var card = (FrameworkElement)calendar.Child;
+        card.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        card.Arrange(new(card.DesiredSize));
+        return card;
+    }
+
+    /// The window that asks. take: is given what was chosen.
+    internal static Window Build(Window owner, AmbientAwake awake, out AmbientWhen asked, Action<DateTime> take = null)
+    {
+        var field = asked = new AmbientWhen(Start(awake));
         var said = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
         said.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         var window = new Window
@@ -145,12 +167,13 @@ internal sealed class AmbientWhen : StackPanel
             WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, FontFamily = new("Segoe UI Variable Text, Segoe UI"), FontSize = 12,
         };
         window.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
-        DateTime? answer = null;
         void Take()
         {
-            answer = field.Read(out string why);
+            var answer = field.Read(out string why);
             (said.Text, said.Visibility) = (why ?? "", why == null ? Visibility.Collapsed : Visibility.Visible);
-            if (answer != null) window.Close();
+            if (answer is not { } at) return;
+            take?.Invoke(at);
+            window.Close();
         }
         field.Entered += Take;
         Button cancel = Command("Cancel", "Cancel", window.Close), ok = Command("Keep awake", "Keep awake", Take);
@@ -174,12 +197,10 @@ internal sealed class AmbientWhen : StackPanel
         window.Content = root;
 #if DEBUG
         HiddenTrialPresentation.Prepare(window);
-        if (DialogForVerification != null) { DialogForVerification(field, Take, () => said.Text); return answer; }
+        if (DialogForVerification != null) { DialogForVerification(field, Take, () => said.Text); return null; }
 #endif
         AuxiliaryWindows.Prepare(window, root);
         window.SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(window);
-        window.Loaded += (_, _) => { field.time.Focus(); field.time.SelectAll(); };
-        window.ShowDialog();
-        return answer;
+        return window;
     }
 }

@@ -71,6 +71,8 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     /// What the pointer is over.
     internal string Over => over is { } o ? Called(o.Light, o.Led) : null;
 
+    internal bool HasPicture => picture != null;
+
     internal void SetPicture(ImageSource next)
     {
         picture = next;

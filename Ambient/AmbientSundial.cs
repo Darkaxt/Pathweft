@@ -32,6 +32,11 @@ internal sealed class AmbientSundial : FrameworkElement
 
     double Seconds { get => (double)GetValue(SecondsProperty); set => SetValue(SecondsProperty, value); }
 
+    /// The time the marker stands at, and where in this element.
+    internal double Marker => Wrap(Seconds);
+    internal Point MarkerAt => On(new(ActualWidth / 2, ActualHeight / 2), Radius, Seconds);
+    double Radius => Math.Max(1, Math.Min(ActualWidth, ActualHeight) / 2 - Thick);
+
     internal string SaysForChecks => $"{tone}; {said}";
     internal double TimeForChecks => target;
     internal string EdgesForChecks => $"{Clock(rises ?? 0)}; {Clock(sets ?? 0)}; {sign}";
@@ -94,7 +99,7 @@ internal sealed class AmbientSundial : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         var middle = new Point(ActualWidth / 2, ActualHeight / 2);
-        double radius = Math.Max(1, Math.Min(ActualWidth, ActualHeight) / 2 - Thick);
+        double radius = Radius;
         dc.PushOpacity(managed ? 1 : 0.4);
         var night = Look("Muted", Colors.Gray);
         var day = Look("Accent", Colors.SteelBlue);

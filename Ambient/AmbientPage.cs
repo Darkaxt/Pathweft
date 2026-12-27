@@ -67,7 +67,7 @@ internal sealed partial class AmbientPage : Border
     internal bool QuietForVerification => busy == 0 && sending == null && pending.Count == 0;
 #endif
 
-    internal AmbientPage(Func<AmbientClient> client, Action openSettings)
+    internal AmbientPage(Func<AmbientClient> client, Action openSettings, Action openHelp)
     {
         this.client = client;
         SetResourceReference(StyleProperty, "StatCard");
@@ -79,8 +79,10 @@ internal sealed partial class AmbientPage : Border
         settings.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(settings, "Open the Lights settings");
         settings.Click += (_, _) => openSettings();
-        DockPanel.SetDock(settings, Dock.Right);
-        head.Children.Add(settings);
+        var help = IconButton("\uE897", "Help about the lights", "What the lights follow, and how the pages work");
+        help.Click += (_, _) => openHelp();
+        help.Margin = new(6, 0, 0, 0);
+        foreach (var button in new[] { help, settings }) { DockPanel.SetDock(button, Dock.Right); head.Children.Add(button); }
         DockPanel.SetDock(bar, Dock.Right);
         head.Children.Add(bar);
         title = Words("Lights", 18);

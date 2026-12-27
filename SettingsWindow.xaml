@@ -696,6 +696,10 @@
               <TextBlock.Resources><Style TargetType="Hyperlink"><Setter Property="Foreground" Value="{DynamicResource Palette.E8EEF6}"/></Style></TextBlock.Resources>
               <Hyperlink NavigateUri="https://github.com/Darkaxt/Pathweft" RequestNavigate="Link_Navigate">Pathweft on GitHub</Hyperlink>
             </TextBlock>
+            <TextBlock x:Name="AnimationsCredit" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap" Margin="0,6,0,0">
+              <TextBlock.Resources><Style TargetType="Hyperlink"><Setter Property="Foreground" Value="{DynamicResource Palette.E8EEF6}"/></Style></TextBlock.Resources>
+              The animations for the lights are <Hyperlink NavigateUri="https://github.com/leandor70/EDAmbilight" RequestNavigate="Link_Navigate">EDAmbilight 1.2.0</Hyperlink> by Stefano Indraccolo, MIT license.
+            </TextBlock>
           </StackPanel>
         </Border>
       </StackPanel>

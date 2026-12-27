@@ -224,15 +224,13 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         if (state is not { Own: true }) { await ChooseOldAsync(engine, card); return; }
         KeepDraft(state.Follows(card.Id) && drafts.Map.Holds(card.Id));
         string identity = state.Device(card.Id)?.Identity;
-        var now = await UntilAsync(engine, card.Id, e => e.Kinds != null);
-        if (now.Kinds is not { Length: > 0 } kinds) throw new InvalidOperationException(now.Error is { Length: > 0 } why ? AmbientClient.Sentence(why) : "The light does not answer.");
-        foreach (var kind in kinds) names[(card.Id, kind.Id)] = kind.Name;
+        var parts = await OwnPartsAsync(engine, card);
         var open = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         open.Tick += async (_, _) => { try { await engine.EffectsAsync(card.Id); } catch (InvalidOperationException) { } }; // Apply says what is wrong
         open.Start();
         try
         {
-            await PickAsync(card.Name.Text, () => Task.FromResult<LightEffectPart[]>([new("", kinds, AmbientEffects.Choice(now.Chosen), MapLeds(card.Id, null, null))]), async (_, choice) =>
+            await PickAsync(card.Name.Text, () => Task.FromResult(parts), async (_, choice) =>
             {
                 if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
                 string there = fresh.Device(card.Id)?.Identity, meant = identity;
@@ -250,22 +248,35 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         finally { open.Stop(); }
     }
 
+    async Task<LightEffectPart[]> OwnPartsAsync(AmbientClient engine, LightCard card)
+    {
+        var now = await UntilAsync(engine, card.Id, e => e.Kinds != null);
+        if (now.Kinds is not { Length: > 0 } kinds) throw new InvalidOperationException(now.Error is { Length: > 0 } why ? AmbientClient.Sentence(why) : "The light does not answer.");
+        foreach (var kind in kinds) names[(card.Id, kind.Id)] = kind.Name;
+        return [new("", kinds, AmbientEffects.Choice(now.Chosen), MapLeds(card.Id, null, null))];
+    }
+
     async Task ChooseOldAsync(AmbientClient program, LightCard card)
     {
-        AmbientOldLight light = null;
-        AmbientOldLight[] targets = []; // all of it, then its zones
+        AmbientOldLight[] targets = [];
         await PickAsync(card.Name.Text, async () =>
         {
-            // read now: the light may be another one than five seconds ago
-            var all = await program.HardwareAsync();
-            light = (card.Mapped ? all?.Lights : all?.Others)?.FirstOrDefault(l => l.Id == card.Id) ?? throw new InvalidOperationException("The light is not connected.");
-            var zones = light.ZonesWithEffects;
-            targets = [.. light.Kinds.Length > 0 ? new[] { light } : [], .. zones.Select(light.Part)];
-            if (targets.Length == 0) throw new InvalidOperationException("The light has no effects of its own.");
-            var spots = MapLeds(card.Id, light.LedNames, light.LedColours);
-            return [.. targets.Select(t => t.Zone < 0 ? new LightEffectPart("The whole light", t.Kinds, t.Now, spots) : zones.First(z => z.Index == t.Zone) is var zone
-                ? new LightEffectPart(zone.Name, t.Kinds, t.Now, new([.. spots.Spots.Where(s => s.Id >= zone.First && s.Id < zone.First + zone.Count).Select(s => s with { Id = s.Id - zone.First })], t.LedNames, t.LedColours)) : null)];
+            (targets, var parts) = await OldPartsAsync(program, card);
+            return parts;
         }, (part, choice) => program.ShowOldAsync(targets[part], choice));
+    }
+
+    /// All of the light, then its zones. Read now: it may be another one than five seconds ago.
+    async Task<(AmbientOldLight[] Targets, LightEffectPart[] Parts)> OldPartsAsync(AmbientClient program, LightCard card)
+    {
+        var all = await program.HardwareAsync();
+        var light = (card.Mapped ? all?.Lights : all?.Others)?.FirstOrDefault(l => l.Id == card.Id) ?? throw new InvalidOperationException("The light is not connected.");
+        var zones = light.ZonesWithEffects;
+        AmbientOldLight[] targets = [.. light.Kinds.Length > 0 ? new[] { light } : [], .. zones.Select(light.Part)];
+        if (targets.Length == 0) throw new InvalidOperationException("The light has no effects of its own.");
+        var spots = MapLeds(card.Id, light.LedNames, light.LedColours);
+        return (targets, [.. targets.Select(t => t.Zone < 0 ? new LightEffectPart("The whole light", t.Kinds, t.Now, spots) : zones.First(z => z.Index == t.Zone) is var zone
+            ? new LightEffectPart(zone.Name, t.Kinds, t.Now, new([.. spots.Spots.Where(s => s.Id >= zone.First && s.Id < zone.First + zone.Count).Select(s => s with { Id = s.Id - zone.First })], t.LedNames, t.LedColours)) : null)]);
     }
 
     /// AMB-62: what was refused is said, and what was chosen stays to be tried again.

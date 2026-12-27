@@ -85,6 +85,9 @@ internal sealed class AmbientDayTab : ScrollViewer
         Content = body;
     }
 
+    internal AmbientSundial Dial => dial;
+    internal FrameworkElement[] Columns => [.. ((Grid)Content).Children.OfType<FrameworkElement>()];
+
 #if DEBUG
     internal AmbientSundial DialForVerification => dial;
     internal AmbientSettings RowsForVerification => warm;

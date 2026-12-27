@@ -80,6 +80,16 @@ internal sealed class AmbientDraftBar : StackPanel
         Reason.Visibility = Reason.Text == "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    internal string Refused => refused;
+
+    /// Save, as with the mouse. False: it cannot be pressed now.
+    internal bool Press()
+    {
+        if (!save.IsVisible || !save.IsEnabled) return false;
+        save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        return true;
+    }
+
     async Task SaveAsync(bool over)
     {
         refused = null;

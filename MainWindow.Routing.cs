@@ -66,6 +66,7 @@ public partial class MainWindow : Window
         helpWindow.Show();
     }
     void Help_Click(object s, RoutedEventArgs e) => OpenHelp();
+    void OpenHelp(string word) { OpenHelp(); helpWindow?.Look(word); }
 
 
     public void OpenFromOutside(string path)
@@ -112,7 +113,8 @@ public partial class MainWindow : Window
     /// THERM-06: the taskbar readout (Pathweft helper) asks for "?thermals=settings" or "?thermals=page".
     internal const string ThermalsRequest = "?thermals=";
     /// AMB-29: the light engine's shortcut that shows the Lights page, passed on by the Pathweft helper.
-    internal const string LightsRequest = "?lights=page";
+    /// AMB-56: also "map", "day", "devices" and "settings".
+    internal const string LightsRequestFor = "?lights=", LightsRequest = LightsRequestFor + "page";
     internal static string SearchRequestFor(string text, FileExplorer.Search.SearchMatchOptions match) =>
         match == FileExplorer.Search.SearchMatchOptions.None ? SearchRequest + text : MatchedSearchRequest + (int)match + ";" + text;
 
@@ -144,9 +146,9 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => OpenThermals(what), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             return;
         }
-        if (path == LightsRequest)
+        if (path.StartsWith(LightsRequestFor, StringComparison.Ordinal))
         {
-            Dispatcher.BeginInvoke(() => { if (Mode != SpecialMode.Lights) _ = ModeClick(SpecialMode.Lights); }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Dispatcher.BeginInvoke(() => _ = ShowLightsPageAsync(path[LightsRequestFor.Length..]), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             return;
         }
         // at a first start the window is shown first, so the preview opens over it

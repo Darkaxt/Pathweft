@@ -77,7 +77,16 @@ public partial class MainWindow
     /// What needs Pathweft to end waits for the draft.
     internal string LightsBlocker => AmbientDrafts.Shared.Changed ? "Save or discard the changes to the lights first." : null;
 
-    void ShowLightsPage() { if (Mode != SpecialMode.Lights) _ = ModeClick(SpecialMode.Lights); }
+    void ShowLightsPage() => _ = ShowLightsPageAsync("page");
+
+    /// what: "page", as it was left, "map", "day" or "devices" for that tab, "settings" for the lights in Settings.
+    async Task ShowLightsPageAsync(string what)
+    {
+        if (what == "settings") { OpenSettings(); settingsWindow?.SelectLights(); return; }
+        if (Mode != SpecialMode.Lights) await ModeClick(SpecialMode.Lights);
+        AmbientTab? tab = what switch { "map" => AmbientTab.Map, "day" => AmbientTab.Day, "devices" => AmbientTab.Devices, _ => null };
+        if (tab is { } which && lightsPage is { } page) await page.LeadToAsync(which);
+    }
 
     async Task LookForLightsAsync(bool now)
     {
@@ -120,7 +129,7 @@ public partial class MainWindow
     {
         if (lightsPage == null)
         {
-            lightsPage = new AmbientPage(() => AmbientClient.Shared, () => { OpenSettings(); settingsWindow?.SelectLights(); });
+            lightsPage = new AmbientPage(() => AmbientClient.Shared, () => { OpenSettings(); settingsWindow?.SelectLights(); }, () => OpenHelp("Lights"));
             lightsPage.Seen += ShowLightBulb;
             var area = (Grid)StatsRow.Parent;
             Grid.SetRow(lightsPage, 0);

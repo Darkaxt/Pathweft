@@ -19,7 +19,8 @@ internal sealed record AmbientEndpoint(string Pipe, string Token, int Pid)
 }
 
 /// bound: made for one light program. When that one is gone, a request is refused in words instead of finding nobody.
-internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false)
+/// instead: AMB-61, answers in place of a light program; nothing is sent.
+internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false, Func<JsonObject, JsonNode> instead = null)
 {
     const int MaxAnswer = 8 * 1024 * 1024;
     internal const string NotAnswering = "The light program does not answer.", NotRunning = "The light program is not running.", IsStarting = "The light program is starting.";
@@ -31,6 +32,10 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
 
     /// Whether the last request found the light program.
     internal bool Running { get; private set; }
+
+    /// AMB-61: the picture run asks one light program, and shows what is not there now without asking any.
+    internal static void Use(Func<AmbientEndpoint> endpoint) => Shared = new(endpoint);
+    internal static void Pretend(AmbientEndpoint at, Func<JsonObject, JsonNode> instead) => Shared = new(() => at, bound: true, instead);
 
 #if DEBUG
     internal static void UseForVerification(Func<AmbientEndpoint> endpoint) => Shared = new(endpoint ?? FindRunning);
@@ -49,6 +54,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         var at = only ?? await Task.Run(find).ConfigureAwait(false);
         Running = at != null;
         if (at == null) return null;
+        if (instead != null) return instead(request);
         long id = Interlocked.Increment(ref next);
         request["id"] = id;
         request["token"] = at.Token;
