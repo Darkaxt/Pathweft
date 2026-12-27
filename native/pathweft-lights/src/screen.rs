@@ -116,7 +116,7 @@ impl Rules {
         let excluded = match get("WhitelistedApplications") {
             Value::Null => Vec::new(),
             Value::Array(all) if all.len() <= 200 => {
-                let paths: Option<Vec<String>> = all.iter().map(|a| a["ExecutableFilePath"].as_str().map(str::to_lowercase)).collect();
+                let paths: Option<Vec<String>> = all.iter().map(|a| a["ExecutableFilePath"].as_str().map(|p| p.to_lowercase().replace('/', "\\"))).collect();
                 paths.ok_or_else(|| refused("an excluded program is not readable"))?
             }
             _ => return Err(refused("the excluded programs are not readable")),

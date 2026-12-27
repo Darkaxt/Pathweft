@@ -876,6 +876,13 @@ impl House {
             } else if !request["revision"].is_null() {
                 data["revision"] = request["revision"].clone();
             }
+            if name == "save" && !request["settings"]["fps"].is_null() {
+                data["fps"] = request["settings"]["fps"].clone();
+            }
+            // what was refused is not taken for something that was done
+            if let Err(error) = &done {
+                data["error"] = json!(error.to_string());
+            }
             self.log.write("control_action", data);
         }
         done

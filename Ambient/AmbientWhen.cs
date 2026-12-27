@@ -94,12 +94,15 @@ internal sealed class AmbientWhen : StackPanel
     }
 
     /// The hour while the cursor stands before the colon, else the minute.
-    void Step(int by)
+    void Step(int by) => Step(time, by, "t");
+
+    /// The hour while the caret is in it, else the minute.
+    internal static void Step(TextBox time, int by, string format)
     {
         if (AmbientTime.Clock(time.Text.Trim()) is not { } now) return;
         int split = time.Text.IndexOfAny([':', '.']), at = time.CaretIndex;
         var next = DateTime.Today + now + (split >= 0 && at <= split ? TimeSpan.FromHours(by) : TimeSpan.FromMinutes(by));
-        time.Text = next.ToString("t", CultureInfo.CurrentCulture);
+        time.Text = next.ToString(format, CultureInfo.CurrentCulture);
         time.CaretIndex = Math.Min(at, time.Text.Length);
     }
 

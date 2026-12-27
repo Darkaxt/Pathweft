@@ -307,6 +307,7 @@ fn network_lights_are_found_added_and_removed() {
     b.until("the strip joins", |b| b.see()["layout"][2]["id"] == "nanoleaf-1");
     let seen = b.see();
     let own = seen["lights"].as_array().unwrap().iter().find(|l| l["id"] == "nanoleaf-1").unwrap();
+    assert_eq!(own["about"], "Nanoleaf light by its network control");
     assert_eq!(own["network"], json!({"kind": "nanoleaf", "address": "192.0.2.8", "model": MAGRGB, "sections": 48}));
     let stored = std::fs::read_to_string(b.scratch.0.join("lights.json")).unwrap();
     assert!(!seen.to_string().contains("secretkey") && !stored.contains("secretkey"));

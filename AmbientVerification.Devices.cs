@@ -186,7 +186,7 @@ public partial class MainWindow
         string[] Facts(string id) => [.. Card(id).Facts.Children.OfType<TextBox>().Select(b => b.Text)];
         string[] Parts(string id) => [.. Card(id).Parts.Children.OfType<TextBlock>().Select(b => b.Text)];
         AmbientClick(Card("l1").Details);
-        check(AmbientShown(Card("l1").Facts) && Facts("l1").SequenceEqual(["A maker", "H0000", "1.02", "Network, 192.0.2.7", "2"]) && Card("l1").Facts.Children.OfType<TextBox>().All(b => b.IsReadOnly) && Facts("l3").SequenceEqual(["2"]) && !AmbientShown(Card("l3").Facts),
+        check(AmbientShown(Card("l1").Facts) && Facts("l1").SequenceEqual(["A maker", "H0000", "Lamp by its network control", "1.02", "Network, 192.0.2.7", "2"]) && Card("l1").Facts.Children.OfType<TextBox>().All(b => b.IsReadOnly) && Facts("l3").SequenceEqual(["2"]) && !AmbientShown(Card("l3").Facts),
             "AMB-44 what a light says of itself opens in its card, without what it does not say: " + string.Join("; ", Facts("l1")));
         check(AmbientShown(Card("l1").Parts) && Parts("l1").Take(5).SequenceEqual(["Name", "Kind", "First LED", "LEDs", ""]) && Parts("l1").Skip(6).Take(3).SequenceEqual(["Group", "1", "4"]) && Parts("l1").Skip(11).Take(3).SequenceEqual(["Group", "5", "4"]), "AMB-59 and its groups with their LEDs: " + string.Join("; ", Parts("l1")));
         AmbientClick(Card("l1").Details);

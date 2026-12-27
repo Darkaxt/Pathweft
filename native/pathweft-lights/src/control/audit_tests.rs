@@ -436,7 +436,10 @@ fn looking_anew_searches_lights_that_do_not_follow_too() {
 #[test]
 fn a_preview_that_takes_long_holds_up_nothing_else() {
     let mut b = Bench::joined("audit-slow-preview");
-    let shot = b.world.lock().unwrap().shots.last().unwrap().clone();
+    // the newest source may still wait for its first picture: the one that is looked at is held
+    let used = b.engine.shot().expect("a picture is there");
+    let used = Arc::as_ptr(&used).cast::<()>();
+    let shot = b.world.lock().unwrap().shots.iter().find(|s| Arc::as_ptr(s).cast::<()>() == used).unwrap().clone();
     let ((begun, has_begun), (go_on, may_go_on)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
     *shot.hold.lock().unwrap() = Some((begun, may_go_on));
     let now = Now { ms: clock::now(), at: Instant::now() };
@@ -492,6 +495,9 @@ fn a_rest_leaves_the_state_file_alone_and_only_commands_that_change_something_ar
     b.ask(load(false)).unwrap();
     let actions = logged("control_action");
     assert_eq!((actions.len(), &actions[before]["action"]), (before + 1, &json!("profile_load")));
+    assert!(actions[before]["error"].is_null());
+    b.ask(json!({"command": "intensity", "target": "master", "value": 101})).unwrap_err();
+    assert!(!logged("control_action").last().unwrap()["error"].is_null(), "what was refused is told from what was done");
 
     b.signals.locked.store(true, SeqCst);
     let status = b.scratch.0.join(state::STATUS_FILE);

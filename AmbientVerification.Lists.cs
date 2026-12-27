@@ -203,16 +203,33 @@ public partial class MainWindow
         rows.Page.AskProgramForVerification = () => "c:/games/OTHER.exe"; await rows.Click("left_add");
         bool once = Left() == 2;
         await rows.Click("left:C:/Films/player.exe");
-        bool removed = Left() == 1 && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "c:/games/OTHER.exe";
+        bool removed = Left() == 1 && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "c:\\games\\OTHER.exe";
         await rows.Tick("IsApplicationWhitelistEnabled");
         check(once && removed && rows.Shown("left_add") && !rows.Warm.Yes("IsApplicationWhitelistEnabled"), "AMB-29 AMB-57 programs the warm screen pauses for are listed once and removed, and can be set while the switch is off");
-        rows.Page.AskTextForVerification = _ => "\"D:\\A\\one.exe\"\nD:\\A\\two.exe\n\nd:\\a\\ONE.exe"; await rows.Click("left_type");
-        bool pasted = Left() == 3;
+        string offered = null;
+        rows.Page.AskTextForVerification = said => { offered = said; return "\"D:/A/one.exe\"\nD:\\A\\two.exe\n\nd:\\a\\ONE.exe"; }; await rows.Click("left_type");
+        bool pasted = Left() == 2 && offered.EndsWith("\nc:\\games\\OTHER.exe", StringComparison.Ordinal) && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "D:\\A\\one.exe";
         rows.Page.AskTextForVerification = _ => "D:\\A\\three.exe\nfour.exe"; await rows.Click("left_type");
-        check(pasted && Left() == 3 && rows.Says("four.exe\u201D is not the whole path"), "AMB-57 several paths can be pasted at once; with a wrong one among them nothing is added, and it is named");
+        check(pasted && Left() == 2 && rows.Says("four.exe\u201D is not the whole path"), "AMB-57 the paths can be changed as text, several at once, and are kept as Windows writes them; with a wrong one among them nothing is changed, and it is named: " + offered);
         rows.Page.AskTextForVerification = null;
         await rows.Slide("lead", 50); await rows.Slide("gentle", 10); await rows.Tick("IsGammaPollingEnabled"); await rows.Tick("IsDefaultToDayConfigurationEnabled");
         check(rows.Warm.Number("ConfigurationTransitionOffset") == 0.5 && rows.Warm.Text("ConfigurationSmoothingMaxDuration") == "00:00:10" && rows.Warm.Yes("IsGammaPollingEnabled") && rows.Warm.Yes("IsDefaultToDayConfigurationEnabled"), "AMB-29 the details of the warm screen are written");
+
+        rows.Fake.Change(s => { s["screen"]["settings"]["DecreaseBrightnessOffsetHotKey"] = new JsonObject { ["Key"] = "Pause", ["Modifiers"] = 2 }; s["screen"]["imported"] = true; });
+        await rows.Settled();
+        var odd = rows.Get<TextBox>("DecreaseBrightnessOffsetHotKey");
+        bool kept = odd.Text == "Not usable" && odd.ToolTip is string tip && tip.Contains("kept until") && rows.Shown("imported");
+        rows.Page.SetShortcut("DecreaseBrightnessOffsetHotKey", ""); await rows.Kept();
+        check(kept && odd.Text == "" && rows.Warm.At("DecreaseBrightnessOffsetHotKey") == null, "AMB-51 a stored shortcut with an unknown key is said and can be cleared, and so is where the settings came from");
+        check(AmbientShortcut.Text(new JsonObject { ["Key"] = "KeyB", ["Modifiers"] = "Control, Shift" }) == "Ctrl+Shift+B" && AmbientShortcut.Text(new JsonObject { ["Key"] = "F13" }) == "F13" && AmbientShortcut.Text(new JsonObject { ["Key"] = "ArrowUp", ["Modifiers"] = 1 }) == "Alt+Up"
+            && !AmbientShortcut.IsUnread(new JsonObject { ["Key"] = 0 }) && !AmbientShortcut.IsUnread(null) && AmbientShortcut.IsUnread(new JsonObject { ["Key"] = 5 }), "AMB-51 LightBulb's shortcuts are read with names as with numbers");
+
+        async Task Steps(string key, bool more) { AmbientSteps.ArrowsForVerification(rows.Get<TextBox>(key))[more ? 0 : 1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await rows.Kept(); }
+        rows.Get<TextBox>("ManualSunriseTime").CaretIndex = 5; await Steps("ManualSunriseTime", true);
+        bool minute = rows.Warm.Text("ManualSunriseTime") == "07:21:00";
+        rows.Get<TextBox>("ManualSunriseTime").CaretIndex = 0; await Steps("ManualSunriseTime", false);
+        await Steps("Latitude", true);
+        check(minute && rows.Warm.Text("ManualSunriseTime") == "06:21:00" && rows.Warm.At("Location").Number("Latitude") == 0.01, "AMB-55 the times and the place have arrows too: " + rows.Warm.Text("ManualSunriseTime"));
 
         string Key(string key) => rows.Get<TextBox>(key).Text;
         bool older = Key("ToggleHotKey") == "Ctrl+Alt+A" && Key("FocusWindowHotKey") == "";

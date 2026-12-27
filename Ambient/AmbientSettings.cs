@@ -216,7 +216,7 @@ internal sealed partial class AmbientSettings : ContentControl
     }
 
     /// Written when the field is left or on Enter; write answers false for a text that is no value, and it goes back to the one before.
-    void Field(Panel to, string key, string label, Func<AmbientState, string> read, Func<string, bool> write)
+    void Field(Panel to, string key, string label, Func<AmbientState, string> read, Func<string, bool> write, Action<TextBox, int> step)
     {
         var box = new TextBox { Width = 90 }.Styled(true);
         Bind(key, box, label, s => { if (!box.IsKeyboardFocused) box.Text = read(s); });
@@ -227,7 +227,7 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         box.LostKeyboardFocus += (_, _) => Commit();
         box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
-        to.Children.Add(Row(label, box));
+        to.Children.Add(Row(label, AmbientSteps.Beside(box, label, by => { step(box, by); Commit(); })));
     }
 
     static string Percent(double v) => $"{v:0}%";
@@ -308,16 +308,22 @@ internal sealed partial class AmbientSettings : ContentControl
         }
         void Option(string key, string label) => Check(screenOptions, key, label, s => s.Screen.Settings.Yes(key), on => Warm(j => j[key] = on));
         void Hour(string key, string label) => Field(screenOptions, key, label, s => TimeSpan.TryParse(s.Screen.Settings.Text(key), CultureInfo.InvariantCulture, out var t) ? t.ToString("hh\\:mm") : "",
-            text => { if (AmbientTime.Clock(text) is not { } t) return false; Warm(j => j[key] = t.ToString("hh\\:mm\\:ss")); return true; });
+            text => { if (AmbientTime.Clock(text) is not { } t) return false; Warm(j => j[key] = t.ToString("hh\\:mm\\:ss")); return true; },
+            (box, by) => AmbientWhen.Step(box, by, "HH:mm"));
         void Degrees(string key, string label, double limit) => Field(screenOptions, key, label, s => s.Screen.Settings.At("Location").Number(key)?.ToString("0.######") ?? "", text =>
         {
             if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double d) || !(Math.Abs(d) <= limit)) return false;
             Warm(j => Part(j, "Location")[key] = d);
             return true;
+        }, (box, by) => // about a kilometre
+        {
+            if (box.Text.Trim() == "") box.Text = "0";
+            if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double d)) box.Text = Math.Clamp(Math.Round(d + by * 0.01, 6), -limit, limit).ToString("0.######");
         });
 
         screen.Children.Add(Heading("Warm screen", screenBar));
         Check(screen, "managed", "Warm and dim the screen at night", s => s.Screen.Managed, on => Send("managed", c => c.ManageScreenAsync(on)));
+        Line(screen, "imported", s => s.Screen.Imported ? "Taken over from LightBulb. Its own file is as it was" : null);
         // AMB-57: everything can be seen and set while it is off, and both ways of the times whichever counts
         Tone("Day", "Day"); Tone("Night", "Night");
         Option(byClock, "Sunrise and sunset at fixed times");

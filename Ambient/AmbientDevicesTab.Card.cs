@@ -264,7 +264,7 @@ internal sealed partial class AmbientDevicesTab
     void ShowFacts(LightCard card, AmbientLightInfo info, AmbientOldLight old, JsonNode[] groups)
     {
         static string Many(int n) => n == 0 ? null : n.ToString(System.Globalization.CultureInfo.CurrentCulture);
-        string about = old?.About, held = card.Mapped && old != null && AmbientDriverWindow.Has(old) ? "Fixed while it is in the light map" : null;
+        string about = old?.About ?? info?.About, held = card.Mapped && old != null && AmbientDriverWindow.Has(old) ? "Fixed while it is in the light map" : null;
         ShowParts(card, old, groups);
         (string Label, string Value)[] facts = [.. new[] { ("Maker", info?.Maker), ("Model", info?.Model), ("Description", about), ("Firmware", info?.Firmware), ("Serial number", info?.Serial), ("Connection", info?.Connection), ("Groups", Many(groups.Length)), ("Zones", Many(old?.Zones.Length ?? 0)), ("Size and options", held) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2))];
         Shown(card.Details, facts.Length > 0);

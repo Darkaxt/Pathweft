@@ -49,7 +49,7 @@ internal sealed record AmbientScreen(bool Managed, AmbientPause Lights, AmbientP
     {
         ShortcutError = root.Text("hotkey_error"), Displays = (int)Math.Clamp(root.Whole("display_count", 0), 0, 64), Hdr = (int)Math.Clamp(root.Whole("hdr_displays", 0), 0, 64),
         HdrFixed = (int)Math.Clamp(root.Whole("hdr_fixed_displays", 0), 0, 64), ColoursSet = root.At("gamma_valid") == null ? null : root.Yes("gamma_valid"), Night = root.Number("night_weight"),
-        Told = root, TemperatureOffset = root.Number("temperature_offset", 0), BrightnessOffset = root.Number("brightness_offset", 0),
+        Told = root, Imported = root.Yes("imported"), TemperatureOffset = root.Number("temperature_offset", 0), BrightnessOffset = root.Number("brightness_offset", 0),
     };
 
     /// AMB-42: the shortcuts Windows did not give; how many displays there are, how many of them show HDR and take only the
@@ -59,6 +59,8 @@ internal sealed record AmbientScreen(bool Managed, AmbientPause Lights, AmbientP
     internal int Hdr { get; init; }
     internal int HdrFixed { get; init; }
     internal bool? ColoursSet { get; init; }
+    /// Its settings came from LightBulb.
+    internal bool Imported { get; init; }
     /// The answer itself, for the day's ring.
     internal JsonNode Told { get; init; }
     /// 0 by day to 1 at night.
@@ -86,15 +88,15 @@ internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Sh
     internal static AmbientDevice[] Parse(JsonNode of) => of is not JsonArray all ? null : [.. all.Where(d => d.Text("id") is { Length: > 0 }).Select(d => new AmbientDevice(
         d.Text("id"), (int)Math.Clamp(d.Whole("vendor", 0), 0, 0xFFFF), d.Text("kind") ?? "", d.Yes("shared"), d.Yes("effects"), d.At("effect"), d.Yes("online"), d.Text("error"),
         d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held"),
-        (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info")),
+        (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info"), d.Text("about")),
         d.At("can_identify") == null ? null : d.Yes("can_identify"), d.At("dark") == null ? null : d.Yes("dark"), d.Text("identity")))];
 }
 
 /// AMB-44: what a light says of itself; an empty text where it says nothing.
-internal sealed record AmbientLightInfo(string Maker, string Model, string Firmware, string Serial, string Connection)
+internal sealed record AmbientLightInfo(string Maker, string Model, string Firmware, string Serial, string Connection, string About = null)
 {
-    internal static AmbientLightInfo Parse(JsonNode of) => of is not JsonObject ? null
-        : new(of.Text("maker") ?? "", of.Text("model") ?? "", of.Text("firmware") ?? "", of.Text("serial") ?? "", of.Text("connection") ?? "");
+    internal static AmbientLightInfo Parse(JsonNode of, string about) => of is not JsonObject ? null
+        : new(of.Text("maker") ?? "", of.Text("model") ?? "", of.Text("firmware") ?? "", of.Text("serial") ?? "", of.Text("connection") ?? "", about);
 }
 
 /// AMB-37: how the lights are doing. Mode: where the picture comes from; Rest: why they are dark; DisplayFactor: the share the display's

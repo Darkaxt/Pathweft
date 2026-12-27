@@ -752,6 +752,8 @@ impl Engine {
         let output_thread = unsafe { GetCurrentThreadId() };
         let mut all = json!({
             "mode": self.mode(),
+            "standby": self.rest.is_some() || self.test == Test::Standby,
+            "monitor_policy": "primary",
             "rest_reason": self.rest.map_or("", Reason::name),
             "rest_error": self.gate.error(),
             "rest_resume": self.gate.status(),
@@ -782,6 +784,7 @@ impl Engine {
             "output_thread": output_thread,
             "input_frames": look.frames,
             "changed_input_frames": look.changed,
+            "skipped_input_frames": look.frames.saturating_sub(look.changed),
             "sampling_passes": look.passes,
             "gpu_processing_ms": look.took.as_secs_f64() * 1000.0,
             "output_frames": self.beats,

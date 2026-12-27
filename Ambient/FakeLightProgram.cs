@@ -54,7 +54,7 @@ internal sealed partial class FakeLightProgram : IDisposable
              "status":{"awake":{"mode":"automatic","keep_screen_on":false,"until_ms":0,"interval_seconds":0,"active":false,"error":"",
                "intervals":[{"label":"30 minutes","seconds":1800},{"label":"2 hours","seconds":7200}]}},
              "screen":{"managed":true,"screen_disabled":false,"lighting_disabled":false,"screen_pause":{"kind":"none","until":0},"lighting_pause":{"kind":"none","until":0},
-               "automatic_pause":"","temperature":5200,"brightness":0.95,"temperature_offset":0,"brightness_offset":0,"preview":false,"error":"","revision":11,"sunrise":"07:20","sunset":"16:30",
+               "automatic_pause":"","temperature":5200,"brightness":0.95,"temperature_offset":0,"brightness_offset":0,"preview":false,"error":"","cycle_seconds":43200,"cycle_state":"day","revision":11,"sunrise":"07:20","sunset":"16:30",
                "settings":{"DayConfiguration":{"Temperature":6600,"Brightness":1},"NightConfiguration":{"Temperature":3900,"Brightness":0.85},"ConfigurationTransitionDuration":"00:40:00",
                  "ConfigurationTransitionOffset":0,"ConfigurationSmoothingMaxDuration":"00:00:05","IsManualSunriseSunsetEnabled":true,"ManualSunriseTime":"07:20:00","ManualSunsetTime":"16:30:00",
                  "Location":null,"IsDefaultToDayConfigurationEnabled":false,"IsConfigurationSmoothingEnabled":true,"IsPauseWhenFullScreenEnabled":false,"IsGammaPollingEnabled":false,

@@ -48,7 +48,7 @@ internal sealed partial class FakeLightProgram
                 {
                     ["id"] = id, ["vendor"] = i switch { 2 => 0x1234, 3 => 0x046D, 4 => 0x4321, _ => null }, ["kind"] = i switch { 2 or 4 => "keyboard", 3 => "mouse", _ => "network" },
                     ["shared"] = i == 4, ["effects"] = i < 4, ["effect"] = null, ["online"] = there, ["error"] = null,
-                    ["leds"] = leds, ["can_identify"] = there, ["identity"] = there ? "identity of " + id : null, ["info"] = new JsonObject { ["maker"] = i == 0 ? "A maker" : "", ["model"] = i == 0 ? "H0000" : "", ["firmware"] = i == 0 ? "1.02" : "", ["serial"] = "", ["connection"] = i == 0 ? "Network, 192.0.2.7" : "" },
+                    ["about"] = i == 0 ? "Lamp by its network control" : "", ["leds"] = leds, ["can_identify"] = there, ["identity"] = there ? "identity of " + id : null, ["info"] = new JsonObject { ["maker"] = i == 0 ? "A maker" : "", ["model"] = i == 0 ? "H0000" : "", ["firmware"] = i == 0 ? "1.02" : "", ["serial"] = "", ["connection"] = i == 0 ? "Network, 192.0.2.7" : "" },
                     ["network"] = i switch
                     {
                         0 => new JsonObject { ["kind"] = "govee", ["address"] = "192.0.2.7", ["model"] = "H0000", ["sections"] = null },

@@ -14,11 +14,27 @@ internal static class AmbientShortcut
         63 => "Space", 80 => "Down", 81 => "Left", 82 => "Right", 83 => "Up", _ => null,
     };
 
+    /// The names it has for them in a text, like KeyB.
+    static string Named(string name)
+    {
+        foreach (string before in new[] { "Key", "Digit", "Arrow" }) if (name.StartsWith(before, StringComparison.Ordinal)) name = name[before.Length..];
+        if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) return name.ToUpperInvariant();
+        if (name is "Space" or "Up" or "Down" or "Left" or "Right") return name;
+        return name.StartsWith('F') && int.TryParse(name.AsSpan(1), System.Globalization.NumberStyles.None, null, out int f) && f is >= 1 and <= 24 ? "F" + f : null;
+    }
+
+    static string KeyOf(JsonNode of) => of.Text("Key") is { } name ? Named(name) : Older(of.Whole("Key", 0));
+
+    /// It is stored, with a key that is none here.
+    internal static bool IsUnread(JsonNode of) => of is JsonObject && KeyOf(of) == null && of.At("Key") is JsonValue key && key.ToJsonString() != "0";
+
     internal static string Text(JsonNode of)
     {
         if (of is JsonValue v && v.TryGetValue(out string text)) return text.Replace("Meta+", "Win+");
-        if (Older(of.Whole("Key", 0)) is not { } key) return "";
+        if (KeyOf(of) is not { } key) return "";
         long held = of.Whole("Modifiers", 0);
+        if (of.Text("Modifiers") is { } names)
+            held = names.Split([',', ' ', '|'], StringSplitOptions.RemoveEmptyEntries).Aggregate(0L, (all, one) => all | one.ToLowerInvariant() switch { "alt" => 1L, "ctrl" or "control" => 2L, "shift" => 4L, "win" or "meta" => 8L, _ => 0L });
         return Join((held & 2) != 0, (held & 1) != 0, (held & 4) != 0, (held & 8) != 0, key);
     }
 

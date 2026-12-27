@@ -369,11 +369,36 @@ impl Receiver {
     }
 }
 
+/// Which graphics card and driver it is.
+fn card(device: &ID3D11Device, number: u64) -> serde_json::Value {
+    // SAFETY: plain queries of a device that is alive
+    let adapter = unsafe { device.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()) };
+    // SAFETY: as above
+    let about = adapter.as_ref().map_err(Clone::clone).and_then(|a| unsafe { a.GetDesc() });
+    // SAFETY: as above
+    let driver = adapter.as_ref().map_err(Clone::clone).and_then(|a| unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) });
+    let mut all = json!({
+        "generation": number,
+        "adapter_query_hresult": about.as_ref().err().map_or(0, |e| e.code().0),
+        "driver_query_hresult": driver.as_ref().err().map_or(0, |e| e.code().0),
+        "driver_version_raw": driver.unwrap_or(0),
+    });
+    if let Ok(about) = about {
+        let end = about.Description.iter().position(|c| *c == 0).unwrap_or(about.Description.len());
+        all["adapter"] = json!(String::from_utf16_lossy(&about.Description[..end]));
+        all["vendor_id"] = json!(about.VendorId);
+        all["device_id"] = json!(about.DeviceId);
+        all["adapter_luid_low"] = json!(about.AdapterLuid.LowPart);
+        all["adapter_luid_high"] = json!(about.AdapterLuid.HighPart);
+    }
+    all
+}
+
 impl Camera for Real {
     fn live(&mut self, window: isize, at: Rect, display: Rect, regions: &[Region], settings: &Settings, number: u64) -> io::Result<Arc<dyn Shot>> {
         self.log.write("gpu_create_begin", json!({"generation": number}));
         let sampler = Sampler::new(Card::Real, at, display, regions, settings)?;
-        self.log.write("gpu_create_complete", json!({"generation": number}));
+        self.log.write("gpu_create_complete", card(&sampler.device, number));
         let device = shared(&sampler.device)?;
         self.log.write("capture_item_create_begin", json!({"generation": number}));
         let maker = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;

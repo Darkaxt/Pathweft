@@ -100,7 +100,7 @@ The pages use the width they have: the Lights tab with levels beside state and s
 
 ## Open rows
 
-The rows of the lists that were missing or less, and what settles each. All other rows are the same, or a better feature is in place that the row names.
+The rows of the lists that were missing or less before this work, and what settles each. The lists say what is there now. All other rows are the same, or a better feature is in place that the row names.
 
 | Rows | Settled by |
 | --- | --- |

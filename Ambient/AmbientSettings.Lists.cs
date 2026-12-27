@@ -270,12 +270,12 @@ internal sealed partial class AmbientSettings
     {
         Check(screenOptions, Leaving, "Pause for chosen programs", s => s.Screen.Settings.Yes(Leaving), on => Warm(j => j[Leaving] = on));
         left.Children.Add(leftRows);
-        left.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 6), Children = { Act("left_add", "Add a program\u2026", "Add a program the warm screen pauses for", () => { if (AskProgram() is { } path) LeaveOut(path); }),
-            Act("left_type", "Type or paste\u2026", "Type or paste the paths of programs the warm screen pauses for", () => { if (AskLines("One path in each line, like C:\\Films\\player.exe") is { } paths) LeaveOut(paths.Split('\n', StringSplitOptions.RemoveEmptyEntries)); }) } });
+        left.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 6), Children = { Act("left_add", "Add a program\u2026", "Add a program the warm screen pauses for", () => { if (AskProgram() is { } path) LeaveOut(false, path); }),
+            Act("left_type", "Edit as text\u2026", "Type, paste or change the paths of the programs the warm screen pauses for", () => { if (AskLines("One path in each line, like C:\\Films\\player.exe", string.Join("\n", LeftOut(State))) is { } paths) LeaveOut(true, paths.Split('\n')); }) } });
         screenOptions.Children.Add(left);
         lists.Add(s =>
         {
-            string[] paths = [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
+            string[] paths = LeftOut(s);
             Rebuild("left", string.Join("|", paths), () =>
             {
                 leftRows.Children.Clear();
@@ -298,13 +298,21 @@ internal sealed partial class AmbientSettings
 
     const int MostLeft = 200;
 
-    void LeaveOut(params string[] paths)
+    static string[] LeftOut(AmbientState s) => [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
+
+    /// whole: these are all of them from now on; else they come to those there are.
+    void LeaveOut(bool whole, params string[] paths)
     {
-        string[] all = [.. paths.Select(p => p.Trim().Trim('"')).Where(p => p != "").Distinct(StringComparer.OrdinalIgnoreCase)];
-        if (all.FirstOrDefault(p => !Path.IsPathFullyQualified(p) || ProgramKey(p) == null) is { } wrong) { Problem($"\u201C{wrong}\u201D is not the whole path of a program, like C:\\Films\\player.exe. Nothing was added."); return; }
-        var known = (State.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey));
-        if (known.Union(all, StringComparer.OrdinalIgnoreCase).Count() > MostLeft) { Problem($"There can be {MostLeft} programs at most. Nothing was added."); return; }
-        Warm(j => { foreach (string path in all) j[Left] = Paths(j, path, path); });
+        string[] typed = [.. paths.Select(p => p.Trim().Trim('"')).Where(p => p != "")];
+        if (typed.FirstOrDefault(p => !Path.IsPathFullyQualified(p) || ProgramKey(p) == null) is { } wrong) { Problem($"\u201C{wrong}\u201D is not the whole path of a program, like C:\\Films\\player.exe. Nothing was changed."); return; }
+        // as Windows writes it, or it would never be the path of a program that runs
+        string[] all = [.. typed.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if ((whole ? all : LeftOut(State).Union(all, StringComparer.OrdinalIgnoreCase)).Count() > MostLeft) { Problem($"There can be {MostLeft} programs at most. Nothing was changed."); return; }
+        Warm(j =>
+        {
+            if (whole) j[Left] = new JsonArray([.. (j[Left] as JsonArray ?? []).Where(p => all.Contains(p.Text(PathKey), StringComparer.OrdinalIgnoreCase)).Select(p => p.DeepClone())]);
+            foreach (string path in all.Where(p => !whole || !((JsonArray)j[Left]).Any(o => string.Equals(o.Text(PathKey), p, StringComparison.OrdinalIgnoreCase)))) j[Left] = Paths(j, path, path);
+        });
     }
 
     /// What LightBulb has beside its main settings.
@@ -326,7 +334,13 @@ internal sealed partial class AmbientSettings
         foreach (var (key, label) in Shortcuts)
         {
             var box = new TextBox { Width = 160, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Press the shortcut: a letter, digit, arrow, Space or function key, with or without Ctrl, Alt, Shift and Win. A key alone no longer reaches other programs. Backspace clears it" }.Styled();
-            Bind(key, box, "Shortcut: " + label, s => box.Text = AmbientShortcut.Text(s.Screen.Settings.At(key)));
+            object usual = box.ToolTip;
+            Bind(key, box, "Shortcut: " + label, s =>
+            {
+                bool odd = AmbientShortcut.IsUnread(s.Screen.Settings.At(key));
+                box.Text = odd ? "Not usable" : AmbientShortcut.Text(s.Screen.Settings.At(key));
+                box.ToolTip = odd ? "The stored shortcut has a key that is not known here. It is kept until you press another one, or Backspace to clear it" : usual;
+            });
             box.PreviewKeyDown += (_, e) =>
             {
                 e.Handled = true;
@@ -539,12 +553,12 @@ internal sealed partial class AmbientSettings
         return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Lights", label, start, ok, true));
     }
 
-    string AskLines(string label)
+    string AskLines(string label, string now)
     {
 #if DEBUG
-        if (AskTextForVerification != null) return AskTextForVerification(label);
+        if (AskTextForVerification != null) return AskTextForVerification(label + "\n" + now);
 #endif
-        return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Warm screen", label, "", "Add", true, multiline: true));
+        return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Warm screen", label, now, "Apply", false, multiline: true));
     }
 
     string AskProgram()

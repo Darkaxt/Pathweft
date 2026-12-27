@@ -141,7 +141,7 @@ fn programs_pause_it_when_that_is_wanted() {
     b.pass(10.0);
     assert_eq!(b.shows(), NIGHT, "the desktop is no program");
     b.change("IsPauseWhenFullScreenEnabled", json!(false)).unwrap();
-    b.change("WhitelistedApplications", json!([{"ExecutableFilePath": r"c:\films\player.exe"}])).unwrap();
+    b.change("WhitelistedApplications", json!([{"ExecutableFilePath": "C:/films/player.exe"}])).unwrap();
     b.screen.front_changed(film);
     b.pass(10.0);
     assert_eq!(b.shows(), NIGHT, "the list is not switched on");
