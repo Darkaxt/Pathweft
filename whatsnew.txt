@@ -1,6 +1,17 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.292 | 2026-12-28 | Programs can do everything the Downloads page can
+- **Full parity for other programs.** A program that downloads through Pathweft can now also use torrents, magnet links, metalinks and container files, choose the files inside them, send downloads through TorBox, set every option, move downloads in the queue, read all of Details, work with the whole list, and read and change the Downloads settings. Programs that already use Pathweft go on as before.
+- **You decide how far each one goes:** Settings, Downloads, Allowed programs has three switches for each program, all off at first: use your TorBox account, upload (torrents send to others while they run), and all downloads and settings. What a program wants beyond them opens the review window, which names it.
+- Answering a CAPTCHA and changing the list of allowed programs stay with you.
+- **A magnet link can wait until you choose its files.** Settings had this switch before, but it did nothing.
+- **Changing the options or files of a running download** no longer costs it its place, and several downloads moved to the top or bottom together keep their order.
+- **Link lists (metalink):** the files you tick are the ones that come, "add paused" also holds torrents inside the list, and name and checksum survive a restart.
+- **Details** offers all seven orders for the pieces of a torrent and no longer changes one it did not know. The speed graph has the last five minutes also when Details was closed.
+- Links that a web page has sent stay until you have answered. A download that waits for a name you allowed in Control D goes on also when Pathweft is closed. Adding the same file twice under one name gives one download.
+- The record of short freezes no longer misses some of them.
+
 ## 1.1.291 | 2026-12-27 | A failed update puts everything back
 - **An update that fails leaves the version you had, whole**, and Pathweft opens again. After the failed update to 1.1.290 two of its files were missing, so it could not open.
 - **Files in use no longer stop an update.** Each file is set aside before the new one is written, also when a program still uses it.

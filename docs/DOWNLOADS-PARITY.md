@@ -157,7 +157,7 @@ Checked by the downloads scenario on this PC only, with made-up services.
 | OPT-11 | Set per-torrent `seed-ratio` in Details > Options | Float >= 0 (`0.0` = no ratio limit) | no | PROG-18, PROG-19 |
 | OPT-12 | Set per-torrent `seed-time` in Details > Options | Integer minutes >= 0 (`0` = stop immediately) | no | PROG-18, PROG-19 |
 | OPT-13 | Set per-torrent `bt-max-peers` in Details > Options | Integer >= 0 | no | PROG-18, PROG-19 |
-| OPT-14 | Set per-torrent piece order (`bt-piece-selection-strategy`) in Details > Options | `default` ("As they come"), `sequential` ("In order (for watching)"), `rarest-first` ("Rarest first"); default `default` | no | PROG-18, PROG-19 |
+| OPT-14 | Set per-torrent piece order (`bt-piece-selection-strategy`) in Details > Options | the engine's seven: `default`, `sequential`, `rarest-first`, `random`, `longest-sequence`, `priority`, `geometric`; default `default` | no | PROG-18, PROG-19 |
 | OPT-15 | Validate per-download options before applying | Returns per-option error map `{name: message}` | no | PROG-18 |
 | OPT-16 | Read current options of one download | Dictionary of option name -> value | no | PROG-20 |
 
