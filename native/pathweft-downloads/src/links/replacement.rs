@@ -8,7 +8,7 @@ use crate::resolver::text::signed_in;
 use crate::rpc_client::{CallError, RpcClient};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -420,6 +420,19 @@ impl Links {
         }
     }
 
+    /// A name no download of the list and no file in the folder has.
+    async fn free_name(&self, dir: &Path, name: &str) -> Result<String, String> {
+        let mut taken: HashSet<String> = self.everything().await?.iter().filter_map(folder_and_name).map(|(d, n)| path_key(&d, &n)).collect();
+        taken.extend(self.store().jobs.iter().map(|j| path_key(&j.dir, &j.name)));
+        taken.insert(path_key(dir, name));
+        loop {
+            let other = super::unique(&mut taken, dir, name);
+            if !dir.join(&other).exists() {
+                return Ok(other);
+            }
+        }
+    }
+
     /// DL-26: adds a failed download once more, or puts it back among the waiting ones.
     pub(super) async fn add_again(&self, gid: &str) -> Result<String, String> {
         let status = self.rpc.tell_status(gid).await?;
@@ -431,7 +444,14 @@ impl Links {
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
         if self.store().downloads.contains_key(gid) {
-            let (dir, name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
+            let (dir, mut name) = folder_and_name(&status).ok_or("The download's file path is unknown")?;
+            // HOST-17: a whole file that is not the one its key belongs to would only be checked again. It stays, and a new one is fetched
+            // beside it.
+            let encrypted = self.store().downloads.get(gid).is_some_and(|h| super::keys::of(&h.source).is_some());
+            if status["errorCode"] == "32" && encrypted {
+                name = self.free_name(&dir, &name).await?;
+                return self.back_to_waiting(gid, 0, &dir, &name, o, |_| Next::Restart).await;
+            }
             return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;
         }
 

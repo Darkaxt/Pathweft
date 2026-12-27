@@ -129,7 +129,7 @@ impl HttpSegmentDownloader {
         self.remember_http_version(response.version());
         let status = response.status();
         if let Some(error) = classify_range_status(status, &range_header) {
-            crate::util::pathweft_crypt::note_limit(&response);
+            crate::util::pathweft_crypt::note_limit(&response, self.encrypted);
             return Err(RangeDownloadFailure {
                 error,
                 explicit_size_rejection: is_explicit_range_size_rejection(

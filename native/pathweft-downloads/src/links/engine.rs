@@ -409,10 +409,15 @@ impl Links {
                 }
             }
         }
+        // A site's own word for a size nobody knew: the engine then need not ask for it.
+        if let Some(size) = direct.size.filter(|_| job.size == 0 && keys::of(source).is_some()) {
+            job.size = size;
+        }
         let mut still = false;
         let gid = super::replacement::engine_id();
         self.edit(&job_id, |j| {
             if !j.paused {
+                j.size = job.size;
                 j.step = Step::Adding;
                 j.gid.clone_from(&gid);
                 still = true;
@@ -437,6 +442,7 @@ impl Links {
             } else {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
+            keys::at_most(&mut o, &job.options, direct.connections);
         }
         o.insert("gid".into(), json!(gid));
         job.single_use = o.get("use-head").and_then(Value::as_str) == Some("false");
@@ -563,13 +569,19 @@ impl Links {
         let failed = match self.direct(&h.source, h.password.as_deref(), None).await.and_then(|a| same_file(a, &h.source, (h.size, h.size_precision))) {
             Ok((direct, web)) => {
                 let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
-                let o = with_own_options(kept, self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
+                let mut o = with_own_options(kept.clone(), self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
+                keys::at_most(&mut o, &kept, direct.connections);
                 match self.move_in_engine(gid, d, &[direct.url.clone()], &o).await {
                     Ok(_) => return false,
                     Err(CallError::Rejected(e)) => plain_error(&e),
                     // `settle_moving` finds out whether it arrived.
                     Err(CallError::Uncertain(_)) => return true,
                 }
+            }
+            // The site named a time: it goes on by itself then, with what is there, and its one try is not used up.
+            Err(NotGiven { message, retry: Some(seconds), .. }) => {
+                edit(&|now| (now.refreshed, now.had, now.renewing, now.note) = (h.refreshed, h.had, false, message.clone()));
+                return self.again_with(d, had, Next::Later(seconds)).await;
             }
             Err(e) => e.message,
         };

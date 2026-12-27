@@ -4,7 +4,7 @@ use super::MegaError;
 use super::api::{self, Http};
 use super::crypt::{self, FileKey, FolderKey};
 use super::folder::{self, Listing};
-use super::link::{FileLink, FolderLink, MegaLink, Refusal, keyed, parse, web_form};
+use super::link::{FileLink, FolderLink, MegaLink, Refusal, is_folder, kept, keyed, parse, shown, web_form};
 use aes::Aes128;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aria2_core::util::pathweft_crypt::Cipher;
@@ -119,7 +119,7 @@ struct Mega {
 
 #[async_trait]
 impl Http for Mega {
-    async fn post(&self, url: &str, body: Value) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+    async fn post(&self, url: &str, body: Value, _: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
         self.asked.lock().unwrap().push((url.into(), body));
         self.answers.lock().unwrap().pop_front().expect("a request too many")
     }
@@ -161,7 +161,7 @@ fn another_implementation_agrees() {
     let key = FileKey::parse(KNOWN_KEY).unwrap();
     assert_eq!(key.encode(), KNOWN_KEY);
     let (cipher, counter, check) = key.parts();
-    Cipher::new(&cipher, counter, check).apply(0, &mut coded);
+    Cipher::new(&cipher, counter, check, None).apply(0, &mut coded);
     assert!(coded == content(400 * KIB + 5));
     assert_eq!(check, [0x62, 0xe0, 0xcc, 0x68, 0xb3, 0xf9, 0xfd, 0x2e]);
     assert_eq!(api::name("QTLLzzN47TAOQuc4ksTThJ_klpvnaHOQo7n9Tb2o8gQ", &key.cipher()), Ok("sample.txt".into()));
@@ -192,6 +192,8 @@ fn folder_links_in_every_form() {
             (format!("#F!FFFFffff!{key}"), None),
             (format!("#F!FFFFffff!{key}!NNNNnnnn"), Some("NNNNnnnn")),
             (format!("#F%21FFFFffff%21{key}"), None),
+            (format!("folder/FFFFffff/file/NNNNnnnn#{key}"), Some("NNNNnnnn")),
+            (format!("folder/FFFFffff/folder/NNNNnnnn#{key}="), Some("NNNNnnnn")),
         ] {
             assert_eq!(parse(&format!("{start}{form}")), Some(MegaLink::Folder(a_folder(node))), "{form}");
         }
@@ -236,10 +238,36 @@ fn a_typed_key_completes_a_link() {
         }
     }
     let inside = keyed("https://mega.nz/folder/FFFFffff/file/NNNNnnnn", &base64(&MASTER));
-    assert!(matches!(inside, Some(MegaLink::Folder(_))));
+    assert_eq!(inside, Some(MegaLink::Folder(a_folder(Some("NNNNnnnn")))));
     assert_eq!(keyed("https://mega.nz/file/AAAAbbbb", "secret"), Some(MegaLink::Refused(Refusal::KeyLength)));
     let Some(MegaLink::File(link)) = whole else { panic!() };
     assert_eq!(link.address(), format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"));
+}
+
+#[test]
+fn an_address_is_shown_without_its_key_and_kept_with_it() {
+    let (key, other) = (base64(&MASTER), base64(&[8; 16]));
+    let wrong = &KNOWN_KEY[..20];
+    for (link, without) in [
+        (format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"), "https://mega.nz/file/AAAAbbbb"),
+        (format!("https://mega.nz/#!AAAAbbbb!{wrong}"), "https://mega.nz/file/AAAAbbbb"),
+        (format!("mega:#!AAAAbbbb!{KNOWN_KEY}"), "https://mega.nz/file/AAAAbbbb"),
+        (format!("https://mega.nz/folder/FFFFffff#{key}/file/NNNNnnnn"), "https://mega.nz/folder/FFFFffff/file/NNNNnnnn"),
+        (format!("https://mega.nz/#F!FFFFffff!{key}!NNNNnnnn"), "https://mega.nz/folder/FFFFffff/folder/NNNNnnnn"),
+        ("https://a.example/file/x#part".into(), "https://a.example/file/x#part"),
+    ] {
+        assert_eq!(shown(&link), without, "{link}");
+        // The key put back behind it makes the same link.
+        if let Some(MegaLink::Folder(link)) = parse(&link) {
+            assert_eq!(parse(&format!("{without}#{key}")), Some(MegaLink::Folder(link)));
+        }
+        assert_eq!(is_folder(&link), without.contains("/folder/"), "{link}");
+    }
+    let bare = "https://mega.nz/folder/FFFFffff/file/NNNNnnnn";
+    let whole = format!("https://mega.nz/folder/FFFFffff#{key}/file/NNNNnnnn");
+    assert_eq!(kept(bare, Some(&key)).as_deref(), Some(whole.as_str()));
+    assert_eq!(kept(&whole, Some(&other)).as_deref(), Some(whole.as_str()));
+    assert_eq!((kept(bare, None), kept(bare, Some("short")), kept("https://a.example/", Some(&key))), (None, None, None));
 }
 
 #[test]
@@ -290,20 +318,38 @@ fn names_open_only_with_their_key() {
 async fn a_file_is_asked_for_by_id_or_node() {
     let answer = || json!({ "s": 1234, "at": sealed_name("a:b.txt", &AES_KEY) });
     let web = says(answer());
-    let info = api::file_info(&web, &a_file(None)).await.unwrap();
+    let (_, info) = api::file_info(&web, &[a_file(None)]).await.unwrap();
     assert_eq!((info.name.as_str(), info.size), ("a-b.txt", 1234));
     let asked = web.asked.lock().unwrap().remove(0);
     assert!(asked.0.starts_with("https://g.api.mega.co.nz/cs?id=") && !asked.0.contains("&n="));
     assert_eq!(asked.1, json!([{ "a": "g", "p": "AAAAbbbb" }]));
 
     let web = says(answer());
-    api::file_info(&web, &a_file(Some("FFFFffff"))).await.unwrap();
+    api::file_info(&web, &[a_file(Some("FFFFffff"))]).await.unwrap();
     let asked = web.asked.lock().unwrap().remove(0);
     assert!(asked.0.ends_with("&n=FFFFffff"));
     assert_eq!(asked.1, json!([{ "a": "g", "n": "AAAAbbbb" }]));
 
     let other = json!({ "s": 1234, "at": sealed_name("a.txt", &MASTER) });
-    assert_eq!(api::file_info(&says(other), &a_file(None)).await, Err(MegaError::WrongKey));
+    assert_eq!(api::file_info(&says(other), &[a_file(None)]).await, Err(MegaError::WrongKey));
+}
+
+#[tokio::test]
+async fn one_question_answers_for_every_key() {
+    let (fits, other) = (a_file(None), FileLink { key: FileKey::from_bytes(&[5; 32]).unwrap(), ..a_file(None) });
+    // The answers are one each: a second question would panic.
+    for (links, number) in [([fits.clone(), other.clone()], 0), ([other.clone(), fits], 1)] {
+        let web = says(json!({ "s": 1, "at": sealed_name("a.txt", &AES_KEY) }));
+        assert_eq!(api::file_info(&web, &links).await.unwrap().0, number);
+    }
+    let web = says(json!({ "s": 1, "at": sealed_name("a.txt", &AES_KEY) }));
+    assert_eq!(api::file_info(&web, &[other.clone(), other]).await, Err(MegaError::WrongKey));
+
+    let wrong = FolderLink { key: FolderKey::from_bytes(&[8; 16]).unwrap(), ..a_folder(None) };
+    for (links, number) in [([a_folder(None), wrong.clone()], 0), ([wrong, a_folder(None)], 1)] {
+        let (n, listing) = folder::list(&says(a_tree()), &links, 500).await.unwrap();
+        assert_eq!((n, listing.files.len()), (number, 4));
+    }
 }
 
 #[tokio::test]
@@ -329,7 +375,7 @@ async fn the_address_comes_alone_or_in_a_list_of_one() {
 async fn every_error_number_has_its_meaning() {
     for code in -30..0i64 {
         for body in [format!("{code}"), format!("[{code}]"), format!(" [ {code} ] ")] {
-            let error = api::file_info(&mega(200, None, &body), &a_file(None)).await.unwrap_err();
+            let error = api::file_info(&mega(200, None, &body), &[a_file(None)]).await.unwrap_err();
             match code {
                 -9 | -16 => assert_eq!(error, MegaError::Gone),
                 -17 => assert_eq!(error, MegaError::Limit { seconds: 3600 }),
@@ -383,6 +429,11 @@ fn a_tree() -> Value {
     ] })
 }
 
+/// The list of a folder with one key and room for every file.
+async fn listed(http: &dyn Http, link: &FolderLink) -> Result<Listing, MegaError> {
+    folder::list(http, std::slice::from_ref(link), 500).await.map(|(_, listing)| listing)
+}
+
 fn rows(listing: &Listing) -> Vec<(&str, String, &str)> {
     listing.files.iter().map(|f| (f.node.as_str(), f.path.join("|"), f.name.as_str())).collect()
 }
@@ -390,7 +441,7 @@ fn rows(listing: &Listing) -> Vec<(&str, String, &str)> {
 #[tokio::test]
 async fn a_folder_lists_its_files_with_safe_paths() {
     let web = says(a_tree());
-    let listing = folder::list(&web, &a_folder(None)).await.unwrap();
+    let listing = listed(&web, &a_folder(None)).await.unwrap();
     let asked = web.asked.lock().unwrap().remove(0);
     assert!(asked.0.ends_with("&n=FFFFffff"));
     assert_eq!(asked.1, json!([{ "a": "f", "c": 1, "r": 1, "ca": 1 }]));
@@ -408,33 +459,78 @@ async fn a_folder_lists_its_files_with_safe_paths() {
 
 #[tokio::test]
 async fn a_link_into_a_folder_lists_only_that_part() {
-    let listing = folder::list(&says(a_tree()), &a_folder(Some("sub00000"))).await.unwrap();
+    let listing = listed(&says(a_tree()), &a_folder(Some("sub00000"))).await.unwrap();
     assert_eq!(rows(&listing), [("file0002", String::new(), ".._two.txt"), ("file0003", "a_b_c".to_string(), "three.txt")]);
     assert_eq!(listing.skipped, 1);
-    let listing = folder::list(&says(a_tree()), &a_folder(Some("side0000"))).await.unwrap();
+    let listing = listed(&says(a_tree()), &a_folder(Some("side0000"))).await.unwrap();
     assert_eq!((listing.name.as_deref(), listing.skipped), (Some("Side"), 0));
     assert_eq!(rows(&listing), [("file0005", String::new(), "five.txt")]);
-    let listing = folder::list(&says(a_tree()), &a_folder(Some("file0005"))).await.unwrap();
+    let listing = listed(&says(a_tree()), &a_folder(Some("file0005"))).await.unwrap();
     assert_eq!(rows(&listing), [("file0005", String::new(), "five.txt")]);
-    assert_eq!(folder::list(&says(a_tree()), &a_folder(Some("none0000"))).await, Err(MegaError::Gone));
+    assert_eq!(listed(&says(a_tree()), &a_folder(Some("none0000"))).await, Err(MegaError::Gone));
 }
 
 #[tokio::test]
 async fn folders_that_cannot_be_listed() {
     let mut other = a_folder(None);
     other.key = FolderKey::from_bytes(&[8; 16]).unwrap();
-    assert_eq!(folder::list(&says(a_tree()), &other).await, Err(MegaError::WrongKey));
-    assert_eq!(folder::list(&mega(200, None, "-9"), &a_folder(None)).await, Err(MegaError::Gone));
-    assert!(matches!(folder::list(&says(json!({})), &a_folder(None)).await, Err(MegaError::Other(_))));
-    let empty = folder::list(&says(json!({ "f": [folder_node("top00000", "gone0000", "Shared")] })), &a_folder(None)).await.unwrap();
+    assert_eq!(listed(&says(a_tree()), &other).await, Err(MegaError::WrongKey));
+    assert_eq!(listed(&mega(200, None, "-9"), &a_folder(None)).await, Err(MegaError::Gone));
+    assert!(matches!(listed(&says(json!({})), &a_folder(None)).await, Err(MegaError::Other(_))));
+    let empty = listed(&says(json!({ "f": [folder_node("top00000", "gone0000", "Shared")] })), &a_folder(None)).await.unwrap();
     assert_eq!((empty.files.len(), empty.skipped), (0, 0));
 }
 
 #[tokio::test]
 async fn folders_inside_each_other_end() {
     let circle = json!({ "f": [folder_node("aaaa0000", "bbbb0000", "a"), folder_node("bbbb0000", "aaaa0000", "b"), file_node("file0001", "aaaa0000", "x")] });
-    let listing = folder::list(&says(circle), &a_folder(None)).await.unwrap();
+    let listing = listed(&says(circle), &a_folder(None)).await.unwrap();
     assert_eq!(rows(&listing), [("file0001", String::new(), "x")]);
+}
+
+#[tokio::test]
+async fn names_windows_takes_for_the_same_are_kept_apart() {
+    let mut nodes = vec![
+        folder_node("top00000", "gone0000", "Shared"),
+        folder_node("sub00000", "top00000", "a?.txt"),
+        folder_node("twin0000", "top00000", "A?.txt"),
+        file_node("file0001", "top00000", "a?.txt"),
+        file_node("file0002", "top00000", "a*.txt"),
+        file_node("file0003", "top00000", "A?.TXT"),
+        file_node("file0004", "sub00000", "same.bin"),
+        file_node("file0005", "twin0000", "same.bin"),
+        file_node("file0006", "sub00000", "SAME (2).bin"),
+        file_node("file0007", "sub00000", "Same.bin"),
+    ];
+    let at = |listing: &Listing| {
+        let mut all: Vec<(String, String)> = listing.files.iter().map(|f| (f.node.clone(), format!("{}/{}", f.path.join("/"), f.name).trim_start_matches('/').to_string())).collect();
+        all.sort();
+        all
+    };
+    let first = at(&listed(&says(json!({ "f": nodes })), &a_folder(None)).await.unwrap());
+    let places: std::collections::HashSet<String> = first.iter().map(|(_, p)| p.to_lowercase()).collect();
+    assert_eq!((first.len(), places.len()), (7, 7), "{first:?}");
+    // A file's name is no folder's name either.
+    for (_, place) in &first {
+        assert!(!places.iter().any(|p| p.starts_with(&format!("{}/", place.to_lowercase()))), "{place}: {first:?}");
+    }
+    nodes.reverse();
+    // The shared folder is told by its parent, wherever it stands.
+    assert_eq!(at(&listed(&says(json!({ "f": nodes })), &a_folder(None)).await.unwrap()), first);
+}
+
+#[tokio::test]
+async fn a_long_folder_is_cut_and_says_how_many_are_missing() {
+    let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];
+    nodes.extend((0..30).map(|n| file_node(&format!("file{n:04}"), "top00000", &format!("{n}.bin"))));
+    let (_, listing) = folder::list(&says(json!({ "f": nodes })), &[a_folder(None)], 20).await.unwrap();
+    assert_eq!((listing.files.len(), listing.more, listing.skipped), (20, 10, 0));
+    // Deeper than Windows goes.
+    let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];
+    nodes.extend((0..300).map(|n| folder_node(&format!("sub{n:05}"), &if n == 0 { "top00000".into() } else { format!("sub{:05}", n - 1) }, "x")));
+    nodes.extend([file_node("file0001", "sub00299", "deep.bin"), file_node("file0002", "sub00009", "x.bin")]);
+    let listing = listed(&says(json!({ "f": nodes })), &a_folder(None)).await.unwrap();
+    assert_eq!((listing.files.len(), listing.files[0].path.len(), listing.skipped), (1, 10, 1));
 }
 
 #[tokio::test]
@@ -442,7 +538,7 @@ async fn nothing_secret_is_shown() {
     let key = FileKey::parse(KNOWN_KEY).unwrap();
     assert_eq!(format!("{key:?}"), "FileKey(hidden)");
     let (cipher, counter, check) = key.parts();
-    assert_eq!(format!("{:?}", Cipher::new(&cipher, counter, check)), "Cipher(hidden)");
+    assert_eq!(format!("{:?}", Cipher::new(&cipher, counter, check, None)), "Cipher(hidden)");
     let link = parse(&format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"));
     assert!(!format!("{link:?}").contains(&KNOWN_KEY[..8]));
     let link = parse(&format!("https://mega.nz/folder/FFFFffff#{}", base64(&MASTER)));
@@ -452,14 +548,14 @@ async fn nothing_secret_is_shown() {
     struct Broken;
     #[async_trait]
     impl Http for Broken {
-        async fn post(&self, url: &str, _: Value) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+        async fn post(&self, url: &str, _: Value, _: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
             Err(format!("no route to ({url})"))
         }
     }
-    let lost = api::file_info(&Broken, &a_file(Some("FFFFffff"))).await.unwrap_err();
+    let lost = api::file_info(&Broken, &[a_file(Some("FFFFffff"))]).await.unwrap_err();
     let nameless = json!({ "s": 1, "at": sealed_attributes("MEGA{\"x\":\"secret.txt\"}", &AES_KEY) });
-    let nameless = api::file_info(&says(nameless), &a_file(None)).await.unwrap_err();
-    let page = api::file_info(&mega(200, None, "https://files.example/secret.txt"), &a_file(None)).await.unwrap_err();
+    let nameless = api::file_info(&says(nameless), &[a_file(None)]).await.unwrap_err();
+    let page = api::file_info(&mega(200, None, "https://files.example/secret.txt"), &[a_file(None)]).await.unwrap_err();
     for error in [lost, nameless, page] {
         assert!(matches!(error, MegaError::Other(_)));
         let shown = format!("{error} {error:?}");

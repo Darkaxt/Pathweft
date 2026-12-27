@@ -598,7 +598,7 @@ async fn hosts_json_fixture_suite() {
                     Refusal::Gone => json!({ "kind": "gone" }),
                     Refusal::Password => json!({ "kind": "password" }),
                     Refusal::Retry(s, t) => json!({ "kind": "retry", "seconds": s, "text": t }),
-                    Refusal::Other(t) => json!({ "kind": "error", "text": t }),
+                    Refusal::Unusable(t) | Refusal::Other(t) => json!({ "kind": "error", "text": t }),
                 };
                 assert!(within(&got_err, exp_err), "{stem} '{name}': got {got_err}, want {exp_err}");
             } else {

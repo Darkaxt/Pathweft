@@ -1,6 +1,7 @@
 //! The forms of MEGA's public links.
 
 use super::crypt::{FileKey, FolderKey};
+use std::borrow::Cow;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,12 +59,35 @@ pub fn parse(text: &str) -> Option<MegaLink> {
 
 /// The same link with the key the user typed for it: the key alone, or a whole link that has it.
 pub fn keyed(text: &str, typed: &str) -> Option<MegaLink> {
-    let mut parts = read(text)?;
-    parts.key = match read(typed) {
+    Parts { key: typed_key(typed), ..read(text)? }.judged()
+}
+
+fn typed_key(typed: &str) -> String {
+    match read(typed) {
         Some(other) => other.key,
         None => run(typed.trim().trim_start_matches(['#', '!'])).into(),
-    };
-    parts.judged()
+    }
+}
+
+/// The address without its key, for what others see: the Add box, the list, programs and names. Anything but a link of MEGA is as it was.
+pub fn shown(text: &str) -> Cow<'_, str> {
+    read(text).map_or(Cow::Borrowed(text), |parts| Cow::Owned(parts.address(false)))
+}
+
+/// A link to a folder, or to something in one: without its list there is no file to ask for.
+pub fn is_folder(text: &str) -> bool {
+    read(text).is_some_and(|parts| parts.folder)
+}
+
+/// The link to keep: with its own key when that is whole, or else with the typed one.
+pub fn kept(text: &str, typed: Option<&str>) -> Option<String> {
+    let whole = |parts: &Parts| matches!(parts.judged(), Some(MegaLink::File(_) | MegaLink::Folder(_)));
+    let own = read(text)?;
+    if whole(&own) {
+        return Some(own.address(true));
+    }
+    let keyed = Parts { key: typed_key(typed?), ..own };
+    whole(&keyed).then(|| keyed.address(true))
 }
 
 /// The ordinary address of a link in one of the forms other programs write: `mega:#!...`, `mega://enc?...`, the old browser extension's.
@@ -77,12 +101,24 @@ struct Parts {
     folder: bool,
     id: String,
     key: String,
-    node: Option<String>,
+    /// What the link is about inside the folder: `file` or `folder`, and its id.
+    node: Option<(&'static str, String)>,
 }
 
 impl Parts {
+    fn address(&self, with_key: bool) -> String {
+        let mut address = format!("https://mega.nz/{}/{}", if self.folder { "folder" } else { "file" }, self.id);
+        if with_key {
+            address += &format!("#{}", self.key);
+        }
+        if let Some((kind, node)) = &self.node {
+            address += &format!("/{kind}/{node}");
+        }
+        address
+    }
+
     fn judged(&self) -> Option<MegaLink> {
-        if self.folder { folder(&self.id, &self.key, self.node.as_deref()) } else { file(&self.id, &self.key) }
+        if self.folder { folder(&self.id, &self.key, self.node.as_ref().map(|(_, node)| node.as_str())) } else { file(&self.id, &self.key) }
     }
 }
 
@@ -90,7 +126,7 @@ fn read(text: &str) -> Option<Parts> {
     let rest = tail(text)?;
     if let Some(old) = rest.strip_prefix("#F!") {
         let mut parts = old.split('!').map(|p| run(p).to_string());
-        return Some(Parts { folder: true, id: parts.next()?, key: parts.next().unwrap_or_default(), node: parts.next().filter(|n| !n.is_empty()) });
+        return Some(Parts { folder: true, id: parts.next()?, key: parts.next().unwrap_or_default(), node: parts.next().filter(|n| !n.is_empty()).map(|n| ("folder", n)) });
     }
     if let Some(old) = rest.strip_prefix("#!") {
         let mut parts = old.split('!').map(|p| run(p).to_string());
@@ -99,12 +135,13 @@ fn read(text: &str) -> Option<Parts> {
     let (kind, rest) = rest.split_once('/')?;
     // Some pages write `file/!<id>!<key>`.
     let rest = rest.strip_prefix('!').unwrap_or(rest);
-    let (id, rest) = rest.split_once(['#', '!']).unwrap_or((rest, ""));
-    let (id, key) = (run(id).to_string(), run(rest).to_string());
+    let (before, after) = rest.split_once(['#', '!']).unwrap_or((rest, ""));
+    let (id, key) = (run(before).to_string(), run(after).to_string());
     match kind.to_ascii_lowercase().as_str() {
         "file" | "embed" => Some(Parts { folder: false, id, key, node: None }),
         "folder" => {
-            let node = inside(rest[key.len()..].trim_start_matches('=')).map(str::to_string);
+            // Behind the key, or behind the id when the key comes last or not at all.
+            let node = inside(after[key.len()..].trim_start_matches('=')).or_else(|| inside(&before[id.len()..]));
             Some(Parts { folder: true, id, key, node })
         }
         _ => None,
@@ -157,11 +194,11 @@ fn hidden(rest: &str) -> Option<String> {
     plain.starts_with('!').then(|| format!("{mark}{plain}"))
 }
 
-/// `/file/<node>` or `/folder/<node>` after the key.
-fn inside(rest: &str) -> Option<&str> {
+/// `/file/<node>` or `/folder/<node>`.
+fn inside(rest: &str) -> Option<(&'static str, String)> {
     let (kind, node) = rest.strip_prefix('/')?.split_once('/')?;
-    let known = kind.eq_ignore_ascii_case("file") || kind.eq_ignore_ascii_case("folder");
-    Some(run(node)).filter(|n| known && !n.is_empty())
+    let kind = ["file", "folder"].into_iter().find(|k| kind.eq_ignore_ascii_case(k))?;
+    Some((kind, run(node).to_string())).filter(|(_, n)| !n.is_empty())
 }
 
 /// The characters an id or a key has; what a page or an application put behind them is dropped.

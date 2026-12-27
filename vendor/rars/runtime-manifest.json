@@ -1,15 +1,15 @@
 {
   "backend": "rars",
-  "version": "0.13.0-pathweft.1",
+  "version": "0.13.0-pathweft.2",
   "source": "https://github.com/bitplane/rars",
   "sourceCommit": "f7098c7b9a1e844555daad1d376fd1f043adba2c",
   "abi": 2,
   "architecture": "x86_64-pc-windows-msvc",
   "rustc": "rustc 1.94.0 (4a4ef493e 2026-03-02)",
   "dll": "pathweft_rars.dll",
-  "dllSha256": "AE25A205C6952DF2858CBFFC638C81AF02B02DEC482AD18DED9EAE2D6E8EFDAB",
+  "dllSha256": "543B65282D5CE29B0D1CD41099F06B92AE3FCCACA5C4ECF1897B0126E238BF9B",
   "bridgeSourceSha256": "42484118941BCBEBF1B5B36F18AEB07D247D65BBE941D6FECDC8008A74CE4A1F",
-  "lockSha256": "8EB03B84D85004E82482BF1E084787867027D9981E59FCA9797F1E6704948148",
+  "lockSha256": "A61F7E9C96D966251E600384DE0FE250404D35B63675C840B4053039AF212BAA",
   "cargoManifestSha256": "D3084953F1E95B3082BBA8C808C4B333FCFDB5810EE3E91CA2F3D5D1E28FCABA",
   "license": "Apache-2.0 donor; GPL-3.0-or-later Pathweft bridge",
   "dependencies": [
@@ -201,19 +201,19 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },

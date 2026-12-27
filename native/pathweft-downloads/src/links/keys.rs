@@ -1,12 +1,13 @@
 //! HOST-17: the keys of Mega's files on their way from links.json to the engine, and the waits its file servers want.
 
-use super::{Links, Source, Store, Work, session_file};
+use super::{Handed, Links, Source, Store, Work, session_file};
 use crate::mega::crypt::FileKey;
 use crate::mega::link::{MegaLink, parse};
 use crate::modules::byparr::http_status;
+use crate::resolver::text::SizePrecision;
 use aria2_core::request::request_group::GroupId;
 use aria2_core::util::pathweft_crypt::{self, Cipher};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -47,22 +48,24 @@ pub(super) fn of(source: &Source) -> Option<FileKey> {
     })
 }
 
-/// Every id the engine has, or is about to get, for an encrypted file.
-fn held(s: &Store) -> HashMap<u64, FileKey> {
-    let rows = s.downloads.iter().map(|(gid, h)| (gid, &h.source));
-    let moving = s.moving.iter().filter_map(|(old, m)| Some((&m.to, &s.downloads.get(old)?.source)));
+/// Every id the engine has, or is about to get, for an encrypted file, with the file's size when it is known.
+fn held(s: &Store) -> HashMap<u64, (FileKey, Option<u64>)> {
+    let row = |h: &Handed| (h.size, h.size_precision);
+    let rows = s.downloads.iter().map(|(gid, h)| (gid, &h.source, row(h)));
+    let moving = s.moving.iter().filter_map(|(old, m)| s.downloads.get(old).map(|h| (&m.to, &h.source, row(h))));
     let jobs = s.jobs.iter().filter(|j| !j.gid.is_empty()).filter_map(|j| match &j.work {
-        Work::File { source } => Some((&j.gid, source)),
+        Work::File { source } => Some((&j.gid, source, (j.size, j.size_precision))),
         _ => None,
     });
-    rows.chain(moving).chain(jobs).filter_map(|(gid, source)| Some((GroupId::from_hex_string(gid)?.value(), of(source)?))).collect()
+    let exact = |(size, precision): (u64, Option<SizePrecision>)| (size > 0 && precision.is_none()).then_some(size);
+    rows.chain(moving).chain(jobs).filter_map(|(gid, source, size)| Some((GroupId::from_hex_string(gid)?.value(), (of(source)?, exact(size))))).collect()
 }
 
 fn lend(s: &Store) -> HashSet<u64> {
     let held = held(s);
-    for (gid, key) in &held {
+    for (gid, (key, size)) in &held {
         let (key, nonce, check) = key.parts();
-        pathweft_crypt::set(*gid, Arc::new(Cipher::new(&key, nonce, check)));
+        pathweft_crypt::set(*gid, Arc::new(Cipher::new(&key, nonce, check, *size)));
     }
     held.into_keys().collect()
 }
@@ -91,8 +94,23 @@ impl Links {
 pub(super) fn passing(message: &str, source: &Source, left: u64) -> Option<(&'static str, u64)> {
     match http_status(message).filter(|_| is_mega(source))? {
         509 => Some(("Mega's transfer limit is reached", left.max(1800))),
+        500 => Some(("Mega has a fault at the moment (500)", 600)),
         503 => Some(("Mega is busy (503)", 300)),
         _ => None,
+    }
+}
+
+/// A site's limit of connections holds over a larger number set for the download; a smaller one stays. `own` is what the download itself has.
+pub(super) fn at_most(o: &mut Map<String, Value>, own: &Map<String, Value>, connections: Option<u8>) {
+    let Some(most) = connections.map(|n| u32::from(n).max(1)) else { return };
+    for name in ["max-connection-per-server", "split"] {
+        let set = |o: &Map<String, Value>| o.get(name)?.as_str()?.parse::<u32>().ok();
+        let n = set(own).or_else(|| set(o)).unwrap_or(most).clamp(1, most);
+        // HOST-13: one connection asks once.
+        if n == 1 {
+            o.insert("use-head".into(), json!("false"));
+        }
+        o.insert(name.into(), json!(n.to_string()));
     }
 }
 

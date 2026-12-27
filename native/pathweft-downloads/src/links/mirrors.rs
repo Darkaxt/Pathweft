@@ -3,10 +3,12 @@
 use super::engine::{NotGiven, done};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key, unique};
 use super::retry::{ANOTHER, addresses};
+use crate::mega::link::shown as without_key;
 use crate::resolver::text::{same_size, signed_in};
 use crate::resolver::{Found, Kind, host_by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -246,12 +248,12 @@ pub(super) fn site_name(source: &Source) -> String {
     }
 }
 
-/// The address the user gave; the direct link behind it changes.
-fn page(source: &Source) -> &str {
+/// The address the user gave, without a key in it; the direct link behind it changes.
+fn page(source: &Source) -> Cow<'_, str> {
     match source {
-        Source::Host { page, .. } => page,
-        Source::Direct { url, .. } => url,
-        Source::TorBox { .. } => "",
+        Source::Host { page, .. } => without_key(page),
+        Source::Direct { url, .. } => without_key(url),
+        Source::TorBox { .. } => "".into(),
     }
 }
 
@@ -305,7 +307,7 @@ impl Job {
         match &self.work {
             Work::File { source } => shown(source, &self.mirrors, &Now { state, seconds: left, said: &self.note }),
             // DL-47: TorBox fetches these.
-            Work::Link { link, .. } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": link }),
+            Work::Link { link, .. } | Work::Magnet { link } => json!({ "torbox": true, "site": "TorBox", "link": without_key(link) }),
             Work::Torrent { .. } => json!({ "torbox": true, "site": "TorBox" }),
         }
     }

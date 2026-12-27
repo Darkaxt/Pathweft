@@ -22,6 +22,7 @@ const PART: usize = 512 * KIB;
 struct Kept {
     name: &'static str,
     plain: Vec<u8>,
+    /// What the file server has.
     coded: Vec<u8>,
     key: [u8; 32],
 }
@@ -48,6 +49,14 @@ struct Site {
     /// The seconds of X-MEGA-Time-Left it refuses with; 0 is none.
     names: AtomicU64,
     slow: AtomicBool,
+    /// Gives no ranges: the whole file each time.
+    whole: AtomicBool,
+    /// Sends the first byte of a file wrong.
+    damaged: AtomicBool,
+    /// The questions to the API.
+    questions: AtomicU64,
+    /// Requests for a file that are not for its content: HEAD, or one byte.
+    probes: AtomicU64,
     /// Where the requests for files began.
     sent: Mutex<Vec<usize>>,
 }
@@ -57,8 +66,9 @@ impl Site {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         // The same cipher, so its name opens, and another check value.
         let mismatch = Kept { key: file_key([9; 8]), ..Kept::new("other.bin", 200 * KIB) };
-        let files = [("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
-        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), sent: Mutex::default() });
+        let short = Kept { coded: Vec::new(), ..Kept::new("short.bin", 200 * KIB) };
+        let files = [("EEEEeeee", Kept::new("empty.txt", 0)), ("SSSSssss", short), ("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
+        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), whole: AtomicBool::new(false), damaged: AtomicBool::new(false), questions: AtomicU64::new(0), probes: AtomicU64::new(0), sent: Mutex::default() });
         let serving = Arc::clone(&site);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -74,14 +84,14 @@ impl Site {
         if asked["a"] == "f" {
             let node = |id: &str, parent: &str| {
                 let f = &self.files[id];
-                json!({ "h": id, "p": parent, "t": 0, "s": f.coded.len(), "a": sealed_name(f.name, &AES_KEY), "k": format!("top00000:{}", sealed_key(&f.key)) })
+                json!({ "h": id, "p": parent, "t": 0, "s": f.plain.len(), "a": sealed_name(f.name, &AES_KEY), "k": format!("top00000:{}", sealed_key(&f.key)) })
             };
             return json!([{ "f": [folder_node("top00000", "gone0000", "Shared"), folder_node("sub00000", "top00000", "Sub"), node("file0001", "top00000"), node("file0002", "sub00000")] }]);
         }
         // A file of a folder is asked for in its folder only.
         let id = if address.ends_with(&format!("&n={FOLDER}")) { &asked["n"] } else { &asked["p"] };
         let Some((id, f)) = id.as_str().and_then(|id| self.files.get_key_value(id)) else { return json!([-9]) };
-        let mut answer = json!({ "s": f.coded.len(), "at": sealed_name(f.name, &AES_KEY) });
+        let mut answer = json!({ "s": f.plain.len(), "at": sealed_name(f.name, &AES_KEY) });
         if asked["g"] == 1 {
             answer["g"] = json!(format!("http://127.0.0.1:{}/dl/{}/{id}", self.port, self.given.fetch_add(1, SeqCst)));
         }
@@ -105,6 +115,7 @@ impl Site {
         let mut words = head.split(' ');
         let (method, address) = (words.next().unwrap_or("").to_string(), words.next().unwrap_or("").to_string());
         if address.starts_with("/cs?") {
+            self.questions.fetch_add(1, SeqCst);
             let limit = *self.limit.lock().unwrap();
             let (more, text) = match limit {
                 Some((seconds, text)) => (format!("X-MEGA-Time-Left: {seconds}\r\n"), text.to_string()),
@@ -119,10 +130,13 @@ impl Site {
         let small = head.to_ascii_lowercase();
         let range = small.split_once("range: bytes=").and_then(|(_, r)| r.lines().next()?.trim().split_once('-'));
         let range = range.map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().map_or(file.len(), |b| (b + 1).min(file.len()))));
-        // One byte is the engine's question whether the server gives ranges.
+        // One byte would be the engine's question whether the server gives ranges.
         if method == "GET" && range != Some((0, 1)) {
             self.sent.lock().unwrap().push(range.map_or(0, |r| r.0));
+        } else {
+            self.probes.fetch_add(1, SeqCst);
         }
+        let range = range.filter(|(from, to)| from < to && !self.whole.load(SeqCst));
         let refused = if number < self.oldest.load(SeqCst) { 403 } else { self.refuses.load(SeqCst) };
         if refused != 0 {
             let named = match self.names.load(SeqCst) {
@@ -136,7 +150,7 @@ impl Site {
             Some((from, to)) => (format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{}", to - 1, file.len()), (from, to)),
             None => ("200 OK".into(), (0, file.len())),
         };
-        let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n", to - from).as_bytes()).await;
+        let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n", to - from, if self.whole.load(SeqCst) { "" } else { "Accept-Ranges: bytes\r\n" }).as_bytes()).await;
         if method != "GET" {
             return;
         }
@@ -144,7 +158,11 @@ impl Site {
             while n > 0 && self.slow.load(SeqCst) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            if stream.write_all(part).await.is_err() {
+            let mut part = part.to_vec();
+            if n == 0 && from == 0 && self.damaged.load(SeqCst) {
+                part[0] ^= 1;
+            }
+            if stream.write_all(&part).await.is_err() {
                 return;
             }
         }
@@ -288,7 +306,7 @@ impl Service {
         .await
     }
 
-    /// What the engine keeps, answers and logs holds none of the keys; the list shows no file's own key.
+    /// What the engine keeps, answers and logs holds none of the keys, and neither does the list.
     async fn tells_no_key(&self, site: &Site, said: &Said, rows: &[Value]) {
         self.rpc.save_session().await.unwrap();
         let mut texts = vec![std::fs::read_to_string(self.links.data_dir().join("session.txt")).unwrap_or_default(), said.0.lock().unwrap().clone(), json!(rows).to_string()];
@@ -300,7 +318,7 @@ impl Service {
             assert!(!text.contains(&base64(&MASTER)) && !keys.iter().any(|k| text.contains(k)), "{text}");
         }
         let shown = self.links.view(Vec::new(), Vec::new()).await.unwrap().to_string();
-        assert!(["file0001", "file0002"].iter().all(|id| !shown.contains(&base64(&site.files[id].key))));
+        assert!(!shown.contains(&base64(&MASTER)) && !keys.iter().any(|k| shown.contains(k)), "{shown}");
     }
 }
 
@@ -325,10 +343,12 @@ async fn a_file_and_a_folder_arrive_decrypted() {
     assert_eq!(rows.len(), 3);
     assert_eq!((&row("film.bin")["size"], &row("film.bin")["host"]), (&json!(700 * KIB + 5), &json!("Mega")));
     assert_eq!((&row("one.bin")["folder"], &row("two.bin")["folder"]), (&json!(""), &json!("Sub")));
-    assert_eq!(row("two.bin")["url"], json!(format!("{}/file/file0002", folder_link())));
-    assert!(!shown.to_string().contains(&base64(&site.files["file0002"].key)));
+    assert_eq!(row("two.bin")["url"], json!(format!("https://mega.nz/folder/{FOLDER}/file/file0002")));
+    assert!(!shown.to_string().contains(&base64(&MASTER)) && site.files.values().all(|f| !shown.to_string().contains(&base64(&f.key))));
     s.add(&session, 3).await;
     let rows = s.ended("complete", 3).await;
+    // Its size came with its address, so the file is asked for at once.
+    assert_eq!(site.probes.load(SeqCst), 0);
     for (path, id) in [("film.bin", "AAAAbbbb"), ("one.bin", "file0001"), ("Sub/two.bin", "file0002")] {
         assert!(std::fs::read(s.out.join(path)).unwrap() == site.files[id].plain, "{path}");
     }
@@ -384,7 +404,9 @@ async fn what_cannot_be_decrypted_says_why_and_is_not_complete() {
     for (link, why) in [(file_link("AAAAbbbb", &wrong), "The key in the link is wrong"), ("https://mega.nz/file/AAAAbbbb".into(), "The Mega link has no key")] {
         let session = s.resolve(&link).await;
         // The Add box shows its password field for these words.
-        let detail = session.status()["packages"][0]["links"][0]["detail"].as_str().unwrap().to_string();
+        let row = session.status()["packages"][0]["links"][0].clone();
+        assert_eq!((&row["nofile"], &row["host"], &row["retry_at"]), (&json!(true), &json!("Mega"), &Value::Null));
+        let detail = row["detail"].as_str().unwrap().to_string();
         assert!(detail.starts_with(why) && detail.contains("needs its password"), "{detail}");
         // Added all the same it fails before anything is downloaded.
         let job = s.add(&session, 1).await.remove(0);
@@ -452,6 +474,9 @@ async fn a_typed_key_opens_what_has_none_or_a_wrong_one() {
     let status = session.status();
     let details: Vec<_> = status["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l["detail"].as_str().unwrap_or("").to_string()).collect();
     assert!(details.iter().all(|d| !d.contains("password") && !d.contains("wrong")), "{status}");
+    // Each has its key in its address; what was typed goes along with none.
+    let found: Vec<_> = session.take(&[0, 1, 2, 3]).into_iter().filter_map(|(_, f)| f).collect();
+    assert!(found.len() >= 3 && found.iter().all(|f| f.password.is_none() && f.url.contains('#')));
     let session = s.resolve_with("https://mega.nz/file/AAAAbbbb", Some(base64(&key))).await;
     s.add(&session, 1).await;
     let rows = s.ended("complete", 1).await;
@@ -489,5 +514,128 @@ fn only_mega_has_these_waits() {
     assert_eq!(passing(&said(509), &mega, 0), Some(("Mega's transfer limit is reached", 1800)));
     assert_eq!(passing(&said(509), &mega, 9000), Some(("Mega's transfer limit is reached", 9000)));
     assert_eq!(passing(&said(503), &mega, 9000), Some(("Mega is busy (503)", 300)));
-    assert!(passing(&said(500), &mega, 0).is_none() && passing(&said(509), &other, 0).is_none());
+    assert_eq!(passing(&said(500), &mega, 9000), Some(("Mega has a fault at the moment (500)", 600)));
+    assert!(passing(&said(404), &mega, 0).is_none() && [500, 503, 509].iter().all(|n| passing(&said(*n), &other, 0).is_none()));
+}
+
+#[test]
+fn a_sites_limit_of_connections_holds() {
+    let map = |n: Option<&str>| n.map(|n| Map::from_iter(["max-connection-per-server", "split"].map(|k| (k.to_string(), json!(n))))).unwrap_or_default();
+    // The page's number, the download's own, the site's limit.
+    for (page, own, most, n) in [(16, None, 10, "10"), (4, None, 10, "4"), (4, Some("16"), 10, "10"), (16, Some("3"), 10, "3"), (16, Some("3"), 1, "1"), (16, Some("1"), 10, "1")] {
+        let mut o = map(Some(&page.to_string()));
+        at_most(&mut o, &map(own), Some(most));
+        assert_eq!((&o["max-connection-per-server"], &o["split"]), (&json!(n), &json!(n)), "{page} {own:?} {most}");
+        assert_eq!(o.get("use-head"), (n == "1").then_some(&json!("false")));
+    }
+    let mut o = map(Some("16"));
+    at_most(&mut o, &map(Some("3")), None);
+    assert_eq!(o, map(Some("16")));
+}
+
+#[tokio::test]
+async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    *site.limit.lock().unwrap() = Some((7200, "-17"));
+    let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
+    let row = session.status()["packages"][0]["links"][0].clone();
+    let at = row["retry_at"].as_u64().unwrap();
+    assert!(at > now() + 7100 && at <= now() + 7200 && row["nofile"] == false && row["host"] == "Mega", "{row}");
+    let asked = site.questions.load(SeqCst);
+    let job = s.add(&session, 1).await.remove(0);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let kept = s.links.store().jobs.iter().find(|j| j.id == job).map(|j| (j.step == Step::Waiting, j.after, j.note.clone()));
+    let (waits, after, note) = kept.unwrap();
+    assert!(waits && after == at && note.contains("transfer limit"), "{after} {note}");
+    assert_eq!(site.questions.load(SeqCst), asked, "it asked before its time");
+    // Resume does not wait for it.
+    *site.limit.lock().unwrap() = None;
+    s.links.resume(&job).await.unwrap();
+    s.ended("complete", 1).await;
+    assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["AAAAbbbb"].plain);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_limit_while_the_address_is_renewed_keeps_what_there_is() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    site.slow.store(true, SeqCst);
+    let s = Service::start(&dir, &site, 1).await;
+    let session = s.resolve(&format!("{}/file/file0002", folder_link())).await;
+    s.add(&session, 1).await;
+    let (gid, _) = s.has_more(0).await;
+    s.rpc.call("aria2.pause", vec![json!(gid)]).await.unwrap();
+    until("it is paused", async || s.rpc.tell_status(&gid).await.ok().filter(|d| d["status"] == "paused" && d["stopping"] != "true")).await;
+    site.oldest.store(site.given.load(SeqCst), SeqCst);
+    *site.limit.lock().unwrap() = Some((7200, "-17"));
+    s.rpc.call("aria2.unpause", vec![json!(gid)]).await.unwrap();
+    let job = until("it waits for the limit", async || {
+        let list = s.links.store();
+        let job = list.jobs.iter().find(|j| j.step == Step::Waiting && j.after > now() + 7000)?;
+        assert!(job.note.contains("transfer limit") && job.had > 0, "{}", job.note);
+        Some(job.id.clone())
+    })
+    .await;
+    // Afterwards it goes on where it was, with a new address.
+    *site.limit.lock().unwrap() = None;
+    site.slow.store(false, SeqCst);
+    let before = site.sent.lock().unwrap().len();
+    s.links.resume(&job).await.unwrap();
+    s.ended("complete", 1).await;
+    assert!(std::fs::read(s.out.join("two.bin")).unwrap() == site.files["file0002"].plain);
+    let sent = site.sent.lock().unwrap()[before..].to_vec();
+    assert!(!sent.is_empty() && sent.iter().all(|from| *from > 0), "it began anew: {sent:?}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_damaged_file_is_fetched_again_under_a_new_name() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let file = &site.files["AAAAbbbb"];
+    site.damaged.store(true, SeqCst);
+    let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
+    s.add(&session, 1).await;
+    let row = s.ended("error", 1).await.remove(0);
+    assert_eq!(row["errorCode"], "32", "{row}");
+    site.damaged.store(false, SeqCst);
+    s.links.resume(row["gid"].as_str().unwrap()).await.unwrap();
+    s.ended("complete", 1).await;
+    assert!(std::fs::read(s.out.join("film (2).bin")).unwrap() == file.plain);
+    // What came first is left to the user.
+    assert!(std::fs::read(s.out.join("film.bin")).unwrap() != file.plain);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn an_empty_file_is_whole_and_an_empty_answer_is_not() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let session = s.resolve(&file_link("EEEEeeee", &site.files["EEEEeeee"].key)).await;
+    s.add(&session, 1).await;
+    s.ended("complete", 1).await;
+    assert_eq!(std::fs::metadata(s.out.join("empty.txt")).unwrap().len(), 0);
+    let session = s.resolve(&file_link("SSSSssss", &site.files["SSSSssss"].key)).await;
+    s.add(&session, 1).await;
+    until("it is no success", async || {
+        let waits = s.links.store().jobs.iter().any(|j| j.name == "short.bin" && j.step == Step::Waiting && j.after > now());
+        let failed = s.rpc.tell_stopped_all().await.ok()?.iter().any(|d| d["status"] == "error");
+        (waits || failed).then_some(())
+    })
+    .await;
+    assert_eq!(s.rpc.tell_stopped_all().await.unwrap().iter().filter(|d| d["status"] == "complete").count(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_server_without_ranges_sends_the_whole_file() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    site.whole.store(true, SeqCst);
+    let s = Service::start(&dir, &site, 4).await;
+    let session = s.resolve(&format!("{}/file/file0002", folder_link())).await;
+    s.add(&session, 1).await;
+    s.ended("complete", 1).await;
+    assert!(std::fs::read(s.out.join("two.bin")).unwrap() == site.files["file0002"].plain);
+    s.end().await;
 }

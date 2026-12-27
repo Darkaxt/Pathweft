@@ -21,13 +21,13 @@ fn content(size: usize) -> Vec<u8> {
 
 fn sealed(plain: &[u8]) -> Vec<u8> {
     let mut coded = plain.to_vec();
-    Cipher::new(&KEY, NONCE, [0; 8]).apply(0, &mut coded);
+    Cipher::new(&KEY, NONCE, [0; 8], None).apply(0, &mut coded);
     coded
 }
 
 /// The value a file's key has for it, by the ends of the pieces written out.
 fn check_of(plain: &[u8]) -> [u8; 8] {
-    let cipher = Cipher::new(&KEY, NONCE, [0; 8]);
+    let cipher = Cipher::new(&KEY, NONCE, [0; 8], None);
     let ends = [128, 384, 768, 1280, 1920, 2688, 3584, 4608].map(|k: usize| k * KIB);
     assert!(plain.len() <= ends[7]);
     let (mut whole, mut from) = ([0u8; 16], 0);
@@ -41,7 +41,7 @@ fn check_of(plain: &[u8]) -> [u8; 8] {
 }
 
 async fn passes(path: &Path, total: u64, check: [u8; 8]) -> bool {
-    let mut task = FileCheck::new(Arc::new(Cipher::new(&KEY, NONCE, check)), path.into(), total);
+    let mut task = FileCheck::new(Arc::new(Cipher::new(&KEY, NONCE, check, None)), path.into(), total);
     while !task.is_finished() {
         task.validate_chunk().await.unwrap();
     }
@@ -56,7 +56,7 @@ async fn ranges_in_any_order_give_the_plain_file() {
     assert_eq!(hex::encode(sha2::Sha256::digest(&coded)), "158b987a111d998e79a208fd3897011584d0680616968779c3a7fe8cb8b2709b");
     for (name, cache) in [("direct", None), ("cached", Some(64 * KIB as u64))] {
         let path = dir.path().join(name);
-        let cipher = Arc::new(Cipher::new(&KEY, NONCE, KNOWN));
+        let cipher = Arc::new(Cipher::new(&KEY, NONCE, KNOWN, None));
         let mut writer = CachedDiskWriter::new_with_mmap_bytes(&path, Some(plain.len() as u64), cache, false).with_cipher(Some(cipher));
         let (mut parts, mut at) = (Vec::new(), 0);
         while at < coded.len() {
@@ -104,8 +104,12 @@ async fn files_of_every_size_are_checked() {
     }
 }
 
-/// A site that sends the ranges it is asked for, and notes the methods and where they began.
+/// A site that sends the ranges it is asked for, and notes the methods and where they began; one byte is a `probe`.
 async fn site(file: Vec<u8>) -> (String, Arc<Mutex<Vec<(String, usize)>>>) {
+    site_with(file, true).await
+}
+
+async fn site_with(file: Vec<u8>, ranges: bool) -> (String, Arc<Mutex<Vec<(String, usize)>>>) {
     crate::http::client_pool::ensure_rustls_provider();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/file", listener.local_addr().unwrap());
@@ -123,16 +127,20 @@ async fn site(file: Vec<u8>) -> (String, Arc<Mutex<Vec<(String, usize)>>>) {
                     }
                 }
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
-                let method = request.split(' ').next().unwrap_or("").to_string();
+                let mut method = request.split(' ').next().unwrap_or("").to_string();
                 let size = file.len();
                 let range = request.split_once("range: bytes=").and_then(|(_, r)| r.lines().next()?.trim().split_once('-'));
                 let range = range.map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().map_or(size, |b| (b + 1).min(size))));
+                if range == Some((0, 1)) && size > 1 {
+                    method = "probe".into();
+                }
                 log.lock().unwrap().push((method.clone(), range.map_or(0, |r| r.0)));
+                let range = range.filter(|(from, to)| ranges && from < to);
                 let (status, (from, to)) = match range {
                     Some((from, to)) => (format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{size}", to - 1), (from, to)),
                     None => ("200 OK".into(), (0, size)),
                 };
-                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n", to - from);
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n", to - from, if ranges { "Accept-Ranges: bytes\r\n" } else { "" });
                 let _ = stream.write_all(head.as_bytes()).await;
                 if method != "head" {
                     let _ = stream.write_all(&file[from..to]).await;
@@ -152,8 +160,8 @@ impl Drop for Lent {
     }
 }
 
-fn lend(gid: u64, check: [u8; 8]) -> Lent {
-    set(gid, Arc::new(Cipher::new(&KEY, NONCE, check)));
+fn lend(gid: u64, check: [u8; 8], size: Option<usize>) -> Lent {
+    set(gid, Arc::new(Cipher::new(&KEY, NONCE, check, size.map(|n| n as u64))));
     Lent(gid)
 }
 
@@ -180,7 +188,7 @@ async fn one_connection_goes_on_in_the_middle_of_a_block() {
     let dir = tempfile::tempdir().unwrap();
     let plain = content(300 * KIB + 3);
     let (address, asked) = site(sealed(&plain)).await;
-    let _lent = lend(0xa117_0001, check_of(&plain));
+    let _lent = lend(0xa117_0001, check_of(&plain), None);
     std::fs::write(dir.path().join("file"), &plain[..21]).unwrap();
     download(0xa117_0001, &address, &options(dir.path())).await.0.unwrap();
     assert!(std::fs::read(dir.path().join("file")).unwrap() == plain);
@@ -192,18 +200,62 @@ async fn several_connections_give_the_plain_file() {
     let dir = tempfile::tempdir().unwrap();
     let plain = content(4 * 1024 * KIB + 9);
     let (address, asked) = site(sealed(&plain)).await;
-    let _lent = lend(0xa117_0002, check_of(&plain));
-    let options = DownloadOptions {
+    let _lent = lend(0xa117_0002, check_of(&plain), Some(plain.len()));
+    download(0xa117_0002, &address, &several(dir.path())).await.0.unwrap();
+    assert!(std::fs::read(dir.path().join("file")).unwrap() == plain);
+    // Its size is known, so each request is for a part of the file.
+    let asked = asked.lock().unwrap();
+    assert!(asked.iter().all(|(method, _)| method == "get") && asked.iter().any(|(_, from)| *from > 0), "{asked:?}");
+}
+
+fn several(dir: &Path) -> DownloadOptions {
+    DownloadOptions {
         force_sequential: false,
         use_head: true,
         split: Some(4),
         max_connection_per_server: Some(4),
         min_split_size: Some(1024 * KIB as u64),
-        ..options(dir.path())
-    };
-    download(0xa117_0002, &address, &options).await.0.unwrap();
+        ..options(dir)
+    }
+}
+
+#[tokio::test]
+async fn a_server_without_ranges_sends_the_whole_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = content(4 * 1024 * KIB + 9);
+    let (address, _) = site_with(sealed(&plain), false).await;
+    let _lent = lend(0xa117_0005, check_of(&plain), Some(plain.len()));
+    download(0xa117_0005, &address, &several(dir.path())).await.0.unwrap();
     assert!(std::fs::read(dir.path().join("file")).unwrap() == plain);
-    assert!(asked.lock().unwrap().iter().any(|(method, from)| method == "get" && *from > 0));
+}
+
+#[tokio::test]
+async fn an_empty_file_is_made_and_an_empty_answer_is_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (address, _) = site(Vec::new()).await;
+    let _lent = lend(0xa117_0006, check_of(&[]), None);
+    download(0xa117_0006, &address, &options(dir.path())).await.0.unwrap();
+    assert_eq!(std::fs::metadata(dir.path().join("file")).unwrap().len(), 0);
+
+    let dir = tempfile::tempdir().unwrap();
+    let plain = content(300 * KIB);
+    let _lent = lend(0xa117_0007, check_of(&plain), Some(plain.len()));
+    let (result, group) = download(0xa117_0007, &address, &options(dir.path())).await;
+    // It may be asked for again; it is not a wrong file.
+    assert!(matches!(result, Err(Aria2Error::Recoverable(_))), "{result:?}");
+    assert_ne!(group.recover().status(), DownloadStatus::Complete);
+}
+
+#[test]
+fn the_longest_limit_of_a_marked_download_counts() {
+    let answer = |status: u16, left: &str| reqwest::Response::from(http::Response::builder().status(status).header("x-mega-time-left", left).body("").unwrap());
+    note_limit(&answer(509, "7000"), false);
+    note_limit(&answer(503, "7000"), true);
+    note_limit(&answer(509, "soon"), true);
+    assert_eq!(limit_left(), 0);
+    note_limit(&answer(509, "5000"), true);
+    note_limit(&answer(509, "60"), true);
+    assert!((4990..=5000).contains(&limit_left()), "{}", limit_left());
 }
 
 #[tokio::test]
@@ -221,15 +273,16 @@ async fn a_file_that_does_not_match_is_not_complete() {
     let dir = tempfile::tempdir().unwrap();
     let plain = content(300 * KIB);
     let (address, asked) = site(sealed(&plain)).await;
-    let _lent = lend(0xa117_0004, [1; 8]);
+    let _lent = lend(0xa117_0004, [1; 8], None);
     let (result, group) = download(0xa117_0004, &address, &options(dir.path())).await;
     assert!(matches!(result, Err(Aria2Error::Checksum(_))));
     assert_ne!(group.recover().status(), DownloadStatus::Complete);
-    // Whole already at the next start: it is checked, not taken for finished.
+    // Whole already at the next start: it is checked, not taken for finished, and nothing is asked.
     asked.lock().unwrap().clear();
+    let _lent = lend(0xa117_0004, [1; 8], Some(plain.len()));
     let known = DownloadOptions { use_head: true, ..options(dir.path()) };
     assert!(matches!(download(0xa117_0004, &address, &known).await.0, Err(Aria2Error::Checksum(_))));
-    assert!(asked.lock().unwrap().iter().all(|(method, _)| method == "head"), "{:?}", asked.lock().unwrap());
-    let _lent = lend(0xa117_0004, check_of(&plain));
+    assert!(asked.lock().unwrap().is_empty(), "{:?}", asked.lock().unwrap());
+    let _lent = lend(0xa117_0004, check_of(&plain), Some(plain.len()));
     download(0xa117_0004, &address, &known).await.0.unwrap();
 }

@@ -14,12 +14,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const API: &str = "https://g.api.mega.co.nz/cs";
 
+/// So much of an answer about one file is read; the list of a folder is longer.
+const ONE_FILE: usize = crate::resolver::web::MAX_PAGE;
+
 /// What the module needs of the network.
 #[async_trait]
 pub trait Http: Send + Sync {
     /// Posts the JSON text (the reference sends it as `text/plain;charset=UTF-8`). Gives the status, the seconds of
-    /// `X-MEGA-Time-Left` if it was sent, and the body, also for a status that is an error.
-    async fn post(&self, url: &str, body: Value) -> Result<(u16, Option<u64>, Vec<u8>), String>;
+    /// `X-MEGA-Time-Left` if it was sent, and the body, also for a status that is an error. An answer longer than `most` is an error.
+    async fn post(&self, url: &str, body: Value, most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,17 +52,26 @@ pub fn limit(time_left: Option<u64>) -> MegaError {
     MegaError::Limit { seconds: time_left.unwrap_or(0).max(1800) }
 }
 
-pub async fn file_info(http: &dyn Http, link: &FileLink) -> Result<FileInfo, MegaError> {
-    let answer = ask(http, link.folder.as_deref(), command(link, json!({ "a": "g" }))).await?;
+/// One question for a file with the keys it may have, the likeliest first: MEGA is not told which, so its answer is tried with each.
+/// Gives the number of the key that opened it.
+pub async fn file_info(http: &dyn Http, links: &[FileLink]) -> Result<(usize, FileInfo), MegaError> {
+    let link = links.first().ok_or(MegaError::WrongKey)?;
+    let answer = ask(http, link.folder.as_deref(), command(link, json!({ "a": "g" })), ONE_FILE).await?;
     let (Some(size), Some(coded)) = (number(&answer.body["s"]), answer.body["at"].as_str()) else {
         return Err(answer.lacks("Mega sent no size or name for the file"));
     };
-    Ok(FileInfo { name: name(coded, &link.key.cipher())?, size })
+    for (n, link) in links.iter().enumerate() {
+        match name(coded, &link.key.cipher()) {
+            Err(MegaError::WrongKey) => {}
+            name => return Ok((n, FileInfo { name: name?, size })),
+        }
+    }
+    Err(MegaError::WrongKey)
 }
 
 pub async fn address(http: &dyn Http, link: &FileLink) -> Result<Address, MegaError> {
     // ssl 2 is what the reference sends by default.
-    let answer = ask(http, link.folder.as_deref(), command(link, json!({ "a": "g", "g": 1, "ssl": 2, "v": 1 }))).await?;
+    let answer = ask(http, link.folder.as_deref(), command(link, json!({ "a": "g", "g": 1, "ssl": 2, "v": 1 })), ONE_FILE).await?;
     let url = match &answer.body["g"] {
         Value::String(url) => url,
         Value::Array(parts) => match parts.as_slice() {
@@ -107,7 +119,7 @@ impl Answer {
     }
 }
 
-pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value) -> Result<Answer, MegaError> {
+pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value, most: usize) -> Result<Answer, MegaError> {
     // Each request has a number of its own; the clock keeps them apart over restarts.
     static NUMBER: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)));
     let mut url = format!("{API}?id={}", NUMBER.fetch_add(1, Ordering::Relaxed));
@@ -115,7 +127,7 @@ pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value) -
         url += &format!("&n={folder}");
     }
     let (status, time_left, bytes) = http
-        .post(&url, json!([command]))
+        .post(&url, json!([command]), most)
         .await
         .map_err(|e| MegaError::Other(e.replace(&url, "Mega's address")))?;
     match status {

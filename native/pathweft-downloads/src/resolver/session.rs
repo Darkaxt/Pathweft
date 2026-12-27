@@ -1,0 +1,148 @@
+//! What a link check has found so far, and the checks that are kept (DL-13).
+
+use super::web::Web;
+use super::{Found, Kind, Request, State, TorBoxScope, host_by_id, magnet_hash, run, text};
+use crate::mega::link::shown;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+use url::Url;
+
+const KEPT: Duration = Duration::from_secs(1800);
+const MAX_SESSIONS: usize = 40;
+
+#[derive(Default)]
+pub(super) struct Progress {
+    pub(super) done: bool,
+    pub(super) checked: usize,
+    pub(super) total: usize,
+    pub(super) found: Vec<Found>,
+    pub(super) notes: Vec<String>,
+}
+
+pub struct Session {
+    progress: Mutex<Progress>,
+    cancel: watch::Sender<bool>,
+    made: Instant,
+}
+
+impl Session {
+    pub(super) fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
+        self.progress.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn done(&self) -> bool {
+        self.progress().done
+    }
+
+    pub fn take(&self, ids: &[usize]) -> Vec<(usize, Option<Found>)> {
+        let p = self.progress();
+        ids.iter().map(|i| (*i, p.found.get(*i).cloned())).collect()
+    }
+
+    pub fn status(&self) -> Value {
+        let p = self.progress();
+        let mut packages: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
+        for (id, f) in p.found.iter().enumerate() {
+            let link = json!({
+                "id": id,
+                "name": f.name.as_deref().map(text::safe_name),
+                "folder": f.folder.iter().map(|p| text::safe_name(p)).collect::<Vec<_>>().join("\\"),
+                "size": f.size,
+                "state": match f.state { State::Online => "online", State::Offline => "offline", State::Unknown => "unknown" },
+                "host": match &f.kind {
+                    Kind::Host(id) => host_by_id(id).map(|h| Url::parse(&f.url).map_or(h.name(), |u| h.name_at(&u)).to_string()),
+                    Kind::Magnet => Some("Magnet".into()),
+                    Kind::Torrent(_) => Some("Torrent file".into()),
+                    Kind::Metalink(_) => Some("Metalink file".into()),
+                    _ => Url::parse(&f.url).ok().and_then(|u| u.host_str().map(str::to_string)),
+                },
+                "url": shown(&f.url),
+                "detail": f.detail,
+                "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
+                "mirror": f.mirror,
+                "nofile": f.no_file,
+                "retry_at": f.again_at,
+                "kind": match &f.kind {
+                    Kind::Direct => "file",
+                    Kind::Torrent(_) => "torrent",
+                    Kind::Magnet => "magnet",
+                    Kind::Metalink(_) => "metalink",
+                    Kind::Host(_) | Kind::TorBoxOnly => "host",
+                },
+                "files": f.files.iter().map(|lf| json!({ "index": lf.index, "path": lf.path, "size": lf.size })).collect::<Vec<_>>(),
+            });
+            let name = f.package.as_deref();
+            match packages.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, l)) => l.push(link),
+                None => packages.push((name, vec![link])),
+            }
+        }
+        json!({
+            "state": if p.done { "done" } else { "running" },
+            "checked": p.checked,
+            "total": p.total,
+            "note": (!p.notes.is_empty()).then(|| p.notes.join(" ")),
+            "packages": packages.into_iter().map(|(n, l)| json!({ "name": n.map(text::safe_name), "links": l })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Every resolve of the last half hour, by id.
+#[derive(Default)]
+pub struct Sessions {
+    all: Mutex<HashMap<String, Arc<Session>>>,
+}
+
+impl Sessions {
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
+        self.all.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<Session>> {
+        self.all().get(id).cloned()
+    }
+
+    pub fn cancel(&self, id: &str) -> bool {
+        self.all().remove(id).map(|s| s.cancel.send(true)).is_some()
+    }
+
+    /// Starts a resolve; `cached` answers which of these magnet hashes TorBox has.
+    pub fn start<S, F, R>(&self, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: S, cached: F) -> Result<String, String>
+    where
+        S: Future<Output = TorBoxScope> + Send + 'static,
+        F: FnOnce(Vec<String>) -> R + Send + 'static,
+        R: Future<Output = HashSet<String>> + Send + 'static,
+    {
+        let id = {
+            let mut all = self.all();
+            all.retain(|_, s| s.made.elapsed() < KEPT);
+            if all.len() >= MAX_SESSIONS {
+                let oldest = all.iter().filter(|(_, s)| s.done()).min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
+                oldest.and_then(|id| all.remove(&id));
+            }
+            if all.len() >= MAX_SESSIONS {
+                return Err("Too many link checks are open".into());
+            }
+            let id = hex::encode(rand::random::<[u8; 8]>());
+            let (cancel, cancelled) = watch::channel(false);
+            let session = Arc::new(Session { progress: Mutex::default(), cancel, made: Instant::now() });
+            all.insert(id.clone(), Arc::clone(&session));
+            tokio::spawn(async move {
+                run(&session, web, public, request, torbox.await, cancelled).await;
+                let hashes: Vec<String> = session.progress().found.iter().filter(|f| f.torbox).filter_map(magnet_hash).collect();
+                if !hashes.is_empty() {
+                    let have = cached(hashes).await;
+                    for f in session.progress().found.iter_mut() {
+                        f.cached = magnet_hash(f).is_some_and(|h| have.contains(&h));
+                    }
+                }
+                session.progress().done = true;
+            });
+            id
+        };
+        Ok(id)
+    }
+}

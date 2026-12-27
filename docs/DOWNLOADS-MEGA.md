@@ -12,11 +12,12 @@ not there yet, so that release is a partial one.
 | Links of other programs: `mega:#!`, `chrome://mega/content/secure.html#!`, `mega://enc?`, `enc2?`, `fenc?` | The same, also when they stand in pasted text |
 | Name and size before the download | The same, in the Add box |
 | A link without its key, or with a wrong one: asks for the key, up to three times, or not at all by a setting | The Add box shows its password field and looks again as often as wanted; a link that has its key keeps it. Nothing pops up by itself, so there is no setting to stop it |
+| A folder of any length | At most 500 files at once, as for every page and folder; the Add box says how many are missing, and links to the folders inside get the others. A program's request takes 256 |
 | Folders inside a folder; the full path or only the last folder as the package's name | The folders themselves are made; an option gives each package a folder of its own |
 | Keeps a folder's list for 0 to 60 minutes, so that adding it again is faster | A folder is read once when it is added, and each file then has what it needs with it; adding it again reads what is in it now |
 | Up to ten connections for a file, resuming | The same, with the limits of the Downloads page |
 | Downloads the encrypted file and decrypts it afterwards, with a temporary file by a setting, one or several at a time by a setting | Decrypts while it writes: no second pass, no second file, no extra room on the disk |
-| Checks the decrypted file against the value in its key | The same; the row says so when it does not match |
+| Checks the decrypted file against the value in its key | The same; the row says so when it does not match, and Resume then fetches the file again under a new name |
 | Transfer limit: waits as long as Mega says, at most 10 to 360 minutes by a setting (10 at first), for that file or for all of Mega | Waits as long as Mega says, at least 30 minutes. Resume tries at once; the other files find out for themselves |
 | Transfer limit: gets a new internet address (reconnect), by a setting | **Missing** |
 | Does not start files over 5 GB without an account, by a setting | Starts them; at the limit the row waits and goes on with the same file |

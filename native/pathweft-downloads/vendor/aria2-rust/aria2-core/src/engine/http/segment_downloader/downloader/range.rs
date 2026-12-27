@@ -285,7 +285,7 @@ impl HttpSegmentDownloader {
         if !matches!(status.as_u16(), 200 | 206 | 416)
             && let Some(error) = classify_range_status(status, "bytes=0-0")
         {
-            crate::util::pathweft_crypt::note_limit(&response);
+            crate::util::pathweft_crypt::note_limit(&response, self.encrypted);
             return Err(error);
         }
         let content_length = response.content_length().unwrap_or(0);
@@ -343,7 +343,7 @@ impl HttpSegmentDownloader {
         self.remember_peer(response.remote_addr());
         let status = response.status();
         if let Some(error) = classify_range_status(status, &range_header) {
-            crate::util::pathweft_crypt::note_limit(&response);
+            crate::util::pathweft_crypt::note_limit(&response, self.encrypted);
             return Err(error);
         }
         if status.as_u16() == 206 {

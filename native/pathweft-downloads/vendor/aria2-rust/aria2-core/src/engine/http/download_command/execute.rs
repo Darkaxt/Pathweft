@@ -30,7 +30,13 @@ impl DownloadCommand {
         // so a remove issued before execution is honoured immediately.
         self.check_cancelled()?;
         // Pathweft HOST-17: without its key nothing is asked and nothing is written.
-        let encrypted = crate::util::pathweft_crypt::of(&self.group)?.is_some();
+        let cipher = crate::util::pathweft_crypt::of(&self.group)?;
+        let encrypted = cipher.is_some();
+        // The size of such a file came with its address. With its name known too the file is asked for at once: no HEAD, and the first
+        // part shows whether the server gives ranges.
+        let sized = cipher
+            .and_then(|cipher| cipher.size())
+            .filter(|_| self.output_name_explicit || self.output_path_resolved);
 
         if is_hls_playlist_uri(uri) {
             let result = self.execute_hls_playlist(uri).await;
@@ -43,7 +49,7 @@ impl DownloadCommand {
         let needs_metadata_probe =
             options.uses_memory_download() && !options.uses_memory_download_for_uri(uri);
         let should_head = options.dry_run
-            || (options.use_head && known_total_length == 0)
+            || (options.use_head && known_total_length == 0 && sized.is_none())
             || needs_metadata_probe;
         let head_resp = if should_head {
             self.send_head_with_redirects(uri).await
@@ -63,7 +69,7 @@ impl DownloadCommand {
             && let Some(prepared) = prepared_get.as_ref()
             && !prepared.response.status().is_success()
         {
-            crate::util::pathweft_crypt::note_limit(&prepared.response);
+            crate::util::pathweft_crypt::note_limit(&prepared.response, encrypted);
             let status = prepared.response.status();
             let status_code = status.as_u16();
             let error = if status_code == 401 || status_code == 407 {
@@ -162,6 +168,9 @@ impl DownloadCommand {
         if total_length == 0 {
             total_length = known_total_length;
         }
+        if let Some(size) = sized {
+            total_length = size;
+        }
 
         // `dry_run` is a metadata-only HTTP operation. The HEAD above checks
         // availability and discovers the size, but no range probe, output
@@ -191,7 +200,7 @@ impl DownloadCommand {
             })?;
         }
 
-        let mut supports_range = false;
+        let mut supports_range = sized.is_some() && options.use_head;
         let mut probed_http_version = None;
         let mut range_auth_factory = prepared_get
             .as_ref()
@@ -204,6 +213,7 @@ impl DownloadCommand {
         // probes ranges; its payload request is the only request.
         let should_probe_range = options.split.unwrap_or(constants::DEFAULT_SPLIT) > 1
             && options.use_head
+            && sized.is_none()
             && metadata_allows_probe
             && (total_length == 0 || total_length > constants::CONCURRENT_MIN_FILE_SIZE as u64)
             && (total_length > 0 || should_head || known_total_length > 0);
@@ -236,7 +246,8 @@ impl DownloadCommand {
             } else {
                 prober.with_auth_options(auth_options, options.netrc_path.clone())
             }
-            .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed);
+            .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
+            .with_encrypted(encrypted);
             let probe_retry_policy =
                 RetryPolicy::new(options.max_retries, options.retry_wait.saturating_mul(1000));
             let probe = {
@@ -543,18 +554,24 @@ impl DownloadCommand {
                 )
                 .with_range_clients(Arc::clone(&self.range_clients))
                 .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
-                .with_initial_http_version(&effective_uri, probed_http_version);
+                .with_encrypted(encrypted)
+                // Without a word about it each connection would be opened by asking for one byte.
+                .with_initial_http_version(
+                    &effective_uri,
+                    probed_http_version.or(sized.map(|_| reqwest::Version::HTTP_11)),
+                );
                 if let Some(auth_factory) = range_auth_factory.as_ref() {
                     concurrent_downloader =
                         concurrent_downloader.with_shared_auth_factory(Arc::clone(auth_factory));
                 }
-                match concurrent_downloader.execute_with_retry(
+                let outcome = concurrent_downloader.execute_with_retry(
                     uri,
                     &effective_uri,
                     total_length,
                     &resume_state,
                     max_retries,
-                ).await {
+                ).await;
+                match outcome {
                     Ok(ConcurrentDownloadResult::Complete) => return Ok(()),
                     Ok(ConcurrentDownloadResult::Fallback { completed_ranges }) => {
                         warn!(
@@ -592,6 +609,22 @@ impl DownloadCommand {
                         ).await;
                         drop(sequential_downloader);
                         return result;
+                    }
+                    // Pathweft HOST-17: nobody asked before whether the server gives ranges. It does not, so the file comes whole.
+                    Err(Aria2Error::Recoverable(RecoverableError::CannotResume))
+                        if sized.is_some()
+                            && !resume_state.should_resume
+                            && self.group.recover().completed_length() == 0 =>
+                    {
+                        info!("The server gives no ranges, asking for the whole file");
+                        self.prepare_fresh_download().await?;
+                        resume_state = crate::filesystem::resume_helper::ResumeState {
+                            existing_length: 0,
+                            control_file: None,
+                            start_offset: 0,
+                            should_resume: false,
+                            is_complete: false,
+                        };
                     }
                     Err(e) => return Err(e),
                 }

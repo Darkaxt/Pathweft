@@ -17,7 +17,7 @@ use aes_gcm::aes::cipher::{BlockCipherEncrypt, KeyInit};
 use async_trait::async_trait;
 
 use crate::checksum::check_integrity::man::{self, CheckIntegrityTask};
-use crate::error::{Aria2Error, FatalError, Result};
+use crate::error::{Aria2Error, FatalError, RecoverableError, Result};
 use crate::request::request_group::RequestGroup;
 use crate::util::rwlock_ext::RwLockRecover;
 
@@ -30,6 +30,8 @@ pub struct Cipher {
     aes: Aes128,
     nonce: [u8; 8],
     check: [u8; 8],
+    /// The file's size when it is known before the download, from the answer that named its address.
+    size: Option<u64>,
 }
 
 impl fmt::Debug for Cipher {
@@ -40,8 +42,14 @@ impl fmt::Debug for Cipher {
 
 impl Cipher {
     /// `nonce` is the upper half of the counter; the lower half is the number of the block.
-    pub fn new(key: &[u8; 16], nonce: [u8; 8], check: [u8; 8]) -> Self {
-        Self { aes: Aes128::new_from_slice(key).expect("16 bytes"), nonce, check }
+    pub fn new(key: &[u8; 16], nonce: [u8; 8], check: [u8; 8], size: Option<u64>) -> Self {
+        // Only an empty file has this value.
+        let size = if check == [0; 8] { Some(0) } else { size.filter(|size| *size > 0) };
+        Self { aes: Aes128::new_from_slice(key).expect("16 bytes"), nonce, check, size }
+    }
+
+    pub(crate) fn size(&self) -> Option<u64> {
+        self.size
     }
 
     fn encrypt(&self, block: [u8; 16]) -> [u8; 16] {
@@ -119,11 +127,11 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Keeps the time a refusal of Mega's file servers names; other answers have none.
-pub(crate) fn note_limit(response: &reqwest::Response) {
-    let left = response.headers().get("x-mega-time-left").filter(|_| response.status().as_u16() == 509);
+/// Keeps the time a refusal of Mega's file servers names. Answers for other downloads do not count, and of several times the longest does.
+pub(crate) fn note_limit(response: &reqwest::Response, encrypted: bool) {
+    let left = response.headers().get("x-mega-time-left").filter(|_| encrypted && response.status().as_u16() == 509);
     if let Some(left) = left.and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok()) {
-        LIMIT_ENDS.store(now().saturating_add(left), Ordering::Relaxed);
+        LIMIT_ENDS.fetch_max(now().saturating_add(left), Ordering::Relaxed);
     }
 }
 
@@ -148,13 +156,30 @@ pub async fn verify(group: &Arc<RwLock<RequestGroup>>, path: PathBuf) -> Result<
     let Some(cipher) = of(group)? else {
         return Ok(());
     };
-    let total = group.recover().total_length();
+    // What the site sent as the whole file is not always that: its size is known from elsewhere.
+    let total = cipher.size().unwrap_or_else(|| group.recover().total_length());
+    let there = match tokio::fs::metadata(&path).await {
+        Ok(file) => Some(file.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unreadable(error)),
+    };
+    if cipher.size() == Some(0) && there.is_none() {
+        // Nothing was written, so nothing made the file.
+        tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await.map_err(unreadable)?;
+    } else if cipher.size() != Some(0) && there.is_none_or(|length| length == 0 || length < total) {
+        let message = "The site sent less than the whole file".into();
+        return Err(Aria2Error::Recoverable(RecoverableError::TemporaryNetworkFailure { message }));
+    }
     let task = Box::new(FileCheck::new(cipher, path, total));
     let outcome = man::enqueue_with_outcome_for_group(&man::shared(), Arc::clone(group), task).await?;
     if !outcome.verified {
         return Err(Aria2Error::Checksum("the finished file does not match the check value in its key".into()));
     }
     Ok(())
+}
+
+fn unreadable(error: std::io::Error) -> Aria2Error {
+    Aria2Error::Io(format!("The finished file could not be checked: {error}"))
 }
 
 /// The state of the check between two pieces.
@@ -187,10 +212,9 @@ impl FileCheck {
 
 /// One piece, on a thread that may wait for the disk.
 fn next_piece(cipher: &Cipher, path: &Path, mut state: State) -> Result<State> {
-    let failed = |error: std::io::Error| Aria2Error::Io(format!("The finished file could not be checked: {error}"));
     let mut file = match state.file.take() {
         Some(file) => file,
-        None => File::open(path).map_err(failed)?,
+        None => File::open(path).map_err(unreadable)?,
     };
     state.buffer.resize(state.size, 0);
     // A short read in between must not shift the pieces.
@@ -200,7 +224,7 @@ fn next_piece(cipher: &Cipher, path: &Path, mut state: State) -> Result<State> {
             Ok(0) => break,
             Ok(n) => have += n,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(failed(error)),
+            Err(error) => return Err(unreadable(error)),
         }
     }
     if have > 0 {
@@ -240,8 +264,8 @@ impl CheckIntegrityTask for FileCheck {
         if state.ended {
             let w = &state.whole;
             let check: [u8; 8] = std::array::from_fn(|i| if i < 4 { w[i] ^ w[i + 4] } else { w[i + 4] ^ w[i + 8] });
-            // An empty file has nothing to check; a length the site did not tell is not compared.
-            self.passed = if state.done == 0 { self.total == 0 } else { (self.total == 0 || self.total == state.done) && check == self.cipher.check };
+            // A length nobody told is not compared.
+            self.passed = (self.total == 0 || self.total == state.done) && check == self.cipher.check;
             self.finished = true;
         }
         self.state = Some(state);

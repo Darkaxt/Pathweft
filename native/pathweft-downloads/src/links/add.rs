@@ -187,9 +187,14 @@ impl Links {
                 .filter(|(k, _)| !k.ends_with("-passwd") && *k != "out")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            // The check was told when to ask again: so long this one waits too.
+            let (after, note) = match (&work, f.again_at) {
+                (Work::File { source: Source::Host { .. } }, Some(at)) => (at, f.detail.clone().unwrap_or_default()),
+                _ => (0, String::new()),
+            };
             let id = new_id();
             out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
-            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
+            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).

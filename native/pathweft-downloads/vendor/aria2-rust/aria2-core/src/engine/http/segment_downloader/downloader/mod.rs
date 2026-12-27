@@ -214,6 +214,7 @@ pub struct HttpSegmentDownloader {
     auth_options: Option<AuthResolveOptions>,
     auth_factory: std::sync::Arc<std::sync::Mutex<AuthConfigFactory>>,
     origin_sensitive_headers_allowed: bool,
+    encrypted: bool,
     last_peer_addr: std::sync::Mutex<Option<std::net::SocketAddr>>,
     last_http_version: std::sync::Mutex<Option<reqwest::Version>>,
 }
@@ -288,6 +289,7 @@ impl HttpSegmentDownloader {
             auth_options: None,
             auth_factory: std::sync::Arc::new(std::sync::Mutex::new(AuthConfigFactory::new())),
             origin_sensitive_headers_allowed: true,
+            encrypted: false,
             last_peer_addr: std::sync::Mutex::new(None),
             last_http_version: std::sync::Mutex::new(None),
         }
@@ -334,6 +336,12 @@ impl HttpSegmentDownloader {
 
     pub(crate) fn with_origin_sensitive_headers_allowed(mut self, allowed: bool) -> Self {
         self.origin_sensitive_headers_allowed = allowed;
+        self
+    }
+
+    /// Pathweft HOST-17: its site's limit on transfers is noted.
+    pub(crate) fn with_encrypted(mut self, encrypted: bool) -> Self {
+        self.encrypted = encrypted;
         self
     }
 

@@ -28,6 +28,7 @@ pub struct HttpSegmentRequestExecutor {
     pub(super) auth_options: AuthResolveOptions,
     pub(super) auth_factory: Arc<std::sync::Mutex<AuthConfigFactory>>,
     pub(super) origin_sensitive_headers_allowed: bool,
+    pub(super) encrypted: bool,
     pub(super) state: Arc<ExecutorState>,
     pub(super) total_limit: usize,
     pub(super) tasks: Vec<RunningTask>,
@@ -66,6 +67,10 @@ impl HttpSegmentRequestExecutor {
 
     pub fn set_origin_sensitive_headers_allowed(&mut self, allowed: bool) {
         self.origin_sensitive_headers_allowed = allowed;
+    }
+
+    pub(crate) fn set_encrypted(&mut self, encrypted: bool) {
+        self.encrypted = encrypted;
     }
 
     pub(crate) fn set_shared_auth_factory(
@@ -119,6 +124,7 @@ impl HttpSegmentRequestExecutor {
             auth_options,
             auth_factory: Arc::new(std::sync::Mutex::new(auth_factory)),
             origin_sensitive_headers_allowed: true,
+            encrypted: false,
             state,
             total_limit,
             tasks: Vec::new(),
@@ -170,6 +176,7 @@ impl HttpSegmentRequestExecutor {
         let auth_options = self.auth_options.clone();
         let auth_factory = Arc::clone(&self.auth_factory);
         let origin_sensitive_headers_allowed = self.origin_sensitive_headers_allowed;
+        let encrypted = self.encrypted;
         let result_tx = self.result_tx.clone();
         let authority_key = request.authority_key.clone();
         let write_budget = self.write_budget.clone();
@@ -187,6 +194,7 @@ impl HttpSegmentRequestExecutor {
                     .with_cookie_helper(cookie_helper.clone())
                     .with_shared_auth_options(auth_options.clone(), Arc::clone(&auth_factory))
                     .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
+                    .with_encrypted(encrypted)
             };
             let mut downloader = make_downloader(&client);
             // One successful one-byte Range response establishes this

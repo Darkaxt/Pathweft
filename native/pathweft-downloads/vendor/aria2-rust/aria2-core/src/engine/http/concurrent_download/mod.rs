@@ -207,6 +207,7 @@ pub struct ConcurrentDownloader {
     /// Protocol observed by the redirect-aware Range probe, scoped to its
     /// final authority so multi-mirror downloads do not infer other servers.
     pub(crate) initial_http_protocol: Option<(String, reqwest::Version)>,
+    pub(crate) encrypted: bool,
     pub(crate) origin_sensitive_headers_allowed: bool,
 }
 
@@ -278,6 +279,7 @@ impl ConcurrentDownloader {
             file_allocation,
             global_limiter,
             initial_http_protocol: None,
+            encrypted: false,
             origin_sensitive_headers_allowed: true,
         }
     }
@@ -299,6 +301,12 @@ impl ConcurrentDownloader {
         if !clients.is_empty() {
             self.range_clients = clients;
         }
+        self
+    }
+
+    /// Pathweft HOST-17: its site's limit on transfers is noted.
+    pub(crate) fn with_encrypted(mut self, encrypted: bool) -> Self {
+        self.encrypted = encrypted;
         self
     }
 

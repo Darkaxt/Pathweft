@@ -968,7 +968,7 @@ pub fn parse_listing(v: Json) -> Result<Listing, Refusal> {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_string))
         .collect();
-    Ok(Listing { package, files, folders, links })
+    Ok(Listing { package, files, folders, links, ..Default::default() })
 }
 
 /// Convert the JSON returned by `direct(url, password)` into a `Direct`.

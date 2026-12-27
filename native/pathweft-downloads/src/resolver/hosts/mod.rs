@@ -16,6 +16,8 @@ pub enum Refusal {
     Password,
     /// Try again after this many seconds (HOST-04).
     Retry(u32, String),
+    /// The address leads to no file as it is: a key is missing or wrong, or a folder has nothing in it. Asking later does not help.
+    Unusable(String),
     /// The host asks for something Pathweft does not do (an account, a CAPTCHA, a check of the browser), or it failed; the text is
     /// shown as it is, so it is a short sentence without an address.
     Other(String),
@@ -38,7 +40,7 @@ impl std::fmt::Display for Refusal {
             Self::Gone => "The file is no longer there",
             Self::Password => "The share needs its password",
             Self::Retry(_, s) => s,
-            Self::Other(s) => s,
+            Self::Unusable(s) | Self::Other(s) => s,
         })
     }
 }
@@ -69,6 +71,10 @@ pub struct Listing {
     pub folders: Vec<(String, String)>,
     /// Addresses on other hosts (e.g. mirror sites), resolved like pasted links.
     pub links: Vec<String>,
+    /// Files left out of a list that is too long.
+    pub more: usize,
+    /// Files the host has whose names or keys could not be read.
+    pub unread: usize,
 }
 
 impl Listing {
@@ -128,6 +134,15 @@ pub trait Host: Send + Sync {
     }
     /// Whether this address is a file or folder of the host (not its home page or help).
     fn takes(&self, url: &Url) -> bool;
+    /// A folder's address: without its list there is no file to download.
+    fn is_folder(&self, _url: &Url) -> bool {
+        false
+    }
+    /// For a host whose addresses hold their key: the address to keep, with the typed key when its own is missing or damaged. What is typed is
+    /// then kept with nothing else.
+    fn keyed_page(&self, _url: &Url, _password: Option<&str>) -> Option<String> {
+        None
+    }
     /// Names and sizes, without asking for direct links.
     async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal>;
     /// The direct link of one HostFile.page.

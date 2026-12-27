@@ -8,9 +8,9 @@ internal static class PartSensors
     internal static bool Plausible(float? value) => value is > 5 and < 130;
 
     /// THRM NormalizeWatts (THRM issues 41 and 70): a laptop card waking from D3cold can report 593 W, while 255 to 260 W under
-    /// a steady load is real; other cards can go above 500 W.
-    internal static bool PlausibleWatts(float watts, string card) =>
-        watts <= (card?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 500 : 2000);
+    /// a steady load is real; other parts can go above 500 W. Nothing and less than nothing are no reading; one decimal is kept.
+    internal static float? Watts(float? watts, string part) =>
+        watts is > 0 and var w && w <= (part?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 500 : 2000) ? MathF.Round(w, 1) : null;
 
     internal static bool Threshold(string name) => name != null && (name.Contains("Limit", StringComparison.OrdinalIgnoreCase)
         || name.Contains("Resolution", StringComparison.OrdinalIgnoreCase) || name.Contains("Warning", StringComparison.OrdinalIgnoreCase)

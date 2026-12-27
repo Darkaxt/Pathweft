@@ -136,7 +136,7 @@ impl Book {
     fn begin(&mut self, o: Order, links: &[Found]) -> String {
         let id = format!("sub-{}", hex::encode(rand::random::<[u8; 16]>()));
         let items = links.iter().map(|f| Item {
-            url: crate::resolver::text::without_sign_in(&f.url),
+            url: crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned(),
             name: f.name.clone().unwrap_or_default(),
             size: f.size.unwrap_or(0),
             done: 0,

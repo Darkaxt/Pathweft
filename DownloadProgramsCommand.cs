@@ -111,7 +111,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         {
             ["files"] = new JsonArray([.. found.Links.Where(l => !l.Mirror).Select(l => new JsonObject
             {
-                ["url"] = l.Url, ["name"] = l.Name, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["size"] = l.Size, ["found"] = l.State, ["host"] = l.Host, ["detail"] = l.Detail,
+                ["url"] = l.Url, ["name"] = l.Name, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["size"] = l.Size, ["found"] = l.State, ["host"] = l.Host, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt,
             })]),
             ["note"] = found.Note,
         };
@@ -291,7 +291,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     }
 
     static JsonArray Array(IEnumerable<string> texts) => new([.. texts.Select(t => (JsonNode)t)]);
-    static JsonArray Links(IEnumerable<ResolvedLink> links) => new([.. links.Select(l => new JsonObject { ["url"] = l.Url, ["name"] = l.Name, ["detail"] = l.Detail })]);
+    static JsonArray Links(IEnumerable<ResolvedLink> links) => new([.. links.Select(l => new JsonObject { ["url"] = l.Url, ["name"] = l.Name, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt })]);
 
     /// The program that started this command: its file, unless its number was given to another one since.
     static (string Name, string Path) Parent()
