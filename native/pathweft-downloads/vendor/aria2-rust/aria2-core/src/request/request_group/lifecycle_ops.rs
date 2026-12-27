@@ -97,7 +97,7 @@ impl super::RequestGroup {
     pub fn waits_for_choice(&self) -> bool {
         self.options.pause_metadata
             && self.status().is_paused()
-            && (self.bt_metadata_data.recover().is_some() || self.following_gid().is_some())
+            && (self.knows_torrent() || self.following_gid().is_some())
     }
 
     /// Resume a paused download. Running commands remain Active; stopped groups

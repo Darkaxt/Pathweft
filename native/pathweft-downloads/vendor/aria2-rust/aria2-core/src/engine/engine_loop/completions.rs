@@ -173,7 +173,7 @@ fn apply_completion_state(
                     group.mark_paused();
                 } else if matches!(halt_reason, HaltReason::None)
                     && matches!(group.status(), DownloadStatus::Waiting)
-                    && group.bt_metadata_data().is_some()
+                    && group.knows_torrent()
                 {
                     // Pathweft DL-24: a magnet that was resumed before the command that fetched its description had ended.
                     group.mark_waiting();

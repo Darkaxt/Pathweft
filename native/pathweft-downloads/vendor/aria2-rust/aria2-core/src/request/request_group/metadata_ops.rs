@@ -41,6 +41,14 @@ impl RequestGroup {
         self.content_type.recover().clone()
     }
 
+    /// Pathweft DL-24: whether the description of its torrent is here.
+    pub fn knows_torrent(&self) -> bool {
+        #[cfg(feature = "bittorrent")]
+        return self.bt_metadata_data.recover().is_some();
+        #[cfg(not(feature = "bittorrent"))]
+        return false;
+    }
+
     #[cfg(feature = "bittorrent")]
     pub fn set_bt_metadata_data(&self, data: Vec<u8>) {
         *self.bt_metadata_data.recover_mut() = Some(data);
