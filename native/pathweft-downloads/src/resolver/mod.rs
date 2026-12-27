@@ -13,7 +13,8 @@ pub use self::session::{Session, Sessions};
 use self::web::{Req, Web, is_page, is_private_host};
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
-use aria2_protocol::metalink::parser::MetalinkDocument;
+use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
+use aria2_core::request::request_group::DownloadOptions;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -191,6 +192,8 @@ pub struct Request {
     pub from_page: bool,
     /// Configured site sign-ins so 401 checks can say "Sign-in saved" (DL-21).
     pub sites: Vec<crate::settings::SiteSignIn>,
+    /// The engine's options: by them it leaves out files of a metalink and numbers the rest (PROG-15).
+    pub engine: HashMap<String, String>,
 }
 
 /// What TorBox can take right now (DL-14).
@@ -472,6 +475,11 @@ pub fn magnet_hash(f: &Found) -> Option<String> {
     }
 }
 
+pub fn is_metalink(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".metalink") || name.ends_with(".meta4")
+}
+
 fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
     if let Some(files) = &m.info.files {
         files
@@ -520,11 +528,12 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 Err(_) => Found { name: Some(name.clone()), state: State::Offline, detail: Some("This torrent file is damaged".into()), kind: Kind::Torrent(Vec::new()), ..at.found() },
             };
             session.progress().found.push(f);
-        } else if lower.ends_with(".metalink") || lower.ends_with(".meta4") {
-            let (files, size, state) = match MetalinkDocument::parse(bytes, None) {
-                Ok(doc) => {
-                    let list: Vec<LinkFile> = doc.files.iter().enumerate().map(|(idx, f)| LinkFile {
-                        index: idx + 1,
+        } else if is_metalink(name) {
+            let options = DownloadOptions::from_option_strings(&request.engine);
+            let (files, size, state) = match MetalinkToRequestGroup::new().selectable_files(bytes, &options) {
+                Ok(files) => {
+                    let list: Vec<LinkFile> = files.iter().map(|(number, f)| LinkFile {
+                        index: *number,
                         path: f.name.clone(),
                         size: f.size.unwrap_or(0),
                     }).collect();
@@ -919,6 +928,26 @@ pub mod tests {
         let mut told = told(format!("{many}https://mega.nz/file/CCCCdddd"), None).await;
         let (_, no_file, why) = told.pop().unwrap();
         assert!(no_file && why.contains("needs its password") && told.iter().all(|t| *t == waits("Mega", false)), "{why} {told:?}");
+    }
+
+    /// PROG-15: a chosen number is the engine's own, so the file that is shown under it is the one that comes.
+    #[tokio::test]
+    async fn a_link_list_is_numbered_as_the_engine_numbers_it() {
+        let file = |name: &str, language: &str| format!("<file name=\"{name}\"><language>{language}</language><url>https://a.example/{name}</url></file>");
+        let list = format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}{}</metalink>", file("a.bin", "de"), file("b.bin", "en"), file("c.bin", "en"));
+        for (language, shown) in [("", vec![(1, "a.bin"), (2, "b.bin"), (3, "c.bin")]), ("en", vec![(1, "b.bin"), (2, "c.bin")])] {
+            let engine: HashMap<String, String> = [("metalink-language".to_string(), language.to_string())].into();
+            let request = Request { files: vec![("set.META4".into(), list.clone().into_bytes())], engine: engine.clone(), ..Default::default() };
+            let v = resolve(Silent, request, TorBoxScope::default()).await;
+            let files = v["packages"][0]["links"][0]["files"].as_array().unwrap();
+            assert_eq!(files.iter().map(|f| (f["index"].as_u64().unwrap(), f["path"].as_str().unwrap())).collect::<Vec<_>>(), shown, "{language}");
+            for (number, name) in shown {
+                let options = DownloadOptions { select_file: Some(number.to_string()), ..DownloadOptions::from_option_strings(&engine) };
+                let mut gids = std::iter::repeat_with(aria2_core::request::request_group::GroupId::new_random);
+                let made = MetalinkToRequestGroup::new().create_groups_from_bytes(list.as_bytes(), &options, &mut gids).unwrap().resource_groups;
+                assert_eq!((made.len(), made[0].read().unwrap().output_name().as_deref()), (1, Some(name)));
+            }
+        }
     }
 
     #[tokio::test]

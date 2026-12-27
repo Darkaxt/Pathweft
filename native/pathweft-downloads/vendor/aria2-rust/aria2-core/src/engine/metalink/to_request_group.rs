@@ -242,17 +242,12 @@ impl MetalinkToRequestGroup {
         file.reorder_metaurls_by_priority();
     }
 
-    /// Parse, query, select, and normalize Metalink entries once for all
-    /// manager-owned construction paths.
-    ///
-    /// Keeping this operation behind one internal seam prevents the resource
-    /// and torrent graph paths from silently disagreeing about filters,
-    /// priorities, or source indices.
-    fn prepare_files(
+    /// The entries that fit version, language and system, with their place in the document.
+    fn query_files(
         &self,
         doc: &MetalinkDocument,
         options: &DownloadOptions,
-    ) -> Result<Vec<(usize, MetalinkFile)>> {
+    ) -> Vec<(usize, MetalinkFile)> {
         let version = if self.version.is_empty() {
             options.metalink_version.as_deref().unwrap_or("")
         } else {
@@ -269,11 +264,46 @@ impl MetalinkToRequestGroup {
             self.os.as_str()
         };
 
-        let queried: Vec<(usize, MetalinkFile)> = doc
-            .query_entries(version, language, os)
+        doc.query_entries(version, language, os)
             .into_iter()
             .filter_map(|index| doc.files.get(index).cloned().map(|file| (index, file)))
-            .collect();
+            .collect()
+    }
+
+    /// Pathweft PROG-15: the files a person can choose, each with the number `select-file` has for it under these options.
+    pub fn selectable_files(
+        &self,
+        metalink_data: &[u8],
+        options: &DownloadOptions,
+    ) -> Result<Vec<(usize, MetalinkFile)>> {
+        let base_uri = self
+            .base_uri
+            .as_deref()
+            .or(options.metalink_base_uri.as_deref());
+        let doc =
+            MetalinkDocument::parse(metalink_data, base_uri).map_err(Aria2Error::MetalinkParse)?;
+        let mut files = Vec::new();
+        for (position, (_, mut file)) in self.query_files(&doc, options).into_iter().enumerate() {
+            self.normalize_file_for_runtime(&mut file, options);
+            if !file.urls.is_empty() || !file.meta_urls.is_empty() {
+                files.push((position + 1, file));
+            }
+        }
+        Ok(files)
+    }
+
+    /// Parse, query, select, and normalize Metalink entries once for all
+    /// manager-owned construction paths.
+    ///
+    /// Keeping this operation behind one internal seam prevents the resource
+    /// and torrent graph paths from silently disagreeing about filters,
+    /// priorities, or source indices.
+    fn prepare_files(
+        &self,
+        doc: &MetalinkDocument,
+        options: &DownloadOptions,
+    ) -> Result<Vec<(usize, MetalinkFile)>> {
+        let queried = self.query_files(doc, options);
         let select_files = self.effective_select_files(options)?;
         let mut files: Vec<(usize, MetalinkFile)> = if select_files.is_empty() {
             queried

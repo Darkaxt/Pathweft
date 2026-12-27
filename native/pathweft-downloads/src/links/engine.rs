@@ -14,7 +14,7 @@ use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -280,6 +280,12 @@ impl Links {
     pub(super) async fn try_again(&self, gid: &str) -> Result<String, String> {
         let _reservation = self.reserve_replacement(gid).ok_or("This download is being added again already")?;
         self.add_again(gid).await
+    }
+
+    /// The options a new download starts from, as text.
+    pub async fn engine_options(&self) -> Result<HashMap<String, String>, String> {
+        let all = self.rpc.get_global_option().await?;
+        Ok(all.into_iter().filter_map(|(name, value)| Some((name, value.as_str()?.to_string()))).collect())
     }
 
     /// What was set for this download alone, for its next try. `d`: its row, as a failed one may have learned the size of its file.

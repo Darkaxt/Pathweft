@@ -116,7 +116,8 @@ impl Api {
                     }
                     files.push((name.clone(), tokio::fs::read(&path).await.map_err(|e| format!("{name}: {e}"))?));
                 }
-                let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), ..Default::default() };
+                let engine = if files.iter().any(|(name, _)| crate::resolver::is_metalink(name)) { self.links.engine_options().await? } else { Default::default() };
+                let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), engine, ..Default::default() };
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
                 }
