@@ -126,6 +126,14 @@ fn direct(url: &str, referer: Option<String>) -> Source {
     Source::Direct { url: url.into(), referer, cookie: None }
 }
 
+/// The size a new try knows: what the site declared, or else what the file was found with.
+fn size_again(d: &Value, options: &Map<String, Value>) -> u64 {
+    match declared(d) {
+        0 => exact(options.get(SIZE)).map_or(0, |size| size.0),
+        total => total,
+    }
+}
+
 impl Handed {
     fn silence_left(&self, had: u64) -> bool {
         had > self.had || self.silent < OUT_OF_REACH
@@ -282,7 +290,7 @@ impl Links {
             single_use: false,
             mirrors,
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
-            size: declared(d).max(exact(options.get(SIZE)).map_or(0, |size| size.0)),
+            size: size_again(d, &options),
             size_precision: None,
             empty: false,
             busy: 0,
@@ -329,6 +337,19 @@ mod tests {
     #[test]
     fn the_waits_grow_to_a_quarter_of_an_hour() {
         assert_eq!([0, 1, 2, 3, 4, 500].map(wait), [120, 300, 600, 900, 900, 900]);
+    }
+
+    /// #612: a site that has another size by now is believed, and only one that has said nothing is given the size the file was found with.
+    #[test]
+    fn a_new_try_keeps_the_size_the_site_declared() {
+        let found = Map::from_iter([(SIZE.to_string(), json!("10"))]);
+        for (total, found, size) in [("8", &found, 8), ("0", &found, 10), ("0", &Map::new(), 0)] {
+            let row = json!({ "status": "error", "totalLength": total, "completedLength": "3" });
+            let source = direct("https://a.example/f.zip".into(), None);
+            let h = Handed::plain(source.clone(), "k".into(), (size_again(&row, found), None));
+            let job = job_for("job-1".into(), h, 3, Path::new("out"), "f.zip", found.clone(), Next::Later(9));
+            assert_eq!((job.size, job.known_size(&source)), (size, (size > 0).then_some((size, None))), "{total}");
+        }
     }
 
     fn handed(busy: u32) -> Handed {

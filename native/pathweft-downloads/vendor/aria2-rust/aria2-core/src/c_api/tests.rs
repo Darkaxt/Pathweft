@@ -1011,6 +1011,14 @@ fn c_api_event_callback_is_session_scoped_for_real_http_downloads() {
     assert!(!session_a.is_null());
     assert!(!session_b.is_null());
 
+    // Pathweft DL-16: the ids start with the clock, which may go on between the two sessions.
+    for session in [session_a, session_b] {
+        unsafe { &*session }
+            .request_man
+            .next_gid
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
     let uri_a = CString::new(format!("http://{address}/a.bin")).unwrap();
     let uri_b = CString::new(format!("http://{address}/b.bin")).unwrap();
     let uris_a = [uri_a.as_ptr()];
