@@ -143,12 +143,12 @@ internal static partial class DownloadsVerification
             var dry = await Ask("submit", trial);
             var inside = await Ask("submit", Unplaced("place-two"));
             bool placed = await WaitUntilAsync(() => Task.FromResult(File.Exists(Path.Combine(outDir, "place-two.bin"))), TimeSpan.FromSeconds(20));
-            check(Of(outside.Say, "state") == "needs_owner" && Of(dry.Say, "review") == "true" && inside.Exit == 0 && placed && inside.Say["submission"]!.AsObject()["folder"] == null,
+            check(Of(outside.Say, "state") == "needs_owner" && Of(dry.Say, "review") == "false" && inside.Exit == 0 && placed && inside.Say["submission"]!.AsObject()["folder"] == null,
                 $"PROG-16 without a folder that of the settings holds, and it needs no review only inside the program's own: {outside.Say.ToJsonString()} {dry.Say.ToJsonString()} {inside.Say.ToJsonString()}");
 
             // --- PROG-14, PROG-17: TorBox ---
             RemoteCredentials.Write(web.Credential, "TorBox", TestKey);
-            client.UpdateSettings(s => (s.TorBox.Enabled, s.TorBox.Use) = (true, "both"));
+            client.UpdateSettings(s => (s.TorBox.Enabled, s.TorBox.Use, s.MaxConcurrent) = (true, "both", 5));
             await Task.Delay(2500);
             string magnet = "magnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film";
             var quiet = await Ask("find", new() { ["links"] = new JsonArray(magnet) });

@@ -36,10 +36,16 @@ impl Book {
             let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(m) || o.state == State::Cancelled);
             json!({ "number": n + 1, "id": i.id, "whole": whole, "shared": self.uses(&i.id, id) })
         }).collect();
-        let mut own: Vec<&str> = self.submissions.iter().filter(|o| o.id == id || !s.program.is_empty() && o.program == s.program).flat_map(|o| &o.items).filter(|i| there(i) && !i.shared).map(|i| i.id.as_str()).collect();
+        Some(json!({ "downloads": list, "own": self.own(|o| o.id == id || !s.program.is_empty() && o.program == s.program) }))
+    }
+
+    /// The downloads of these submissions that nobody else has a hand in.
+    fn own(&self, of: impl Fn(&Submission) -> bool) -> Vec<&str> {
+        let there = |i: &&Item| !i.id.is_empty() && i.state != State::Cancelled && !i.shared;
+        let mut own: Vec<&str> = self.submissions.iter().filter(|s| of(s)).flat_map(|s| &s.items).filter(there).map(|i| i.id.as_str()).collect();
         own.sort_unstable();
         own.dedup();
-        Some(json!({ "downloads": list, "own": own }))
+        own
     }
 }
 
@@ -63,6 +69,15 @@ impl Links {
         self.look_at(Some(id), true).await?;
         let _lists = self.store();
         Ok(self.programs.book().downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
+    }
+
+    /// PROG-21: which of the whole list are this program's own.
+    pub async fn program_own(&self, program: &str) -> Result<Value, String> {
+        self.look_at(None, true).await?;
+        let _lists = self.store();
+        let book = self.programs.book();
+        // One without a key has none: its submissions say nothing of who sent them.
+        Ok(json!({ "downloads": [], "own": if program.is_empty() { Vec::new() } else { book.own(|s| s.program == program) } }))
     }
 
     /// PROG-19: these downloads were taken off the list for the program, and what they had written was `deleted` or stays. They do not read as
@@ -129,6 +144,7 @@ mod tests {
         // Of b only one of its two files was asked for; c belongs to another program as well.
         assert_eq!(rows, [("a", true, false), ("b", false, false), ("c", true, true)]);
         assert_eq!(v["own"], json!(["a", "b", "c", "d"]));
+        assert_eq!((b.own(|s| s.program == "p1"), b.own(|s| s.program == "p2")), (vec!["a", "b", "c", "d"], vec!["c"]));
         // The owner adds the file of a too.
         assert!(b.share("a") && !b.share("a"));
         let v = told(&b, &[1]);

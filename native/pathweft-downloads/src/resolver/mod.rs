@@ -11,7 +11,7 @@ pub mod text;
 pub mod web;
 
 use self::hosts::{Host, Refusal};
-pub use self::session::{Session, Sessions};
+pub use self::session::{KEPT, Session, Sessions};
 use self::web::{Req, Web, is_page, is_private_host};
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;

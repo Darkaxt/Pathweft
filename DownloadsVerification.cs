@@ -77,7 +77,7 @@ internal static partial class DownloadsVerification
         new Random(42).NextBytes(fixtureBytes);
 
         // Before the service first starts: it reads the test routes from its environment.
-        using var links = new LinksFixture();
+        using var links = new LinksFixture(profile);
         int fixturePort = FreePort();
         int byparrPort = FreePort();
         int byparrHitsProtected = 0, byparrHitsAlways403 = 0;

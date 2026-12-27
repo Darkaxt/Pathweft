@@ -23,7 +23,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     /// What a full request may hold beside these (docs/DOWNLOADS-PARITY.md, Contract 1).
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
-        ["find"] = ["text", "file", "wait", "session", "forget", "torbox"], ["cancel"] = ["delete_files"], ["change"] = ["take", "options", "queue", "start"],
+        ["find"] = ["text", "file", "wait", "session", "forget", "torbox", "review"], ["cancel"] = ["delete_files"], ["change"] = ["take", "options", "queue", "start"],
         ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
     readonly AllowedPrograms programs = new(client);
@@ -282,7 +282,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         foreach (var f in s["files"]!.AsArray().Select(f => f.AsObject()))
         {
             if ((string)f["state"] == "choose_files") (f["state"], f["note"]) = ("paused", "Its files are still to be chosen; ask with \"full\": true.");
-            foreach (string more in new[] { "source", "file", "torbox" }) f.Remove(more);
+            foreach (string more in new[] { "source", "file", "torbox", "download" }) f.Remove(more);
         }
         return a with { Submission = s };
     }

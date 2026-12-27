@@ -18,7 +18,8 @@ internal sealed record DownloadItem(
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
-    long Again = 0, bool Returning = false) // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
+    long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
+    string Unpack = null) // DL-29: what happened to the archive
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -491,7 +492,7 @@ internal sealed partial class DownloadsClient
         var (merged, mergeError) = await OneListAsync(list, known, modules, cancel);
         list = merged;
         if (mergeError != null) { complete = false; error ??= mergeError; }
-        if (complete) Blocks.Mark(list);
+        if (complete) Blocks.Mark(list, known.GoingOn);
         return new DownloadListResult(list, complete, error);
     }
 
@@ -538,18 +539,15 @@ internal sealed partial class DownloadsClient
 
     internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(gid);
         return IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
     }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(gid);
         return IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
     }
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(null);
         await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
         return await CallWriteAsync("aria2.pauseAll", null, cancel);
     }

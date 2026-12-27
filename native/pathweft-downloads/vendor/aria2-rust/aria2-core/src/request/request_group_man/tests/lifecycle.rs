@@ -43,6 +43,93 @@ fn test_restart_requested_group_auto_resumes_on_requeue() {
     assert_eq!(man.active_count(), 1);
 }
 
+/// Pathweft DL-26: a running download that takes a new option keeps its place, and it is in a list all the time.
+#[test]
+fn restart_for_an_option_keeps_the_place() {
+    let man = RequestGroupMan::new();
+    man.set_max_concurrent(1);
+    let add = |n: u8| {
+        man.add_group(
+            vec![format!("http://example.com/{n}.bin")],
+            DownloadOptions::default(),
+        )
+        .unwrap()
+    };
+    let (first, second) = (add(1), add(2));
+    man.fill_from_reserver();
+    man.find_group(first).unwrap().recover().inc_commands();
+    let change = |split: &str| {
+        man.change_group_options(
+            &first.to_hex_string(),
+            std::collections::HashMap::from([
+                ("split".to_string(), split.into()),
+                ("pathweft-restart".to_string(), "true".into()),
+            ]),
+        )
+        .unwrap()
+    };
+    let order = || -> Vec<_> {
+        man.get_waiting_groups()
+            .iter()
+            .map(|g| g.recover().gid())
+            .collect()
+    };
+
+    change("2");
+    assert_eq!(order(), [first, second]);
+    assert_eq!(man.requeue_non_terminal_groups(None), 0);
+    assert!(man.fill_from_reserver().is_empty());
+    // Resumed meanwhile it still ends first: the old command knows nothing of the option.
+    man.unpause_group(first).unwrap();
+    man.find_group(first).unwrap().recover().dec_commands();
+    assert_eq!(man.requeue_non_terminal_groups(None), 1);
+    let started = man.fill_from_reserver();
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].recover().gid(), first);
+    assert_eq!(
+        started[0].recover().runtime_options().get("split"),
+        Some(&"2".into())
+    );
+    assert_eq!(order(), [second]);
+
+    // Paused by the user meanwhile it stays paused, with the option.
+    started[0].recover().inc_commands();
+    change("3");
+    man.pause_group(first).unwrap();
+    started[0].recover().dec_commands();
+    man.requeue_non_terminal_groups(None);
+    assert!(started[0].recover().status().is_paused());
+    assert_eq!(
+        started[0].recover().runtime_options().get("split"),
+        Some(&"3".into())
+    );
+    assert_eq!(man.fill_from_reserver()[0].recover().gid(), second);
+}
+
+/// Pathweft DL-48: by speed only a permit starts a download; one that restarts for an option had it.
+#[test]
+fn restart_for_an_option_needs_no_new_permit() {
+    let man = RequestGroupMan::new();
+    let permits = man.start_permits();
+    permits.enable();
+    let gid = man
+        .add_group(
+            vec!["http://example.com/file.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    permits.grant(gid);
+    assert_eq!(man.fill_from_reserver().len(), 1);
+    let change = std::collections::HashMap::from([
+        ("referer".to_string(), "http://example.com/".into()),
+        ("pathweft-restart".to_string(), "true".into()),
+    ]);
+    man.change_group_options(&gid.to_hex_string(), change)
+        .unwrap();
+    assert_eq!(man.requeue_non_terminal_groups(None), 1);
+    assert_eq!(man.fill_from_reserver().len(), 1);
+}
+
 #[test]
 fn test_active_remove_requests_halt_without_removing_group() {
     let man = RequestGroupMan::new();

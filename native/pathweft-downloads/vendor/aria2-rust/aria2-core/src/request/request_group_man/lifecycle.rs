@@ -227,6 +227,11 @@ impl RequestGroupMan {
             crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
         })?;
         let group = group_lock.recover();
+        // Pathweft: one that is only stopped to start again stays paused now.
+        if group.status().is_paused() && group.is_restart_requested() {
+            group.clear_restart();
+            return Ok(());
+        }
         if !matches!(
             group.status(),
             DownloadStatus::Active | DownloadStatus::Waiting
@@ -398,35 +403,37 @@ impl RequestGroupMan {
     /// immediate/pending semantics. The lifecycle transition belongs here so
     /// RPC, C API, and future adapters cannot disagree about when a change is
     /// visible or when an active command must be restarted.
+    ///
+    /// Pathweft DL-26: with `pathweft-restart` a running download takes every
+    /// option that a waiting one takes, all of them with its next start, and
+    /// that is at once: it goes back to the head of the queue and keeps its
+    /// place among those that run.
     pub fn change_group_options(
         &self,
         gid_hex: &str,
-        changes: HashMap<String, serde_json::Value>,
+        mut changes: HashMap<String, serde_json::Value>,
     ) -> std::result::Result<(), String> {
+        let _lifecycle = self.lifecycle_guard();
         let group = self
             .group_by_hex(gid_hex)
             .ok_or_else(|| format!("GID {} not found", gid_hex))?;
-        let gid = group.recover().gid();
-        let classified = group.recover().classify_runtime_options(changes)?;
-        let should_restart =
-            !classified.pending.is_empty() && group.recover().status().is_running();
-
-        {
-            let mut group = group.recover_mut();
-            group.apply_runtime_options(classified.immediate)?;
-            if !classified.pending.is_empty() {
-                group.set_pending_options(classified.pending);
-            }
-            group.notify_activity_changed();
+        let mut group = group.recover_mut();
+        let running = group.status().is_running();
+        let restart = changes.remove("pathweft-restart").is_some() && running;
+        let mut classified = group.classify_runtime_options(changes, running && !restart)?;
+        if restart {
+            classified.pending.extend(classified.immediate.drain());
         }
 
+        group.apply_runtime_options(classified.immediate)?;
+        let should_restart = running && !classified.pending.is_empty();
+        group.set_pending_options(classified.pending);
         if should_restart {
-            self.pause_group(gid).map_err(|error| error.to_string())?;
-            self.find_group(gid)
-                .ok_or_else(|| format!("GID {} disappeared during option update", gid.value()))?
-                .recover()
-                .request_restart();
+            // Before the pause: a command that ends at once must find it.
+            group.request_restart();
+            group.pause().map_err(|error| error.to_string())?;
         }
+        group.notify_activity_changed();
         Ok(())
     }
 }

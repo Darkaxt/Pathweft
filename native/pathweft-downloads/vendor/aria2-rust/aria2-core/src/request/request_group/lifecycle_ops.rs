@@ -103,6 +103,10 @@ impl super::RequestGroup {
     /// Resume a paused download. Running commands remain Active; stopped groups
     /// transition to Waiting so the request group manager can schedule them.
     pub fn resume(&mut self) -> Result<()> {
+        // Pathweft DL-26: it starts again by itself, with the options that wait for that.
+        if self.is_restart_requested() && self.num_commands() > 0 && !self.pending_options().is_empty() {
+            return Ok(());
+        }
         // Pathweft DL-24: started once, it no longer waits for a choice of files.
         let waited = self.waits_for_choice();
         if waited {

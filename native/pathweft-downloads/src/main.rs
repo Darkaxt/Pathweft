@@ -10,6 +10,7 @@ mod engine_queue_tests;
 #[cfg(test)]
 mod log_tests;
 mod folders;
+mod from_pages;
 mod links;
 mod mega;
 mod modules;

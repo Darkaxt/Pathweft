@@ -53,7 +53,7 @@ internal sealed partial class DownloadsLinksPanel : StackPanel
         details.Children.Add(chips);
         use.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(use, "Use TorBox for");
-        foreach (var (value, text) in new[] { ("both", "Both"), ("torrents", "Torrents and magnets"), ("hosters", "Hoster links") }) use.Items.Add(new KeyValuePair<string, string>(value, text));
+        foreach (var (text, value) in DownloadsRules.TorBoxUses) use.Items.Add(new KeyValuePair<string, string>(value, text));
         use.SelectionChanged += (_, _) => { if (!showing) this.changed(); };
         details.Children.Add(Row("Use TorBox for", new GridLength(1, GridUnitType.Star), use, new GridLength(160)));
         BuildSites();

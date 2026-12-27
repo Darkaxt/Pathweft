@@ -113,7 +113,6 @@ internal sealed partial class PerformancePanel
     };
     readonly Button[] detailsTabButtons = new Button[7];
     readonly UIElement[] detailsTabViews = new UIElement[7];
-    readonly Dictionary<string, List<(DateTimeOffset Time, double? Speed)>> downloadSpeedHistory = new(StringComparer.Ordinal);
 
     // Overview controls and collapsible rows
     readonly TextBlock ovState = new(), ovError = new() { TextWrapping = TextWrapping.Wrap }, ovFolder = new() { TextWrapping = TextWrapping.Wrap };
@@ -364,17 +363,6 @@ internal sealed partial class PerformancePanel
         _ = RefreshDownloadDetailsAsync();
     }
 
-    void RecordSpeedSample(string gid, DateTimeOffset now, long speed)
-    {
-        if (!downloadSpeedHistory.TryGetValue(gid, out var list))
-            downloadSpeedHistory[gid] = list = new List<(DateTimeOffset, double?)>(64);
-        list.Add((now, speed));
-        var cutoff = now - TimeSpan.FromMinutes(5);
-        int drop = 0;
-        while (drop < list.Count && list[drop].Time < cutoff) drop++;
-        if (drop > 0) list.RemoveRange(0, drop);
-    }
-
     static string FriendlyState(string status, bool seeder)
     {
         string s = status switch
@@ -401,6 +389,9 @@ internal sealed partial class PerformancePanel
         if (tab == DetailsTab.Overview)
         {
             var detail = await DownloadsClientInstance.GetStatusDetailAsync(gid);
+            (DateTimeOffset Time, double? Down, double? Up)[] speeds = [];
+            try { speeds = await DownloadsClientInstance.SpeedsAsync(gid); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal) || detail == null) return;
             ovState.Text = FriendlyState(detail.Status, detail.Seeder);
 
@@ -429,10 +420,7 @@ internal sealed partial class PerformancePanel
                 ovPiecesLabel.Text = $"Pieces: {detail.CompletedPieces} of {detail.NumPieces}" + (detail.PieceLength > 0 ? $" ({MainWindow.Fmt(detail.PieceLength)} each)" : "");
                 ovPiecesBar.Set(detail.Bitfield, detail.NumPieces);
             }
-            if (downloadSpeedHistory.TryGetValue(gid, out var hist))
-                ovSpeedGraph.Set(hist.ToArray());
-            else
-                ovSpeedGraph.Set(Array.Empty<(DateTimeOffset, double?)>());
+            ovSpeedGraph.Set([.. speeds.Select(s => (s.Time, s.Down))]);
         }
         else if (tab == DetailsTab.Mirrors)
         {

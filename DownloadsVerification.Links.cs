@@ -39,7 +39,10 @@ internal static partial class DownloadsVerification
         internal byte[] ListTorrent = []; // PROG-15: the torrent a link list names
         internal readonly List<string> Created = [];
 
-        internal LinksFixture()
+        /// The names the service counts as having an address, one in a line (DL-32).
+        internal static string NamesFile(string profile) => Path.Combine(profile, "names.txt");
+
+        internal LinksFixture(string profile)
         {
             new Random(9).NextBytes(Data);
             listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -49,7 +52,7 @@ internal static partial class DownloadsVerification
             DownloadsSecrets.TargetPrefix = Secrets;
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
-                credential = Credential, clicknload = ClickPort, secrets = Secrets, busywait = 5,
+                credential = Credential, clicknload = ClickPort, secrets = Secrets, busywait = 5, names = NamesFile(profile),
                 routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port, [OtherHost] = Port }
             }));
         }
@@ -556,10 +559,11 @@ internal static partial class DownloadsVerification
             var one1 = DownloadAddDialog.MakeForVerification(client, outDir, pending[0].Id);
             var two = DownloadAddDialog.MakeForVerification(client, outDir, pending[1].Id);
             bool shown = await WaitUntilAsync(() => Task.FromResult(one1.DoneForVerification && two.DoneForVerification), TimeSpan.FromSeconds(15));
-            check(shown && one1.RowsForVerification is [{ Package: "From a page", Name: "fresh.bin", Take: true }] && two.RowsForVerification is [{ Name: "dead.bin" }, { Name: "one.zip", Take: false }] && (await Rows()).Length == before && (await client.PendingAsync()).Length == 0,
+            check(shown && one1.RowsForVerification is [{ Package: "From a page", Name: "fresh.bin", Take: true }] && two.RowsForVerification is [{ Name: "dead.bin" }, { Name: "one.zip", Take: false }] && (await Rows()).Length == before && (await client.PendingAsync()).Length == 2,
                 "DL-17 each opens the Add box with its links and package name, a link to this PC is not taken, and nothing is added before Add");
             one1.Close();
             two.Close();
+            check(await WaitUntilAsync(async () => (await client.PendingAsync()).Length == 0, TimeSpan.FromSeconds(5)), "DL-17 a closed box has decided about its links; they wait no more");
         }
         cfg.ClickNLoad.Enabled = false;
         client.WriteSettings(cfg);

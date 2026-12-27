@@ -54,7 +54,8 @@ public partial class MainWindow
 
     RegisteredWaitHandle grabWait;
     EventWaitHandle grabEvent;
-    bool grabOpen;
+    static bool grabOpen; // one window asks, however many are open
+    static readonly HashSet<string> grabAsked = new(StringComparer.Ordinal);
 
     /// DL-17: a page sent links to the service; the Add box opens with them, one after the other.
     internal void WatchClickNLoad(DownloadsClient client)
@@ -120,18 +121,21 @@ public partial class MainWindow
         grabOpen = true;
         try
         {
-            while (client.Enabled && await client.PendingAsync() is { Length: > 0 } waiting)
+            // A request stays until it is answered, here or by a program: each is shown once.
+            async Task<(string Id, string Package)[]> Fresh() => [.. (await client.PendingAsync()).Where(p => !grabAsked.Contains(p.Id))];
+            while (client.Enabled && await Fresh() is { Length: > 0 } waiting)
                 for (int i = 0; i < waiting.Length; i++)
                 {
                     if (grabWait == null) return;
+                    if (!grabAsked.Add(waiting[i].Id) || (await client.PendingAsync()).All(p => p.Id != waiting[i].Id)) continue; // a program took it meanwhile
                     ShowFromTray(); TakeForeground(); // the click was in the browser
                     if (DownloadAddDialog.Ask(this, client.ReadSettings().Dir, client, list: waiting[i].Id) is { } req) { await AddDownloadsFromPaneAsync(client, req); continue; }
                     // A page that sends one request after the other is stopped with one answer.
-                    var more = waiting[(i + 1)..].Concat(await client.PendingAsync()).ToArray();
+                    var more = await Fresh();
                     if (more.Length == 0) return;
                     if (PromptDialog.Choose(this, more.Length == 1 ? "Another page sent links" : $"{more.Length} more requests with links are waiting", "Click'n'Load can be turned off in Settings, Services, Downloads.", "Show next", "Drop all") != 0)
                     {
-                        foreach (var (id, _) in more) await client.ForgetResolveAsync(id);
+                        await client.DropPendingAsync([.. more.Select(m => m.Id)]);
                         break; // one that came meanwhile is asked about, not left waiting unseen
                     }
                     (waiting, i) = (more, -1);

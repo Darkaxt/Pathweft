@@ -398,7 +398,6 @@ internal sealed partial class PerformancePanel
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
 
         var items = result.Items;
-        var now = DateTimeOffset.UtcNow;
         var byGid = new Dictionary<string, DownloadRow>(downloadsRows.Count, StringComparer.Ordinal);
         foreach (var r in downloadsRows) byGid[r.Gid] = r;
 
@@ -407,7 +406,7 @@ internal sealed partial class PerformancePanel
         {
             var item = items[i];
             incomingGids.Add(item.Gid);
-            string extraNote = DownloadUnpack.NoteFor(item.Gid);
+            string extraNote = item.Unpack;
             if (string.IsNullOrEmpty(extraNote) && stateNotes != null && stateNotes.TryGetValue(item.Gid, out string sn))
                 extraNote = sn;
             if (!byGid.TryGetValue(item.Gid, out var row))
@@ -424,15 +423,11 @@ internal sealed partial class PerformancePanel
                 if (cur >= 0 && cur != i && i < downloadsRows.Count)
                     downloadsRows.Move(cur, i);
             }
-            RecordSpeedSample(item.Gid, now, item.DownloadSpeed);
         }
         for (int i = downloadsRows.Count - 1; i >= 0; i--)
         {
             if (!incomingGids.Contains(downloadsRows[i].Gid))
-            {
-                downloadSpeedHistory.Remove(downloadsRows[i].Gid);
                 downloadsRows.RemoveAt(i);
-            }
         }
 
         ShowDownloadsAllow();

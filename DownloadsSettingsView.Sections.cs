@@ -88,8 +88,9 @@ internal sealed partial class DownloadsSettingsView
         AutomationProperties.SetName(foldersByTypeBox, "Sort downloads into folders by file type");
         foldersByTypeBox.Click += (_, _) =>
         {
-            if (foldersByTypeBox.IsChecked == true && folderRules.Count == 0)
-                folderRules = DownloadsSettings.DefaultFolderRules();
+            var folders = new DownloadsFoldersSettings { Rules = folderRules };
+            DownloadsRules.SortByType(folders, foldersByTypeBox.IsChecked == true);
+            folderRules = folders.Rules;
             RebuildFolderRuleRows();
             UpdateVisibility();
             SaveFolderRules();
@@ -131,8 +132,7 @@ internal sealed partial class DownloadsSettingsView
 
             var typesBox = MakeTextBox("File endings", "mkv, mp4", tb =>
             {
-                var next = tb.Text.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(t => t.TrimStart('.').ToLowerInvariant()).Distinct().ToList();
+                var next = DownloadsRules.Types(tb.Text);
                 if (!rule.Types.SequenceEqual(next)) { rule.Types = next; SaveFolderRules(); }
             });
             typesBox.Text = string.Join(", ", rule.Types);
@@ -190,7 +190,7 @@ internal sealed partial class DownloadsSettingsView
         connectionsBox = MakeIntCombo("Connections per server", Enumerable.Range(1, 16).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray(), SaveMainSettings);
         LabeledRow("Connections per server", connectionsBox, 160);
 
-        smallestPartBox = MakeStringCombo("Smallest part per connection", SmallestPartChoices, () => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["min-split-size"] = SelectedKey(smallestPartBox, EngineDefault("min-split-size")) }));
+        smallestPartBox = MakeStringCombo("Smallest part per connection", DownloadsRules.SmallestParts, () => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["min-split-size"] = SelectedKey(smallestPartBox, EngineDefault("min-split-size")) }));
         LabeledRow("Smallest part per connection", smallestPartBox, 160, engineBacked: true);
 
         triesBox = MakeTextBox("Tries", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = tb.Text.Trim() }, triesErrorText), "0 means unlimited");
@@ -205,21 +205,13 @@ internal sealed partial class DownloadsSettingsView
         LabeledRow("Give up after no answer (seconds)", timeoutBox, 160, engineBacked: true);
         timeoutErrorText = MakeErrorLine();
 
-        lowestSpeedBox = MakeTextBox("Drop servers slower than (KB/s)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["lowest-speed-limit"] = FormatEngineSpeed(tb.Text) }, lowestSpeedErrorText));
+        lowestSpeedBox = MakeTextBox("Drop servers slower than (KB/s)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["lowest-speed-limit"] = DownloadsRules.EngineSpeed(tb.Text) }, lowestSpeedErrorText));
         LabeledRow("Drop servers slower than (KB/s)", lowestSpeedBox, 160, engineBacked: true);
         lowestSpeedErrorText = MakeErrorLine();
 
         remoteTimeBox = EngineCheck("Keep the server's file date", "remote-time");
 
-        existsBox = MakeStringCombo("When the file exists", ExistsChoices, () =>
-        {
-            bool overwrite = SelectedKey(existsBox, "false") == "true";
-            _ = CommitEngineOptionsAsync(new Dictionary<string, string>
-            {
-                ["allow-overwrite"] = overwrite ? "true" : "false",
-                ["auto-file-renaming"] = overwrite ? "false" : "true",
-            });
-        });
+        existsBox = MakeStringCombo("When the file exists", DownloadsRules.Exists.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Exists.For(SelectedKey(existsBox, "rename"))));
         LabeledRow("When the file exists", existsBox, 160, engineBacked: true);
     }
 
@@ -228,8 +220,8 @@ internal sealed partial class DownloadsSettingsView
         SectionHeading("Speed");
         downLimitCombo = MakeSpeedCombo("Global download limit", kbps => MutateSettings(s => s.MaxDownloadKbps = kbps));
         upLimitCombo = MakeSpeedCombo("Global upload limit", kbps => MutateSettings(s => s.MaxUploadKbps = kbps));
-        perDownLimitCombo = MakeSpeedCombo("Limit per download, down", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-download-limit"] = kbps <= 0 ? "0" : $"{kbps}K" }), engineBacked: true);
-        perUpLimitCombo = MakeSpeedCombo("Limit per download, up", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-upload-limit"] = kbps <= 0 ? "0" : $"{kbps}K" }), engineBacked: true);
+        perDownLimitCombo = MakeSpeedCombo("Limit per download, down", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-download-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true);
+        perUpLimitCombo = MakeSpeedCombo("Limit per download, up", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-upload-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true);
 
         scheduleBox = new CheckBox { Content = "Speed schedule", Margin = new Thickness(0, 8, 0, 4) };
         AutomationProperties.SetName(scheduleBox, "Enable speed schedule");
@@ -259,33 +251,20 @@ internal sealed partial class DownloadsSettingsView
         optionsPanel.Children.Add(schedulePanel);
     }
 
-    static bool TryParseScheduleTime(string raw, out string normalized)
-    {
-        normalized = null;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        var parts = raw.Trim().Split(':');
-        if (parts.Length != 2) return false;
-        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int h)
-            || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m)) return false;
-        if (h < 0 || h > 23 || m < 0 || m > 59) return false;
-        normalized = $"{h:00}:{m:00}";
-        return true;
-    }
-
     void SaveSchedule()
     {
         if (building) return;
         scheduleErrorText.Text = "";
         scheduleErrorText.Visibility = Visibility.Collapsed;
-        if (!TryParseScheduleTime(scheduleFromBox.Text, out string from))
+        if (!DownloadsRules.Time(scheduleFromBox.Text, out string from))
         {
-            scheduleErrorText.Text = "Enter a valid start time from 00:00 to 23:59.";
+            scheduleErrorText.Text = DownloadsRules.BadFrom;
             scheduleErrorText.Visibility = Visibility.Visible;
             return;
         }
-        if (!TryParseScheduleTime(scheduleToBox.Text, out string to))
+        if (!DownloadsRules.Time(scheduleToBox.Text, out string to))
         {
-            scheduleErrorText.Text = "Enter a valid end time from 00:00 to 23:59.";
+            scheduleErrorText.Text = DownloadsRules.BadTo;
             scheduleErrorText.Visibility = Visibility.Visible;
             return;
         }
@@ -307,7 +286,7 @@ internal sealed partial class DownloadsSettingsView
     void BuildBitTorrentSection()
     {
         SectionHeading("BitTorrent");
-        seedingBox = MakeStringCombo("BitTorrent seeding", SeedingChoices, () => { UpdateVisibility(); SaveMainSettings(); });
+        seedingBox = MakeStringCombo("BitTorrent seeding", DownloadsRules.Seeding, () => { UpdateVisibility(); SaveMainSettings(); });
         LabeledRow("Seeding", seedingBox, 160);
 
         seedingLimitRow = new StackPanel { Visibility = Visibility.Collapsed };
@@ -344,15 +323,7 @@ internal sealed partial class DownloadsSettingsView
         LabeledRow("More trackers", btTrackersBox, 220, engineBacked: true);
         btTrackersErrorText = MakeErrorLine();
 
-        encryptionBox = MakeStringCombo("BitTorrent encryption", EncryptionChoices, () =>
-        {
-            string mode = SelectedKey(encryptionBox, "allowed");
-            _ = CommitEngineOptionsAsync(new Dictionary<string, string>
-            {
-                ["bt-require-crypto"] = mode is "required" or "full" ? "true" : "false",
-                ["bt-force-encryption"] = mode == "full" ? "true" : "false",
-            });
-        });
+        encryptionBox = MakeStringCombo("BitTorrent encryption", DownloadsRules.Encryption.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Encryption.For(SelectedKey(encryptionBox, "allowed"))));
         LabeledRow("Encryption", encryptionBox, 160, engineBacked: true);
         magnetFilesBox = EngineCheck("Choose the files of a magnet link before it starts", "pause-metadata");
     }
@@ -419,27 +390,16 @@ internal sealed partial class DownloadsSettingsView
 
     void SaveProxy()
     {
-        string addr = proxyAddressBox.Text.Trim();
-        if (addr.Length > 0 && !addr.Contains("://", StringComparison.Ordinal))
-        {
-            addr = "http://" + addr;
-            proxyAddressBox.Text = addr;
-        }
-        // DL-20: a sign-in inside the address goes to its own places; the settings and the engine's session file never hold it.
-        int start = addr.IndexOf("://", StringComparison.Ordinal) + 3, at = addr.LastIndexOf('@');
-        if (addr.Length > 0 && at >= start)
-        {
-            string[] signIn = addr[start..at].Split(':', 2);
-            proxyAddressBox.Text = addr = addr[..start] + addr[(at + 1)..];
-            if (signIn[0].Length > 0) proxyUserBox.Text = Uri.UnescapeDataString(signIn[0]);
-            if (signIn.Length == 2 && signIn[1].Length > 0) KeepProxyPassword(Uri.UnescapeDataString(signIn[1]));
-        }
+        var (addr, user, password) = DownloadsRules.Proxy(proxyAddressBox.Text);
+        proxyAddressBox.Text = addr;
+        if (user != null) proxyUserBox.Text = user;
+        if (password != null) KeepProxyPassword(password);
         MutateSettings(s => s.Proxy = new()
         {
             Enabled = proxyBox.IsChecked == true,
             Address = addr,
             User = proxyUserBox.Text.Trim(),
-            Bypass = proxyBypassBox.Text.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            Bypass = DownloadsRules.Parts(proxyBypassBox.Text),
         });
     }
 
@@ -669,10 +629,8 @@ internal sealed partial class DownloadsSettingsView
             SelectSpeed(scheduleDownCombo, s.Schedule.MaxDownloadKbps);
             SelectSpeed(scheduleUpCombo, s.Schedule.MaxUploadKbps);
 
-            string seedMode = s.Seeding is "ratio1" or "hour1" ? "until" : s.Seeding;
+            var (seedMode, ratio, mins) = DownloadsRules.SeedingOf(s);
             SelectKey(seedingBox, seedMode);
-            double ratio = s.Seeding == "hour1" ? 0 : s.Seeding == "ratio1" ? 1.0 : s.SeedRatio;
-            int mins = s.Seeding == "ratio1" ? 0 : s.Seeding == "hour1" ? 60 : s.SeedMinutes;
             seedRatioBox.Text = ratio.ToString("0.##", CultureInfo.CurrentCulture);
             seedMinutesBox.Text = mins.ToString(CultureInfo.InvariantCulture);
 
@@ -714,12 +672,12 @@ internal sealed partial class DownloadsSettingsView
             triesBox.Text = Val("max-tries");
             retryWaitBox.Text = Val("retry-wait");
             timeoutBox.Text = Val("timeout");
-            lowestSpeedBox.Text = StripSpeedSuffix(Val("lowest-speed-limit"));
+            lowestSpeedBox.Text = DownloadsRules.SpeedText(Val("lowest-speed-limit"));
             remoteTimeBox.IsChecked = string.Equals(Val("remote-time"), "true", StringComparison.OrdinalIgnoreCase);
-            SelectKey(existsBox, string.Equals(Val("allow-overwrite"), "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
+            SelectKey(existsBox, DownloadsRules.Exists.Read(Val));
 
-            SelectSpeed(perDownLimitCombo, ParseSpeedKbps(Val("max-download-limit")));
-            SelectSpeed(perUpLimitCombo, ParseSpeedKbps(Val("max-upload-limit")));
+            SelectSpeed(perDownLimitCombo, DownloadsRules.SpeedOf(Val("max-download-limit")));
+            SelectSpeed(perUpLimitCombo, DownloadsRules.SpeedOf(Val("max-upload-limit")));
 
             btPeersBox.Text = Val("bt-max-peers");
             btUploadSlotsBox.Text = Val("bt-max-upload-slots");
@@ -732,9 +690,7 @@ internal sealed partial class DownloadsSettingsView
             utpBox.IsChecked = string.Equals(Val("enable-utp"), "true", StringComparison.OrdinalIgnoreCase);
             publicTrackersBox.IsChecked = string.Equals(Val("enable-public-trackers"), "true", StringComparison.OrdinalIgnoreCase);
             btTrackersBox.Text = Val("bt-tracker");
-            string enc = string.Equals(Val("bt-force-encryption"), "true", StringComparison.OrdinalIgnoreCase) ? "full"
-                : string.Equals(Val("bt-require-crypto"), "true", StringComparison.OrdinalIgnoreCase) ? "required" : "allowed";
-            SelectKey(encryptionBox, enc);
+            SelectKey(encryptionBox, DownloadsRules.Encryption.Read(Val));
             magnetFilesBox.IsChecked = string.Equals(Val("pause-metadata"), "true", StringComparison.OrdinalIgnoreCase);
             userAgentBox.Text = Val("user-agent");
 
@@ -766,24 +722,9 @@ internal sealed partial class DownloadsSettingsView
         string ratioText = (seedRatioBox.Text ?? "").Trim().Replace(',', '.');
         if (double.TryParse(ratioText, NumberStyles.Float, CultureInfo.InvariantCulture, out double r)) s.SeedRatio = Math.Max(0, r);
         if (int.TryParse(seedMinutesBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m)) s.SeedMinutes = Math.Max(0, m);
-        s.Byparr = new() { Enabled = byparrBox.IsChecked == true, Url = string.IsNullOrWhiteSpace(byparrUrlBox.Text) ? "http://localhost:8191" : byparrUrlBox.Text.Trim() };
-        s.Agent = new()
-        {
-            Enabled = agentBox.IsChecked == true,
-            Dir = agentDirBox.Text?.Trim() is { Length: > 0 } ad && !ad.Equals(DownloadsAgent.EffectiveDir(new() { Dir = s.Dir }), StringComparison.OrdinalIgnoreCase) ? ad : "",
-        };
+        s.Byparr = new() { Enabled = byparrBox.IsChecked == true, Url = DownloadsRules.OrByparr(byparrUrlBox.Text) };
+        s.Agent = new() { Enabled = agentBox.IsChecked == true, Dir = DownloadsRules.AgentDir(s.Dir, agentDirBox.Text) };
         linksPanel.Write(s);
         s.Hosts.DailyUpdate = hostsDailyBox.IsChecked == true;
     });
-
-    static string FormatEngineSpeed(string kbpsText)
-    {
-        if (string.IsNullOrWhiteSpace(kbpsText)) return "0";
-        return int.TryParse(kbpsText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n > 0 ? $"{n}K" : "0";
-    }
-
-    static string StripSpeedSuffix(string raw) => string.IsNullOrWhiteSpace(raw) || raw == "0" ? "0" : raw.TrimEnd('K', 'k');
-
-    static int ParseSpeedKbps(string raw) =>
-        int.TryParse(StripSpeedSuffix(raw), NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? Math.Max(0, n) : 0;
 }

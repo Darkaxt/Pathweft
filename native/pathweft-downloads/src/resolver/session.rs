@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use url::Url;
 
-const KEPT: Duration = Duration::from_secs(1800);
+pub const KEPT: Duration = Duration::from_secs(1800);
 const MAX_SESSIONS: usize = 40;
 
 #[derive(Default)]

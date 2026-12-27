@@ -1,7 +1,8 @@
 //! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
 //! envelope, and Click'n'Load's port (DL-17).
 
-use crate::links::{Go, Links, Order, Plan, Routes, Take, separate};
+use crate::from_pages::FromPages;
+use crate::links::{Go, Links, Order, Plan, Routes, Take, separate, texts};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Session, Sessions, opened};
@@ -47,8 +48,8 @@ pub struct Api {
     links: Arc<Links>,
     state: Arc<RwLock<ServiceState>>,
     sessions: Sessions,
-    /// Resolves a web page asked for, not yet shown by Pathweft: id and package name.
-    waiting: Mutex<Vec<(String, Option<String>)>>,
+    /// Resolves a web page asked for.
+    from_pages: FromPages,
     /// Why Click'n'Load does not listen.
     problem: Mutex<Option<String>>,
     /// Click'n'Load is on (only_while_on).
@@ -59,11 +60,7 @@ pub struct Api {
 
 impl Api {
     pub fn new(secret: &str, links: Arc<Links>, state: Arc<RwLock<ServiceState>>, event: String) -> Arc<Self> {
-        Arc::new(Self { token: format!("token:{secret}"), links, state, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), listening: Default::default(), event })
-    }
-
-    fn waiting(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<String>)>> {
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+        Arc::new(Self { token: format!("token:{secret}"), links, state, sessions: Sessions::default(), from_pages: FromPages::default(), problem: Mutex::default(), listening: Default::default(), event })
     }
 
     /// `account`: TorBox may be asked what it has of these links.
@@ -101,45 +98,24 @@ impl Api {
                     return Ok(known);
                 }
                 let id = text("id").unwrap_or_default();
-                let Some(session) = self.sessions.get(&id).filter(|s| s.done()) else {
-                    return Ok(json!({ "refused": "session_expired", "message": "This list of links is no longer kept; look at the links again." }));
-                };
-                let mut takes = Vec::new();
-                for t in p["take"].as_array().into_iter().flatten() {
-                    let source = t["source"].as_str().unwrap_or("");
-                    let Some(found) = session.by_source(source) else {
-                        return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
-                    };
-                    takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
+                let (by, check) = (format!("{}/{}", order.program, order.key), p["check"] == true);
+                if check {
+                    return self.submission_add(order, &id, p).await;
                 }
-                let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
-                if p["torrents"] == "start" {
-                    if let Err(message) = self.open_lists(&session, &mut takes, choose, torbox).await {
-                        return Ok(json!({ "refused": "not_added", "message": message }));
-                    }
+                if let Err(message) = self.from_pages.claim(&id, &by) {
+                    return Ok(json!({ "refused": "session_expired", "message": message }));
                 }
-                let options = p["options"].as_object().cloned().unwrap_or_default();
-                if options.contains_key("out") && (takes.len() != 1 || !takes[0].files.is_empty()) {
-                    return Ok(json!({ "refused": "bad_option", "message": "A name can only be given to a single file." }));
+                let r = self.submission_add(order, &id, p).await;
+                if !r.as_ref().is_ok_and(|r| r.get("refused").is_none()) {
+                    self.from_pages.give_back(&id, &by);
                 }
-                if let Some((k, why)) = crate::options::check_options(&options, "download").into_iter().next() {
-                    return Ok(json!({ "refused": "bad_option", "message": format!("{k}: {why}") }));
-                }
-                let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
-                let routes = Routes { upload: p["upload"] == true, torbox };
-                // In a task of its own: a caller that goes away must not leave it half added.
-                let check = p["check"] == true;
-                let go = if check { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
-                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, go)).await.map_err(|e| e.to_string())??;
-                if !check && r.get("refused").is_none() {
-                    self.sessions.cancel(&id);
-                }
-                Ok(r)
+                r
             }
             "pathweft.programTake" => {
                 let takes: Vec<(String, Vec<usize>)> = p["take"].as_array().into_iter().flatten().map(|t| (t["source"].as_str().unwrap_or("").to_string(), numbers(&t["files"]))).collect();
                 self.links.program_take(&text("submission").ok_or("Missing submission")?, &takes).await
             }
+            "pathweft.programDownloads" if p["submission"].is_null() => self.links.program_own(&text("program").unwrap_or_default()).await,
             "pathweft.programDownloads" => self.links.program_downloads(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"])).await,
             "pathweft.programDeleted" => self.links.program_deleted(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"]), p["kept"] != true).await,
             "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
@@ -150,6 +126,45 @@ impl Api {
                 self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &numbers(&p["files"])).await
             }
         }
+    }
+
+    /// One submission of a program with a list of links it has looked at; `check` only tells what would come of it.
+    async fn submission_add(&self, order: Order, id: &str, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+        let Some(session) = self.sessions.get(id).filter(|s| s.done()) else {
+            return Ok(json!({ "refused": "session_expired", "message": "This list of links is no longer kept; look at the links again." }));
+        };
+        let mut takes = Vec::new();
+        for t in p["take"].as_array().into_iter().flatten() {
+            let source = t["source"].as_str().unwrap_or("");
+            let Some(found) = session.by_source(source) else {
+                return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
+            };
+            takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
+        }
+        let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
+        if p["torrents"] == "start" {
+            if let Err(message) = self.open_lists(&session, &mut takes, choose, torbox).await {
+                return Ok(json!({ "refused": "not_added", "message": message }));
+            }
+        }
+        let options = p["options"].as_object().cloned().unwrap_or_default();
+        if options.contains_key("out") && (takes.len() != 1 || !takes[0].files.is_empty()) {
+            return Ok(json!({ "refused": "bad_option", "message": "A name can only be given to a single file." }));
+        }
+        if let Some((k, why)) = crate::options::check_options(&options, "download").into_iter().next() {
+            return Ok(json!({ "refused": "bad_option", "message": format!("{k}: {why}") }));
+        }
+        let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
+        let routes = Routes { upload: p["upload"] == true, torbox };
+        // In a task of its own: a caller that goes away must not leave it half added.
+        let check = p["check"] == true;
+        let go = if check { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
+        let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, go)).await.map_err(|e| e.to_string())??;
+        if !check && r.get("refused").is_none() {
+            self.sessions.cancel(id);
+        }
+        Ok(r)
     }
 
     /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
@@ -198,11 +213,12 @@ impl Api {
             "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
             "pathweft.resolveCancel" => {
                 let id = text("id").unwrap_or_default();
-                self.waiting().retain(|(w, _)| *w != id);
+                self.from_pages.drop_these(std::slice::from_ref(&id));
                 Ok(json!({ "cancelled": self.sessions.cancel(&id) }))
             }
             "pathweft.addResolved" => {
                 let id = text("id").unwrap_or_default();
+                self.from_pages.claim(&id, "window")?;
                 let session = self.sessions.get(&id).ok_or("This list is no longer kept; look again")?;
                 if !session.done() {
                     return Err("The links are still being checked".into());
@@ -264,7 +280,10 @@ impl Api {
                 }))
             }
             "pathweft.resume" => match text("id") {
-                Some(id) => Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] })),
+                Some(id) => {
+                    self.links.started_by_hand(&id);
+                    Ok(json!({ "id": self.links.resume(&id).await?, "errors": [] }))
+                }
                 None => Ok(json!({ "errors": self.links.resume_all().await? })),
             },
             "pathweft.jobs" => {
@@ -279,6 +298,7 @@ impl Api {
                 Ok(self.links.unresolved(gids).await)
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
+            "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
             "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {
@@ -304,11 +324,6 @@ impl Api {
                 crate::resolver::ext::registry().reload();
                 Ok(json!({ "updated": summary.updated, "total": summary.total }))
             }
-            // Each is handed out once.
-            "pathweft.pending" => {
-                let taken: Vec<_> = std::mem::take(&mut *self.waiting());
-                Ok(json!(taken.into_iter().map(|(id, package)| json!({ "id": id, "package": package })).collect::<Vec<_>>()))
-            }
             "pathweft.torboxCheck" => Ok(match self.links.torbox_account() {
                 None => json!({ "ok": false, "message": "No key saved" }),
                 Some(t) => match t.account().await {
@@ -319,6 +334,38 @@ impl Api {
             "pathweft.torboxSites" => {
                 let account = self.links.torbox_account().ok_or("No key saved")?;
                 Ok(json!(self.links.torbox_sites(&account).await.map_err(|e| e.message)?))
+            }
+            _ => self.shared(method, p).await,
+        }
+    }
+
+    /// What the page and other programs both ask for (links/shared.rs), and the requests of web pages.
+    async fn shared(&self, method: &str, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+        match method {
+            "pathweft.speeds" => Ok(self.links.speeds(&text("id").ok_or("Missing id")?)),
+            "pathweft.unpackNotes" => {
+                self.links.set_unpack_notes(texts(&p["notes"]));
+                Ok(json!({}))
+            }
+            "pathweft.nameAllowed" => Ok(json!(self.links.name_allowed(&text("domain").ok_or("Missing domain")?, &texts(&p["downloads"]))?)),
+            "pathweft.again" => {
+                let a = self.links.again(&text("id").ok_or("Missing id")?).await?;
+                let files = match &a.file {
+                    Some(f) => vec![(f.file_name().and_then(|n| n.to_str()).unwrap_or("file.torrent").to_string(), tokio::fs::read(f).await.map_err(|e| e.to_string())?)],
+                    None => Vec::new(),
+                };
+                let request = Request { text: a.text, files, password: a.password, ..Default::default() };
+                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)?, "folder": a.dir }))
+            }
+            "pathweft.pending" => Ok(self.from_pages.list()),
+            "pathweft.drop" => {
+                let ids: Vec<String> = p["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
+                let gone = self.from_pages.drop_these(&ids);
+                for id in &gone {
+                    self.sessions.cancel(id);
+                }
+                Ok(json!({ "dropped": gone }))
             }
             _ => Err(UNKNOWN.into()),
         }
@@ -415,7 +462,7 @@ async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) 
     if crate::resolver::text::links_in_text(&text).is_empty() {
         return page("failed\r\n", false);
     }
-    if api.waiting().len() >= MAX_WAITING {
+    if api.from_pages.count() >= MAX_WAITING {
         return page("failed: too many requests are waiting in Pathweft\r\n", false);
     }
     let source = field("source").and_then(|s| url::Url::parse(s).ok()).and_then(|u| u.host_str().map(str::to_string));
@@ -423,7 +470,7 @@ async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) 
     let request = Request { text, package: package.clone(), from_page: true, ..Default::default() };
     match api.resolve(request, true) {
         Ok(id) => {
-            api.waiting().push((id, package.or(source)));
+            api.from_pages.add(id, package.or(source));
             crate::win::signal_event(&api.event);
             page("success\r\n", false)
         }

@@ -164,6 +164,10 @@ internal sealed partial class DownloadsClient
     sealed record JobsRead(List<DownloadItem> Jobs, Dictionary<string, string> Notes, Dictionary<string, DownloadSource> Sources, HashSet<string> Replaced,
         Dictionary<string, string> Returning, Dictionary<string, string> Moved, string Error)
     {
+        /// DL-32: they start again once their name has an address.
+        internal HashSet<string> GoingOn { get; init; } = [];
+        /// DL-29: by download, what Pathweft's window did with its archive; empty while no window runs.
+        internal Dictionary<string, string> Unpack { get; init; } = [];
         internal static JobsRead Failed(string why) => new([], [], null, [], [], [], why);
     }
 
@@ -208,7 +212,7 @@ internal sealed partial class DownloadsClient
             if (r.TryGetProperty("replaced", out var gone) && gone.ValueKind == JsonValueKind.Array)
                 replaced.UnionWith(gone.EnumerateArray().Select(g => g.GetString()));
             ClickNLoadProblem = Str(r, "clicknload");
-            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null);
+            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null) { Unpack = Words("unpack"), GoingOn = r.TryGetProperty("allowed", out var going) && going.ValueKind == JsonValueKind.Array ? [.. going.EnumerateArray().Select(g => g.GetString())] : [] };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
             || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return JobsRead.Failed(Reason(ex)); }
@@ -279,7 +283,7 @@ internal sealed partial class DownloadsClient
             if (i.ModuleNote.Length == 0 && known.Notes.TryGetValue(gid, out string note)) i = i with { ModuleNote = note };
             // What the service does not name the engine fetches by itself.
             if (known.Sources != null) i = i with { From = known.Sources.GetValueOrDefault(gid) ?? (i.From == null ? null : i.From with { TorBox = false }) };
-            list.Add(i);
+            list.Add(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i);
         }
         list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));
         return (list, error);
@@ -301,9 +305,13 @@ internal sealed partial class DownloadsClient
         return new(removed, [], [], removed ? null : "It is no longer waiting; look at the list again.");
     }
 
-    /// What web pages sent through Click'n'Load since the last look (DL-17).
+    /// What web pages sent through Click'n'Load and nobody has answered yet (DL-17).
     internal async Task<(string Id, string Package)[]> PendingAsync(CancellationToken cancel = default) =>
         (await CallLinksAsync("pathweft.pending", null, false, cancel)).EnumerateArray().Select(p => (Str(p, "id"), Str(p, "package"))).ToArray();
+
+    /// Nobody gets these requests of web pages; those that had been answered already are not in the reply.
+    internal async Task<string[]> DropPendingAsync(string[] ids, CancellationToken cancel = default) =>
+        [.. (await CallLinksAsync("pathweft.drop", new { ids }, true, cancel)).GetProperty("dropped").EnumerateArray().Select(g => g.GetString())];
 
     internal async Task<(bool Ok, string Message)> CheckTorBoxAsync(CancellationToken cancel = default)
     {
@@ -317,21 +325,33 @@ internal sealed partial class DownloadsClient
             h.GetProperty("up").GetBoolean(), h.GetProperty("stream").GetBoolean(), Str(h, "note"), ParseLong(h, "linksUsed"), ParseLong(h, "linksLimit"), ParseLong(h, "bytesUsed"), ParseLong(h, "bytesLimit")))];
 
     /// DL-34: Resume or Try again. A failed download asks its source for a new address and goes on with the file it has. The id it has from now on.
-    internal Task<string> ResumeAsync(string gid, CancellationToken cancel = default)
-    {
-        Blocks.UserChangesPause(gid);
-        return ResumeForBlockAsync(gid, cancel);
-    }
-
-    internal async Task<string> ResumeForBlockAsync(string gid, CancellationToken cancel = default) =>
+    internal async Task<string> ResumeAsync(string gid, CancellationToken cancel = default) =>
         Str(await CallLinksAsync("pathweft.resume", new { id = gid }, true, cancel), "id");
 
-    internal Task<JsonElement?> PauseForBlockAsync(string gid) => PauseJobAsync(gid, true, CancellationToken.None);
+    /// DL-32: it asks no more until its name is allowed; nothing is changed when a person paused or started it.
+    internal Task StopForNameAsync(string id) => CallLinksAsync("pathweft.jobPause", new { id, paused = true, block = true }, true, CancellationToken.None);
+
+    /// PROG-25: `downloads`: ids with the name each stands on. Those that go on by themselves now.
+    internal async Task<string[]> NameAllowedAsync(string domain, Dictionary<string, string> downloads, CancellationToken cancel = default) =>
+        [.. (await CallLinksAsync("pathweft.nameAllowed", new { domain, downloads }, true, cancel)).EnumerateArray().Select(g => g.GetString())];
+
+    /// DL-29: all notes about unpacking, for whoever reads the list.
+    internal Task TellUnpackNotesAsync(IReadOnlyDictionary<string, string> notes) => CallLinksAsync("pathweft.unpackNotes", new { notes }, false, CancellationToken.None);
+
+    /// DET-2: the last five minutes, from the service; it samples whether a page is open or not.
+    internal async Task<(DateTimeOffset Time, double? Down, double? Up)[]> SpeedsAsync(string id, CancellationToken cancel = default) =>
+        [.. (await CallLinksAsync("pathweft.speeds", new { id }, false, cancel)).EnumerateArray().Select(s => (DateTimeOffset.FromUnixTimeSeconds(s[0].GetInt64()), (double?)s[1].GetInt64(), (double?)s[2].GetInt64()))];
+
+    /// REM-6: a list of links like the one this download came from, and the folder it is in.
+    internal async Task<(string Id, string Folder)> AgainAsync(string id, bool torbox, CancellationToken cancel = default)
+    {
+        var r = await CallLinksAsync("pathweft.again", new { id, torbox }, false, cancel);
+        return (Str(r, "id"), Str(r, "folder"));
+    }
 
     /// Everything paused or failed. What could not be started, with its name.
     internal async Task<string[]> ResumeAllAsync(CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(null);
         return [.. (await CallLinksAsync("pathweft.resume", new { }, true, cancel)).GetProperty("errors").EnumerateArray().Select(e => e.GetString())];
     }
 

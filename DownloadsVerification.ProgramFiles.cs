@@ -49,7 +49,8 @@ internal static partial class DownloadsVerification
             """);
         int reviews = 0;
         DownloadChangeWindow shown = null;
-        DownloadChangeWindow.ShownForVerification = w => { reviews++; shown = w; return Task.CompletedTask; };
+        string[] rights = [];
+        DownloadChangeWindow.ShownForVerification = w => { (reviews, shown, rights) = (reviews + 1, w, [.. w.RightsForVerification]); return Task.CompletedTask; };
         try
         {
             // --- PROG-14, PROG-27: what is found, and nothing new for a request without the word ---
@@ -67,7 +68,7 @@ internal static partial class DownloadsVerification
             var never = await Ask(new { protocol = 1, request = "submit", full = true, program = Who(), key = "t-1", folder = staging, session, take = new[] { new { source, files = new[] { 2 } } }, review = "never" });
             var closed = await Ask(Take("t-1", session, (source, [2])));
             check(Of(never.Say, "state") == "needs_owner" && Of(closed.Say, "state") == "declined" && reviews == 1 && await Count() == before && shown.RowsForVerification.Any(r => r.StartsWith("May upload: ", StringComparison.Ordinal))
-                && shown.RowsForVerification.Any(r => r.EndsWith("b.bin", StringComparison.Ordinal)) && !shown.RowsForVerification.Any(r => r.EndsWith("a.bin", StringComparison.Ordinal)) && shown.RightsForVerification.SequenceEqual(["hidden"]),
+                && shown.RowsForVerification.Any(r => r.EndsWith("b.bin", StringComparison.Ordinal)) && !shown.RowsForVerification.Any(r => r.EndsWith("a.bin", StringComparison.Ordinal)) && rights.SequenceEqual(["hidden"]),
                 "PROG-15, PROG-23 the review names the chosen file and that it may upload; closed, nothing is added: " + string.Join(" | ", shown?.RowsForVerification ?? []));
             var none = await Ask(Take("t-1", session, (source, [])));
             var wrong = await Ask(Take("t-1", session, (source, [4])));

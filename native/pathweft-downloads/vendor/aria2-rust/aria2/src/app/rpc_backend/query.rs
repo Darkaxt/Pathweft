@@ -339,11 +339,13 @@ impl CoreRpcBackend {
     pub(super) async fn get_option(&self, gid: String) -> Result<BackendResult, BackendError> {
         let gid = self.parse_gid(&gid)?.to_hex_string();
         if let Some(group) = self.group_man.group_by_hex(&gid) {
-            let (snapshot, runtime) = {
+            let (snapshot, runtime, pending) = {
                 let group = group.recover();
-                (group.effective_option_snapshot(), group.runtime_options())
+                (group.effective_option_snapshot(), group.runtime_options(), group.pending_options())
             };
-            if let Some(options) = snapshot {
+            if let Some(mut options) = snapshot {
+                // Pathweft DL-26: what it starts again with counts already.
+                options.extend(pending);
                 return Ok(BackendResult::response(BackendResponse::Options(options)));
             }
             if !runtime.is_empty() {

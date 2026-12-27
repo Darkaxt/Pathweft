@@ -323,6 +323,7 @@ impl Book {
                 told["source"] = json!(p.source);
                 told["file"] = json!((i.file > 0).then_some(i.file));
                 told["torbox"] = json!(live.map(|l| l.torbox));
+                told["download"] = json!(text(&i.id));
             }
             told
         }).collect();

@@ -124,7 +124,8 @@ impl Links {
             let mirror = Mirror::of(&f).filter(|_| !through_torbox);
             // Of a page 0 says nothing, of a site that tells sizes exactly it is an empty file.
             let size = f.size.filter(|size| *size > 0 || mirror.as_ref().is_some_and(Mirror::tells_size)).map(|size| (size, f.size_precision));
-            if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
+            // Under a chosen name too: two downloads that write one file would damage it.
+            if let (Some(first), Some(name)) = (&mirror, f.file_name().map(|own| custom_out.clone().unwrap_or(own))) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
                 if let Some(id) = self.join(&there, &path_key(&dir, &name), size, all, None).await {
                     if !plan.by_program {

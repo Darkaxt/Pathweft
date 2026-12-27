@@ -162,9 +162,7 @@ impl super::RequestGroupMan {
 
             {
                 let mut g = group.recover_mut();
-                if was_restart_requested {
-                    g.apply_pending_options();
-                }
+                g.apply_pending_options();
                 if matches!(g.status(), DownloadStatus::Paused) {
                     if g.is_restart_requested() {
                         // C++ `releaseRuntimeResource()` clears the pause
@@ -173,6 +171,8 @@ impl super::RequestGroupMan {
                         // once a slot is available. `resume()` also clears the
                         // restart flag.
                         g.resume().ok();
+                        // Pathweft DL-48: it had its start already.
+                        self.start_permits.grant(gid);
                     }
                 } else {
                     // Orphan: no terminal status and no commands left.
