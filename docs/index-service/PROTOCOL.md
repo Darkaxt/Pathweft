@@ -256,7 +256,11 @@ Replies:
 - `archive_state`: `{"ok":true,"archives":[{"path":...,"state":"current","outcome":"complete","entries":N,"skipped":0,"indexed":...,"error":null}]}`
   for the archives directly in the folder.
   States: `pending`, `current`, `stale`, `online_only`, `unavailable`.
-- `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"paused":false,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
+- `archive_status`: `{"ok":true,"archives":{"scopes":[{"path":...,"archives":N,"pending":N,"current":N,"stale":N,"online_only":N,"unavailable":N,"entries":N,"paused":false,"reconciled":...,"error":null}],"outcomes":{"complete":N,"partial":N,"truncated":N,"names_encrypted":N,"unreadable":N},"store_bytes":N,"memory_bytes":N,"cache":{"listings":N,"bytes":N,"limit":67108864,"expiry_seconds":600},"waiting":N,"extensions":["zip","7z","rar","cbz","cb7","cbr"]}}`.
+  Searches read listings from disk. `cache` is what is held in memory: the
+  listings of folders and archives that searches were limited to, until nobody
+  searched them for `expiry_seconds`; `memory_bytes` is that plus the list of
+  archives, itself held only while archives are searched.
   `waiting` counts the archives `archive_next` would hand a worker of the same
   `version`, now or once due. Without `version` (up to 1.1.287) it leaves out
   those only a newer worker reads again.

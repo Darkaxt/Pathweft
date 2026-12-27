@@ -20,6 +20,8 @@
 //! stores whose keys are their indices (folder roots), and `compacted`
 //! rewrites the arena.
 
+pub mod image;
+
 use std::collections::HashMap;
 
 pub const NONE: u32 = u32::MAX;

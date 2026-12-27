@@ -3,12 +3,13 @@
 //!
 //! The service never opens an archive. Listings arrive in batches under a
 //! lease and are kept packed in SQLite; a committed listing replaces the
-//! previous one in one transaction and then in `Mem`, one more name store
-//! whose records are the entries (see `query::entry`).
+//! previous one in one transaction. For searching each has an image
+//! (`store::image`) in a file of its own (`blocks`). Queries read listings through connections of their own and
+//! keep only those of the branch they are limited to (`Mem`).
 //!
 //! Locks, in the order they are taken: `changes` (every change to published
-//! entries), `leases`, `conn`. A query holds `mem` and may take `conn`, so
-//! `mem` is only locked for writing while `conn` is free.
+//! entries), `leases`, `conn`, `mem`. A query holds `mem` and never waits for
+//! the others.
 
 use crate::content::{self, below, extension, fold, normalize, now, same, under};
 use crate::log::{info, warning};
@@ -16,8 +17,8 @@ use crate::config::FolderRoot;
 use crate::scan::Impersonation;
 use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::{wide, GetDriveTypeW, Handle, DRIVE_FIXED, DRIVE_REMOVABLE};
-use pathweft_index::protocol::{ArchiveCommit, ArchiveEntry, ArchiveSum, ContentScope, Stamp};
-use pathweft_index::query::{ArchiveDetail, ArchiveDetails};
+use pathweft_index::protocol::{ArchiveCommit, ArchiveEntry, ContentScope, Stamp};
+use pathweft_index::query::ArchiveInfo;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -27,11 +28,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
+mod blocks;
 mod entries;
 mod memory;
+mod search;
+mod times;
+mod upkeep;
 
-use entries::{check, hex, pack, unhex32, unpack, Item, Sum};
-use memory::{Mem, Place};
+use entries::{check, pack, Sum};
+use memory::{Cache, Mem, Place};
+use blocks::Blocks;
+use search::items;
+use times::{Times, Zone};
+use upkeep::image_at;
 
 const PENDING: i64 = 0;
 const CURRENT: i64 = 1;
@@ -86,7 +95,7 @@ CREATE INDEX IF NOT EXISTS archives_state ON archives(state);
 -- Entries, packed; `first` is the number of the first. A listing in progress has the negative archive id.
 CREATE TABLE IF NOT EXISTS rows(archive INT NOT NULL, first INT NOT NULL, data BLOB NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS rows_at ON rows(archive, first);
--- BLAKE2sp checksums (CRC32s are searched in memory).
+-- BLAKE2sp checksums (CRC32s are in the images, see `blocks`).
 CREATE TABLE IF NOT EXISTS blake(value BLOB NOT NULL, archive INT NOT NULL, entry INT NOT NULL);
 CREATE INDEX IF NOT EXISTS blake_value ON blake(value);
 CREATE INDEX IF NOT EXISTS blake_archive ON blake(archive);
@@ -155,6 +164,14 @@ struct Row {
     entries: u64,
 }
 
+/// What a reconcile changed, by archive id.
+struct Compared {
+    new: usize,
+    gone: Vec<i64>,
+    renamed: Vec<(i64, String)>,
+    places: Vec<(i64, Place)>,
+}
+
 /// An archive as the name index has it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -171,6 +188,13 @@ pub struct ArchiveStore {
     leases: Mutex<HashMap<i64, Lease>>,
     conn: Mutex<Connection>,
     mem: RwLock<Mem>,
+    cache: Arc<Mutex<Cache>>,
+    /// Listings and images a search could not read.
+    damaged: Mutex<HashSet<i64>>,
+    spoiled: Mutex<HashSet<i64>>,
+    images: Blocks,
+    zone: Mutex<Zone>,
+    times: Mutex<Arc<Times>>,
     file: Option<PathBuf>,
     loaded: AtomicBool,
 }
@@ -235,22 +259,31 @@ fn listed_at(size: i64, modified: i64) -> Option<Stamp> {
 impl ArchiveStore {
     /// `None`: in memory (tests).
     pub fn open(file: Option<&Path>) -> Result<ArchiveStore, String> {
-        let conn = match file {
+        let mut conn = match file {
             Some(f) => Connection::open(f),
             None => Connection::open_in_memory(),
         }
         .map_err(db)?;
         let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0)).map_err(db)?;
-        conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16000;").map_err(db)?;
+        conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4000;").map_err(db)?;
         conn.execute_batch(SCHEMA).map_err(db)?;
+        conn.execute_batch("DROP TABLE IF EXISTS image_names; DROP TABLE IF EXISTS image_entries; INSERT OR IGNORE INTO meta(key, value) VALUES('published', 0);").map_err(db)?;
+        let images = Blocks::open(&mut conn, file.and_then(Path::parent))?;
         // Listings of workers the service did not hear from again.
         conn.execute_batch("DELETE FROM rows WHERE archive < 0; DELETE FROM blake WHERE archive < 0;").map_err(db)?;
         conn.prepare("SELECT id, path, key, size, modified, state, cloud, paused, retry, outcome, lsize, lmodified, entries, skipped, error, indexed, version FROM archives LIMIT 1").map_err(db)?;
+        let cache = Arc::new(Mutex::new(Cache::new(memory::LIMIT)));
         Ok(ArchiveStore {
             changes: Mutex::new(()),
             leases: Mutex::new(HashMap::new()),
             conn: Mutex::new(conn),
-            mem: RwLock::new(Mem::new()),
+            mem: RwLock::new(Mem::new(cache.clone())),
+            cache,
+            damaged: Mutex::new(HashSet::new()),
+            spoiled: Mutex::new(HashSet::new()),
+            images,
+            zone: Mutex::new(Zone::system()),
+            times: Mutex::new(Arc::new(Times::new(Zone::system()))),
             file: file.map(Path::to_path_buf),
             loaded: AtomicBool::new(false),
         })
@@ -261,61 +294,59 @@ impl ArchiveStore {
     }
 
     fn change_mem(&self, f: impl FnOnce(&mut Mem)) {
-        let mut m = self.mem.write().unwrap_or_else(PoisonError::into_inner);
-        f(&mut m);
-        m.compact();
+        f(&mut self.mem.write().unwrap_or_else(PoisonError::into_inner));
     }
 
-    /// Whether every listing on disk is searchable yet: loaded, and matched
-    /// with the name index once.
+    /// `mem` with the list of archives, for a search in them.
+    pub fn searchable(&self) -> Result<RwLockReadGuard<'_, Mem>, String> {
+        self.follow_zone();
+        loop {
+            let m = self.mem();
+            *lock(&m.used) = Instant::now();
+            if m.list.is_some() {
+                return Ok(m);
+            }
+            drop(m);
+            let mut m = self.mem.write().unwrap_or_else(PoisonError::into_inner);
+            if m.list.is_none() {
+                m.list = Some(self.list()?);
+            }
+        }
+    }
+
+    /// After a change of the time zone, local times are converted anew.
+    fn follow_zone(&self) {
+        let zone = *lock(&self.zone);
+        let mut times = lock(&self.times);
+        if times.key != (zone.key)() {
+            *times = Arc::new(Times::new(zone));
+            lock(&self.cache).clear();
+        }
+    }
+
+    fn list(&self) -> Result<Vec<ArchiveInfo>, String> {
+        self.reading(|conn| {
+            let mut st = conn.prepare("SELECT id, path, lsize, lmodified, entries, image_bytes, image_at, image_names, image_entries, indexed FROM archives WHERE entries > 0 ORDER BY id").map_err(db)?;
+            let info = |r: &rusqlite::Row| {
+                let image = image_at(r, 6)?;
+                let bytes = if image.is_empty() { u64::MAX } else { r.get::<_, i64>(5)? as u64 };
+                Ok(ArchiveInfo { id: r.get(0)?, path: r.get(1)?, read: listed_at(r.get(2)?, r.get(3)?), entries: r.get(4)?, bytes, image })
+            };
+            let v = st.query_map([], info).map_err(db)?.collect::<Result<_, _>>().map_err(db)?;
+            Ok(v)
+        })
+    }
+
+    /// Whether every listing on disk is searchable yet: matched with the name
+    /// index once.
     pub fn loaded(&self) -> bool {
         self.loaded.load(Ordering::Relaxed)
     }
 
-    /// Fills `mem` from the database at start.
-    pub fn load(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
-        let _c = lock(&self.changes);
-        let t = Instant::now();
-        let all: Vec<(i64, String, Option<Stamp>)> = {
-            let conn = lock(&self.conn);
-            let mut st = conn.prepare("SELECT id, path, lsize, lmodified FROM archives WHERE entries > 0 ORDER BY id").map_err(db)?;
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, listed_at(r.get(2)?, r.get(3)?)))).map_err(db)?.collect::<Result<_, _>>().map_err(db)?;
-            v
-        };
-        let mut total = 0;
-        for (id, path, read) in &all {
-            if stopping() {
-                return Ok(());
-            }
-            let items = self.items(*id);
-            match items {
-                Ok(items) => {
-                    total += items.len();
-                    self.mem.write().unwrap_or_else(PoisonError::into_inner).insert(*id, path, *read, &items);
-                }
-                Err(e) => {
-                    warning!("{path}: {e}; it will be listed again");
-                    lock(&self.conn).execute("UPDATE archives SET outcome = NULL, entries = 0, state = ?2 WHERE id = ?1", params![id, PENDING]).map_err(db)?;
-                }
-            }
-        }
-        self.mem().store.write().unwrap().shrink();
-        if !all.is_empty() {
-            info!("archives: loaded {total} entries of {} archive(s) in {} ms", all.len(), t.elapsed().as_millis());
-        }
-        Ok(())
-    }
-
-    fn items(&self, id: i64) -> Result<Vec<Item>, String> {
-        let conn = lock(&self.conn);
-        let mut st = conn.prepare("SELECT data FROM rows WHERE archive = ?1 ORDER BY first").map_err(db)?;
-        let mut rows = st.query([id]).map_err(db)?;
-        let mut out = Vec::new();
-        while let Some(r) = rows.next().map_err(db)? {
-            let data = r.get_ref(0).map_err(db)?.as_blob().map_err(|e| format!("archive index: {e}"))?;
-            out.extend(unpack(data).ok_or("damaged entries in the archive index")?);
-        }
-        Ok(out)
+    /// Lets go of memory nobody needed lately.
+    pub fn expire(&self, now: Instant) {
+        self.change_mem(|m| m.expire(now));
+        let _ = lock(&self.conn).execute_batch("PRAGMA shrink_memory;");
     }
 
     // ------------------------------------------------------------ scopes
@@ -373,34 +404,23 @@ impl ArchiveStore {
     /// Removes a scope and everything known about its archives.
     pub fn scope_remove(&self, path: &str) -> Result<usize, String> {
         let _c = lock(&self.changes);
-        let gone: Vec<i64> = {
-            let mut conn = lock(&self.conn);
-            let scope = Self::scope_named(&conn, path)?;
-            let gone: Vec<i64> = Self::rows_below(&conn, &scope)?.into_iter().map(|r| r.id).collect();
-            let tx = conn.transaction().map_err(db)?;
-            for &id in &gone {
-                Self::purge(&tx, id)?;
-            }
+        let purge = |tx: &Transaction| {
+            let scope = Self::scope_named(tx, path)?;
+            let gone: Vec<i64> = Self::rows_below(tx, &scope)?.into_iter().map(|r| r.id).collect();
+            gone.iter().try_for_each(|&id| Self::purge(tx, id))?;
             tx.execute("DELETE FROM scopes WHERE path = ?1", [&scope]).map_err(db)?;
-            tx.commit().map_err(db)?;
-            gone
+            Ok(gone)
         };
-        self.forget(&gone);
+        let gone = self.publish(&mut lock(&self.conn), purge, |m, gone| gone.iter().for_each(|&id| m.forget(id)))?;
+        self.end_leases(&gone);
         Ok(gone.len())
     }
 
-    /// Drops leases and searchable entries of purged archives.
-    fn forget(&self, gone: &[i64]) {
-        if gone.is_empty() {
-            return;
+    /// Drops the leases on purged archives.
+    fn end_leases(&self, gone: &[i64]) {
+        if !gone.is_empty() {
+            lock(&self.leases).retain(|id, _| !gone.contains(id));
         }
-        lock(&self.leases).retain(|id, _| !gone.contains(id));
-        self.change_mem(|m| {
-            for &id in gone {
-                m.remove(id);
-                m.places.remove(&id);
-            }
-        });
     }
 
     fn purge(tx: &Transaction, id: i64) -> Result<(), String> {
@@ -410,6 +430,7 @@ impl ArchiveStore {
         Ok(())
     }
 
+    /// Drops the packed entries of a listing and its checksums.
     fn drop_rows(conn: &Connection, archive: i64) -> Result<(), String> {
         conn.prepare("DELETE FROM rows WHERE archive = ?1").and_then(|mut s| s.execute([archive])).map_err(db)?;
         conn.prepare("DELETE FROM blake WHERE archive = ?1").and_then(|mut s| s.execute([archive])).map_err(db)?;
@@ -452,22 +473,34 @@ impl ArchiveStore {
         let found = match found {
             Ok(f) => f,
             Err(reason) => {
-                let tx = conn.transaction().map_err(db)?;
-                for r in rows.iter().filter(|r| r.state != UNAVAILABLE) {
-                    tx.execute("UPDATE archives SET state = ?2 WHERE id = ?1", params![r.id, UNAVAILABLE]).map_err(db)?;
-                }
-                tx.execute("UPDATE scopes SET error = ?2 WHERE path = ?1", params![scope, reason]).map_err(db)?;
-                tx.commit().map_err(db)?;
-                drop(conn);
-                let mut m = self.mem.write().unwrap_or_else(PoisonError::into_inner);
-                for r in &rows {
-                    m.places.remove(&r.id);
-                }
-                return Ok(());
+                let lose = |tx: &Transaction| {
+                    for r in rows.iter().filter(|r| r.state != UNAVAILABLE) {
+                        tx.execute("UPDATE archives SET state = ?2 WHERE id = ?1", params![r.id, UNAVAILABLE]).map_err(db)?;
+                    }
+                    tx.execute("UPDATE scopes SET error = ?2 WHERE path = ?1", params![scope, reason]).map_err(db)?;
+                    Ok(())
+                };
+                return self.publish(&mut conn, lose, |m, ()| rows.iter().for_each(|r| _ = m.places.remove(&r.id)));
             }
         };
-        let paused: bool = conn.query_row("SELECT paused FROM scopes WHERE path = ?1", [scope], |r| r.get(0)).optional().map_err(db)?.unwrap_or(false);
-        let tx = conn.transaction().map_err(db)?;
+        let show = |m: &mut Mem, c: &Compared| {
+            c.gone.iter().for_each(|&id| m.forget(id));
+            c.renamed.iter().for_each(|(id, path)| m.rename(*id, path));
+            m.places.extend(c.places.iter().copied());
+        };
+        let c = self.publish(&mut conn, |tx| Self::compare(tx, scope, rows, found), show)?;
+        drop(conn);
+        if c.new > 0 || !c.gone.is_empty() || !c.renamed.is_empty() {
+            info!("archives {scope}: {} new, {} moved, {} removed", c.new, c.renamed.len(), c.gone.len());
+        }
+        self.end_leases(&c.gone);
+        Ok(())
+    }
+
+    /// Writes down what the name index `found` below `scope`, beside the `rows`
+    /// known there.
+    fn compare(tx: &Transaction, scope: &str, rows: Vec<Row>, found: Vec<Found>) -> Result<Compared, String> {
+        let paused: bool = tx.query_row("SELECT paused FROM scopes WHERE path = ?1", [scope], |r| r.get(0)).optional().map_err(db)?.unwrap_or(false);
         // Ids are never given out twice: a worker may still hold a lease.
         let kept: Option<i64> = tx.query_row("SELECT value FROM meta WHERE key = 'max_id'", [], |r| r.get(0)).optional().map_err(db)?;
         let top: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM archives", [], |r| r.get(0)).map_err(db)?;
@@ -525,7 +558,7 @@ impl ArchiveStore {
                 }
             });
             for r in old.values() {
-                Self::purge(&tx, r.id)?;
+                Self::purge(tx, r.id)?;
             }
             for (r, key, f) in moved {
                 update.execute(params![r.id, f.path, key, f.size as i64, f.modified as i64, state_of(Some(&r), f.size, f.modified, f.attrs), f.cloud]).map_err(db)?;
@@ -541,19 +574,7 @@ impl ArchiveStore {
         }
         tx.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('max_id', ?1)", [next_id - 1]).map_err(db)?;
         tx.execute("UPDATE scopes SET reconciled = ?2, error = NULL WHERE path = ?1", params![scope, now() as i64]).map_err(db)?;
-        tx.commit().map_err(db)?;
-        drop(conn);
-        if !new.is_empty() || !old.is_empty() || !renamed.is_empty() {
-            info!("archives {scope}: {} new, {} moved, {} removed", new.len(), renamed.len(), old.len());
-        }
-        self.forget(&old.values().map(|r| r.id).collect::<Vec<_>>());
-        self.change_mem(|m| {
-            for (id, path) in &renamed {
-                m.rename(*id, path);
-            }
-            m.places.extend(places);
-        });
-        Ok(())
+        Ok(Compared { new: new.len(), gone: old.values().map(|r| r.id).collect(), renamed, places })
     }
 
     // ------------------------------------------------------------ worker
@@ -668,50 +689,58 @@ impl ArchiveStore {
         };
         let error: Option<String> = c.error.as_ref().map(|e| e.chars().take(1000).collect());
         let _c = lock(&self.changes);
-        let (state, read) = {
-            let mut leases = lock(&self.leases);
-            let l = Self::leased(&mut leases, id, &c.lease)?;
-            let Some(b) = &l.listing else { return Err(format!("archive {id}: call archive_begin first")) };
-            if c.batches != b.seq || (empty && b.seq != 0) {
-                return Err(format!("archive {id}: {} batches were received; the commit names {} with the outcome {}", b.seq, c.batches, c.outcome));
-            }
-            // Read while it changed: no stamp it could match later.
-            let read = (b.read == c.after).then_some(b.read);
-            let mut conn = lock(&self.conn);
-            let tx = conn.transaction().map_err(db)?;
-            let state: Option<i64> = tx.query_row("SELECT state FROM archives WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db)?;
-            let Some(old) = state else { return Err(format!("archive {id} is unknown (removed from its scope?)")) };
-            let state = if c.outcome == "busy" {
-                tx.execute("UPDATE archives SET retry = ?2, error = ?3 WHERE id = ?1", params![id, (now() + BUSY_SECS * FILETIME_SEC) as i64, error]).map_err(db)?;
-                old
-            } else {
-                Self::drop_rows(&tx, id)?;
-                tx.execute("UPDATE rows SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
-                tx.execute("UPDATE blake SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
-                let state = match present {
-                    None if old == UNAVAILABLE => UNAVAILABLE,
-                    p if read.is_some() && p == read => CURRENT,
-                    _ => STALE,
-                };
-                let retry = if state == STALE { now() + STALE_SECS * FILETIME_SEC } else { 0 };
-                let at = read.map_or((-1, -1), |s| (s.size as i64, s.modified as i64));
-                tx.execute(
-                    "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11 WHERE id = ?1",
-                    params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, now() as i64, b.version, retry as i64],
-                )
-                .map_err(db)?;
-                state
-            };
-            tx.commit().map_err(db)?;
-            leases.remove(&id);
-            (state, read)
-        };
-        if c.outcome != "busy" {
-            let (path, items) = (self.path_of(id).unwrap_or_default(), self.items(id)?);
-            // Until `load` has run it may still bring this archive in itself,
-            // but it holds `changes` for that, so the result is the same.
-            self.change_mem(|m| m.insert(id, &path, read, &items));
+        let mut leases = lock(&self.leases);
+        let l = Self::leased(&mut leases, id, &c.lease)?;
+        let Some(b) = &l.listing else { return Err(format!("archive {id}: call archive_begin first")) };
+        if c.batches != b.seq || (empty && b.seq != 0) {
+            return Err(format!("archive {id}: {} batches were received; the commit names {} with the outcome {}", b.seq, c.batches, c.outcome));
         }
+        // Read while it changed: no stamp it could match later.
+        let read = (b.read == c.after).then_some(b.read);
+        let replace = |tx: &Transaction| {
+            let known: Option<(i64, String)> = tx.query_row("SELECT state, path FROM archives WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?;
+            let Some((old, path)) = known else { return Err(format!("archive {id} is unknown (removed from its scope?)")) };
+            if c.outcome == "busy" {
+                tx.execute("UPDATE archives SET retry = ?2, error = ?3 WHERE id = ?1", params![id, (now() + BUSY_SECS * FILETIME_SEC) as i64, error]).map_err(db)?;
+                return Ok((old, None));
+            }
+            Self::drop_rows(tx, id)?;
+            tx.execute("UPDATE rows SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
+            tx.execute("UPDATE blake SET archive = ?1 WHERE archive = -?1", [id]).map_err(db)?;
+            let state = match present {
+                None if old == UNAVAILABLE => UNAVAILABLE,
+                p if read.is_some() && p == read => CURRENT,
+                _ => STALE,
+            };
+            let indexed = now() as i64;
+            let retry = if state == STALE { now() + STALE_SECS * FILETIME_SEC } else { 0 };
+            let at = read.map_or((-1, -1), |s| (s.size as i64, s.modified as i64));
+            tx.execute(
+                "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11, image_at = 0 WHERE id = ?1",
+                params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, indexed, b.version, retry as i64],
+            )
+            .map_err(db)?;
+            let mut info = None;
+            if b.entries > 0 {
+                let (image, bytes) = self.put_image(tx, id, indexed, &items(tx, id, b.entries)?).unwrap_or_else(|e| {
+                    warning!("{e}");
+                    Default::default()
+                });
+                let bytes = if image.is_empty() { u64::MAX } else { bytes };
+                info = Some(ArchiveInfo { id, path, entries: b.entries as u32, bytes, image, read });
+            }
+            Ok((state, Some(info)))
+        };
+        let show = |m: &mut Mem, (_, listed): &(i64, Option<Option<ArchiveInfo>>)| {
+            if let Some(info) = listed {
+                m.listed(id, info.clone());
+                // What was found damaged is the listing this one replaces.
+                lock(&self.damaged).remove(&id);
+                lock(&self.spoiled).remove(&id);
+            }
+        };
+        let (state, _) = self.publish(&mut lock(&self.conn), replace, show)?;
+        leases.remove(&id);
         Ok(state_name(state))
     }
 
@@ -756,7 +785,11 @@ impl ArchiveStore {
 
     /// `waiting` counts what a worker of `version` is handed, now or once due.
     pub fn status(&self, version: u32) -> Result<Value, String> {
-        let memory = self.mem().memory_bytes();
+        let (cached, memory, held) = {
+            let m = self.mem();
+            let ((cached, all), held) = (m.memory_bytes(), lock(&self.cache).len());
+            (cached, all, held)
+        };
         let conn = lock(&self.conn);
         let mut scopes = Vec::new();
         for s in Self::scopes_in(&conn)? {
@@ -782,43 +815,8 @@ impl ArchiveStore {
                 bytes += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
             }
         }
-        Ok(json!({"scopes": scopes, "outcomes": outcomes, "store_bytes": bytes, "memory_bytes": memory, "waiting": waiting, "extensions": EXTENSIONS}))
-    }
-}
-
-impl ArchiveDetails for ArchiveStore {
-    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>> {
-        let mut out = vec![None; wanted.len()];
-        let mut order: Vec<usize> = (0..wanted.len()).collect();
-        order.sort_by_key(|&i| wanted[i]);
-        let conn = lock(&self.conn);
-        let Ok(mut read) = conn.prepare("SELECT first, data FROM rows WHERE archive = ?1 AND first <= ?2 ORDER BY first DESC LIMIT 1") else { return out };
-        // The row read last: hits of one archive share it.
-        let mut row: Option<(i64, u32, Vec<Item>)> = None;
-        for i in order {
-            let (id, n) = wanted[i];
-            if !row.as_ref().is_some_and(|(a, first, items)| *a == id && (*first..*first + items.len() as u32).contains(&n)) {
-                let found: rusqlite::Result<Option<(u32, Vec<u8>)>> = read.query_row(params![id, n], |r| Ok((r.get(0)?, r.get(1)?))).optional();
-                row = found.ok().flatten().and_then(|(first, data)| Some((id, first, unpack(&data)?)));
-            }
-            let Some((_, first, items)) = &row else { continue };
-            let Some(item) = n.checked_sub(*first).and_then(|k| items.get(k as usize)) else { continue };
-            let sum = match &item.sum {
-                Sum::None => None,
-                Sum::Crc(c) => Some(ArchiveSum { algo: "crc32".into(), value: format!("{c:08x}") }),
-                Sum::Blake(b) => Some(ArchiveSum { algo: "blake2sp".into(), value: hex(b) }),
-            };
-            out[i] = Some(ArchiveDetail { path: item.path.clone(), stored: item.stored.clone(), sum });
-        }
-        out
-    }
-
-    fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String> {
-        let v = unhex32(value).ok_or("blake2sp: needs 64 hexadecimal digits.")?;
-        let conn = lock(&self.conn);
-        let mut st = conn.prepare("SELECT archive, entry FROM blake WHERE value = ?1 AND archive > 0").map_err(db)?;
-        let v = st.query_map([&v[..]], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?.collect::<Result<_, _>>().map_err(db)?;
-        Ok(v)
+        bytes += self.images.len();
+        Ok(json!({"scopes": scopes, "outcomes": outcomes, "store_bytes": bytes, "memory_bytes": memory, "cache": {"listings": held, "bytes": cached, "limit": memory::LIMIT, "expiry_seconds": memory::EXPIRY.as_secs()}, "waiting": waiting, "extensions": EXTENSIONS}))
     }
 }
 
@@ -884,13 +882,10 @@ pub fn reconcile_all(svc: &Service, store: &ArchiveStore) {
     }
 }
 
-/// Loads the entries, then reconciles every minute and as soon as a store
-/// becomes ready.
+/// Reconciles every minute and as soon as a store becomes ready, then sees to
+/// missing images, damaged listings and memory nobody uses.
 pub fn run(svc: Arc<Service>) {
     let Some(store) = &svc.archives else { return };
-    if let Err(e) = store.load(|| svc.stopping()) {
-        warning!("{e}");
-    }
     let mut last: Option<Instant> = None;
     let mut seen: Vec<usize> = Vec::new();
     while !svc.stopping() {
@@ -898,10 +893,14 @@ pub fn run(svc: Arc<Service>) {
         let misplaced = last.is_none_or(|t| t.elapsed() >= MISPLACED) && store.mem().misplaced.swap(false, Ordering::Relaxed);
         if misplaced || last.is_none_or(|t| t.elapsed() >= RECONCILE) || ready.iter().any(|id| !seen.contains(id)) {
             reconcile_all(&svc, store);
-            if let Err(e) = store.clean() {
-                warning!("{e}");
-            }
             store.loaded.store(true, Ordering::Relaxed);
+            for done in [store.clean(), store.repair(), store.make_images(|| svc.stopping())] {
+                if let Err(e) = done {
+                    warning!("{e}");
+                }
+            }
+            store.expire(Instant::now());
+            pathweft_index::ffi::release_free_memory();
             last = Some(Instant::now());
         }
         seen = ready;

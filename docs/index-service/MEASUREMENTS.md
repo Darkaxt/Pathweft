@@ -182,3 +182,140 @@ report it in `updating_stores` and return nothing from it.
 - Everything hung after the churn test, so parity was not re-run on the final
   build, and Everything's idle latency comes from before the hang only.
 - One machine, one session, no repeated cold starts.
+
+## Names on disk instead of in memory (IS22, 2026-12-26)
+
+A prototype outside the service, on a copy of four NTFS volumes (12 million
+names) and of the archive index (5.5 million names with implied folders). Names
+are sorted by folder and cut into blocks of 4,096, each with the chain of folders
+above it, so a branch is a run of blocks and a block can be searched alone.
+Blocks are SQLite rows, compressed with LZ4: lowercase names, sizes, and
+everything else in separate columns. 8 threads, 50 results, median of 3 to 9
+runs. "First read": the file was dropped from Windows' cache before; "again": it
+was in that cache. "In memory" is the present search on the same data.
+
+| Search | In memory | Disk, again | Disk, first read |
+| --- | --- | --- | --- |
+| `readme` | 128 ms | 109 ms | 275 ms |
+| `*.dll` | 222 ms | 97 ms | 253 ms |
+| two characters | 163 ms | 114 ms | 243 ms |
+| common letter in a folder of 52,000 | 55 ms | 9 ms | 19 ms |
+| everything, largest first | 39 ms | 60 to 82 ms | 138 to 190 ms |
+| archives only, `readme` | 74 ms | 44 to 54 ms | 109 to 128 ms |
+| archives only, `*.dll` | 103 ms | 42 to 46 ms | 89 to 101 ms |
+
+- Private memory: 1,143 MB with the present stores, 7 to 13 MB with the
+  prototype. It has no cache, no recent changes and no service around it.
+- Totals are equal in every search, and the first 50 names (sizes for the last
+  sort) agree. For archives the prototype also counted the archives' own names;
+  without them the totals are equal.
+- On disk: 451 MB for the names (38 bytes each) plus 35 MB for the separate
+  sizes, 148 MB for the archives' names. Without compression 1,037 and 435 MB,
+  and slower. Blocks of 16,384 save 4 % and are written again at 2 to 2.5 times
+  the cost.
+- Searching the archive database as it is now, decoding every listing: 844 ms,
+  first read 1,008 ms.
+- Writing: from the volumes' journals, the blocks changed in each period. For
+  the two busy volumes, with folder totals: 358 and 611 MB an hour when saved
+  every minute, 115 and 145 every 10 minutes, 61 and 89 every 30; the quiet
+  volumes at most 2 MB every 10 minutes. The busy volumes' journals held less
+  than an hour, so this is a rough figure.
+- Reading all listings into memory took 25 s; the prototype needs no such step.
+- Memory that is neither names nor listings: each SQLite connection keeps up to
+  16 MB of cache (archives and contents: two), and comparing the archives with
+  the name index leaves 26 to 36 MB with the process after the first runs, not
+  growing further over 30. That is about 60 to 70 MB of the 104 MB seen in the
+  installed service; the rest is not explained yet.
+
+Not measured: searches in full paths and regular expressions, searches while
+changes are merged in, the database after weeks of rewriting, a slow disk.
+
+## Archive listings read on demand (IS23, 2026-12-26)
+
+This is the first build, with the images inside the database. The section after it
+measures the build that replaced it; its search times are the current ones.
+
+A private console instance of the release build, with the four local NTFS volumes
+(12 million names) and a copy of the archive index (69,000 listings), beside the
+installed release before it, which holds all listings in memory.
+
+| Private memory of the instance | MB |
+| --- | --- |
+| After loading, before any search in archives | 759 |
+| After 84 searches of everything, archives included | 819 |
+| Cache full (64 MB) | 865 to 877 |
+| Ten minutes after the last search | 769 |
+| Of that, names of files and folders (until IS24) | 752 |
+
+- What is neither names nor listings: about 18 MB, against about 104 MB in the
+  installed service. The changes: SQLite's page caches are emptied every minute,
+  and so is free memory the heap holds on to. Not separated: how much each saves,
+  and what folder roots and days of running add; the instance ran 25 minutes
+  without folder roots.
+- Making the search images of all 69,000 listings took 8.9 s in the background,
+  once. Before, every start read all listings into memory for 25 s. The archive
+  database grew to 684 MB, images included.
+- 14 searches, in archives only and with files, limited to the same volumes: the
+  totals are equal, except a search by size that includes files still being
+  written, whose size the installed service had read earlier. Hits with equal
+  names can come in another order: by archive now, by order of loading before.
+- Searching all archives: 63 to 235 ms, before 60 to 304 ms. Simple names take the
+  same time; what no name can rule out (sizes, dates, `!e`) takes 150 to 200 ms
+  instead of 60 to 75.
+- Searching whole drives, archives only: 97 to 327 ms, before 145 to 423 ms with
+  the two instances measured at the same time. With files 262 to 958 ms, before
+  235 to 1186 ms. (A first build kept what it read of branches larger than the
+  cache and took two to three times as long; it no longer does.)
+- Searching one folder, time in the service, four folders with 550 to 5,600
+  archives: 26 to 60 ms, before 77 to 105 ms; one with very many entries 111 to
+  141 ms, before 346 to 352 ms.
+
+## Search images in a file of their own (IS23, 2026-12-26)
+
+Made-up data, not a real index: 69,000 archives in one folder root with 5.8 million
+records (4.8 million entries and the folders they imply). Three private console
+instances with the same data, side by side: all listings in memory (1.1.287), the
+first build on demand, and this one. Time in the service in ms, archives only,
+median of 5 rounds, with other work running on the machine. Totals and pages were
+equal in all three.
+
+| Search | In memory | First build | This build |
+| --- | --- | --- | --- |
+| `readme` | 89 | 380 | 123 |
+| `ext:pdf` | 65 | 338 | 98 |
+| `report ext:pdf` | 89 | 340 | 110 |
+| `size:>100mb` | 35 | 377 | 95 |
+| `size:>20kb` | 50 | 387 | 97 |
+| `size:1..500` | 39 | 368 | 87 |
+| `dm:2024` | 41 | 359 | 86 |
+| `dm:2024-03-05` | 32 | 328 | 78 |
+| `!e` | 59 | 376 | 101 |
+| `!readme` | 110 | 422 | 112 |
+| (everything) | 57 | 379 | 91 |
+| `readme`, by size | 82 | 356 | 106 |
+| `*.png`, by date | 100 | 345 | 110 |
+| `regex:^a.*z$` | 169 | 383 | 164 |
+| `path:part00 readme` | 354 | 579 | 265 |
+| `crc32:` | 30 | 352 | 73 |
+
+- Three to five times as fast as the first build for most searches. Names and
+  extensions take 98 to 123 ms, in memory 65 to 100; the pattern and the path search
+  are faster than in memory; what no name can rule out (sizes, dates, checksums,
+  `!e`) takes 73 to 101 ms instead of 30 to 59.
+- What remains: a search of everything reads and unpacks about 256 MB of images,
+  and checks access to 69,000 archives, about 15 ms. Only holding the listings in
+  memory would remove it, about 370 to 490 MB private memory with this data.
+- Cause of the slow first build: SQLite took about 145 of 200 ms per thread when 16
+  threads read images from the database at once.
+- Not measured again: whole drives and the real index, which need administrator
+  rights. The real index took less time than this data in the first build.
+
+| Private memory, MB | In memory | First build | This build |
+| --- | --- | --- | --- |
+| Idle | 370 | 8.7 | 8.8 |
+| List of archives held | 485 | 34 | 26 |
+| After 48 searches of everything | 486 | 65 | 32 (peak 103) |
+| Cache full (64 MB) | 488 | 167 | 124 (peak 143) |
+
+On disk: 331 MB, 618 MB and 582 MB, of which the images file is 256 MB. Making all
+images took 12.6 s in the background, once.

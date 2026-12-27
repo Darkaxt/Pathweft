@@ -584,6 +584,11 @@ impl ContentStore {
             .collect())
     }
 
+    /// Empties the database's page cache; a search fills it again.
+    fn release_memory(&self) {
+        let _ = self.conn.lock().unwrap_or_else(PoisonError::into_inner).execute_batch("PRAGMA shrink_memory;");
+    }
+
     /// Drops chunks staged under leases that expired (a worker that stopped
     /// part way). Returns how many files' staged chunks were dropped.
     pub fn clean_staged(&self) -> Result<usize, String> {
@@ -895,6 +900,7 @@ pub fn run(svc: Arc<Service>) {
                 Ok(n) => info!("content: dropped the staged chunks of {n} file(s) whose lease expired"),
                 Err(e) => warning!("{e}"),
             }
+            c.release_memory();
         }
         let seen = ready_slots(&svc);
         let until = Instant::now() + RECONCILE;
