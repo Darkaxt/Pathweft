@@ -20,6 +20,7 @@ static class HangLog
     static volatile DispatcherOperation running;
     static bool asking, noted;
     static long asked, memory;
+    static Task writing = Task.CompletedTask; // one line after the other
 
     internal static string FilePath => Path.Combine(Settings.Dir, "hangs.log");
 
@@ -61,7 +62,15 @@ static class HangLog
         {
             lock (gate)
             {
-                if (noted) Append($"answers again after {(Now() - asked) / 1000.0:0.0} s  memory {memory} -> {PrivateMb()} MB");
+                long held = Now() - asked;
+                if (!noted && held >= SlowMs)
+                {
+                    // It ended before the next look: only the steps before it are known, not what the thread was running.
+                    memory = PrivateMb();
+                    Append($"not answering for {held / 1000.0:0.0} s  running: not seen, it ended before the next look  before: {Steps(Now())}  memory {memory} MB");
+                    noted = true;
+                }
+                if (noted) Append($"answers again after {held / 1000.0:0.0} s  memory {memory} -> {PrivateMb()} MB");
                 asking = noted = false;
             }
         });
@@ -89,7 +98,7 @@ static class HangLog
     static void Append(string text)
     {
         string line = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {text}  {Updater.Current}");
-        Task.Run(() =>
+        writing = writing.ContinueWith(_ =>
         {
             try
             {
@@ -102,7 +111,7 @@ static class HangLog
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only a record
-        });
+        }, TaskScheduler.Default);
     }
 
     [DllImport("kernel32.dll")]
