@@ -19,7 +19,7 @@ internal sealed partial class AmbientPage : Border
     internal sealed class LevelRow
     {
         internal Grid Root;
-        internal TextBlock Name;
+        internal TextBlock Name, Sign;
         internal TextBox Value;
         internal Button Mute;
         internal Slider Slider;
@@ -36,7 +36,8 @@ internal sealed partial class AmbientPage : Border
     readonly Func<AmbientClient> client;
     readonly Dictionary<string, LevelRow> rows = [];
     readonly Dictionary<string, (int Level, AmbientEndpoint At)> pending = []; // each for the light program that was shown when it was chosen
-    readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    static readonly TimeSpan Usual = TimeSpan.FromSeconds(1), Quick = TimeSpan.FromMilliseconds(100);
+    readonly DispatcherTimer poll = new() { Interval = Usual };
     readonly StackPanel lights = new(), switches = new();
     readonly Grid body = new() { HorizontalAlignment = HorizontalAlignment.Left };
     readonly DockPanel head = new() { MinHeight = 34 };
@@ -44,6 +45,7 @@ internal sealed partial class AmbientPage : Border
     readonly AmbientDraftBar bar = new(screen: false, asks: false);
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
+    readonly Button start = new() { Content = AmbientEnd.Start, HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     string sending, refused, unreachable, missing; // missing: why no light program answers
     bool filling, reading, readAgain;
     Task read = Task.CompletedTask;
@@ -60,6 +62,7 @@ internal sealed partial class AmbientPage : Border
     internal SwitchRow[] SwitchesForVerification => [lightsSwitch, screenSwitch, awakeSwitch];
     internal AmbientDraftBar BarForVerification => bar;
     internal string MessageForVerification => message.Visibility == Visibility.Visible ? message.Text : null;
+    internal Button StartForVerification => start;
     internal bool ControlsShownForVerification => body.Visibility == Visibility.Visible;
     internal bool QuietForVerification => busy == 0 && sending == null && pending.Count == 0;
 #endif
@@ -95,7 +98,10 @@ internal sealed partial class AmbientPage : Border
         body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
         body.Children.Add(levels); body.Children.Add(states);
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        start.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(start, AmbientEnd.Start);
+        start.Click += (_, _) => _ = TurnAsync(true);
+        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         // two cards side by side where there is room, one under the other in a narrow window
         scroll.SizeChanged += (_, e) =>
         {
@@ -175,10 +181,14 @@ internal sealed partial class AmbientPage : Border
         foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), GridLength.Auto }) row.Root.ColumnDefinitions.Add(new() { Width = width });
         row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto }); row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         row.Name.Margin = new(6, 0, 0, 2);
+        row.Sign = Icon("", 13);
+        row.Sign.Margin = new(6, 0, 0, 2);
+        row.Sign.Visibility = Visibility.Collapsed;
+        var named = new DockPanel { Children = { row.Sign, row.Name } };
         row.Slider.Margin = new(4, 0, 4, 0);
-        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(row.Name, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
+        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
-        foreach (var part in new UIElement[] { row.Mute, row.Name, row.Slider, row.Value }) row.Root.Children.Add(part);
+        foreach (var part in new UIElement[] { row.Mute, named, row.Slider, row.Value }) row.Root.Children.Add(part);
         row.Slider.ValueChanged += (_, e) =>
         {
             int level = (int)Math.Round(e.NewValue);
@@ -278,6 +288,8 @@ internal sealed partial class AmbientPage : Border
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!State.Settings.Yes("enabled", true)) menu.Items.Add(Item("Turn on", () => Run(c => c.SaveOutputAsync("enabled", true))));
         else AddPause(menu, "lighting", State.Screen.Lights);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item(AmbientEnd.End, () => _ = TurnAsync(false)));
         return menu;
     }
 
@@ -348,6 +360,17 @@ internal sealed partial class AmbientPage : Border
         await RefreshAsync();
     }
 
+    /// AMB-53: the end of the lights, and the beginning after it.
+    async Task TurnAsync(bool begin)
+    {
+        busy++; changes++;
+        start.IsEnabled = false;
+        try { await (begin ? AmbientEnd.StartAsync() : AmbientEnd.EndAsync()); refused = null; }
+        catch (InvalidOperationException error) { refused = error.Message; }
+        finally { busy--; changes++; start.IsEnabled = true; }
+        await RefreshAsync();
+    }
+
     /// One request at a time, each with the newest level of its light.
     async Task SendLevelsAsync()
     {
@@ -409,6 +432,8 @@ internal sealed partial class AmbientPage : Border
     void ShowState()
     {
         body.Visibility = State == null ? Visibility.Collapsed : Visibility.Visible;
+        start.Visibility = State == null && AmbientEnd.Is ? Visibility.Visible : Visibility.Collapsed;
+        poll.Interval = State?.Screen.Preview == true && tab == AmbientTab.Day ? Quick : Usual; // AMB-57: the numbers run with the day
         if (State != null)
         {
             SetLevel(AllLights, State.Levels.All);
@@ -418,6 +443,8 @@ internal sealed partial class AmbientPage : Border
             {
                 if (!rows.TryGetValue(light.Id, out var row)) lights.Children.Add((row = NewRow(light.Id, light.Name)).Root);
                 else if (row.Name.Text != light.Name) Named(row, light.Name);
+                var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id), null);
+                (row.Sign.Text, row.Sign.ToolTip, row.Sign.Visibility) = (glyph, kind, Visibility.Visible);
                 row.Root.Visibility = light.Online ? Visibility.Visible : Visibility.Collapsed;
                 SetLevel(light.Id, light.Level);
             }

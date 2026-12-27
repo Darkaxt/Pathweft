@@ -18,6 +18,13 @@ internal static class AmbientPlace
     internal static async Task<string> FolderAsync(AmbientState state)
         => state is { Own: true } ? AmbientEngine.Folder : Settings.Profile != null ? null : await Task.Run(() => AmbientClient.FindOpenRgb() is { } found && found.At == state?.At ? found.Folder : null);
 
+    /// A setting of Pathweft's own. One that cannot be written is said, and it stays as it was.
+    internal static void Keep(string key, bool on)
+    {
+        try { Thermals.ThermalsSettings.Set(key, on); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new InvalidOperationException("The Pathweft setting could not be written: " + error.Message, error); }
+    }
+
     /// What went wrong, or null.
     internal static string Open(string folder, string missing)
     {
@@ -32,6 +39,7 @@ internal static class AmbientPlace
     /// Why no light program answers: it is only just starting, what it tells of itself cannot be read or is of another version, or none runs.
     internal static string Missing()
     {
+        if (AmbientEnd.Is) return AmbientEnd.Said;
         if (Settings.Profile != null) return AmbientClient.NotRunning;
         if (Thermals.ThermalsSettings.Read().Ambient) return Say(Path.Combine(AmbientEngine.Folder, "lights-control.json"), "pathweft-lights") ?? AmbientClient.NotRunning;
         int session = Process.GetCurrentProcess().SessionId;

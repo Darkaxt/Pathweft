@@ -123,6 +123,12 @@ internal class AmbientMoveSteps
         }
     }
 
+    /// AMB-53: the process of the OpenRGB light program that runs, and the engine's end and beginning.
+    internal virtual int? Program() => Settings.Profile != null ? null : AmbientClient.FindOpenRgb()?.At.Pid;
+    internal virtual bool Elsewhere => AmbientEngine.IsElsewhere();
+    internal virtual Task EndEngineAsync() => Task.Run(AmbientEngine.End);
+    internal virtual Task EngineStartedAsync() => AmbientEngine.StartedAsync();
+
     /// The old program still runs and says which lights are there.
     internal virtual async Task<AmbientSame> SameAsync(AmbientOld old)
     {
@@ -160,7 +166,7 @@ internal static class AmbientMove
         catch (Exception error) when (Expected(error)) { return null; }
     });
 
-    static bool Expected(Exception error) => error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
+    internal static bool Expected(Exception error) => error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
 
     /// The task of the program that was there before, as long as there is one to go back to.
     internal static Task<AmbientTask> BeforeAsync() => Task.Run(() => ReadNote() is { } task && steps.HasTask(task) ? task : null);

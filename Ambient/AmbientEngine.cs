@@ -72,7 +72,7 @@ internal sealed class AmbientEngine : IDisposable
     /// The helper follows the setting. An engine that an earlier helper left running is ended too when the lights are off now.
     internal static void Use(bool on)
     {
-        if (Settings.Profile == null) turns.Use(on);
+        if (Settings.Profile == null) turns.Use(on && !AmbientEnd.Is); // AMB-53: ended ones wait for their start or the next sign-in
     }
 
     /// The helper ends; the engine goes on, and the next helper looks after it.

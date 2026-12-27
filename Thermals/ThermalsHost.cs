@@ -138,6 +138,8 @@ internal sealed class ThermalsHost : IDisposable
         {
             tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
             tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
+            tray.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left && settings.LightsTray) Route(MainWindow.LightsRequest); }; // AMB-54
+            Ambient.AmbientTray.Attach(tray, "Pathweft thermals");
             tray.Visible = LaunchesForVerificationOff;
         }
         else if (!want && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
@@ -339,6 +341,7 @@ internal sealed class ThermalsHost : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         Item("Details", ToggleFlyout);
         Item("Quick controls", () => QuickControlsWindow.Toggle(this)); // QUICK-01
+        Ambient.AmbientTray.AddTo(menu, () => Route(MainWindow.LightsRequest)); // AMB-54
         Item("Task Manager", OpenTaskManager);
         Item("Spike log", ShowSpikeLog).Enabled = File.Exists(SpikeLogPath);
         Item("Settings", () => Route(SettingsRequest));

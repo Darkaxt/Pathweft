@@ -116,7 +116,7 @@ internal sealed class AmbientDayTab : ScrollViewer
     {
         if (state?.Screen is not { } screen) return;
         dial.Show(screen.Told);
-        commands.Visibility = facts.Visibility = screen.Managed ? Visibility.Visible : Visibility.Collapsed;
+        commands.IsEnabled = screen.Managed; // seen, and of no use, while the warm screen is off
         offsets["temperature_offset"].Text = screen.TemperatureOffset == 0 ? "0 K" : screen.TemperatureOffset.ToString("+0;\u22120", CultureInfo.CurrentCulture) + " K";
         offsets["brightness_offset"].Text = screen.BrightnessOffset == 0 ? "0%" : (screen.BrightnessOffset * 100).ToString("+0;\u22120", CultureInfo.CurrentCulture) + "%";
         reset.IsEnabled = screen.Adjusted;

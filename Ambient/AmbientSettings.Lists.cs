@@ -470,6 +470,13 @@ internal sealed partial class AmbientSettings
 
     void BuildFiles()
     {
+        files.Children.Add(Heading("Notification area and window"));
+        foreach (var (key, label, hint) in new[]
+        {
+            (Thermals.ThermalsSettings.LightsLevelsKey, "Quick controls open with the levels of the lights", "Back leads to the tiles, Esc closes them"),
+            (Thermals.ThermalsSettings.LightsTrayKey, "A double click on Pathweft's icon opens the Lights page", null),
+            (Thermals.ThermalsSettings.LightsWindowKey, "The lights end with Pathweft's window", "Closing the window ends them, also when Pathweft stays in the notification area; opening it starts them"),
+        }) Own(key, label, hint);
         files.Children.Add(Heading("Files of the light program"));
         var line = Line("", Act("folder", "Open", "Open the folder of the settings", () => OpenFolder(null)), Act("folder_log", "Open the logs", "Open the folder of the logs", () => OpenFolder("logs")));
         line.Children.RemoveAt(line.Children.Count - 1);
@@ -478,6 +485,23 @@ internal sealed partial class AmbientSettings
         files.Children.Add(line);
         page.Children.Add(files);
         bindings.Add(("", s => _ = ShowFolderAsync(s)));
+    }
+
+    /// A setting of Pathweft's own, whichever light program runs.
+    void Own(string key, string label, string hint)
+    {
+        var box = new CheckBox { Content = label, ToolTip = hint, Margin = new(0, 4, 0, 6) };
+        Bind(key, box, label, _ =>
+        {
+            var now = Thermals.ThermalsSettings.Read();
+            box.IsChecked = key == Thermals.ThermalsSettings.LightsLevelsKey ? now.LightsLevels : key == Thermals.ThermalsSettings.LightsTrayKey ? now.LightsTray : now.LightsWindow;
+        });
+        box.Click += (_, _) =>
+        {
+            try { AmbientPlace.Keep(key, box.IsChecked == true); problem = null; ShowState(); }
+            catch (InvalidOperationException error) { Problem(error.Message); } // and the box shows what is stored
+        };
+        files.Children.Add(box);
     }
 
     async Task ShowFolderAsync(AmbientState state)

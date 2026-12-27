@@ -3,11 +3,11 @@ using FileExplorer.Ambient;
 
 namespace FileExplorer.Thermals;
 
-/// A slider among a tile's choices, 0 to 100.
-internal sealed record QuickControlLevel(string Id, string Label, int Value, Func<int, Task> SetAsync);
+/// A slider among a tile's choices, 0 to 100. Sign: a picture of the kind, and its name.
+internal sealed record QuickControlLevel(string Id, string Label, int Value, Func<int, Task> SetAsync, (string Glyph, string Kind)? Sign = null);
 
-/// A line with a time, or a date and a time, to type among a tile's choices.
-internal sealed record QuickControlTime(string Label, bool Selected, Func<DateTime, CancellationToken, Task> ApplyAsync);
+/// A line with a day and a time among a tile's choices. Start: what it begins with.
+internal sealed record QuickControlTime(string Label, bool Selected, DateTime Start, Func<DateTime, CancellationToken, Task> ApplyAsync);
 
 internal sealed partial class QuickControlsController
 {
@@ -15,7 +15,7 @@ internal sealed partial class QuickControlsController
     internal static TimeSpan AmbientPatience = TimeSpan.FromMilliseconds(500);
 
     AmbientState ambient;
-    bool ambientSilent;
+    bool ambientSilent, ambientEnded;
     Task ambientRead = Task.CompletedTask;
     int ambientChanges, ambientAsked; // a state asked for before a change must not be shown after it
     int litLevel = 100;
@@ -29,13 +29,13 @@ internal sealed partial class QuickControlsController
     async Task ReadAmbientAsync(int asked)
     {
         AmbientState state = null;
-        bool silent = false;
-        try { state = await AmbientClient.Shared.StateAsync(); }
+        bool silent = false, ended = false;
+        try { state = await AmbientClient.Shared.StateAsync(); ended = state == null && AmbientEnd.Is; }
         catch (InvalidOperationException) { silent = true; }
         if (asked != ambientChanges) return;
         ambientSilent = silent;
         if (silent) return; // it runs but did not answer: its tiles stay, unavailable
-        ambient = state;
+        (ambient, ambientEnded) = (state, ended);
         if (state?.Levels.All > 0) litLevel = (int)Math.Round(state.Levels.All);
     }
 
@@ -47,13 +47,26 @@ internal sealed partial class QuickControlsController
         finally { ambientChanges++; }
     }
 
+    /// AMB-53: the end, and the beginning after it.
+    async Task TurnAmbientAsync(bool start)
+    {
+        ambientChanges++;
+        try { await (start ? AmbientEnd.StartAsync() : AmbientEnd.EndAsync()); }
+        finally { ambientChanges++; }
+    }
+
     void AddAmbientTiles(List<QuickControlTile> all, QuickControlsSnapshot s)
     {
-        if (s.Ambient is not { } state) return;
+        if (s.Ambient is not { } state)
+        {
+            if (s.AmbientEnded) all.Add(new("ambient.lights", "\uEA80", "Ambient lights", "Ended", Available: true, Active: false, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ => TurnAmbientAsync(true), Choices: [new("start", AmbientEnd.Start, false, _ => TurnAmbientAsync(true))], Page: MainWindow.LightsRequest, Says: "Ended"));
+            return;
+        }
         var at = state.At;
         QuickControlChoice Choice(string id, string label, bool selected, Func<AmbientClient, Task> change) => new(id, label, selected, _ => ChangeAmbientAsync(at, change));
-        QuickControlLevel Level(string device, string label, double value)
-            => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(at, c => c.LevelAsync(device, level)));
+        QuickControlLevel Level(string device, string label, double value, (string, string)? sign = null)
+            => new(device ?? "", label, (int)Math.Round(Math.Clamp(value, 0, 100)), level => ChangeAmbientAsync(at, c => c.LevelAsync(device, level)), sign);
         // the times can also be chosen while it is off: they then count from now
         QuickControlChoice[] PauseChoices(string what, AmbientPause pause, bool on, Func<AmbientClient, Task> turnOn) =>
         [
@@ -67,9 +80,9 @@ internal sealed partial class QuickControlsController
                 ToggleAsync: _ => ChangeAmbientAsync(at, toggle), Choices: choices, Source: at, Page: MainWindow.LightsRequest, Says: says);
 
         all.Add(Tile("ambient.lights", "\uEA80", "Ambient lights", state.Levels.All > 0 || state.LightsSay != "On" ? state.LightsSay : "Level 0", state.Lit,
-            c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state))) with
+            c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state)).Append(new("end", AmbientEnd.End, false, _ => TurnAmbientAsync(false))).ToArray()) with
         {
-            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l => Level(l.Id, l.Name, l.Level))],
+            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l => Level(l.Id, l.Name, l.Level, AmbientDevicesTab.Sign(l, state.Device(l.Id), null)))],
         });
 
         var screen = state.Screen;
@@ -82,18 +95,20 @@ internal sealed partial class QuickControlsController
                 .. PauseChoices("screen", screen.Pause, warm, Warm)]));
 
         var awake = state.Awake;
-        all.Add(Tile("ambient.awake", "\uEC32", "Keep awake", awake.Say, awake.Mode != "off", c => c.AwakeAsync(awake.Mode == "off" ? "automatic" : "off"),
+        string error = string.IsNullOrEmpty(awake.Error) ? null : awake.Error; // it does not work as it says then
+        bool fits = awake.Mode is not ("automatic" or "off");
+        all.Add(Tile("ambient.awake", "\uEC32", "Keep awake", error ?? awake.Say, awake.Mode != "off", c => c.AwakeAsync(awake.Mode == "off" ? "automatic" : "off"),
             [
                 Choice("automatic", "Automatic, by maximised programs", awake.Mode == "automatic", c => c.AwakeAsync("automatic")),
                 Choice("always", "Always", awake.Mode == "indefinite", c => c.AwakeAsync("indefinite")),
                 .. awake.Intervals.Select(span => Choice("for." + span.Seconds, "For " + span.Label, awake.Mode == "interval" && awake.Seconds == span.Seconds, c => c.AwakeAsync("interval", span.Seconds))),
                 Choice("off", "Off", awake.Mode == "off", c => c.AwakeAsync("off")),
                 // automatic decides this itself, and off keeps nothing on
-                .. awake.Mode is "automatic" or "off" ? [] : new[] { Choice("display", "Keep the screen on too", awake.KeepDisplay, c => c.KeepDisplayAsync(!awake.KeepDisplay)) },
+                Choice("display", "Keep the screen on too", awake.KeepDisplay || awake.Mode == "automatic", c => c.KeepDisplayAsync(!awake.KeepDisplay)) with { Fixed = !fits },
             ]) with
         {
-            Says = state.AwakeSay,
-            Time = new("Until", awake.Mode == "expiration", (until, _) => ChangeAmbientAsync(at, c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
+            Says = error ?? state.AwakeSay,
+            Time = new("Until", awake.Mode == "expiration", AmbientWhen.Start(awake), (until, _) => ChangeAmbientAsync(at, c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()))),
         });
     }
 

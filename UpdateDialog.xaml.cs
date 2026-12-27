@@ -148,7 +148,7 @@ public partial class UpdateDialog : Window
             Status.Text = "This copy is portable: download the portable zip from the page that just opened and unpack it over this folder. Your settings in Data stay.";
             return;
         }
-        if(Owner is MainWindow current&&current.UpdateInstallationBlocker is { } blocker){Status.Text=blocker;return;}
+        if(Owner is MainWindow current&&(current.UpdateInstallationBlocker??current.LightsBlocker) is { } blocker){Status.Text=blocker;return;}
         UpdateButton.IsEnabled=false;
         string installer=null;bool handedOff=false;
         try
@@ -164,7 +164,7 @@ public partial class UpdateDialog : Window
             BeginDownload();
             var progress = new Progress<Updater.DownloadProgress>(ReportDownload);
             installer = await Updater.Download(chosen.Package, progress, cancel.Token);
-            if(Owner is MainWindow owner&&owner.UpdateInstallationBlocker is { } pending)
+            if(Owner is MainWindow owner&&(owner.UpdateInstallationBlocker??owner.LightsBlocker) is { } pending)
             {
                 Status.Text=pending;Progress.Visibility=Visibility.Collapsed;
                 RestoreButtons();return;

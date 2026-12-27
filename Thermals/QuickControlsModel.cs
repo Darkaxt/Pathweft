@@ -6,7 +6,8 @@ using System.Text.Json;
 
 namespace FileExplorer.Thermals;
 
-internal sealed record QuickControlChoice(string Id, string Label, bool Selected, Func<CancellationToken, Task> ApplyAsync);
+/// Fixed: shown as it is, and not to be chosen now.
+internal sealed record QuickControlChoice(string Id, string Label, bool Selected, Func<CancellationToken, Task> ApplyAsync, bool Fixed = false);
 
 internal sealed record QuickControlTile(
     string Id,
@@ -103,7 +104,8 @@ internal sealed record QuickControlsSnapshot(
     bool HasSpeakers = false,
     bool SpeakersMuted = false,
     Ambient.AmbientState Ambient = null,
-    bool AmbientSilent = false);
+    bool AmbientSilent = false,
+    bool AmbientEnded = false);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
 internal sealed partial class QuickControlsController
@@ -164,7 +166,7 @@ internal sealed partial class QuickControlsController
             return (hm, mm, hs, sm);
         }, cancel).ConfigureAwait(false);
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted, ambient, ambientSilent);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop, host?.RtssNotRunning == true, host?.RtssStatusText, hasMic, micMuted, hasSpk, spkMuted, ambient, ambientSilent, ambientEnded);
         return Current;
     }
 

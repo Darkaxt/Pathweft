@@ -141,7 +141,8 @@ internal sealed class AmbientSwitch : StackPanel
             if (await AmbientEngine.ThereAsync().ConfigureAwait(false) is not { Follow: var follow }) throw new InvalidOperationException("The light engine did not say which lights are there. Nothing was changed.");
             await AmbientOwner.TakeAsync(lamp => follow.Any(f => AmbientOwner.Same(lamp, f.Vendor, f.Kind)), follow.Length > 0, follow.Any(f => f.Kind == "keyboard")).ConfigureAwait(false);
         }
-        ThermalsSettings.Set(ThermalsSettings.AmbientKey, on);
+        AmbientPlace.Keep(ThermalsSettings.AmbientKey, on);
+        AmbientEnd.Forget(); // AMB-53
         if (Settings.Profile == null) // a test profile never registers the helper
             try
             {

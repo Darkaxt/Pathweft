@@ -103,6 +103,9 @@ internal sealed class AmbientWhen : StackPanel
         time.CaretIndex = Math.Min(at, time.Text.Length);
     }
 
+    /// Its calendar is open.
+    internal bool Choosing => calendar.IsOpen;
+
     /// Null, and why: it is no time, or one that is over.
     internal DateTime? Read(out string why)
     {

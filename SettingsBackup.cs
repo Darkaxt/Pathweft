@@ -153,6 +153,7 @@ internal static class SettingsBackup
 
     internal static void Start(MainWindow window, Dictionary<string, string> files)
     {
+        if (window.LightsBlocker is { } lights) throw new IOException(lights);
         if (window.UpdateInstallationBlocker is { } blocker) throw new IOException(blocker.Replace(" before installing the update", " first"));
         using var self = Process.GetCurrentProcess();
         string path = Path.Combine(Settings.Dir, "settings-restore-" + Guid.NewGuid().ToString("N") + ".json");

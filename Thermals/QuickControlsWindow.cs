@@ -33,6 +33,7 @@ internal sealed partial class QuickControlsWindow : Window
             try { await Task.WhenAny(shared.RefreshAsync(), Task.Delay(400)); }
             finally { opening = false; }
         }
+        shared.OpenWithLevels();
         shared.Render(); // the tiles as last read, on the page left, not a choice or edit view left open
         shared.Chrome.Show(at ?? (host?.Readout is { Visible: true } f ? new System.Drawing.Rectangle(f.Location, f.Size) : System.Drawing.Rectangle.Empty));
     }
@@ -90,6 +91,8 @@ internal sealed partial class QuickControlsWindow : Window
     internal object BodyForVerification => bodyHost.Content;
     internal bool BusyForVerification => busy;
     internal bool LevelsSentForVerification => levelsSending.IsCompleted;
+    internal void OpenWithLevelsForVerification() { OpenWithLevels(); Render(); }
+    internal AmbientWhen WhenForVerification => when;
     internal Slider BrightnessSliderForVerification => brightnessSlider;
     internal bool BrightnessVisibleForVerification => brightnessSection.Visibility == Visibility.Visible;
 #endif
@@ -110,7 +113,7 @@ internal sealed partial class QuickControlsWindow : Window
         // The header shows only inside a tile's choices and while editing.
         header = new DockPanel { Margin = new Thickness(12, 12, 16, 0), Visibility = Visibility.Collapsed };
         backButton = IconButton("\uE72B", "Back to quick controls");
-        backButton.Click += (_, _) => { activeChevronTileId = null; editMode = false; Render(); };
+        backButton.Click += (_, _) => { activeChevronTileId = null; editMode = direct = false; Render(); };
         DockPanel.SetDock(backButton, Dock.Left);
         header.Children.Add(backButton);
         pageButton = IconButton("\uE8A7", "Open the page in Pathweft", "Open the page in Pathweft");
@@ -215,13 +218,13 @@ internal sealed partial class QuickControlsWindow : Window
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { liveTimer.Start(); _ = RefreshAsync(); }
-            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = false; said = null; }
+            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = direct = false; said = null; }
         };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
             {
-                if (activeChevronTileId != null) { activeChevronTileId = null; Render(); }
+                if (activeChevronTileId != null && !direct) { activeChevronTileId = null; Render(); }
                 else if (editMode) { editMode = false; Render(); }
                 else Hide();
             }
@@ -307,7 +310,7 @@ internal sealed partial class QuickControlsWindow : Window
                 bodyHost.Content = BuildChoicesView(tile);
                 return;
             }
-            activeChevronTileId = null;
+            activeChevronTileId = null; direct = false;
             header.Visibility = Visibility.Collapsed;
         }
 
@@ -437,7 +440,8 @@ internal sealed partial class QuickControlsWindow : Window
     FrameworkElement BuildChoicesView(QuickControlTile tile)
     {
         var list = new StackPanel();
-        foreach (var level in tile.Levels ?? []) list.Children.Add(LevelRow(level));
+        when = null;
+        AddLevels(list, tile.Levels ?? []);
         foreach (var choice in tile.Choices ?? [])
         {
             var mark = Icon("\uE73E", 12);
@@ -454,6 +458,7 @@ internal sealed partial class QuickControlsWindow : Window
             row.SetResourceReference(StyleProperty, "Ghost");
             if (choice.Selected) row.SetResourceReference(BackgroundProperty, "Flyout.Tile");
             AutomationProperties.SetName(row, choice.Label);
+            row.IsEnabled = !choice.Fixed;
             var apply = choice.ApplyAsync;
             row.Click += (_, _) => _ = RunTileActionAsync(apply);
             list.Children.Add(row);
