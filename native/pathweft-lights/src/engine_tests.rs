@@ -1,13 +1,18 @@
 use super::*;
 use crate::{
-    capture::Preview,
+    capture::{Preview, Previews},
     config::read_map,
     levels::Ramp,
+    sample::Picture,
     source::{Desk, Host, Window},
 };
 use std::{
     io,
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{
+        atomic::AtomicBool,
+        mpsc::{Receiver, Sender},
+        Mutex,
+    },
 };
 
 pub(crate) const MAIN: Rect = Rect(0, 0, 3840, 1600);
@@ -62,7 +67,9 @@ pub(crate) struct FakeShot {
     look: Mutex<Look>,
     retired: AtomicBool,
     sets: Mutex<usize>,
-    previews: Mutex<(u64, f64)>,
+    previews: Previews,
+    /// The next preview says that it has begun, and waits until it may go on.
+    pub(crate) hold: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl FakeShot {
@@ -84,18 +91,18 @@ impl Shot for FakeShot {
         *self.sets.lock().unwrap() += 1;
         Ok(())
     }
-    fn preview(&self, _: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
+    fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
         let number = self.look().frames;
-        if number == 0 {
-            return Ok(None);
-        }
-        let mut stats = self.previews.lock().unwrap();
-        stats.0 += 1;
-        stats.1 = 1.25;
-        Ok(Some(Arc::new(Preview { number, png: b"picture".to_vec() })))
+        self.previews.get(blur, |_| {
+            if let Some((begun, go_on)) = self.hold.lock().unwrap().take() {
+                begun.send(()).unwrap();
+                let _ = go_on.recv_timeout(Duration::from_secs(20));
+            }
+            Ok((number > 0).then(|| (number, Some(Picture { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }))))
+        })
     }
     fn preview_stats(&self) -> (u64, f64) {
-        *self.previews.lock().unwrap()
+        self.previews.stats()
     }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         let first = self.look().colours.first().copied();

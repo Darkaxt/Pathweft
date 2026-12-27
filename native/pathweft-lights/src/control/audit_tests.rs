@@ -431,3 +431,85 @@ fn looking_anew_searches_lights_that_do_not_follow_too() {
     b.until("it is away", |b| b.see()["online"][1] == false);
     assert_eq!(b.ask(json!({"command": "recover"})).unwrap()["rescan"], true);
 }
+
+/// The state file, the log, a page and the change to a rest all come by the numbers of the previews.
+#[test]
+fn a_preview_that_takes_long_holds_up_nothing_else() {
+    let mut b = Bench::joined("audit-slow-preview");
+    let shot = b.world.lock().unwrap().shots.last().unwrap().clone();
+    let ((begun, has_begun), (go_on, may_go_on)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    *shot.hold.lock().unwrap() = Some((begun, may_go_on));
+    let now = Now { ms: clock::now(), at: Instant::now() };
+    let slow = b.house.answer(&json!({"command": "snapshot", "preview": true}), &mut b.engine, now).unwrap();
+    let page = std::thread::spawn(move || slow.finish().unwrap());
+    has_begun.recv_timeout(Duration::from_secs(10)).expect("the preview begins");
+
+    let status = b.scratch.0.join(state::STATUS_FILE);
+    std::fs::remove_file(&status).unwrap();
+    b.house.checkpoint = state::Checkpoint::new(&b.scratch.0);
+    b.house.health = Instant::now().checked_sub(state::HEALTH).unwrap();
+    b.step();
+    assert!(status.exists() && b.house.health.elapsed() < state::HEALTH, "the state is written and logged");
+    assert_eq!(b.see()["preview_encodes"], 0);
+    b.signals.locked.store(true, SeqCst);
+    b.step();
+    assert!(b.engine.rest().is_some() && !page.is_finished(), "all of it while the preview is still being made");
+
+    go_on.send(()).unwrap();
+    let answer = page.join().unwrap();
+    assert!(answer["preview_encodes"] == 1 && answer["preview_encode_ms"].as_f64().unwrap() > 0.0 && answer["preview_png"] != "");
+    assert_eq!(shot.preview_stats().0, 1);
+}
+
+#[test]
+fn a_test_without_a_page_cannot_be_kept_by_its_number() {
+    let mut b = Bench::joined("audit-unnumbered");
+    let test = b.ask(json!({"command": "calibrate", "client": 1})).unwrap()["test"].clone();
+    assert_eq!(b.ask(json!({"command": "keep_test", "test": test})).unwrap()["accepted"], false);
+    b.ask(json!({"command": "client_gone", "client": 1})).unwrap();
+    assert_eq!(b.see()["test_mode"], "none", "it still went with its connection");
+}
+
+#[test]
+fn a_rest_leaves_the_state_file_alone_and_only_commands_that_change_something_are_logged() {
+    let (scratch, strip) = (Scratch::new("audit-log"), Arc::default());
+    let path = scratch.0.join("audit.jsonl");
+    let mut b = open_with_log(&scratch, &desktop(), &strip, None, Arc::new(Log::new(path.clone()))).unwrap();
+    std::mem::forget(scratch);
+    b.until("ring joins", |b| b.heard("ring 90,80,70") == 1);
+    let logged = |event: &str| -> Vec<Value> {
+        let all = std::fs::read_to_string(&path).unwrap();
+        all.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).filter(|l| l["event"] == event).map(|l| l["data"].clone()).collect()
+    };
+
+    b.ask(json!({"command": "hardware", "action": "profile_save", "name": "one"})).unwrap();
+    let before = logged("control_action").len();
+    let load = |check: bool| json!({"command": "hardware", "action": "profile_load", "name": "one", "check": check});
+    b.ask(load(true)).unwrap();
+    b.ask(json!({"command": "network", "action": "find"})).unwrap();
+    b.see();
+    assert_eq!(logged("control_action").len(), before, "these only look");
+    b.ask(load(false)).unwrap();
+    let actions = logged("control_action");
+    assert_eq!((actions.len(), &actions[before]["action"]), (before + 1, &json!("profile_load")));
+
+    b.signals.locked.store(true, SeqCst);
+    let status = b.scratch.0.join(state::STATUS_FILE);
+    let healthy = |b: &mut Bench| {
+        b.house.checkpoint.forget_time();
+        b.house.health = Instant::now().checked_sub(state::HEALTH).unwrap();
+        b.step();
+    };
+    (0..3).for_each(|_| healthy(&mut b));
+    let (resting, health) = (std::fs::read(&status).unwrap(), logged("health").len());
+    assert!(String::from_utf8_lossy(&resting).contains("session-locked"));
+    std::fs::write(&status, b"as it was").unwrap();
+    (0..2).for_each(|_| healthy(&mut b));
+    assert_eq!((std::fs::read(&status).unwrap(), logged("health").len()), (b"as it was".to_vec(), health + 2), "the log goes on, the file has nothing new");
+    let state = b.house.status(&b.engine, Now { ms: clock::now(), at: Instant::now() });
+    let (revision, encodes) = (b.house.revision, b.engine.shot().map_or(0, |s| s.preview_stats().0));
+    b.house.checkpoint.maybe_write(&state, revision, encodes, Instant::now(), true, &b.house.log);
+    assert_eq!(std::fs::read(&status).unwrap(), b"as it was", "also when it is asked for once more at the end");
+    b.house.end(&mut b.engine);
+    assert_ne!(std::fs::read(&status).unwrap(), b"as it was", "the lights were let go of: that is new");
+}

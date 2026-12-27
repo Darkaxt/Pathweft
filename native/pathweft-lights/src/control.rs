@@ -761,8 +761,13 @@ impl House {
     fn answer(&mut self, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
         let name = request["command"].as_str().unwrap_or_default();
         let accepted = || json!({"accepted": true});
-        // asked for again and again, and nothing changes by it
-        let looks = matches!(name, "snapshot" | "grid" | "keep_test" | "client_gone") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
+        // nothing changes by it
+        let looks = match name {
+            "snapshot" | "grid" | "keep_test" | "client_gone" => true,
+            "hardware" => request["effect"].is_null() && request["action"].is_null() || request["action"] == "profile_load" && request["check"] == true,
+            "network" => request["action"] == "find",
+            _ => false,
+        };
         let done = match name {
             "snapshot" => self.snapshot(request, engine, now),
             "grid" if request["columns"].is_null() => Ok(Answer::Ready(json!({"keyboard": self.has_shared()}))),
@@ -840,7 +845,8 @@ impl House {
             "preview_standby" => self.begin_test(Test::Standby, request, engine, now),
             "calibrate" => self.begin_test(Test::Calibration, request, engine, now),
             "keep_test" => {
-                let present = self.is_test(&request["test"], engine);
+                // one without a page stays with its connection
+                let present = matches!(self.keeper, Keeper::Page(_)) && self.is_test(&request["test"], engine);
                 if present {
                     self.keeper = Keeper::Page(now.at);
                 }
@@ -898,7 +904,8 @@ impl House {
         self.log.write("lights_released", json!({"hanging": all.iter().filter(|r| !r.has_ended()).count()}));
         let now = Now { ms: clock::now(), at: Instant::now() };
         let status = self.status(engine, now);
-        self.checkpoint.maybe_write(&status, self.revision, 0, now.at, true, &self.log);
+        let preview_encodes = engine.shot().map_or(0, |s| s.preview_stats().0);
+        self.checkpoint.maybe_write(&status, self.revision, preview_encodes, now.at, true, &self.log);
     }
 }
 

@@ -18,6 +18,7 @@ use pathweft_lights::{
 };
 use serde_json::json;
 use std::{
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -63,14 +64,19 @@ fn elevated() -> bool {
     is_elevated().unwrap_or(true)
 }
 
-/// `--import <the old program's settings folder> <settings folder>`: AMB-31. Says how many lights were taken over and which
-/// effects were not, or why nothing was.
-fn take_over(from: &Path, to: &Path) -> ExitCode {
+/// `--import <the old program's settings folder> <settings folder> [light ...]`: AMB-31. Says how many lights were taken over and which
+/// effects were not, or why nothing was. The lights are those, by their old names, that are still the ones their effects were chosen for.
+/// `--import-check <the old program's settings folder> [light ...]` says the same and writes nothing.
+fn take_over(from: &Path, to: Option<&Path>, same: &[OsString]) -> ExitCode {
     if elevated() {
         let _ = io::Write::write_all(&mut io::stdout(), json!({"error": "the ambient lights never run as administrator"}).to_string().as_bytes());
         return ExitCode::from(5);
     }
-    let done = life::alone(to, &Names::of(""), || import::take_over(from, to, &network::Real));
+    let same: Vec<String> = same.iter().map(|name| name.to_string_lossy().into_owned()).collect();
+    let done = match to {
+        Some(to) => life::alone(to, &Names::of(""), || import::take_over(from, to, &same, &network::Real)),
+        None => Ok(Some(import::check(from, &same))),
+    };
     let (code, said) = match done {
         Ok(Some(Ok(taken))) => (ExitCode::SUCCESS, taken),
         Ok(None) => (ExitCode::from(3), json!({"error": "the ambient lights run already"})),
@@ -86,7 +92,8 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let folder = match &args[..] {
         [name, folder] if name == "--there" => return if there(Path::new(folder)) { ExitCode::SUCCESS } else { ExitCode::from(4) },
-        [name, from, to] if name == "--import" && Path::new(to).is_absolute() => return take_over(Path::new(from), Path::new(to)),
+        [name, from, to, same @ ..] if name == "--import" && Path::new(to).is_absolute() => return take_over(Path::new(from), Some(Path::new(to)), same),
+        [name, from, same @ ..] if name == "--import-check" => return take_over(Path::new(from), None, same),
         [name, folder] if name == "--folder" => PathBuf::from(folder),
         _ => return ExitCode::from(2),
     };

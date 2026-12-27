@@ -355,7 +355,7 @@ fn pictures_are_sent_once_and_the_grid_as_asked() {
     let mut b = Bench::joined("control-preview");
     let ask = |known: &Value| json!({"command": "snapshot", "preview": true, "preview_blur": 2, "preview_generation": known});
     let first = b.ask(ask(&json!(""))).unwrap();
-    assert_eq!((&first["preview_png"], &first["preview_blur"]), (&json!(base64(b"picture")), &json!(2.0)));
+    assert!(first["preview_png"].as_str().unwrap().starts_with(&base64(b"\x89PNG\r\n\x1a\n")[..10]) && first["preview_blur"] == 2.0);
     let second = b.ask(ask(&first["preview_generation"])).unwrap();
     assert_eq!((&second["preview_png"], &second["preview_generation"]), (&json!(""), &first["preview_generation"]));
     assert!(b.ask(json!({"command": "snapshot", "preview_blur": 11})).is_err());

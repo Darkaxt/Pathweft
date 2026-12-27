@@ -35,6 +35,21 @@ const WAYS: [&str; 6] = ["left", "right", "up", "down", "out", "in"];
 /// Its numbers for where the colours come from.
 const PER_LED: u64 = 1;
 const RANDOM: u64 = 3;
+/// The effects that the laptop's keyboard keeps in its own memory, where Pathweft reads them.
+const KEPT: [&str; 12] = [
+    "Screw Rainbow",
+    "Rainbow Wave",
+    "Color Change",
+    "Color Pulse",
+    "Color Wave",
+    "Smooth",
+    "Rain",
+    "Ripple",
+    "Audio Bounce Lighting",
+    "Audio Ripple Lighting",
+    "Static",
+    "Type Lighting",
+];
 
 /// It keeps them with red in the lowest byte.
 fn colours(of: &Value) -> Vec<Rgb> {
@@ -95,32 +110,44 @@ fn effect(kind: &str, mode: &Value, leds: usize) -> Option<Choice> {
 pub(super) struct Taken {
     /// To be stored, by our names.
     pub effects: Map<String, Value>,
-    /// Its names of the lights whose effect has no counterpart, and of these effects.
+    /// Its names of the lights whose effect is not taken over, and of these effects: it has no counterpart, or, with `other`, the light
+    /// it was chosen for is not there. Every one that is in the old file is either here, in `effects`, or in the keyboard's memory.
     pub left: Vec<Value>,
 }
 
-/// A light that showed an effect no longer follows the screen in `layout`, which has our names.
-pub(super) fn taken_over(of: &Value, names: &[(String, String)], layout: &mut [Value]) -> Taken {
+/// A light that showed an effect no longer follows the screen in `layout`, which has our names. `same`: the lights that are still those
+/// their effects were chosen for; only their old program can tell.
+pub(super) fn taken_over(of: &Value, names: &[(String, String)], same: &[String], layout: &mut [Value]) -> Taken {
     let mut all = Taken::default();
-    for (theirs, ours) in names {
-        let Some(one) = of.get(theirs).filter(|one| one["owner"] == "hardware") else { continue };
+    for (theirs, one) in of.as_object().into_iter().flatten().filter(|(_, one)| one["owner"] == "hardware") {
+        let modes = one["modes"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut left = |mode: &Value, other: bool| all.left.push(json!({"light": theirs, "effect": mode["name"].as_str().unwrap_or_default(), "other": other}));
+        if modes.is_empty() {
+            left(&Value::Null, false);
+        }
+        let Some((_, ours)) = names.iter().find(|(old, _)| old == theirs) else {
+            modes.iter().for_each(|mode| left(mode, false));
+            continue;
+        };
         let mut leds = 0;
         for light in layout.iter_mut().filter(|l| l["id"] == **ours) {
             light["enabled"] = json!(false);
             leds = map::count(light);
         }
         let kind = ours.split('-').next().unwrap_or(ours);
-        for mode in one["modes"].as_array().into_iter().flatten() {
-            let name = mode["name"].as_str().unwrap_or_default();
-            // the laptop's keyboard has its effects in its own memory, where Pathweft reads them; only this one is not there
-            if kind == "lenovo" && name != "Direct" {
+        for mode in modes {
+            let whole = mode["zone"].as_i64().unwrap_or(-1) < 0; // none of the lights we know has effects for a zone
+            if kind == "lenovo" {
+                // the engine shares this keyboard and gives it no effect
+                if !(whole && KEPT.iter().any(|kept| mode["name"] == **kept)) {
+                    left(mode, false);
+                }
                 continue;
             }
-            // one of a single zone; none of the lights we know has zones with effects
-            let choice = if mode["zone"].as_i64().unwrap_or(-1) < 0 { effect(kind, mode, leds) } else { None };
-            match choice {
+            match effect(kind, mode, leds).filter(|_| whole) {
+                Some(_) if !same.contains(theirs) => left(mode, true),
                 Some(choice) => _ = all.effects.insert(ours.clone(), chosen(&choice)),
-                None => all.left.push(json!({"light": theirs, "effect": name})),
+                None => left(mode, false),
             }
         }
     }
@@ -195,15 +222,40 @@ mod tests {
             "Legion": {"owner": "hardware", "modes": [{"zone": -1, "name": "Rain", "brightness": 4, "speed": 2, "color_mode": 2, "colors": [255]}]},
             "Strip": {"owner": "hardware", "modes": [{"zone": 0, "name": "Fire"}, {"zone": 1, "name": "Ice"}]},
         });
-        let all = taken_over(&old, &names, &mut layout);
+        let same = ["Logitech", "Keychron"].map(str::to_owned);
+        let all = taken_over(&old, &names, &same, &mut layout);
         assert_eq!(all.effects.keys().collect::<Vec<_>>(), ["logitech"]);
         assert_eq!((&all.effects["logitech"]["choice"]["id"], &all.effects["logitech"]["sent"]), (&json!("off"), &json!("no")));
-        let left = |light: &str, effect: &str| json!({"light": light, "effect": effect});
+        let left = |light: &str, effect: &str| json!({"light": light, "effect": effect, "other": false});
         assert_eq!(all.left, [left("Keychron", "New one"), left("Strip", "Fire"), left("Strip", "Ice")], "the keyboard's rain is in the keyboard");
         assert_eq!(layout.map(|l| l["enabled"].clone()), [false, true, false, false, false].map(|on| json!(on)));
 
-        let each = json!({"Legion": {"owner": "hardware", "modes": [{"zone": -1, "name": "Direct", "color_mode": 1, "led_colors": [255]}]}});
-        let all = taken_over(&each, &names, &mut []);
-        assert_eq!((all.effects.len(), all.left), (0, vec![left("Legion", "Direct")]));
+        // one of another light, or of one that is not there, is not given to this one
+        let all = taken_over(&old, &names, &[], &mut layout);
+        assert!(all.effects.is_empty());
+        assert_eq!(all.left[1], json!({"light": "Logitech", "effect": "Off", "other": true}));
+    }
+
+    #[test]
+    fn no_effect_is_lost_without_being_named() {
+        let names = [("Legion".to_owned(), "lenovo".to_owned()), ("Logitech".to_owned(), "logitech".to_owned())];
+        let left = |light: &str, effect: &str| json!({"light": light, "effect": effect, "other": false});
+        let each = |name: &str| json!({"Legion": {"owner": "hardware", "modes": [{"zone": -1, "name": name, "color_mode": 1, "led_colors": [255]}]}});
+        // with as many colours as the keyboard has places: the engine could not show it all the same
+        let mut layout = [json!({"id": "lenovo", "enabled": true, "regions": [[0, 0, 1, 1]]})];
+        for name in ["Direct", "A later one"] {
+            let all = taken_over(&each(name), &names, &["Legion".to_owned()], &mut layout);
+            assert_eq!((all.effects.len(), all.left), (0, vec![left("Legion", name)]));
+        }
+        assert!(KEPT.iter().all(|name| taken_over(&each(name), &names, &[], &mut layout).left.is_empty()));
+
+        let others = json!({
+            "Logitech": {"owner": "hardware", "modes": []},
+            "Secretlab": {"owner": "hardware"},
+            "native-1f": {"owner": "hardware", "modes": [{"zone": 0, "name": "Fire"}, {"zone": 1, "name": "Ice"}]},
+            "native-2f": {"owner": "ambience", "modes": [{"zone": -1, "name": "Rain"}]},
+        });
+        let all = taken_over(&others, &names, &[], &mut []);
+        assert_eq!((all.effects.len(), all.left), (0, vec![left("Logitech", ""), left("Secretlab", ""), left("native-1f", "Fire"), left("native-1f", "Ice")]));
     }
 }

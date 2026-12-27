@@ -10,8 +10,8 @@ What was found before the open rows were built. What became of each open row is 
 | C-150 | One JSON object a line; answer `id`, `ok`, `result` or `error` | OfficeControlServer.h:44-59 | Same (`pipe.rs`) | AMB-11 | **same** |
 | C-151 | A wrong token or more than 262144 bytes ends the connection | OfficeControlServer.h:43,49 | Same limit (`pipe.rs`, `MOST`) | AMB-11 | **same** |
 | C-152 | The record is removed at the end, unless it is another copy's | OfficeControlServer.h:66-77 | Same (`pipe.rs`, `Drop`) | AMB-11 | **same** |
-| C-153 | A test ends when the client that began it goes | OfficeControlServer.h:36-40,53 | Calibration and standby effect: a numbered test ends five seconds after the last `keep_test`; identify ends after two seconds (`control.rs`, `FORGOTTEN`) | AMB-29, AMB-40 | **same**: by a sign of life instead of the connection |
-| C-154 | Every command is written to the log | OfficeAmbience.cpp:896 | Same event `control_action`, with action and target (`control.rs`, `answer`) | AMB-34 | **differs**: reading commands are written too |
+| C-153 | A test ends when the client that began it goes | OfficeControlServer.h:36-40,53 | A numbered test of a page ends five seconds after the last `keep_test` (`control.rs`, `FORGOTTEN`). One without a number, and identify, should end with the connection, but a refused test of another connection took it over (`life.rs`) | AMB-29, AMB-40, AMB-50 | **differs**: after a refused test of another client it went on |
+| C-154 | Every command but `snapshot` is written to the log | OfficeAmbience.cpp:896 | Same event `control_action`, with action and target (`control.rs`, `answer`) | AMB-34 | **differs**: commands that only look, which the old program does not have, are written too |
 
 ## 14. Control interface: commands
 

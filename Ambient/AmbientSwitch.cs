@@ -13,14 +13,17 @@ namespace FileExplorer.Ambient;
 
 internal sealed class AmbientSwitch : StackPanel
 {
+    const string Over = "Change over from the OpenRGB light program", OverWithout = "Change over without these effects";
     const string Waits = "The OpenRGB light program runs. Pathweft's ambient lights begin when it ends.";
 
     readonly CheckBox box = new() { Content = "Ambient lights", Margin = new(0, 4, 0, 6), ToolTip = "Lights show the colours of the screen; the warm screen and keep awake come with them" };
     readonly TextBlock said = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed };
-    readonly Button over = Command("Change over from the OpenRGB light program"), back = Command("Back to the OpenRGB light program");
+    readonly Button over = Command(Over), back = Command("Back to the OpenRGB light program");
     readonly Action changed;
     AmbientOld old;
     AmbientTask before;
+    /// What will not be taken over, as it stands beside the button that agrees to it.
+    string without;
     bool busy;
     int asked;
 
@@ -68,10 +71,29 @@ internal sealed class AmbientSwitch : StackPanel
         return menu;
     }
 
+    /// What cannot be taken over is named first; the second click agrees to it. When it is no longer the same, it is named again.
     internal async Task OverAsync(bool import)
     {
-        string without = null;
-        if (await DoAsync(async () => without = await AmbientMove.OverAsync(old, import)) && without != null) Say(without);
+        string left = null, agreed = without;
+        bool ask = false;
+        bool done = await DoAsync(async () =>
+        {
+            AmbientSame same = null;
+            if (import)
+            {
+                (same, left) = await AmbientMove.CheckAsync(old);
+                if (ask = left != null && left != agreed) return;
+            }
+            left = await AmbientMove.OverAsync(old, same);
+        });
+        Without(done && ask ? left : null);
+        if (done && left != null) Say(ask ? $"These would not be taken over: {left}. Nothing has been changed yet." : $"Not taken over: {left}. Choose another under Lights.");
+    }
+
+    void Without(string what)
+    {
+        without = what;
+        over.Content = what == null ? Over : OverWithout;
     }
 
 #if DEBUG
@@ -95,6 +117,7 @@ internal sealed class AmbientSwitch : StackPanel
         box.IsChecked = on;
         Show(box, offered); Show(over, old != null); Show(back, before != null && old == null);
         Show(this, offered || old != null || before != null);
+        if (old == null && without != null) { Without(null); Show(said, false); } // that program ended meanwhile
         // both can be on when the other one was started by hand: the engine waits
         if (on && other) Say(Waits);
         else if (said.Text == Waits) Show(said, false);

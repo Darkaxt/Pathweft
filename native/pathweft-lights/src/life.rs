@@ -28,10 +28,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::Path,
     ptr::null,
-    sync::{
-        atomic::{AtomicUsize, Ordering::SeqCst},
-        Arc,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -247,17 +244,9 @@ fn go(
     let (show, claim) = (Box::new(move || page.set()), Box::new(move || keyboard.set()));
     let parts = control::Parts { signals: signals.clone(), log: log.clone(), store, screen, awake, outside, families: lights, network, folder: folder.to_owned(), error, show, claim };
     let (mut house, desk) = House::new(parts, &mut engine)?;
-    let tester = AtomicUsize::new(0); // who began the last test
     let handler: Handler = Arc::new(move |client, mut request| {
         if request.is_null() {
-            // this client has gone
-            if tester.load(SeqCst) != client {
-                return Ok(Value::Null);
-            }
-            request = json!({"command": "client_gone"});
-        }
-        if matches!(request["command"].as_str(), Some("identify" | "identify_all" | "calibrate" | "preview_standby")) {
-            tester.store(client, SeqCst);
+            request = json!({"command": "client_gone"}); // the house knows whether a test was this one's
         }
         if request.is_object() {
             request["client"] = json!(client);

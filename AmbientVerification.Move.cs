@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Windows;
 using FileExplorer.Ambient;
 using FileExplorer.Thermals;
@@ -34,7 +35,11 @@ public partial class MainWindow
         internal override Task ReturnedAsync() => !Ended && Answers ? System.Threading.Tasks.Task.CompletedTask : System.Threading.Tasks.Task.FromException(new InvalidOperationException(Ended ? "It did not start." : "It does not answer."));
         internal override Task EndAsync(int pid) { Do("end " + pid); Ended = true; return System.Threading.Tasks.Task.CompletedTask; }
         internal string Left;
-        internal override Task<string> ImportAsync(string from) { Do("import " + from); return System.Threading.Tasks.Task.FromResult(Left); }
+        internal JsonNode Lights = new JsonObject();
+        internal AmbientSame Same;
+        internal override Task<AmbientSame> SameAsync(AmbientOld old) => Fails == "same" ? System.Threading.Tasks.Task.FromException<AmbientSame>(new InvalidOperationException("Not now.")) : System.Threading.Tasks.Task.FromResult(AmbientSame.Parse(Lights));
+        internal override Task<string> ImportCheckAsync(string from, AmbientSame same) => System.Threading.Tasks.Task.FromResult(Left);
+        internal override Task<string> ImportAsync(string from, AmbientSame same) { Same = same; Do("import " + from); return System.Threading.Tasks.Task.FromResult(Left); }
         internal override bool HasSettings => Settled;
         internal override Task UseAsync(bool on)
         {
@@ -73,8 +78,13 @@ public partial class MainWindow
             "AMB-32 a task that was replaced under its name is another one; switched off it is the same");
         check(AmbientEngine.ImportError("""{"lights":4}""") == null && AmbientEngine.ImportError("""{"error":"a lamp does not answer"}""") == "A lamp does not answer." && AmbientEngine.ImportError("") != null && AmbientEngine.ImportError("{}") != null,
             "AMB-31 what the import says is read, and silence is no success");
-        check(AmbientEngine.ImportLeft("""{"lights":4,"left":[]}""") == null && AmbientEngine.ImportLeft("""{"lights":4,"left":[{"light":"A keyboard","effect":"Direct"}]}""") == "Not taken over: the effect Direct of A keyboard. Choose another under Lights.",
-            "AMB-51 an effect without a counterpart is named");
+        var lights = JsonNode.Parse("""{"hardware":{"devices":[{"id":"One","name":"A keyboard","identity":"a","selection":{"identity":"a"}},{"id":"Two","name":"A mouse","identity":"b","selection":{"identity":"c"}},{"id":"Three","name":"A strip","identity":"d","selection":{}}]}}""");
+        var known = AmbientSame.Parse(lights);
+        check(known.Ids.SequenceEqual(["One"]) && AmbientSame.Parse(null).Ids.Length == 0, "AMB-51 only a light that is still the one its effect was chosen for keeps it");
+        check(AmbientEngine.ImportLeft("""{"lights":4,"left":[]}""", known) == null
+            && AmbientEngine.ImportLeft("""{"lights":4,"left":[{"light":"One","effect":"Direct","other":false},{"light":"Two","effect":"Rain","other":true},{"light":"native-1f","effect":""},{"light":"Four","effect":"Ice","other":true}]}""", known)
+                == "the effect Direct of A keyboard, the effect Rain of A mouse (the light it was chosen for is not there), the effect of a light that is not there, the effect Ice of Four (the light it was chosen for is not there)",
+            "AMB-51 each effect that is not taken over is named, with the light");
 
         var steps = new MoveSteps();
         AmbientMove.UseForVerification(steps);
@@ -119,6 +129,27 @@ public partial class MainWindow
 
             RenderThemeCaptures(part, 560, 110, "settings-ambient-over");
             check(Whole(part.OverForVerification), "AMB-32 the caption of the change-over is shown whole");
+
+            string unread = await Failing("same");
+            check(unread == "" && !File.Exists(note) && part.SaidForVerification == "Not now.", "AMB-51 when the old program does not say which lights are there, nothing is changed");
+            async Task Click() { AmbientClick(part.OverForVerification); await AmbientUntil(() => part.IsEnabled); }
+            (steps.Lights, steps.Left) = (lights, "the effect Rain of A mouse");
+            await Click();
+            await part.OfferAsync(running);
+            check(steps.Take() == "" && !File.Exists(note) && !ThermalsSettings.Read().Ambient && part.SaidForVerification == "These would not be taken over: the effect Rain of A mouse. Nothing has been changed yet." && (string)part.OverForVerification.Content == "Change over without these effects",
+                "AMB-51 what cannot be taken over is named before anything is changed: " + part.SaidForVerification);
+            RenderThemeCaptures(part, 560, 140, "settings-ambient-over-without");
+            check(Whole(part.OverForVerification), "AMB-51 the caption that agrees to it is shown whole");
+            steps.Left = "the effect Ice of A strip";
+            await Click();
+            check(steps.Take() == "" && part.SaidForVerification?.Contains("Ice") == true, "AMB-51 when it is something else meanwhile, that is named first");
+            await Click();
+            string agreed = steps.Take();
+            check(agreed == "task off, end 7, import old, engine on" && steps.Same.Ids.SequenceEqual(["One"]) && part.SaidForVerification == "Not taken over: the effect Ice of A strip. Choose another under Lights.", "AMB-51 the second click changes over, and says once more what is missing: " + agreed);
+            (steps.Lights, steps.Left, steps.Ended) = (new JsonObject(), null, false);
+            ThermalsSettings.Set(ThermalsSettings.AmbientKey, false);
+            File.Delete(note);
+            await part.OfferAsync(running);
 
             AmbientClick(part.OverForVerification);
             bool moved = await AmbientUntil(() => part.IsEnabled && ThermalsSettings.Read().Ambient);

@@ -49,6 +49,11 @@ impl Checkpoint {
         self.last_check.is_none_or(|at| now.saturating_duration_since(at) >= CADENCE)
     }
 
+    #[cfg(test)]
+    pub(super) fn forget_time(&mut self) {
+        self.last_check = None;
+    }
+
     /// Writes the status snapshot when non-volatile state changed and at least 1 s elapsed (or `force` on shutdown).
     pub(super) fn maybe_write(&mut self, value: &Value, revision: u64, preview_encodes: u64, now: Instant, force: bool, log: &Log) {
         if !force && !self.is_due(now) {

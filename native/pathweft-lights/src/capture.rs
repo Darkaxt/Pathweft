@@ -70,7 +70,7 @@ pub trait Shot: Send + Sync {
     /// Other settings or another map for as many lights, used on the picture that is there.
     fn set(&self, settings: &Settings, regions: &[Region]) -> io::Result<()>;
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>>;
-    /// How many previews were encoded on this shot, and how long the last one took in ms.
+    /// How many previews were encoded on this shot, and how long the last one took in ms. Returns at once, as `look` does.
     fn preview_stats(&self) -> (u64, f64) {
         (0, 0.0)
     }
@@ -95,25 +95,48 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type Made = Option<(Option<u64>, Arc<Preview>)>;
-
+/// The last preview, with the blur it was made with, and what packing took. The thread of the lights asks for these numbers, so they
+/// have a lock of their own that nobody holds while a preview is made.
 #[derive(Default)]
-struct PreviewState {
-    made: Made,
-    encodes: u64,
-    encode_ms: f64,
+pub(crate) struct Previews {
+    made: Mutex<Option<(Option<u64>, Arc<Preview>)>>,
+    stats: Mutex<(u64, f64)>,
+}
+
+impl Previews {
+    /// Several pages that ask share one picture. `picture` is given the number of the one that is packed already, and says which there
+    /// is now, with the picture itself if that is another one.
+    pub(crate) fn get(&self, blur: Option<f64>, picture: impl FnOnce(Option<u64>) -> io::Result<Option<(u64, Option<Picture>)>>) -> io::Result<Option<Arc<Preview>>> {
+        let blur = blur.map(f64::to_bits);
+        let mut made = lock(&self.made);
+        let packed = made.as_ref().filter(|(with, _)| *with == blur).map(|(_, preview)| preview.clone());
+        let Some((number, picture)) = picture(packed.as_ref().map(|p| p.number))? else { return Ok(None) };
+        let Some(picture) = picture else { return Ok(packed) };
+        let began = Instant::now();
+        let preview = Arc::new(Preview { number, png: png(&picture)? });
+        let took = began.elapsed().as_secs_f64() * 1000.0;
+        *made = Some((blur, preview.clone()));
+        let mut stats = lock(&self.stats);
+        *stats = (stats.0 + 1, took);
+        Ok(Some(preview))
+    }
+
+    /// Never waits for a preview that is being made.
+    pub(crate) fn stats(&self) -> (u64, f64) {
+        *lock(&self.stats)
+    }
 }
 
 /// The sampler and what it has found.
 struct Core {
     sampler: Mutex<Sampler>,
     look: Mutex<Look>,
-    preview: Mutex<PreviewState>,
+    previews: Previews,
 }
 
 impl Core {
     fn new(sampler: Sampler) -> Self {
-        Self { sampler: Mutex::new(sampler), look: Mutex::default(), preview: Mutex::default() }
+        Self { sampler: Mutex::new(sampler), look: Mutex::default(), previews: Previews::default() }
     }
 
     fn publish(&self, sampler: &Sampler, began: Option<Instant>) {
@@ -143,29 +166,16 @@ impl Core {
         Ok(())
     }
 
-    /// Several pages that ask share one picture. It is packed after the sampler is free again.
+    /// It is packed after the sampler is free again.
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
-        let mut state = lock(&self.preview);
-        let mut sampler = lock(&self.sampler);
-        let which = (blur.map(f64::to_bits), sampler.passes);
-        if let Some((blur, preview)) = state.made.as_ref() {
-            if (*blur, preview.number) == which {
-                return Ok(Some(preview.clone()));
+        self.previews.get(blur, |packed| {
+            let mut sampler = lock(&self.sampler);
+            let number = sampler.passes;
+            if packed == Some(number) {
+                return Ok(Some((number, None)));
             }
-        }
-        let Some(picture) = sampler.preview(blur)? else { return Ok(None) };
-        drop(sampler);
-        let began = Instant::now();
-        let preview = Arc::new(Preview { number: which.1, png: png(&picture)? });
-        state.encodes += 1;
-        state.encode_ms = began.elapsed().as_secs_f64() * 1000.0;
-        state.made = Some((which.0, preview.clone()));
-        Ok(Some(preview))
-    }
-
-    fn preview_stats(&self) -> (u64, f64) {
-        let state = lock(&self.preview);
-        (state.encodes, state.encode_ms)
+            Ok(sampler.preview(blur)?.map(|picture| (number, Some(picture))))
+        })
     }
 }
 
@@ -216,7 +226,7 @@ impl Shot for Still {
         self.0.preview(blur)
     }
     fn preview_stats(&self) -> (u64, f64) {
-        self.0.preview_stats()
+        self.0.previews.stats()
     }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         lock(&self.0.sampler).grid(columns, rows)
@@ -255,7 +265,7 @@ impl Shot for Live {
         self.core.preview(blur)
     }
     fn preview_stats(&self) -> (u64, f64) {
-        self.core.preview_stats()
+        self.core.previews.stats()
     }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         lock(&self.core.sampler).grid(columns, rows)
