@@ -2,10 +2,12 @@
 //! the job stays in the list until the engine has it, has it paused or not as the user last wanted, and has saved it.
 
 use super::engine::{Flight, NOT_THE_FILE, done};
-use super::mirrors::{folder_and_name, site_name};
-use super::replacement::{Next, job_for, not_there};
+use super::mirrors::{folder_and_name, site_name, told};
+use super::replacement::{Next, OUTPUT, job_for, not_there};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key};
 use crate::rpc_client::CallError;
+use crate::resolver::text::same_size;
+use aria2_core::filesystem::control_file::ControlFile;
 use aria2_core::request::request_group::GroupId;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -46,6 +48,25 @@ impl Store {
 }
 
 impl Links {
+    /// DL-38: another file may have got a job's name since it came to the list, or its size was not known then (#598). One that has written
+    /// something itself keeps its name.
+    pub(super) async fn name_now(&self, job: &mut Job, source: &Source) {
+        let Some(size) = told((job.size, job.size_precision), source) else { return };
+        if job.unnamed || job.had > 0 || job.options.contains_key(OUTPUT) || !job.dir.join(&job.name).exists() {
+            return;
+        }
+        let there = self.everything().await.unwrap_or_default();
+        let mut taken = self.store().jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
+        loop {
+            let name = self.store().own_name(&there, &mut taken, &job.dir, &job.name, Some(size));
+            let begun = ControlFile::load(&ControlFile::control_path_for(&job.dir.join(&name))).await.ok().flatten().map_or(0, |c| c.total_length());
+            if begun == 0 || same_size((begun, None), size) {
+                job.name = name;
+                return;
+            }
+        }
+    }
+
     /// What the engine has of a download, None when it does not have it. One it does not know may still be on its way for `late`; an answer
     /// that does not come is asked for again.
     pub(super) async fn there(&self, gid: &str, late: Duration) -> Option<Value> {

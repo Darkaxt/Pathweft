@@ -24,6 +24,9 @@ pub(super) enum Next {
     BadPage(Option<usize>),
 }
 
+/// The engine's word for the file a download has claimed (DL-38). It goes on with that file, whatever other name it was given.
+pub(super) const OUTPUT: &str = "pathweft-output";
+
 /// While a page may still have the file's name, nothing is written over it and nothing goes on with it.
 const ANOTHER_NAME: [(&str, &str); 3] = [("continue", "false"), ("allow-overwrite", "false"), ("auto-file-renaming", "true")];
 
@@ -76,6 +79,7 @@ impl Row {
         }
         let file = self.dir.join(&self.name);
         if !self.name.is_empty() && file.exists() && !file.with_file_name(format!("{}.aria2", self.name)).exists() {
+            options.remove(OUTPUT);
             options.extend(ANOTHER_NAME.map(|(k, v)| (k.to_string(), json!(v))));
         }
         options
@@ -521,6 +525,7 @@ pub(super) fn job_for(id: String, mut h: Handed, had: u64, dir: &Path, name: &st
         }
         Next::Mirror(to) => Some(to),
         Next::BadPage(to) => {
+            options.remove(OUTPUT);
             for (key, value) in ANOTHER_NAME {
                 options.insert(key.into(), json!(value));
             }

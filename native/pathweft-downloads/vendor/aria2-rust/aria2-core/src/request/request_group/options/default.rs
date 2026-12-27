@@ -126,6 +126,7 @@ impl Default for DownloadOptions {
             use_head: false,
             no_want_digest_header: false,
             pathweft_encrypted: false,
+            pathweft_output: None,
             check_certificate: true,
             ca_certificate: None,
             certificate: None,

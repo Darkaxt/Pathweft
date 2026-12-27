@@ -76,6 +76,7 @@ pub const OWNED_OPTIONS: &[(&str, &str)] = &[
     ("metalink-file", "Applies to one download only"),
     ("torrent-file", "Applies to one download only"),
     ("pathweft-encrypted", "Set by Pathweft for a site's encrypted files"),
+    ("pathweft-output", "Set by the engine for each download"),
     // Parsed by the engine but not used at run time (DL-19)
     ("dscp", "Accepted by the engine but has no effect"),
     ("socket-recv-buffer-size", "Accepted by the engine but has no effect"),

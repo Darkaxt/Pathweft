@@ -454,6 +454,14 @@ impl crate::config::OptionRegistry {
             category: OptionCategory::HttpFtp,
             ..Default::default()
         });
+        self.register(OptionDef {
+            name: "pathweft-output".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "The file the download has claimed; the engine sets it".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
 
         // --- HTTP Authentication ---
         self.register(OptionDef {

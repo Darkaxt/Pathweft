@@ -61,6 +61,7 @@ impl OptionRegistry {
             | "content-disposition-default-utf8"
             | "use-head"
             | "pathweft-encrypted"
+            | "pathweft-output"
             | "no-want-digest-header"
             | "http-user"
             | "http-passwd"

@@ -336,6 +336,10 @@ pub struct HttpFtpArgs {
     )]
     pub pathweft_encrypted: Option<bool>,
 
+    /// The file the download has claimed; the engine sets it
+    #[arg(long = "pathweft-output", value_name = "PATH")]
+    pub pathweft_output: Option<String>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

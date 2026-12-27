@@ -72,7 +72,13 @@ fn command(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>
     command_named(address, options, session, Some("file.rar"))
 }
 
+/// With a `session` it is a download from before, and the file is its own (DL-38).
 fn command_named(address: &str, options: &DownloadOptions, session: Option<(u64, u64)>, name: Option<&str>) -> (DownloadCommand, Arc<RwLock<RequestGroup>>) {
+    let mut options = options.clone();
+    if session.is_some() && options.pathweft_output.is_none() {
+        options.pathweft_output = own(options.dir.as_deref().unwrap());
+    }
+    let options = &options;
     let group = RequestGroup::new(GroupId::new(1), vec![address.to_string()], options.clone());
     if let Some((reached, total)) = session {
         group.update_progress(reached);
@@ -81,6 +87,10 @@ fn command_named(address: &str, options: &DownloadOptions, session: Option<(u64,
     let group = Arc::new(RwLock::new(group));
     let command = DownloadCommand::new_with_group(group.clone(), address, options, None, name).unwrap();
     (command, group)
+}
+
+fn own(dir: impl AsRef<Path>) -> Option<String> {
+    Some(dir.as_ref().join("file.rar").to_string_lossy().into_owned())
 }
 
 async fn download(dir: &Path, address: &str, session: Option<(u64, u64)>) {
@@ -147,7 +157,7 @@ async fn a_mirror_with_no_checkpoint_starts_with_its_own_prefix() {
     let file = s.0.join("file.rar");
     std::fs::write(&file, b"xyz").unwrap();
     let (address, asked) = site().await;
-    let (mut command, _) = command(&address, &DownloadOptions { always_resume: false, ..options(&s.0) }, None);
+    let (mut command, _) = command(&address, &DownloadOptions { always_resume: false, pathweft_output: own(&s.0), ..options(&s.0) }, None);
     tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), FILE);
     assert_eq!(*asked.lock().unwrap(), [None]);
@@ -331,6 +341,65 @@ async fn a_name_from_the_answer_leaves_another_file_alone() {
         assert_eq!((std::fs::read(&file).unwrap().as_slice(), std::fs::read(s.0.join("file.1.rar")).unwrap().as_slice()), (b"abc".as_slice(), FILE), "{one_use} {begun}");
         assert_eq!(ControlFile::control_path_for(&file).exists(), begun);
     }
+}
+
+/// DL-38 (#598): the size came with the list, and what has the name typed for the file is of another one, or only seems to be this one.
+#[tokio::test]
+async fn a_typed_name_leaves_another_file_alone() {
+    ready();
+    // What is there, its checkpoint's total, whether the address is a mirror's.
+    for (there, begun, mirror) in [(&b"abc"[..], 0, false), (b"abc", 20, false), (b"abc", 0, true), (b"", 0, false), (b"longer than it", 0, true)] {
+        let s = Scratch::new(&format!("typed-{}-{begun}-{mirror}", there.len()));
+        let file = s.0.join("file.rar");
+        std::fs::write(&file, there).unwrap();
+        if begun > 0 {
+            let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), begun, 1).await.unwrap();
+            c.record_completed_prefix(3);
+            c.save().await.unwrap();
+        }
+        let (address, _) = site().await;
+        let (mut command, group) = command(&address, &DownloadOptions { use_head: true, always_resume: !mirror, ..options(&s.0) }, None);
+        // As from a list with sizes: nothing has come yet.
+        group.read().unwrap().set_total_length(8);
+        tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+        assert_eq!((std::fs::read(&file).unwrap().as_slice(), std::fs::read(s.0.join("file.1.rar")).unwrap().as_slice()), (there, FILE), "{} {begun} {mirror}", there.len());
+        assert_eq!(ControlFile::control_path_for(&file).exists(), begun > 0);
+        assert_eq!(group.read().unwrap().options().pathweft_output.as_deref(), Some(&*s.0.join("file.1.rar").to_string_lossy()));
+    }
+}
+
+/// DL-38 (#606): an answer that says the file is empty, and the name is another file's.
+#[tokio::test]
+async fn an_empty_file_leaves_another_file_alone() {
+    ready();
+    for one_use in [true, false] {
+        let s = Scratch::new(&format!("empty-{one_use}"));
+        let file = s.0.join("file.rar");
+        std::fs::write(&file, b"abc").unwrap();
+        let (address, _) = site_of(b"").await;
+        let (mut command, _) = command_named(&address, &DownloadOptions { use_head: !one_use, ..options(&s.0) }, None, None);
+        tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+        assert_eq!((std::fs::read(&file).unwrap().as_slice(), std::fs::read(s.0.join("file.1.rar")).unwrap().len()), (&b"abc"[..], 0), "{one_use}");
+    }
+}
+
+/// DL-38: after a restart only the name that was wanted is known, and that is another file's.
+#[tokio::test]
+async fn a_numbered_download_goes_on_with_its_own_number() {
+    ready();
+    let s = Scratch::new("own-number");
+    let (file, mine) = (s.0.join("file.rar"), s.0.join("file.1.rar"));
+    std::fs::write(&file, b"another").unwrap();
+    std::fs::write(&mine, b"abc").unwrap();
+    let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&mine), 8, 1).await.unwrap();
+    c.record_completed_prefix(3);
+    c.save().await.unwrap();
+    let (address, asked) = site().await;
+    let (mut command, _) = command(&address, &DownloadOptions { pathweft_output: Some(mine.to_string_lossy().into_owned()), ..options(&s.0) }, Some((3, 8)));
+    tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+    assert_eq!((std::fs::read(&file).unwrap().as_slice(), std::fs::read(&mine).unwrap().as_slice()), (&b"another"[..], FILE));
+    assert_eq!(*asked.lock().unwrap(), [Some(3)]);
+    assert!(!s.0.join("file.2.rar").exists());
 }
 
 /// DL-38 (#608): the rest comes in chunks, without a length of its own.

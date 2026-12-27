@@ -6,6 +6,7 @@ use crate::mega::tests::{AES_KEY, KIB, MASTER, base64, content, file_key, folder
 use crate::resolver::web::{Clients, Web};
 use crate::resolver::{Request, Session, Sessions, TorBoxScope};
 use crate::rpc_client::RpcClient;
+use aria2_core::filesystem::control_file::ControlFile;
 use crate::settings::Settings;
 use serde_json::{Map, json};
 use std::path::PathBuf;
@@ -564,6 +565,44 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     s.ended("complete", 2).await;
     let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
     assert!(has("film.bin", "CCCCdddd") && has("film (2).bin", "AAAAbbbb"), "two sizes are two files");
+    s.end().await;
+}
+
+/// DL-38 (#598): a typed name is another file's, and the size is only known once the limit is over; then one whose name was free when it was added.
+#[tokio::test]
+async fn a_typed_name_is_looked_at_again_when_it_starts() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let typed = |name: &str, start: &str| Plan { dir: Some(s.out.clone()), options: Map::from_iter([("out".to_string(), json!(name))]), start: start.into(), ..Default::default() };
+    let session = s.resolve(&file_link("CCCCdddd", &site.files["CCCCdddd"].key)).await;
+    s.links.add(session.take(&[0]), typed("mine.bin", "now")).await;
+    s.ended("complete", 1).await;
+    *site.limit.lock().unwrap() = Some((7200, "-17"));
+    let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
+    let job = s.links.add(session.take(&[0]), typed("mine.bin", "now")).await.jobs.remove(0);
+    *site.limit.lock().unwrap() = None;
+    s.links.resume(&job).await.unwrap();
+    s.ended("complete", 2).await;
+    let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
+    assert!(has("mine.bin", "CCCCdddd") && has("mine (2).bin", "AAAAbbbb"), "two sizes are two files");
+
+    // Whole, and begun for another size.
+    for (n, begun) in [(3, false), (4, true)] {
+        let name = format!("late{n}.bin");
+        let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
+        let job = s.links.add(session.take(&[0]), typed(&name, "paused")).await.jobs.remove(0);
+        std::fs::write(s.out.join(&name), b"another").unwrap();
+        let control = ControlFile::control_path_for(&s.out.join(&name));
+        if begun {
+            let mut c = ControlFile::open_or_create(&control, 20, 1).await.unwrap();
+            c.record_completed_prefix(7);
+            c.save().await.unwrap();
+        }
+        s.links.resume(&job).await.unwrap();
+        s.ended("complete", n).await;
+        assert!(std::fs::read(s.out.join(&name)).unwrap() == b"another" && control.exists() == begun, "{begun}");
+        assert!(has(&format!("late{n} (2).bin"), "AAAAbbbb"), "{begun}");
+    }
     s.end().await;
 }
 

@@ -485,7 +485,7 @@ impl Store {
 }
 
 /// The size of a file when somebody told it: the site of one with a key does so with its name or its address, also when it is 0.
-fn told(size: Size, source: &Source) -> Option<Size> {
+pub(super) fn told(size: Size, source: &Source) -> Option<Size> {
     (size.0 > 0 || keys::of(source).is_some()).then_some(size)
 }
 

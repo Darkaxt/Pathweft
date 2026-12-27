@@ -3,7 +3,7 @@
 
 use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
-use super::replacement::Next;
+use super::replacement::{Next, OUTPUT};
 use super::retry::{self, OUT_OF_REACH, Way, way};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
@@ -414,11 +414,13 @@ impl Links {
         if let Some(size) = direct.size.filter(|_| job.size == 0 && keys::of(source).is_some()) {
             job.size = size;
         }
+        self.name_now(&mut job, source).await;
         let mut still = false;
         let gid = super::replacement::engine_id();
         self.edit(&job_id, |j| {
             if !j.paused {
                 j.size = job.size;
+                j.name.clone_from(&job.name);
                 j.step = Step::Adding;
                 j.gid.clone_from(&gid);
                 still = true;
@@ -444,6 +446,10 @@ impl Links {
                 merge_plan_options(&mut o, &job.options, existing_headers, false);
             }
             keys::at_most(&mut o, &job.options, direct.connections);
+        }
+        // One of a version that did not write this down yet has got somewhere under its name.
+        if job.had > 0 && !job.unnamed && !o.contains_key(OUTPUT) {
+            o.insert(OUTPUT.into(), json!(job.dir.join(&job.name)));
         }
         o.insert("gid".into(), json!(gid));
         job.single_use = o.get("use-head").and_then(Value::as_str) == Some("false");

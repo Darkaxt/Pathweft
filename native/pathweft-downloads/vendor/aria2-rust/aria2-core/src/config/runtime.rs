@@ -314,6 +314,7 @@ pub const INITIAL_REQUEST_OPTIONS: &[&str] = &[
     "out",
     "parameterized-uri",
     "pathweft-encrypted",
+    "pathweft-output",
     "pause",
     "pause-metadata",
     "piece-length",

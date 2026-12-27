@@ -170,6 +170,13 @@ impl DownloadCommand {
         if let Some(size) = sized {
             total_length = size;
         }
+        // Pathweft DL-38: an answer can say that the file is empty. Should that be
+        // wrong, the download only gets a name of its own.
+        let empty = sized == Some(0)
+            || response_for_metadata.is_some_and(|response| {
+                response.status().is_success()
+                    && response.headers().get(reqwest::header::CONTENT_LENGTH).is_some_and(|v| v == "0")
+            });
 
         // `dry_run` is a metadata-only HTTP operation. The HEAD above checks
         // availability and discovers the size, but no range probe, output
@@ -288,6 +295,7 @@ impl DownloadCommand {
         }
 
         let original_path = self.output_path.clone();
+        let mut own = self.output_path_resolved;
         if options.remove_control_file {
             let control_path =
                 crate::filesystem::control_file::ControlFile::control_path_for(&original_path);
@@ -309,12 +317,11 @@ impl DownloadCommand {
                 .as_ref()
                 .is_some_and(|prepared| prepared.response.status().is_success());
         if !self.output_path_resolved {
-            // Pathweft DL-38: nobody could compare a name that came only now, so
-            // what has it already is taken for this download's only when it has
-            // its size.
-            let another_file = !self.output_name_explicit
-                && self.group.recover().completed_length() == 0
-                && is_another_file(&original_path, total_length, answered).await;
+            // Pathweft DL-38: a download that got anywhere before this was written
+            // down for it had the name it asks for.
+            let own_output = options.pathweft_output.as_deref().map(std::path::PathBuf::from).or_else(|| {
+                (self.group.recover().completed_length() > 0).then(|| original_path.clone())
+            });
             self.output_path = global_registry()
                 .resolve_with_policy(
                     &original_path,
@@ -323,12 +330,16 @@ impl DownloadCommand {
                         auto_file_renaming: options.auto_file_renaming,
                         continue_download: options.continue_download,
                         check_integrity: self.check_integrity,
-                        total_length: (total_length > 0).then_some(total_length),
-                        another_file,
+                        total_length: (total_length > 0 || empty).then_some(total_length),
+                        // What the address or its mirror cannot go on with is emptied.
+                        from_start: answered || !options.always_resume,
+                        own_output: own_output.clone(),
                     },
                 )
                 .await?;
+            own = own_output.is_some_and(|before| before == self.output_path);
             self.output_path_resolved = true;
+            self.group.recover_mut().set_own_output(Some(&self.output_path));
         } else {
             // A mirror failover re-enters this attempt with the same command.
             // Reclaim the already-resolved path instead of applying the
@@ -364,6 +375,8 @@ impl DownloadCommand {
         // cannot establish that the partial file belongs to this new mirror.
         let unverified_mirror = !options.always_resume
             && resume_state.existing_length > 0
+            // Pathweft DL-38: a whole file another download left is not emptied.
+            && (!resume_state.is_complete || own)
             && resume_state.control_file.as_ref().is_none_or(|kept| kept.total_length() == 0);
         if of_another_size || unverified_mirror {
             info!(total_length, "The existing file cannot be matched to this address, starting over");
@@ -719,19 +732,4 @@ pub(super) fn is_hls_playlist_uri(uri: &str) -> bool {
         matches!(url.scheme(), "http" | "https")
             && url.path().to_ascii_lowercase().ends_with(".m3u8")
     })
-}
-
-/// Whether the file with this name is not the one of `total` bytes (0: not
-/// known) that now begins. `replaced`: it would be emptied, not gone on with.
-async fn is_another_file(path: &std::path::Path, total: u64, replaced: bool) -> bool {
-    let len = tokio::fs::metadata(path).await.map_or(0, |file| file.len());
-    if len == 0 {
-        return false;
-    }
-    match ControlFile::load(&ControlFile::control_path_for(path)).await {
-        Ok(Some(begun)) => total > 0 && begun.total_length() > 0 && begun.total_length() != total,
-        Ok(None) if total > 0 => len != total,
-        Ok(None) => replaced,
-        Err(_) => false,
-    }
 }

@@ -68,6 +68,10 @@ impl DownloadCommand {
     }
 
     pub(super) async fn release_output_path(&self) {
+        if self.output_path_resolved && !self.output_path.exists() {
+            // Nothing was written: whatever gets the name now is not this download's.
+            self.group.recover_mut().set_own_output(None);
+        }
         global_registry().release(&self.output_path).await;
     }
 }

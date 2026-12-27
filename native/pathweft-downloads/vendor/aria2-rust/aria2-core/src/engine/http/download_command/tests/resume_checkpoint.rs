@@ -214,6 +214,7 @@ async fn unverified_206_restarts_once_from_zero_and_mismatched_one_use_returns_4
         use_head: true,
         split: Some(1),
         dir: Some(dir.path().to_string_lossy().into_owned()),
+        pathweft_output: Some(output.to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
     };
@@ -253,6 +254,7 @@ async fn unverified_206_restarts_once_from_zero_and_mismatched_one_use_returns_4
         use_head: false,
         split: Some(1),
         dir: Some(dir2.path().to_string_lossy().into_owned()),
+        pathweft_output: Some(output2.to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
     };
@@ -307,6 +309,7 @@ async fn one_use_416_with_saved_checkpoint_resets_progress_and_sends_one_request
         use_head: false,
         split: Some(1),
         dir: Some(dir.path().to_string_lossy().into_owned()),
+        pathweft_output: Some(output.to_string_lossy().into_owned()),
         force_sequential: true,
         ..DownloadOptions::default()
     };
