@@ -22,6 +22,13 @@ impl Routes {
     }
 }
 
+/// Only say what would be refused and where the files would go, or add them: into the folders that were told, if any were.
+#[derive(Debug, Clone)]
+pub enum Go {
+    Look,
+    Add(Option<Vec<PathBuf>>),
+}
+
 /// A link that was taken, with the numbers of its files when it is a torrent or a link list.
 #[derive(Debug, Clone)]
 pub struct Take {
@@ -109,8 +116,8 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
 }
 
 impl Links {
-    /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added; `check` ends there.
-    pub async fn submission_add(self: Arc<Self>, o: Order, mut takes: Vec<Take>, mut plan: Plan, routes: Routes, check: bool) -> Result<Value, String> {
+    /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added; a look ends there.
+    pub async fn submission_add(self: Arc<Self>, o: Order, mut takes: Vec<Take>, mut plan: Plan, routes: Routes, go: Go) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -141,10 +148,20 @@ impl Links {
         if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, plan.plain, routes, &engine)) {
             return Ok(refused(why, &message));
         }
-        if check {
-            return Ok(json!({}));
-        }
         let settings = self.settings();
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for t in &takes {
+            let dir = self.place(&plan, &settings, &t.found);
+            if !folders.contains(&dir) {
+                folders.push(dir);
+            }
+        }
+        // Contract 5: a rule or the download folder may have changed since the folders were shown.
+        match go {
+            Go::Look => return Ok(json!({ "folders": folders, "torbox": takes.iter().filter(|t| routes.through_torbox(&t.found)).map(|t| &t.source).collect::<Vec<_>>() })),
+            Go::Add(Some(told)) if told != folders => return Ok(refused("folder_changed", "The folders for these files have changed meanwhile; nothing was added.")),
+            Go::Add(_) => {}
+        }
         let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());
         let mut numbers = Vec::new();
         for (part, t) in takes.iter().enumerate() {
@@ -180,7 +197,7 @@ impl Links {
         let mut plain = Vec::new();
         // Files of one link that share its number.
         let mut rows: HashMap<usize, usize> = HashMap::new();
-        plan.torbox = routes.torbox;
+        (plan.torbox, plan.by_program) = (routes.torbox, true);
         for (part, t) in takes.into_iter().enumerate() {
             let through = routes.through_torbox(&t.found);
             if !through && matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_) | Kind::Magnet) {
@@ -200,6 +217,7 @@ impl Links {
         let each = |n: usize| (0..rows.get(&n).copied().unwrap_or(1)).map(move |k| n.saturating_add(k));
         let ids: Vec<_> = added.ids.iter().flat_map(|(n, id)| each(*n).map(move |n| (n, id.clone()))).collect();
         let errors: Vec<_> = added.errors.iter().flat_map(|(n, e, u)| each(*n).map(move |n| (n, e.clone(), *u))).collect();
+        self.programs.book().joined(&id, &added.joined);
         self.program_added(&id, &ids, &errors);
         self.after_change(&id).await
     }

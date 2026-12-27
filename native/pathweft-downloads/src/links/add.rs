@@ -28,6 +28,7 @@ pub struct Plan {
     pub start: String,
     /// Of a program: a magnet waits for the choice of its files as soon as they are known.
     pub choose: bool,
+    pub by_program: bool,
     /// Per link number, what a submission wants of the job it becomes in TorBox.
     pub asked: std::collections::HashMap<usize, Asked>,
 }
@@ -40,6 +41,8 @@ pub struct Added {
     pub ids: Vec<(usize, String)>,
     /// Link number, message, and whether it may have been added all the same.
     pub errors: Vec<(usize, String, bool)>,
+    /// Of a program: the links whose file was in the list already, added by the owner.
+    pub joined: Vec<usize>,
 }
 
 /// One file to add: its links' numbers, the first of them, and the others as mirrors.
@@ -124,6 +127,11 @@ impl Links {
             if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
                 if let Some(id) = self.join(&there, &path_key(&dir, &name), size, all, None).await {
+                    if !plan.by_program {
+                        self.programs.share(&id);
+                    } else if !self.programs.knows(&id) {
+                        out.joined.extend(&numbers);
+                    }
                     out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
                     if id.starts_with("job-") { out.jobs.push(id) } else { out.gids.push(id) }
                     continue;

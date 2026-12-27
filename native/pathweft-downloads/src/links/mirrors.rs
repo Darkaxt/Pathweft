@@ -623,6 +623,7 @@ impl Links {
                 Same::Job(i) => s.jobs[*i].id.clone(),
             };
             if let Some(from) = from {
+                let (ours, theirs) = (self.programs.knows(&from), self.programs.knows(&id));
                 // The addresses go over and the row goes in one step (#491): two rows of one file would both load it.
                 let change = |s: &mut Store| {
                     (first, failed, plain) = s.give(found, all, key, told, new);
@@ -635,6 +636,9 @@ impl Links {
                         (j.after, j.note) = (now() + 30, "The service could not write its files".into());
                     }
                     return Some(from);
+                }
+                if ours != theirs {
+                    self.programs.share(&id);
                 }
                 tracing::info!("A download has the file of another in the list and becomes its mirror");
             } else {

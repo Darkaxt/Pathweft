@@ -1,7 +1,7 @@
 //! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
 //! envelope, and Click'n'Load's port (DL-17).
 
-use crate::links::{Links, Order, Plan, Routes, Take, separate};
+use crate::links::{Go, Links, Order, Plan, Routes, Take, separate};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Session, Sessions, opened};
@@ -85,7 +85,7 @@ impl Api {
             "pathweft.programAdd" => {
                 let id = text("id").unwrap_or_default();
                 let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
-                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                let chosen = numbers(&p["links"]);
                 let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p, true)?);
                 // In a task of its own: a caller that goes away must not leave it half added.
                 let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
@@ -109,8 +109,7 @@ impl Api {
                     let Some(found) = session.by_source(source) else {
                         return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
                     };
-                    let files = t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect();
-                    takes.push(Take { source: source.into(), found, files });
+                    takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
                 }
                 let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
                 if p["torrents"] == "start" {
@@ -129,23 +128,25 @@ impl Api {
                 let routes = Routes { upload: p["upload"] == true, torbox };
                 // In a task of its own: a caller that goes away must not leave it half added.
                 let check = p["check"] == true;
-                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, check)).await.map_err(|e| e.to_string())??;
+                let go = if check { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
+                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, go)).await.map_err(|e| e.to_string())??;
                 if !check && r.get("refused").is_none() {
                     self.sessions.cancel(&id);
                 }
                 Ok(r)
             }
             "pathweft.programTake" => {
-                let takes: Vec<(String, Vec<usize>)> = p["take"].as_array().into_iter().flatten().map(|t| (t["source"].as_str().unwrap_or("").to_string(), t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect())).collect();
+                let takes: Vec<(String, Vec<usize>)> = p["take"].as_array().into_iter().flatten().map(|t| (t["source"].as_str().unwrap_or("").to_string(), numbers(&t["files"]))).collect();
                 self.links.program_take(&text("submission").ok_or("Missing submission")?, &takes).await
             }
+            "pathweft.programDownloads" => self.links.program_downloads(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"])).await,
+            "pathweft.programDeleted" => self.links.program_deleted(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"])).await,
             "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
                 Some(id) => self.links.program_status(&id).await,
                 None => Ok(json!({ "refused": "unknown_submission", "message": "Pathweft has no such submission." })),
             },
             _ => {
-                let files: Vec<usize> = p["files"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &files).await
+                self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &numbers(&p["files"])).await
             }
         }
     }
@@ -278,11 +279,12 @@ impl Api {
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
             "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
+            "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {
                 let gid = text("gid").ok_or("Missing gid")?;
                 Ok(json!({ "started": self.links.force_start(&gid).await? }))
             }
-            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
+            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programDownloads" | "pathweft.programDeleted" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;
@@ -326,6 +328,10 @@ const UNKNOWN: &str = "Unknown method";
 
 /// Who submits what (docs/DOWNLOADS-PROGRAMS.md).
 /// `folder`: it must name one; without it the download folder and its folders by type decide.
+fn numbers(list: &Value) -> Vec<usize> {
+    list.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect()
+}
+
 fn order(p: &Value, folder: bool) -> Result<Order, String> {
     let text = |name: &str| p[name].as_str().unwrap_or("").trim().to_string();
     let o = Order { program: text("program"), name: text("name"), key: text("key"), fingerprint: text("fingerprint"), folder: PathBuf::from(text("folder")) };

@@ -448,9 +448,14 @@ mod tests {
         let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
         let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
         let take = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
-        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), false).await.unwrap();
+        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), Go::Add(None)).await.unwrap();
         assert_eq!(none["refused"], "needs_upload");
-        let r = l.clone().submission_add(o, take(), plan, Routes { torbox: true, ..Default::default() }, false).await.unwrap();
+        let through = Routes { torbox: true, ..Default::default() };
+        let told = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Look).await.unwrap();
+        assert_eq!((&told["folders"], &told["torbox"]), (&json!([dir.clone()]), &json!(["s"])));
+        let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]))).await.unwrap();
+        assert_eq!((&other["refused"], l.store().jobs.len()), (&json!("folder_changed"), 0));
+        let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]))).await.unwrap();
         assert_eq!((&r["submission"]["state"], &r["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
         let mut job = l.store().jobs[0].clone();
         assert!(job.asked.as_ref().is_some_and(|a| !a.upload));

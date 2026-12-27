@@ -41,7 +41,7 @@ mod torbox;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;
 use mirrors::Mirrors;
-pub use programs::{Order, Routes, Take};
+pub use programs::{Go, Order, Routes, Take};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
 

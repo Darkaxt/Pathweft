@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 mod full;
 mod lists;
 mod routes;
-pub use full::{Routes, Take};
+mod touch;
+pub use full::{Go, Routes, Take};
 pub(super) use routes::Stands;
 
 const KEPT: usize = 1000;
@@ -64,6 +65,9 @@ struct Item {
     /// A file of a torrent that is a download of its own, as TorBox gives them.
     #[serde(default, skip_serializing_if = "no")]
     alone: bool,
+    /// The owner has this download too.
+    #[serde(default, skip_serializing_if = "no")]
+    shared: bool,
     /// Since when it is in no list.
     #[serde(skip)]
     missing: Option<Instant>,
@@ -165,6 +169,7 @@ impl Item {
             file: 0,
             place: String::new(),
             alone: false,
+            shared: false,
             missing: None,
         }
     }
@@ -210,6 +215,13 @@ impl Book {
         self.adding = Some(id.clone());
         self.moves.clear();
         id
+    }
+
+    /// These files joined a download the owner has.
+    fn joined(&mut self, id: &str, files: &[usize]) {
+        for i in self.submissions.iter_mut().filter(|s| s.id == id).flat_map(|s| s.items.iter_mut()).enumerate().filter(|(n, _)| files.contains(n)).map(|(_, i)| i) {
+            i.shared = true;
+        }
     }
 
     fn added(&mut self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
@@ -567,7 +579,7 @@ impl Links {
         if links.iter().any(|f| !matches!(f.kind, Kind::Direct | Kind::Host(_))) {
             return Ok(refused("not_supported", "Only http, https and ftp links to files are taken."));
         }
-        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), ..Default::default() };
+        let plan = Plan { dir: Some(o.folder.clone()), plain: true, start: "now".into(), by_program: true, ..Default::default() };
         let id = self.programs.book().begin(o, &files);
         if let Err(e) = self.programs.save() {
             let mut b = self.programs.book();
@@ -583,6 +595,7 @@ impl Links {
             (n, Some(f))
         });
         let added = self.add(numbered.collect(), plan).await;
+        self.programs.book().joined(&id, &added.joined);
         self.program_added(&id, &added.ids, &added.errors);
         self.after_change(&id).await
     }
