@@ -247,10 +247,14 @@ impl Service {
     }
 
     async fn resolve(&self, text: &str) -> Arc<Session> {
+        self.resolve_with(text, None).await
+    }
+
+    async fn resolve_with(&self, text: &str, password: Option<String>) -> Arc<Session> {
         let sessions = Sessions::default();
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
-        let request = Request { text: text.into(), files: Vec::new(), password: None, package: None, from_page: false, sites: Vec::new() };
+        let request = Request { text: text.into(), files: Vec::new(), password, package: None, from_page: false, sites: Vec::new() };
         let id = sessions.start(Arc::new(web), public, request, async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
         let session = sessions.get(&id).unwrap();
         until("the links are read", async || session.done().then_some(())).await;
@@ -377,9 +381,11 @@ async fn what_cannot_be_decrypted_says_why_and_is_not_complete() {
     let s = Service::start(&dir, &site, 4).await;
     let mut wrong = site.files["AAAAbbbb"].key;
     wrong[0] ^= 1;
-    for (link, why) in [(file_link("AAAAbbbb", &wrong), "The key in the link is wrong"), ("https://mega.nz/file/AAAAbbbb".into(), "The Mega link has no key; copy the whole link with the part after #")] {
+    for (link, why) in [(file_link("AAAAbbbb", &wrong), "The key in the link is wrong"), ("https://mega.nz/file/AAAAbbbb".into(), "The Mega link has no key")] {
         let session = s.resolve(&link).await;
-        assert_eq!(session.status()["packages"][0]["links"][0]["detail"], json!(why));
+        // The Add box shows its password field for these words.
+        let detail = session.status()["packages"][0]["links"][0]["detail"].as_str().unwrap().to_string();
+        assert!(detail.starts_with(why) && detail.contains("needs its password"), "{detail}");
         // Added all the same it fails before anything is downloaded.
         let job = s.add(&session, 1).await.remove(0);
         let note = until("it fails", async || s.links.store().jobs.iter().find(|j| j.id == job && j.step == Step::Failed).map(|j| j.note.clone())).await;
@@ -430,6 +436,27 @@ async fn a_transfer_limit_waits_by_itself() {
         let job = waits(seconds, why).await;
         assert!(s.links.remove(&job));
     }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn a_typed_key_opens_what_has_none_or_a_wrong_one() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let (plain, key) = (&site.files["AAAAbbbb"].plain, site.files["AAAAbbbb"].key);
+    let mut wrong = key;
+    wrong[0] ^= 1;
+    // Typed for all of them, it does not replace the key a link has.
+    let text = format!("https://mega.nz/file/AAAAbbbb {} {}", file_link("AAAAbbbb", &wrong), folder_link());
+    let session = s.resolve_with(&text, Some(base64(&key))).await;
+    let status = session.status();
+    let details: Vec<_> = status["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l["detail"].as_str().unwrap_or("").to_string()).collect();
+    assert!(details.iter().all(|d| !d.contains("password") && !d.contains("wrong")), "{status}");
+    let session = s.resolve_with("https://mega.nz/file/AAAAbbbb", Some(base64(&key))).await;
+    s.add(&session, 1).await;
+    let rows = s.ended("complete", 1).await;
+    let name = rows[0]["files"][0]["path"].as_str().unwrap().to_string();
+    assert!(std::fs::read(name).unwrap() == *plain);
     s.end().await;
 }
 

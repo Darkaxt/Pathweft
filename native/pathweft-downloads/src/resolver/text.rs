@@ -13,7 +13,7 @@ fn rx(p: &str) -> Regex {
     Regex::new(p).expect("valid pattern")
 }
 
-static PLAIN: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)(?:https?|ftp|sftp)://[^\s<>"'`\\|{}^]+|magnet:\?[^\s<>"'`\\]+"#));
+static PLAIN: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)(?:https?|ftp|sftp)://[^\s<>"'`\\|{}^]+|magnet:\?[^\s<>"'`\\]+|\b(?:mega:/*(?:#|f?enc\d*\?|(?:file|folder|embed)/)|chrome://mega/content/secure\.html#)[^\s<>"'`\\|{}^]+"#));
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"(?is)\b(?:href|src|action|data-[\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))"#));
 static BASE: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?is)<\s*base\b[^>]*?\bhref\s*=\s*["']?([^"'\s>]+)"#));
@@ -99,7 +99,8 @@ impl Links {
             if !magnet_too || !link.to_ascii_lowercase().contains("xt=urn:") { return; }
             link.to_string()
         } else {
-            let Ok(mut u) = Url::parse(link) else { return };
+            let web = crate::mega::link::web_form(link);
+            let Ok(mut u) = Url::parse(web.as_deref().unwrap_or(link)) else { return };
             if !matches!(u.scheme(), "http" | "https" | "ftp" | "sftp") || u.host_str().is_none_or(|h| h.is_empty()) { return; }
             if u.fragment() == Some("") { u.set_fragment(None); }
             u.to_string()

@@ -37,42 +37,124 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NoKey => "The Mega link has no key; copy the whole link with the part after #",
+            Self::NoKey => "The Mega link has no key",
             Self::KeyLength => "The key in the Mega link is incomplete or damaged",
             Self::Id => "The Mega link is incomplete or damaged",
         })
     }
 }
 
+impl FileLink {
+    /// The link as MEGA's own page writes it.
+    pub fn address(&self) -> String {
+        format!("https://mega.nz/file/{}#{}", self.id, self.key.encode())
+    }
+}
+
 /// None for anything but a link to a file or folder of MEGA.
 pub fn parse(text: &str) -> Option<MegaLink> {
-    let (scheme, rest) = text.trim().split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-        return None;
+    read(text)?.judged()
+}
+
+/// The same link with the key the user typed for it: the key alone, or a whole link that has it.
+pub fn keyed(text: &str, typed: &str) -> Option<MegaLink> {
+    let mut parts = read(text)?;
+    parts.key = match read(typed) {
+        Some(other) => other.key,
+        None => run(typed.trim().trim_start_matches(['#', '!'])).into(),
+    };
+    parts.judged()
+}
+
+/// The ordinary address of a link in one of the forms other programs write: `mega:#!...`, `mega://enc?...`, the old browser extension's.
+pub fn web_form(text: &str) -> Option<String> {
+    let web = text.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("http"));
+    let address = format!("https://mega.nz/{}", tail(text).filter(|_| !web)?);
+    parse(&address).map(|_| address)
+}
+
+struct Parts {
+    folder: bool,
+    id: String,
+    key: String,
+    node: Option<String>,
+}
+
+impl Parts {
+    fn judged(&self) -> Option<MegaLink> {
+        if self.folder { folder(&self.id, &self.key, self.node.as_deref()) } else { file(&self.id, &self.key) }
     }
-    let (host, rest) = rest.split_once('/')?;
-    let host = host.to_ascii_lowercase();
-    if !matches!(host.strip_prefix("www.").unwrap_or(&host), "mega.nz" | "mega.co.nz") {
-        return None;
-    }
-    let rest = rest.replace("%21", "!").replace("%20", "");
+}
+
+fn read(text: &str) -> Option<Parts> {
+    let rest = tail(text)?;
     if let Some(old) = rest.strip_prefix("#F!") {
-        let mut parts = old.split('!').map(run);
-        let (id, key, node) = (parts.next()?, parts.next().unwrap_or(""), parts.next().filter(|n| !n.is_empty()));
-        return folder(id, key, node);
+        let mut parts = old.split('!').map(|p| run(p).to_string());
+        return Some(Parts { folder: true, id: parts.next()?, key: parts.next().unwrap_or_default(), node: parts.next().filter(|n| !n.is_empty()) });
     }
     if let Some(old) = rest.strip_prefix("#!") {
-        let mut parts = old.split('!').map(run);
-        return file(parts.next()?, parts.next().unwrap_or(""));
+        let mut parts = old.split('!').map(|p| run(p).to_string());
+        return Some(Parts { folder: false, id: parts.next()?, key: parts.next().unwrap_or_default(), node: None });
     }
     let (kind, rest) = rest.split_once('/')?;
-    let (id, rest) = rest.split_once('#').unwrap_or((rest, ""));
-    let (id, key) = (run(id), run(rest));
+    // Some pages write `file/!<id>!<key>`.
+    let rest = rest.strip_prefix('!').unwrap_or(rest);
+    let (id, rest) = rest.split_once(['#', '!']).unwrap_or((rest, ""));
+    let (id, key) = (run(id).to_string(), run(rest).to_string());
     match kind.to_ascii_lowercase().as_str() {
-        "file" | "embed" => file(id, key),
-        "folder" => folder(id, key, inside(rest[key.len()..].trim_start_matches('='))),
+        "file" | "embed" => Some(Parts { folder: false, id, key, node: None }),
+        "folder" => {
+            let node = inside(rest[key.len()..].trim_start_matches('=')).map(str::to_string);
+            Some(Parts { folder: true, id, key, node })
+        }
         _ => None,
     }
+}
+
+/// What a link has behind the site's name.
+fn tail(text: &str) -> Option<String> {
+    let text = text.trim();
+    let after = |start: &str| text.get(..start.len()).filter(|s| s.eq_ignore_ascii_case(start)).map(|_| &text[start.len()..]);
+    let rest = if let Some(rest) = after("chrome://mega/content/secure.html") {
+        rest.to_string()
+    } else if let Some(rest) = after("mega:") {
+        let rest = rest.trim_start_matches('/');
+        hidden(rest).unwrap_or_else(|| rest.to_string())
+    } else {
+        let (scheme, rest) = text.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+            return None;
+        }
+        let (host, rest) = rest.split_once('/')?;
+        let host = host.to_ascii_lowercase();
+        if !matches!(host.strip_prefix("www.").unwrap_or(&host), "mega.nz" | "mega.co.nz") {
+            return None;
+        }
+        rest.to_string()
+    };
+    Some(rest.replace("%21", "!").replace("%23", "#").replace("%20", ""))
+}
+
+/// `enc?...`, `enc2?...` and the same with an f for a folder: the link written unreadably, always with the same two keys. After
+/// JDownloader's MegaEncDecrypter.
+fn hidden(rest: &str) -> Option<String> {
+    let (kind, coded) = rest.split_once('?')?;
+    let kind = kind.to_ascii_lowercase();
+    let (mark, number) = match kind.strip_prefix("fenc") {
+        Some(number) => ("#F", number),
+        None => ("#", kind.strip_prefix("enc")?),
+    };
+    if !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let key: &[u8; 32] = if number == "2" {
+        b"\xed\x1f\x4c\x20\x0b\x35\x13\x98\x06\xb2\x60\x56\x3b\x3d\x38\x76\xf0\x11\xb4\x75\x0f\x3a\x1a\x4a\x5e\xfd\x0b\xbe\x67\x55\x4b\x44"
+    } else {
+        b"k1o6Al-1kz?!z05yXXXXXXXXXXXXXXXX"
+    };
+    let plain = super::crypt::open_link(run(coded), key)?;
+    // It begins with the ! before the id.
+    plain.starts_with('!').then(|| format!("{mark}{plain}"))
 }
 
 /// `/file/<node>` or `/folder/<node>` after the key.

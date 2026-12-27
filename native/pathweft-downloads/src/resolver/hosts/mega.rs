@@ -4,7 +4,7 @@
 use super::{Direct, DirectHooks, Host, HostFile, Listing, Refusal};
 use crate::mega::api::{self, Http};
 use crate::mega::crypt::FileKey;
-use crate::mega::link::{FileLink, FolderLink, MegaLink, parse};
+use crate::mega::link::{self, FileLink, FolderLink, MegaLink, keyed, parse};
 use crate::mega::{MegaError, folder};
 use crate::resolver::web::{Body, Req, Web};
 use async_trait::async_trait;
@@ -40,8 +40,7 @@ fn refusal(e: MegaError) -> Refusal {
     }
 }
 
-async fn files_in(api: &Api<'_>, link: &FolderLink) -> Result<Listing, Refusal> {
-    let found = folder::list(api, link).await.map_err(refusal)?;
+fn files_in(found: folder::Listing, link: &FolderLink) -> Result<Listing, Refusal> {
     if found.skipped > 0 {
         tracing::warn!("Mega: {} files of a folder could not be read", found.skipped);
     }
@@ -67,16 +66,36 @@ impl Host for Mega {
         parse(url.as_str()).is_some()
     }
 
-    async fn list(&self, web: &dyn Web, url: &Url, _password: Option<&str>) -> Result<Listing, Refusal> {
+    /// The key typed for a link counts only where the link's own is missing or wrong: one is typed for all links of the Add box.
+    async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal> {
         let api = Api(web);
-        match parse(url.as_str()).ok_or(Refusal::Gone)? {
-            MegaLink::File(link) => {
-                let info = api::file_info(&api, &link).await.map_err(refusal)?;
-                Ok(Listing::file(url.as_str(), Some(info.name), Some(info.size)))
-            }
-            MegaLink::Folder(link) => files_in(&api, &link).await,
-            MegaLink::Refused(why) => Err(Refusal::Other(why.to_string())),
+        let own = parse(url.as_str()).ok_or(Refusal::Gone)?;
+        if let MegaLink::Refused(why @ link::Refusal::Id) = own {
+            return Err(Refusal::Other(why.to_string()));
         }
+        let mut reason = String::new();
+        for link in [Some(own), password.and_then(|typed| keyed(url.as_str(), typed))].into_iter().flatten() {
+            let wrong = match &link {
+                MegaLink::File(link) => match api::file_info(&api, link).await {
+                    Ok(info) => return Ok(Listing::file(&link.address(), Some(info.name), Some(info.size))),
+                    Err(e) => e,
+                },
+                MegaLink::Folder(link) => match folder::list(&api, link).await {
+                    Ok(found) => return files_in(found, link),
+                    Err(e) => e,
+                },
+                MegaLink::Refused(why) => {
+                    reason = why.to_string();
+                    continue;
+                }
+            };
+            if wrong != MegaError::WrongKey {
+                return Err(refusal(wrong));
+            }
+            reason = wrong.to_string();
+        }
+        // "needs its password" makes the Add box ask.
+        Err(Refusal::Other(format!("{reason}. The link needs its password: the key, which is the part after #")))
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal> {

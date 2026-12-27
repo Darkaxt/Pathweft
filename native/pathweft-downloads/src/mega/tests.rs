@@ -4,7 +4,7 @@ use super::MegaError;
 use super::api::{self, Http};
 use super::crypt::{self, FileKey, FolderKey};
 use super::folder::{self, Listing};
-use super::link::{FileLink, FolderLink, MegaLink, Refusal, parse};
+use super::link::{FileLink, FolderLink, MegaLink, Refusal, keyed, parse, web_form};
 use aes::Aes128;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aria2_core::util::pathweft_crypt::Cipher;
@@ -196,6 +196,50 @@ fn folder_links_in_every_form() {
             assert_eq!(parse(&format!("{start}{form}")), Some(MegaLink::Folder(a_folder(node))), "{form}");
         }
     }
+}
+
+#[test]
+fn links_of_other_programs_are_found_in_text() {
+    let file = format!("https://mega.nz/#!AAAAbbbb!{KNOWN_KEY}");
+    let expected = parse(&file);
+    // The hidden forms come from another implementation (OpenSSL).
+    for form in [
+        format!("mega:#!AAAAbbbb!{KNOWN_KEY}"),
+        format!("mega://#!AAAAbbbb!{KNOWN_KEY}"),
+        format!("mega:///file/AAAAbbbb#{KNOWN_KEY}"),
+        format!("chrome://mega/content/secure.html#!AAAAbbbb!{KNOWN_KEY}"),
+        "mega://enc?6pWhXsh76dr5nRDWkxtLlNi_T6QO5qggAf5bCbNl6r63akdDoi-6i3BrOPcfBRK0JSAUKv0iy9J4KzHfIjMRkg".into(),
+        "mega://enc2?0TDG0krdaL_a_6mEIJ6sSMrYpBudCuOFyqmauIhUnczu_7yCDeHtLuw8Mk7OPw7PYBeGUjlNa7q7MT-jBa2vCA".into(),
+    ] {
+        assert_eq!(parse(&form), expected, "{form}");
+        let found = crate::resolver::text::links_in_text(&format!("Get it: {form} today."));
+        assert_eq!(found.iter().map(|l| parse(l)).collect::<Vec<_>>(), [expected.clone()], "{form}: {found:?}");
+        assert!(found[0].starts_with("https://mega.nz/"));
+    }
+    for form in ["file/!AAAAbbbb!", "file/AAAAbbbb%23", "embed/!AAAAbbbb%21"] {
+        assert_eq!(parse(&format!("https://mega.nz/{form}{KNOWN_KEY}")), expected, "{form}");
+    }
+    // A folder says so before the question mark; what was hidden with the other key gives nothing.
+    let folder = parse("mega://fenc2?0TDG0krdaL_a_6mEIJ6sSMrYpBudCuOFyqmauIhUnczu_7yCDeHtLuw8Mk7OPw7PYBeGUjlNa7q7MT-jBa2vCA");
+    assert_eq!(folder, Some(MegaLink::Refused(Refusal::KeyLength)));
+    for text in ["mega://enc2?6pWhXsh76dr5nRDWkxtLlNi_T6QO5qggAf5bCbNl6r63akdDoi-6i3BrOPcfBRK0JSAUKv0iy9J4KzHfIjMRkg", "mega://enc?AAAA", "mega://encx?AAAA", "mega:", "mega:pixel", "https://a.example/"] {
+        assert!(web_form(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn a_typed_key_completes_a_link() {
+    let whole = parse(&format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"));
+    for typed in [KNOWN_KEY.to_string(), format!(" #{KNOWN_KEY}= "), format!("!{KNOWN_KEY}"), format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}")] {
+        for link in ["https://mega.nz/file/AAAAbbbb", "https://mega.nz/#!AAAAbbbb!short"] {
+            assert_eq!(keyed(link, &typed), whole, "{link} {typed}");
+        }
+    }
+    let inside = keyed("https://mega.nz/folder/FFFFffff/file/NNNNnnnn", &base64(&MASTER));
+    assert!(matches!(inside, Some(MegaLink::Folder(_))));
+    assert_eq!(keyed("https://mega.nz/file/AAAAbbbb", "secret"), Some(MegaLink::Refused(Refusal::KeyLength)));
+    let Some(MegaLink::File(link)) = whole else { panic!() };
+    assert_eq!(link.address(), format!("https://mega.nz/file/AAAAbbbb#{KNOWN_KEY}"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! MEGA's keys and the ciphers of its names and node keys. A file itself is decrypted and checked by the engine while it downloads.
 
-use aes::Aes128;
+use aes::{Aes128, Aes256};
 use aes::cipher::{BlockCipherDecrypt, KeyInit};
 use base64::Engine;
 use base64::alphabet::URL_SAFE;
@@ -108,6 +108,27 @@ fn xor(mut a: [u8; 16], b: &[u8]) -> [u8; 16] {
         *a ^= b;
     }
     a
+}
+
+/// A link written unreadably: AES-256 in chained blocks, the end filled up as PKCS #7 has it.
+pub(super) fn open_link(coded: &str, key: &[u8; 32]) -> Option<String> {
+    let coded = decode(coded).filter(|c| !c.is_empty() && c.len() % 16 == 0)?;
+    let aes = Aes256::new_from_slice(key).expect("32 bytes");
+    let mut last = [0x79, 0xF1, 0x0A, 0x01, 0x84, 0x4A, 0x0B, 0x27, 0xFF, 0x5B, 0x2D, 0x4E, 0x0E, 0xD3, 0x16, 0x3E];
+    let mut plain = Vec::new();
+    for part in coded.chunks_exact(16) {
+        let part = xor([0; 16], part);
+        let mut block = part.into();
+        aes.decrypt_block(&mut block);
+        plain.extend_from_slice(&xor(block.into(), &last));
+        last = part;
+    }
+    let filled = *plain.last()? as usize;
+    if filled == 0 || filled > 16 || !plain.ends_with(&vec![filled as u8; filled]) {
+        return None;
+    }
+    plain.truncate(plain.len() - filled);
+    String::from_utf8(plain).ok()
 }
 
 /// The attributes of a file or folder (its name is "n"); None when the key does not fit.
