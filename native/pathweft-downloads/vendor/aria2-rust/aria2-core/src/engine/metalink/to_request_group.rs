@@ -228,6 +228,10 @@ impl MetalinkToRequestGroup {
                 }
             });
             file.meta_urls.extend(torrent_meta_urls);
+            // Pathweft PROG-17: this one may not upload.
+            if options.pathweft_no_torrents {
+                file.meta_urls.clear();
+            }
         }
         #[cfg(not(feature = "bittorrent"))]
         file.urls

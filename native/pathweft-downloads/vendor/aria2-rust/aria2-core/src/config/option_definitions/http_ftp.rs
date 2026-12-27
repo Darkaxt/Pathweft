@@ -463,6 +463,14 @@ impl crate::config::OptionRegistry {
             ..Default::default()
         });
         self.register(OptionDef {
+            name: "pathweft-no-torrents".into(),
+            opt_type: OptionType::Boolean,
+            default_value: OptionValue::Bool(false),
+            description: "Use only the plain addresses of a metalink".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
             name: "pathweft-output".into(),
             opt_type: OptionType::String,
             default_value: OptionValue::None,

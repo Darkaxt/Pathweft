@@ -62,6 +62,7 @@ impl OptionRegistry {
             | "use-head"
             | "pathweft-encrypted"
             | "pathweft-mark"
+            | "pathweft-no-torrents"
             | "pathweft-output"
             | "pathweft-size"
             | "no-want-digest-header"

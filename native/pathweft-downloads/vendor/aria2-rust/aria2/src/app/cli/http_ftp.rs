@@ -340,6 +340,10 @@ pub struct HttpFtpArgs {
     #[arg(long = "pathweft-mark", value_name = "TEXT")]
     pub pathweft_mark: Option<String>,
 
+    /// Use only the plain addresses of a metalink
+    #[arg(long = "pathweft-no-torrents", num_args(0..=1), require_equals = true, default_missing_value = "true", value_name = "true|false")]
+    pub pathweft_no_torrents: Option<bool>,
+
     /// The file the download has claimed; the engine sets it
     #[arg(long = "pathweft-output", value_name = "PATH")]
     pub pathweft_output: Option<String>,

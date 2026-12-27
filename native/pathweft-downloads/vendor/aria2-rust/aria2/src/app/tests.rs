@@ -3246,8 +3246,8 @@ async fn a_metalink_added_paused_is_held_and_marked_over_a_restart() {
         r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
 <file name="german.bin"><language>de</language><url>http://127.0.0.1:1/x1</url></file>
 <file name="plain.bin"><language>en</language><hash type="sha-256">{hash}</hash><url>http://127.0.0.1:1/x2</url></file>
-<file name="one.bin"><language>en</language><metaurl mediatype="torrent" name="one.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
-<file name="two.bin"><language>en</language><metaurl mediatype="torrent" name="two.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+<file name="one.bin"><size>10</size><language>en</language><metaurl mediatype="torrent" name="one.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+<file name="two.bin"><size>20</size><language>en</language><metaurl mediatype="torrent" name="two.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
 </metalink>"#
     );
     let dir = TempDir::new().expect("scratch");
@@ -3263,19 +3263,18 @@ async fn a_metalink_added_paused_is_held_and_marked_over_a_restart() {
         .expect("the list is taken");
 
     let seen = |app: &App| {
-        let mut seen: Vec<(Option<String>, bool, bool, Option<String>)> = app.request_man.list_groups().iter().map(|group| {
+        let mut seen: Vec<(Option<String>, bool, bool, Option<String>, Option<String>)> = app.request_man.list_groups().iter().map(|group| {
             let group = group.recover();
-            assert_eq!(group.options().pathweft_mark.as_deref(), Some("sub-1:0"));
             let helper = group.belongs_to_gid().is_some();
-            ((!helper).then(|| group.output_name()).flatten(), helper, group.status().is_paused(), group.metalink_checksum.recover().clone().or_else(|| group.options().checksum.as_ref().map(|(name, value)| format!("{name}={value}"))))
+            ((!helper).then(|| group.output_name()).flatten(), helper, group.status().is_paused(), group.metalink_checksum.recover().clone().or_else(|| group.options().checksum.as_ref().map(|(name, value)| format!("{name}={value}"))), group.options().pathweft_mark.clone())
         }).collect();
         seen.sort();
         seen
     };
     let expected = vec![
-        (None, true, true, None),
-        (Some("one.bin".to_string()), false, true, None),
-        (Some("plain.bin".to_string()), false, true, Some(format!("sha-256={hash}"))),
+        (None, true, true, None, Some("sub-1:0/2,3".to_string())),
+        (Some("one.bin".to_string()), false, true, None, Some("sub-1:0/2,3".to_string())),
+        (Some("plain.bin".to_string()), false, true, Some(format!("sha-256={hash}")), Some("sub-1:0/1".to_string())),
     ];
     assert_eq!(seen(&app), expected);
 
