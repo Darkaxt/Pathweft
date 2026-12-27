@@ -659,7 +659,7 @@ impl Links {
             (Some(to), Some((dir, name))) if handed => {
                 let Some(_reservation) = self.reserve_replacement(&id) else { return Some(id.clone()) };
                 // Without its options it stays for the next round, which finds an address to go on with.
-                let Ok(options) = self.kept_options(&id).await else { return Some(id.clone()) };
+                let Ok(options) = self.kept_options(&id, &d).await else { return Some(id.clone()) };
                 Some(self.back_to_waiting(&id, super::engine::done(&d), &dir, &name, options, |_| super::replacement::Next::Mirror(to)).await.unwrap_or_else(|e| {
                     tracing::warn!("{e}");
                     id.clone()

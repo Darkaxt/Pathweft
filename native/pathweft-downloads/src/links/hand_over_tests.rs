@@ -665,6 +665,82 @@ async fn a_later_try_keeps_the_size_the_site_declared() {
     }
 }
 
+/// #612: a plain link no list has a record of, tried again by the user, by itself, or by Byparr and the site sign-ins.
+#[tokio::test]
+async fn every_next_try_of_a_plain_link_has_the_size_the_site_declared() {
+    let one: &'static [&'static str] = &["https://a.example/f.zip"];
+    let two: &'static [&'static str] = &["https://a.example/f.zip", "https://b.example/f.zip"];
+    let video: &'static [&'static str] = &["https://a.example/f.M3U8?x=1"];
+    for (total, found, from, size) in [
+        ("8", Some("10"), one, Some("8")),
+        ("8", Some("0"), one, Some("8")),
+        ("8", None, one, Some("8")),
+        ("0", Some("10"), one, Some("10")),
+        ("0", Some("0"), one, Some("0")),
+        ("0", None, one, None),
+        ("8", Some("10"), two, Some("10")),
+        ("8", None, video, None),
+    ] {
+        let found = found.map(|f| json!({ "out": "f.zip", "pathweft-size": f })).unwrap_or(json!({ "out": "f.zip" }));
+        let options = found.as_object().unwrap().clone();
+        for way in 0..3 {
+            let (sent, found) = (Arc::<Mutex<Vec<Value>>>::default(), found.clone());
+            let kept = Arc::clone(&sent);
+            let (links, dir, _) = engine_with(move |links, method, params| {
+                let uris: Vec<Value> = from.iter().map(|u| json!({ "uri": u })).collect();
+                let row = json!({ "gid": A, "status": "error", "errorCode": "29", "errorMessage": "Recoverable error: Server returned error: 503", "completedLength": "3", "totalLength": total, "files": [{ "path": links.data_dir().join("f.zip"), "uris": uris }] });
+                Ok(match method {
+                    "aria2.addUri" => {
+                        kept.lock().unwrap().push(params[2].clone());
+                        params[2]["gid"].clone()
+                    }
+                    "aria2.tellStopped" => json!([row]),
+                    "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                    "aria2.tellStatus" => row,
+                    "aria2.getOption" => found.clone(),
+                    "aria2.getGlobalStat" => json!({ "numStopped": "1", "numStoppedTotal": "1" }),
+                    "aria2.getGlobalOption" => json!({}),
+                    _ => json!("OK"),
+                })
+            })
+            .await;
+            let said = format!("{total} {from:?} {way}");
+            match way {
+                0 => drop(links.add_again(A).await.unwrap()),
+                1 => drop(links.replace_if_failed(A, &[from[0].into()], &options).await.unwrap()),
+                _ => links.freshen().await,
+            }
+            if way < 2 {
+                assert_eq!(sent.lock().unwrap()[0].get("pathweft-size").and_then(Value::as_str), size, "{said}");
+            } else {
+                let s = links.store();
+                assert_eq!(s.jobs[0].options.get("pathweft-size").and_then(Value::as_str), size, "{said}");
+                assert_eq!(s.jobs[0].known_size(&plain(from[0])), size.map(|n| (n.parse().unwrap(), None)), "{said}");
+                drop(s);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// #612: it failed before it was handed over, while the user had paused it.
+#[tokio::test]
+async fn a_job_that_failed_before_its_hand_over_has_the_size_the_site_declared() {
+    for (mirrors, size) in [(&[][..], 8), (&["https://b.example/f.zip"][..], 10)] {
+        let (links, dir, _) = engine(|method| if method == "aria2.getOption" { json!({ "pathweft-size": "10" }) } else { json!({}) }).await;
+        let row = json!({ "gid": A, "status": "error", "completedLength": "3", "totalLength": "8", "files": [{ "path": dir.join("f.zip"), "uris": [{ "uri": "https://a.example/f.zip" }] }] });
+        let j = Job { step: Step::Adding, gid: A.into(), paused: true, size: 10, ..job(mirrors) };
+        let Work::File { source } = &j.work else { panic!() };
+        links.store().jobs.push(j.clone());
+        assert!(links.job_again(&j, source, A, &row, false).await);
+        let s = links.store();
+        let j = &s.jobs[0];
+        assert_eq!((j.size, j.options["pathweft-size"].as_str(), j.paused), (size, Some(size.to_string().as_str()), true));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[tokio::test]
 async fn a_typed_name_does_not_go_on_with_another_file() {
     let added = Arc::<Mutex<Vec<String>>>::default();

@@ -5,7 +5,7 @@
 use super::engine::{done, replacement_status, typed_header};
 use super::mirrors::{Mirror, Mirrors, address_failed, declared, exact, folder_and_name, site_name};
 use super::replacement::{Next, SIZE};
-use super::{Handed, Job, Links, Source, Step, Store, key_of, keys, now};
+use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, keys, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
 use crate::resolver::web::unresolved_name;
@@ -126,24 +126,49 @@ fn direct(url: &str, referer: Option<String>) -> Source {
     Source::Direct { url: url.into(), referer, cookie: None }
 }
 
-/// The size a new try knows: what the site declared, or else what the file was found with.
-fn size_again(d: &Value, options: &Map<String, Value>) -> u64 {
-    match declared(d) {
-        0 => exact(options.get(SIZE)).map_or(0, |size| size.0),
-        total => total,
+/// The size the site declared for this try. What the engine says of a playlist is worked out from its bit rate and is no file's size.
+fn site_said(d: &Value) -> u64 {
+    let playlist = |a: &&str| Url::parse(a).is_ok_and(|u| u.path().to_ascii_lowercase().ends_with(".m3u8"));
+    if addresses(d).iter().any(playlist) { 0 } else { declared(d) }
+}
+
+/// The size of a plain link's next try: as its options have it, or else as its row told it.
+pub(super) fn size_again(d: &Value, options: &Map<String, Value>) -> u64 {
+    exact(options.get(SIZE)).map_or_else(|| site_said(d), |size| size.0)
+}
+
+impl Links {
+    /// #612: the size the site declared for a try that failed is this file's from now on, in the options of every next try and in the list. With
+    /// several addresses the one it was found with stays, as it tells a page from the file, and so does that of an encrypted file, which
+    /// comes with its key. Every next try gets its options through here.
+    pub(super) fn believe(&self, gid: &str, d: &Value, options: &mut Map<String, Value>) {
+        let total = site_said(d);
+        if d["status"] != "error" || total == 0 || d.get("infoHash").is_some() {
+            return;
+        }
+        let mut list = self.store();
+        let s = &mut *list;
+        let owner = s.owner(gid);
+        let stays = |mirrors: &Mirrors, source: &Source| mirrors.several() || keys::of(source).is_some();
+        if let Some(h) = s.downloads.get_mut(&owner) {
+            if stays(&h.mirrors, &h.source) {
+                return;
+            }
+            (h.size, h.size_precision, h.empty) = (total, None, false);
+        } else if let Some(j) = s.jobs.iter_mut().find(|j| j.gid == gid) {
+            // It ended before it was handed over.
+            if matches!(&j.work, Work::File { source } if stays(&j.mirrors, source)) {
+                return;
+            }
+            (j.size, j.size_precision) = (total, None);
+        } else if addresses(d).len() > 1 {
+            return;
+        }
+        options.insert(SIZE.into(), json!(total.to_string()));
     }
 }
 
 impl Handed {
-    /// #612: the size the site declared for a try that failed is this file's from now on, whatever is done with it next. With several addresses the
-    /// one it was found with stays, as it tells a page from the file, and so does that of an encrypted file, which comes with its key.
-    pub(super) fn believe(&mut self, d: &Value) {
-        let total = declared(d);
-        if total > 0 && !self.mirrors.several() && keys::of(&self.source).is_none() {
-            (self.size, self.size_precision, self.empty) = (total, None, false);
-        }
-    }
-
     fn silence_left(&self, had: u64) -> bool {
         had > self.had || self.silent < OUT_OF_REACH
     }
@@ -221,7 +246,7 @@ impl Links {
 
     /// Puts it back among the waiting ones. True when that has to be tried again in the next round.
     pub(super) async fn again_later(self: &Arc<Self>, d: &Value) -> bool {
-        match self.kept_options(d["gid"].as_str().unwrap_or("")).await {
+        match self.kept_options(d["gid"].as_str().unwrap_or(""), d).await {
             Ok(options) => !self.wait_again(d, options).await,
             Err(_) => true,
         }
@@ -279,7 +304,7 @@ impl Links {
         if byparrs && self.settings().byparr.enabled && !byparr::is_done_with(gid) {
             return true;
         }
-        let Ok(options) = self.kept_options(gid).await else { return true };
+        let Ok(options) = self.kept_options(gid, d).await else { return true };
         // Its password is not kept anywhere, so it could only be refused.
         if ["http-user", "ftp-user"].iter().any(|k| options.get(*k).and_then(Value::as_str).is_some_and(|u| !u.is_empty())) {
             self.stays(gid);
@@ -346,19 +371,6 @@ mod tests {
     #[test]
     fn the_waits_grow_to_a_quarter_of_an_hour() {
         assert_eq!([0, 1, 2, 3, 4, 500].map(wait), [120, 300, 600, 900, 900, 900]);
-    }
-
-    /// #612: a site that has another size by now is believed, and only one that has said nothing is given the size the file was found with.
-    #[test]
-    fn a_new_try_keeps_the_size_the_site_declared() {
-        let found = Map::from_iter([(SIZE.to_string(), json!("10"))]);
-        for (total, found, size) in [("8", &found, 8), ("0", &found, 10), ("0", &Map::new(), 0)] {
-            let row = json!({ "status": "error", "totalLength": total, "completedLength": "3" });
-            let source = direct("https://a.example/f.zip".into(), None);
-            let h = Handed::plain(source.clone(), "k".into(), (size_again(&row, found), None));
-            let job = job_for("job-1".into(), h, 3, Path::new("out"), "f.zip", found.clone(), Next::Later(9));
-            assert_eq!((job.size, job.known_size(&source)), (size, (size > 0).then_some((size, None))), "{total}");
-        }
     }
 
     fn handed(busy: u32) -> Handed {

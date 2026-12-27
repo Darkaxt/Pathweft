@@ -1,6 +1,7 @@
 //! A stopped engine row has one replacement owner until the queue is durable.
 
 use super::mirrors::{folder_and_name, site_name};
+use super::retry::size_again;
 use super::engine::{NOT_THE_FILE, done};
 use super::{Handed, Job, Links, Moving, Source, Store, now, path_key, plain_error};
 use crate::modules::preserved_download_options;
@@ -142,9 +143,11 @@ impl Links {
         let Some(d) = self.rpc.tell_status(gid).await.ok().filter(|d| d["status"] == "error") else {
             return Err(CallError::Rejected("This download goes on already".into()));
         };
+        let mut options = options.clone();
+        self.believe(gid, &d, &mut options);
         // The sign-in is the one kept for the site, not the link's own: started again the link meets the same 401 and gets it again (#501).
         let own: Map<String, Value> = options.iter().filter(|(k, _)| !matches!(k.as_str(), "http-user" | "ftp-user")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        self.move_with(gid, self.row_of(gid, &d, uris, &own), uris, options).await
+        self.move_with(gid, self.row_of(gid, &d, uris, &own), uris, &options).await
     }
 
     /// Adds a failed row again under an id that is written down first. The caller holds its reservation. `d`: the row as the engine told it.
@@ -193,8 +196,7 @@ impl Links {
         };
         let (dir, name) = folder_and_name(d).unwrap_or_else(|| (d["dir"].as_str().or(set("dir")).unwrap_or("").into(), String::new()));
         let own = preserved_download_options(&options.clone().into_iter().collect(), &BTreeMap::new());
-        let size = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
-        Some(Row { dir, name, options: super::in_memory::split(super::in_memory::whole(own)), size, url })
+        Some(Row { dir, name, options: super::in_memory::split(super::in_memory::whole(own)), size: size_again(d, options), url })
     }
 
     /// The same for a plain link of the engine's own: it is added once more under the id the open move has for it, so Byparr and the site
@@ -285,7 +287,7 @@ impl Links {
     /// The new row brought a page: its next address takes over from both rows in one step, as neither is in the engine's saved list as one
     /// that still has to run (#494). What cannot be read or saved now is tried again with the next round.
     async fn page_moved(&self, to: &str, d: &Value) {
-        let (Some((dir, name)), Ok(options)) = (folder_and_name(d), self.kept_options(to).await) else { return };
+        let (Some((dir, name)), Ok(options)) = (folder_and_name(d), self.kept_options(to, d).await) else { return };
         let next = |h: &mut Handed| {
             h.mirrors.ended(format!("{}: {NOT_THE_FILE}", site_name(&h.source)));
             Next::BadPage(h.mirrors.next(now()))
@@ -445,7 +447,7 @@ impl Links {
         if status["status"] != "error" {
             return Err("Only a failed download can be tried again".into());
         }
-        let mut o = self.kept_options(gid).await?;
+        let mut o = self.kept_options(gid, &status).await?;
 
         // A download that came from a resolver or TorBox asks its source for a fresh link even
         // when its one automatic DL-16 try was already used.
@@ -458,11 +460,7 @@ impl Links {
                 name = self.free_name(&dir, &name).await?;
                 return self.back_to_waiting(gid, 0, &dir, &name, o, |_| Next::Restart).await;
             }
-            let next = |h: &mut Handed| {
-                h.believe(&status);
-                Next::Restart
-            };
-            return self.back_to_waiting(gid, done(&status), &dir, &name, o, next).await;
+            return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;
         }
 
         let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {

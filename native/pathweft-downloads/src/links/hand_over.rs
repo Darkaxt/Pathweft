@@ -154,7 +154,7 @@ impl Links {
     /// It ended before it was handed over: the job goes on at once, with its next address or, `page` false, when the user resumes it. False,
     /// with nothing changed, when that could not be read or written down.
     pub(super) async fn job_again(&self, job: &Job, source: &Source, gid: &str, d: &Value, page: bool) -> bool {
-        let Ok(options) = self.kept_options(gid).await else { return false };
+        let Ok(options) = self.kept_options(gid, d).await else { return false };
         let (dir, name) = folder_and_name(d).unwrap_or_else(|| (job.dir.clone(), job.name.clone()));
         let before = page.then(|| options.clone());
         let failed = {

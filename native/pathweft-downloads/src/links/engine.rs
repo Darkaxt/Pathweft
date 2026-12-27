@@ -282,10 +282,12 @@ impl Links {
         self.add_again(gid).await
     }
 
-    /// What was set for this download alone.
-    pub(super) async fn kept_options(&self, gid: &str) -> Result<Map<String, Value>, String> {
+    /// What was set for this download alone, for its next try. `d`: its row, as a failed one may have learned the size of its file.
+    pub(super) async fn kept_options(&self, gid: &str, d: &Value) -> Result<Map<String, Value>, String> {
         let own = self.rpc.get_option(gid).await?;
-        Ok(super::in_memory::split(preserved_download_options(&own, &self.rpc.get_global_option().await?)))
+        let mut options = super::in_memory::split(preserved_download_options(&own, &self.rpc.get_global_option().await?));
+        self.believe(gid, d, &mut options);
+        Ok(options)
     }
 
     async fn direct(
@@ -532,7 +534,6 @@ impl Links {
             let next = {
                 let mut s = self.store();
                 let Some(h) = s.downloads.get_mut(gid).filter(|h| !h.settled()) else { continue };
-                h.believe(d);
                 let next = way(h, d);
                 if next == Way::Over { h.settle(); }
                 next
@@ -557,7 +558,7 @@ impl Links {
     async fn again_with(&self, d: &Value, had: u64, next: Next) -> bool {
         let gid = d["gid"].as_str().unwrap_or("");
         let Some((dir, name)) = folder_and_name(d) else { return false };
-        let Ok(options) = self.kept_options(gid).await else { return true };
+        let Ok(options) = self.kept_options(gid, d).await else { return true };
         self.back_to_waiting(gid, had, &dir, &name, options, |_| next).await.map_err(|e| tracing::warn!("{e}")).is_err()
     }
 
@@ -569,7 +570,9 @@ impl Links {
             return self.again_with(d, had, Next::Refresh).await;
         }
         let Some((dir, name)) = folder_and_name(d) else { return false };
-        let Ok(kept) = self.kept_options(gid).await else { return true };
+        let Ok(kept) = self.kept_options(gid, d).await else { return true };
+        // As it is now: the failed try may have told another size.
+        let Some(h) = self.store().downloads.get(gid).cloned() else { return false };
         let edit = |change: &dyn Fn(&mut Handed)| if let Some(h) = self.store().downloads.get_mut(gid) { change(h) };
         // Its one try is used up before it is made: a crash cannot turn into a second one.
         edit(&|h| (h.refreshed, h.had, h.renewing) = (true, had, true));
@@ -609,7 +612,7 @@ impl Links {
         let gid = d["gid"].as_str().unwrap_or("");
         let bad_page = d["status"] == "complete";
         let Some((dir, name)) = folder_and_name(d) else { return false };
-        let Ok(options) = self.kept_options(gid).await else { return true };
+        let Ok(options) = self.kept_options(gid, d).await else { return true };
         let ended = |h: &mut Handed| {
             let said = format!("{}: {said}", site_name(&h.source));
             h.mirrors.ended(said);
