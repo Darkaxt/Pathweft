@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.291 | 2026-12-27 | A failed update puts everything back
+- **An update that fails leaves the version you had, whole**, and Pathweft opens again. After the failed update to 1.1.290 two of its files were missing, so it could not open.
+- **Files in use no longer stop an update.** Each file is set aside before the new one is written, also when a program still uses it.
+- **Downloads during an update:** the downloads service can no longer be started again while the update replaces it. A program that asks for a download just then is told that Pathweft is being updated.
+- When an update fails, the index, network and hardware services it had stopped run again.
+
 ## 1.1.290 | 2026-12-27 | Downloads from Mega, archive search with less memory
 - **Links of mega.nz work**, files and folders (up to 500 files at once), without an account and without another program. Paste them in Downloads, Add. The file is decrypted while it arrives, so it needs no second pass and no extra room, and it is checked against the value in its key before it counts as complete. Pause, resume and a restart go on with the same file.
 - **Mega's transfer limit:** the row says so, waits as long as Mega asks for, and goes on by itself. Resume tries at once.

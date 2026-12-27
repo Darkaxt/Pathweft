@@ -97,43 +97,44 @@ Type: files; Name: "{app}\*.xml"
 #endif
 
 [Files]
+; UPDATE-06: each file replaced is set aside just before the new one is written (SetAside.iss), so one in use
+; stops nothing and a failed update puts the old version back.
 ; SHELL-06: the native handlers keep one fixed name. A Shell caller (Explorer,
-; a browser) may still have the previous copy loaded: it is moved aside just
-; before the new copy is written, so no app is closed. Uninstall never
+; a browser) may still have the previous copy loaded; no app is closed for it. Uninstall never
 ; force-closes that caller to remove its DLL. They are copied first, so the new
 ; Pathweft.exe never runs without its handler, even if Setup stops early.
 ; CORE-42: the integration module (the handler Windows calls and its helper) and the index
 ; service are update modules: each is replaced only when one of its files differs from the
 ; installed copy, so an update leaves an unchanged module, and the index service, running.
 #ifdef LightBase
-Source: "{#LightRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside
-Source: "{#LightRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
-Source: "{#LightRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion skipifsourcedoesntexist; Check: IndexChanged
-Source: "{#LightRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion skipifsourcedoesntexist; Check: NetworkChanged
-Source: "{#LightRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion skipifsourcedoesntexist; Check: HardwareChanged
-Source: "{#LightRoot}\services\downloads\*"; DestDir: "{app}\services\downloads"; Flags: ignoreversion skipifsourcedoesntexist; Check: DownloadsChanged
-Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*,\services\downloads\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LightRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: SetFileAside
+Source: "{#LightRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: SetFileAside; Check: IntegrationChanged
+Source: "{#LightRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion skipifsourcedoesntexist; Check: IndexChanged; BeforeInstall: SetFileAside
+Source: "{#LightRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion skipifsourcedoesntexist; Check: NetworkChanged; BeforeInstall: SetFileAside
+Source: "{#LightRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion skipifsourcedoesntexist; Check: HardwareChanged; BeforeInstall: SetFileAside
+Source: "{#LightRoot}\services\downloads\*"; DestDir: "{app}\services\downloads"; Flags: ignoreversion skipifsourcedoesntexist; Check: DownloadsChanged; BeforeInstall: SetFileAside
+Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*,\services\downloads\*"; Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: SetFileAside
 ; LIGHT-03: the base files checked before anything changes, and the new files checked after
 Source: "{#LightCheck}"; DestName: "light-base.txt"; Flags: dontcopy
 Source: "{#LightVerify}"; DestName: "light-new.txt"; Flags: dontcopy
 #else
-Source: "{#PublishRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: MoveHandlerAside
+Source: "{#PublishRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: SetFileAside
 #if HasIntegration
-Source: "{#PublishRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
+Source: "{#PublishRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: SetFileAside; Check: IntegrationChanged
 #endif
 #if HasIndex
-Source: "{#PublishRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion; Check: IndexChanged
+Source: "{#PublishRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion; Check: IndexChanged; BeforeInstall: SetFileAside
 #endif
 #if HasNetwork
-Source: "{#PublishRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion; Check: NetworkChanged
+Source: "{#PublishRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion; Check: NetworkChanged; BeforeInstall: SetFileAside
 #endif
 #if HasHardware
-Source: "{#PublishRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion; Check: HardwareChanged
+Source: "{#PublishRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion; Check: HardwareChanged; BeforeInstall: SetFileAside
 #endif
 #if HasDownloads
-Source: "{#PublishRoot}\services\downloads\*"; DestDir: "{app}\services\downloads"; Flags: ignoreversion; Check: DownloadsChanged
+Source: "{#PublishRoot}\services\downloads\*"; DestDir: "{app}\services\downloads"; Flags: ignoreversion; Check: DownloadsChanged; BeforeInstall: SetFileAside
 #endif
-Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*,\services\downloads\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*,\services\downloads\*"; Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: SetFileAside
 #endif
 
 [Registry]
@@ -238,66 +239,7 @@ end;
 
 #include "UpdateProgress.iss"
 
-{ SHELL-06: delete a handler file, or, while a Shell caller still has it
-  loaded, rename it aside (Windows allows that for a loaded DLL) and delete it
-  at the next restart. }
-procedure RetireHandler(const Path: String);
-var
-  Aside: String;
-begin
-  if not FileExists(Path) then Exit;
-  if DeleteFile(Path) then begin
-    Log('Removed the shell handler: ' + Path);
-    Exit;
-  end;
-  if CompareText(ExtractFileExt(Path), '.old') = 0 then
-    Aside := Path
-  else begin
-    Aside := Path + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
-    if not RenameFile(Path, Aside) then begin
-      Log('The shell handler in use could not be moved aside: ' + Path);
-      Exit;
-    end;
-    Log('Moved the shell handler in use aside: ' + Aside);
-  end;
-  if IsAdmin() then RestartReplace(Aside, '');
-end;
-
-procedure MoveHandlerAside;
-begin
-  RetireHandler(ExpandConstant(CurrentFileName));
-end;
-
-{ Removes the per-version copies of earlier releases and any copy moved aside
-  that is no longer loaded. The fixed-name handlers just installed stay. }
-procedure RetireOldHandlers;
-var
-  Found: TFindRec;
-  Directory: String;
-begin
-  Directory := ExpandConstant('{app}');
-  Log('Removing earlier shell handlers from ' + Directory);
-  if FindFirst(Directory + '\PathweftShell-*', Found) then
-    try
-      repeat
-        if (CompareText(Found.Name, 'PathweftShell-x64.dll') <> 0) and
-           (CompareText(Found.Name, 'PathweftShell-x86.dll') <> 0) then
-          RetireHandler(AddBackslash(Directory) + Found.Name);
-      until not FindNext(Found);
-    finally
-      FindClose(Found);
-    end;
-  { CORE-42: integration module files moved aside by an earlier update. }
-  Directory := ExpandConstant('{app}\services\integration');
-  if FindFirst(Directory + '\*.old', Found) then
-    try
-      repeat
-        RetireHandler(AddBackslash(Directory) + Found.Name);
-      until not FindNext(Found);
-    finally
-      FindClose(Found);
-    end;
-end;
+#include "SetAside.iss"
 
 { CORE-42: an update module is replaced only when one of its installed files is missing or
   differs from this release's; decided once, before any file is copied. }
@@ -587,6 +529,24 @@ begin
   CallerSettled := True;
 end;
 
+{ DL-03 / UPDATE-06: `stop` without a profile stops every instance started from this exe, gracefully, within 15 s. The
+  exe is set aside first and the renamed one runs `stop` (Windows then knows the running ones by the new name, too):
+  a window or a program that wants a download just now finds no exe to start again until the new one is in place. }
+function StopDownloads(): String;
+var
+  Installed, Copied: String;
+  Code: Integer;
+begin
+  Result := '';
+  Installed := ExpandConstant('{app}\services\downloads\pathweft-downloadd.exe');
+  if not DownloadsChanged() or not FileExists(Installed) then Exit;
+  DeploymentPhase('Stopping downloads', 'Pathweft''s downloads resume once the update is installed.');
+  Copied := SetAside(Installed);
+  if Copied = '' then Copied := Installed;
+  if not Exec(Copied, 'stop', ExtractFileDir(Installed), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Result := Format('Pathweft''s downloads service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
@@ -625,29 +585,27 @@ begin
   end;
 #endif
   Result := PrepareExisting('--prepare-update');
+  if Result = '' then Result := StopDownloads();
 #ifndef ProgressVerification
   { The service runs from the files this update replaces: stop it first; `install` starts it again.
     CORE-42 / LIGHT-03: only when its files change. Otherwise it keeps running through the update. }
   if (Result = '') and IndexChanged() and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) then begin
     DeploymentPhase('Stopping the index service', 'The Pathweft index service restarts once the update is installed.');
+    IndexStopped := True;
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'stop', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft index service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
   if (Result = '') and NetworkChanged() and FileExists(ExpandConstant('{app}\services\network\pathweft-netd.exe')) then begin
     DeploymentPhase('Stopping the network monitor', 'The Pathweft network monitor restarts once the update is installed.');
+    NetworkStopped := True;
     if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'stop', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft network monitor could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
   if (Result = '') and HardwareChanged() and FileExists(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe')) then begin
     DeploymentPhase('Stopping the hardware service', 'The Pathweft hardware service restarts once the update is installed.');
+    HardwareStopped := True;
     if not Exec(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe'), 'stop', ExpandConstant('{app}\services\hardware'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft hardware service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
-  end;
-  { DL-03: `stop` without a profile stops every instance started from this exe, gracefully, within 15 s. }
-  if (Result = '') and DownloadsChanged() and FileExists(ExpandConstant('{app}\services\downloads\pathweft-downloadd.exe')) then begin
-    DeploymentPhase('Stopping downloads', 'Pathweft''s downloads resume once the update is installed.');
-    if not Exec(ExpandConstant('{app}\services\downloads\pathweft-downloadd.exe'), 'stop', ExpandConstant('{app}\services\downloads'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Result := Format('Pathweft''s downloads service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
 #endif
   DeploymentFailure := Result;
@@ -661,6 +619,8 @@ var
   Differs: String;
 #endif
 begin
+  { Setup no longer rolls back from here on: the new files stay. }
+  if CurStep = ssPostInstall then FilesInstalled := True;
 #ifdef LightBase
   { LIGHT-03: the files this update wrote must be the release's. }
   if CurStep = ssPostInstall then begin
@@ -675,7 +635,7 @@ begin
   end;
 #endif
   if CurStep = ssPostInstall then begin
-    RetireOldHandlers;
+    RetireOldFiles;
     if MigrationRequested() then begin
       DeploymentPhase('Installing protected files', 'The account migration will restore your enabled routes after the old installation is retired.');
       DeploymentFailure := 'Protected files were installed, but account migration has not completed.';
@@ -692,6 +652,7 @@ begin
   if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) and
      (IndexChanged() or not IndexServiceCurrent()) then begin
     DeploymentPhase('Updating the index service', 'Installing or updating the Pathweft index service.');
+    IndexStopped := False;
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'install', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft index service install failed (exit %d).', [Code]));
       SuppressibleMsgBox('Pathweft was installed, but its index service could not be installed or updated (exit ' + IntToStr(Code) + '). Searches stay unavailable until Settings > Windows integration > Pathweft index installs it.', mbError, MB_OK, IDOK);
@@ -702,6 +663,7 @@ begin
   if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\network\pathweft-netd.exe')) and
      (NetworkChanged() or not NetworkServiceCurrent()) then begin
     DeploymentPhase('Updating the network monitor', 'Installing or updating the Pathweft network monitor service.');
+    NetworkStopped := False;
     if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'install', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft network monitor install failed (exit %d).', [Code]));
       SuppressibleMsgBox('Pathweft was installed, but its network monitor service could not be installed or updated (exit ' + IntToStr(Code) + '). The Network view stays empty until it is installed.', mbError, MB_OK, IDOK);
@@ -712,6 +674,7 @@ begin
   if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe')) and
      (HardwareChanged() or not HardwareServiceCurrent()) then begin
     DeploymentPhase('Updating the hardware service', 'Installing or updating the Pathweft hardware service.');
+    HardwareStopped := False;
     if not Exec(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe'), 'install', ExpandConstant('{app}\services\hardware'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft hardware service install failed (exit %d).', [Code]));
       SuppressibleMsgBox('Pathweft was installed, but its hardware service could not be installed or updated (exit ' + IntToStr(Code) + '). The Thermals page and the taskbar readout stay empty until it is installed.', mbError, MB_OK, IDOK);
@@ -760,11 +723,13 @@ end;
 
 { UPDATE-04: an update that could not finish reopens Pathweft once the window that started it has exited. Pathweft
   compares its version with the one it started and reports the failure, with this line and the rest of setup's
-  log (the updater runs setup with /LOG); setup's own failure window is shown only when Pathweft cannot reopen. }
+  log (the updater runs setup with /LOG); setup's own failure window is shown only when Pathweft cannot reopen.
+  UPDATE-06: before that, the old files get their names back and the services this setup stopped run again. }
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
+  UndoFailedUpdate;
   if (DeploymentFailure <> '') and RestartRequested() and (not MigrationRequested()) then begin
     Log('Pathweft update failure: ' + DeploymentFailure);
 #ifndef ProgressVerification
@@ -791,6 +756,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then DeleteAside(ExpandConstant('{app}'), False);
 #ifndef ProgressVerification
   if CurUninstallStep = usUninstall then begin
     RemoveOwnedMachineClass(HKLM64, 'x64');
