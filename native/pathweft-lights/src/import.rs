@@ -164,9 +164,13 @@ fn store(to: &Path, all: &Value, new: &Keys) -> io::Result<()> {
 }
 
 /// Returns how many lights were taken over, as `lights`, and as `left` the effects that were not. Nothing may run that uses `to`.
-/// `same`: the old names of the lights that are still those their effects were chosen for.
-pub fn take_over(from: &Path, to: &Path, same: &[String], network: &dyn Network) -> io::Result<Value> {
+/// `same`: the old names of the lights that are still those their effects were chosen for. `seal`: what `check` has said. When the
+/// effects, or what would become of one, are no longer the same, nothing is taken over.
+pub fn take_over(from: &Path, to: &Path, seal: &str, same: &[String], network: &dyn Network) -> io::Result<Value> {
     let (all, keys, said) = read_all(from, same, network)?;
+    if said["seal"] != seal {
+        return Err(refused("the effects of the lights were changed meanwhile, so nothing was taken over"));
+    }
     store(to, &all, &keys)?;
     Ok(said)
 }
@@ -212,7 +216,7 @@ fn read_all(from: &Path, same: &[String], network: &dyn Network) -> io::Result<(
     if let Some(old) = read(from, "office-awake.json")? {
         all["awake"] = awake::taken_over(&old)?;
     }
-    Ok((all, keys, json!({"lights": count, "left": own.left})))
+    Ok((all, keys, json!({"lights": count, "left": own.left, "seal": own.seal})))
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use crate::{
     screen::{Now, Screen},
     store::Store,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     any::Any,
     fs::{self, File},

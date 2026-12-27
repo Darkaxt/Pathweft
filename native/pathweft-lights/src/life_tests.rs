@@ -12,6 +12,7 @@ use crate::{
     pipe::{tests::Client, RECORD},
     store::Scratch,
 };
+use serde_json::Value;
 use std::{
     fs,
     path::PathBuf,

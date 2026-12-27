@@ -22,8 +22,8 @@ internal sealed class AmbientSwitch : StackPanel
     readonly Action changed;
     AmbientOld old;
     AmbientTask before;
-    /// What will not be taken over, as it stands beside the button that agrees to it.
-    string without;
+    /// What will not be taken over is named beside the button, and a click on it agrees to that and nothing else.
+    AmbientReview shown;
     bool busy;
     int asked;
 
@@ -74,26 +74,26 @@ internal sealed class AmbientSwitch : StackPanel
     /// What cannot be taken over is named first; the second click agrees to it. When it is no longer the same, it is named again.
     internal async Task OverAsync(bool import)
     {
-        string left = null, agreed = without;
-        bool ask = false;
-        bool done = await DoAsync(async () =>
+        var (from, agreed) = (old, shown);
+        await DoAsync(async () =>
         {
-            AmbientSame same = null;
-            if (import)
+            Ask(null);
+            var now = import ? await AmbientMove.CheckAsync(from) : null;
+            if (now?.Without is { } left && !now.Is(agreed))
             {
-                (same, left) = await AmbientMove.CheckAsync(old);
-                if (ask = left != null && left != agreed) return;
+                Ask(now);
+                Say($"These would not be taken over: {left}. Nothing has been changed yet.");
+                return;
             }
-            left = await AmbientMove.OverAsync(old, same);
+            await AmbientMove.OverAsync(from, now);
+            if (now?.Without is { } gone) Say($"Not taken over: {gone}. Choose another under Lights.");
         });
-        Without(done && ask ? left : null);
-        if (done && left != null) Say(ask ? $"These would not be taken over: {left}. Nothing has been changed yet." : $"Not taken over: {left}. Choose another under Lights.");
     }
 
-    void Without(string what)
+    void Ask(AmbientReview about)
     {
-        without = what;
-        over.Content = what == null ? Over : OverWithout;
+        shown = about;
+        over.Content = about == null ? Over : OverWithout;
     }
 
 #if DEBUG
@@ -117,8 +117,9 @@ internal sealed class AmbientSwitch : StackPanel
         box.IsChecked = on;
         Show(box, offered); Show(over, old != null); Show(back, before != null && old == null);
         Show(this, offered || old != null || before != null);
-        if (old == null && without != null) { Without(null); Show(said, false); } // that program ended meanwhile
-        // both can be on when the other one was started by hand: the engine waits
+        if (shown != null && old != shown.Old) { Ask(null); Show(said, false); } // that program ended meanwhile, or is another one
+        // both can be on when the other one was started by hand: the engine waits. What a click would agree to stays in sight
+        if (shown != null) return;
         if (on && other) Say(Waits);
         else if (said.Text == Waits) Show(said, false);
     }
@@ -158,6 +159,7 @@ internal sealed class AmbientSwitch : StackPanel
 
     async Task SetAsync(bool on)
     {
+        Ask(null);
         if (!await DoAsync(() => UseAsync(on))) box.IsChecked = !on;
     }
 

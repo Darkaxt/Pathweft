@@ -67,11 +67,17 @@ fn written(name: &str, files: &[(&str, Value)]) -> (Scratch, std::path::PathBuf)
     (scratch, to)
 }
 
+/// As it is done: looked at first.
+fn moved(from: &Path, to: &Path, same: &[String], network: &dyn Network) -> io::Result<Value> {
+    let seal = check(from, same)?["seal"].as_str().unwrap().to_owned();
+    take_over(from, to, &seal, same, network)
+}
+
 #[test]
 fn everything_is_taken_over_with_our_names_and_the_old_files_stay() {
     let (from, to) = written("import", &old());
     let before: Vec<_> = old().iter().map(|(name, _)| fs::read(from.0.join(name)).unwrap()).collect();
-    assert_eq!(take_over(&from.0, &to, &[], &Home(vec![(BARS, "H8048"), (RING, "H6609")])).unwrap(), json!({"lights": 4, "left": []}));
+    assert_eq!(moved(&from.0, &to, &[], &Home(vec![(BARS, "H8048"), (RING, "H6609")])).unwrap(), json!({"lights": 4, "left": [], "seal": ""}));
 
     let store = Store::open(to.join("lights.json")).unwrap();
     let lights = store.get("lights").unwrap();
@@ -103,12 +109,12 @@ fn everything_is_taken_over_with_our_names_and_the_old_files_stay() {
 #[test]
 fn one_silent_lamp_is_told_by_the_other_and_of_two_only_the_model_is_known() {
     let (from, to) = written("import-silent", &old());
-    assert_eq!(take_over(&from.0, &to, &[], &Home(Vec::new())).unwrap()["lights"], 4);
+    assert_eq!(moved(&from.0, &to, &[], &Home(Vec::new())).unwrap()["lights"], 4);
     let store = Store::open(to.join("lights.json")).unwrap();
     let lights = store.get("lights").unwrap();
     assert_eq!(lights["network"][0], json!({"id": "govee-1", "kind": "govee", "model": "H6609"}));
     assert_eq!((&lights["network"][1]["model"], &lights["layout"][2]["id"], &lights["settings"]["device_intensity"]["govee-2"]), (&json!("H8048"), &json!("govee-2"), &json!(40)));
-    take_over(&from.0, &to, &[], &Home(vec![(RING, "H6609")])).unwrap();
+    moved(&from.0, &to, &[], &Home(vec![(RING, "H6609")])).unwrap();
     let store = Store::open(to.join("lights.json")).unwrap();
     assert_eq!(store.get("lights").unwrap()["network"][1], json!({"id": "govee-2", "kind": "govee", "address": "192.0.2.8", "device": "", "model": "H8048"}));
 }
@@ -116,16 +122,16 @@ fn one_silent_lamp_is_told_by_the_other_and_of_two_only_the_model_is_known() {
 #[test]
 fn what_is_missing_or_broken_changes_nothing() {
     let (from, to) = written("import-broken", &[]);
-    assert!(take_over(&from.0, &to, &[], &Nowhere).is_err());
+    assert!(moved(&from.0, &to, &[], &Nowhere).is_err());
     let settings = |all: Value| fs::write(from.0.join("office-ambience.json"), all.to_string()).unwrap();
     settings(json!({"fps": 500}));
-    assert!(take_over(&from.0, &to, &[], &Nowhere).is_err());
+    assert!(moved(&from.0, &to, &[], &Nowhere).is_err());
     settings(json!({"fps": 20}));
     fs::write(from.0.join("office-screen.json"), b"{broken").unwrap();
-    assert!(take_over(&from.0, &to, &[], &Nowhere).unwrap_err().to_string().contains("office-screen.json"));
+    assert!(moved(&from.0, &to, &[], &Nowhere).unwrap_err().to_string().contains("office-screen.json"));
     assert!(!to.exists());
     fs::remove_file(from.0.join("office-screen.json")).unwrap();
-    assert_eq!(take_over(&from.0, &to, &[], &Nowhere).unwrap()["lights"], 0);
+    assert_eq!(moved(&from.0, &to, &[], &Nowhere).unwrap()["lights"], 0);
     assert!(to.join("lights.json").exists() && !to.join("keys.bin").exists());
 }
 
@@ -144,7 +150,7 @@ fn settings_and_keys_change_together_or_not_at_all() {
     };
     // the second file cannot be replaced: somebody reads it
     let reader = fs::File::options().read(true).share_mode(1).open(to.join("lights.json")).unwrap();
-    assert!(take_over(&from.0, &to, &[], &Home(Vec::new())).is_err());
+    assert!(moved(&from.0, &to, &[], &Home(Vec::new())).is_err());
     drop(reader);
     same();
     // it ends between the two
@@ -157,7 +163,7 @@ fn settings_and_keys_change_together_or_not_at_all() {
     fs::write(to.join(BEFORE), b"").unwrap();
     settle(&to).unwrap();
     same();
-    take_over(&from.0, &to, &[], &Home(Vec::new())).unwrap();
+    moved(&from.0, &to, &[], &Home(Vec::new())).unwrap();
     assert!(keys::load(&to.join("keys.bin")).unwrap()["nanoleaf-1"] == Key::new("secretkey").unwrap());
     assert!(!to.join(STAGED).exists() && !to.join(BEFORE).exists());
 }
@@ -169,18 +175,42 @@ fn effects_of_the_lights_are_taken_over() {
     files.push(("office-hardware.json", json!({"Logitech": {"owner": "hardware", "identity": "x", "modes": [mode]}})));
     let (from, to) = written("import-effects", &files);
     let same = ["Logitech".to_owned()];
-    assert_eq!(check(&from.0, &same).unwrap(), json!({"lights": 4, "left": []}));
+    let agreed = check(&from.0, &same).unwrap();
+    assert_eq!((&agreed["lights"], &agreed["left"]), (&json!(4), &json!([])));
     // the mouse was exchanged: that is said before anything is written
     let left = json!([{"light": "Logitech", "effect": "Static", "other": true}]);
     assert_eq!(check(&from.0, &[]).unwrap()["left"], left);
     assert!(!to.exists());
-    assert_eq!(take_over(&from.0, &to, &[], &Home(vec![])).unwrap()["left"], left);
+    assert_eq!(moved(&from.0, &to, &[], &Home(vec![])).unwrap()["left"], left);
     assert!(Store::open(to.join("lights.json")).unwrap().get("lights").unwrap()["effects"].is_null());
 
-    take_over(&from.0, &to, &same, &Home(vec![])).unwrap();
+    // the lamps are asked only now; which is which is no part of what was agreed to
+    take_over(&from.0, &to, agreed["seal"].as_str().unwrap(), &same, &Home(vec![(BARS, "H8048"), (RING, "H6609")])).unwrap();
     let store = Store::open(to.join("lights.json")).unwrap();
     let lights = store.get("lights").unwrap();
     assert_eq!(lights["layout"][0]["enabled"], false);
     let mouse = &lights["effects"]["logitech"];
     assert_eq!((&mouse["choice"]["id"], &mouse["choice"]["colours"], &mouse["sent"]), (&json!("static"), &json!(["FF0000"]), &json!("no")));
+}
+
+#[test]
+fn what_was_changed_after_it_was_agreed_to_is_not_taken_over() {
+    let of = |name: &str, colour: u32| json!({"Logitech": {"owner": "hardware", "identity": "x", "modes": [{"index": 0, "zone": -1, "name": name, "color_mode": 2, "colors": [colour]}]}});
+    let mut files = old().to_vec();
+    files.push(("office-hardware.json", of("Static", 255)));
+    let (from, to) = written("import-changed", &files);
+    let same = ["Logitech".to_owned()];
+    let seal = check(&from.0, &same).unwrap()["seal"].as_str().unwrap().to_owned();
+    let import = |same: &[String]| take_over(&from.0, &to, &seal, same, &Home(vec![]));
+    let write = |all: Value| fs::write(from.0.join("office-hardware.json"), all.to_string()).unwrap();
+    for other in [of("A later one", 255), of("Static", 254), json!({})] {
+        write(other);
+        assert!(import(&same).unwrap_err().to_string().contains("changed meanwhile"));
+    }
+    fs::remove_file(from.0.join("office-hardware.json")).unwrap();
+    assert!(import(&same).is_err());
+    write(of("Static", 255));
+    assert!(import(&[]).is_err(), "it would be left out now");
+    assert!(!to.exists(), "nothing was written");
+    import(&same).unwrap();
 }

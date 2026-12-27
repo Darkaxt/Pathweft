@@ -5,6 +5,7 @@ use crate::{
     map,
 };
 use serde_json::{json, Map, Value};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Its names for the effects of each kind of light, and ours.
 const LOGITECH: [(&str, &str); 10] = [
@@ -113,6 +114,8 @@ pub(super) struct Taken {
     /// Its names of the lights whose effect is not taken over, and of these effects: it has no counterpart, or, with `other`, the light
     /// it was chosen for is not there. Every one that is in the old file is either here, in `effects`, or in the keyboard's memory.
     pub left: Vec<Value>,
+    /// Another one when any of the effects or what becomes of it is another. Only this program can compare it.
+    pub seal: String,
 }
 
 /// A light that showed an effect no longer follows the screen in `layout`, which has our names. `same`: the lights that are still those
@@ -139,8 +142,9 @@ pub(super) fn taken_over(of: &Value, names: &[(String, String)], same: &[String]
             let whole = mode["zone"].as_i64().unwrap_or(-1) < 0; // none of the lights we know has effects for a zone
             if kind == "lenovo" {
                 // the engine shares this keyboard and gives it no effect
-                if !(whole && KEPT.iter().any(|kept| mode["name"] == **kept)) {
-                    left(mode, false);
+                let kept = whole && KEPT.iter().any(|kept| mode["name"] == **kept);
+                if !kept || !same.contains(theirs) {
+                    left(mode, kept);
                 }
                 continue;
             }
@@ -151,6 +155,10 @@ pub(super) fn taken_over(of: &Value, names: &[(String, String)], same: &[String]
             }
         }
     }
+    let mut seal = DefaultHasher::new();
+    let old: Vec<_> = of.as_object().into_iter().flatten().filter(|(_, one)| one["owner"] == "hardware").collect();
+    json!([old, all.left]).to_string().hash(&mut seal);
+    all.seal = format!("{:016x}", seal.finish());
     all
 }
 
@@ -222,7 +230,7 @@ mod tests {
             "Legion": {"owner": "hardware", "modes": [{"zone": -1, "name": "Rain", "brightness": 4, "speed": 2, "color_mode": 2, "colors": [255]}]},
             "Strip": {"owner": "hardware", "modes": [{"zone": 0, "name": "Fire"}, {"zone": 1, "name": "Ice"}]},
         });
-        let same = ["Logitech", "Keychron"].map(str::to_owned);
+        let same = ["Logitech", "Keychron", "Legion"].map(str::to_owned);
         let all = taken_over(&old, &names, &same, &mut layout);
         assert_eq!(all.effects.keys().collect::<Vec<_>>(), ["logitech"]);
         assert_eq!((&all.effects["logitech"]["choice"]["id"], &all.effects["logitech"]["sent"]), (&json!("off"), &json!("no")));
@@ -233,7 +241,8 @@ mod tests {
         // one of another light, or of one that is not there, is not given to this one
         let all = taken_over(&old, &names, &[], &mut layout);
         assert!(all.effects.is_empty());
-        assert_eq!(all.left[1], json!({"light": "Logitech", "effect": "Off", "other": true}));
+        let other = |light: &str, effect: &str| json!({"light": light, "effect": effect, "other": true});
+        assert_eq!(all.left[1..3], [other("Legion", "Rain"), other("Logitech", "Off")], "another keyboard does not have it in its memory either");
     }
 
     #[test]
@@ -247,7 +256,10 @@ mod tests {
             let all = taken_over(&each(name), &names, &["Legion".to_owned()], &mut layout);
             assert_eq!((all.effects.len(), all.left), (0, vec![left("Legion", name)]));
         }
-        assert!(KEPT.iter().all(|name| taken_over(&each(name), &names, &[], &mut layout).left.is_empty()));
+        for name in KEPT {
+            assert!(taken_over(&each(name), &names, &["Legion".to_owned()], &mut layout).left.is_empty());
+            assert_eq!(taken_over(&each(name), &names, &[], &mut layout).left, [json!({"light": "Legion", "effect": name, "other": true})]);
+        }
 
         let others = json!({
             "Logitech": {"owner": "hardware", "modes": []},

@@ -29,6 +29,14 @@ internal sealed record AmbientSame(string[] Ids, IReadOnlyDictionary<string, str
     }
 }
 
+/// What was looked at before a change-over: which program, which of its lights, and a mark for all their effects and what becomes of
+/// each. Without: those that are not taken over, in words, or null.
+internal sealed record AmbientReview(AmbientOld Old, AmbientSame Same, string Seal, string Without)
+{
+    /// The same program with the same effects and the same losses, whatever the words are.
+    internal bool Is(AmbientReview other) => other != null && Old == other.Old && Seal == other.Seal;
+}
+
 /// What a change-over does to the PC; the checks have their own.
 internal class AmbientMoveSteps
 {
@@ -122,8 +130,8 @@ internal class AmbientMoveSteps
         return AmbientSame.Parse(await AmbientClient.For(found.At).AskAsync(new() { ["command"] = "snapshot", ["hardware"] = true }).ConfigureAwait(false));
     }
 
-    internal virtual Task<string> ImportCheckAsync(string from, AmbientSame same) => AmbientEngine.ImportCheckAsync(from, same);
-    internal virtual Task<string> ImportAsync(string from, AmbientSame same) => AmbientEngine.ImportAsync(from, same);
+    internal virtual Task<AmbientReview> ImportCheckAsync(AmbientOld old, AmbientSame same) => AmbientEngine.ImportCheckAsync(old, same);
+    internal virtual Task ImportAsync(AmbientReview agreed) => AmbientEngine.ImportAsync(agreed);
 
     /// Whether the engine has settings already.
     internal virtual bool HasSettings => File.Exists(Path.Combine(AmbientEngine.Folder, "lights.json"));
@@ -172,23 +180,18 @@ internal static class AmbientMove
 
     static Task<string> TryAsync(Action step) => TryAsync(() => { step(); return Task.CompletedTask; });
 
-    /// What would not be taken over, in words, or null. Nothing is changed.
-    internal static Task<(AmbientSame Same, string Without)> CheckAsync(AmbientOld old) => Task.Run(async () =>
+    /// What would and would not be taken over. Nothing is changed.
+    internal static Task<AmbientReview> CheckAsync(AmbientOld old) => Task.Run(async () =>
     {
-        try
-        {
-            var same = await steps.SameAsync(old).ConfigureAwait(false);
-            return (same, await steps.ImportCheckAsync(old.Folder, same).ConfigureAwait(false));
-        }
+        try { return await steps.ImportCheckAsync(old, await steps.SameAsync(old).ConfigureAwait(false)).ConfigureAwait(false); }
         catch (Exception error) when (Expected(error) && error is not InvalidOperationException) { throw new InvalidOperationException(error.Message, error); }
     });
 
-    /// same: with the old program's map, levels, times and network lights; null: without them. What goes wrong is thrown in words. The way
-    /// back is written down before anything is changed, and struck out only when everything is as it was, the old program seen running
-    /// included. Returns what could not be taken over, in words, or null.
-    internal static Task<string> OverAsync(AmbientOld old, AmbientSame same) => Task.Run(async () =>
+    /// agreed: with the old program's map, levels, times and network lights, and the effects as they were looked at; null: without them.
+    /// What goes wrong is thrown in words. The way back is written down before anything is changed, and struck out only when everything is
+    /// as it was, the old program seen running included.
+    internal static Task OverAsync(AmbientOld old, AmbientReview agreed) => Task.Run(async () =>
     {
-        string without = null;
         bool engine = false, begun = false;
         try
         {
@@ -198,10 +201,9 @@ internal static class AmbientMove
             begun = true;
             steps.Enable(old.Task, false);
             await steps.EndAsync(old.Pid).ConfigureAwait(false);
-            if (same != null) without = await steps.ImportAsync(old.Folder, same).ConfigureAwait(false);
+            if (agreed != null) await steps.ImportAsync(agreed).ConfigureAwait(false);
             engine = true;
             await steps.UseAsync(true).ConfigureAwait(false);
-            return without;
         }
         catch (Exception error) when (Expected(error))
         {

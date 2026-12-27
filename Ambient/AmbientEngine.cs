@@ -125,20 +125,23 @@ internal sealed class AmbientEngine : IDisposable
     }
 
     /// AMB-31: the OpenRGB light program's settings become the engine's. That program must have ended: the lamps are asked which is which.
-    /// same: the lights, by that program's names, that are still those their effects were chosen for.
-    /// Returns the effects that were not taken over, in words; null: none.
-    internal static Task<string> ImportAsync(string from, AmbientSame same) => ImportAsync(same, ["--import", from, Own.Folder]);
+    /// Only what was agreed to: when the effects have changed since, nothing is stored and it is said.
+    internal static async Task ImportAsync(AmbientReview agreed) => await ImportAsync("--import", agreed.Old.Folder, [Own.Folder, agreed.Seal, .. agreed.Same.Ids]).ConfigureAwait(false);
 
-    /// What ImportAsync would return. Nothing is changed, and that program may still run.
-    internal static Task<string> ImportCheckAsync(string from, AmbientSame same) => ImportAsync(same, ["--import-check", from]);
+    /// What an import would leave out. Nothing is changed, and that program may still run.
+    internal static async Task<AmbientReview> ImportCheckAsync(AmbientOld old, AmbientSame same)
+    {
+        string said = await ImportAsync("--import-check", old.Folder, same.Ids).ConfigureAwait(false);
+        return new(old, same, JsonNode.Parse(said).Text("seal") ?? "", ImportLeft(said, same));
+    }
 
-    static async Task<string> ImportAsync(AmbientSame same, string[] what)
+    static async Task<string> ImportAsync(string how, string from, string[] rest)
     {
         string said;
-        try { said = (await RunAsync(TimeSpan.FromMinutes(1), [.. what, .. same.Ids]).ConfigureAwait(false)).Said; }
+        try { said = (await RunAsync(TimeSpan.FromMinutes(1), [how, from, .. rest]).ConfigureAwait(false)).Said; }
         catch (Exception error) when (error is IOException or Win32Exception or OperationCanceledException) { throw new InvalidOperationException("Ambilight's settings could not be taken over.", error); }
         if (ImportError(said) is { } why) throw new InvalidOperationException(why);
-        return ImportLeft(said, same);
+        return said;
     }
 
     internal static string ImportLeft(string said, AmbientSame same)
