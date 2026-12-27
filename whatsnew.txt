@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.290 | 2026-12-27 | Downloads from Mega
+- **Links of mega.nz work**, files and whole folders, without an account and without another program. Paste them in Downloads, Add. The file is decrypted while it arrives, so it needs no second pass and no extra room, and it is checked against the value in its key before it counts as complete. Pause, resume and a restart go on with the same file.
+- **Mega's transfer limit:** the row says so, waits as long as Mega asks for, and goes on by itself. Resume tries at once.
+- **A Mega link without its key:** the Add box asks for it. Type the key, the part after #, into Share password and press Look again.
+- Not there yet for Mega: signing in with a Mega account, getting a new internet address at the limit, and the preview picture of a file that was taken down.
+- **Laptop graphics cards that draw more than 250 W** keep their power reading.
+
 ## 1.1.289 | 2026-12-27 | Downloads commands as icons, click to copy
 - **Downloads, the commands are icons now**, in groups, each with its name when you point at it. **At once** stands at the right end of the row.
 - **Click a value to copy it:** in the Downloads table and in the tables of Details, a click on a cell's text copies all of it, also when the cell shows it shortened. A click beside the text only selects the row.

@@ -1,6 +1,8 @@
 # Pathweft specification
 
-Version 1.250 - 2026-12-27. Owner: Darkaxt.
+Version 1.251 - 2026-12-27. Owner: Darkaxt.
+
+Spec 1.251 adds HOST-17 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md), with the list against JDownloader in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md).
 
 Spec 1.250 adds DL-49 to DL-51 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md), NET-101 in [NETWORK-PARITY.md](NETWORK-PARITY.md) and HOST-18 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md).
 Spec 1.246 adds DL-41 to DL-43, HOST-16 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md) and COLS-10: a double-click on a column's edge fits it at once and the width stays.
