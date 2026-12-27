@@ -9,7 +9,6 @@ use crate::engine::http::sequential_download::SequentialDownloader;
 use crate::engine::retry_policy::RetryPolicy;
 use crate::engine::work_runner::run_single_work_item;
 use crate::error::{Aria2Error, RecoverableError, Result};
-use crate::filesystem::control_file::ControlFile;
 use crate::filesystem::file_allocation;
 use crate::filesystem::file_allocation_man;
 use crate::filesystem::resume_helper::ResumeHelper;

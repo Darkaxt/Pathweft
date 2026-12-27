@@ -14,6 +14,20 @@ impl DownloadCommand {
 
         let result = async {
             if download_result.is_ok() {
+                // Pathweft DL-38: nothing was written for an empty file, so it is made here.
+                let empty = {
+                    let group = self.group.recover();
+                    group.total_length() == 0 && group.completed_length() == 0 && !group.is_in_memory_download()
+                };
+                if empty {
+                    tokio::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(&self.output_path)
+                        .await
+                        .map_err(|error| Aria2Error::FileIo(format!("Failed to create {}: {error}", self.output_path.display())))?;
+                }
                 let checksum_config = {
                     let group = self.group.recover();
                     group.options().checksum.clone()
