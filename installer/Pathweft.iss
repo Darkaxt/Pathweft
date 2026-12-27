@@ -757,6 +757,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then DeleteAside(ExpandConstant('{app}'), False);
+  if CurUninstallStep = usPostUninstall then DeleteStoppedServices;
 #ifndef ProgressVerification
   if CurUninstallStep = usUninstall then begin
     RemoveOwnedMachineClass(HKLM64, 'x64');

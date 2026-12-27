@@ -162,3 +162,29 @@ begin
   RestartService(NetworkStopped, 'network\pathweft-netd.exe');
   RestartService(HardwareStopped, 'hardware\pathweft-hardwared.exe');
 end;
+
+{ A service that was just stopped keeps its program in use for a moment, and the uninstaller tries each file once: these
+  are tried again for up to two seconds, then their folders, which stay when something else is in them. }
+procedure DeleteStoppedServices;
+var
+  Programs: array[0..3] of String;
+  I, Tries: Integer;
+  Path: String;
+begin
+  Programs[0] := 'downloads\pathweft-downloadd.exe';
+  Programs[1] := 'file_index\pathweft-indexd.exe';
+  Programs[2] := 'network\pathweft-netd.exe';
+  Programs[3] := 'hardware\pathweft-hardwared.exe';
+  for I := 0 to 3 do begin
+    Path := ExpandConstant('{app}\services\') + Programs[I];
+    Tries := 0;
+    while FileExists(Path) and not DeleteFile(Path) and (Tries < 20) do begin
+      Sleep(100);
+      Tries := Tries + 1;
+    end;
+    if FileExists(Path) then Log('Still in use, not deleted: ' + Path);
+    RemoveDir(ExtractFileDir(Path));
+  end;
+  RemoveDir(ExpandConstant('{app}\services'));
+  RemoveDir(ExpandConstant('{app}'));
+end;
