@@ -429,56 +429,13 @@ internal sealed class DownloadAddDialog : Window
 
     bool HasInput => !string.IsNullOrWhiteSpace(linksBox.Text) || Files.Length > 0;
 
-    internal static string ParseChecksumOption(string raw)
+    internal static string ParseChecksumOption(string raw) => DownloadOptions.Checksum(raw);
+
+    Dictionary<string, string> BuildOptions(int distinctLinks, out string error) => new DownloadOptions
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        string s = raw.Trim();
-        if (s.Contains('=')) return s;
-        string hex = s.Replace(" ", "").Replace("-", "");
-        if (!hex.All(Uri.IsHexDigit)) return null;
-        string algo = hex.Length switch { 32 => "md5", 40 => "sha-1", 64 => "sha-256", 128 => "sha-512", _ => null };
-        return algo == null ? null : $"{algo}={hex.ToLowerInvariant()}";
-    }
-
-    Dictionary<string, string> BuildOptions(int distinctLinks, out string error)
-    {
-        error = null;
-        var opts = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (distinctLinks == 1 && !string.IsNullOrWhiteSpace(optOutBox.Text))
-            opts["out"] = optOutBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(optConnBox.Text))
-        {
-            string conn = optConnBox.Text.Trim();
-            opts["max-connection-per-server"] = conn;
-            opts["split"] = conn;
-        }
-        if (!string.IsNullOrWhiteSpace(optSpeedBox.Text))
-        {
-            string sp = optSpeedBox.Text.Trim();
-            if (int.TryParse(sp, NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) && kbps >= 0)
-                opts["max-download-limit"] = kbps == 0 ? "0" : $"{kbps}K";
-            else
-                opts["max-download-limit"] = sp;
-        }
-        if (!string.IsNullOrWhiteSpace(optRefererBox.Text)) opts["referer"] = optRefererBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(optUaBox.Text)) opts["user-agent"] = optUaBox.Text.Trim();
-
-        var headers = new List<string>();
-        if (!string.IsNullOrWhiteSpace(optCookiesBox.Text))
-            headers.Add("Cookie: " + optCookiesBox.Text.Trim());
-        if (!string.IsNullOrWhiteSpace(optHeadersBox.Text))
-            foreach (string line in optHeadersBox.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-                if (!string.IsNullOrWhiteSpace(line)) headers.Add(line.Trim());
-        if (headers.Count > 0) opts["header"] = string.Join("\n", headers);
-
-        if (!string.IsNullOrWhiteSpace(optChecksumBox.Text))
-        {
-            string cs = ParseChecksumOption(optChecksumBox.Text);
-            if (cs == null) { error = "Checksum must be a valid MD5, SHA-1, SHA-256 or SHA-512 hex value."; return null; }
-            opts["checksum"] = cs;
-        }
-        return opts.Count > 0 ? opts : null;
-    }
+        Name = distinctLinks == 1 ? optOutBox.Text : null, Connections = optConnBox.Text, DownloadLimit = optSpeedBox.Text, Referer = optRefererBox.Text, UserAgent = optUaBox.Text,
+        Cookies = optCookiesBox.Text, Headers = optHeadersBox.Text, Sum = optChecksumBox.Text,
+    }.Build(out error);
 
     /// Add waits for the check to finish; Cancel or a new text stops both.
     async Task AddAsync()

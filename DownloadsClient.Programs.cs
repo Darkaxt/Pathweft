@@ -9,6 +9,9 @@ internal sealed record ProgramOrder(string Program, string Name, string Key, str
 /// A link that is taken, by its source, and of a torrent or a link list the numbers of its files.
 internal sealed record ProgramTake(string Source, int[] Files);
 
+/// How the files of a submission are added: torrents behind links are started, each package gets a folder; Start is now, next or paused.
+internal sealed record ProgramPlan(bool Torrents, string Start, bool Subfolders, Dictionary<string, string> Options);
+
 /// What the service says about a submission: its record, or why it refused.
 internal sealed record ProgramAnswer(JsonObject Submission, string Refused, string Message, JsonNode Errors, bool Repeated = false)
 {
@@ -42,10 +45,10 @@ internal sealed partial class DownloadsClient
     }
 
     /// PROG-15: links and files chosen from a finished list. check: only says why it would be refused, if so.
-    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, bool start, bool upload, bool check, CancellationToken cancel = default)
+    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, bool check, CancellationToken cancel = default)
     {
         var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
-            take = take.Select(t => new { source = t.Source, files = t.Files }).ToArray(), torrents = start ? "start" : null, upload, check }, !check, cancel));
+            take = take.Select(t => new { source = t.Source, files = t.Files }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, upload, check }, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

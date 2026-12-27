@@ -23,7 +23,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     /// What a full request may hold beside these (docs/DOWNLOADS-PARITY.md, Contract 1).
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
-        ["find"] = ["text", "file", "wait", "session", "forget"], ["submit"] = ["text", "file", "session", "take", "torrents", "password"],
+        ["find"] = ["text", "file", "wait", "session", "forget"], ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options"],
     };
     readonly AllowedPrograms programs = new(client);
 
@@ -332,9 +332,10 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         internal string Kind, Program, ProgramKey, Key, Folder, Password, Submission, Typed, File, Session;
         internal ProgramTake[] Take;
+        internal ProgramPlan Plan;
         internal string[] Links = [];
         internal int[] Files = [];
-        internal bool Partial, DryRun, MayReview = true, Full, Wait = true, Forget, StartTorrents;
+        internal bool Partial, DryRun, MayReview = true, Full, Wait = true, Forget;
 
         internal static Request Read(JsonElement e)
         {

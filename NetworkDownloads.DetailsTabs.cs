@@ -333,10 +333,7 @@ internal sealed partial class PerformancePanel
             string prev = optLoaded.TryGetValue(key, out string p) ? p : "";
             if (!string.Equals(val, prev, StringComparison.Ordinal))
             {
-                if (key is "max-download-limit" or "max-upload-limit" && int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) && kbps >= 0)
-                    changed[key] = kbps == 0 ? "0" : $"{kbps}K";
-                else
-                    changed[key] = val;
+                changed[key] = key is "max-download-limit" or "max-upload-limit" ? DownloadOptions.Limit(val) : val;
                 if (key == "max-connection-per-server")
                     changed["split"] = val;
             }

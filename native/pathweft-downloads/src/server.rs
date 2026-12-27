@@ -111,7 +111,14 @@ impl Api {
                     let files = t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect();
                     takes.push(Take { source: source.into(), found, files });
                 }
-                let plan = Plan { dir: Some(order.folder.clone()), subfolders: p["subfolders"] == true, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
+                let options = p["options"].as_object().cloned().unwrap_or_default();
+                if options.contains_key("out") && (takes.len() != 1 || !takes[0].files.is_empty()) {
+                    return Ok(json!({ "refused": "bad_option", "message": "A name can only be given to a single file." }));
+                }
+                if let Some((k, why)) = crate::options::check_options(&options, "download").into_iter().next() {
+                    return Ok(json!({ "refused": "bad_option", "message": format!("{k}: {why}") }));
+                }
+                let plan = Plan { dir: Some(order.folder.clone()), subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
                 let routes = Routes { upload: p["upload"] == true };
                 // In a task of its own: a caller that goes away must not leave it half added.
                 let check = p["check"] == true;
