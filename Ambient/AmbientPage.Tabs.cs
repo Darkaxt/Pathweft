@@ -24,7 +24,6 @@ internal sealed partial class AmbientPage
     readonly Grid host = new();
     readonly FrameworkElement[] tabs = new FrameworkElement[4]; // made when first opened, and kept: a draft of the map outlives the page
     TextBlock title;
-    ContentControl drafts;
     AmbientTab tab;
 
     /// Under the page, where the other modes have their cards. The window places it.
@@ -94,9 +93,8 @@ internal sealed partial class AmbientPage
             {
                 AmbientTab.Map => new AmbientMapTab(client),
                 AmbientTab.Day => new AmbientDayTab(change => RunAsync(change, State?.At), ScreenPauses, () => refused),
-                _ => new AmbientDevicesTab(client, RefreshAsync, this),
+                _ => new AmbientDevicesTab(client, RefreshAsync, ShowOnMap),
             };
-            if (MapTab is { } map && which == AmbientTab.Map) { drafts.Content = map.Drafts; map.DraftChanged += ShowCards; }
             tabs[at].Visibility = Visibility.Collapsed;
             host.Children.Add(tabs[at]);
         }
@@ -108,7 +106,6 @@ internal sealed partial class AmbientPage
         int at = (int)which;
         Make(which);
         for (int i = 0; i < tabs.Length; i++) if (tabs[i] != null) tabs[i].Visibility = i == at ? Visibility.Visible : Visibility.Collapsed;
-        drafts.Visibility = which == AmbientTab.Map ? Visibility.Visible : Visibility.Collapsed;
         title.Text = TabNames[at];
         DevicesTab?.Show(State);
         DayTab?.Show(State);
@@ -122,14 +119,15 @@ internal sealed partial class AmbientPage
             tabCards[i].Root.Tag = i == (int)tab ? "on" : null;
             AutomationProperties.SetItemStatus(tabCards[i].Root, i == (int)tab ? "Selected" : "");
             // without the light program there is nothing to show; a draft stays reachable
-            tabCards[i].Root.IsEnabled = State != null || i == 0 || i == (int)AmbientTab.Map && MapTab is { Changed: true };
+            tabCards[i].Root.IsEnabled = State != null || i == 0 || i == (int)AmbientTab.Map && drafts.LightsChanged;
         }
         void Say(AmbientTab which, string value, string line) => (tabCards[(int)which].Value.Text, tabCards[(int)which].Line.Text) = (value, line);
-        string draft = MapTab is { Changed: true } ? "Unsaved changes" : null;
+        string draft = drafts.LightsChanged ? "Unsaved changes" : null, day = drafts.ScreenChanged ? "Unsaved changes" : null;
         if (State is not { } now)
         {
             foreach (var each in Enum.GetValues<AmbientTab>()) Say(each, "\u2014", "");
             if (draft != null) Say(AmbientTab.Map, "\u2014", draft);
+            if (day != null) Say(AmbientTab.Day, "\u2014", day);
             return;
         }
         var lights = now.Levels.Lights;
@@ -139,7 +137,7 @@ internal sealed partial class AmbientPage
         var screen = now.Screen;
         bool resting = screen.Pause.Active || screen.PausedBy != "";
         Say(AmbientTab.Day, !screen.Managed ? "Off" : resting ? "Paused" : screen.Warms ? $"{screen.Temperature:0} K" : $"{screen.Brightness * 100:0}%",
-            !screen.Managed ? "Warm screen" : resting ? screen.Say : screen.Warms ? $"{screen.Brightness * 100:0}% brightness" : "brightness of the screen");
+            day ?? (!screen.Managed ? "Warm screen" : resting ? screen.Say : screen.Warms ? $"{screen.Brightness * 100:0}% brightness" : "brightness of the screen"));
         Say(AmbientTab.Devices, $"{there} of {lights.Length}", "connected");
     }
 }

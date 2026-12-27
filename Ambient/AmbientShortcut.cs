@@ -33,8 +33,7 @@ internal static class AmbientShortcut
         return AmbientClient.Sentence(error);
     }
 
-    /// Null: no shortcut yet, or a key the engine does not take. A letter, a digit or an arrow alone would be lost for typing; the
-    /// function keys from F13 on have no other use.
+    /// Null: a key the engine does not take.
     internal static string Text(ModifierKeys held, int key)
     {
         string name = key switch
@@ -42,10 +41,7 @@ internal static class AmbientShortcut
             >= '0' and <= '9' or >= 'A' and <= 'Z' => ((char)key).ToString(), >= 0x70 and <= 0x87 => "F" + (key - 0x6F),
             0x20 => "Space", 0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down", _ => null,
         };
-        bool strong = (held & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0;
-        bool function = key is >= 0x70 and <= 0x87, arrow = key is >= 0x25 and <= 0x28;
-        strong |= held.HasFlag(ModifierKeys.Shift) && (function || arrow) || key is >= 0x7C and <= 0x87;
-        return name == null || !strong ? null : Join(held.HasFlag(ModifierKeys.Control), held.HasFlag(ModifierKeys.Alt), held.HasFlag(ModifierKeys.Shift), held.HasFlag(ModifierKeys.Windows), name);
+        return name == null ? null : Join(held.HasFlag(ModifierKeys.Control), held.HasFlag(ModifierKeys.Alt), held.HasFlag(ModifierKeys.Shift), held.HasFlag(ModifierKeys.Windows), name);
     }
 
     static string Join(bool control, bool alt, bool shift, bool win, string key) => (control ? "Ctrl+" : "") + (alt ? "Alt+" : "") + (shift ? "Shift+" : "") + (win ? "Win+" : "") + key;

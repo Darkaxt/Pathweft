@@ -54,10 +54,10 @@ internal sealed class AmbientSundial : FrameworkElement
         (rises, sets) = (At(root.Text("sunrise")), At(root.Text("sunset")));
         double step = Wrap(next - before);
         // a preview runs smoothly from answer to answer; everything else jumps to its time
-        if (root.Yes("preview") && step < 7200 && IsVisible && SystemParameters.ClientAreaAnimation)
+        if (root.Yes("preview") && step < 7200 && IsVisible && Motion.On)
         {
             double from = Wrap(Seconds);
-            BeginAnimation(SecondsProperty, new DoubleAnimation(from, from + Wrap(next - from), TimeSpan.FromMilliseconds(1000)));
+            BeginAnimation(SecondsProperty, new DoubleAnimation(from, from + Wrap(next - from), TimeSpan.FromMilliseconds(120))); // the page asks ten times a second then
         }
         else { BeginAnimation(SecondsProperty, null); Seconds = next; }
         AutomationProperties.SetHelpText(this, $"{said}, {tone}, {Clock(next)}" + (rises is { } up && sets is { } down ? $", sunrise {Clock(up)}, sunset {Clock(down)}" : ""));
@@ -134,6 +134,6 @@ internal sealed class AmbientSundial : FrameworkElement
         Line(Clock(Seconds), 24, Large, ink, middle.Y - 36);
         Line(said, 12, Small, muted, middle.Y - 2);
         if (managed) Line(tone, 12, Small, muted, middle.Y + 15);
-        if (managed) { Edge("Sunrise", rises); Edge("Sunset", sets); }
+        Edge("Sunrise", rises); Edge("Sunset", sets); // also while the warm screen is off: "until sunrise" goes by them
     }
 }

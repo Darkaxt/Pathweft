@@ -1,5 +1,4 @@
 // AMB-37 (docs/AMBILIGHT-PARITY.md): how the lights are doing, on the Lights tab, and what can be done about it.
-using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -10,7 +9,7 @@ using System.Windows.Media;
 
 namespace FileExplorer.Ambient;
 
-internal sealed partial class AmbientPage : IAmbientDraft
+internal sealed partial class AmbientPage
 {
     readonly TextBlock doing = Words("", 13);
     readonly StackPanel facts = new() { Margin = new(0, 6, 0, 6) };
@@ -22,8 +21,6 @@ internal sealed partial class AmbientPage : IAmbientDraft
     internal string[] FactsForVerification => [.. facts.Children.OfType<Grid>().Select(g => string.Join(": ", g.Children.OfType<TextBlock>().Select(t => t.Text)))];
     internal Button[] StateCommandsForVerification => [again, stopTest, openLog, detail, copy];
     internal TextBox DetailsForVerification => details;
-    internal Action<string> OpenFolderForVerification;
-    internal Func<string, string> AskTimeForVerification;
 #endif
 
     Border BuildState()
@@ -75,11 +72,12 @@ internal sealed partial class AmbientPage : IAmbientDraft
         doing.Text = now.Doing;
         stopTest.Visibility = now.Testing is null or "" or "none" ? Visibility.Collapsed : Visibility.Visible;
         facts.Children.Clear();
+        Fact("Program", now.Own ? "Pathweft" : "OpenRGB");
         if (now.Status is { } status)
         {
             Fact("Picture", status.Follows);
             if (status.Rate is { } rate) Fact("Updates", $"{rate:0.#} a second" + (status.Sent > 0 ? $", {status.Sent:N0} sent" : ""));
-            if (now.Settings.Yes("follow_display_brightness", true)) Fact("Display", status.DisplayError != "" ? "Its brightness cannot be read: " + status.DisplayError : status.DisplayFactor is { } share ? $"Dims the lights to {share * 100:0}%" : null, wrap: true);
+            if (now.Settings.Yes("follow_display_brightness", true)) Fact("Display", status.DisplaySay, wrap: true);
             Fact("Capture", status.CaptureError, wrap: true);
             Fact("Lights", status.LightsError, wrap: true);
             Fact("Log", status.LogError, wrap: true);
@@ -111,51 +109,18 @@ internal sealed partial class AmbientPage : IAmbientDraft
 
     async Task OpenLogAsync()
     {
-        bool own = State is { Own: true };
-        string folder = own ? Path.Combine(AmbientEngine.Folder, "logs") : await Task.Run(() => AmbientClient.FindOpenRgb()?.Folder) is { } state ? Path.Combine(state, "logs") : null;
-#if DEBUG
-        if (OpenFolderForVerification is { } instead) { instead(folder); return; }
-#endif
-        if (folder == null || !Directory.Exists(folder)) refused = "There is no log yet.";
-        else
-            try { using var opened = Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true }); refused = null; }
-            catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { refused = "The folder could not be opened: " + error.Message; }
+        string folder = await AmbientPlace.FolderAsync(State);
+        refused = AmbientPlace.Open(folder == null ? null : Path.Combine(folder, "logs"), "There is no log yet.");
         ShowState();
     }
 
     /// AMB-43: until a time, or a date with one.
     void AskAwake(AmbientEndpoint at)
     {
-        string start = AmbientTime.Start(DateTime.Now), text;
-#if DEBUG
-        text = AskTimeForVerification != null ? AskTimeForVerification(AmbientTime.Question) : PromptDialog.Ask(Window.GetWindow(this), "Keep awake", AmbientTime.Question, start, "Keep awake", true);
-#else
-        text = PromptDialog.Ask(Window.GetWindow(this), "Keep awake", AmbientTime.Question, start, "Keep awake", true);
-#endif
-        if (text == null) return;
-        if (AmbientTime.Until(text, DateTime.Now) is { } until) _ = RunAsync(c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()), at);
-        else { refused = AmbientTime.Refused(text); ShowState(); }
+        if (State?.Awake is { } awake && AmbientWhen.Ask(Window.GetWindow(this), awake) is { } until) _ = RunAsync(c => c.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds()), at);
     }
 
-    // ---- AMB-44: one draft of the light map for all tabs
-
-    /// A draft begun on the map of a light program that has gone cannot be saved to this one, and nothing joins it.
-    bool IAmbientDraft.Changed => MapTab is { Changed: true } && MapTab.Of(State?.At);
-
-    bool IAmbientDraft.Enabled(string light, string group)
-    {
-        if (((IAmbientDraft)this).Changed && MapTab.Enabled(light, group) is { } drafted) return drafted;
-        var entry = (State?.Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == light);
-        return (group == null ? entry : (entry.At("groups") as JsonArray)?.FirstOrDefault(g => g["id"]?.ToString() == group)).Yes("enabled", entry != null);
-    }
-
-    void IAmbientDraft.Enable(string light, string group, bool on)
-    {
-        Make(AmbientTab.Map);
-        MapTab.Enable(light, group, on);
-    }
-
-    void IAmbientDraft.Show(string light, string group)
+    void ShowOnMap(string light, string group)
     {
         Select(AmbientTab.Map);
         MapTab.Show(light, group);

@@ -26,6 +26,9 @@ internal sealed record LightEffectKind(string Id, string Name, LightColours Colo
 /// What was chosen: Speed 0 (none) or 1 to the kind's Steps, Direction one of the kind's ids or null, colours as RRGGBB; Leds: a colour for each LED, or null.
 internal sealed record LightEffectChoice(string Type, int Speed, string Direction, string[] Colours, bool Random, bool Boost, int Brightness = 0, string[] Leds = null);
 
+/// AMB-59: what an effect is chosen for: the whole light or one of its zones, with what it can show and shows now.
+internal sealed record LightEffectPart(string Name, LightEffectKind[] Kinds, LightEffectChoice Now, LightLeds Leds = null);
+
 /// AMB-45: a light's LEDs for choosing a colour for each: where they are, what they are called and what they show now (RRGGBB). The number of
 /// a spot is the LED's place in the list.
 internal sealed record LightLeds(LightSpot[] Spots, string[] Names, string[] Now);

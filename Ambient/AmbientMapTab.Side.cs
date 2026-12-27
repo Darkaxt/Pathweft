@@ -22,25 +22,9 @@ internal sealed partial class AmbientMapTab
     (int Light, int Group) rangeFrom = (0, -1);
     bool[] there = [];
 
-    // ---- AMB-44: what the Devices tab asks
-
     (string Light, string Group)? wantedPick; // asked for before the map was read
 
-    int IndexOf(string light) { for (int i = 0; i < map.Lights.Count; i++) if (map.Lights[i].Id == light) return i; return -1; }
-    int GroupOf(int light, string group) => group == null ? -1 : Array.FindIndex(map.Lights[light].Groups, g => g.Id == group);
-
-    /// Null: it is not in the map that is shown here, or there is no draft of it.
-    internal bool? Enabled(string light, string group)
-    {
-        if (!map.Changed || IndexOf(light) is not (>= 0 and var at)) return null;
-        return group == null ? map.Lights[at].Enabled : GroupOf(at, group) is >= 0 and var part ? map.Lights[at].Groups[part].Enabled : null;
-    }
-
-    internal void Enable(string light, string group, bool on)
-    {
-        if (IndexOf(light) is >= 0 and var at && (group == null || GroupOf(at, group) >= 0)) map.Enable(at, GroupOf(at, group), on);
-    }
-
+    /// group null: all of the light.
     internal void Show(string light, string group)
     {
         wantedPick = (light, group);
@@ -49,9 +33,7 @@ internal sealed partial class AmbientMapTab
 
     void PickWanted()
     {
-        if (wantedPick is not { } wanted || IndexOf(wanted.Light) is not (>= 0 and var at)) return;
-        wantedPick = null;
-        map.Pick(at, Math.Max(-1, GroupOf(at, wanted.Group)));
+        if (wantedPick is { } wanted && map.Pick(wanted.Light, wanted.Group)) wantedPick = null;
     }
 
     static string Leds(int count) => count == 1 ? "1 LED" : $"{count} LEDs";
@@ -85,10 +67,12 @@ internal sealed partial class AmbientMapTab
             var box = numbers[i] = new TextBox { Width = 58, HorizontalAlignment = HorizontalAlignment.Right }.Styled(true);
             AutomationProperties.SetName(box, names[i] + " in percent of the picture");
             box.LostKeyboardFocus += (_, _) => Typed();
-            box.PreviewKeyDown += (_, e) => e.Handled = FieldKey(box, e.Key);
-            var row = new DockPanel { Margin = new(i % 2 == 0 ? 0 : 8, 2, 0, 2) };
-            SetDock(box, Dock.Right);
-            row.Children.Add(box); row.Children.Add(Words(names[i], 12));
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Typed(); e.Handled = true; } };
+            var row = new DockPanel { Margin = new(i % 2 == 0 ? 0 : 6, 2, 0, 2) };
+            var stepped = AmbientSteps.Beside(box, names[i], by => Step(box, by * 0.5));
+            stepped.HorizontalAlignment = HorizontalAlignment.Right;
+            SetDock(stepped, Dock.Right);
+            row.Children.Add(stepped); row.Children.Add(Words(names[i], 12));
             fields.Children.Add(row);
         }
         selection.Children.Add(fields);
@@ -128,14 +112,11 @@ internal sealed partial class AmbientMapTab
         groupName.Text = map.Lights[one.Light].Groups[one.Group].Name;
     }
 
-    /// Enter takes the number; Up and Down go by half a percent.
-    bool FieldKey(TextBox box, Key key)
+    void Step(TextBox box, double by)
     {
-        if (key == Key.Enter) { Typed(); return true; }
-        if (key is not (Key.Up or Key.Down) || !double.TryParse(box.Text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out double at)) return false;
-        box.Text = (at + (key == Key.Up ? 0.5 : -0.5)).ToString("0.##", CultureInfo.CurrentCulture);
+        if (!double.TryParse(box.Text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out double at)) return;
+        box.Text = (at + by).ToString("0.###", CultureInfo.CurrentCulture);
         Typed();
-        return true;
     }
 
     void Typed()
@@ -152,7 +133,7 @@ internal sealed partial class AmbientMapTab
         ShowMap();
     }
 
-    static string[] Texts(MapArea box) => [.. new[] { box.Left, box.Top, box.Width, box.Height }.Select(v => (v * 100).ToString("0.##", CultureInfo.CurrentCulture))];
+    static string[] Texts(MapArea box) => [.. new[] { box.Left, box.Top, box.Width, box.Height }.Select(v => (v * 100).ToString("0.###", CultureInfo.CurrentCulture))];
 
     void ShowSelection()
     {
@@ -190,7 +171,7 @@ internal sealed partial class AmbientMapTab
 
     void ShowList()
     {
-        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + (l.Groups.Length == 1 && map.IsRenamed(i, 0)) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
+        string now = string.Join("|", map.Lights.Select((l, i) => l.Id + l.Enabled + (i < there.Length && there[i]) + string.Join(",", l.Groups.Select(g => g.Name + g.Enabled)))) + string.Join(",", map.Picked.Order());
         if (now == listed) return;
         listed = now;
         // the keyboard stays on the row it was on
@@ -200,12 +181,10 @@ internal sealed partial class AmbientMapTab
         for (int i = 0; i < map.Lights.Count; i++)
         {
             var light = map.Lights[i];
-            bool away = i < there.Length && !there[i], one = light.Groups.Length == 1;
-            // a light with one group has one row, with the name that was given to it
-            string name = one && light.Groups[0].Name is { Length: > 0 } given && map.IsRenamed(i, 0) ? $"{light.Name}: {given}" : light.Name;
-            list.Children.Add(Entry(i, -1, name, light.Enabled, away, light.Areas.Length));
-            if (light.Groups.Length > 1)
-                for (int g = 0; g < light.Groups.Length; g++) list.Children.Add(Entry(i, g, light.Groups[g].Name, light.Groups[g].Enabled, away, light.Groups[g].Count));
+            bool away = i < there.Length && !there[i];
+            list.Children.Add(Entry(i, -1, light.Name, light.Enabled, away, light.Areas.Length));
+            // also the only one: it has a switch and a name of its own
+            for (int g = 0; g < light.Groups.Length; g++) list.Children.Add(Entry(i, g, light.Groups[g].Name, light.Groups[g].Enabled, away, light.Groups[g].Count));
         }
         if (at >= 0 && at < list.Children.Count) ((DockPanel)list.Children[at]).Children[onSwitch ? 0 : 1].Focus();
     }
@@ -228,7 +207,7 @@ internal sealed partial class AmbientMapTab
             text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             if (group < 0) { var gone = Words("Not connected", 11); gone.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); content.Children.Add(gone); }
         }
-        var pick = new Button { Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 28, Padding = new(8, 4, 8, 4), Tag = map.Picked.Contains((light, group)) ? "on" : null, ToolTip = name };
+        var pick = new Button { Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 28, Padding = new(8, 4, 8, 4), Tag = map.Picked.Contains((light, group)) || group >= 0 && map.Lights[light].Groups.Length == 1 && map.Picked.Contains((light, -1)) ? "on" : null, ToolTip = name };
         pick.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(pick, $"{name}, {Leds(leds)}" + (away ? ", not connected" : ""));
         AutomationProperties.SetItemStatus(pick, pick.Tag != null ? "Selected" : "");

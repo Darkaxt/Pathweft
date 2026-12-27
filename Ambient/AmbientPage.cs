@@ -40,9 +40,11 @@ internal sealed partial class AmbientPage : Border
     readonly StackPanel lights = new(), switches = new();
     readonly Grid body = new() { HorizontalAlignment = HorizontalAlignment.Left };
     readonly DockPanel head = new() { MinHeight = 34 };
+    readonly AmbientDrafts drafts = AmbientDrafts.Shared;
+    readonly AmbientDraftBar bar = new(screen: false, asks: false);
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
-    string sending, refused, unreachable;
+    string sending, refused, unreachable, missing; // missing: why no light program answers
     bool filling, reading, readAgain;
     Task read = Task.CompletedTask;
     int busy, changes; // changes: a state asked for before a change must not be shown after it
@@ -56,6 +58,7 @@ internal sealed partial class AmbientPage : Border
 #if DEBUG
     internal LevelRow RowForVerification(string id) => rows.GetValueOrDefault(id ?? AllLights);
     internal SwitchRow[] SwitchesForVerification => [lightsSwitch, screenSwitch, awakeSwitch];
+    internal AmbientDraftBar BarForVerification => bar;
     internal string MessageForVerification => message.Visibility == Visibility.Visible ? message.Text : null;
     internal bool ControlsShownForVerification => body.Visibility == Visibility.Visible;
     internal bool QuietForVerification => busy == 0 && sending == null && pending.Count == 0;
@@ -75,9 +78,8 @@ internal sealed partial class AmbientPage : Border
         settings.Click += (_, _) => openSettings();
         DockPanel.SetDock(settings, Dock.Right);
         head.Children.Add(settings);
-        drafts = new() { Focusable = false, VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(drafts, Dock.Right);
-        head.Children.Add(drafts);
+        DockPanel.SetDock(bar, Dock.Right);
+        head.Children.Add(bar);
         title = Words("Lights", 18);
         title.FontWeight = FontWeights.SemiBold;
         head.Children.Add(title);
@@ -104,9 +106,11 @@ internal sealed partial class AmbientPage : Border
             Grid.SetColumnSpan(levels, two ? 1 : 2); Grid.SetColumnSpan(states, two ? 1 : 2);
             levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
         };
-        DockPanel.SetDock(head, Dock.Top);
-        Child = new DockPanel { Children = { head, host } };
+        DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(bar.Reason, Dock.Top);
+        Child = new DockPanel { Children = { head, bar.Reason, host } };
         BuildTabs(scroll);
+        Loaded += (_, _) => { drafts.Edited -= Drafted; drafts.Edited += Drafted; };
+        Unloaded += (_, _) => drafts.Edited -= Drafted;
 
         poll.Tick += (_, _) => { if (!reading && Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
         IsVisibleChanged += (_, _) =>
@@ -381,16 +385,25 @@ internal sealed partial class AmbientPage : Border
 
     async Task ReadOnceAsync()
     {
-        int asked = changes;
+        int asked = changes, saved = drafts.Saves;
         try
         {
             var state = await client().StateAsync();
             if (asked != changes || busy > 0 || sending != null) return;
-            State = state; unreachable = null;
+            State = state; unreachable = missing = null;
+            if (state == null) { drafts.Lost(); missing = AmbientPlace.Missing(); }
+            else if (saved == drafts.Saves && !drafts.Saving) drafts.Load(state);
         }
-        catch (InvalidOperationException error) { unreachable = error.Message; }
+        catch (InvalidOperationException error) { unreachable = error.Message; drafts.Lost(); }
         ShowState();
         if (unreachable == null) Seen?.Invoke(State);
+    }
+
+    /// The switches and cards show the draft too.
+    void Drafted()
+    {
+        ShowCards();
+        DevicesTab?.Show(State);
     }
 
     void ShowState()
@@ -415,11 +428,11 @@ internal sealed partial class AmbientPage : Border
             ShowDoing();
         }
         // the light program has gone: the first tab says so; a draft of the map stays where it is
-        else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && MapTab is { Changed: true })) Select(AmbientTab.Lights);
+        else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && drafts.LightsChanged)) Select(AmbientTab.Lights);
         ShowCards();
         DevicesTab?.Show(State);
         DayTab?.Show(State);
-        string text = refused ?? unreachable ?? (State == null ? "The light program is not running." : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
+        string text = refused ?? unreachable ?? (State == null ? missing ?? AmbientClient.NotRunning : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }

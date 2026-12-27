@@ -15,19 +15,20 @@ namespace FileExplorer.Ambient;
 internal sealed partial class AmbientDevicesTab : DockPanel
 {
     const int Logitech = 0x046D;
-    const string Stored = "stored";
+    const string Stored = "stored", Beside = "\0"; // Beside: before the id of a card for a light outside the map
     const int MostCards = 4;
     const double LeastCard = 310; // with the room beside it
 
     readonly Func<AmbientClient> client;
     readonly Func<Task> refresh;
-    readonly IAmbientDraft draft;
+    readonly Action<string, string> showOnMap;
+    readonly AmbientDrafts drafts = AmbientDrafts.Shared;
     readonly Dictionary<string, LightCard> cards = [];
     readonly Dictionary<(string Light, string Effect), string> names = [];
-    readonly WrapPanel here = new() { HorizontalAlignment = HorizontalAlignment.Left }, away = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    readonly WrapPanel here = new() { HorizontalAlignment = HorizontalAlignment.Left }, others = new() { HorizontalAlignment = HorizontalAlignment.Left }, away = new() { HorizontalAlignment = HorizontalAlignment.Left };
     readonly ScrollViewer scroll;
     readonly Button all = Command("Identify all", "Identify all lights"), again = Command("Look again", "Look again for lights"), profiles = Command("Profiles \u25BE", "Profiles of the lights");
-    readonly TextBlock totals = Words("", 12), awayHeading = Words("Not connected", 12);
+    readonly TextBlock totals = Words("", 12), othersHeading = Words("Not in the light map", 12), awayHeading = Words("Not connected", 12), none = Words("No lights were found", 13);
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     readonly DispatcherTimer look = new() { Interval = TimeSpan.FromSeconds(5) };
     AmbientState state;
@@ -38,9 +39,9 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     bool hub, looking, lookMore;
     int busy;
 
-    internal AmbientDevicesTab(Func<AmbientClient> client, Func<Task> refresh, IAmbientDraft draft)
+    internal AmbientDevicesTab(Func<AmbientClient> client, Func<Task> refresh, Action<string, string> showOnMap)
     {
-        (this.client, this.refresh, this.draft) = (client, refresh, draft);
+        (this.client, this.refresh, this.showOnMap) = (client, refresh, showOnMap);
         AutomationProperties.SetName(this, "Devices");
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         totals.Margin = new(0, 0, 14, 0);
@@ -49,11 +50,11 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         profiles.Click += (_, _) => ProfilesMenu().IsOpen = true;
         ToolTipService.SetShowOnDisabled(profiles, true);
         var head = new WrapPanel { Margin = new(0, 0, 0, 8), Children = { totals, all, again, profiles } };
-        awayHeading.Margin = new(0, 6, 0, 6);
-        awayHeading.FontWeight = FontWeights.SemiBold;
+        foreach (var heading in new[] { othersHeading, awayHeading }) (heading.Margin, heading.FontWeight) = (new(0, 6, 0, 6), FontWeights.SemiBold);
+        none.Margin = new(0, 8, 0, 8);
         SetDock(head, Dock.Top); SetDock(message, Dock.Bottom);
         Children.Add(head); Children.Add(message);
-        scroll = new() { Content = new StackPanel { Children = { here, awayHeading, away } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        scroll = new() { Content = new StackPanel { Children = { none, here, othersHeading, others, awayHeading, away } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         scroll.SizeChanged += (_, _) => Widen();
         Children.Add(scroll);
         look.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = LookAsync(); };
@@ -70,7 +71,11 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     internal string TotalsForVerification => totals.Text;
     internal (WrapPanel Here, WrapPanel Away) PanelsForVerification => (here, away);
     internal ContextMenu MenuForVerification() => ProfilesMenu();
-    internal Func<string, LightEffectKind[], LightEffectChoice, LightLeds, LightEffectChoice> PickForVerification;
+    /// said: why the last choice was refused.
+    internal Func<string, LightEffectPart[], string, (int Part, LightEffectChoice Choice)?> PickForVerification;
+    internal WrapPanel OthersForVerification => others;
+    internal bool NoneForVerification => none.Visibility == Visibility.Visible;
+    internal Action<AmbientDriverWindow> DriverForVerification;
     /// The name a profile is saved under.
     internal Func<string> NameForVerification;
     internal Func<bool> HubForVerification;
@@ -103,8 +108,12 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     /// The OpenRGB program changes nothing of the lights' own while they rest, are off or are being calibrated, and while it looks for them.
     bool Refuses => state is { Own: false } && (Rests || state.Screen.Lights.Active || state.Testing == "calibration" || Old?.Detecting == true);
 
-    /// Whether the light is to follow the screen, a draft of the light map included.
-    bool Follows(string id) => (draft.Changed ? draft.Enabled(id, null) : state.Follows(id)) && OldLight(id) is not { Own: true };
+    /// As the draft of the light map has it, which is the map itself while nothing is changed.
+    bool Mapped(string id, string group = null) => drafts.IsOf(state.At) && drafts.Map.Enabled(id, group) is { } drafted ? drafted
+        : group == null ? state.Follows(id) : Groups(id).FirstOrDefault(g => g.At("id").ToString() == group).Yes("enabled", true);
+
+    /// Whether the light is to follow the screen.
+    bool Follows(string id) => Mapped(id) && OldLight(id) is not { Own: true };
 
     /// An engine that does not say it identifies the lights that follow the screen.
     bool CanIdentify(AmbientLight light) => state.Own ? state.Device(light.Id) is { } device && (device.CanIdentify ?? device.Online && state.Follows(light.Id)) : light.Online && !Rests && !state.Screen.Lights.Active && state.Levels.All > 0;
@@ -116,21 +125,32 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     {
         state = now;
         var lights = now?.Levels.Lights ?? [];
-        foreach (string gone in cards.Keys.Except(lights.Select(l => l.Id)).ToArray()) cards.Remove(gone);
-        List<UIElement> there = [], missing = [];
+        var beside = Old?.Others ?? [];
+        foreach (string gone in cards.Keys.Except(lights.Select(l => l.Id)).Except(beside.Select(l => Beside + l.Id)).ToArray()) cards.Remove(gone);
+        List<UIElement> there = [], missing = [], unmapped = [];
         foreach (var light in lights)
         {
             if (!cards.TryGetValue(light.Id, out var card)) cards[light.Id] = card = NewCard(light.Id, light.Name);
             (ShowCard(card, light) ? there : missing).Add(card.Root);
         }
-        if (!here.Children.Cast<UIElement>().SequenceEqual(there) || !away.Children.Cast<UIElement>().SequenceEqual(missing))
+        foreach (var light in beside)
         {
-            here.Children.Clear(); away.Children.Clear();
-            foreach (var root in there) here.Children.Add(root);
-            foreach (var root in missing) away.Children.Add(root);
-            Widen();
+            if (!cards.TryGetValue(Beside + light.Id, out var card)) cards[Beside + light.Id] = card = NewCard(light.Id, light.Name, mapped: false);
+            ShowOther(card, light);
+            unmapped.Add(card.Root);
         }
+        bool moved = false;
+        foreach (var (panel, roots) in new[] { (here, there), (others, unmapped), (away, missing) })
+        {
+            if (panel.Children.Cast<UIElement>().SequenceEqual(roots)) continue;
+            panel.Children.Clear();
+            foreach (var root in roots) panel.Children.Add(root);
+            moved = true;
+        }
+        if (moved) Widen();
         Shown(awayHeading, missing.Count > 0);
+        Shown(othersHeading, unmapped.Count > 0);
+        Shown(none, now != null && lights.Length == 0 && unmapped.Count == 0 && (now.Own || Old is { Detecting: false }));
         ShowHead(lights);
         if (IsVisible && !looking && now != null && lookedAt != now.At) _ = LookAsync(); // another program than the one looked at last
     }
@@ -142,8 +162,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     {
         double room = Math.Max(0, scroll.ActualWidth - 14);
         int side = Math.Clamp((int)(room / LeastCard), 1, MostCards);
-        double width = Math.Min(Math.Floor(room / Math.Min(side, Math.Max(1, Math.Max(here.Children.Count, away.Children.Count)))), 560);
-        foreach (var panel in new[] { here, away })
+        double width = Math.Min(Math.Floor(room / Math.Min(side, Math.Max(1, new[] { here, others, away }.Max(p => p.Children.Count)))), 560);
+        foreach (var panel in new[] { here, others, away })
         {
             panel.ItemWidth = width;
             panel.MaxWidth = panel.ItemWidth * MostCards;
@@ -153,7 +173,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     void ShowHead(AmbientLight[] lights)
     {
         int leds = lights.Sum(l => Leds(l.Id));
-        totals.Text = state == null ? "" : (lights.Length == 1 ? "1 light, " : $"{lights.Length} lights, ") + (leds == 1 ? "1 LED" : $"{leds} LEDs");
+        totals.Text = state == null ? "" : (lights.Length == 1 ? "1 light, " : $"{lights.Length} lights, ") + (leds == 1 ? "1 LED" : $"{leds} LEDs")
+            + (Old?.Others.Length is > 0 and var beside ? $", and {beside} not in the light map" : "");
         Shown(all, lights.Any(CanIdentify));
         bool searching = state is { Own: true } ? state.Status is { Detecting: true } : Old is { Detecting: true };
         again.Content = searching ? $"Looking, {(state.Own ? state.Status.DetectionPercent : Old.Percent)}%" : "Look again";
@@ -183,64 +204,83 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         else Show(state);
     }
 
-    /// group null: the whole light. With a draft of the light map open the switch belongs to it; a second save would be in its way.
+    /// group null: the whole light. The switch belongs to the draft of the light map; an effect of the light's own ends at once.
     void Follow(string id, string group, bool on)
     {
-        bool joins = draft.Changed, already = state.Follows(id);
-        var own = group == null && on && OldLight(id) is { Own: true } light ? light : null; // has an effect of its own: that ends
-        if (joins && own == null)
-        {
-            if (draft.Enabled(id, group) != on) draft.Enable(id, group, on);
-            Show(state);
-            return;
-        }
-        _ = RunAsync(async c =>
-        {
-            KeepDraft(own != null); // the effect would be gone although the draft is discarded
-            if (own != null) await c.GiveBackAsync(own);
-            if (own != null && already) return;
-            await (group == null ? c.EnableLightAsync(id, on) : c.EnableGroupAsync(id, group, on));
-        }, look: true);
+        if (drafts.IsOf(state.At) && drafts.Map.Enabled(id, group) is { } now && now != on) drafts.Map.Enable(id, group, on);
+        if (group == null && on && OldLight(id) is { Own: true } own) _ = RunAsync(c => c.GiveBackAsync(own), look: true);
+        else Show(state);
     }
 
-    /// Pathweft's engine takes a light off the map for an effect of its own. A draft was begun on the map as it is, and could then no
-    /// longer be saved.
-    void KeepDraft(bool changesMap)
+    /// Pathweft's engine takes a light off the map for an effect of its own, which a draft with that light in it would undo.
+    static void KeepDraft(bool changesMap)
     {
-        if (changesMap && draft.Changed) throw new InvalidOperationException("The light map has changes that are not saved. Save or discard them first.");
+        if (changesMap) throw new InvalidOperationException("The light map has changes that are not saved. Save or discard them first.");
     }
 
     /// The light is opened for this, which takes a moment, and stays open while the dialog is there.
     async Task ChooseAsync(AmbientClient engine, LightCard card)
     {
         if (state is not { Own: true }) { await ChooseOldAsync(engine, card); return; }
-        KeepDraft(state.Follows(card.Id));
+        KeepDraft(state.Follows(card.Id) && drafts.Map.Holds(card.Id));
+        string identity = state.Device(card.Id)?.Identity;
         var now = await UntilAsync(engine, card.Id, e => e.Kinds != null);
         if (now.Kinds is not { Length: > 0 } kinds) throw new InvalidOperationException(now.Error is { Length: > 0 } why ? AmbientClient.Sentence(why) : "The light does not answer.");
         foreach (var kind in kinds) names[(card.Id, kind.Id)] = kind.Name;
         var open = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         open.Tick += async (_, _) => { try { await engine.EffectsAsync(card.Id); } catch (InvalidOperationException) { } }; // Apply says what is wrong
         open.Start();
-        LightEffectChoice choice;
-        try { choice = Pick(card.Name.Text, kinds, AmbientEffects.Choice(now.Chosen), MapLeds(card.Id, null, null)); }
+        try
+        {
+            await PickAsync(card.Name.Text, () => Task.FromResult<LightEffectPart[]>([new("", kinds, AmbientEffects.Choice(now.Chosen), MapLeds(card.Id, null, null))]), async (_, choice) =>
+            {
+                if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
+                string there = fresh.Device(card.Id)?.Identity, meant = identity;
+                identity = there; // the next Apply means the one that is there now
+                if (there != meant) throw new InvalidOperationException("Another light is there now than the one this was chosen for. Apply it again if it is meant for this one.");
+                await AmbientOwner.TakeAsync(fresh, [card.Id]); // AMB-22: one writer
+                await engine.EffectsAsync(card.Id, AmbientEffects.Write(choice), identity);
+                // while the lights are dark it is kept, and shown when they come back
+                bool dark = Darkness() != null;
+                var after = await UntilAsync(engine, card.Id, e => !e.Busy || dark);
+                if (after.Error is { Length: > 0 } error) throw new InvalidOperationException(AmbientClient.Sentence(error));
+                if (after.Busy && !dark) throw new InvalidOperationException("The light has not taken the effect yet.");
+            });
+        }
         finally { open.Stop(); }
-        if (choice == null) return;
-        if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
-        await AmbientOwner.TakeAsync(fresh, [card.Id]); // AMB-22: one writer
-        await engine.EffectsAsync(card.Id, AmbientEffects.Write(choice));
-        // while the lights are dark it is kept, and shown when they come back
-        bool dark = Darkness() != null;
-        now = await UntilAsync(engine, card.Id, e => !e.Busy || dark);
-        if (now.Error is { Length: > 0 } error) throw new InvalidOperationException(AmbientClient.Sentence(error));
-        if (now.Busy && !dark) throw new InvalidOperationException("The light has not taken the effect yet.");
     }
 
     async Task ChooseOldAsync(AmbientClient program, LightCard card)
     {
-        // read now: the light may be another one than five seconds ago
-        if ((await program.HardwareAsync())?.Lights.FirstOrDefault(l => l.Id == card.Id) is not { } light) throw new InvalidOperationException("The light is not connected.");
-        if (light.Kinds is not { Length: > 0 } kinds) throw new InvalidOperationException("The light has no effects of its own.");
-        if (Pick(card.Name.Text, kinds, light.Now, MapLeds(card.Id, light.LedNames, light.LedColours)) is { } choice) await program.ShowOldAsync(light, choice);
+        AmbientOldLight light = null;
+        AmbientOldLight[] targets = []; // all of it, then its zones
+        await PickAsync(card.Name.Text, async () =>
+        {
+            // read now: the light may be another one than five seconds ago
+            var all = await program.HardwareAsync();
+            light = (card.Mapped ? all?.Lights : all?.Others)?.FirstOrDefault(l => l.Id == card.Id) ?? throw new InvalidOperationException("The light is not connected.");
+            var zones = light.ZonesWithEffects;
+            targets = [.. light.Kinds.Length > 0 ? new[] { light } : [], .. zones.Select(light.Part)];
+            if (targets.Length == 0) throw new InvalidOperationException("The light has no effects of its own.");
+            var spots = MapLeds(card.Id, light.LedNames, light.LedColours);
+            return [.. targets.Select(t => t.Zone < 0 ? new LightEffectPart("The whole light", t.Kinds, t.Now, spots) : zones.First(z => z.Index == t.Zone) is var zone
+                ? new LightEffectPart(zone.Name, t.Kinds, t.Now, new([.. spots.Spots.Where(s => s.Id >= zone.First && s.Id < zone.First + zone.Count).Select(s => s with { Id = s.Id - zone.First })], t.LedNames, t.LedColours)) : null)];
+        }, (part, choice) => program.ShowOldAsync(targets[part], choice));
+    }
+
+    /// AMB-62: what was refused is said, and what was chosen stays to be tried again.
+    async Task PickAsync(string title, Func<Task<LightEffectPart[]>> read, Func<int, LightEffectChoice, Task> apply)
+    {
+        string said = null;
+        (int Part, LightEffectChoice Choice)? tried = null;
+        while (true)
+        {
+            var parts = await read();
+            if (tried is { } last && last.Part < parts.Length) parts[last.Part] = parts[last.Part] with { Now = last.Choice };
+            if (Pick(title, parts, tried?.Part ?? 0, said) is not { } picked) { if (said != null) throw new InvalidOperationException(said); return; }
+            try { await apply(picked.Part, picked.Choice); return; }
+            catch (InvalidOperationException error) { (said, tried) = (error.Message, picked); }
+        }
     }
 
     static async Task<AmbientEffects> UntilAsync(AmbientClient engine, string id, Func<AmbientEffects, bool> done)
@@ -249,12 +289,12 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             if (await engine.EffectsAsync(id) is var now && (done(now) || clock.Elapsed > TimeSpan.FromSeconds(8))) return now;
     }
 
-    LightEffectChoice Pick(string title, LightEffectKind[] kinds, LightEffectChoice now, LightLeds leds)
+    (int Part, LightEffectChoice Choice)? Pick(string title, LightEffectPart[] parts, int first, string said)
     {
 #if DEBUG
-        if (PickForVerification != null) return PickForVerification(title, kinds, now, leds);
+        if (PickForVerification != null) return PickForVerification(title, parts, said);
 #endif
-        return LightEffectDialog.Choose(Window.GetWindow(this), title, kinds, now, leds);
+        return LightEffectDialog.Choose(Window.GetWindow(this), title, parts, first, said);
     }
 
     /// The light's LEDs as they lie in the light map, in the proportions of a wide screen.
@@ -270,7 +310,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     /// The laptop's keyboard has Pathweft's own effects, with a window of their own.
     async Task EditKeyboardAsync(string id)
     {
-        KeepDraft(state.Follows(id));
+        KeepDraft(state.Follows(id) && drafts.Map.Holds(id));
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         LaptopInfo laptop;
         try { laptop = await LaptopClient.StatusAsync(cancel.Token); }
@@ -297,7 +337,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         void Send(string what, string name) => _ = RunAsync(c =>
         {
             bool takes = what == "load" && state.Own;
-            KeepDraft(takes);
+            KeepDraft(takes && drafts.Map.Changed);
             return takes ? c.LoadProfileAsync(name) : c.ProfileAsync(what, name);
         }, look: true);
         foreach (string name in known) menu.Items.Add(Item(name, () => Send("load", name)));
@@ -318,8 +358,30 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         if (NameForVerification != null) return NameForVerification();
 #endif
         var owner = Window.GetWindow(this);
-        if (PromptDialog.Ask(owner, "Save the lights as a profile", "Name", "", "Save", true) is not { } name) return null;
+        string name = "", why = null;
+        while (true)
+        {
+            if (PromptDialog.Ask(owner, "Save the lights as a profile", why ?? "Name", name, "Save", true) is not { } typed) return null;
+            name = typed.Trim();
+            if ((why = NameWrong(name, state is { Own: true })) == null) break;
+        }
         return known.Contains(name) && PromptDialog.Choose(owner, $"Replace the profile {name}?", null, "Replace", "Cancel") != 0 ? null : name;
+    }
+
+    /// The OpenRGB program makes a file of that name.
+    internal static string NameWrong(string name, bool own) => name.Length == 0 ? "A name is needed"
+        : own ? name.Length > 100 ? "A name of at most 100 letters" : null
+        : System.Text.Encoding.UTF8.GetByteCount(name) > 100 ? "A shorter name" : name.IndexOfAny([.. "\\/:*?\"<>|."]) >= 0 ? "A name without \\ / : * ? \" < > | and points" : null;
+
+    /// The sizes of its zones and its driver's options, for a light outside the map.
+    async Task SetUpAsync(AmbientClient program, LightCard card)
+    {
+        if ((await program.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == card.Id) is not { } light) throw new InvalidOperationException("The light is not connected.");
+        var window = new AmbientDriverWindow(Window.GetWindow(this), program, light, card.Name.Text);
+#if DEBUG
+        if (DriverForVerification != null) { DriverForVerification(window); return; }
+#endif
+        window.ShowDialog();
     }
 
     // ---- who else has a hand in the lights

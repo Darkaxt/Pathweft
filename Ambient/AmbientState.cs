@@ -79,14 +79,15 @@ internal sealed record AmbientNetworkLight(string Kind, string Address, string M
 /// AMB-22, AMB-28: what Pathweft's own engine tells of a light beyond its level. Vendor and Kind find it among Windows' Dynamic
 /// Lighting devices; Held: the engine writes to it or will; Shared: it is the laptop's keyboard, which has Pathweft's own effects; Effects: it has effects of its own.
 /// CanIdentify: null: an engine from before that was told. Dark: it is dark now, whatever for; null: not told.
+/// AMB-62: Identity: another one says that another light is at its place now.
 internal sealed record AmbientDevice(string Id, int Vendor, string Kind, bool Shared, bool Effects, JsonNode Effect, bool Online, string Error, AmbientNetworkLight Network, bool Held = false,
-    int Leds = 0, AmbientLightInfo Info = null, bool? CanIdentify = null, bool? Dark = null)
+    int Leds = 0, AmbientLightInfo Info = null, bool? CanIdentify = null, bool? Dark = null, string Identity = null)
 {
     internal static AmbientDevice[] Parse(JsonNode of) => of is not JsonArray all ? null : [.. all.Where(d => d.Text("id") is { Length: > 0 }).Select(d => new AmbientDevice(
         d.Text("id"), (int)Math.Clamp(d.Whole("vendor", 0), 0, 0xFFFF), d.Text("kind") ?? "", d.Yes("shared"), d.Yes("effects"), d.At("effect"), d.Yes("online"), d.Text("error"),
         d.At("network") is JsonObject n ? new(n.Text("kind") ?? "", n.Text("address") ?? "", n.Text("model") ?? "", (int)Math.Clamp(n.Whole("sections", 0), 0, 255)) : null, d.Yes("held"),
         (int)Math.Clamp(d.Whole("leds", 0), 0, 100_000), AmbientLightInfo.Parse(d.At("info")),
-        d.At("can_identify") == null ? null : d.Yes("can_identify"), d.At("dark") == null ? null : d.Yes("dark")))];
+        d.At("can_identify") == null ? null : d.Yes("can_identify"), d.At("dark") == null ? null : d.Yes("dark"), d.Text("identity")))];
 }
 
 /// AMB-44: what a light says of itself; an empty text where it says nothing.
@@ -106,12 +107,30 @@ internal sealed record AmbientStatus(string Mode, string Rest, string Source, bo
         root.Text("display_brightness_error") is { Length: > 0 } ? null : root.Number("display_brightness_factor"), root.Text("display_brightness_error") ?? "",
         root.Text("error") ?? "", root.Text("controller_error") ?? "", root.Text("diagnostic_error") ?? "", root.Yes("detecting"), (int)Math.Clamp(root.Number("detection_percent", 0), 0, 100),
         root.At("awake").Yes("system_required"), root.At("awake").Yes("display_required"))
-    { SourceKind = root.At("source").Text("kind") ?? "", Finds = root.At("detecting") != null };
+    {
+        SourceKind = root.At("source").Text("kind") ?? "", Finds = root.At("detecting") != null,
+        DisplayCounts = root.Number("display_brightness_factor"), DisplayRead = root.At("display_brightness_valid") == null ? null : root.Yes("display_brightness_valid"),
+    };
 
     /// Pathweft's own engine says here what the picture is from; its Mode is the way it is taken. The OpenRGB program says it in Mode.
     internal string SourceKind { get; init; }
     /// It can look for lights again.
     internal bool Finds { get; init; }
+    /// The share that counts now, also while the brightness cannot be read; and whether it was ever read, null: not told.
+    internal double? DisplayCounts { get; init; }
+    internal bool? DisplayRead { get; init; }
+
+    /// AMB-56: what the display's brightness does to the lights, and whether that is read now, was read last, or never.
+    internal string DisplaySay
+    {
+        get
+        {
+            string dims = DisplayCounts is { } share ? $"Dims the lights to {share * 100:0.0}%" : null;
+            if (DisplayError == "") return DisplayRead == false ? "Waits for the display to tell its brightness" : dims;
+            return DisplayRead == false || dims == null ? "The display's brightness cannot be read, so it does not dim the lights: " + DisplayError
+                : $"{dims}, as it was read last. It cannot be read now: {DisplayError}";
+        }
+    }
 
     /// Why the lights are dark, in words; null: they are not at rest.
     internal string RestSay => Rest switch
@@ -184,6 +203,8 @@ internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode
 
     /// The light program that said this.
     internal AmbientEndpoint At { get; init; }
+    /// The answer itself, for the drafts. Only to be read.
+    internal JsonNode Root { get; init; }
 
     /// The answer comes from Pathweft's own engine, not from the OpenRGB light program.
     internal bool Own => Devices != null;
@@ -202,7 +223,7 @@ internal sealed record AmbientState(long Revision, JsonObject Settings, JsonNode
 
     internal static AmbientState Parse(JsonNode root) => new(root.Whole("revision", 0), root.At("settings") as JsonObject ?? [], root.At("layout") ?? new JsonArray(),
         AmbientLevels.Parse(root.At("intensity")), AmbientScreen.Parse(root.At("screen")), AmbientAwake.Parse(root.At("status").At("awake")), AmbientDevice.Parse(root.At("lights")), root.Text("test_mode"),
-        AmbientStatus.Parse(root.At("status")), root.At("effect_profiles") is JsonArray names ? [.. names.OfType<JsonValue>().Select(n => n.TryGetValue(out string s) ? s : null).OfType<string>()] : null) { StatusTold = root.At("status")?.DeepClone() };
+        AmbientStatus.Parse(root.At("status")), root.At("effect_profiles") is JsonArray names ? [.. names.OfType<JsonValue>().Select(n => n.TryGetValue(out string s) ? s : null).OfType<string>()] : null) { StatusTold = root.At("status")?.DeepClone(), Root = root };
 
     /// The lights show the screen's colours now.
     internal bool Lit => !Screen.Lights.Active && Settings.Yes("enabled", true) && Levels.All > 0;

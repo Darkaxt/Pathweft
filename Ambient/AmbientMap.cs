@@ -53,7 +53,7 @@ internal enum MapEdge { Top, Right, Bottom, Left, Columns }
 
 internal sealed class AmbientMap
 {
-    internal const double Smallest = 0.001;
+    internal const double Smallest = 0.00001; // 0.001 percent, as the engine
     /// The lines of the grid and the steps of Snap, as a share of the picture.
     internal double Grid { get; set; } = 0.01;
     /// The proportions of the picture: a quarter turn keeps an area's shape on the screen, not in the numbers.
@@ -93,6 +93,7 @@ internal sealed class AmbientMap
         // other settings change the revision too; only another map matters here
         if (!discard && Base != null && JsonNode.DeepEquals(layout, Base))
         {
+            if (Elsewhere.Length > 0) { (Elsewhere, latest) = ([], null); Edited?.Invoke(); } // it was changed back there
             if (!JsonNode.DeepEquals(defaults, standardBase))
             {
                 standard = Read(defaults);
@@ -191,6 +192,33 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
+    /// Another light program answers: the way back leads nowhere any more.
+    internal void Forget() { undo.Clear(); redo.Clear(); Base = null; }
+
+    // ---- AMB-44: what the Devices tab asks. group: a group's id, null for the whole light.
+
+    int IndexOf(string light) => Array.FindIndex(now, l => l.Id == light);
+    int GroupOf(int light, string group) => group == null ? -1 : Array.FindIndex(now[light].Groups, g => g.Id == group);
+
+    /// Null: it is not in the map.
+    internal bool? Enabled(string light, string group = null)
+        => IndexOf(light) is not (>= 0 and var at) ? null : group == null ? now[at].Enabled : GroupOf(at, group) is >= 0 and var part ? now[at].Groups[part].Enabled : null;
+
+    internal void Enable(string light, string group, bool on)
+    {
+        if (IndexOf(light) is >= 0 and var at && (group == null || GroupOf(at, group) >= 0)) Enable(at, GroupOf(at, group), on);
+    }
+
+    /// This light is changed here and not saved yet.
+    internal bool Holds(string light) => IndexOf(light) is >= 0 and var at && Array.IndexOf(saved, now[at]) < 0;
+
+    internal bool Pick(string light, string group)
+    {
+        if (IndexOf(light) is not (>= 0 and var at)) return false;
+        Pick(at, Math.Max(-1, GroupOf(at, group)));
+        return true;
+    }
+
     // ---- what is picked
 
     int RowGroup(int light, int group) => now[light].Groups.Length < 2 ? -1 : group;
@@ -280,7 +308,10 @@ internal sealed class AmbientMap
     void Set(MapLight[] next, bool step = true)
     {
         if (step) { undo.Add(now); redo.Clear(); }
-        now = next;
+        // a switch that was set back is no change
+        for (int i = 0; i < next.Length && i < saved.Length; i++)
+            if (!ReferenceEquals(next[i], saved[i]) && next[i].Groups.SequenceEqual(saved[i].Groups) && next[i] with { Groups = saved[i].Groups } == saved[i]) next[i] = saved[i];
+        now = next.SequenceEqual(saved) ? saved : next;
         Edited?.Invoke();
     }
 

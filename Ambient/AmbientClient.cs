@@ -22,7 +22,7 @@ internal sealed record AmbientEndpoint(string Pipe, string Token, int Pid)
 internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false)
 {
     const int MaxAnswer = 8 * 1024 * 1024;
-    internal const string NotAnswering = "The light program does not answer.";
+    internal const string NotAnswering = "The light program does not answer.", NotRunning = "The light program is not running.", IsStarting = "The light program is starting.";
     internal static AmbientClient Shared { get; private set; } = new(FindRunning);
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
@@ -195,10 +195,11 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal Task LetGoAsync(string device) => AskAsync(new() { ["command"] = "hardware", ["action"] = "let_go", ["device"] = device });
 
     /// What a light can show by itself. Asked again and again, it stays open for that; an effect is shown at once.
-    internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null)
+    internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null, string identity = null)
     {
         var request = new JsonObject { ["command"] = "hardware", ["device"] = device };
         if (effect != null) request["effect"] = effect;
+        if (effect != null && identity != null) request["identity"] = identity;
         return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientEffects.Parse(root) : throw new InvalidOperationException(NotAnswering);
     }
 
@@ -297,20 +298,23 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// The record of this process: in the program's folder, a folder beside it (its state folder), or OpenRGB's own settings folder.
     internal static AmbientEndpoint FindRecord(string programFolder, int pid) => FindRecord(programFolder, pid, out _);
 
+    /// Where that record can be.
+    internal static IEnumerable<string> RecordFiles(string programFolder)
+    {
+        const string name = "office-control.json";
+        yield return Path.Combine(programFolder, name);
+        if (Settings.Profile == null) yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenRGB", name);
+        if (Path.GetDirectoryName(programFolder) is not { } beside) yield break;
+        foreach (string folder in Directory.EnumerateDirectories(beside).Take(200)) yield return Path.Combine(folder, name);
+    }
+
     static AmbientEndpoint FindRecord(string programFolder, int pid, out string settings)
     {
         settings = null;
-        IEnumerable<string> Places()
-        {
-            yield return programFolder;
-            if (Settings.Profile == null) yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenRGB");
-            if (Path.GetDirectoryName(programFolder) is not { } beside) yield break;
-            foreach (string folder in Directory.EnumerateDirectories(beside).Take(200)) yield return folder;
-        }
         try
         {
-            foreach (string folder in Places())
-                if (ReadRecord(Path.Combine(folder, "office-control.json"), "OpenRGBOffice-") is { } record && record.Pid == pid) { settings = folder; return record; }
+            foreach (string file in RecordFiles(programFolder))
+                if (ReadRecord(file, "OpenRGBOffice-") is { } record && record.Pid == pid) { settings = Path.GetDirectoryName(file); return record; }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return null;

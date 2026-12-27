@@ -17,33 +17,27 @@ namespace FileExplorer.Ambient;
 
 internal sealed partial class AmbientMapTab : DockPanel
 {
-    const string Elsewhere = "The light map was changed elsewhere. Discard your changes to see it.";
-    const string Successor = "Another light program runs now than the one these changes were made for. Discard them to see its map.";
-
     readonly Func<AmbientClient> client;
-    readonly AmbientMap map = new();
+    readonly AmbientDrafts drafts = AmbientDrafts.Shared;
+    readonly AmbientMap map = AmbientDrafts.Shared.Map;
     readonly AmbientMapCanvas canvas;
-    readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    readonly StackPanel drafts = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+    readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-    readonly Button save, discard, undo, redo, grid, snap, fit, colours, calibrate, centre;
+    readonly Button undo, redo, grid, snap, fit, colours, calibrate, centre;
     readonly TextBox step = new TextBox { Width = 58 }.Styled(true), blurred = new TextBox { Width = 58 }.Styled(true);
     readonly Slider blur = new() { Maximum = 10, TickFrequency = 0.1, IsSnapToTickEnabled = true, SmallChange = 0.1, LargeChange = 1, IsMoveToPointEnabled = true, Width = 110, VerticalAlignment = VerticalAlignment.Center };
+    readonly Slider stepping = new() { Minimum = 0.5, Maximum = 20, TickFrequency = 0.1, IsSnapToTickEnabled = true, SmallChange = 0.1, LargeChange = 1, IsMoveToPointEnabled = true, Width = 90, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel steps, blurs;
-    readonly DispatcherTimer blurWait = new() { Interval = TimeSpan.FromMilliseconds(600) };
     readonly Button[] shown;
     readonly Border listCard, selectionCard;
     readonly ScrollViewer side;
     string generation = "";
-    bool reading, saving, filling;
-    int saves; // an answer that was asked for before a save says nothing about what is there after it
+    bool reading, filling, handle; // handle: the middle of the turning effect can be dragged in the picture
+    int asks; // an answer that was asked for before a command says nothing about what is there after it
     string refused, unreachable, picture;
-    bool elsewhere, successor;
-    double? wantedBlur; // moved here and not saved yet: only the picture on this page has it
     string testing = "";
     AmbientTest test; // this tab's own
     AmbientEndpoint latest; // the light program of the last answer
-    AmbientEndpoint source; // the light program whose map is shown; a draft stays with it until it is saved or discarded
 
     internal AmbientMapTab(Func<AmbientClient> client)
     {
@@ -52,11 +46,7 @@ internal sealed partial class AmbientMapTab : DockPanel
         AutomationProperties.SetName(this, "Light map");
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
 
-        save = Command("Save", () => _ = SaveAsync(), "Save the light map");
-        discard = Command("Discard", () => { refused = null; map.Discard(keep: !successor && !elsewhere); _ = ReadAsync(); }, "Discard the changes to the light map");
-        drafts.Children.Add(discard); drafts.Children.Add(save);
-
-        shown = [Shown("Selected lights", MapShown.Picked), Shown("Selected groups", MapShown.Groups), Shown("All", MapShown.All)];
+        shown = [Shown("Selected lights", MapShown.Picked), Shown("Selected groups", MapShown.Groups), Shown("All", MapShown.All), Shown("Nothing", MapShown.Nothing)];
         colours = Command("Colours", () => canvas.Colours = !canvas.Colours, "Show the lights' colours over the picture");
         grid = Command("Grid", () => canvas.ShowGrid = !canvas.ShowGrid, "Show a grid");
         snap = Command("Snap", () => map.Snap = !map.Snap, "Move in the steps of the grid");
@@ -66,8 +56,8 @@ internal sealed partial class AmbientMapTab : DockPanel
         var arrange = Command("Arrange all", map.Arrange, "Place every group as a strip, one under the other"); arrange.ToolTip = "Place every group as a strip, one under the other";
         calibrate = Command("Calibrate", Calibrate, "Show on the lights where each LED is in the picture");
         calibrate.ToolTip = "Red grows to the right and green to the top";
-        centre = Command("Middle \u25BE", () => OpenMenu(centre, [.. Middles.Select(m => (m.Text, (Action)(() => SetMiddle(m.At))))]), "Middle of the turning effect");
-        centre.ToolTip = "Middle of the turning effect; the cross in the picture can be dragged";
+        centre = Command("Middle \u25BE", () => MiddleMenu().IsOpen = true, "Middle of the turning effect");
+        centre.ToolTip = "Middle of the turning effect";
         var animations = Command("Animations", OpenAnimations, "Moving pictures and sound effects to try the lights with, in the browser");
         animations.ToolTip = "Moving pictures and sound effects to try the lights with, in the browser";
         steps = BuildSteps();
@@ -90,7 +80,9 @@ internal sealed partial class AmbientMapTab : DockPanel
         left.Children.Add(tools); left.Children.Add(canvas);
         Children.Add(message); Children.Add(side); Children.Add(left);
 
-        map.Edited += () => { refused = null; ShowMap(); }; // what was said was about the map before
+        void Edited() { refused = null; ShowMap(); } // what was said was about the map before
+        Loaded += (_, _) => { drafts.Edited -= Edited; drafts.Edited += Edited; ShowMap(); };
+        Unloaded += (_, _) => drafts.Edited -= Edited;
         canvas.MiddleSet += SetMiddle;
         canvas.TurnRefused += () => { refused = "Turned, it would not fit into the picture. Make it smaller first."; ShowMessage(); };
         LoadLook();
@@ -109,13 +101,6 @@ internal sealed partial class AmbientMapTab : DockPanel
         ShowMap();
     }
 
-    /// Save and Discard, for the page's heading; there only while there is a draft.
-    internal FrameworkElement Drafts => drafts;
-    internal bool Changed => map.Changed;
-    internal bool Of(AmbientEndpoint at) => source == null || source == at;
-    internal event Action DraftChanged;
-    bool wasChanged;
-
 #if DEBUG
     internal AmbientMap MapForVerification => map;
     internal AmbientMapCanvas CanvasForVerification => canvas;
@@ -123,8 +108,6 @@ internal sealed partial class AmbientMapTab : DockPanel
     internal Panel ListForVerification => list;
     internal FrameworkElement SideForVerification => side;
     internal FrameworkElement SelectionForVerification => selectionCard;
-    internal Button SaveForVerification => save;
-    internal Button DiscardForVerification => discard;
     internal Button[] ToolsForVerification => [.. shown, colours, grid, snap, undo, redo, fit, calibrate, centre];
     internal Button[] CommandsForVerification => [turn, reverse, along, reset, identify];
     internal TextBox NameForVerification => groupName;
@@ -132,6 +115,8 @@ internal sealed partial class AmbientMapTab : DockPanel
     internal TextBlock CountForVerification => counted;
     internal ComboBox LedForVerification => oneLed;
     internal Slider BlurForVerification => blur;
+    internal Slider StepsForVerification => stepping;
+    internal ContextMenu MiddlesForVerification() => MiddleMenu();
     internal void MiddleForVerification(Point at) => SetMiddle(at);
     internal Action<string> OpenPageForVerification;
     internal void AnimationsForVerification() => OpenAnimations();
@@ -169,7 +154,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     Button Shown(string text, MapShown what) => Command(text, () => canvas.Shown = what, "Show: " + text);
 
     /// As deep as the engine looks into the picture for a strip at its edge.
-    double depth = 0.1;
+    double depth => Math.Clamp(drafts.Output.Now.Number("depth", 10) / 100, AmbientMap.Smallest, 0.5);
 
     // ---- the tool row
 
@@ -185,22 +170,40 @@ internal sealed partial class AmbientMapTab : DockPanel
 
     void EndTest() { test?.Dispose(); test = null; }
 
+    readonly DispatcherTimer lookWait = new() { Interval = TimeSpan.FromMilliseconds(600) }; // the settings are written once the slider rests
+
     /// The distance of the grid's lines and of the steps of Snap.
     StackPanel BuildSteps()
     {
-        AutomationProperties.SetName(step, "Steps of the grid in percent");
+        AutomationProperties.SetName(step, "Steps of the grid in percent"); AutomationProperties.SetName(stepping, "Steps of the grid");
+        void Set(double percent)
+        {
+            map.Grid = Math.Clamp(percent, 0.5, 20) / 100;
+            canvas.InvalidateVisual();
+        }
+        stepping.ValueChanged += (_, _) =>
+        {
+            if (filling) return;
+            Set(Math.Round(stepping.Value, 1));
+            step.Text = Percent(map.Grid * 100);
+            lookWait.Stop(); lookWait.Start();
+        };
+        lookWait.Tick += (_, _) => { lookWait.Stop(); SaveLook(); };
         void Taken()
         {
             if (filling) return;
-            if (AmbientSettings.Amount(step.Text.Trim()) is { } typed) { map.Grid = Math.Clamp(typed, 0.5, 20) / 100; canvas.InvalidateVisual(); SaveLook(); }
+            if (AmbientSettings.Amount(step.Text.Trim()) is { } typed) { Set(typed); SaveLook(); }
             step.Text = Percent(map.Grid * 100);
+            filling = true;
+            try { stepping.Value = map.Grid * 100; } finally { filling = false; }
         }
         step.LostKeyboardFocus += (_, _) => Taken();
         step.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Taken(); e.Handled = true; } };
-        return new() { Orientation = Orientation.Horizontal, Children = { step } };
+        stepping.Margin = new(0, 0, 6, 0);
+        return new() { Orientation = Orientation.Horizontal, Children = { stepping, AmbientSteps.Beside(step, "Steps of the grid", stepping, Taken) } };
     }
 
-    /// AMB-40: moved, only the picture here has it; it counts for the lights when it is let go.
+    /// AMB-40, AMB-52: until it is saved only the picture here has it.
     StackPanel BuildBlur()
     {
         AutomationProperties.SetName(blur, "Blur the picture"); AutomationProperties.SetName(blurred, "Blur the picture: value");
@@ -210,11 +213,9 @@ internal sealed partial class AmbientMapTab : DockPanel
             canvas.Reach = v / 100;
             if (!blurred.IsKeyboardFocused || !filling) blurred.Text = Percent(v);
             if (filling) return;
-            wantedBlur = v;
-            blurWait.Stop(); blurWait.Start();
+            drafts.ChangeOutput("blur", v);
             _ = ReadAsync();
         };
-        blurWait.Tick += (_, _) => { if (!blur.IsMouseCaptureWithin) { blurWait.Stop(); _ = SaveBlurAsync(); } };
         void Taken()
         {
             if (!filling && AmbientSettings.Amount(blurred.Text.Trim()) is { } typed) blur.Value = Math.Clamp(typed, 0, 10);
@@ -223,31 +224,42 @@ internal sealed partial class AmbientMapTab : DockPanel
         blurred.Text = Percent(0);
         blurred.LostKeyboardFocus += (_, _) => Taken();
         blurred.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Taken(); e.Handled = true; } };
-        blurred.Margin = new(6, 0, 0, 0);
         var label = Words("Blur", 12);
         label.Margin = new(6, 0, 8, 0);
-        return new() { Orientation = Orientation.Horizontal, Children = { label, blur, blurred } };
+        blur.Margin = new(0, 0, 6, 0);
+        return new() { Orientation = Orientation.Horizontal, Children = { label, blur, AmbientSteps.Beside(blurred, "Blur the picture", blur, Taken) } };
     }
 
     static string Percent(double v) => v.ToString("0.##", CultureInfo.CurrentCulture) + "%";
 
-    async Task SaveBlurAsync()
-    {
-        if (wantedBlur is not { } value) return;
-        await AskAsync(c => c.SaveOutputAsync("blur", value));
-        if (wantedBlur == value) wantedBlur = null; // refused or saved: the next state says which
-        await ReadAsync();
-    }
+    Point Middle => new(Math.Clamp(drafts.Output.Now.Number("effect_center_x", 0.5), 0, 1), Math.Clamp(drafts.Output.Now.Number("effect_center_y", 0.5), 0, 1));
 
-    void SetMiddle(Point at) => _ = AskAsync(c => c.SaveOutputAsync(s => (s["effect_center_x"], s["effect_center_y"]) = (Math.Round(at.X, 3), Math.Round(at.Y, 3))));
+    void SetMiddle(Point at) => drafts.ChangeOutput(s => (s["effect_center_x"], s["effect_center_y"]) = (Math.Round(at.X, 3), Math.Round(at.Y, 3)));
+
+    /// The five places whichever standby effect is chosen, and the cross in the picture for any other.
+    ContextMenu MiddleMenu()
+    {
+        var menu = new ContextMenu { PlacementTarget = centre, Placement = PlacementMode.Bottom };
+        foreach (var (text, at) in Middles)
+        {
+            var item = new MenuItem { Header = text, IsChecked = (Middle - at).Length < 0.0005 };
+            item.Click += (_, _) => SetMiddle(at);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var drag = new MenuItem { Header = "Drag it in the picture", IsChecked = handle };
+        drag.Click += (_, _) => { handle = !handle; SaveLook(); ShowMap(); };
+        menu.Items.Add(drag);
+        return menu;
+    }
 
     /// A command to the light program that is shown; the map's draft has nothing to do with it.
     async Task AskAsync(Func<AmbientClient, Task> run)
     {
-        saves++;
+        asks++;
         try { await run(latest == null ? client() : AmbientClient.For(latest)); refused = null; }
         catch (InvalidOperationException error) { refused = error.Message; }
-        finally { saves++; }
+        finally { asks++; }
         ShowMap();
         await ReadAsync();
     }
@@ -265,11 +277,12 @@ internal sealed partial class AmbientMapTab : DockPanel
         ShowMessage();
     }
 
-    /// What was shown last time: lights, colours, grid, snap and the steps.
+    /// What was shown last time: lights, colours, grid, snap, the steps, and the middle's handle.
     void LoadLook()
     {
         var parts = Settings.AmbientMap.Split(',');
-        if (parts.Length != 5) return;
+        if (parts.Length is not (5 or 6)) { canvas.ShowGrid = true; return; }
+        handle = parts.Length == 6 && parts[5] == "1";
         if (Enum.TryParse(parts[0], out MapShown what) && Enum.IsDefined(what)) canvas.Shown = what;
         (canvas.Colours, canvas.ShowGrid, map.Snap) = (parts[1] != "0", parts[2] == "1", parts[3] == "1");
         if (double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double each) && each is >= 0.005 and <= 0.2) map.Grid = each;
@@ -277,10 +290,9 @@ internal sealed partial class AmbientMapTab : DockPanel
 
     void SaveLook()
     {
-        Settings.AmbientMap = string.Create(CultureInfo.InvariantCulture, $"{canvas.Shown},{(canvas.Colours ? 1 : 0)},{(canvas.ShowGrid ? 1 : 0)},{(map.Snap ? 1 : 0)},{map.Grid:0.####}");
+        Settings.AmbientMap = string.Create(CultureInfo.InvariantCulture, $"{canvas.Shown},{(canvas.Colours ? 1 : 0)},{(canvas.ShowGrid ? 1 : 0)},{(map.Snap ? 1 : 0)},{map.Grid:0.####},{(handle ? 1 : 0)}");
         Settings.Save();
     }
-
 
     // ---- showing
 
@@ -293,25 +305,22 @@ internal sealed partial class AmbientMapTab : DockPanel
             side.Visibility = map.Lights.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             ShowSelection();
             if (!step.IsKeyboardFocused) step.Text = Percent(map.Grid * 100);
+            if (!stepping.IsMouseCaptureWithin) stepping.Value = map.Grid * 100;
+            if (!blur.IsMouseCaptureWithin) blur.Value = Math.Clamp(drafts.Output.Now.Number("blur", 0), 0, 10);
         }
         finally { filling = false; }
         undo.IsEnabled = map.CanUndo; redo.IsEnabled = map.CanRedo;
         grid.Tag = canvas.ShowGrid ? "on" : null; snap.Tag = map.Snap ? "on" : null; colours.Tag = canvas.Colours ? "on" : null;
-        steps.Visibility = canvas.ShowGrid || map.Snap ? Visibility.Visible : Visibility.Collapsed;
         calibrate.Tag = testing == "calibration" ? "on" : null;
         calibrate.Content = testing == "calibration" ? "Stop calibrating" : "Calibrate";
-        centre.Visibility = canvas.Middle != null ? Visibility.Visible : Visibility.Collapsed;
+        canvas.Middle = handle ? Middle : null;
         for (int i = 0; i < shown.Length; i++) shown[i].Tag = canvas.Shown == (MapShown)i ? "on" : null;
-        drafts.Visibility = map.Changed ? Visibility.Visible : Visibility.Collapsed;
-        save.IsEnabled = !saving && !elsewhere;
-        discard.IsEnabled = !saving;
-        if (wasChanged != map.Changed) { wasChanged = map.Changed; DraftChanged?.Invoke(); }
         ShowMessage();
     }
 
     void ShowMessage()
     {
-        string text = refused ?? unreachable ?? (successor ? Successor : elsewhere ? Elsewhere : null) ?? picture;
+        string text = refused ?? unreachable ?? drafts.Unread ?? picture;
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -321,19 +330,20 @@ internal sealed partial class AmbientMapTab : DockPanel
     /// The state and the picture, when it is another one than the last.
     async Task ReadAsync()
     {
-        if (reading || saving) return;
+        if (reading || drafts.Saving) return;
         reading = true;
         try
         {
-            int asked = saves;
+            int asked = asks, saved = drafts.Saves;
             var request = new JsonObject { ["command"] = "snapshot", ["preview"] = true, ["preview_generation"] = generation };
-            if (wantedBlur is { } trying) request["preview_blur"] = trying;
+            if (drafts.LightsChanged && drafts.Output.Now.Number("blur") is { } trying) request["preview_blur"] = trying;
             var (root, at) = await client().LookAsync(request);
-            if (asked != saves) return;
-            unreachable = root == null ? "The light program is not running." : null;
-            if (root != null) Show(root, at);
+            if (asked != asks || saved != drafts.Saves) return;
+            unreachable = root == null ? AmbientPlace.Missing() : null;
+            if (root == null) drafts.Lost();
+            else Show(root, at);
         }
-        catch (InvalidOperationException error) { unreachable = error.Message; }
+        catch (InvalidOperationException error) { unreachable = error.Message; drafts.Lost(); }
         finally { reading = false; }
         ShowMap();
     }
@@ -341,28 +351,13 @@ internal sealed partial class AmbientMapTab : DockPanel
     void Show(JsonNode root, AmbientEndpoint at)
     {
         (latest, testing) = (at, root.Text("test_mode") ?? "");
-        var settings = root.At("settings");
-        canvas.Middle = settings.Text("standby") == "rotate" ? new Point(Math.Clamp(settings.Number("effect_center_x", 0.5), 0, 1), Math.Clamp(settings.Number("effect_center_y", 0.5), 0, 1)) : null;
-        if (wantedBlur == null)
-        {
-            filling = true;
-            try { blur.Value = Math.Clamp(settings.Number("blur", 0), 0, 10); }
-            finally { filling = false; }
-        }
         there = [.. (root.At("online") as JsonArray ?? []).Select(o => o is JsonValue v && v.TryGetValue(out bool b) && b)];
         try
         {
-            // an equal map of another program says neither that the draft is its own nor that a save has arrived
-            successor = map.Changed && source != null && at != source;
-            if (!successor)
-            {
-                elsewhere = !map.Load(root);
-                if (!elsewhere) source = at;
-            }
-            depth = Math.Clamp(settings.Number("depth", 10) / 100, AmbientMap.Smallest, 0.5);
+            bool ours = drafts.Load(root, at); // else the draft was begun on the lights of another program
             var shows = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
             var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
-            canvas.SetLive(shows, used, there);
+            if (ours) canvas.SetLive(shows, used, there); else canvas.SetLive([], [], []);
             PickWanted();
         }
         catch (Exception error) when (error is InvalidOperationException or FormatException or ArgumentOutOfRangeException or InvalidCastException or NullReferenceException)
@@ -389,17 +384,5 @@ internal sealed partial class AmbientMapTab : DockPanel
             return image;
         }
         catch (Exception error) when (error is FormatException or NotSupportedException or IOException or ArgumentException) { return null; }
-    }
-
-    async Task SaveAsync()
-    {
-        if (saving || !map.Changed) return;
-        saving = true; refused = null; saves++;
-        ShowMap();
-        try { map.Accept(await (source == null ? client() : AmbientClient.For(source)).SaveMapAsync(map.Base, map.Send())); }
-        catch (InvalidOperationException error) { refused = error.Message; }
-        finally { saving = false; saves++; }
-        ShowMap();
-        await ReadAsync();
     }
 }

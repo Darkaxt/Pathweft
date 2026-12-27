@@ -6,11 +6,18 @@ namespace FileExplorer.Ambient;
 
 internal sealed class AmbientDrafts
 {
+    const string Unreadable = "The light map could not be read.";
     const string Successor = "Another light program runs now than the one these changes were made for. Discard them to see what it has.";
 
-    internal static AmbientDrafts Shared { get; private set; } = new();
+    internal static AmbientDrafts Shared { get; } = new();
 #if DEBUG
-    internal static void RenewForVerification() => Shared = new();
+    /// The pages keep the same drafts, without anything in them.
+    internal static void RenewForVerification()
+    {
+        Shared.Output.Discard(); Shared.Screen.Discard(); Shared.Map.Discard();
+        (Shared.source, Shared.taken, Shared.revision, Shared.screenRevision) = (null, false, 0, 0);
+        Shared.Tell();
+    }
 #endif
 
     internal AmbientMap Map { get; } = new();
@@ -19,6 +26,7 @@ internal sealed class AmbientDrafts
 
     AmbientEndpoint source; // the light program they were read from; a draft stays with it
     bool taken; // another one answers now
+    long revision, screenRevision; // the newest that were read: an answer that took longer is older
 
     AmbientDrafts() => Map.Edited += Tell;
 
@@ -33,6 +41,33 @@ internal sealed class AmbientDrafts
     /// Goes up with each save: what was asked for before one says nothing about what is there after it.
     internal int Saves { get; private set; }
     internal bool IsOf(AmbientEndpoint at) => source == null || source == at;
+    /// What the light program told could not be understood.
+    internal string Unread { get; private set; }
+    /// The light program answers. Without that nothing can be saved.
+    internal bool Answers { get; private set; } = true;
+    /// A page has asked for the state and got none.
+    internal void Lost() { if (Answers) { Answers = false; Tell(); } }
+
+    /// Sunrise by the place needs the place.
+    internal string ScreenWrong => !ScreenChanged || Screen.Now.Yes("IsManualSunriseSunsetEnabled", true) || Screen.Now.At("Location") is { } place && place.Number("Latitude") != null && place.Number("Longitude") != null
+        ? null : "Enter the latitude and longitude of your place, or keep sunrise and sunset at fixed times.";
+
+    /// The state as it would be with both drafts saved, for the rows that edit them. What counts at once stays as it is.
+    internal AmbientState Over(AmbientState state)
+    {
+        if (state == null || source == null) return state;
+        var settings = Output.Now;
+        if (state.Settings.At("enabled") is { } on && !JsonNode.DeepEquals(on, settings.At("enabled")))
+        {
+            settings = (JsonObject)settings.DeepClone();
+            settings["enabled"] = on.DeepClone();
+        }
+        return state with
+        {
+            Settings = settings, Screen = state.Screen with { Settings = Screen.Now },
+            Levels = state.Levels with { Fullscreen = settings.Number("fullscreen_intensity") ?? state.Levels.Fullscreen },
+        };
+    }
 
     /// Why the draft cannot be saved, or null.
     internal string LightsHeld => !LightsChanged ? null : taken ? Successor : Held([.. Map.Elsewhere, .. Output.Elsewhere.Select(Name)]);
@@ -69,24 +104,37 @@ internal sealed class AmbientDrafts
     };
 
     /// False: another light program answers than the one the draft was made for.
+    internal bool Load(AmbientState state) => Load(state.Root, state.At);
+
     internal bool Load(JsonNode root, AmbientEndpoint at)
     {
+        if (!Answers) { Answers = true; Tell(); }
         if (Saving) return true;
+        long read = root.Whole("revision", 0), readScreen = root.At("screen").Whole("revision", 0);
+        if (at == source && !taken && (read < revision || readScreen < screenRevision)) return true;
         if (Changed && source != null && at != source)
         {
             if (!taken) { taken = true; Tell(); }
             return false;
         }
+        if (at != source) Map.Forget();
         (source, taken) = (at, false);
-        Take(root);
+        try { Take(root); }
+        catch (InvalidOperationException) { return false; }
         return true;
     }
 
     void Take(JsonNode root)
     {
+        try { Map.Load(root); Unread = null; }
+        catch (Exception error) when (error is InvalidOperationException or FormatException or ArgumentOutOfRangeException or InvalidCastException or NullReferenceException)
+        {
+            Unread = Unreadable;
+            throw new InvalidOperationException(Unreadable, error);
+        }
         Output.Load(root.At("settings") as JsonObject ?? []);
         Screen.Load(root.At("screen").At("settings") as JsonObject ?? []);
-        Map.Load(root);
+        (revision, screenRevision) = (root.Whole("revision", 0), root.At("screen").Whole("revision", 0));
     }
 
     internal void ChangeOutput(Action<JsonObject> what) { Output.Change(what); Tell(); }
