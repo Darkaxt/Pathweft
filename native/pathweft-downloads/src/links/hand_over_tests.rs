@@ -435,6 +435,38 @@ async fn a_row_that_is_still_a_job_is_shown_and_counted_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A row that could start said "525" for an hour after the site had said it, and 0 % of a file that was half here.
+#[tokio::test]
+async fn a_row_without_a_place_says_so_and_shows_what_is_already_here() {
+    let active: Vec<Value> = (0..16).map(|i| json!({ "gid": format!("{i:016x}"), "status": "active", "downloadSpeed": "1" })).collect();
+    let (links, dir, _) = engine(move |method| match method {
+        "aria2.tellActive" => json!(active),
+        "aria2.getGlobalStat" => json!({ "downloadSpeed": "16" }),
+        _ => json!([]),
+    })
+    .await;
+    links.store().jobs.push(Job { note: "a.example has a fault at the moment (525)".into(), size: 100, had: 40, ..job(&[]) });
+    links.settings.write().unwrap().max_concurrent = 3;
+    let row = || async { links.view(vec![], vec![]).await.unwrap()["jobs"][0].clone() };
+    let first = row().await;
+    assert!(first["note"] == "for its turn, 3 at once" && first["done"] == 40, "{first}");
+    links.settings.write().unwrap().concurrent_below_kbps = 5000;
+    assert_eq!(row().await["note"], "for its turn");
+    links.admit_tick().await;
+    assert_eq!(row().await["note"], "for its turn, 16 at once is the most");
+    // One that waits for the site, is on its way or is paused keeps its own words.
+    let own = "a.example has a fault at the moment (525)";
+    links.store().jobs[0].after = now() + 300;
+    assert_eq!(row().await["note"], own);
+    links.store().jobs[0].after = 0;
+    links.in_flight.lock().unwrap().insert("job-1".into(), watch::channel(false).0);
+    assert_eq!(row().await["note"], own);
+    links.in_flight.lock().unwrap().clear();
+    links.store().jobs[0].paused = true;
+    assert_eq!(row().await["note"], own);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
     let (links, dir, asked) = engine_with(|links, method, _| {

@@ -7,6 +7,7 @@
 - **A Mega link without its key:** the Add box asks for it. Type the key, the part after #, into Share password and press Look again.
 - Not there yet for Mega: signing in with a Mega account, getting a new internet address at the limit, and the preview picture of a file that was taken down.
 - **A failed check:** when a finished Mega file does not match its key, Resume fetches it again under a new name and leaves the first one.
+- **Waiting downloads say why they wait.** One that could start but has no free place says "for its turn" and how many run at once. Before, it showed what the site had answered long ago, such as "has a fault at the moment (525)", and 0 % although a part was already on your disk.
 - **Archive search needs much less memory:** the lists of what is in your archives are read from the disk when a search asks for them. At the first start the index service prepares this in the background; archive searches work meanwhile, only slower. Searches by size, date or checksum take a little longer than before.
 - **Laptop graphics cards that draw more than 250 W** keep their power reading.
 

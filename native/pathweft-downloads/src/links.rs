@@ -554,15 +554,17 @@ impl Links {
     pub async fn view(&self, failed: Vec<String>, complete: Vec<String>) -> Result<Value, String> {
         let stopped = if self.may_come_back(&failed) || self.may_be_a_page(&complete) { self.rpc.tell_stopped_all().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
+        let turn = self.turn();
         let s = self.store();
+        let on_the_way = self.on_the_way();
         let returning = self.returning(&s, &failed, &complete, &stopped);
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
             j.with_failure_episode(json!({
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
-                "done": (j.progress * j.size as f64) as u64, "speed": j.speed,
+                "done": j.done(), "speed": j.speed,
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
-                "note": j.note, "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
+                "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
                 "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
             }))
         }).collect();

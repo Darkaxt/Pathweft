@@ -388,9 +388,11 @@ impl Links {
         }
         let rows = if asked.iter().any(|i| !i.starts_with("job-")) { self.everything().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
+        let turn = self.turn();
         let (lives, view, changed) = {
             // A download changes its id under this lock, here and in the submissions: it is in one of the two lists.
             let s = self.store();
+            let on_the_way = self.on_the_way();
             let mut b = self.programs.book();
             let mut ids = b.open_ids(only, failed_too);
             let mut seen: HashMap<String, Seen> = HashMap::new();
@@ -411,7 +413,7 @@ impl Links {
             for j in s.jobs.iter().filter(|j| ids.contains(&j.id)) {
                 let failed = j.step == Step::Failed;
                 let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
-                let live = Live { state, speed: 0, note: if failed { String::new() } else { j.note.clone() }, retry_at: if j.after > now() { j.after } else { 0 } };
+                let live = Live { state, speed: 0, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.

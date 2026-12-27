@@ -108,7 +108,7 @@ All files are in `<profile>\downloads\`, where `<profile>` is Pathweft's profile
 - S239, resolver port, changed: a resolved link also has `kind:"file|torrent|magnet|metalink|host"` and, for a torrent or metalink, `files:[{index, path, size}]`; `pathweft.addResolved` also takes `options:{name:value}` for all of its links, `files:{"<link id>":[index]}` and `start:"now|next|paused"`. An empty `dir` means the download folder with DL-28's rules.
 - S239: Pathweft calls the engine directly for tellStatus, getFiles, getPeerDetails, getTrackers, getServers, getOption, changeOption and changePosition.
 - `modules.json` (written by the service when a module note changes): `{"<gid>":{"module":"byparr","note":"Through Byparr|Byparr unreachable|<Byparr message>","replaces":"<old gid>"}}`.
-- `session.txt` (the engine's session file) and `logs\service.log`.
+- `session.txt` (the engine's session file) and `logs\service.log` (events, no debug lines).
 
 ## Rulings
 
