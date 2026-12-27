@@ -5,6 +5,7 @@ pub mod containers;
 pub mod ext;
 pub mod hosts;
 mod session;
+pub mod source;
 pub mod text;
 pub mod web;
 
@@ -194,6 +195,8 @@ pub struct Request {
     pub sites: Vec<crate::settings::SiteSignIn>,
     /// The engine's options: by them it leaves out files of a metalink and numbers the rest (PROG-15).
     pub engine: HashMap<String, String>,
+    /// What the links' sources are made with (PROG-14).
+    pub secret: Vec<u8>,
 }
 
 /// What TorBox can take right now (DL-14).

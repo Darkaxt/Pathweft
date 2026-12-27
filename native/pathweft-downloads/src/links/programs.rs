@@ -4,7 +4,7 @@
 
 use super::{Links, Plan, Step, Store, now};
 use crate::modules::write_json_atomic;
-use crate::resolver::{Found, Kind};
+use crate::resolver::{Found, Kind, LinkFile};
 use crate::rpc_client::CallError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,6 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+mod full;
+mod lists;
+pub use full::{Routes, Take};
 
 const KEPT: usize = 1000;
 /// How long a file must be in no list before it counts as finished or removed: the engine moves one between its lists
@@ -47,6 +51,14 @@ struct Item {
     state: State,
     #[serde(default)]
     error: String,
+    /// The link of the submission it came from, and its number inside that torrent or link list, 0 for a link that is one file.
+    #[serde(default, skip_serializing_if = "none")]
+    part: usize,
+    #[serde(default, skip_serializing_if = "none")]
+    file: usize,
+    /// Where a file of a link list goes: a torrent in it numbers its files in its own way.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    place: String,
     /// Since when it is in no list.
     #[serde(skip)]
     missing: Option<Instant>,
@@ -64,6 +76,13 @@ struct Submission {
     folder: PathBuf,
     created: u64,
     items: Vec<Item>,
+    /// The links that were taken, of a full submission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<lists::Part>,
+}
+
+fn none(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -108,6 +127,26 @@ fn refused(reason: &str, message: &str) -> Value {
     json!({ "refused": reason, "message": message })
 }
 
+impl Item {
+    /// One that is about to be added.
+    fn of(f: &Found) -> Self {
+        Self {
+            url: crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned(),
+            name: f.name.clone().unwrap_or_default(),
+            size: f.size.unwrap_or(0),
+            done: 0,
+            id: String::new(),
+            path: String::new(),
+            state: State::Uncertain,
+            error: CUT_OFF.into(),
+            part: 0,
+            file: 0,
+            place: String::new(),
+            missing: None,
+        }
+    }
+}
+
 impl Book {
     /// The submission this order was given for before: Err when its key stands for other links.
     fn known(&self, o: &Order) -> Result<Option<&Submission>, ()> {
@@ -134,24 +173,17 @@ impl Book {
     }
 
     fn begin(&mut self, o: Order, links: &[Found]) -> String {
+        self.begin_with(o, links.iter().map(Item::of).collect(), Vec::new())
+    }
+
+    fn begin_with(&mut self, o: Order, items: Vec<Item>, parts: Vec<lists::Part>) -> String {
         let id = format!("sub-{}", hex::encode(rand::random::<[u8; 16]>()));
-        let items = links.iter().map(|f| Item {
-            url: crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned(),
-            name: f.name.clone().unwrap_or_default(),
-            size: f.size.unwrap_or(0),
-            done: 0,
-            id: String::new(),
-            path: String::new(),
-            state: State::Uncertain,
-            error: CUT_OFF.into(),
-            missing: None,
-        }).collect();
         // Old ones make room, never one with a file that is still to come.
         while self.submissions.len() >= KEPT {
             let Some(at) = self.submissions.iter().position(|s| s.items.iter().all(|i| i.state != State::Open)) else { break };
             self.submissions.remove(at);
         }
-        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items });
+        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts });
         self.adding = Some(id.clone());
         self.moves.clear();
         id
@@ -187,7 +219,8 @@ impl Book {
                 if at.duration_since(*i.missing.get_or_insert(at)) < GONE_AFTER {
                     continue;
                 }
-                if i.size > 0 && whole(&i.path, i.size) {
+                // The engine sets the space of a torrent's files aside at once: there the size alone says nothing.
+                if i.size > 0 && (i.file == 0 || i.done >= i.size) && whole(&i.path, i.size) {
                     (i.state, i.done) = (State::Complete, i.size);
                     i.error.clear();
                     changed = true;
@@ -199,18 +232,21 @@ impl Book {
                 continue;
             };
             i.missing = None;
-            i.done = has.done;
+            let (is, whole) = i.seen_as(has);
+            i.done = is.done;
             let state = match has.live.state {
                 "complete" => State::Complete,
+                // Another file of the same torrent may still be on its way.
+                _ if whole => State::Complete,
                 "cancelled" => State::Cancelled,
                 "failed" => State::Failed,
                 _ => State::Open,
             };
-            let name = if has.name.is_empty() { &i.name } else { &has.name };
-            let size = if has.size > 0 { has.size } else { i.size };
-            if (state, &has.path, name, size, &has.error) != (i.state, &i.path, &i.name, i.size, &i.error) {
-                let name = name.clone();
-                (i.state, i.path, i.name, i.size, i.error) = (state, has.path.clone(), name, size, has.error.clone());
+            let name = if is.name.is_empty() { &i.name } else { &is.name };
+            let size = if is.size > 0 { is.size } else { i.size };
+            let error = if state == State::Complete { "" } else { has.error.as_str() };
+            if (state, &is.path, name, size, error) != (i.state, &i.path, &i.name, i.size, i.error.as_str()) {
+                (i.state, i.name, i.path, i.size, i.error) = (state, name.clone(), is.path, size, error.to_string());
                 changed = true;
             }
             lives.insert(i.id.clone(), has.live.clone());
@@ -271,6 +307,9 @@ struct Seen {
     size: u64,
     done: u64,
     error: String,
+    /// Of a download that carries a submission's mark: its files, and how many of them a link list has.
+    files: Vec<full::Inside>,
+    holds: usize,
 }
 
 fn from_engine(d: &Value) -> Seen {
@@ -286,7 +325,7 @@ fn from_engine(d: &Value) -> Seen {
     };
     let error = if state == "failed" { d["errorMessage"].as_str().filter(|e| !e.is_empty()).unwrap_or("The download failed").to_string() } else { String::new() };
     let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, size: number("totalLength"), done: number("completedLength"), error }
+    Seen { live: Live { state, speed: number("downloadSpeed"), ..Default::default() }, name, path, size: number("totalLength"), done: number("completedLength"), error, files: full::inside(d), holds: lists::holds(d) }
 }
 
 impl Programs {
@@ -374,6 +413,7 @@ impl Links {
     /// Writes down how the programs' files stand, before the engine forgets them.
     pub(super) async fn follow_programs(&self) {
         self.save_renamed(&mut self.store());
+        self.finish_lists().await;
         let _ = self.look_at(None, false).await;
     }
 
@@ -427,7 +467,7 @@ impl Links {
                 }
                 match self.finished.file(id) {
                     Ok(Some((path, name, size))) => {
-                        seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, size, done: size, error: String::new() });
+                        seen.insert(id.clone(), Seen { live: Live { state: "complete", ..Default::default() }, name, path, size, done: size, ..Default::default() });
                         true
                     }
                     Ok(None) => true,
@@ -523,23 +563,33 @@ impl Links {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
         }
         let mut errors = Vec::new();
-        for (at, i) in items.iter().enumerate().filter(|(at, _)| files.is_empty() || files.contains(&(at + 1))) {
+        let named = |at: usize| files.is_empty() || files.contains(&(at + 1));
+        // Files of one torrent share a download: it is told once.
+        let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
+        for (at, i) in items.iter().enumerate().filter(|(at, _)| named(*at)) {
             let state = lives.get(&i.id).map_or("waiting", |l| l.state);
+            let stays = !i.id.is_empty() && items.iter().enumerate().any(|(n, o)| o.id == i.id && !named(n) && !matches!(o.state, State::Cancelled));
+            let before = told.get(i.id.as_str()).filter(|_| !i.id.is_empty() && !(action == "cancel" && stays)).cloned();
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
                 ("resume", State::Failed) if i.id.is_empty() => Err("It was never added; submit it again with another key".into()),
                 ("cancel", _) if i.id.is_empty() => { self.programs.cancelled(id, at, ""); Ok(()) }
+                ("cancel", _) if before == Some(Ok(())) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
+                (_, State::Open | State::Failed) if before.is_some() => before.unwrap_or(Ok(())),
                 ("pause", State::Open) if state != "paused" => self.pause_one(&i.id, true).await,
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
-                ("cancel", _) => match self.cancel_one(&i.id).await {
+                ("cancel", _) => match self.cancel_file(i, stays).await {
                     Ok(()) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
                     Err(e) => Err(e),
                 },
                 _ => Ok(()),
             };
+            if matches!(i.state, State::Open | State::Failed) {
+                told.entry(&i.id).or_insert_with(|| done.clone());
+            }
             if let Err(message) = done {
                 errors.push(json!({ "number": at + 1, "message": message }));
             }

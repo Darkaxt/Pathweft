@@ -1,5 +1,6 @@
 //! What a link check has found so far, and the checks that are kept (DL-13).
 
+use super::source::Given;
 use super::web::Web;
 use super::{Found, Kind, Request, State, TorBoxScope, host_by_id, magnet_hash, run, text};
 use crate::mega::link::shown;
@@ -20,6 +21,8 @@ pub(super) struct Progress {
     pub(super) total: usize,
     pub(super) found: Vec<Found>,
     pub(super) notes: Vec<String>,
+    /// Of each found link, once all are there.
+    sources: Vec<String>,
 }
 
 pub struct Session {
@@ -42,12 +45,19 @@ impl Session {
         ids.iter().map(|i| (*i, p.found.get(*i).cloned())).collect()
     }
 
+    /// The link that has this source.
+    pub fn by_source(&self, source: &str) -> Option<Found> {
+        let p = self.progress();
+        p.found.get(p.sources.iter().position(|s| s == source)?).cloned()
+    }
+
     pub fn status(&self) -> Value {
         let p = self.progress();
         let mut packages: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
         for (id, f) in p.found.iter().enumerate() {
             let link = json!({
                 "id": id,
+                "source": p.sources.get(id),
                 "name": f.name.as_deref().map(text::safe_name),
                 "folder": f.folder.iter().map(|p| text::safe_name(p)).collect::<Vec<_>>().join("\\"),
                 "size": f.size,
@@ -131,7 +141,12 @@ impl Sessions {
             let session = Arc::new(Session { progress: Mutex::default(), cancel, made: Instant::now() });
             all.insert(id.clone(), Arc::clone(&session));
             tokio::spawn(async move {
+                let given = Given::of(&request);
                 run(&session, web, public, request, torbox.await, cancelled).await;
+                {
+                    let mut p = session.progress();
+                    p.sources = given.sources(&p.found);
+                }
                 let hashes: Vec<String> = session.progress().found.iter().filter(|f| f.torbox).filter_map(magnet_hash).collect();
                 if !hashes.is_empty() {
                     let have = cached(hashes).await;

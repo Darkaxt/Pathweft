@@ -55,7 +55,7 @@ pub fn separate(links: &[(usize, Option<Found>)]) -> usize {
 
 impl Links {
     /// Where a link's file goes. An empty folder takes the download folder with its folders by type (DL-28).
-    fn place(&self, plan: &Plan, settings: &crate::settings::Settings, f: &Found) -> PathBuf {
+    pub(super) fn place(&self, plan: &Plan, settings: &crate::settings::Settings, f: &Found) -> PathBuf {
         let known = f.name.as_deref().map(text::safe_name);
         let mut dir = plan.dir.clone().unwrap_or_else(|| {
             crate::folders::resolve_dir(Path::new(&settings.dir), &settings.folders, known.as_deref(), matches!(f.kind, Kind::Magnet | Kind::Torrent(_)))

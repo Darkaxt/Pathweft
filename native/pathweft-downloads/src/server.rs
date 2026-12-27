@@ -1,7 +1,7 @@
 //! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
 //! envelope, and Click'n'Load's port (DL-17).
 
-use crate::links::{Links, Order, Plan, separate};
+use crate::links::{Links, Order, Plan, Routes, Take, separate};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Sessions};
@@ -68,6 +68,7 @@ impl Api {
 
     fn resolve(&self, mut request: Request) -> Result<String, String> {
         request.sites = self.links.sites();
+        request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
@@ -89,6 +90,35 @@ impl Api {
                 let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
                 self.sessions.cancel(&id);
                 r
+            }
+            "pathweft.submissionAdd" => {
+                let order = order(p)?;
+                // PROG-03: a repeat is answered also when its list of links is long gone.
+                let known = self.links.program_find(&order).await?;
+                if known.as_object().is_some_and(|k| !k.is_empty()) {
+                    return Ok(known);
+                }
+                let id = text("id").unwrap_or_default();
+                let Some(session) = self.sessions.get(&id).filter(|s| s.done()) else {
+                    return Ok(json!({ "refused": "session_expired", "message": "This list of links is no longer kept; look at the links again." }));
+                };
+                let mut takes = Vec::new();
+                for t in p["take"].as_array().into_iter().flatten() {
+                    let source = t["source"].as_str().unwrap_or("");
+                    let Some(found) = session.by_source(source) else {
+                        return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
+                    };
+                    let files = t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect();
+                    takes.push(Take { source: source.into(), found, files });
+                }
+                let plan = Plan { dir: Some(order.folder.clone()), subfolders: p["subfolders"] == true, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
+                let routes = Routes { upload: p["upload"] == true };
+                // In a task of its own: a caller that goes away must not leave it half added.
+                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes)).await.map_err(|e| e.to_string())??;
+                if r.get("refused").is_none() {
+                    self.sessions.cancel(&id);
+                }
+                Ok(r)
             }
             "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
                 Some(id) => self.links.program_status(&id).await,
@@ -212,7 +242,7 @@ impl Api {
                 let gid = text("gid").ok_or("Missing gid")?;
                 Ok(json!({ "started": self.links.force_start(&gid).await? }))
             }
-            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
+            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;

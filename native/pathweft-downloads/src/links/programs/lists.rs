@@ -1,0 +1,342 @@
+//! A torrent or a link list on its way from a program into the engine (docs/DOWNLOADS-PARITY.md, Contract 3). The engine starts what a list
+//! holds before it answers with the ids, so it gets everything held and marked with the submission and the number of the link in it. The marked
+//! rows are written down, and only then let go. After a cut the mark is looked for first: nothing starts unseen and nothing is added twice.
+
+use super::super::engine::merge_plan_options;
+use super::*;
+use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
+use aria2_core::request::request_group::DownloadOptions;
+use base64::Engine;
+use serde_json::Map;
+
+const NOT_ADDED: &str = "Pathweft was stopped before this was added; submit it again with another key";
+
+/// How far a link of a submission is on its way into the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Hand {
+    /// Being given to the engine: after a cut it may be there already.
+    Asked,
+    /// Its downloads are written down and still held.
+    Held,
+    /// They were let go, or there was nothing to hold.
+    #[default]
+    Done,
+}
+
+/// One link of a submission.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Part {
+    pub(super) source: String,
+    #[serde(default)]
+    pub(super) hand: Hand,
+    /// It stays paused once it is there.
+    #[serde(default)]
+    pub(super) paused: bool,
+    /// This run gave it to the engine, whose answer may still be on its way.
+    #[serde(skip)]
+    pub(super) here: bool,
+}
+
+/// A download that carries the mark of a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    id: String,
+    waits: bool,
+    /// The files of the list it holds; none for a torrent, which holds all of its own.
+    numbers: Vec<usize>,
+}
+
+pub(super) fn mark(submission: &str, part: usize) -> String {
+    format!("{submission}:{part}")
+}
+
+/// The numbers behind a mark: "sub-1:0/2,3" of the mark "sub-1:0" has 2 and 3.
+fn numbers(marked: &str, mark: &str) -> Option<Vec<usize>> {
+    match marked.strip_prefix(mark)? {
+        "" => Some(Vec::new()),
+        rest => rest.strip_prefix('/')?.split(',').map(|n| n.parse().ok()).collect(),
+    }
+}
+
+/// How many files of a list this download holds; 0 when it is no part of one.
+pub(super) fn holds(d: &Value) -> usize {
+    d["pathweftMark"].as_str().and_then(|m| m.split_once('/')).map_or(0, |(_, n)| n.split(',').count())
+}
+
+/// A row that only fetches the description of a torrent is a helper and no file.
+fn marked(all: &[Value], mark: &str, gone: impl Fn(&str) -> bool) -> Vec<Held> {
+    let mut rows: Vec<Held> = Vec::new();
+    for d in all.iter().filter(|d| !d["belongsTo"].is_string()) {
+        let (Some(id), Some(numbers)) = (d["gid"].as_str(), d["pathweftMark"].as_str().and_then(|m| numbers(m, mark))) else { continue };
+        // One can stand in two of the engine's lists that were read one after the other.
+        if !gone(id) && rows.iter().all(|r| r.id != id) {
+            rows.push(Held { id: id.into(), waits: d["status"] == "paused", numbers });
+        }
+    }
+    rows
+}
+
+/// The files that were chosen of a list as the engine numbers them now. An error when it would give another file for a number.
+pub(super) fn check_list(bytes: &[u8], engine: &HashMap<String, String>, upload: bool, shown: &[LinkFile], chosen: &[usize]) -> Result<(), (&'static str, String)> {
+    let mut options = DownloadOptions::from_option_strings(engine);
+    options.pathweft_no_torrents = !upload;
+    let now = MetalinkToRequestGroup::new().selectable_files(bytes, &options).map_err(|e| ("not_added", format!("The link list cannot be read: {e}")))?;
+    for n in chosen {
+        let was = shown.iter().find(|f| f.index == *n).ok_or_else(|| ("not_in_list", format!("The link list has no file {n}.")))?;
+        match now.iter().find(|(number, _)| number == n) {
+            Some((_, f)) if f.name == was.path && f.size.unwrap_or(0) == was.size => {}
+            None if !upload => return Err(("needs_upload", format!("{} comes only as a torrent, and this program may not upload.", was.path))),
+            _ => return Err(("not_added", format!("The settings for link lists have changed: file {n} is no longer {}. Look at the list again.", was.path))),
+        }
+    }
+    Ok(())
+}
+
+impl Book {
+    fn part(&mut self, id: &str, part: usize) -> Option<(&mut Part, Vec<&mut Item>)> {
+        let s = self.submissions.iter_mut().find(|s| s.id == id)?;
+        Some((s.parts.get_mut(part)?, s.items.iter_mut().filter(|i| i.part == part).collect()))
+    }
+
+    /// The marked rows become the files of this link. `last`: no more of them can come, so a file without one was not added.
+    /// False when not all are there yet; nothing is written then.
+    fn take_over(&mut self, id: &str, part: usize, rows: &[Held], last: bool) -> bool {
+        let Some((p, items)) = self.part(id, part) else { return false };
+        let of = |file: usize| rows.iter().find(|r| r.numbers.is_empty() || r.numbers.contains(&file));
+        if !last && items.iter().any(|i| of(i.file).is_none()) {
+            return false;
+        }
+        for i in items {
+            match of(i.file) {
+                Some(r) => {
+                    (i.id, i.state) = (r.id.clone(), State::Open);
+                    i.error.clear();
+                }
+                None => (i.state, i.error) = (State::Failed, NOT_ADDED.into()),
+            }
+        }
+        p.hand = if rows.is_empty() { Hand::Done } else { Hand::Held };
+        true
+    }
+
+    fn refuse(&mut self, id: &str, part: usize, why: &str) {
+        let Some((p, items)) = self.part(id, part) else { return };
+        p.hand = Hand::Done;
+        for i in items {
+            (i.state, i.error) = (State::Failed, why.into());
+        }
+    }
+
+    /// The links that are not all the way in.
+    fn on_the_way(&self) -> Vec<(String, usize, Part)> {
+        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| p.hand != Hand::Done).map(|(n, p)| (s.id.clone(), n, p.clone()))).collect()
+    }
+}
+
+impl Links {
+    /// Gives a torrent or a link list to the engine for this link of the submission, which is written down already.
+    pub(super) async fn give_list(&self, id: &str, part: usize, f: &Found, chosen: &[usize], dir: &Path, plan: &Plan, upload: bool) {
+        let (metalink, bytes) = match &f.kind {
+            Kind::Metalink(b) => (true, b),
+            Kind::Torrent(b) => (false, b),
+            _ => return,
+        };
+        let mut o = super::super::options(dir, plan.plain);
+        merge_plan_options(&mut o, &plan.options, Vec::new(), false);
+        o.insert("pause".into(), json!("true"));
+        o.insert("pathweft-mark".into(), json!(mark(id, part)));
+        if metalink && !upload {
+            o.insert("pathweft-no-torrents".into(), json!("true"));
+        }
+        if !chosen.is_empty() {
+            o.insert("select-file".into(), json!(chosen.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
+        }
+        match self.rpc.add_file(metalink, base64::engine::general_purpose::STANDARD.encode(bytes), &o).await {
+            Err(CallError::Rejected(e)) => {
+                self.programs.book().refuse(id, part, &super::super::plain_error(&e));
+                let _ = self.programs.save();
+            }
+            // Its rows tell what came of it, also when the answer was lost.
+            Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false, plan.start == "next").await,
+        }
+    }
+
+    /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
+    async fn let_in(&self, id: &str, part: usize, last: bool, first: bool) {
+        // What the engine holds only in its memory would be gone after a cut, while the submission says that it is there.
+        if self.rpc.save_session().await.is_err() {
+            return;
+        }
+        let Ok(all) = self.everything().await else { return };
+        let mark = mark(id, part);
+        let rows = {
+            let s = self.store();
+            let rows = marked(&all, &mark, |gid| s.replaced.contains(gid));
+            let mut b = self.programs.book();
+            if b.part(id, part).is_none_or(|(p, _)| p.hand == Hand::Asked) && !b.take_over(id, part, &rows, last) {
+                return;
+            }
+            rows
+        };
+        if self.programs.save().is_err() {
+            return;
+        }
+        let stays = self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused);
+        for (at, r) in rows.iter().filter(|r| r.waits).enumerate() {
+            if first && self.rpc.change_position(&r.id, at as i64, "POS_SET").await.is_err() {
+                return;
+            }
+            if !stays && self.engine_does("aria2.unpause", &r.id).await.is_err() {
+                return;
+            }
+        }
+        if let Some((p, _)) = self.programs.book().part(id, part) {
+            p.hand = Hand::Done;
+        }
+        let _ = self.programs.save();
+        let _ = self.rpc.save_session().await;
+    }
+
+    /// Links that a cut or a lost answer left half way.
+    pub(super) async fn finish_lists(&self) {
+        // While one is being added it is not half way.
+        let Ok(_one) = self.programs.one.try_lock() else { return };
+        let open = self.programs.book().on_the_way();
+        for (id, part, p) in open {
+            self.let_in(&id, part, !p.here, false).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::replacement::tests::{mock_rpc, test_links};
+    use super::*;
+
+    /// An engine with a list of three files, two of them in one torrent. It notes what it was asked.
+    async fn engine(there: Arc<Mutex<bool>>, answers: bool) -> (crate::rpc_client::RpcClient, Arc<Mutex<Vec<String>>>) {
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (noted, free) = (Arc::clone(&said), Mutex::new(HashSet::new()));
+        let rpc = mock_rpc(move |method, params| {
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            match method {
+                "aria2.addMetalink" => {
+                    noted.lock().unwrap().push(format!("add {} {}", params[2]["pause"].as_str().unwrap_or("-"), params[2]["pathweft-mark"].as_str().unwrap_or("-")));
+                    *there.lock().unwrap() = true;
+                    if answers { ok(json!(["plain", "helper", "torrent"])) } else { json!({}) }
+                }
+                "aria2.unpause" => {
+                    let id = params[1].as_str().unwrap_or("").to_string();
+                    noted.lock().unwrap().push(format!("go {id}"));
+                    free.lock().unwrap().insert(id.clone());
+                    ok(json!(id))
+                }
+                "aria2.tellWaiting" if params[1] == 0 && *there.lock().unwrap() => {
+                    let row = |id: &str, numbers: &str| json!({ "gid": id, "status": if free.lock().unwrap().contains(id) { "waiting" } else { "paused" }, "pathweftMark": format!("sub-x:0/{numbers}"), "files": [] });
+                    let mut helper = row("helper", "2,3");
+                    helper["belongsTo"] = json!("torrent");
+                    ok(json!([row("plain", "1"), helper, row("torrent", "2,3")]))
+                }
+                "aria2.tellWaiting" | "aria2.tellActive" | "aria2.tellStopped" => ok(json!([])),
+                _ => ok(json!("OK")),
+            }
+        }).await;
+        (rpc, said)
+    }
+
+    /// A submission of files 1 and 3 of that list, about to be given to the engine.
+    fn asked(l: &Links, here: bool) {
+        let mut f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        f.files = [1, 3].map(|n| LinkFile { index: n, path: format!("{n}.bin"), size: 4 }).into();
+        let mut b = l.programs.book();
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
+        let id = b.begin(o, &[f]);
+        let s = b.submissions.iter_mut().find(|s| s.id == id).unwrap();
+        let one = s.items[0].clone();
+        s.items = [1, 3].map(|n| Item { file: n, ..one.clone() }).into();
+        s.parts = vec![Part { hand: Hand::Asked, here, ..Default::default() }];
+        s.id = "sub-x".into();
+        b.adding = None;
+    }
+
+    fn ids(l: &Links) -> Vec<(String, State)> {
+        l.programs.book().submissions[0].items.iter().map(|i| (i.id.clone(), i.state)).collect()
+    }
+
+    #[test]
+    fn a_mark_belongs_to_one_link() {
+        assert_eq!(numbers("sub-1:0/2,3", "sub-1:0"), Some(vec![2, 3]));
+        assert_eq!(numbers("sub-1:0", "sub-1:0"), Some(vec![]));
+        assert_eq!((numbers("sub-1:01", "sub-1:0"), numbers("sub-1:0/x", "sub-1:0"), numbers("sub-2:0", "sub-1:0")), (None, None, None));
+    }
+
+    #[tokio::test]
+    async fn a_list_is_written_down_before_any_of_it_goes() {
+        let (rpc, said) = engine(Arc::default(), true).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, true);
+        let f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
+        assert_eq!(*said.lock().unwrap(), ["add true sub-x:0", "go plain", "go torrent"]);
+        assert_eq!(ids(&l), [("plain".into(), State::Open), ("torrent".into(), State::Open)]);
+        assert_eq!(l.programs.book().submissions[0].parts[0].hand, Hand::Done);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_adds_nothing_twice() {
+        let (rpc, said) = engine(Arc::default(), false).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, true);
+        let f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
+        l.finish_lists().await;
+        assert_eq!(*said.lock().unwrap(), ["add true sub-x:0", "go plain", "go torrent"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn after_a_cut_the_mark_decides() {
+        // The engine has it: it is taken over and goes on, without another add.
+        let (rpc, said) = engine(Arc::new(Mutex::new(true)), true).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, false);
+        l.finish_lists().await;
+        assert_eq!(*said.lock().unwrap(), ["go plain", "go torrent"]);
+        assert_eq!(ids(&l), [("plain".into(), State::Open), ("torrent".into(), State::Open)]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // It never came there: the files say so, and nothing is asked for again by itself.
+        let (rpc, said) = engine(Arc::default(), true).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, false);
+        l.finish_lists().await;
+        assert!(said.lock().unwrap().is_empty() && ids(&l).iter().all(|(id, state)| id.is_empty() && *state == State::Failed));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // This run gave it and the answer is still out: it stays unknown.
+        let (rpc, _) = engine(Arc::default(), true).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, true);
+        l.finish_lists().await;
+        assert!(ids(&l).iter().all(|(_, state)| *state == State::Uncertain));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_number_stands_for_the_file_that_was_shown() {
+        let list = br#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+<file name="german.bin"><size>1</size><language>de</language><url>http://h.example/1</url></file>
+<file name="english.bin"><size>2</size><language>en</language><url>http://h.example/2</url></file>
+<file name="torrent.bin"><size>3</size><language>en</language><metaurl mediatype="torrent" name="torrent.bin">http://h.example/t.torrent</metaurl></file>
+</metalink>"#;
+        let english = HashMap::from([("metalink-language".to_string(), "en".to_string())]);
+        let shown = [LinkFile { index: 1, path: "english.bin".into(), size: 2 }, LinkFile { index: 2, path: "torrent.bin".into(), size: 3 }];
+        let check = |engine: &HashMap<String, String>, upload, chosen: &[usize]| check_list(list, engine, upload, &shown, chosen).map_err(|(why, _)| why);
+        assert_eq!(check(&english, true, &[1, 2]), Ok(()));
+        // Without that setting 1 would be the German file.
+        assert_eq!(check(&HashMap::new(), true, &[1]), Err("not_added"));
+        assert_eq!((check(&english, false, &[1]), check(&english, false, &[2]), check(&english, true, &[7])), (Ok(()), Err("needs_upload"), Err("not_in_list")));
+    }
+}

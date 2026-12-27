@@ -1,0 +1,246 @@
+//! Submissions of links that were looked at before (docs/DOWNLOADS-PARITY.md, Contract 2 to 4): each link by its source, of a torrent or a
+//! link list the files that were chosen, and only on the routes the submission may take.
+
+use super::lists::{Hand, Part, check_list};
+use super::*;
+use crate::resolver::text::SameFiles;
+
+/// What a submission may do beside downloading from the links' own sites (Contract 4).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Routes {
+    pub upload: bool,
+}
+
+/// A link that was taken, with the numbers of its files when it is a torrent or a link list.
+#[derive(Debug, Clone)]
+pub struct Take {
+    pub source: String,
+    pub found: Found,
+    pub files: Vec<usize>,
+}
+
+/// One file inside a download, as the engine tells it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Inside {
+    pub(super) index: usize,
+    pub(super) path: String,
+    pub(super) size: u64,
+    pub(super) done: u64,
+    pub(super) chosen: bool,
+}
+
+/// What a download has of one file of a submission.
+#[derive(Debug, Default)]
+pub(super) struct Own {
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) size: u64,
+    pub(super) done: u64,
+}
+
+pub(super) fn inside(d: &Value) -> Vec<Inside> {
+    if !d["pathweftMark"].is_string() {
+        return Vec::new();
+    }
+    let number = |v: &Value| v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+    d["files"].as_array().into_iter().flatten().map(|f| Inside {
+        index: number(&f["index"]) as usize,
+        path: f["path"].as_str().unwrap_or("").replace('/', "\\"),
+        size: number(&f["length"]),
+        done: number(&f["completedLength"]),
+        chosen: f["selected"] == "true",
+    }).collect()
+}
+
+impl Item {
+    /// This file among those of the download. A torrent in a link list does not tell its own before its description is there.
+    fn own<'a>(&self, has: &'a Seen) -> Option<&'a Inside> {
+        match has.holds {
+            0 => has.files.iter().find(|f| f.index == self.file),
+            1 => has.files.first(),
+            _ => has.files.iter().find(|f| f.path.eq_ignore_ascii_case(&self.place)),
+        }
+    }
+
+    /// What the download says about this file, and whether all of it is there while the download may still be busy with others.
+    pub(super) fn seen_as(&self, has: &Seen) -> (Own, bool) {
+        if self.file == 0 {
+            return (Own { name: has.name.clone(), path: has.path.clone(), size: has.size, done: has.done }, false);
+        }
+        match self.own(has) {
+            Some(f) => (Own { name: String::new(), path: f.path.clone(), size: f.size, done: f.done }, f.size > 0 && f.done >= f.size),
+            None => (Own { path: self.path.clone(), done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false),
+        }
+    }
+}
+
+/// Why this link is not taken, if so.
+fn refusal(t: &Take, routes: Routes, engine: &HashMap<String, String>) -> Option<(&'static str, String)> {
+    let f = &t.found;
+    let name = || f.name.clone().unwrap_or_else(|| crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned());
+    match &f.kind {
+        Kind::Torrent(_) | Kind::Metalink(_) if f.files.is_empty() => Some(("not_added", f.detail.clone().unwrap_or_else(|| format!("{} has no files that can be read.", name())))),
+        Kind::Torrent(_) | Kind::Metalink(_) if t.files.is_empty() => Some(("nothing_chosen", format!("Choose at least one file of {}.", name()))),
+        Kind::Torrent(_) if !routes.upload => Some(("needs_upload", format!("{} is a torrent, and this program may not upload.", name()))),
+        Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
+        Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
+        Kind::Host(_) if f.no_file || f.state == crate::resolver::State::Offline => Some(("links_gone", f.detail.clone().unwrap_or_else(|| format!("There is no file behind {}.", name())))),
+        Kind::Direct | Kind::Host(_) if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
+        Kind::Direct | Kind::Host(_) => None,
+        Kind::Magnet | Kind::TorBoxOnly => Some(("not_supported", format!("{} cannot be taken.", name()))),
+    }
+}
+
+impl Links {
+    /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added.
+    pub async fn submission_add(self: Arc<Self>, o: Order, takes: Vec<Take>, plan: Plan, routes: Routes) -> Result<Value, String> {
+        let _one = self.programs.one.lock().await;
+        let known = self.program_find(&o).await?;
+        if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
+            let mut k = k.clone();
+            k.insert("repeated".into(), json!(true));
+            return Ok(Value::Object(k));
+        }
+        if takes.is_empty() {
+            return Ok(refused("nothing_chosen", "Choose at least one link."));
+        }
+        let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.engine_options().await? } else { HashMap::new() };
+        if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, routes, &engine)) {
+            return Ok(refused(why, &message));
+        }
+        let settings = self.settings();
+        let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());
+        let mut numbers = Vec::new();
+        for (part, t) in takes.iter().enumerate() {
+            let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
+            parts.push(Part { source: t.source.clone(), hand: if list { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", here: true });
+            let dir = self.place(&plan, &settings, &t.found);
+            // Another address of a file that is taken too is no file of its own; alone it is the file.
+            let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
+            numbers.push(if first.is_some() { usize::MAX } else { items.len() });
+            if first.is_some() {
+                continue;
+            }
+            let mut one = Item::of(&t.found);
+            one.part = part;
+            if !list {
+                items.push(one);
+                continue;
+            }
+            for f in t.files.iter().filter_map(|n| t.found.files.iter().find(|f| f.index == *n)) {
+                let place = if matches!(t.found.kind, Kind::Metalink(_)) { dir.join(&f.path).to_string_lossy().replace('/', "\\") } else { String::new() };
+                items.push(Item { name: f.path.clone(), size: f.size, file: f.index, place, ..one.clone() });
+            }
+        }
+        let id = self.programs.book().begin_with(o, items, parts);
+        if let Err(e) = self.programs.save() {
+            let mut b = self.programs.book();
+            b.submissions.retain(|s| s.id != id);
+            b.adding = None;
+            return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
+        }
+        let mut plain = Vec::new();
+        for (part, t) in takes.into_iter().enumerate() {
+            if matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_)) {
+                let dir = self.place(&plan, &settings, &t.found);
+                self.give_list(&id, part, &t.found, &t.files, &dir, &plan, routes.upload).await;
+            } else {
+                plain.push((numbers[part], Some(t.found)));
+            }
+        }
+        let added = if plain.is_empty() { Default::default() } else { self.add(plain, plan).await };
+        self.program_added(&id, &added.ids, &added.errors);
+        self.after_change(&id).await
+    }
+
+    /// Takes one file out. A download that has more of the submission's files goes on without it.
+    pub(super) async fn cancel_file(&self, i: &Item, stays: bool) -> Result<(), String> {
+        if !stays {
+            return self.cancel_one(&i.id).await;
+        }
+        let row = from_engine(&self.rpc.tell_status(&i.id).await?);
+        let Some(own) = i.own(&row).map(|f| f.index) else { return Err("Its files are not known yet; try again when the download has begun".into()) };
+        let left: Vec<String> = row.files.iter().filter(|f| f.chosen && f.index != own).map(|f| f.index.to_string()).collect();
+        if left.is_empty() {
+            return Err("It is the last file of its download".into());
+        }
+        self.change_held(&i.id, json!({ "select-file": left.join(",") })).await
+    }
+
+    /// Changes what the engine only takes from a download that is not running: it is paused for that long, and goes on at its place.
+    pub(super) async fn change_held(&self, id: &str, options: Value) -> Result<(), String> {
+        let active = self.rpc.tell_status(id).await?["status"] == "active";
+        if active {
+            self.engine_does("aria2.pause", id).await?;
+        }
+        let mut done = Err("The download did not pause in time; nothing was changed".to_string());
+        for _ in 0..100 {
+            if !active || self.rpc.tell_status(id).await.is_ok_and(|d| d["status"] == "paused") {
+                done = self.rpc.call_checked("aria2.changeOption", vec![json!(id), options]).await.map(|_| ()).map_err(|e| super::super::plain_error(&e.to_string()));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // The engine takes no resume before the pause is there, so one that comes late is waited for.
+        for _ in 0..if active { 100 } else { 0 } {
+            if self.engine_does("aria2.unpause", id).await.is_ok() {
+                let _ = self.rpc.change_position(id, 0, "POS_SET").await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn torrent(state: &'static str, holds: usize, files: &[(&str, u64, u64)]) -> Seen {
+        let files = files.iter().enumerate().map(|(n, (path, size, done))| Inside { index: n + 1, path: path.to_string(), size: *size, done: *done, chosen: true }).collect();
+        Seen { live: Live { state, ..Default::default() }, path: r"D:\Out\t".into(), size: 30, done: 14, holds, files, ..Default::default() }
+    }
+
+    fn taken(items: Vec<Item>) -> Book {
+        let mut b = Book::default();
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
+        let id = b.begin_with(o, items, vec![Part::default()]);
+        b.added(&id, &[(0, "g".into()), (1, "g".into())], &[]);
+        b
+    }
+
+    fn item(file: usize, name: &str, place: &str) -> Item {
+        Item { file, name: name.into(), size: 10, place: place.into(), ..Item::of(&Found::default()) }
+    }
+
+    #[test]
+    fn two_files_of_one_torrent_stand_on_their_own() {
+        let mut b = taken(vec![item(1, "a.bin", ""), item(3, "sub/c.bin", "")]);
+        let asked = HashSet::from(["g".to_string()]);
+        let has = torrent("downloading", 0, &[(r"D:\Out\t\a.bin", 10, 10), (r"D:\Out\t\b.bin", 10, 0), (r"D:\Out\t\sub\c.bin", 10, 4)]);
+        b.look(&asked, &HashMap::from([("g".to_string(), has)]), Instant::now());
+        let i = &b.submissions[0].items;
+        assert_eq!((i[0].state, i[0].path.as_str(), i[0].done), (State::Complete, r"D:\Out\t\a.bin", 10));
+        assert_eq!((i[1].state, i[1].path.as_str(), i[1].done, i[1].name.as_str()), (State::Open, r"D:\Out\t\sub\c.bin", 4, "sub/c.bin"));
+        assert_eq!(b.view(&b.submissions[0], &HashMap::new())["state"], "waiting");
+        // The torrent gives up: what is whole stays whole.
+        let has = Seen { error: "Gone".into(), ..torrent("failed", 0, &[("a", 10, 10), ("b", 10, 0), ("c", 10, 4)]) };
+        b.look(&asked, &HashMap::from([("g".to_string(), has)]), Instant::now());
+        let i = &b.submissions[0].items;
+        assert_eq!((i[0].state, i[1].state, i[1].error.as_str()), (State::Complete, State::Failed, "Gone"));
+    }
+
+    #[test]
+    fn a_torrent_in_a_list_is_told_by_the_place_of_its_files() {
+        let mut b = taken(vec![item(2, "one.bin", r"D:\Out\one.bin"), item(3, "two.bin", r"D:\Out\two.bin")]);
+        let asked = HashSet::from(["g".to_string()]);
+        // Before the description is there only the first name is known.
+        b.look(&asked, &HashMap::from([("g".to_string(), torrent("waiting", 2, &[(r"D:\Out\one.bin", 0, 0)]))]), Instant::now());
+        assert_eq!((b.submissions[0].items[1].path.as_str(), b.submissions[0].items[1].size), ("", 10));
+        // The torrent has them the other way round.
+        b.look(&asked, &HashMap::from([("g".to_string(), torrent("downloading", 2, &[(r"D:\Out\two.bin", 10, 10), (r"D:\Out\one.bin", 10, 1)]))]), Instant::now());
+        let i = &b.submissions[0].items;
+        assert_eq!((i[0].state, i[0].done, i[1].state), (State::Open, 1, State::Complete));
+    }
+}
