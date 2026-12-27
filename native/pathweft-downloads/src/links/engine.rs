@@ -1,7 +1,7 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::mirrors::{CAPTCHA, Mirror, WAIT, folder_and_name, site_name, told};
+use super::mirrors::{CAPTCHA, Mirror, WAIT, exact, folder_and_name, site_name, told};
 use super::{Handed, Job, Links, PendingCaptcha, Source, Step, Store, Work, keys, now, options, path_key, plain_error};
 use super::replacement::{Next, OUTPUT, SIZE};
 use super::retry::{self, OUT_OF_REACH, Way, way};
@@ -402,7 +402,7 @@ impl Links {
                 // DL-38: now its name is known, it may be a file that is in the list already.
                 let there = self.everything().await.unwrap_or_default();
                 let key = path_key(&job.dir, &n);
-                let size = if job.size > 0 { Some((job.size, job.size_precision)) } else { direct.size.map(|size| (size, None)) };
+                let size = if job.size > 0 { Some((job.size, job.size_precision)) } else { direct.size.map(|size| (size, None)).or_else(|| exact(job.options.get(SIZE))) };
                 let mine = Mirror::from_job(&job);
                 let cancelled = *cancel_rx.borrow();
                 if cancelled || self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {
@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

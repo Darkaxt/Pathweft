@@ -139,6 +139,7 @@ fn serialize_status(
     add_optional!("verifyIntegrityPending", &status.verify_integrity_pending);
     add_optional!("stopping", &status.stopping);
     add_optional!("writtenFile", &status.written_file);
+    add_optional!("pathweftSize", &status.pathweft_size);
 
     Ok(serde_json::Value::Object(fields))
 }

@@ -464,8 +464,9 @@ impl crate::config::OptionRegistry {
         });
         self.register(OptionDef {
             name: "pathweft-size".into(),
-            opt_type: OptionType::String,
+            opt_type: OptionType::Integer,
             default_value: OptionValue::None,
+            min: Some(0),
             description: "The exact size the file was found with".into(),
             category: OptionCategory::HttpFtp,
             ..Default::default()

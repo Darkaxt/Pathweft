@@ -2,8 +2,8 @@
 //! the job stays in the list until the engine has it, has it paused or not as the user last wanted, and has saved it.
 
 use super::engine::{Flight, NOT_THE_FILE, done};
-use super::mirrors::{folder_and_name, site_name, told};
-use super::replacement::{Next, OUTPUT, SIZE, job_for, not_there};
+use super::mirrors::{folder_and_name, site_name};
+use super::replacement::{Next, OUTPUT, job_for, not_there};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key};
 use crate::rpc_client::CallError;
 use crate::resolver::text::same_size;
@@ -27,7 +27,7 @@ impl Job {
     }
 
     /// The download it becomes. `now` is the job as it is in the list: mirrors may have come to it while it was handed over (DL-38).
-    fn as_download(&self, source: &Source, now: &Self) -> Handed {
+    pub(super) fn as_download(&self, source: &Source, now: &Self) -> Handed {
         // Another mirror has its own fresh link still to come.
         let fresh = self.again && !self.turned;
         let mut mirrors = now.mirrors.clone();
@@ -35,8 +35,10 @@ impl Job {
         let place = mirrors.place();
         let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if !fresh { "" } else if matches!(source, Source::Direct { .. }) { "Tried again" } else { "Fresh link" }];
         let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+        let (size, size_precision) = now.known_size(source).unwrap_or((0, None));
+        let empty = size == 0 && now.known_size(source).is_some();
         let key = if self.unnamed { String::new() } else { path_key(&self.dir, &self.name) };
-        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size: now.size, size_precision: now.size_precision, at: super::now(), password: self.password.clone() }
+        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size, size_precision, empty, at: super::now(), password: self.password.clone() }
     }
 }
 
@@ -51,8 +53,7 @@ impl Links {
     /// DL-38: another file may have got a job's name since it came to the list, or its size was not known then (#598). One that has written
     /// something itself keeps its name.
     pub(super) async fn name_now(&self, job: &mut Job, source: &Source) {
-        let empty = || job.options.contains_key(SIZE).then_some((0, None));
-        let Some(size) = told((job.size, job.size_precision), source).or_else(empty) else { return };
+        let Some(size) = job.known_size(source) else { return };
         if job.unnamed || job.had > 0 || job.options.contains_key(OUTPUT) || !job.dir.join(&job.name).exists() {
             return;
         }

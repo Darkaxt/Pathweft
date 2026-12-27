@@ -646,6 +646,38 @@ async fn a_plain_link_keeps_the_size_it_was_found_with() {
     s.end().await;
 }
 
+/// DL-38 (#598): a paused plain link has asked nothing yet, and another download learns the same name meanwhile.
+#[tokio::test]
+async fn a_paused_plain_link_is_no_mirror_of_another_size() {
+    for (size, one_file) in [(900 * KIB, false), (8, false), (0, false), (700 * KIB + 5, true)] {
+        let (dir, site) = (Scratch::new(), Site::start().await);
+        let s = Service::start(&dir, &site, 4).await;
+        let mega = &site.files["AAAAbbbb"].plain;
+        let file: &'static [u8] = Box::leak(if one_file { mega.clone() } else { vec![7; size] }.into_boxed_slice());
+        let mut found = crate::resolver::Found::default();
+        (found.kind, found.url, found.name) = (crate::resolver::Kind::Direct, crate::resume_tests::site_with(file, false).await.0, Some("film.bin".into()));
+        (found.size, found.state) = (Some(size as u64), crate::resolver::State::Online);
+        let paused = Plan { dir: Some(s.out.clone()), start: "paused".into(), ..Default::default() };
+        let gid = s.links.add(vec![(0, Some(found))], paused).await.gids.remove(0);
+        *site.limit.lock().unwrap() = Some((7200, "-17"));
+        let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
+        let job = s.add(&session, 1).await.remove(0);
+        *site.limit.lock().unwrap() = None;
+        s.links.resume(&job).await.unwrap();
+        if one_file {
+            until("it is a mirror", async || s.links.store().jobs.is_empty().then_some(())).await;
+            assert!(s.links.store().downloads[&gid].mirrors.several());
+        } else {
+            s.ended("complete", 1).await;
+            assert!(!s.out.join("film.bin").exists() && std::fs::read(s.out.join("film (2).bin")).unwrap() == *mega, "{size}");
+        }
+        s.rpc.call("aria2.unpause", vec![json!(gid)]).await.unwrap();
+        s.ended("complete", if one_file { 1 } else { 2 }).await;
+        assert!(std::fs::read(s.out.join("film.bin")).unwrap() == file && s.out.join("film (2).bin").exists() != one_file, "{size}");
+        s.end().await;
+    }
+}
+
 /// A folder, and a link with two keys of which only Mega's answer shows the right one: no file until then, and the user looks again.
 #[tokio::test]
 async fn a_limit_before_the_files_are_known_is_no_file_yet() {

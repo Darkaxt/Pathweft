@@ -2,6 +2,7 @@
 
 use super::engine::{NotGiven, done};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, keys, now, path_key, unique};
+use super::replacement::SIZE;
 use super::retry::{ANOTHER, addresses};
 use crate::mega::link::shown as without_key;
 use crate::resolver::text::{same_size, signed_in};
@@ -384,7 +385,11 @@ impl Job {
 impl Handed {
     /// A link the engine had from the start.
     pub(super) fn plain(source: Source, key: String, size: Size) -> Self {
-        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, at: now(), password: None }
+        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, empty: false, at: now(), password: None }
+    }
+
+    fn known_size(&self) -> Option<Size> {
+        told((self.size, self.size_precision), &self.source).or(self.empty.then_some((0, None)))
     }
 
     /// A page in place of the file: far less than the site's own word for its size. Only told of a download that has another address.
@@ -446,14 +451,14 @@ impl Store {
     /// A size is None when nobody told it: that of an empty file is one.
     fn same(&self, all: &[Value], key: &str, size: Option<Size>, not: &str) -> Option<Same> {
         let matches_size = |known: Option<Size>| known.zip(size).map_or(!not.is_empty(), |(known, size)| same_size(known, size));
-        let size_of_job = |j: &Job| match &j.work { Work::File { source } => told((j.size, j.size_precision), source), _ => None };
+        let size_of_job = |j: &Job| match &j.work { Work::File { source } => j.known_size(source), _ => None };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
         if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(size_of_job(j))) {
             return Some(Same::Job(i));
         }
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size(told((h.size, h.size_precision), &h.source)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size(h.known_size()) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -489,7 +494,19 @@ pub(super) fn told(size: Size, source: &Source) -> Option<Size> {
     (size.0 > 0 || keys::of(source).is_some()).then_some(size)
 }
 
-fn declared(d: &Value) -> u64 {
+/// The exact size a file was found with, as a download's options and the engine's list have it. There 0 is a size too.
+pub(super) fn exact(text: Option<&Value>) -> Option<Size> {
+    text?.as_str()?.parse().ok().map(|size| (size, None))
+}
+
+impl Job {
+    /// The size of the file: what was told with this address, or else what the file was found with.
+    pub(super) fn known_size(&self, source: &Source) -> Option<Size> {
+        told((self.size, self.size_precision), source).or_else(|| exact(self.options.get(SIZE)))
+    }
+}
+
+pub(super) fn declared(d: &Value) -> u64 {
     d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
@@ -498,7 +515,8 @@ impl Store {
     fn size_of_row(&self, d: &Value) -> Option<Size> {
         match declared(d) {
             total if d["status"] == "complete" => Some((total.max(done(d)), None)),
-            0 => self.downloads.get(&self.owner(d["gid"].as_str()?)).and_then(|h| told((h.size, h.size_precision), &h.source)),
+            // A paused one may not have asked its site yet: it is then as large as it was found.
+            0 => exact(d.get("pathweftSize")).or_else(|| self.downloads.get(&self.owner(d["gid"].as_str()?))?.known_size()),
             total => Some((total, None)),
         }
     }
@@ -516,7 +534,7 @@ impl Store {
             .collect();
         // Handed over after the list was read.
         let new = |gid: &str, h: &Handed| now().saturating_sub(h.at) < 30 && !all.iter().any(|d| d["gid"] == gid);
-        others.extend(self.downloads.iter().filter(|(gid, h)| new(gid, h) && told((h.size, h.size_precision), &h.source).is_some_and(other)).map(|(_, h)| h.key.clone()));
+        others.extend(self.downloads.iter().filter(|(gid, h)| new(gid, h) && h.known_size().is_some_and(other)).map(|(_, h)| h.key.clone()));
         loop {
             let one = unique(taken, dir, name);
             let file = dir.join(&one);
@@ -707,7 +725,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));
@@ -833,6 +851,21 @@ mod tests {
         s.downloads.insert("g".into(), Handed::plain(Source::Direct { url: "https://a.example/f.zip".into(), referer: None, cookie: None }, key.clone(), (2_097_152, None)));
         assert!(s.same(std::slice::from_ref(&open), &key, Some((5, None)), "").is_none() && s.same(&[open], &key, Some((2_097_152, None)), "").is_some());
         s.downloads.clear();
+        // #598: one that has not asked its site yet has the size it was found with, also 0.
+        for found in [8, 0] {
+            let mut waits = row("g", "paused", "0");
+            waits["pathweftSize"] = json!(found.to_string());
+            assert!(s.same(std::slice::from_ref(&waits), &key, Some((10, None)), "job-learning").is_none() && s.same(&[waits], &key, Some((found, None)), "job-learning").is_some(), "{found}");
+            // The same for one that is tried again, and for one the list read before does not have yet.
+            s.jobs.push(job(Mirrors::default()));
+            s.jobs[0].options.insert(SIZE.into(), json!(found.to_string()));
+            assert!(s.same(&[], &key, Some((10, None)), "job-learning").is_none() && s.same(&[], &key, Some((found, None)), "job-learning").is_some(), "{found}");
+            let Work::File { source } = s.jobs[0].work.clone() else { unreachable!() };
+            s.downloads.insert("new".into(), s.jobs[0].as_download(&source, &s.jobs[0]));
+            s.jobs.clear();
+            assert!(s.same(&[], &key, Some((10, None)), "job-learning").is_none() && s.same(&[], &key, Some((found, None)), "job-learning").is_some(), "{found}");
+            s.downloads.clear();
+        }
         let mut own = row("g", "active", "5");
         own["files"][0]["uris"][0]["uri"] = json!("https://name:secret@a.example/f.zip");
         assert!(s.same(&[own], &key, Some((5, None)), "").is_none(), "its address must not be written down");

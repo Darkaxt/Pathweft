@@ -3,8 +3,8 @@
 //! answered 503 again after a quarter of an hour, however often.
 
 use super::engine::{done, replacement_status, typed_header};
-use super::mirrors::{Mirror, Mirrors, address_failed, folder_and_name, site_name};
-use super::replacement::Next;
+use super::mirrors::{Mirror, Mirrors, address_failed, declared, exact, folder_and_name, site_name};
+use super::replacement::{Next, SIZE};
 use super::{Handed, Job, Links, Source, Step, Store, key_of, keys, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
@@ -282,8 +282,9 @@ impl Links {
             single_use: false,
             mirrors,
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
-            size: d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0),
+            size: declared(d).max(exact(options.get(SIZE)).map_or(0, |size| size.0)),
             size_precision: None,
+            empty: false,
             busy: 0,
             silent: 0,
             renewing: false,
