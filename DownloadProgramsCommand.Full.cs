@@ -10,7 +10,7 @@ namespace FileExplorer;
 // and links and files are chosen from it by their source.
 internal sealed partial class DownloadProgramsCommand
 {
-    const int MaxFullLinks = 500, MaxShownFiles = 100;
+    const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
     static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];

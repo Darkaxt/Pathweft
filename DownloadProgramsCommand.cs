@@ -423,7 +423,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     }
 }
 
-file static class AnswerParts
+internal static class AnswerParts
 {
     internal static JsonObject Also(this JsonObject o, string name, JsonNode value) { if (value != null) o[name] = value; return o; }
     internal static JsonObject AddAll(this JsonObject o, JsonObject more)
