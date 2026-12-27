@@ -314,11 +314,19 @@ impl ArchiveStore {
         }
     }
 
-    /// After a change of the time zone, local times are converted anew.
+    /// After a change of the time zone, local times are converted anew. The
+    /// zone changes only with `mem` locked for writing: all that one search
+    /// reads is of one zone, and none puts a listing with times of the zone
+    /// before into the cache afterwards (issue 522).
     fn follow_zone(&self) {
         let zone = *lock(&self.zone);
+        let key = (zone.key)();
+        if lock(&self.times).key == key {
+            return;
+        }
+        let _m = self.mem.write().unwrap_or_else(PoisonError::into_inner);
         let mut times = lock(&self.times);
-        if times.key != (zone.key)() {
+        if times.key != key {
             *times = Arc::new(Times::new(zone));
             lock(&self.cache).clear();
         }
@@ -722,7 +730,7 @@ impl ArchiveStore {
             .map_err(db)?;
             let mut info = None;
             if b.entries > 0 {
-                let (image, bytes) = self.put_image(tx, id, indexed, &items(tx, id, b.entries)?).unwrap_or_else(|e| {
+                let (image, bytes) = self.put_image(tx, id, indexed, items(tx, id, b.entries)?).unwrap_or_else(|e| {
                     warning!("{e}");
                     Default::default()
                 });

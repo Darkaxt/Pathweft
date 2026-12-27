@@ -43,16 +43,29 @@ impl ArchiveStore {
         done
     }
 
-    /// Makes the image of a listing and writes down where it is. Without one,
-    /// searches read the packed entries.
-    pub(super) fn put_image(&self, tx: &Transaction, id: i64, indexed: i64, items: &[Item]) -> Result<(ImageAt, u64), String> {
+    /// Makes the image of a listing. It counts once `point` has written down
+    /// where it is; without one, searches read the packed entries.
+    fn add_image(&self, id: i64, indexed: i64, items: Vec<Item>) -> Result<(ImageAt, u64), String> {
         let key = key(id, indexed);
-        let image = build(items).image(key);
+        let store = build(&items);
+        drop(items);
+        let image = store.image(key);
+        drop(store);
         let at = self.images.add(&image.names, &image.entries, key).map_err(|e| format!("archive {id}: its search image cannot be written: {e}"))?;
-        tx.prepare("UPDATE archives SET image_at = ?2, image_names = ?3, image_entries = ?4, image_bytes = ?5 WHERE id = ?1")
-            .and_then(|mut s| s.execute(params![id, at.at as i64, at.names, at.entries, image.bytes as i64]))
-            .map_err(db)?;
         Ok((at, image.bytes))
+    }
+
+    pub(super) fn put_image(&self, tx: &Transaction, id: i64, indexed: i64, items: Vec<Item>) -> Result<(ImageAt, u64), String> {
+        let made = self.add_image(id, indexed, items)?;
+        Self::point(tx, id, made)?;
+        Ok(made)
+    }
+
+    fn point(tx: &Transaction, id: i64, (at, bytes): (ImageAt, u64)) -> Result<(), String> {
+        tx.prepare("UPDATE archives SET image_at = ?2, image_names = ?3, image_entries = ?4, image_bytes = ?5 WHERE id = ?1")
+            .and_then(|mut s| s.execute(params![id, at.at as i64, at.names, at.entries, bytes as i64]))
+            .map(|_| ())
+            .map_err(db)
     }
 
     /// Makes the images still missing: of listings from before there were any,
@@ -69,31 +82,42 @@ impl ArchiveStore {
         };
         let t = Instant::now();
         for part in ids.chunks(50) {
-            if stopping() {
-                return Ok(());
-            }
             let _c = lock(&self.changes);
-            let mut listed = Vec::new();
+            // Only where the images are waits for the others: an unpacked
+            // listing can take over a hundred megabytes (issue 592).
+            let (mut made, mut end) = (Vec::new(), None);
             for &id in part {
+                if stopping() {
+                    end = Some(Ok(()));
+                    break;
+                }
                 // On its own, as `list_again` needs `conn` too (issue 507).
                 let read = {
                     let conn = lock(&self.conn);
                     // It may have been listed anew or be gone by now.
                     let now: Option<(i64, i64)> = conn.query_row("SELECT entries, indexed FROM archives WHERE id = ?1 AND entries > 0 AND image_at = 0", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?;
                     let Some((count, indexed)) = now else { continue };
-                    items(&conn, id, count as u64).map(|v| (id, indexed, v))
+                    items(&conn, id, count as u64).map(|v| (indexed, v))
                 };
-                match read {
-                    Ok(v) => listed.push(v),
+                let done = match read {
+                    Ok((indexed, v)) => self.add_image(id, indexed, v).map(|image| made.push((id, image))),
                     Err(e) if e == DAMAGED => {
                         warning!("archive {id}: {e}; it will be listed again");
-                        self.list_again(id)?;
+                        self.list_again(id)
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => Err(e),
+                };
+                if done.is_err() {
+                    end = Some(done);
+                    break;
                 }
             }
-            let make = |tx: &Transaction| listed.iter().map(|(id, indexed, v)| Ok((*id, self.put_image(tx, *id, *indexed, v)?))).collect::<Result<Vec<_>, String>>();
-            self.publish(&mut lock(&self.conn), make, |m, made| made.iter().for_each(|&(id, (at, bytes))| m.imaged(id, at, Some(bytes))))?;
+            // Those made before a stop or an error count too.
+            let point = |tx: &Transaction| made.iter().try_for_each(|&(id, image)| Self::point(tx, id, image));
+            self.publish(&mut lock(&self.conn), point, |m, ()| made.iter().for_each(|&(id, (at, bytes))| m.imaged(id, at, Some(bytes))))?;
+            if let Some(end) = end {
+                return end;
+            }
         }
         if ids.len() > 1 {
             info!("archives: prepared {} listing(s) for searching in {} ms", ids.len(), t.elapsed().as_millis());

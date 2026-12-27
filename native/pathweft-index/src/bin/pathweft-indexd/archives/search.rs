@@ -11,10 +11,10 @@ use super::times::Times;
 use super::{blocks, db, lock, ArchiveStore};
 use crate::log::warning;
 use pathweft_index::protocol::ArchiveSum;
-use pathweft_index::query::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource};
+use pathweft_index::query::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, Wanted};
 use pathweft_index::store::image;
 use pathweft_index::store::Store;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,17 +27,33 @@ pub(super) fn items(conn: &Connection, id: i64, count: u64) -> Result<Vec<Item>,
     let mut rows = st.query([id]).map_err(db)?;
     let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(db)? {
-        let first: i64 = r.get(0).map_err(db)?;
-        let data = r.get_ref(1).map_err(db)?.as_blob().map_err(|_| DAMAGED)?;
+        let (first, items) = row(r)?.ok_or(DAMAGED)?;
         if first != out.len() as i64 {
             return Err(DAMAGED.into());
         }
-        out.extend(unpack(data).ok_or(DAMAGED)?);
+        out.extend(items);
     }
     if out.len() as u64 != count {
         return Err(DAMAGED.into());
     }
     Ok(out)
+}
+
+/// A row of packed entries: the number of its first one, and the entries. None
+/// when it is damaged.
+fn row(r: &rusqlite::Row) -> Result<Option<(i64, Vec<Item>)>, String> {
+    let (first, data) = (r.get_ref(0).map_err(db)?.as_i64(), r.get_ref(1).map_err(db)?.as_blob());
+    Ok(first.ok().zip(data.ok().and_then(unpack)))
+}
+
+/// Whether `item` is the entry the search found in the image, which has a check
+/// value: if not, the packed entries are damaged (issue 510). An image holds at
+/// most 64 KB of a name (`Store`), so of longer paths the start is compared.
+fn is_entry(item: &Item, w: &Wanted) -> bool {
+    const NAME: usize = u16::MAX as usize;
+    let crc = if let Sum::Crc(c) = item.sum { Some(c) } else { None };
+    let same = || item.path.bytes().zip(w.path.bytes()).take_while(|(a, b)| a == b).count();
+    crc == w.crc && (item.path == w.path || item.path.len() > NAME && same() > NAME - 4)
 }
 
 /// The key of an image: of this archive as listed at this time.
@@ -196,23 +212,24 @@ impl ArchiveSource for ArchiveStore {
         work(&mut Reader { images: self.images.reader(), data: Vec::new(), to })
     }
 
-    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>> {
+    fn details(&self, wanted: &[Wanted]) -> Vec<Option<ArchiveDetail>> {
         let mut out = vec![None; wanted.len()];
         let mut order: Vec<usize> = (0..wanted.len()).collect();
-        order.sort_by_key(|&i| wanted[i]);
+        order.sort_by_key(|&i| (wanted[i].archive, wanted[i].entry));
         let read = self.reading(|conn| {
             let mut read = conn.prepare("SELECT first, data FROM rows WHERE archive = ?1 AND first <= ?2 ORDER BY first DESC LIMIT 1").map_err(db)?;
             // The row read last: hits of one archive share it.
-            let mut row: Option<(i64, u32, Vec<Item>)> = None;
+            let mut last: Option<(i64, i64, Vec<Item>)> = None;
             for i in order {
-                let (id, n) = wanted[i];
-                if !row.as_ref().is_some_and(|(a, first, items)| *a == id && (*first..*first + items.len() as u32).contains(&n)) {
-                    let found: Option<(u32, Vec<u8>)> = read.query_row(params![id, n], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?;
-                    row = found.and_then(|(first, data)| Some((id, first, unpack(&data)?)));
+                let (id, n) = (wanted[i].archive, wanted[i].entry as i64);
+                if !last.as_ref().is_some_and(|(a, first, items)| *a == id && (*first..*first + items.len() as i64).contains(&n)) {
+                    let mut rows = read.query(params![id, n]).map_err(db)?;
+                    let found = rows.next().map_err(db)?.map(row).transpose()?.flatten();
+                    last = found.map(|(first, items)| (id, first, items));
                 }
                 // The search has just found this entry: without it here, its row
                 // is damaged or gone.
-                let item = row.as_ref().and_then(|(_, first, items)| items.get(n.checked_sub(*first)? as usize));
+                let item = last.as_ref().and_then(|(_, first, items)| items.get(usize::try_from(n - first).ok()?)).filter(|x| is_entry(x, &wanted[i]));
                 let Some(item) = item else {
                     self.relist(id, &format!("archive {id}"));
                     continue;
@@ -222,7 +239,7 @@ impl ArchiveSource for ArchiveStore {
                     Sum::Crc(c) => Some(ArchiveSum { algo: "crc32".into(), value: format!("{c:08x}") }),
                     Sum::Blake(b) => Some(ArchiveSum { algo: "blake2sp".into(), value: hex(b) }),
                 };
-                out[i] = Some(ArchiveDetail { path: item.path.clone(), stored: item.stored.clone(), sum });
+                out[i] = Some(ArchiveDetail { stored: item.stored.clone(), sum });
             }
             Ok(())
         });
