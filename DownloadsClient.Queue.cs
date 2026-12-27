@@ -42,6 +42,50 @@ internal sealed partial class DownloadsClient
         }
     }
 
+    /// DL-25: takes what has ended off the list; the files stay. A list that is only half read clears nothing.
+    internal async Task<(int Cleared, List<string> Errors)> ClearFinishedAsync(CancellationToken cancel = default)
+    {
+        var list = await ListAllPagedAsync(cancel);
+        if (list is not { Complete: true })
+        {
+            string why = list?.Error ?? LastError;
+            throw new IOException(string.IsNullOrEmpty(why) ? "Could not read the downloads list; nothing was cleared." : $"Could not read the downloads list ({why}); nothing was cleared.");
+        }
+        int cleared = 0;
+        var errors = new List<string>();
+        foreach (var item in list.Items.Where(i => i.Status is "complete" or "removed" or "error" && !i.Returning && !IsJob(i.Gid)))
+        {
+            try
+            {
+                if (await RemoveResultAsync(item.Gid, cancel) == null) errors.Add(LastError ?? "The downloads service did not answer.");
+                else cleared++;
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("not found", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("No such", StringComparison.OrdinalIgnoreCase)) { } // gone already
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add($"{item.Name}: {ex.Message}"); }
+        }
+        return (cleared, errors);
+    }
+
+    /// DL-26: what Copy link and Add again use, for the owner alone: a torrent's magnet with its trackers, else the address it is loaded from.
+    internal static string LinkOf(DownloadStatusDetail detail)
+    {
+        if (detail is not { IsTorrent: true, InfoHash.Length: > 0 }) return detail?.FirstUri is { Length: > 0 } address ? address : null;
+        return MagnetOf(detail) + string.Concat((detail.AnnounceUrls ?? []).Select(t => "&tr=" + Uri.EscapeDataString(t)));
+    }
+
+    static string MagnetOf(DownloadStatusDetail detail) =>
+        "magnet:?xt=urn:btih:" + detail.InfoHash + (string.IsNullOrEmpty(detail.Name) ? "" : "&dn=" + Uri.EscapeDataString(detail.Name));
+
+    /// Contract 8 of docs/DOWNLOADS-PARITY.md, for a program: the page a download came from, without what opens it, or a magnet of hash and name.
+    internal static (string Link, string Why) LinkToGive(DownloadStatusDetail detail, DownloadSource from)
+    {
+        if (detail is { IsTorrent: true, InfoHash.Length: > 0 }) return (MagnetOf(detail), null);
+        if (from is not { Link.Length: > 0 }) return (null, "Pathweft does not know the page it came from.");
+        // A query may hold a signature or a sign-in; which one is not known, so none is given.
+        return !Uri.TryCreate(from.Link, UriKind.Absolute, out var u) || u.Query.Length > 1 ? (null, "Its address may hold what opens the file; `find` with `again` looks it up once more.")
+            : (u.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped), null);
+    }
+
     /// How many may run at once by number; null when the engine does not say.
     internal async Task<int?> PlacesByNumberAsync() =>
         await GetGlobalOptionAsync() is { ValueKind: JsonValueKind.Object } o

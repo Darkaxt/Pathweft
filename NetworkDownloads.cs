@@ -503,29 +503,7 @@ internal sealed partial class PerformancePanel
 
     async Task ClearFinishedDownloadsAsync()
     {
-        var list = await DownloadsClientInstance.ListAllPagedAsync();
-        if (list == null || !list.Complete)
-        {
-            string why = list?.Error ?? DownloadsClientInstance.LastError;
-            ShowDownloadsMessage(string.IsNullOrEmpty(why) ? "Could not read the downloads list; nothing was cleared." : $"Could not read the downloads list ({why}); nothing was cleared.");
-            return;
-        }
-        var errors = new List<string>();
-        foreach (var item in list.Items)
-        {
-            if (DownloadsClient.IsJob(item.Gid) || item.Returning || item.Status is not ("complete" or "removed" or "error")) continue;
-            try
-            {
-                if (await DownloadsClientInstance.RemoveResultAsync(item.Gid) == null)
-                    errors.Add(DownloadsClientInstance.LastError ?? "The downloads service did not answer.");
-            }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("not found", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("No such", StringComparison.OrdinalIgnoreCase))
-            { } // already gone
-            catch (Exception ex) when (ex is IOException or InvalidOperationException)
-            {
-                errors.Add($"{item.Name}: {ex.Message}");
-            }
-        }
+        var (_, errors) = await DownloadsClientInstance.ClearFinishedAsync();
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors));
         await RefreshDownloadsAsync();
     }
@@ -600,7 +578,7 @@ internal sealed partial class PerformancePanel
     {
         if (downloadsList.SelectedItem is not DownloadRow row || DownloadsClient.IsJob(row.Gid)) return;
         var detail = await DownloadsClientInstance.GetStatusDetailAsync(row.Gid);
-        string link = LinkForDownload(detail);
+        string link = DownloadsClient.LinkOf(detail);
         if (string.IsNullOrEmpty(link)) { ShowDownloadsMessage("No link is available for this download."); return; }
 #if DEBUG
         if (CopyLinkForVerification != null) { CopyLinkForVerification(link); return; }
@@ -614,7 +592,7 @@ internal sealed partial class PerformancePanel
     {
         if (downloadsList.SelectedItem is not DownloadRow row || DownloadsClient.IsJob(row.Gid)) return;
         var detail = await DownloadsClientInstance.GetStatusDetailAsync(row.Gid);
-        string link = LinkForDownload(detail);
+        string link = DownloadsClient.LinkOf(detail);
         if (string.IsNullOrEmpty(link)) { ShowDownloadsMessage("No link is available for this download."); return; }
         string defaultDir = DownloadsClientInstance.ReadSettings().Dir;
         string folder = string.IsNullOrEmpty(row.Item.Dir) ? defaultDir : row.Item.Dir;
@@ -624,22 +602,6 @@ internal sealed partial class PerformancePanel
         var result = await req.AddAsync(DownloadsClientInstance);
         if (result.Errors.Count > 0) ShowDownloadsMessage(result.Detail(named: true));
         await RefreshDownloadsAsync();
-    }
-
-    static string LinkForDownload(DownloadStatusDetail detail)
-    {
-        if (detail == null) return null;
-        if (detail.IsTorrent && !string.IsNullOrEmpty(detail.InfoHash))
-        {
-            var sb = new System.Text.StringBuilder("magnet:?xt=urn:btih:").Append(detail.InfoHash);
-            if (!string.IsNullOrEmpty(detail.Name)) sb.Append("&dn=").Append(Uri.EscapeDataString(detail.Name));
-            if (detail.AnnounceUrls != null)
-                foreach (string tr in detail.AnnounceUrls)
-                    sb.Append("&tr=").Append(Uri.EscapeDataString(tr));
-            return sb.ToString();
-        }
-        if (!string.IsNullOrEmpty(detail.FirstUri)) return detail.FirstUri;
-        return null;
     }
 
     // #235: open only when the left mouse button double-clicked an actual completed ListViewItem row.
@@ -712,7 +674,7 @@ internal sealed partial class PerformancePanel
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;
     internal bool DownloadsStoppedShownForVerification => downloadsStoppedBanner.Visibility == Visibility.Visible;
-    internal Task ClearFinishedForVerificationAsync() => ClearFinishedDownloadsAsync();
+    internal Task ClearFinishedForVerificationAsync() => RunDownloadsCommandAsync(ClearFinishedDownloadsAsync);
     internal Task PauseSelectedForVerificationAsync() => PauseSelectedAsync();
     internal Task ResumeSelectedForVerificationAsync() => ResumeSelectedAsync();
 #endif
