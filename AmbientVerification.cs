@@ -25,6 +25,8 @@ public partial class MainWindow
             await VerifyAmbientSettings(check);
             await VerifyAmbientTiles(check);
             VerifyAmbientMapModel(check);
+            await VerifyAmbientDraftModel(check);
+            await VerifyAmbientHardwareModel(check);
             VerifyAmbientCanvas(check);
             await VerifyAmbientMapTab(check);
             await VerifyAmbientTabs(check);

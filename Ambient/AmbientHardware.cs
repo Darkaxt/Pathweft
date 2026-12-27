@@ -8,15 +8,17 @@ using FileExplorer.Thermals;
 namespace FileExplorer.Ambient;
 
 /// The OpenRGB program's answer about its hardware. It is large, and is asked for only while the Devices tab is open.
-internal sealed record AmbientHardware(bool Detecting, int Percent, string[] Profiles, AmbientOldLight[] Lights)
+/// Lights: those of the light map; Others: what else the program has found, which nothing sets.
+internal sealed record AmbientHardware(bool Detecting, int Percent, string[] Profiles, AmbientOldLight[] Lights, AmbientOldLight[] Others)
 {
-    /// Only the lights of the light map: the others are the same lamps a second time. Null: the answer has no hardware in it.
+    /// Null: the answer has no hardware in it.
     internal static AmbientHardware Parse(JsonNode snapshot)
     {
         if (snapshot.At("hardware") is not JsonObject of) return null;
         var mapped = (snapshot.At("layout") as JsonArray ?? []).Select(l => l.Text("id")).Where(id => id is { Length: > 0 }).ToHashSet();
+        var all = (of.At("devices") as JsonArray ?? []).Select(d => (Mapped: d.Yes("mapped", true) && mapped.Contains(d.Text("id") ?? ""), Light: AmbientOldLight.Parse(d))).ToArray();
         return new(of.Yes("detecting"), (int)Math.Clamp(of.Number("detection_percent", 0), 0, 100), [.. (of.At("profiles") as JsonArray ?? []).OfType<JsonValue>().Select(p => p.TryGetValue(out string s) ? s : null).OfType<string>()],
-            [.. (of.At("devices") as JsonArray ?? []).Where(d => d.Yes("mapped", true) && mapped.Contains(d.Text("id") ?? "")).Select(AmbientOldLight.Parse)]);
+            [.. all.Where(l => l.Mapped).Select(l => l.Light with { Mapped = true })], [.. all.Where(l => !l.Mapped).Select(l => l.Light with { Mapped = false })]);
     }
 }
 
@@ -24,8 +26,19 @@ internal sealed record AmbientHardware(bool Detecting, int Percent, string[] Pro
 /// Matrix: its LEDs stand in rows and columns, as keys do.
 internal sealed record AmbientOldLight(string Id, string Identity, bool Own, AmbientLightInfo Info, string About, bool Matrix, string[] LedNames, string[] LedColours, JsonObject[] Modes, int Active, JsonObject Shown)
 {
+    internal bool Mapped { get; init; }
+    /// The program's own name for it.
+    internal string Name { get; init; } = "";
+    internal AmbientZone[] Zones { get; init; } = [];
+    /// The driver's options as it describes them, and their values.
+    internal JsonNode Schema { get; init; }
+    internal JsonNode Configuration { get; init; }
+    /// The zone this is about, or -1 for the whole light.
+    internal int Zone { get; init; } = -1;
+    JsonObject[] Chosen { get; init; } = [];
+
     // RGBControllerInterface.h: MODE_FLAG_*, MODE_COLORS_*, ZONE_TYPE_MATRIX
-    const long HasSpeed = 1 << 0, LeftRight = 1 << 1, UpDown = 1 << 2, LevelUpright = 1 << 3, HasBrightness = 1 << 4, PerLed = 1 << 5, Palette = 1 << 6, RandomColours = 1 << 7, ManualSave = 1 << 8, Diagonal = 1 << 11;
+    const long HasSpeed = 1 << 0, LeftRight = 1 << 1, UpDown = 1 << 2, LevelUpright = 1 << 3, HasBrightness = 1 << 4, PerLed = 1 << 5, Palette = 1 << 6, RandomColours = 1 << 7, ManualSave = 1 << 8, WholeOnly = 1 << 10, Diagonal = 1 << 11;
     const int ByLed = 1, ByPalette = 2, ByChance = 3, MatrixZone = 2;
     const string EachLed = ":leds";
 
@@ -38,13 +51,29 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
         var modes = (of.At("modes") as JsonArray ?? []).OfType<JsonObject>().ToArray();
         bool own = of.Text("owner") == "hardware";
         // while the lights rest the light is in another mode; the choice says what comes back
-        var chosen = (of.At("selection").At("modes") as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(m => m.Whole("zone", -1) == -1);
+        JsonObject[] picked = [.. (of.At("selection").At("modes") as JsonArray ?? []).OfType<JsonObject>()];
+        var chosen = picked.FirstOrDefault(m => m.Whole("zone", -1) == -1);
+        var zones = (of.At("zones") as JsonArray ?? []).Select(AmbientZone.Parse).ToArray();
         int active = (int)Math.Clamp(of.Whole("active_mode", -1), -1, int.MaxValue);
         return new(of.Text("id"), of.Text("identity") ?? "", own,
             new(of.Text("vendor") ?? "", of.Text("native_name") ?? "", of.Text("version") ?? "", of.Text("serial") ?? "", of.Text("location") ?? ""), of.Text("description") ?? "",
             (of.At("zones") as JsonArray ?? []).Any(z => z.Whole("type", 0) == MatrixZone), [.. leds.Select(l => l.Text("name") ?? "")], [.. leds.Select(l => Colour(l.Whole("color", 0)))],
-            modes, active, !own ? null : chosen ?? modes.FirstOrDefault(m => m.Whole("index", -1) == active));
+            modes, active, !own || picked.Length > 0 && chosen == null ? null : chosen ?? modes.FirstOrDefault(m => m.Whole("index", -1) == active))
+        {
+            Name = of.Text("name") ?? "", Zones = zones, Schema = of.At("schema"), Configuration = of.At("configuration"), Chosen = own ? picked : [],
+        };
     }
+
+    /// The zones that can have an effect of their own.
+    internal AmbientZone[] ZonesWithEffects => [.. Zones.Where(z => z.Modes.Any(m => !Has(m, WholeOnly)))];
+
+    /// One zone of it, to choose an effect for as for a whole light.
+    internal AmbientOldLight Part(AmbientZone zone) => this with
+    {
+        Zone = zone.Index, Modes = [.. zone.Modes.Where(m => !Has(m, WholeOnly))], Active = zone.Active,
+        LedNames = [.. LedNames.Skip(zone.First).Take(zone.Count)], LedColours = [.. LedColours.Skip(zone.First).Take(zone.Count)],
+        Shown = !Own ? null : Chosen.FirstOrDefault(m => m.Whole("zone", -1) == zone.Index) ?? (Chosen.Length > 0 && Shown != null ? null : zone.Modes.FirstOrDefault(m => m.Whole("index", -1) == zone.Active)),
+    };
 
     /// The program keeps a colour as blue, green, red from the highest byte down.
     static string Colour(long bgr) => $"{bgr & 0xFF:X2}{bgr >> 8 & 0xFF:X2}{bgr >> 16 & 0xFF:X2}";
@@ -85,7 +114,7 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
             yield return kind with
             {
                 Colours = !palette || most <= 0 ? LightColours.None : most == 1 ? LightColours.One : least >= most ? LightColours.Exactly : LightColours.Several,
-                Count = palette ? (int)Math.Clamp(most, 0, 1000) : 0, Least = (int)Math.Clamp(least, 1, 1000), Random = palette && random,
+                Count = palette ? (int)Math.Clamp(most, 0, int.MaxValue) : 0, Least = (int)Math.Clamp(least, 0, int.MaxValue), Random = palette && random,
             };
         // "Direct" is OpenRGB's word for it
         if (each) yield return kind with { Id = id + EachLed, Leds = LedNames.Length, Name = name == "Direct" ? AmbientEffects.EachLed : palette || random ? name + ", a colour for each LED" : name };
@@ -94,7 +123,7 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
     JsonObject Mode(string kind) => Modes.FirstOrDefault(m => Number(m) == kind.Split(':')[0]);
 
     /// The name of the effect it shows, or null while it shows the screen.
-    internal string ShownName => Shown == null ? null : Kinds.FirstOrDefault(k => k.Id == ShownKind)?.Name ?? Shown.Text("name");
+    internal string ShownName => Shown == null ? Own && Zone < 0 && Chosen.Length > 0 ? "a different one in each zone" : null : Kinds.FirstOrDefault(k => k.Id == ShownKind)?.Name ?? Shown.Text("name");
 
     string ShownKind => Number(Shown) + (Shown.Whole("color_mode", 0) == ByLed ? EachLed : "");
 
@@ -137,7 +166,7 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
     static JsonArray List(string[] colours) => new([.. colours.Select(c => (JsonNode)Colour(c))]);
 
     /// The mode it is in, where that one is written into the light's memory only when it is told to; otherwise null.
-    internal JsonObject Keepable => Own && Modes.FirstOrDefault(m => m.Whole("index", -1) == Active) is { } mode && Has(mode, ManualSave) && Number(mode) == Number(Shown) ? mode : null;
+    internal JsonObject Keepable => Own && Zone < 0 && Shown != null && Modes.FirstOrDefault(m => m.Whole("index", -1) == Active) is { } mode && Has(mode, ManualSave) && Number(mode) == Number(Shown) ? mode : null;
 }
 
 /// The Devices tab's requests.
@@ -183,9 +212,9 @@ internal static class AmbientHardwareRequests
         return SendAsync(client, request);
     }
 
-    static JsonObject For(AmbientOldLight light, string action) => new() { ["command"] = "hardware", ["action"] = action, ["device"] = light.Id, ["identity"] = light.Identity };
+    internal static JsonObject For(AmbientOldLight light, string action) => new() { ["command"] = "hardware", ["action"] = action, ["device"] = light.Id, ["identity"] = light.Identity };
 
-    static async Task SendAsync(AmbientClient client, JsonObject request)
+    internal static async Task SendAsync(AmbientClient client, JsonObject request)
     {
         if (await client.AskAsync(request).ConfigureAwait(false) == null) throw new InvalidOperationException(AmbientClient.NotAnswering);
     }

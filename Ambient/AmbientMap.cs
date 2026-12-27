@@ -81,7 +81,11 @@ internal sealed class AmbientMap
     internal bool CanRedo => redo.Count > 0;
     internal event Action Edited;
 
-    /// The map as the engine has it. False: it was changed elsewhere since this draft was begun; the draft stays.
+    /// The lights of the draft that were changed elsewhere too, or are gone there. Nothing is saved while there are any.
+    internal string[] Elsewhere { get; private set; } = [];
+    JsonNode latest;
+
+    /// The map as the engine has it. A light that is not changed here follows it. False: one was changed on both sides; the draft stays.
     internal bool Load(JsonNode snapshot, bool discard = false)
     {
         var layout = snapshot.At("layout") ?? new JsonArray();
@@ -99,18 +103,59 @@ internal sealed class AmbientMap
         }
         // a save whose answer was lost did arrive
         if (!discard && sent is { } given && JsonNode.DeepEquals(layout, given.Layout)) { Accept(snapshot); return true; }
-        if (Changed && !discard) return false;
+        if (Changed && !discard) return Follow(layout, defaults);
         saved = now = Read(layout);
         standard = Read(defaults);
         standardBase = defaults?.DeepClone();
         Base = layout.DeepClone();
-        undo.Clear(); redo.Clear(); drag = null; sent = null;
+        undo.Clear(); redo.Clear(); drag = null; sent = null; Elsewhere = [];
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
         foreach (var p in picked.Where(p => p.Group >= 0 && now[p.Light].Groups.Length < 2).ToArray()) { picked.Remove(p); picked.Add((p.Light, -1)); }
         if (picked.Count == 0 && now.Length > 0) picked.Add((0, -1));
         Led = -1;
         Edited?.Invoke();
         return true;
+    }
+
+    /// Under a draft: what was changed elsewhere comes in light by light, also into the steps back.
+    bool Follow(JsonNode layout, JsonNode defaults)
+    {
+        if (drag != null) return Elsewhere.Length == 0; // when it is let go
+        latest = layout.DeepClone();
+        var theirs = Read(layout);
+        bool Mine(MapLight light) => Array.IndexOf(saved, light) < 0;
+        MapLight There(string id) => theirs.FirstOrDefault(t => t.Id == id);
+        Elsewhere = [.. now.Where(Mine).Where(m => There(m.Id) is not { } t || !JsonNode.DeepEquals(t.Source, saved.First(s => s.Id == m.Id).Source)).Select(m => m.Name)];
+        if (Elsewhere.Length > 0) { Edited?.Invoke(); return false; }
+        Rebase(theirs, layout, defaults);
+        return true;
+    }
+
+    /// "Save all the same": the lights changed here stay as they are here; one that is gone there goes.
+    internal void Insist()
+    {
+        if (latest == null || Elsewhere.Length == 0) return;
+        Rebase(Read(latest), latest, null);
+    }
+
+    void Rebase(MapLight[] theirs, JsonNode layout, JsonNode defaults)
+    {
+        var before = saved;
+        MapLight[] Over(MapLight[] mine) => [.. theirs.Select(t => mine.FirstOrDefault(m => m.Id == t.Id) is { } m && Array.IndexOf(before, m) < 0 && m.Areas.Length == t.Areas.Length ? m with { Source = t.Source } : t)];
+        var marked = picked.Select(p => (now[p.Light].Id, p.Group)).ToArray();
+        for (int i = 0; i < undo.Count; i++) undo[i] = Over(undo[i]);
+        for (int i = 0; i < redo.Count; i++) redo[i] = Over(redo[i]);
+        now = Over(now);
+        saved = theirs;
+        if (now.SequenceEqual(saved)) now = saved;
+        if (defaults != null) (standard, standardBase) = (Read(defaults), defaults.DeepClone());
+        Base = layout.DeepClone();
+        (sent, Elsewhere) = (null, []);
+        picked.Clear();
+        foreach (var (id, group) in marked)
+            if (Array.FindIndex(now, l => l.Id == id) is >= 0 and var at) picked.Add((at, group < now[at].Groups.Length ? group : -1));
+        if (picked.Count == 0 && now.Length > 0) { picked.Add((0, -1)); Led = -1; }
+        Edited?.Invoke();
     }
 
     static MapLight[] Read(JsonNode layout) => [.. (layout as JsonArray ?? []).OfType<JsonObject>().Select(MapLight.Read)];
@@ -142,7 +187,7 @@ internal sealed class AmbientMap
         if (drag is { } from) now = from.Before;
         if (keep && Changed) undo.Add(now); else undo.Clear();
         now = saved;
-        redo.Clear(); drag = null; sent = null;
+        redo.Clear(); drag = null; sent = null; Elsewhere = [];
         Edited?.Invoke();
     }
 

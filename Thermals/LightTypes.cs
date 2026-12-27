@@ -20,7 +20,7 @@ internal sealed record LightEffectKind(string Id, string Name, LightColours Colo
     /// How many speeds there are to choose from.
     internal int Steps => !Speed ? 0 : Speeds > 0 ? Speeds : 3;
     internal int MostColours => Colours switch { LightColours.None => 0, LightColours.One => 1, LightColours.Exactly => Count > 0 ? Count : 2, _ => Count > 0 ? Count : 8 };
-    internal int LeastColours => Colours == LightColours.Several ? Math.Clamp(Least, 1, MostColours) : MostColours;
+    internal int LeastColours => Colours == LightColours.Several ? Math.Clamp(Least, 0, MostColours) : MostColours;
 }
 
 /// What was chosen: Speed 0 (none) or 1 to the kind's Steps, Direction one of the kind's ids or null, colours as RRGGBB; Leds: a colour for each LED, or null.

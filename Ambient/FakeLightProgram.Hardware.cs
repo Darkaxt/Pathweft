@@ -33,8 +33,33 @@ internal sealed partial class FakeLightProgram
                     OldDevice("l4", true, false),
                     OldDevice("native-1", false, false, OldMode(0, "Direct", PerLed, colourMode: 1))),
             };
+            WithZones(((JsonArray)Hardware["devices"])[3]);
         });
     }
+
+    /// Outside the light map: a zone of each kind, one that is sized by hand and has parts, effects by zone, and driver options of every kind.
+    static void WithZones(JsonNode light)
+    {
+        static JsonObject InZone(int zone, JsonObject mode) { mode["zone"] = zone; return mode; }
+        JsonObject Zone(int index, string name, int type, int first, int count, params JsonObject[] modes) => new()
+        {
+            ["index"] = index, ["name"] = name, ["type"] = type, ["first"] = first, ["count"] = count, ["min"] = count, ["max"] = count, ["flags"] = 0, ["matrix_width"] = type == 2 ? 2 : 0, ["matrix_height"] = type == 2 ? 2 : 0,
+            ["segments"] = new JsonArray(), ["modes"] = new JsonArray([.. modes.Select(m => (JsonNode)InZone(index, m))]), ["active_mode"] = modes.Length > 0 ? 0 : -1, ["schema"] = null, ["configuration"] = null,
+        };
+        var strip = Zone(1, "Strip", 1, 1, 3, OldMode(0, "Static", PerLed, colourMode: 1), OldMode(1, "Wave", Speed | LeftRight | RandomColours, (1, 5), colourMode: 3), OldMode(2, "Together", RandomColours | WholeOnly, colourMode: 3));
+        (strip["flags"], strip["min"], strip["max"]) = (SizeByHand, 0, 120);
+        strip["segments"] = new JsonArray(new JsonObject { ["name"] = "Near", ["first"] = 0, ["count"] = 1 }, new JsonObject { ["name"] = "Far", ["first"] = 1, ["count"] = 2 });
+        light["zones"] = new JsonArray(Zone(0, "Logo", 0, 0, 1), strip, Zone(2, "Panel", 2, 4, 4, OldMode(0, "Static", PerLed, colourMode: 1)));
+        light["schema"] = JsonNode.Parse("""
+            {"type":"object","required":["order"],"properties":{
+              "order":{"title":"Order of the colours","enum":["RGB","GRB"]},"loud":{"type":"boolean","default":true},"tries":{"title":"Tries","type":"integer","minimum":1,"maximum":9,"default":3},
+              "gain":{"type":"number","minimum":0.5,"maximum":2},"access_token":{"type":"string","minLength":4,"pattern":"^[a-f0-9]+$"},"places":{"type":"array","maxItems":2,"items":{"type":"integer"}},
+              "net":{"title":"Network","type":"object","properties":{"port":{"title":"Port","type":"integer","minimum":1,"maximum":65535,"default":80}}}}}
+            """);
+        light["configuration"] = JsonNode.Parse("""{"order":"RGB","gain":1.5,"access_token":"beef","places":[1,2]}""");
+    }
+
+    internal const int WholeOnly = 1 << 10, SizeByHand = 1 << 1;
 
     internal static JsonObject OldMode(int index, string name, int flags, (int From, int To) speed = default, (int From, int To) brightness = default, (int From, int To) colours = default, int colourMode = 0) => new()
     {
@@ -78,8 +103,19 @@ internal sealed partial class FakeLightProgram
             case "ambience": (device["owner"], device["selection"], device["active_mode"]) = ("ambience", new JsonObject(), 0); return good(device);
             case "mode":
                 if (Fault(device, request["mode"]) is { } fault) return bad(fault);
-                (device["owner"], device["active_mode"]) = ("hardware", request["mode"]["index"].DeepClone());
-                device["selection"] = new JsonObject { ["owner"] = "hardware", ["modes"] = new JsonArray(request["mode"].DeepClone()) };
+                device["owner"] = "hardware";
+                if (request["mode"].Whole("zone", -1) < 0) device["active_mode"] = request["mode"]["index"].DeepClone();
+                long part = request["mode"].Whole("zone", -1);
+                var others = part < 0 ? [] : (device["selection"].At("modes") as JsonArray ?? []).Where(m => m.Whole("zone", -1) >= 0 && m.Whole("zone", -1) != part).Select(m => m.DeepClone());
+                device["selection"] = new JsonObject { ["owner"] = "hardware", ["modes"] = new JsonArray([.. others, request["mode"].DeepClone()]) };
+                return good(device);
+            case "resize" or "configuration":
+                if (device.Yes("mapped")) return bad(request.Text("action") == "resize" ? "This hardware geometry is bound to a saved ambience map; edit its sampling areas in Topology" : "Mapped hardware configuration is fixed; sampling remains editable in Topology");
+                if (request.Text("action") == "configuration") { device["configuration"] = request["configuration"].DeepClone(); return good(device); }
+                var zone = (device["zones"] as JsonArray).FirstOrDefault(z => z.Whole("index", -1) == request.Whole("zone", -2));
+                if (zone == null || (zone.Whole("flags", 0) & SizeByHand) == 0) return bad("Hardware zone is not resizable");
+                if (request.Whole("count", -1) < zone.Whole("min", 0) || request.Whole("count", -1) > zone.Whole("max", 0)) return bad("Invalid native zone size");
+                (zone["count"], device["identity"]) = (request["count"].DeepClone(), device.Text("identity") + " resized"); // its number of LEDs is part of it
                 return good(device);
             case "save_mode":
                 var now = device["modes"][(int)device["active_mode"]];
@@ -92,9 +128,13 @@ internal sealed partial class FakeLightProgram
     /// validateMode of OfficeHardware.h. A range whose lower end is the higher number admits nothing there.
     static string Fault(JsonNode device, JsonNode mode)
     {
-        if ((device["modes"] as JsonArray).FirstOrDefault(m => m.Whole("index", -1) == mode.Whole("index", -2)) is not { } known || known.Text("name") != mode.Text("name")) return "Native mode changed; refresh hardware details";
+        long zone = mode.Whole("zone", -1);
+        var of = zone < 0 ? device : (device["zones"] as JsonArray).FirstOrDefault(z => z.Whole("index", -1) == zone && z["modes"] is JsonArray { Count: > 0 });
+        if (of == null) return "Unsupported hardware zone mode";
+        if ((of["modes"] as JsonArray).FirstOrDefault(m => m.Whole("index", -1) == mode.Whole("index", -2)) is not { } known || known.Text("name") != mode.Text("name")) return "Native mode changed; refresh hardware details";
         long flags = known.Whole("flags", 0);
         bool Has(int flag) => (flags & flag) != 0;
+        if (zone >= 0 && Has(WholeOnly)) return "This mode requires the entire device";
         bool Outside(string what) => mode.Whole(what, -1) < known.Whole(what + "_min", 0) || mode.Whole(what, -1) > known.Whole(what + "_max", 0);
         if (Has(Speed) && Outside("speed")) return "Speed is outside the driver's supported range";
         if (Has(Brightness) && Outside("brightness")) return "Brightness is outside the driver's supported range";
@@ -107,7 +147,7 @@ internal sealed partial class FakeLightProgram
         long source = mode.Whole("color_mode", 0);
         if (source is < 1 or > 3 || !Has(source == 1 ? PerLed : source == 2 ? Palette : RandomColours)) return "Unsupported colour source";
         if (source == 2 && (mode["colors"] is not JsonArray colours || colours.Count < known.Whole("colors_min", 0) || colours.Count > known.Whole("colors_max", 0))) return "Unsupported colour count";
-        return source == 1 && mode["led_colors"] is JsonArray each && each.Count != ((JsonArray)device["leds"]).Count ? "LED colours must match hardware geometry" : null;
+        return source == 1 && mode["led_colors"] is JsonArray each && each.Count != (zone < 0 ? ((JsonArray)device["leds"]).Count : of.Whole("count", 0)) ? "LED colours must match hardware geometry" : null;
     }
 }
 #endif
