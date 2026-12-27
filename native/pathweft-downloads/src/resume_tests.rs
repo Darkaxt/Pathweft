@@ -311,3 +311,57 @@ async fn single_request_503_keeps_partial_and_sends_one_get() {
     assert_eq!(std::fs::read(&file).unwrap(), b"abc", "partial file must stay untouched");
     assert_eq!(std::fs::read(&ctrl_path).unwrap(), ctrl_before, "checkpoint must stay untouched");
 }
+
+/// DL-38 (#598): the name came with the answer, and another file has it: a whole one, or one that was begun.
+#[tokio::test]
+async fn a_name_from_the_answer_leaves_another_file_alone() {
+    ready();
+    for (one_use, begun) in [(true, false), (true, true), (false, false), (false, true)] {
+        let s = Scratch::new(&format!("another-{one_use}-{begun}"));
+        let file = s.0.join("file.rar");
+        std::fs::write(&file, b"abc").unwrap();
+        if begun {
+            let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), 20, 1).await.unwrap();
+            c.record_completed_prefix(3);
+            c.save().await.unwrap();
+        }
+        let (address, _) = site().await;
+        let (mut command, _) = command_named(&address, &DownloadOptions { use_head: !one_use, ..options(&s.0) }, None, None);
+        tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.unwrap().unwrap();
+        assert_eq!((std::fs::read(&file).unwrap().as_slice(), std::fs::read(s.0.join("file.1.rar")).unwrap().as_slice()), (b"abc".as_slice(), FILE), "{one_use} {begun}");
+        assert_eq!(ControlFile::control_path_for(&file).exists(), begun);
+    }
+}
+
+/// DL-38 (#608): the rest comes in chunks, without a length of its own.
+#[tokio::test]
+async fn a_part_in_chunks_keeps_the_size_of_the_file() {
+    ready();
+    let s = Scratch::new("chunks");
+    let file = s.0.join("file.rar");
+    std::fs::write(&file, b"abc").unwrap();
+    let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(&file), 8, 1).await.unwrap();
+    c.record_completed_prefix(3);
+    c.save().await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/file.rar", listener.local_addr().unwrap());
+    let (seen, go_on) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0u8; 4096]).await;
+        stream.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-7/8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nde\r\n").await.unwrap();
+        let _ = go_on.await;
+        stream.write_all(b"3\r\nfgh\r\n0\r\n\r\n").await.unwrap();
+    });
+    let (mut command, group) = command(&address, &options(&s.0), Some((3, 8)));
+    let running = tokio::spawn(async move { command.execute().await });
+    let mut sizes = Vec::new();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        sizes.push(group.read().unwrap().total_length());
+    }
+    seen.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), running).await.unwrap().unwrap().unwrap();
+    assert!(sizes.iter().all(|size| *size == 8), "{sizes:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), FILE);
+}

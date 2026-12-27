@@ -653,10 +653,13 @@ async fn a_damaged_file_is_fetched_again_under_a_new_name() {
 async fn an_empty_file_is_whole_and_an_empty_answer_is_not() {
     let (dir, site) = (Scratch::new(), Site::start().await);
     let s = Service::start(&dir, &site, 4).await;
+    // DL-38: 0 is a size, so a file that is not empty is another one (#606).
+    std::fs::create_dir_all(&s.out).unwrap();
+    std::fs::write(s.out.join("empty.txt"), b"mine").unwrap();
     let session = s.resolve(&file_link("EEEEeeee", &site.files["EEEEeeee"].key)).await;
     s.add(&session, 1).await;
     s.ended("complete", 1).await;
-    assert_eq!(std::fs::metadata(s.out.join("empty.txt")).unwrap().len(), 0);
+    assert_eq!((std::fs::read(s.out.join("empty.txt")).unwrap(), std::fs::read(s.out.join("empty (2).txt")).unwrap()), (b"mine".to_vec(), Vec::new()));
     let session = s.resolve(&file_link("SSSSssss", &site.files["SSSSssss"].key)).await;
     s.add(&session, 1).await;
     until("it is no success", async || {

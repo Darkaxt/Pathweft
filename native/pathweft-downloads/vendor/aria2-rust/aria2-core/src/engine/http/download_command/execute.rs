@@ -9,6 +9,7 @@ use crate::engine::http::sequential_download::SequentialDownloader;
 use crate::engine::retry_policy::RetryPolicy;
 use crate::engine::work_runner::run_single_work_item;
 use crate::error::{Aria2Error, RecoverableError, Result};
+use crate::filesystem::control_file::ControlFile;
 use crate::filesystem::file_allocation;
 use crate::filesystem::file_allocation_man;
 use crate::filesystem::resume_helper::ResumeHelper;
@@ -302,7 +303,18 @@ impl DownloadCommand {
                 }
             }
         }
+        // Pathweft HOST-13: without HEAD the download's own answer is in hand.
+        let answered = !options.use_head
+            && prepared_get
+                .as_ref()
+                .is_some_and(|prepared| prepared.response.status().is_success());
         if !self.output_path_resolved {
+            // Pathweft DL-38: nobody could compare a name that came only now, so
+            // what has it already is taken for this download's only when it has
+            // its size.
+            let another_file = !self.output_name_explicit
+                && self.group.recover().completed_length() == 0
+                && is_another_file(&original_path, total_length, answered).await;
             self.output_path = global_registry()
                 .resolve_with_policy(
                     &original_path,
@@ -312,6 +324,7 @@ impl DownloadCommand {
                         continue_download: options.continue_download,
                         check_integrity: self.check_integrity,
                         total_length: (total_length > 0).then_some(total_length),
+                        another_file,
                     },
                 )
                 .await?;
@@ -384,10 +397,6 @@ impl DownloadCommand {
         // answer, so the address has been used. What is there under that name
         // could only go on with a second request: the answer in hand is taken
         // from its beginning instead.
-        let answered = !options.use_head
-            && prepared_get
-                .as_ref()
-                .is_some_and(|prepared| prepared.response.status().is_success());
         let finished = resume_state.is_complete
             && !self.group.recover().is_paused_flag()
             && !options.allow_overwrite;
@@ -710,4 +719,19 @@ pub(super) fn is_hls_playlist_uri(uri: &str) -> bool {
         matches!(url.scheme(), "http" | "https")
             && url.path().to_ascii_lowercase().ends_with(".m3u8")
     })
+}
+
+/// Whether the file with this name is not the one of `total` bytes (0: not
+/// known) that now begins. `replaced`: it would be emptied, not gone on with.
+async fn is_another_file(path: &std::path::Path, total: u64, replaced: bool) -> bool {
+    let len = tokio::fs::metadata(path).await.map_or(0, |file| file.len());
+    if len == 0 {
+        return false;
+    }
+    match ControlFile::load(&ControlFile::control_path_for(path)).await {
+        Ok(Some(begun)) => total > 0 && begun.total_length() > 0 && begun.total_length() != total,
+        Ok(None) if total > 0 => len != total,
+        Ok(None) => replaced,
+        Err(_) => false,
+    }
 }

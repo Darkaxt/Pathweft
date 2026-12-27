@@ -115,6 +115,7 @@ impl DownloadCommand {
                         continue_download: false,
                         check_integrity: self.check_integrity,
                         total_length: None,
+                        another_file: false,
                     },
                 )
                 .await?;

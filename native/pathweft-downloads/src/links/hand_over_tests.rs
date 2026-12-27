@@ -631,3 +631,29 @@ async fn a_sign_in_typed_into_a_link_is_written_nowhere() {
     assert_eq!(text::without_sign_in("ftp://me:typed@a.example/x"), "ftp://a.example/x");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// DL-38 (#607): a typed name is one name like the others.
+#[tokio::test]
+async fn a_typed_name_does_not_go_on_with_another_file() {
+    let added = Arc::<Mutex<Vec<String>>>::default();
+    let kept = Arc::clone(&added);
+    let (links, dir, _) = engine_with(move |_, method, params| {
+        if method == "aria2.addUri" {
+            kept.lock().unwrap().push(params.to_string());
+            return Ok(json!(A));
+        }
+        Ok(json!([]))
+    })
+    .await;
+    std::fs::write(dir.join("film.zip"), b"abc").unwrap();
+    for size in [9, 3] {
+        let mut found = crate::resolver::Found::default();
+        (found.kind, found.url, found.name) = (crate::resolver::Kind::Direct, "https://a.example/other.zip".into(), Some("other.zip".into()));
+        (found.size, found.state) = (Some(size), crate::resolver::State::Online);
+        let options = Map::from_iter([("out".to_string(), json!("film.zip"))]);
+        links.add(vec![(0, Some(found))], super::Plan { dir: Some(dir.clone()), options, start: "now".into(), ..Default::default() }).await;
+    }
+    let added = added.lock().unwrap();
+    assert!(added.len() == 2 && added[0].contains(r#""out":"film (2).zip""#) && added[1].contains(r#""out":"film.zip""#), "{added:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

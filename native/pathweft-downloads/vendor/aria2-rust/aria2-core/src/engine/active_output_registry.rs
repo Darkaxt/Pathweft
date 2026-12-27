@@ -32,6 +32,9 @@ pub struct OutputPathPolicy {
     pub check_integrity: bool,
     /// Known remote length, when the protocol has already provided it.
     pub total_length: Option<u64>,
+    /// Pathweft DL-38: what is there is another file. Only `allow_overwrite`
+    /// lets this download have its name.
+    pub another_file: bool,
 }
 
 impl Default for OutputPathPolicy {
@@ -42,6 +45,7 @@ impl Default for OutputPathPolicy {
             continue_download: true,
             check_integrity: false,
             total_length: None,
+            another_file: false,
         }
     }
 }
@@ -197,10 +201,11 @@ impl ActiveOutputRegistry {
         let reusable_existing = desired_exists
             && !desired_claimed
             && (policy.allow_overwrite
-                || desired_has_control
-                || policy.check_integrity
-                || (policy.continue_download
-                    && compatible_existing_length(desired, policy.total_length)));
+                || !policy.another_file
+                    && (desired_has_control
+                        || policy.check_integrity
+                        || (policy.continue_download
+                            && compatible_existing_length(desired, policy.total_length))));
 
         if !desired_claimed && (!desired_exists || reusable_existing) {
             registry.insert(desired.to_path_buf());
@@ -221,7 +226,9 @@ impl ActiveOutputRegistry {
         for counter in 1..10_000u32 {
             let candidate = parent.join(numbered_filename(&stem, &ext, counter));
             let candidate_has_control = ControlFile::control_path_for(&candidate).exists();
-            if !registry.contains(&candidate) && (!candidate.exists() || candidate_has_control) {
+            // A begun file of the next number is as little this download's.
+            let free = !candidate.exists() || candidate_has_control && !policy.another_file;
+            if !registry.contains(&candidate) && free {
                 registry.insert(candidate.clone());
                 warn!(
                     original = %desired.display(),

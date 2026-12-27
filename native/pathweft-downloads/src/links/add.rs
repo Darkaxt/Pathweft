@@ -114,15 +114,17 @@ impl Links {
             let through_torbox = plan.torbox && f.torbox || f.kind == Kind::TorBoxOnly;
             // DL-38: a file that is in the list already gets these addresses.
             let mirror = Mirror::of(&f).filter(|_| !through_torbox);
+            // Of a page 0 says nothing, of a site that tells sizes exactly it is an empty file.
+            let size = f.size.filter(|size| *size > 0 || mirror.as_ref().is_some_and(Mirror::tells_size)).map(|size| (size, f.size_precision));
             if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
-                if let Some(id) = self.join(&there, &path_key(&dir, &name), f.size.filter(|size| *size > 0).map(|size| (size, f.size_precision)), all, None).await {
+                if let Some(id) = self.join(&there, &path_key(&dir, &name), size, all, None).await {
                     out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
                     if id.starts_with("job-") { out.jobs.push(id) } else { out.gids.push(id) }
                     continue;
                 }
             }
-            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, f.size.filter(|size| *size > 0).map(|size| (size, f.size_precision)));
+            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, size);
             let selected_files = plan.files.get(&index).cloned().unwrap_or_default();
             let selected_paths: Vec<String> = selected_files
                 .iter()
@@ -156,13 +158,14 @@ impl Links {
                     }
                     let mut resolver_headers = Vec::new();
                     if matches!(f.kind, Kind::Direct) {
-                        if let Some(n) = known.as_deref().filter(|_| f.state == State::Online) {
+                        if let Some(n) = custom_out.as_deref().or(known.as_deref().filter(|_| f.state == State::Online)) {
                             o.insert("out".into(), json!(name(n)));
                         }
                         resolver_headers.extend(f.referer.as_ref().map(|r| format!("Referer: {r}")));
                         resolver_headers.extend(f.cookie.as_ref().map(|c| format!("Cookie: {c}")));
                     }
-                    merge_plan_options(&mut o, &plan.options, resolver_headers, single_link);
+                    // The name is settled above; a torrent's or list's own is the engine's matter.
+                    merge_plan_options(&mut o, &plan.options, resolver_headers, single_link && !matches!(f.kind, Kind::Direct));
                     let added = match &f.kind {
                         Kind::Torrent(b) | Kind::Metalink(b) => self.rpc.add_file(matches!(f.kind, Kind::Metalink(_)), base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                         _ => self.rpc.add_uri(&[f.url.clone()], &o).await,

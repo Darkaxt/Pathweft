@@ -58,6 +58,11 @@ pub(super) struct Mirror {
 }
 
 impl Mirror {
+    /// Its site tells the size of a file exactly, also that of an empty one.
+    pub(super) fn tells_size(&self) -> bool {
+        keys::of(&self.source).is_some()
+    }
+
     pub fn new(source: Source, password: Option<String>) -> Self {
         Self { source, rank: 0, wait: 0, after: 0, ended: false, said: String::new(), own: Map::new(), busy: 0, silent: 0, no_link: 0, unresolved: String::new(), password }
     }
