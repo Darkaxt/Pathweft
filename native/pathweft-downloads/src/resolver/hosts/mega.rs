@@ -55,6 +55,24 @@ fn needs_key(why: &str) -> Refusal {
     Refusal::Unusable(format!("{why}. The link needs its password: the key, which is the part after #"))
 }
 
+/// The file or the folder this may be, once for each key that has the right form; the link itself says when there is none.
+fn candidates(url: &Url, password: Option<&str>) -> Result<(Vec<FileLink>, Vec<FolderLink>), Refusal> {
+    let own = parse(url.as_str()).ok_or(Refusal::Gone)?;
+    let mut reason = String::new();
+    let (mut files, mut folders) = (Vec::new(), Vec::new());
+    for link in [Some(own), password.and_then(|typed| keyed(url.as_str(), typed))].into_iter().flatten() {
+        match link {
+            MegaLink::File(link) => files.push(link),
+            MegaLink::Folder(link) => folders.push(link),
+            MegaLink::Refused(link::Refusal::Id) => return Err(Refusal::Unusable(link::Refusal::Id.to_string())),
+            MegaLink::Refused(why) => reason = why.to_string(),
+        }
+    }
+    files.dedup();
+    folders.dedup();
+    if files.is_empty() && folders.is_empty() { Err(needs_key(&reason)) } else { Ok((files, folders)) }
+}
+
 #[async_trait]
 impl Host for Mega {
     fn id(&self) -> &'static str {
@@ -73,6 +91,10 @@ impl Host for Mega {
         link::needs_list(url.as_str(), password)
     }
 
+    fn refused(&self, url: &Url, password: Option<&str>) -> Option<Refusal> {
+        candidates(url, password).err()
+    }
+
     fn keyed_page(&self, url: &Url, password: Option<&str>) -> Option<String> {
         Some(kept(url.as_str(), password).unwrap_or_else(|| url.to_string()))
     }
@@ -80,26 +102,12 @@ impl Host for Mega {
     /// The key typed for a link counts only where the link's own is missing or wrong: one is typed for all links of the Add box.
     async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal> {
         let api = Api(web);
-        let own = parse(url.as_str()).ok_or(Refusal::Gone)?;
-        let mut reason = String::new();
-        let (mut files, mut folders) = (Vec::new(), Vec::new());
-        for link in [Some(own), password.and_then(|typed| keyed(url.as_str(), typed))].into_iter().flatten() {
-            match link {
-                MegaLink::File(link) => files.push(link),
-                MegaLink::Folder(link) => folders.push(link),
-                MegaLink::Refused(link::Refusal::Id) => return Err(Refusal::Unusable(link::Refusal::Id.to_string())),
-                MegaLink::Refused(why) => reason = why.to_string(),
-            }
-        }
-        files.dedup();
-        folders.dedup();
+        let (files, folders) = candidates(url, password)?;
         // One question answers for both keys.
         let answer = if !files.is_empty() {
             api::file_info(&api, &files).await.map(|(n, info)| Ok(Listing::file(files[n].address(), Some(info.name), Some(info.size))))
-        } else if !folders.is_empty() {
-            folder::list(&api, &folders, MAX_LINKS).await.map(|(n, found)| files_in(found, &folders[n]))
         } else {
-            return Err(needs_key(&reason));
+            folder::list(&api, &folders, MAX_LINKS).await.map(|(n, found)| files_in(found, &folders[n]))
         };
         match answer {
             Ok(listing) => listing,
@@ -123,6 +131,6 @@ impl Host for Mega {
         };
         let address = api::address(&Api(web), &link).await.map_err(refusal)?;
         // Up to ten connections, as the reference opens them.
-        Ok(Direct { url: address.url, connections: Some(10), name: Some(address.name), size: Some(address.size), ..Default::default() })
+        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), ..Default::default() })
     }
 }

@@ -177,7 +177,7 @@ async fn an_open_move_owns_both_rows_and_starts_over_when_neither_is_left() {
     // Another submission's address for the same file, given while the new row runs.
     let more = ["https://a.example/f", "https://b.example/f"].map(|u| super::super::mirrors::Mirror::new(Source::Direct { url: u.into(), referer: None, cookie: None }, None));
     let key = path_key(Path::new("D:/nowhere"), "f");
-    assert_eq!(links.join(&[row(&to, "active")], &key, (100, None), more.into(), None).await.as_deref(), Some("old"));
+    assert_eq!(links.join(&[row(&to, "active")], &key, Some((100, None)), more.into(), None).await.as_deref(), Some("old"));
     // Hours later the old row is gone from the engine's lists: it still owns the new one (#499).
     links.store().downloads.get_mut("old").unwrap().at = 1;
     links.forget_gone().await;

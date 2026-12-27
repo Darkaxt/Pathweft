@@ -155,7 +155,11 @@ impl Item {
     /// One the check did not come to.
     fn not_checked(&self, password: Option<&str>) -> Found {
         match Url::parse(&self.url).ok().and_then(|url| Some((host_for(&url)?, url))) {
-            Some((host, url)) => self.of_host(host.as_ref(), &url, password, "Not checked"),
+            Some((host, url)) => {
+                let why = host.refused(&url, password).map(|why| why.to_string());
+                let f = self.of_host(host.as_ref(), &url, password, "Not checked");
+                Found { no_file: f.no_file || why.is_some(), detail: why.or(f.detail), ..f }
+            }
             None => Found { name: text::name_of(&self.url), detail: Some("Not checked".into()), ..self.found() },
         }
     }
@@ -898,13 +902,23 @@ pub mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn what_the_check_did_not_come_to_stays_with_its_site() {
-        let key = "BwcHBwcHBwcHBwcHBwcHBw";
-        let text = format!("https://mega.nz/folder/FFFFffff https://mega.nz/file/AAAAbbbb#{key} https://pixeldrain.com/u/abc https://a.example/x.bin");
-        let v = resolve(Silent, Request { password: Some(key.into()), ..text_request(&text) }, TorBoxScope::default()).await;
-        let l: Vec<&Value> = v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).collect();
-        let told: Vec<_> = l.iter().map(|l| (l["host"].as_str().unwrap(), l["nofile"].as_bool().unwrap(), l["detail"].as_str().unwrap())).collect();
-        assert_eq!(told, [("Mega", true, "Not checked"), ("Mega", false, "Not checked"), ("Pixeldrain", false, "Not checked"), ("a.example", false, "Not checked")]);
-        assert!(!v.to_string().contains(key) && v["note"].as_str().unwrap().contains("3 minutes"));
+        let (key, other, folder_key) = ("BwcH".repeat(10) + "Bwc", "CAgI".repeat(10) + "CAg", "BwcH".repeat(5) + "Bw");
+        let told = async |text: String, password: Option<String>| -> Vec<(String, bool, String)> {
+            let v = resolve(Silent, Request { password, ..text_request(&text) }, TorBoxScope::default()).await;
+            assert!(![&key, &other, &folder_key].iter().any(|k| v.to_string().contains(*k)) && v["note"].as_str().unwrap().contains("3 minutes"), "{v}");
+            let of = |l: &Value| (l["host"].as_str().unwrap().into(), l["nofile"].as_bool().unwrap(), l["detail"].as_str().unwrap().into());
+            v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(of).collect()
+        };
+        let waits = |host: &str, no_file| (host.to_string(), no_file, "Not checked".to_string());
+        // A folder and a file with two keys to choose from are no file yet, one with a single key is.
+        let folder = format!("https://mega.nz/folder/FFFFffff#{folder_key}");
+        let text = format!("{folder} https://mega.nz/file/AAAAbbbb#{key} https://mega.nz/file/CCCCdddd https://pixeldrain.com/u/abc https://a.example/x.bin");
+        assert_eq!(told(text, Some(other.clone())).await, [waits("Mega", true), waits("Mega", true), waits("Mega", false), waits("Pixeldrain", false), waits("a.example", false)]);
+        // One without a key says so, also when its turn never came.
+        let many: String = (0..AT_ONCE).map(|i| format!("https://mega.nz/file/AAAAbb{i:02}#{key} ")).collect();
+        let mut told = told(format!("{many}https://mega.nz/file/CCCCdddd"), None).await;
+        let (_, no_file, why) = told.pop().unwrap();
+        assert!(no_file && why.contains("needs its password") && told.iter().all(|t| *t == waits("Mega", false)), "{why} {told:?}");
     }
 
     #[tokio::test]

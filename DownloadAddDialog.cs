@@ -40,7 +40,7 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public string Package => torrentFile != null ? (link.Name ?? link.Package ?? "Torrent") : (link.Package ?? "Links");
     public string StateText => link switch
     {
-        { LooksAgain: { } at } => $"{link.Detail}, looks again at {at:t}",
+        { ListFrom: { } at } => $"{link.Detail}, look again after {at:t}",
         { State: "offline" } => link.Detail ?? "Gone",
         { Mirror: true } => "Mirror",
         { TorBox: "cached" } => "Ready in TorBox",
@@ -71,8 +71,6 @@ internal sealed class DownloadAddDialog : Window
     readonly StackPanel found = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
     readonly DockPanel passwordRow = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
     readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(600) };
-    /// HOST-17: for links whose list the service gets later.
-    readonly DispatcherTimer waits = new();
     DownloadLinkRow[] rows = [];
     CancellationTokenSource looking;
     string listId;
@@ -165,11 +163,9 @@ internal sealed class DownloadAddDialog : Window
         Content = root;
         AuxiliaryWindows.Prepare(this, root);
         settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
-        waits.Tick += (_, _) => _ = ReadAgainAsync();
         Closed += (_, _) =>
         {
             settle.Stop();
-            waits.Stop();
             looking?.Cancel();
             if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
         };
@@ -377,32 +373,6 @@ internal sealed class DownloadAddDialog : Window
         Show(list);
         done = true;
         Count();
-        WaitForLists();
-    }
-
-    void WaitForLists()
-    {
-        waits.Stop();
-        if (rows.Select(r => r.Link.LooksAgain).Min() is not { } at) return;
-        // The service asks its site at that time; a moment later there is something to read. Never longer than an hour, as the clock may be set.
-        double seconds = Math.Clamp((at - DateTime.Now).TotalSeconds + 3, 3, 3600);
-        waits.Interval = TimeSpan.FromSeconds(seconds);
-        waits.Start();
-    }
-
-    async Task ReadAgainAsync()
-    {
-        waits.Stop();
-        string id = listId;
-        if (id == null || !done) return; // a new look sets its own time
-        try
-        {
-            var list = adding ? null : await client.ResolveStatusAsync(id);
-            if (id != listId || !done || Request != null) return;
-            if (list != null && !adding && !list.Links.SequenceEqual(progress.Links)) Show(list);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { summary.Text = ex.Message; return; }
-        WaitForLists();
     }
 
     void Show(ResolvedList now)
@@ -629,8 +599,7 @@ internal sealed class DownloadAddDialog : Window
     internal CheckBox SubfoldersForVerification => subfolders;
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
-    internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); WaitForLists(); }
-    internal bool WaitsForVerification => waits.IsEnabled;
+    internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
     internal bool? AllForVerification { get => all.IsChecked; set { all.IsChecked = value; all.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); } }
     internal Task AddForVerification() => AddAsync();
 #endif

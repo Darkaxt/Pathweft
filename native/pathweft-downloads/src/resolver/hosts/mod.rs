@@ -138,6 +138,10 @@ pub trait Host: Send + Sync {
     fn needs_list(&self, _url: &Url, _password: Option<&str>) -> bool {
         false
     }
+    /// Why nothing can come from this address, when that shows without asking the site.
+    fn refused(&self, _url: &Url, _password: Option<&str>) -> Option<Refusal> {
+        None
+    }
     /// For a host whose addresses hold their key: the address to keep, with the typed key when its own is missing or damaged. What is typed is
     /// then kept with nothing else.
     fn keyed_page(&self, _url: &Url, _password: Option<&str>) -> Option<String> {

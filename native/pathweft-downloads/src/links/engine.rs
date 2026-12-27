@@ -401,7 +401,8 @@ impl Links {
             if let Some(n) = direct.name.as_deref().map(text::safe_name) {
                 // DL-38: now its name is known, it may be a file that is in the list already.
                 let there = self.everything().await.unwrap_or_default();
-                let (key, size) = (path_key(&job.dir, &n), (job.size, job.size_precision));
+                let key = path_key(&job.dir, &n);
+                let size = if job.size > 0 { Some((job.size, job.size_precision)) } else { direct.size.map(|size| (size, None)) };
                 let mine = Mirror::from_job(&job);
                 let cancelled = *cancel_rx.borrow();
                 if cancelled || self.join(&there, &key, size, mine, Some((&mut job, &n))).await.is_some() {

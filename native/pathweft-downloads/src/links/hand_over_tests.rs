@@ -232,7 +232,7 @@ async fn a_job_becomes_another_ones_mirror_in_one_saved_step() {
     let key = path_key(Path::new("out"), "f.zip");
     let mine = || vec![Mirror::new(plain("https://b.example/f.zip"), None)];
     list_cannot_be_written(&dir, true);
-    links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.unwrap();
+    links.join(&[], &key, Some((100_000, None)), mine(), Some((&mut named, "f.zip"))).await.unwrap();
     {
         let s = links.store();
         assert!(s.jobs.len() == 2 && !s.jobs[0].mirrors.several() && s.jobs[1].after > now() && s.renamed.is_empty());
@@ -242,7 +242,7 @@ async fn a_job_becomes_another_ones_mirror_in_one_saved_step() {
     // The programs' list cannot be saved now: what is written down with the change brings it there at the next start.
     std::fs::remove_file(dir.join("programs.json")).unwrap();
     std::fs::create_dir(dir.join("programs.json")).unwrap();
-    assert_eq!(links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.as_deref(), Some("job-1"));
+    assert_eq!(links.join(&[], &key, Some((100_000, None)), mine(), Some((&mut named, "f.zip"))).await.as_deref(), Some("job-1"));
     let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
     assert!(saved.jobs.len() == 1 && saved.jobs[0].mirrors.several());
     assert_eq!(saved.renamed, [("job-2".to_string(), "job-1".to_string())]);

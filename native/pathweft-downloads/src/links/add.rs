@@ -116,7 +116,7 @@ impl Links {
             let mirror = Mirror::of(&f).filter(|_| !through_torbox);
             if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
-                if let Some(id) = self.join(&there, &path_key(&dir, &name), (f.size.unwrap_or(0), f.size_precision), all, None).await {
+                if let Some(id) = self.join(&there, &path_key(&dir, &name), f.size.filter(|size| *size > 0).map(|size| (size, f.size_precision)), all, None).await {
                     out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
                     if id.starts_with("job-") { out.jobs.push(id) } else { out.gids.push(id) }
                     continue;

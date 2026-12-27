@@ -1,7 +1,7 @@
 //! One file by several addresses (docs/DOWNLOADS-MIRRORS.md): which one is asked next, and links that turn out to be the same file.
 
 use super::engine::{NotGiven, done};
-use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key, unique};
+use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, keys, now, path_key, unique};
 use super::retry::{ANOTHER, addresses};
 use crate::mega::link::shown as without_key;
 use crate::resolver::text::{same_size, signed_in};
@@ -437,18 +437,20 @@ impl Store {
     }
 
     /// The download that has this file, among the waiting ones, those handed over and the engine's own (DL-38).
-    fn same(&self, all: &[Value], key: &str, size: Size, not: &str) -> Option<Same> {
-        let matches_size = |known: Size| {
-            if size.0 == 0 || known.0 == 0 { !not.is_empty() } else { same_size(known, size) }
-        };
+    /// A size is None when nobody told it: that of an empty file is one.
+    fn same(&self, all: &[Value], key: &str, size: Option<Size>, not: &str) -> Option<Same> {
+        let matches_size = |known: Option<Size>| known.zip(size).map_or(!not.is_empty(), |(known, size)| same_size(known, size));
+        // The site of a file with a key tells its size with its name or its address.
+        let of = |size: Size, source: &Source| (size.0 > 0 || keys::of(source).is_some()).then_some(size);
+        let size_of_job = |j: &Job| match &j.work { Work::File { source } => of((j.size, j.size_precision), source), _ => None };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
-        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size((j.size, j.size_precision))) {
+        if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(size_of_job(j))) {
             return Some(Same::Job(i));
         }
         let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size((h.size, h.size_precision)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size(of((h.size, h.size_precision), &h.source)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -465,7 +467,11 @@ impl Store {
                 _ => key_of(path) == key,
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
-            let size_of = match total(d) { 0 => handed.map_or((0, None), |h| (h.size, h.size_precision)), n => (n, None) };
+            let size_of = match (total(d), done(d)) {
+                (0, 0) if d["status"] == "complete" => Some((0, None)),
+                (0, 0) => handed.and_then(|h| of((h.size, h.size_precision), &h.source)),
+                (total, done) => Some((total.max(done), None)),
+            };
             // One with a sign-in in its address keeps to itself: the address would be written down.
             let own = handed.is_none() && addresses(d).iter().any(|a| signed_in(a));
             if !there || !web || own || !matches_size(size_of) {
@@ -531,10 +537,11 @@ impl Store {
 impl Links {
     /// DL-38: gives these addresses to the download that has this file already, and that download's id. `learned` is the job whose
     /// site named the file just now, with that name: its row goes, or it takes the name when no other has it.
-    pub(super) async fn join(&self, all: &[Value], key: &str, size: Size, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
+    pub(super) async fn join(&self, all: &[Value], key: &str, size: Option<Size>, new: Vec<Mirror>, learned: Option<(&mut Job, &str)>) -> Option<String> {
         let mut first = None;
         let mut failed = None;
         let mut plain = false;
+        let told = size.unwrap_or((0, None));
         let from = learned.as_ref().map(|(j, _)| j.id.clone());
         let id = {
             let mut s = self.store();
@@ -560,7 +567,7 @@ impl Links {
             if let Some(from) = from {
                 // The addresses go over and the row goes in one step (#491): two rows of one file would both load it.
                 let change = |s: &mut Store| {
-                    (first, failed, plain) = s.give(found, all, key, size, new);
+                    (first, failed, plain) = s.give(found, all, key, told, new);
                     s.jobs.retain(|j| j.id != from);
                     Ok(())
                 };
@@ -573,7 +580,7 @@ impl Links {
                 }
                 tracing::info!("A download has the file of another in the list and becomes its mirror");
             } else {
-                (first, failed, plain) = s.give(found, all, key, size, new);
+                (first, failed, plain) = s.give(found, all, key, told, new);
             }
             id
         };
@@ -771,23 +778,24 @@ mod tests {
         let key = path_key(Path::new("D:\\Out"), "f.zip");
         let row = |gid: &str, status: &str, total: &str| json!({ "gid": gid, "status": status, "totalLength": total, "files": [{ "path": "D:/Out/F.zip", "uris": [{ "uri": "https://a.example/f.zip" }] }] });
         let mut s = Store::default();
-        assert!(s.same(&[], &key, (5, None), "").is_none() && s.same(&[row("g", "removed", "5")], &key, (5, None), "").is_none());
-        assert!(matches!(s.same(&[row("g", "active", "5")], &key, (0, None), "job-learning"), Some(Same::Download(g)) if g == "g"));
-        assert!(s.same(&[row("g", "active", "5")], &key, (0, None), "").is_none());
-        assert!(s.same(&[row("g", "active", "1048576")], &key, (2097152, None), "job-learning").is_none());
-        assert!(s.same(&[row("g", "active", "1612345678")], &key, (1_610_612_736, Some(crate::resolver::text::SizePrecision { power: 3, decimals: 1 })), "job-learning").is_some());
-        assert!(s.same(&[row("g", "active", "5")], &key, (6, None), "").is_none(), "two sizes are two files");
-        assert!(s.same(&[row("g", "complete", "5")], &key, (5, None), "").is_none(), "its file is gone");
+        assert!(s.same(&[], &key, Some((5, None)), "").is_none() && s.same(&[row("g", "removed", "5")], &key, Some((5, None)), "").is_none());
+        assert!(matches!(s.same(&[row("g", "active", "5")], &key, None, "job-learning"), Some(Same::Download(g)) if g == "g"));
+        assert!(s.same(&[row("g", "active", "5")], &key, None, "").is_none());
+        assert!(s.same(&[row("g", "active", "1048576")], &key, Some((2097152, None)), "job-learning").is_none());
+        assert!(s.same(&[row("g", "active", "1612345678")], &key, Some((1_610_612_736, Some(crate::resolver::text::SizePrecision { power: 3, decimals: 1 }))), "job-learning").is_some());
+        assert!(s.same(&[row("g", "active", "5")], &key, Some((6, None)), "").is_none(), "two sizes are two files");
+        assert!(s.same(&[row("g", "active", "5")], &key, Some((0, None)), "job-learning").is_none(), "an empty file is not one of unknown size");
+        assert!(s.same(&[row("g", "complete", "5")], &key, Some((5, None)), "").is_none(), "its file is gone");
         let mut own = row("g", "active", "5");
         own["files"][0]["uris"][0]["uri"] = json!("https://name:secret@a.example/f.zip");
-        assert!(s.same(&[own], &key, (5, None), "").is_none(), "its address must not be written down");
+        assert!(s.same(&[own], &key, Some((5, None)), "").is_none(), "its address must not be written down");
         s.jobs.push(job(Mirrors::default()));
-        assert!(s.same(&[], &key, (5, None), "").is_none());
-        assert!(matches!(s.same(&[], &key, (5, None), "job-learning"), Some(Same::Job(0))));
+        assert!(s.same(&[], &key, Some((5, None)), "").is_none());
+        assert!(matches!(s.same(&[], &key, Some((5, None)), "job-learning"), Some(Same::Job(0))));
         s.jobs[0].size = 5;
-        assert!(matches!(s.same(&[], &key, (5, None), ""), Some(Same::Job(0))) && s.same(&[], &key, (5, None), "job-1").is_none());
+        assert!(matches!(s.same(&[], &key, Some((5, None)), ""), Some(Same::Job(0))) && s.same(&[], &key, Some((5, None)), "job-1").is_none());
         s.jobs[0].unnamed = true;
-        assert!(s.same(&[], &key, (5, None), "").is_none());
+        assert!(s.same(&[], &key, Some((5, None)), "").is_none());
     }
 
     #[test]

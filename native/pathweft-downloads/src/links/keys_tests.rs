@@ -67,7 +67,7 @@ impl Site {
         // The same cipher, so its name opens, and another check value.
         let mismatch = Kept { key: file_key([9; 8]), ..Kept::new("other.bin", 200 * KIB) };
         let short = Kept { coded: Vec::new(), ..Kept::new("short.bin", 200 * KIB) };
-        let files = [("EEEEeeee", Kept::new("empty.txt", 0)), ("SSSSssss", short), ("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
+        let files = [("EEEEeeee", Kept::new("empty.txt", 0)), ("SSSSssss", short), ("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("CCCCdddd", Kept::new("film.bin", 100 * KIB)), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
         let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), whole: AtomicBool::new(false), damaged: AtomicBool::new(false), questions: AtomicU64::new(0), probes: AtomicU64::new(0), sent: Mutex::default() });
         let serving = Arc::clone(&site);
         tokio::spawn(async move {
@@ -542,6 +542,10 @@ fn a_sites_limit_of_connections_holds() {
 async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     let (dir, site) = (Scratch::new(), Site::start().await);
     let s = Service::start(&dir, &site, 4).await;
+    // DL-38: another file of the same name is there already.
+    let session = s.resolve(&file_link("CCCCdddd", &site.files["CCCCdddd"].key)).await;
+    s.add(&session, 1).await;
+    s.ended("complete", 1).await;
     *site.limit.lock().unwrap() = Some((7200, "-17"));
     let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
     let row = session.status()["packages"][0]["links"][0].clone();
@@ -557,14 +561,16 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     // Resume does not wait for it.
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
-    s.ended("complete", 1).await;
-    assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["AAAAbbbb"].plain);
+    s.ended("complete", 2).await;
+    assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["CCCCdddd"].plain);
+    let there: Vec<Vec<u8>> = std::fs::read_dir(&s.out).unwrap().filter_map(|f| std::fs::read(f.unwrap().path()).ok()).collect();
+    assert!(there.contains(&site.files["AAAAbbbb"].plain), "two sizes are two files");
     s.end().await;
 }
 
-/// A folder, and a link with two keys of which only Mega's answer shows the right one: the list waits, asks for that link alone and has its files.
+/// A folder, and a link with two keys of which only Mega's answer shows the right one: no file until then, and the user looks again.
 #[tokio::test]
-async fn a_limit_before_the_files_are_known_is_waited_for_in_the_list() {
+async fn a_limit_before_the_files_are_known_is_no_file_yet() {
     let (dir, site) = (Scratch::new(), Site::start().await);
     let s = Service::start(&dir, &site, 4).await;
     let key = site.files["AAAAbbbb"].key;
@@ -572,22 +578,17 @@ async fn a_limit_before_the_files_are_known_is_waited_for_in_the_list() {
     wrong[0] ^= 1;
     for (text, typed, names) in [(folder_link(), None, vec!["one.bin", "two.bin"]), (file_link("AAAAbbbb", &wrong), Some(base64(&key)), vec!["film.bin"])] {
         *site.limit.lock().unwrap() = Some((7200, "-17"));
-        // The other link is known at once and stays as it is.
-        let session = s.resolve_with(&format!("{text} magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Other"), typed).await;
-        let rows = |session: &Session| -> Vec<Value> { session.take(&[0, 1, 2, 3]).into_iter().filter_map(|(n, f)| f.map(|f| json!([n, f.name, f.no_file, f.again_at]))).collect() };
-        let before = rows(&session);
-        assert!(before.len() == 2 && before[0][2] == true && before[0][3].as_u64().unwrap() > now() + 7100 && before[1][1] == "Other", "{before:?}");
+        let session = s.resolve_with(&text, typed.clone()).await;
+        let row = session.status()["packages"][0]["links"][0].clone();
+        assert!(row["nofile"] == true && row["host"] == "Mega" && row["retry_at"].as_u64().unwrap() > now() + 7100, "{row}");
         s.refuses(&session, "transfer limit").await;
+        // Nobody asks by itself.
         let asked = site.questions.load(SeqCst);
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert_eq!(site.questions.load(SeqCst), asked, "it asked before its time");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(site.questions.load(SeqCst), asked);
         *site.limit.lock().unwrap() = None;
-        session.due();
-        until("the files are there", async || session.take(&[0])[0].1.as_ref().is_some_and(|f| !f.no_file).then_some(())).await;
-        assert_eq!(site.questions.load(SeqCst), asked + 1);
-        let after = rows(&session);
-        assert!(after[1] == before[1] && after.iter().all(|r| r[2] == false && r[3].is_null()), "{after:?}");
-        let mut found: Vec<&str> = after.iter().filter_map(|r| r[1].as_str()).filter(|n| *n != "Other").collect();
+        let session = s.resolve_with(&text, typed).await;
+        let mut found: Vec<String> = session.take(&[0, 1]).into_iter().filter_map(|(_, f)| f?.name).collect();
         found.sort();
         assert_eq!(found, names);
         let done = s.rpc.tell_stopped_all().await.unwrap().len();
