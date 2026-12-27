@@ -169,7 +169,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         var gone = found.Links.Where(Missing).ToArray();
         var files = found.Links.Where(l => l.Wanted && !l.Mirror && !l.NoFile).ToArray();
         if (gone.Length > 0 && (!ask.Partial || files.Length == 0))
-            throw new Refusal(Refused, "refused", "links_gone", $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.All(l => l.State == "offline") ? gone.Length == 1 ? "is gone" : "are gone" : gone.Length == 1 ? "leads to no file" : "lead to no file")}.", Links(gone));
+            throw new Refusal(Refused, "refused", "links_gone", gone.All(l => l.LooksAgain != null) ? "Nothing was added: the site gives the list of files only later; retry_at says when." : $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.All(l => l.State == "offline") ? gone.Length == 1 ? "is gone" : "are gone" : gone.Length == 1 ? "leads to no file" : "lead to no file")}.", Links(gone));
         if (files.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
         if (files.Length > MaxLinks) throw new Refusal(Refused, "refused", "too_many", $"These links lead to {files.Length} files; {MaxLinks} is the most for one submission.");
         return files;

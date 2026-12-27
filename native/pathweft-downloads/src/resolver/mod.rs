@@ -148,9 +148,9 @@ impl Item {
     /// A host's address without its file: still the host's, so that it is not downloaded as a page. The address keeps what was typed for it when
     /// the host has it there.
     fn of_host(&self, host: &dyn Host, url: &Url, password: Option<&str>, detail: impl Into<String>) -> Found {
-        let kept = host.keyed_page(url, password);
+        let (kept, given) = (host.keyed_page(url, password), password);
         let password = password.filter(|_| kept.is_none()).map(str::to_string);
-        Found { kind: Kind::Host(host.id()), name: text::name_of(&self.url), detail: Some(detail.into()), no_file: host.is_folder(url), password, url: kept.unwrap_or_else(|| self.url.clone()), ..self.found() }
+        Found { kind: Kind::Host(host.id()), name: text::name_of(&self.url), detail: Some(detail.into()), no_file: host.needs_list(url, given), password, url: kept.unwrap_or_else(|| self.url.clone()), ..self.found() }
     }
     /// One the check did not come to.
     fn not_checked(&self, password: Option<&str>) -> Found {

@@ -414,7 +414,7 @@ impl Links {
                 let failed = j.step == Step::Failed;
                 let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let live = Live { state, speed: 0, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
-                seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
+                seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: j.done(), error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
             // Nor is one judged whose new id is not written down yet: it may run under that (#493).

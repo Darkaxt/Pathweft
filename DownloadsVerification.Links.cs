@@ -325,6 +325,24 @@ internal static partial class DownloadsVerification
         var boxAdded = await dialog.Request.AddAsync(client);
         check(boxAdded.Gids.Count == 1 && await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "one.zip"))), TimeSpan.FromSeconds(15)), "DL-13 and it lands in the chosen folder");
 
+        // --- HOST-17: what is no file cannot be chosen, and a list that comes later is waited for ---
+        long later = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        ResolvedLink Share(int n, string name, string detail, long? at = null) => new(n, null, name, "", null, "unknown", "Mega", "https://mega.nz/folder/" + n, detail, "no", false, "host", NoFile: true, RetryAt: at);
+        ResolvedLink folderLater = Share(0, "Shared", "The transfer limit is reached", later), keyless = Share(1, "Other", "The Mega link has no key. The link needs its password: the key, which is the part after #");
+        ResolvedLink real = new(2, null, "real.bin", "", 5, "online", "Mega", "https://mega.nz/file/2", null, "no", false, "host"), silent = new(3, null, "page.bin", "", null, "unknown", "a.example", "https://a.example/page.bin", "The site answered HTTP 503", "no", false, "file", NoFile: true);
+        var shares = DownloadAddDialog.MakeForVerification(client, outDir);
+        shares.ShowForVerification(new(true, 4, 4, null, [folderLater, keyless, real, silent]));
+        var shareRows = shares.RowsForVerification;
+        bool first = shareRows.Select(r => r.Take).SequenceEqual([false, false, true, true]) && shareRows[0].StateText.Contains("looks again at", StringComparison.Ordinal) && shares.WaitsForVerification && shares.PasswordRowForVerification == Visibility.Visible;
+        shares.AllForVerification = false;
+        shares.AllForVerification = true;
+        bool allTaken = shareRows.Select(r => r.Take).SequenceEqual([false, false, true, true]) && shares.AllForVerification == true;
+        shareRows[2].Take = false;
+        shares.ShowForVerification(new(true, 4, 4, null, [folderLater with { NoFile = false, RetryAt = null, State = "online", Detail = null }, keyless, real, silent]));
+        check(first && allTaken && shares.RowsForVerification.Select(r => r.Take).SequenceEqual([true, false, false, true]) && !shares.WaitsForVerification,
+            $"HOST-17 the Add box does not offer a share without files as a file, says when it looks again, and takes its files then: {string.Join("; ", shareRows.Select(r => r.Take + " " + r.StateText))}");
+        shares.Close();
+
         // --- DL-16: links that expire ---
         var (freshId, fresh) = await Look("https://www.mediafire.com/file/freshkey/fresh.bin/file https://www.mediafire.com/file/deadkey/dead.bin/file");
         await client.AddResolvedAsync(freshId, fresh.Links, outDir, subfolders: false, torBox: false);

@@ -233,7 +233,7 @@ async fn a_server_without_ranges_sends_the_whole_file() {
 async fn an_empty_file_is_made_and_an_empty_answer_is_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let (address, _) = site(Vec::new()).await;
-    let _lent = lend(0xa117_0006, check_of(&[]), None);
+    let _lent = lend(0xa117_0006, check_of(&[]), Some(0));
     download(0xa117_0006, &address, &options(dir.path())).await.0.unwrap();
     assert_eq!(std::fs::metadata(dir.path().join("file")).unwrap().len(), 0);
 
@@ -244,6 +244,36 @@ async fn an_empty_file_is_made_and_an_empty_answer_is_no_file() {
     // It may be asked for again; it is not a wrong file.
     assert!(matches!(result, Err(Aria2Error::Recoverable(_))), "{result:?}");
     assert_ne!(group.recover().status(), DownloadStatus::Complete);
+}
+
+#[tokio::test]
+async fn a_size_that_does_not_fit_the_key_is_refused_before_anything_is_asked() {
+    let (address, asked) = site(Vec::new()).await;
+    for (check, size) in [([0; 8], 300 * KIB), (check_of(&content(300 * KIB)), 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let _lent = lend(0xa117_0008, check, Some(size));
+        let (result, group) = download(0xa117_0008, &address, &options(dir.path())).await;
+        assert!(result.unwrap_err().to_string().contains("does not fit the key"), "{size}");
+        assert_ne!(group.recover().status(), DownloadStatus::Complete);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+/// HOST-13: the name comes with the file itself.
+#[tokio::test]
+async fn a_file_without_a_name_is_asked_for_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = content(4 * 1024 * KIB + 9);
+    let (address, asked) = site(sealed(&plain)).await;
+    let _lent = lend(0xa117_0009, check_of(&plain), Some(plain.len()));
+    let options = several(dir.path());
+    let group = Arc::new(RwLock::new(RequestGroup::new(GroupId::new(0xa117_0009), vec![address.clone()], options.clone())));
+    let mut command = DownloadCommand::new_with_group(group, &address, &options, None, None).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), command.execute()).await.expect("no answer").unwrap();
+    assert_eq!(asked.lock().unwrap().as_slice(), [("get".to_string(), 0)]);
+    let file = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+    assert!(std::fs::read(file).unwrap() == plain);
 }
 
 #[test]

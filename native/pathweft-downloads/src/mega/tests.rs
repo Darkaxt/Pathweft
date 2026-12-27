@@ -4,7 +4,7 @@ use super::MegaError;
 use super::api::{self, Http};
 use super::crypt::{self, FileKey, FolderKey};
 use super::folder::{self, Listing};
-use super::link::{FileLink, FolderLink, MegaLink, Refusal, is_folder, kept, keyed, parse, shown, web_form};
+use super::link::{FileLink, FolderLink, MegaLink, Refusal, kept, keyed, needs_list, parse, shown, web_form};
 use aes::Aes128;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aria2_core::util::pathweft_crypt::Cipher;
@@ -261,7 +261,7 @@ fn an_address_is_shown_without_its_key_and_kept_with_it() {
         if let Some(MegaLink::Folder(link)) = parse(&link) {
             assert_eq!(parse(&format!("{without}#{key}")), Some(MegaLink::Folder(link)));
         }
-        assert_eq!(is_folder(&link), without.contains("/folder/"), "{link}");
+        assert_eq!(needs_list(&link, None), without.contains("/folder/"), "{link}");
     }
     let bare = "https://mega.nz/folder/FFFFffff/file/NNNNnnnn";
     let whole = format!("https://mega.nz/folder/FFFFffff#{key}/file/NNNNnnnn");
@@ -352,17 +352,31 @@ async fn one_question_answers_for_every_key() {
     }
 }
 
+#[test]
+fn only_an_answer_decides_between_two_whole_keys() {
+    let (one, two) = (super::link::keyed("https://mega.nz/file/AAAAbbbb", &"A".repeat(43)), "B".repeat(42) + "A");
+    let Some(MegaLink::File(link)) = one else { panic!("{one:?}") };
+    let link = link.address();
+    assert!(needs_list(&link, Some(&two)));
+    let (own, two) = (link.as_str(), Some(two.as_str()));
+    for (link, typed) in [(own, None), (own, Some("short")), (own, Some(own)), ("https://mega.nz/file/AAAAbbbb", two), ("https://a.example/f", two)] {
+        assert!(!needs_list(link, typed), "{link} {typed:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_address_comes_alone_or_in_a_list_of_one() {
     for g in [json!("https://files.example/x"), json!(["https://files.example/x"])] {
-        let web = says(json!({ "s": 5, "g": g }));
+        let web = says(json!({ "s": 5, "g": g, "at": sealed_name("a.txt", &AES_KEY) }));
         let address = api::address(&web, &a_file(None)).await.unwrap();
-        assert_eq!((address.url.as_str(), address.size, address.name.as_deref()), ("https://files.example/x", 5, None));
+        assert_eq!((address.url.as_str(), address.size, address.name.as_str()), ("https://files.example/x", 5, "a.txt"));
         assert!(!format!("{address:?}").contains("example"));
         assert_eq!(web.asked.lock().unwrap()[0].1, json!([{ "a": "g", "g": 1, "ssl": 2, "v": 1, "p": "AAAAbbbb" }]));
     }
     let named = |key| says(json!({ "s": 5, "g": "https://files.example/x", "at": sealed_name("a.txt", key) }));
-    assert_eq!(api::address(&named(&AES_KEY), &a_file(None)).await.unwrap().name.as_deref(), Some("a.txt"));
+    assert_eq!(api::address(&named(&AES_KEY), &a_file(None)).await.unwrap().name, "a.txt");
+    let nameless = api::address(&says(json!({ "s": 5, "g": "https://files.example/x" })), &a_file(None)).await;
+    assert!(matches!(nameless, Err(MegaError::Other(text)) if text.contains("no name")));
     assert_eq!(api::address(&named(&MASTER), &a_file(None)).await, Err(MegaError::WrongKey));
     let parts = says(json!({ "s": 5, "g": ["https://a.example/", "https://b.example/"] }));
     let error = api::address(&parts, &a_file(None)).await.unwrap_err();

@@ -57,7 +57,8 @@ fn held(s: &Store) -> HashMap<u64, (FileKey, Option<u64>)> {
         Work::File { source } => Some((&j.gid, source, (j.size, j.size_precision))),
         _ => None,
     });
-    let exact = |(size, precision): (u64, Option<SizePrecision>)| (size > 0 && precision.is_none()).then_some(size);
+    // Mega names the size with every address, so none is an empty file and not an unknown size.
+    let exact = |(size, precision): (u64, Option<SizePrecision>)| precision.is_none().then_some(size);
     rows.chain(moving).chain(jobs).filter_map(|(gid, source, size)| Some((GroupId::from_hex_string(gid)?.value(), (of(source)?, exact(size))))).collect()
 }
 

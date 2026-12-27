@@ -134,8 +134,8 @@ pub trait Host: Send + Sync {
     }
     /// Whether this address is a file or folder of the host (not its home page or help).
     fn takes(&self, url: &Url) -> bool;
-    /// A folder's address: without its list there is no file to download.
-    fn is_folder(&self, _url: &Url) -> bool {
+    /// Whether there is no file to download before the list has answered: a folder's address, or one with two keys to choose from.
+    fn needs_list(&self, _url: &Url, _password: Option<&str>) -> bool {
         false
     }
     /// For a host whose addresses hold their key: the address to keep, with the typed key when its own is missing or damaged. What is typed is

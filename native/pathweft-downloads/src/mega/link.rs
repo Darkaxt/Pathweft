@@ -74,20 +74,21 @@ pub fn shown(text: &str) -> Cow<'_, str> {
     read(text).map_or(Cow::Borrowed(text), |parts| Cow::Owned(parts.address(false)))
 }
 
-/// A link to a folder, or to something in one: without its list there is no file to ask for.
-pub fn is_folder(text: &str) -> bool {
-    read(text).is_some_and(|parts| parts.folder)
+/// Whether nothing can be downloaded before Mega has answered for this link: it leads to a folder, or two different keys may be the right one.
+pub fn needs_list(text: &str, typed: Option<&str>) -> bool {
+    let Some(own) = read(text) else { return false };
+    let other = || Some(Parts { key: typed_key(typed?), ..read(text)? }).filter(|other| other.whole() && other.key != own.key);
+    own.folder || own.whole() && other().is_some()
 }
 
 /// The link to keep: with its own key when that is whole, or else with the typed one.
 pub fn kept(text: &str, typed: Option<&str>) -> Option<String> {
-    let whole = |parts: &Parts| matches!(parts.judged(), Some(MegaLink::File(_) | MegaLink::Folder(_)));
     let own = read(text)?;
-    if whole(&own) {
+    if own.whole() {
         return Some(own.address(true));
     }
     let keyed = Parts { key: typed_key(typed?), ..own };
-    whole(&keyed).then(|| keyed.address(true))
+    keyed.whole().then(|| keyed.address(true))
 }
 
 /// The ordinary address of a link in one of the forms other programs write: `mega:#!...`, `mega://enc?...`, the old browser extension's.
@@ -115,6 +116,10 @@ impl Parts {
             address += &format!("/{kind}/{node}");
         }
         address
+    }
+
+    fn whole(&self) -> bool {
+        matches!(self.judged(), Some(MegaLink::File(_) | MegaLink::Folder(_)))
     }
 
     fn judged(&self) -> Option<MegaLink> {

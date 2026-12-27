@@ -446,10 +446,13 @@ async fn a_row_without_a_place_says_so_and_shows_what_is_already_here() {
     })
     .await;
     links.store().jobs.push(Job { note: "a.example has a fault at the moment (525)".into(), size: 100, had: 40, ..job(&[]) });
+    let sub = links.programs.with_file("job-1");
     links.settings.write().unwrap().max_concurrent = 3;
     let row = || async { links.view(vec![], vec![]).await.unwrap()["jobs"][0].clone() };
     let first = row().await;
     assert!(first["note"] == "for its turn, 3 at once" && first["done"] == 40, "{first}");
+    let told = links.program_status(&sub).await.unwrap()["submission"]["files"][0].clone();
+    assert!(told["note"] == first["note"] && told["done"] == 40, "{told}");
     links.settings.write().unwrap().concurrent_below_kbps = 5000;
     assert_eq!(row().await["note"], "for its turn");
     links.admit_tick().await;

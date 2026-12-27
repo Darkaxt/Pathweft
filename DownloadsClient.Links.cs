@@ -25,7 +25,12 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
     string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null)
 {
     /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
-    internal bool Wanted => State != "offline";
+    internal bool Wanted => State != "offline" && !NotAFile;
+    /// A share whose files are not known (its key is missing, its site wants to be asked later), or a remark about one. An address that only
+    /// did not answer as a file may still be one.
+    internal bool NotAFile => NoFile && Kind == "host";
+    /// The service asks for its list again then, by itself.
+    internal DateTime? LooksAgain => NotAFile && RetryAt is { } at ? DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime : null;
     /// The files these links lead to: a mirror counts only when its file's own link is not among them.
     internal static IEnumerable<T> FilesOf<T>(IEnumerable<T> all, Func<T, ResolvedLink> link) => all.GroupBy(x => link(x) is { Name: { } n } l ? (l.Folder + "\\" + n).ToLowerInvariant() : null)
         .SelectMany(g => g.Any(x => !link(x).Mirror) ? g.Where(x => !link(x).Mirror) : g.Take(1));

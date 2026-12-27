@@ -76,6 +76,11 @@ impl Links {
                 out.errors.push((number, "This link is no longer in the list".into(), false));
                 continue;
             };
+            // A share whose files are not known, or a remark about one: there is nothing to download behind it.
+            if f.no_file && matches!(f.kind, Kind::Host(_)) {
+                out.errors.push((number, f.detail.unwrap_or_else(|| "There is no file behind this link".into()), false));
+                continue;
+            }
             // A sign-in typed into a link is written nowhere: a plain link goes to the engine alone, of the others the address is enough.
             if matches!(f.kind, Kind::Host(_) | Kind::TorBoxOnly) {
                 f.url = text::without_sign_in(&f.url);

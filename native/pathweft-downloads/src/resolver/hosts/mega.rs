@@ -69,8 +69,8 @@ impl Host for Mega {
         parse(url.as_str()).is_some()
     }
 
-    fn is_folder(&self, url: &Url) -> bool {
-        link::is_folder(url.as_str())
+    fn needs_list(&self, url: &Url, password: Option<&str>) -> bool {
+        link::needs_list(url.as_str(), password)
     }
 
     fn keyed_page(&self, url: &Url, password: Option<&str>) -> Option<String> {
@@ -123,6 +123,6 @@ impl Host for Mega {
         };
         let address = api::address(&Api(web), &link).await.map_err(refusal)?;
         // Up to ten connections, as the reference opens them.
-        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), ..Default::default() })
+        Ok(Direct { url: address.url, connections: Some(10), name: Some(address.name), size: Some(address.size), ..Default::default() })
     }
 }

@@ -29,6 +29,8 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
 {
     internal ResolvedLink Link => link;
     internal ResolvedTorrentFile TorrentFile => torrentFile;
+    /// Gone, or no file: its State says why, and it cannot be chosen.
+    public bool CanTake => link.Wanted;
     bool take = link.Wanted;
     public bool Take { get => take; set { if (take == value) return; take = value; PropertyChanged?.Invoke(this, new(nameof(Take))); } }
     public string Name => torrentFile != null ? torrentFile.Path : link.ShownName;
@@ -38,6 +40,7 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public string Package => torrentFile != null ? (link.Name ?? link.Package ?? "Torrent") : (link.Package ?? "Links");
     public string StateText => link switch
     {
+        { LooksAgain: { } at } => $"{link.Detail}, looks again at {at:t}",
         { State: "offline" } => link.Detail ?? "Gone",
         { Mirror: true } => "Mirror",
         { TorBox: "cached" } => "Ready in TorBox",
@@ -68,6 +71,8 @@ internal sealed class DownloadAddDialog : Window
     readonly StackPanel found = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
     readonly DockPanel passwordRow = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
     readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    /// HOST-17: for links whose list the service gets later.
+    readonly DispatcherTimer waits = new();
     DownloadLinkRow[] rows = [];
     CancellationTokenSource looking;
     string listId;
@@ -160,9 +165,11 @@ internal sealed class DownloadAddDialog : Window
         Content = root;
         AuxiliaryWindows.Prepare(this, root);
         settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
+        waits.Tick += (_, _) => _ = ReadAgainAsync();
         Closed += (_, _) =>
         {
             settle.Stop();
+            waits.Stop();
             looking?.Cancel();
             if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
         };
@@ -300,6 +307,7 @@ internal sealed class DownloadAddDialog : Window
         }
         var check = new FrameworkElementFactory(typeof(CheckBox));
         check.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, new Binding(nameof(DownloadLinkRow.Take)) { Mode = BindingMode.TwoWay });
+        check.SetBinding(IsEnabledProperty, new Binding(nameof(DownloadLinkRow.CanTake)));
         check.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(DownloadLinkRow.Name)));
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { CellTemplate = new DataTemplate { VisualTree = check }, Width = 56 });
@@ -318,7 +326,7 @@ internal sealed class DownloadAddDialog : Window
         {
             bool on = all.IsChecked == true;
             showing = true;
-            foreach (var r in rows) r.Take = on && r.Link.State != "offline";
+            foreach (var r in rows) r.Take = on && r.CanTake;
             showing = false;
             Count();
         };
@@ -369,12 +377,38 @@ internal sealed class DownloadAddDialog : Window
         Show(list);
         done = true;
         Count();
+        WaitForLists();
+    }
+
+    void WaitForLists()
+    {
+        waits.Stop();
+        if (rows.Select(r => r.Link.LooksAgain).Min() is not { } at) return;
+        // The service asks its site at that time; a moment later there is something to read. Never longer than an hour, as the clock may be set.
+        double seconds = Math.Clamp((at - DateTime.Now).TotalSeconds + 3, 3, 3600);
+        waits.Interval = TimeSpan.FromSeconds(seconds);
+        waits.Start();
+    }
+
+    async Task ReadAgainAsync()
+    {
+        waits.Stop();
+        string id = listId;
+        if (id == null || !done) return; // a new look sets its own time
+        try
+        {
+            var list = adding ? null : await client.ResolveStatusAsync(id);
+            if (id != listId || !done || Request != null) return;
+            if (list != null && !adding && !list.Links.SequenceEqual(progress.Links)) Show(list);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { summary.Text = ex.Message; return; }
+        WaitForLists();
     }
 
     void Show(ResolvedList now)
     {
         var chosen = new Dictionary<(string, string, int), bool>();
-        foreach (var r in rows) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
+        foreach (var r in rows.Where(r => r.CanTake)) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
 
         var built = new List<DownloadLinkRow>();
         foreach (var l in now.Links)
@@ -387,7 +421,7 @@ internal sealed class DownloadAddDialog : Window
         rows = built.ToArray();
         foreach (var r in rows)
         {
-            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.Link.State != "offline") r.Take = take;
+            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.CanTake) r.Take = take;
             r.PropertyChanged += (_, _) => { if (!showing) Count(); };
         }
         var view = new ListCollectionView(rows);
@@ -398,7 +432,7 @@ internal sealed class DownloadAddDialog : Window
         progress = now;
         subfolders.Visibility = rows.Any(r => r.Link.Package != null) ? Visibility.Visible : Visibility.Collapsed;
         torBox.Visibility = rows.Any(r => r.Link.TorBox != "no") ? Visibility.Visible : Visibility.Collapsed;
-        passwordRow.Visibility = now.Done && now.NeedsPassword ? Visibility.Visible : Visibility.Collapsed;
+        passwordRow.Visibility = now.Done && (now.NeedsPassword || now.Links.Any(l => l.NotAFile)) ? Visibility.Visible : Visibility.Collapsed;
         Count();
     }
     ResolvedList progress;
@@ -410,7 +444,7 @@ internal sealed class DownloadAddDialog : Window
         optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
         addButton.Content = adding ? "Checking…" : "Add";
-        all.IsChecked = rows.Length > 0 && taken.Length == rows.Count(r => r.Link.State != "offline");
+        all.IsChecked = rows.Length > 0 && taken.Length > 0 && taken.Length == rows.Count(r => r.CanTake);
         if (progress == null) return;
         var one = ResolvedLink.FilesOf(taken, r => r.Link).ToArray();
         long bytes = one.Sum(r => r.EffectiveSize ?? 0);
@@ -595,6 +629,9 @@ internal sealed class DownloadAddDialog : Window
     internal CheckBox SubfoldersForVerification => subfolders;
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
+    internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); WaitForLists(); }
+    internal bool WaitsForVerification => waits.IsEnabled;
+    internal bool? AllForVerification { get => all.IsChecked; set { all.IsChecked = value; all.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); } }
     internal Task AddForVerification() => AddAsync();
 #endif
 }

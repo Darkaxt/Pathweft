@@ -12,7 +12,7 @@ not there yet, so that release is a partial one.
 | Links of other programs: `mega:#!`, `chrome://mega/content/secure.html#!`, `mega://enc?`, `enc2?`, `fenc?` | The same, also when they stand in pasted text |
 | Name and size before the download | The same, in the Add box |
 | A link without its key, or with a wrong one: asks for the key, up to three times, or not at all by a setting | The Add box shows its password field and looks again as often as wanted; a link that has its key keeps it. Nothing pops up by itself, so there is no setting to stop it |
-| A folder of any length | At most 500 files at once, as for every page and folder; the Add box says how many are missing, and links to the folders inside get the others. A program's request takes 256 |
+| A folder of any length | At most 500 files at once, as for every page and folder; the Add box says how many are missing, and links to the folders inside, where there are any, get more. What one folder has beyond 500 files cannot be reached yet. A program's request takes 256 |
 | Folders inside a folder; the full path or only the last folder as the package's name | The folders themselves are made; an option gives each package a folder of its own |
 | Keeps a folder's list for 0 to 60 minutes, so that adding it again is faster | A folder is read once when it is added, and each file then has what it needs with it; adding it again reads what is in it now |
 | Up to ten connections for a file, resuming | The same, with the limits of the Downloads page |

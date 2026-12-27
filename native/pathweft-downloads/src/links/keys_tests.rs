@@ -287,6 +287,14 @@ impl Service {
         added.jobs
     }
 
+    /// The first link is not added, for this reason.
+    async fn refuses(&self, session: &Session, why: &str) {
+        let plan = Plan { dir: Some(self.out.clone()), start: "now".into(), ..Default::default() };
+        let added = self.links.add(session.take(&[0]), plan).await;
+        assert!(added.jobs.is_empty() && added.gids.is_empty() && added.errors.len() == 1 && added.errors[0].1.contains(why), "{:?}", added.errors);
+        assert!(self.links.store().jobs.is_empty());
+    }
+
     async fn ended(&self, state: &str, count: usize) -> Vec<Value> {
         until(state, async || {
             let rows = self.rpc.tell_stopped_all().await.ok()?;
@@ -408,11 +416,8 @@ async fn what_cannot_be_decrypted_says_why_and_is_not_complete() {
         assert_eq!((&row["nofile"], &row["host"], &row["retry_at"]), (&json!(true), &json!("Mega"), &Value::Null));
         let detail = row["detail"].as_str().unwrap().to_string();
         assert!(detail.starts_with(why) && detail.contains("needs its password"), "{detail}");
-        // Added all the same it fails before anything is downloaded.
-        let job = s.add(&session, 1).await.remove(0);
-        let note = until("it fails", async || s.links.store().jobs.iter().find(|j| j.id == job && j.step == Step::Failed).map(|j| j.note.clone())).await;
-        assert!(note.contains(why), "{note}");
-        assert!(s.links.remove(&job));
+        // It is no file, so it is not added, whoever asks for it.
+        s.refuses(&session, why).await;
     }
     // An address with the mark, for an id that has no key.
     let options = Map::from_iter([("dir".to_string(), json!(s.out)), ("out".to_string(), json!("none.bin")), (MARK.to_string(), json!("true"))]);
@@ -553,6 +558,42 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
     s.ended("complete", 1).await;
+    assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["AAAAbbbb"].plain);
+    s.end().await;
+}
+
+/// A folder, and a link with two keys of which only Mega's answer shows the right one: the list waits, asks for that link alone and has its files.
+#[tokio::test]
+async fn a_limit_before_the_files_are_known_is_waited_for_in_the_list() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let key = site.files["AAAAbbbb"].key;
+    let mut wrong = key;
+    wrong[0] ^= 1;
+    for (text, typed, names) in [(folder_link(), None, vec!["one.bin", "two.bin"]), (file_link("AAAAbbbb", &wrong), Some(base64(&key)), vec!["film.bin"])] {
+        *site.limit.lock().unwrap() = Some((7200, "-17"));
+        // The other link is known at once and stays as it is.
+        let session = s.resolve_with(&format!("{text} magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Other"), typed).await;
+        let rows = |session: &Session| -> Vec<Value> { session.take(&[0, 1, 2, 3]).into_iter().filter_map(|(n, f)| f.map(|f| json!([n, f.name, f.no_file, f.again_at]))).collect() };
+        let before = rows(&session);
+        assert!(before.len() == 2 && before[0][2] == true && before[0][3].as_u64().unwrap() > now() + 7100 && before[1][1] == "Other", "{before:?}");
+        s.refuses(&session, "transfer limit").await;
+        let asked = site.questions.load(SeqCst);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(site.questions.load(SeqCst), asked, "it asked before its time");
+        *site.limit.lock().unwrap() = None;
+        session.due();
+        until("the files are there", async || session.take(&[0])[0].1.as_ref().is_some_and(|f| !f.no_file).then_some(())).await;
+        assert_eq!(site.questions.load(SeqCst), asked + 1);
+        let after = rows(&session);
+        assert!(after[1] == before[1] && after.iter().all(|r| r[2] == false && r[3].is_null()), "{after:?}");
+        let mut found: Vec<&str> = after.iter().filter_map(|r| r[1].as_str()).filter(|n| *n != "Other").collect();
+        found.sort();
+        assert_eq!(found, names);
+        let done = s.rpc.tell_stopped_all().await.unwrap().len();
+        s.add(&session, 1).await;
+        s.ended("complete", done + 1).await;
+    }
     assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["AAAAbbbb"].plain);
     s.end().await;
 }

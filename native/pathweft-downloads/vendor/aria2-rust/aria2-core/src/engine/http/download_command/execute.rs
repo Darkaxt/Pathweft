@@ -32,11 +32,9 @@ impl DownloadCommand {
         // Pathweft HOST-17: without its key nothing is asked and nothing is written.
         let cipher = crate::util::pathweft_crypt::of(&self.group)?;
         let encrypted = cipher.is_some();
-        // The size of such a file came with its address. With its name known too the file is asked for at once: no HEAD, and the first
-        // part shows whether the server gives ranges.
-        let sized = cipher
-            .and_then(|cipher| cipher.size())
-            .filter(|_| self.output_name_explicit || self.output_path_resolved);
+        // The size of such a file came with its address, so the file is asked for at once: no HEAD, and the first part shows whether the
+        // server gives ranges. Without a name the one answer for the whole file names it.
+        let sized = cipher.and_then(|cipher| cipher.size());
 
         if is_hls_playlist_uri(uri) {
             let result = self.execute_hls_playlist(uri).await;
@@ -65,7 +63,7 @@ impl DownloadCommand {
         } else {
             None
         };
-        if !options.use_head
+        if (!options.use_head || sized.is_some())
             && let Some(prepared) = prepared_get.as_ref()
             && !prepared.response.status().is_success()
         {
@@ -200,7 +198,7 @@ impl DownloadCommand {
             })?;
         }
 
-        let mut supports_range = sized.is_some() && options.use_head;
+        let mut supports_range = sized.is_some() && options.use_head && prepared_get.is_none();
         let mut probed_http_version = None;
         let mut range_auth_factory = prepared_get
             .as_ref()

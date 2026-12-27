@@ -30,7 +30,7 @@ pub struct Cipher {
     aes: Aes128,
     nonce: [u8; 8],
     check: [u8; 8],
-    /// The file's size when it is known before the download, from the answer that named its address.
+    /// The file's size as the site told it before the download; None when nobody did. Zero is a size.
     size: Option<u64>,
 }
 
@@ -43,13 +43,16 @@ impl fmt::Debug for Cipher {
 impl Cipher {
     /// `nonce` is the upper half of the counter; the lower half is the number of the block.
     pub fn new(key: &[u8; 16], nonce: [u8; 8], check: [u8; 8], size: Option<u64>) -> Self {
-        // Only an empty file has this value.
-        let size = if check == [0; 8] { Some(0) } else { size.filter(|size| *size > 0) };
         Self { aes: Aes128::new_from_slice(key).expect("16 bytes"), nonce, check, size }
     }
 
     pub(crate) fn size(&self) -> Option<u64> {
         self.size
+    }
+
+    /// Only an empty file has zeros as its check value: a size that says otherwise belongs to another file.
+    fn fits(&self) -> bool {
+        self.size.is_none_or(|size| (size == 0) == (self.check == [0; 8]))
     }
 
     fn encrypt(&self, block: [u8; 16]) -> [u8; 16] {
@@ -146,9 +149,12 @@ pub fn of(group: &RwLock<RequestGroup>) -> Result<Option<Arc<Cipher>>> {
     if !group.options().pathweft_encrypted {
         return Ok(None);
     }
-    get(group.gid().value()).map(Some).ok_or_else(|| {
-        Aria2Error::Fatal(FatalError::Config("The file is encrypted and its key is missing".into()))
-    })
+    let wrong = |why: &str| Err(Aria2Error::Fatal(FatalError::Config(why.into())));
+    match get(group.gid().value()) {
+        None => wrong("The file is encrypted and its key is missing"),
+        Some(cipher) if !cipher.fits() => wrong("The file's size does not fit the key in its link"),
+        cipher => Ok(cipher),
+    }
 }
 
 /// Reads the finished file once and compares it with the check value in its key, as a checksum is compared.
@@ -265,7 +271,8 @@ impl CheckIntegrityTask for FileCheck {
             let w = &state.whole;
             let check: [u8; 8] = std::array::from_fn(|i| if i < 4 { w[i] ^ w[i + 4] } else { w[i + 4] ^ w[i + 8] });
             // A length nobody told is not compared.
-            self.passed = (self.total == 0 || self.total == state.done) && check == self.cipher.check;
+            let whole = self.cipher.size.map_or(self.total == 0 || self.total == state.done, |size| size == state.done);
+            self.passed = whole && check == self.cipher.check;
             self.finished = true;
         }
         self.state = Some(state);
