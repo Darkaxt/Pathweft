@@ -36,6 +36,7 @@ internal static partial class DownloadsVerification
         internal int Gates(string name) => gates.GetValueOrDefault(name);
         internal int OnceStart = -1; // HOST-13: where the second one-time address was asked to begin
         internal bool KeySeenElsewhere, TorBoxDown;
+        internal byte[] ListTorrent = []; // PROG-15: the torrent a link list names
         internal readonly List<string> Created = [];
 
         internal LinksFixture()
@@ -148,6 +149,7 @@ internal static partial class DownloadsVerification
             else if (path == "/busy/busy.bin" && Busy) { gates.AddOrUpdate("busy", 1, (_, n) => n + 1); await Send(c, "come back later", 503); }
             else if (path == "/busy/busy.bin") await SendFile(c, int.MaxValue);
             else if (path.StartsWith("/half/", StringComparison.Ordinal)) { c.Response.ContentType = "application/octet-stream"; c.Response.ContentLength64 = Data.Length / 2; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(Data.AsMemory(0, Data.Length / 2)); }
+            else if (path == "/lists/pack.torrent") { c.Response.ContentType = "application/x-bittorrent"; c.Response.ContentLength64 = ListTorrent.Length; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(ListTorrent); }
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
             else if (path == "/expire/1/fresh.bin") 
             {

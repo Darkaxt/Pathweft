@@ -123,6 +123,11 @@ pub struct Programs {
     one: tokio::sync::Mutex<()>,
 }
 
+/// A file that is gone cannot be compared any more: its request ends in `?` and is known by its path and choices.
+fn same_request(kept: &str, asked: &str) -> bool {
+    kept == asked || asked.strip_suffix('?').is_some_and(|b| !b.is_empty() && kept.starts_with(b))
+}
+
 fn refused(reason: &str, message: &str) -> Value {
     json!({ "refused": reason, "message": message })
 }
@@ -154,7 +159,7 @@ impl Book {
             s.key == o.key && (!o.program.is_empty() && s.program == o.program || s.name == o.name && (o.program.is_empty() || s.program.is_empty()))
         };
         match self.submissions.iter().rev().find(mine) {
-            Some(s) if s.fingerprint == o.fingerprint => Ok(Some(s)),
+            Some(s) if same_request(&s.fingerprint, &o.fingerprint) => Ok(Some(s)),
             Some(_) => Err(()),
             None => Ok(None),
         }
@@ -280,9 +285,14 @@ impl Book {
             };
             states.push(state);
             let error = if state == "waiting" { "" } else { &i.error };
-            json!({ "number": n + 1, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
+            let mut told = json!({ "number": n + 1, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": live.and_then(|l| text(&l.note)),
-                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at) })
+                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at) });
+            if let Some(p) = s.parts.get(i.part) {
+                told["source"] = json!(p.source);
+                told["file"] = json!((i.file > 0).then_some(i.file));
+            }
+            told
         }).collect();
         let state = ["uncertain", "needs_owner", "downloading", "waiting", "paused", "failed", "cancelled"].into_iter().find(|w| states.contains(w)).unwrap_or("complete");
         json!({ "id": s.id, "key": s.key, "program": s.program, "name": s.name, "folder": s.folder, "created": s.created, "state": state, "files": files })
@@ -736,6 +746,12 @@ mod tests {
         // Another program's key of the same words is its own; the same program without its key finds it by its name.
         assert!(b.known(&order("p2", "k", "f")).unwrap().is_none());
         assert_eq!(b.known(&order("", "k", "f")).unwrap().unwrap().id, id);
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_known_by_its_path_and_choices() {
+        assert!(same_request("full:ab:12", "full:ab:12") && same_request("full:ab:12", "full:ab:?"));
+        assert!(!same_request("full:ab:12", "full:ab:34") && !same_request("full:ac:12", "full:ab:?") && !same_request("full:ab:12", "?"));
     }
 
     #[test]

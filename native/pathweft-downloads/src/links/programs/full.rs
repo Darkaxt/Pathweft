@@ -74,8 +74,13 @@ impl Item {
     }
 }
 
+/// The engine opens such a file once it has it: more downloads come of it.
+fn starts_more(name: &str) -> bool {
+    crate::resolver::is_metalink(name) || name.to_ascii_lowercase().ends_with(".torrent")
+}
+
 /// Why this link is not taken, if so.
-fn refusal(t: &Take, routes: Routes, engine: &HashMap<String, String>) -> Option<(&'static str, String)> {
+fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, String>) -> Option<(&'static str, String)> {
     let f = &t.found;
     let name = || f.name.clone().unwrap_or_else(|| crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned());
     match &f.kind {
@@ -85,6 +90,7 @@ fn refusal(t: &Take, routes: Routes, engine: &HashMap<String, String>) -> Option
         Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
         Kind::Host(_) if f.no_file || f.state == crate::resolver::State::Offline => Some(("links_gone", f.detail.clone().unwrap_or_else(|| format!("There is no file behind {}.", name())))),
+        Kind::Direct if !plain && f.name.as_deref().is_some_and(starts_more) => Some(("not_supported", format!("{} cannot be started from its address yet; hand over the file itself.", name()))),
         Kind::Direct | Kind::Host(_) if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
         Kind::Direct | Kind::Host(_) => None,
         Kind::Magnet | Kind::TorBoxOnly => Some(("not_supported", format!("{} cannot be taken.", name()))),
@@ -92,8 +98,8 @@ fn refusal(t: &Take, routes: Routes, engine: &HashMap<String, String>) -> Option
 }
 
 impl Links {
-    /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added.
-    pub async fn submission_add(self: Arc<Self>, o: Order, takes: Vec<Take>, plan: Plan, routes: Routes) -> Result<Value, String> {
+    /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added; `check` ends there.
+    pub async fn submission_add(self: Arc<Self>, o: Order, takes: Vec<Take>, plan: Plan, routes: Routes, check: bool) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -105,8 +111,11 @@ impl Links {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
         }
         let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.engine_options().await? } else { HashMap::new() };
-        if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, routes, &engine)) {
+        if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, plan.plain, routes, &engine)) {
             return Ok(refused(why, &message));
+        }
+        if check {
+            return Ok(json!({}));
         }
         let settings = self.settings();
         let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());

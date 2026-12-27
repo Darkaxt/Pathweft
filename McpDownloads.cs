@@ -362,10 +362,19 @@ internal sealed class DownloadChangeWindow : Window
         internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
     /// PROG-08: what the owner may allow beside this one change, off until he turns it on, and the folder it holds for.
-    internal sealed class Permission(string text, string[] folders, string folder) { internal string Text => text; internal string[] Folders => folders; internal string Folder = folder; internal bool Given; }
+    internal sealed class Permission(string text, string[] folders, string folder, ProgramRights? rights = null)
+    {
+        internal string Text => text;
+        internal string[] Folders => folders;
+        internal string Folder = folder;
+        internal bool Given;
+        /// PROG-23: null where the request knows nothing of rights.
+        internal ProgramRights? Rights = rights;
+    }
     readonly Func<CancellationToken, Task<Outcome>> applyAction;
     readonly CheckBox allow;
     readonly ComboBox allowFolder;
+    readonly StackPanel allowRights = new() { Margin = new Thickness(22, 4, 0, 0), Visibility = Visibility.Collapsed };
     CancellationToken expiry;
     readonly StackPanel result = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
@@ -379,6 +388,13 @@ internal sealed class DownloadChangeWindow : Window
     internal string[] RowsForVerification { get; private set; }
     internal string[] FoldersForVerification => allowFolder == null ? [] : [allowFolder.IsVisible || allowFolder.Visibility == Visibility.Visible ? "shown" : "hidden", (string)allowFolder.SelectedItem, .. allowFolder.Items.Cast<string>()];
     internal void AllowForVerification(string folder = null) { if (allow != null) allow.IsChecked = true; if (folder != null) allowFolder.SelectedItem = folder; }
+    internal string[] RightsForVerification => allowRights.Children.Count == 0 ? [] : [allowRights.Visibility == Visibility.Visible ? "shown" : "hidden", .. allowRights.Children.OfType<CheckBox>().Where(b => b.IsChecked == true).Select(System.Windows.Automation.AutomationProperties.GetName)];
+    internal void PressRightForVerification(int n)
+    {
+        var box = (CheckBox)allowRights.Children[n];
+        box.IsChecked = box.IsChecked != true;
+        box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
     internal Task ExpireAndApplyForVerification() { expiry = new CancellationToken(true); ApplyNow(); return Applying; }
 #endif
@@ -425,10 +441,15 @@ internal sealed class DownloadChangeWindow : Window
             allowFolder.SetResourceReference(StyleProperty, "PreviewClipCombo");
             System.Windows.Automation.AutomationProperties.SetName(allowFolder, "Folder the program may use, with everything in it");
             allowFolder.SelectionChanged += (_, _) => permission.Folder = (string)allowFolder.SelectedItem;
-            allow.Checked += (_, _) => { permission.Given = true; allowFolder.Visibility = Visibility.Visible; };
-            allow.Unchecked += (_, _) => { permission.Given = false; allowFolder.Visibility = Visibility.Collapsed; };
+            allow.Checked += (_, _) => { permission.Given = true; allowFolder.Visibility = allowRights.Visibility = Visibility.Visible; };
+            allow.Unchecked += (_, _) => { permission.Given = false; allowFolder.Visibility = allowRights.Visibility = Visibility.Collapsed; };
             bottom.Children.Add(allow);
             bottom.Children.Add(allowFolder);
+            if (permission.Rights is { } given)
+            {
+                foreach (var one in RightBoxes(given, change => permission.Rights = change(permission.Rights ?? default))) allowRights.Children.Add(one);
+                bottom.Children.Add(allowRights);
+            }
         }
         bottom.Children.Add(result);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
@@ -457,6 +478,21 @@ internal sealed class DownloadChangeWindow : Window
         Closing += (_, e) => { if (!Applying.IsCompleted) e.Cancel = true; };
     }
 
+    /// The three switches of a program (PROG-23), here and in Settings.
+    internal static CheckBox[] RightBoxes(ProgramRights now, Action<Func<ProgramRights, ProgramRights>> set)
+    {
+        var boxes = ProgramRights.Texts.Select(t => new CheckBox { Content = new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 4, 0, 0) }).ToArray();
+        (boxes[0].IsChecked, boxes[1].IsChecked, boxes[2].IsChecked) = (now.TorBox, now.Upload, now.All);
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            int n = i;
+            System.Windows.Automation.AutomationProperties.SetName(boxes[n], ProgramRights.Texts[n]);
+            boxes[n].Click += (_, _) => Set(n, boxes[n].IsChecked == true);
+        }
+        return boxes;
+        void Set(int n, bool on) => set(r => n switch { 0 => r with { TorBox = on }, 1 => r with { Upload = on }, _ => r with { All = on } });
+    }
+
     void ApplyNow()
     {
         if (!apply.IsEnabled || Result != null) return;
@@ -466,7 +502,7 @@ internal sealed class DownloadChangeWindow : Window
     async Task ApplyAsync()
     {
         apply.IsEnabled = false;
-        if (allow != null) allow.IsEnabled = allowFolder.IsEnabled = false;
+        if (allow != null) allow.IsEnabled = allowFolder.IsEnabled = allowRights.IsEnabled = false;
         try
         {
             // #226: the request expired (no answer in time, or the caller left): nothing is dispatched.

@@ -114,8 +114,9 @@ impl Api {
                 let plan = Plan { dir: Some(order.folder.clone()), subfolders: p["subfolders"] == true, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
                 let routes = Routes { upload: p["upload"] == true };
                 // In a task of its own: a caller that goes away must not leave it half added.
-                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes)).await.map_err(|e| e.to_string())??;
-                if r.get("refused").is_none() {
+                let check = p["check"] == true;
+                let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, check)).await.map_err(|e| e.to_string())??;
+                if !check && r.get("refused").is_none() {
                     self.sessions.cancel(&id);
                 }
                 Ok(r)

@@ -5,8 +5,14 @@ using System.Text.Json;
 
 namespace FileExplorer;
 
+/// What an allowed program may do beside adding downloads into its folders (PROG-23). None includes another.
+internal readonly record struct ProgramRights(bool TorBox, bool Upload, bool All)
+{
+    internal static readonly string[] Texts = ["Use the TorBox account", "Upload: a torrent sends to others while it runs", "Reach all downloads and settings"];
+}
+
 /// A program the owner lets add downloads without a review, into these folders only (docs/DOWNLOADS-PROGRAMS.md, PROG-09).
-internal sealed record AllowedProgram(string Id, string Name, string Exe, string KeyHash, string[] Folders, DateTime Allowed)
+internal sealed record AllowedProgram(string Id, string Name, string Exe, string KeyHash, string[] Folders, DateTime Allowed, ProgramRights Rights = default)
 {
     internal bool Covers(string folder) => (Folders ?? []).Any(f => f?.Contains('*') == true ? FolderPattern.Covers(f, folder) : AllowedPrograms.RealScope(f) is { } scope
         && DownloadsAgent.RealCandidate(folder, out _) is { } real && real.StartsWith(scope, StringComparison.OrdinalIgnoreCase));
@@ -78,7 +84,7 @@ internal sealed class AllowedPrograms(string file)
 
     /// Lets a program use a folder. One that came without its key gets a new one, returned this once; the same program
     /// under the same name takes its earlier place, so its submissions stay its own and the old key ends.
-    internal (AllowedProgram Program, string NewKey) Allow(AllowedProgram known, string name, string exe, string folder)
+    internal (AllowedProgram Program, string NewKey) Allow(AllowedProgram known, string name, string exe, string folder, ProgramRights? rights = null)
     {
         if (RealScope(folder) == null) throw new IOException("This folder cannot be allowed without review.");
         string key = null;
@@ -90,6 +96,7 @@ internal sealed class AllowedPrograms(string file)
             var was = at < 0 ? new AllowedProgram("prog-" + Random(12), name, exe, "", [], DateTime.UtcNow) : list[at];
             if (known == null) { key = "pwp_" + Random(32); was = was with { KeyHash = Hash(key) }; }
             allowed = was.Covers(folder) ? was : was with { Folders = [.. (was.Folders ?? []).Where(f => !DownloadsAgent.IsInsideAgentFolder(f, folder, out _)), folder] };
+            if (rights is { } given) allowed = allowed with { Rights = given };
             if (at < 0) list.Add(allowed); else list[at] = allowed;
         });
         return (allowed, key);
@@ -105,6 +112,12 @@ internal sealed class AllowedPrograms(string file)
             if (scope?.Contains('*') == true ? FolderPattern.Read(scope).Pattern == null : RealScope(scope) == null)
                 throw new IOException("This folder scope cannot be allowed without review.");
         list[at] = list[at] with { Folders = after };
+    });
+
+    internal void SetRights(string id, Func<ProgramRights, ProgramRights> change) => Change(list =>
+    {
+        int at = list.FindIndex(p => p.Id == id);
+        if (at >= 0) list[at] = list[at] with { Rights = change(list[at].Rights) };
     });
 
     internal void Remove(string id) => Change(list => list.RemoveAll(p => p.Id == id));

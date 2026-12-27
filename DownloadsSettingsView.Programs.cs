@@ -40,6 +40,9 @@ internal sealed partial class DownloadsSettingsView
             var pattern = Small("Add pattern…", $"Add a folder pattern {p.Name} may use", () => AddPattern(list, p));
             pattern.Margin = new Thickness(6, 0, 0, 0);
             programsPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 2, 0, 6), Children = { add, pattern } });
+            var rights = new StackPanel { Margin = new Thickness(22, 0, 0, 8) };
+            foreach (var one in DownloadChangeWindow.RightBoxes(p.Rights, change => Try(() => list.SetRights(p.Id, change)))) rights.Children.Add(one);
+            programsPanel.Children.Add(rights);
         }
     }
 
@@ -82,13 +85,15 @@ internal sealed partial class DownloadsSettingsView
         var b = new Button { Content = text };
         b.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(b, name);
-        b.Click += (_, _) =>
-        {
-            try { does(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { problem = "The allowed programs were not changed: " + ex.Message; _ = RefreshStateAsync(); }
-            ShowPrograms();
-        };
+        b.Click += (_, _) => Try(does);
         return b;
+    }
+
+    void Try(Action does)
+    {
+        try { does(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { problem = "The allowed programs were not changed: " + ex.Message; _ = RefreshStateAsync(); }
+        ShowPrograms();
     }
 
 #if DEBUG

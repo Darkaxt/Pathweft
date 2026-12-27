@@ -247,7 +247,8 @@ mod tests {
 
     /// A submission of files 1 and 3 of that list, about to be given to the engine.
     fn asked(l: &Links, here: bool) {
-        let mut f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        let mut f = Found::default();
+        f.kind = Kind::Metalink(b"list".to_vec());
         f.files = [1, 3].map(|n| LinkFile { index: n, path: format!("{n}.bin"), size: 4 }).into();
         let mut b = l.programs.book();
         let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
@@ -276,7 +277,8 @@ mod tests {
         let (rpc, said) = engine(Arc::default(), true).await;
         let (l, dir) = test_links(rpc);
         asked(&l, true);
-        let f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        let mut f = Found::default();
+        f.kind = Kind::Metalink(b"list".to_vec());
         l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
         assert_eq!(*said.lock().unwrap(), ["add true sub-x:0", "go plain", "go torrent"]);
         assert_eq!(ids(&l), [("plain".into(), State::Open), ("torrent".into(), State::Open)]);
@@ -289,7 +291,8 @@ mod tests {
         let (rpc, said) = engine(Arc::default(), false).await;
         let (l, dir) = test_links(rpc);
         asked(&l, true);
-        let f = Found { kind: Kind::Metalink(b"list".to_vec()), ..Default::default() };
+        let mut f = Found::default();
+        f.kind = Kind::Metalink(b"list".to_vec());
         l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
         l.finish_lists().await;
         assert_eq!(*said.lock().unwrap(), ["add true sub-x:0", "go plain", "go torrent"]);
