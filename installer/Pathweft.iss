@@ -608,6 +608,8 @@ begin
       Result := Format('The Pathweft hardware service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
 #endif
+  { Tried again in the same window, the update starts from the state it found. }
+  if Result <> '' then UndoFailedUpdate;
   DeploymentFailure := Result;
   if Result = '' then DeploymentPhase('Installing update', 'Replacing application files.');
 end;
@@ -629,6 +631,7 @@ begin
       Log('Light update file differs after installing: ' + Differs);
       IntegrationExitCode := 9;
       DeploymentFailure := '';
+      UndoFailedUpdate; { the services: the full update must find them running and this setup at its end }
       ReopenForFullUpdate;
       RaiseException('The light update wrote ' + Differs + ', but it differs from the release. Pathweft reopens and installs the full update.');
     end;

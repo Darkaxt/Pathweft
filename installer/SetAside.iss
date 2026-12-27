@@ -3,13 +3,17 @@
   succeeds the renamed copies are deleted (one still loaded, at the next restart). When it fails, setup's own rollback
   has deleted the new files and the renamed ones get their names back: the old version is whole again. }
 var
-  AsideNames, AsideCopies: TStringList;
+  AsideNames, AsideCopies, RemovedNames: TStringList;
   FilesInstalled: Boolean;
   IndexStopped, NetworkStopped, HardwareStopped: Boolean;
 
 function AsideName(const Path: String): String;
 begin
   Result := Path + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+  while FileExists(Result) do begin
+    Sleep(100);
+    Result := Path + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
+  end;
 end;
 
 function IsAsideName(const Name: String): Boolean;
@@ -55,6 +59,8 @@ end;
 { For the files a light update removes; the path is relative to the application folder. }
 procedure SetRemovedAside(const Path: String);
 begin
+  if RemovedNames = nil then RemovedNames := TStringList.Create;
+  RemovedNames.Add(ExpandConstant('{app}\') + Path);
   SetAside(ExpandConstant('{app}\') + Path);
 end;
 
@@ -100,12 +106,26 @@ begin
     end;
 end;
 
+{ A file whose new one was not written (Ignore in a setup run by hand) keeps the old one. }
+procedure KeepUnreplaced;
+var
+  I: Integer;
+begin
+  if AsideNames = nil then Exit;
+  for I := 0 to AsideNames.Count - 1 do begin
+    if FileExists(AsideNames[I]) or not FileExists(AsideCopies[I]) then Continue;
+    if (RemovedNames <> nil) and (RemovedNames.IndexOf(AsideNames[I]) >= 0) then Continue;
+    if RenameFile(AsideCopies[I], AsideNames[I]) then Log('Not replaced, so the previous file stays: ' + AsideNames[I]);
+  end;
+end;
+
 { Removes the copies set aside and the per-version shell handlers of earlier releases. }
 procedure RetireOldFiles;
 var
   Found: TFindRec;
   Directory: String;
 begin
+  KeepUnreplaced;
   Directory := ExpandConstant('{app}');
   Log('Removing the replaced files from ' + Directory);
   DeleteAside(Directory, True);
@@ -138,6 +158,8 @@ begin
       Log('The previous file could not be put back: ' + AsideNames[I]);
   end;
   Log(Format('The update did not finish; %d of %d previous files were put back.', [Restored, AsideNames.Count]));
+  AsideNames.Clear;
+  AsideCopies.Clear;
 end;
 
 { After a failed update: a service this setup stopped runs again. }
