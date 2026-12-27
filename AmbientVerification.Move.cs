@@ -33,7 +33,8 @@ public partial class MainWindow
         internal override void Start(AmbientTask task) { Do("start"); if (Returns) Ended = false; }
         internal override Task ReturnedAsync() => !Ended && Answers ? System.Threading.Tasks.Task.CompletedTask : System.Threading.Tasks.Task.FromException(new InvalidOperationException(Ended ? "It did not start." : "It does not answer."));
         internal override Task EndAsync(int pid) { Do("end " + pid); Ended = true; return System.Threading.Tasks.Task.CompletedTask; }
-        internal override Task ImportAsync(string from) { Do("import " + from); return System.Threading.Tasks.Task.CompletedTask; }
+        internal string Left;
+        internal override Task<string> ImportAsync(string from) { Do("import " + from); return System.Threading.Tasks.Task.FromResult(Left); }
         internal override bool HasSettings => Settled;
         internal override Task UseAsync(bool on)
         {
@@ -72,6 +73,8 @@ public partial class MainWindow
             "AMB-32 a task that was replaced under its name is another one; switched off it is the same");
         check(AmbientEngine.ImportError("""{"lights":4}""") == null && AmbientEngine.ImportError("""{"error":"a lamp does not answer"}""") == "A lamp does not answer." && AmbientEngine.ImportError("") != null && AmbientEngine.ImportError("{}") != null,
             "AMB-31 what the import says is read, and silence is no success");
+        check(AmbientEngine.ImportLeft("""{"lights":4,"left":[]}""") == null && AmbientEngine.ImportLeft("""{"lights":4,"left":[{"light":"A keyboard","effect":"Direct"}]}""") == "Not taken over: the effect Direct of A keyboard. Choose another under Lights.",
+            "AMB-51 an effect without a counterpart is named");
 
         var steps = new MoveSteps();
         AmbientMove.UseForVerification(steps);

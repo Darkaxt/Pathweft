@@ -63,7 +63,8 @@ fn elevated() -> bool {
     is_elevated().unwrap_or(true)
 }
 
-/// `--import <the old program's settings folder> <settings folder>`: AMB-31. Says how many lights were taken over, or why not.
+/// `--import <the old program's settings folder> <settings folder>`: AMB-31. Says how many lights were taken over and which
+/// effects were not, or why nothing was.
 fn take_over(from: &Path, to: &Path) -> ExitCode {
     if elevated() {
         let _ = io::Write::write_all(&mut io::stdout(), json!({"error": "the ambient lights never run as administrator"}).to_string().as_bytes());
@@ -71,7 +72,7 @@ fn take_over(from: &Path, to: &Path) -> ExitCode {
     }
     let done = life::alone(to, &Names::of(""), || import::take_over(from, to, &network::Real));
     let (code, said) = match done {
-        Ok(Some(Ok(lights))) => (ExitCode::SUCCESS, json!({"lights": lights})),
+        Ok(Some(Ok(taken))) => (ExitCode::SUCCESS, taken),
         Ok(None) => (ExitCode::from(3), json!({"error": "the ambient lights run already"})),
         Ok(Some(Err(e))) | Err(e) => (ExitCode::FAILURE, json!({"error": e.to_string()})),
     };

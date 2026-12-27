@@ -36,7 +36,7 @@ fn warm(all: &Value) -> io::Result<Value> {
 
 fn kept_awake(all: &Value) -> io::Result<Value> {
     let theirs = &all["properties"];
-    let mut ours = json!({"keep_screen_on": theirs["keepDisplayOn"] == true});
+    let mut ours = json!({"keep_screen_on": theirs["keepDisplayOn"] == true, "imported_preferences": true});
     let fits = |(label, seconds): &(&String, &Value)| (1..=100).contains(&label.len()) && seconds.as_u64().is_some_and(|s| (1..=u64::from(u32::MAX)).contains(&s));
     let times: Vec<Value> = theirs["customTrayTimes"].as_object().into_iter().flatten().filter(fits).map(|(label, seconds)| json!({"label": label, "seconds": seconds})).collect();
     if !times.is_empty() {
@@ -84,7 +84,9 @@ mod tests {
         assert_eq!((&screen["settings"]["NightConfiguration"]["Temperature"], &screen["imported"], &screen["managed"]), (&json!(3400), &json!(true), &json!(false)));
         assert!(screen["settings"].get("IsAutoUpdateEnabled").is_none());
         assert_eq!(awake["intervals"], json!([{"label": "A film", "seconds": 9000}]));
-        assert_eq!((&awake["keep_screen_on"], &awake["mode"]), (&json!(true), &json!("automatic")));
+        assert_eq!((&awake["keep_screen_on"], &awake["mode"], &awake["imported"]), (&json!(true), &json!("automatic"), &json!(true)));
+        let status = awake::Awake::new(&store, Box::new(awake::tests::Fake::default())).unwrap().status();
+        assert_eq!(status["imported"], true, "it is said");
 
         fs::write(scratch.0.join("bulb.json"), b"{}").unwrap();
         take(&others, &mut store, &log);

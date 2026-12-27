@@ -295,14 +295,26 @@ fn identify_leaves_alone_what_pathwefts_own_effect_has() {
     assert_eq!(b.see()["test_mode"], "none");
     b.ask(one("ring")).unwrap();
     assert!(b.ask(json!({"command": "identify_all", "except": "lamp"})).is_err());
-    b.ask(json!({"command": "identify", "device": "lamp"})).unwrap();
-    b.until("without the list it is white", |b| b.heard("lamp 255,255,255") >= 1);
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    b.go_on();
+    // an older Pathweft names only what it has looked at: nothing is known of the others
+    for name in ["ring", "lamp"] {
+        assert_eq!(b.ask(json!({"command": "identify", "device": name})).is_ok(), name == "ring");
+        b.go_on();
+    }
+    assert_eq!(b.heard("lamp start"), 1, "not even to be dark");
+    b.ask(json!({"command": "identify", "device": "lamp", "except": []})).unwrap();
+    b.until("nobody else has it", |b| b.heard("lamp 255,255,255") >= 1);
+    // Pathweft's own effect is switched on meanwhile
+    b.ask(json!({"command": "hardware", "action": "let_go", "device": "lamp"})).unwrap();
+    b.until("it is let go of", |b| b.heard("lamp release") == 2 && b.house.lights[LAMP].leaving.is_none());
+    assert_eq!(b.see()["test_mode"], "identify");
 }
 
 #[test]
 fn a_test_ends_when_its_page_is_gone_although_others_ask() {
     let mut b = Bench::joined("audit-forgotten");
-    b.ask(json!({"command": "preview_standby"})).unwrap();
+    b.ask(json!({"command": "preview_standby", "numbered": true})).unwrap();
     let (desk, signals) = (b.desk.clone(), b.signals.clone());
     // as the small panel does it
     let other = std::thread::spawn(move || {
@@ -325,7 +337,7 @@ fn a_test_ends_when_its_page_is_gone_although_others_ask() {
 #[test]
 fn a_page_keeps_and_stops_only_its_own_test() {
     let mut b = Bench::joined("audit-own-test");
-    let begin = |b: &mut Bench, name: &str| b.ask(json!({"command": name})).unwrap()["test"].clone();
+    let begin = |b: &mut Bench, name: &str| b.ask(json!({"command": name, "numbered": true})).unwrap()["test"].clone();
     let (first, second) = (begin(&mut b, "calibrate"), begin(&mut b, "preview_standby"));
     assert!(first.is_u64() && second.is_u64() && first != second);
     let keep = |b: &mut Bench, test: &Value| b.ask(json!({"command": "keep_test", "test": test})).unwrap()["accepted"].clone();
@@ -340,6 +352,33 @@ fn a_page_keeps_and_stops_only_its_own_test() {
 }
 
 #[test]
+fn a_test_without_a_page_ends_with_its_connection_and_no_other() {
+    let mut b = Bench::joined("audit-connection");
+    let mut from = |b: &mut Bench, client: u64, command: &str| b.ask(json!({"command": command, "client": client})).unwrap();
+    from(&mut b, 1, "calibrate");
+    let end = Instant::now() + FORGOTTEN + Duration::from_millis(300);
+    while Instant::now() < end {
+        b.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(b.see()["test_mode"], "calibration", "nothing has to be said meanwhile");
+    from(&mut b, 2, "client_gone");
+    assert_eq!(b.see()["test_mode"], "calibration", "another one");
+    from(&mut b, 2, "preview_standby");
+    from(&mut b, 1, "client_gone");
+    assert_eq!(b.see()["test_mode"], "standby", "it is the newer one's now");
+    from(&mut b, 2, "client_gone");
+    assert_eq!(b.see()["test_mode"], "none");
+    from(&mut b, 3, "identify_all");
+    assert_eq!(b.see()["test_mode"], "identify");
+    from(&mut b, 3, "client_gone");
+    assert_eq!(b.see()["test_mode"], "none");
+    b.ask(json!({"command": "calibrate", "client": 4, "numbered": true})).unwrap();
+    from(&mut b, 4, "client_gone");
+    assert_eq!(b.see()["test_mode"], "calibration", "a page keeps it by its number");
+}
+
+#[test]
 fn tests_are_shown_on_lights_that_do_not_follow_the_screen() {
     let (mut b, _, played) = left_alone("audit-tests-alone", false);
     let starts = |b: &Bench| b.heard("lamp start");
@@ -347,15 +386,18 @@ fn tests_are_shown_on_lights_that_do_not_follow_the_screen() {
         b.ask(json!({"command": command, "except": ["lamp"]})).unwrap();
         b.go_on();
         assert_eq!(starts(&b), n + 1, "Pathweft's own effect has it: {command}");
-        b.ask(json!({"command": command})).unwrap();
+        let dark = b.heard("lamp 0,0,0");
+        b.ask(json!({"command": command, "except": []})).unwrap();
         b.until("it takes part", |b| starts(b) == n + 2);
+        b.go_on();
+        assert_eq!(b.heard("lamp 0,0,0") > dark, command == "preview_standby", "it is switched off in the light map");
         b.ask(json!({"command": "stop_test"})).unwrap();
         b.until("it is let go of", |b| b.heard("lamp release") == n + 2);
     }
     assert!(b.ask(json!({"command": "calibrate", "except": 5})).is_err());
     // while another one is looked for it is dark
     let dark = b.heard("lamp 0,0,0");
-    b.ask(json!({"command": "identify", "device": "ring"})).unwrap();
+    b.ask(json!({"command": "identify", "device": "ring", "except": []})).unwrap();
     b.until("only the ring is lit", |b| b.heard("lamp 0,0,0") > dark && b.heard("ring 255,255,255") > 0);
     assert!(played.lock().unwrap().is_empty(), "nothing is written into it");
 }

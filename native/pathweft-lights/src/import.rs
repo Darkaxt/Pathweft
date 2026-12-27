@@ -160,8 +160,9 @@ fn store(to: &Path, all: &Value, new: &Keys) -> io::Result<()> {
     }
 }
 
-/// Returns how many lights were taken over. Nothing may run that uses `to`.
-pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<usize> {
+/// Returns how many lights were taken over, as `lights`, and as `left` the effects that have no counterpart here. Nothing may run that
+/// uses `to`.
+pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<Value> {
     let mut old = read(from, "office-ambience.json")?.filter(Value::is_object).ok_or_else(|| refused("Ambilight's settings are not there"))?;
     let mut layout = old["layout"].take().as_array().cloned().unwrap_or_default();
     let devices = read(from, "OpenRGB.json")?.unwrap_or_default();
@@ -188,8 +189,8 @@ pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<us
     let count = read_map(&layout)?.len();
 
     let mut all = json!({"lights": {"settings": settings, "layout": layout, "network": network}});
-    if !own.is_empty() {
-        all["lights"]["effects"] = json!(own);
+    if !own.effects.is_empty() {
+        all["lights"]["effects"] = json!(own.effects);
     }
     if let Some(old) = read(from, "office-screen.json")? {
         all["screen"] = screen::taken_over(&old)?;
@@ -198,7 +199,7 @@ pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<us
         all["awake"] = awake::taken_over(&old)?;
     }
     store(to, &all, &keys)?;
-    Ok(count)
+    Ok(json!({"lights": count, "left": own.left}))
 }
 
 #[cfg(test)]

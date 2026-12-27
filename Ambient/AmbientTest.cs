@@ -1,6 +1,6 @@
 // AMB-29, AMB-40 (docs/AMBILIGHT-PARITY.md): a test on the lights belongs to the view that began it and ends with it, whatever else
-// asks the light program. Pathweft's own engine numbers a test and ends one that nobody keeps; the OpenRGB program ends it when the
-// connection that asked for it closes.
+// asks the light program. Pathweft's own engine numbers it when it is asked to and ends one that nobody keeps; without a number, and in
+// the OpenRGB program, it ends when the connection that asked for it closes.
 using System.Text.Json.Nodes;
 
 namespace FileExplorer.Ambient;
@@ -36,6 +36,8 @@ internal sealed class AmbientTest : IDisposable
         try
         {
             if (ended.IsCancellationRequested) return; // the view was left before its turn came
+            await client.PrepareTestAsync(request).ConfigureAwait(false);
+            if (ended.IsCancellationRequested) return;
             answer = await client.AskAsync(request, held => pipe = held).ConfigureAwait(false);
         }
         finally { starting.Release(); }

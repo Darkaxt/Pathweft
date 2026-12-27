@@ -11,8 +11,8 @@ use std::{f64::consts::TAU, sync::Arc};
 pub enum Test {
     #[default]
     None,
-    /// White, on one light or on all; the others dark. `except`: these have an effect of Pathweft's own and are not opened for it.
-    Identify { which: Option<String>, except: Vec<String> },
+    /// White, on one light or on all; the others dark.
+    Identify { which: Option<String> },
     /// Red to the right, green to the top, blue on every other light.
     Calibration,
     /// The standby effect.
@@ -81,15 +81,14 @@ impl Moment<'_> {
         }
         let place = &self.map[light];
         let target = match self.test {
-            Test::Identify { which, .. } => {
+            Test::Identify { which } => {
                 return if which.as_ref().is_none_or(|id| *id == place.id) { Rgb(255, 255, 255) } else { Rgb::default() };
             }
             Test::Calibration => {
                 let (x, y) = place.regions[led].centre();
                 return Rgb((x * 255.0) as u8, ((1.0 - y) * 255.0) as u8, if led % 2 == 1 { 40 } else { 160 });
             }
-            // a light that is left alone or shows an effect of its own takes part in it
-            _ if !place.is_on(led) && (place.enabled || *self.test != Test::Standby) => return Rgb::default(),
+            _ if !place.is_on(led) => return Rgb::default(),
             Test::Standby => standby(self.settings, picture, self.seconds, place.regions[led].centre()),
             Test::None => picture,
         };

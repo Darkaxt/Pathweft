@@ -100,7 +100,7 @@ internal class AmbientMoveSteps
         }
     }
 
-    internal virtual Task ImportAsync(string from) => AmbientEngine.ImportAsync(from);
+    internal virtual Task<string> ImportAsync(string from) => AmbientEngine.ImportAsync(from);
 
     /// Whether the engine has settings already.
     internal virtual bool HasSettings => File.Exists(Path.Combine(AmbientEngine.Folder, "lights.json"));
@@ -151,8 +151,10 @@ internal static class AmbientMove
 
     /// import: with the old program's map, levels, times and network lights. What goes wrong is thrown in words. The way back is written
     /// down before anything is changed, and struck out only when everything is as it was, the old program seen running included.
-    internal static Task OverAsync(AmbientOld old, bool import) => Task.Run(async () =>
+    /// Returns what could not be taken over, in words, or null.
+    internal static Task<string> OverAsync(AmbientOld old, bool import) => Task.Run(async () =>
     {
+        string without = null;
         bool engine = false, begun = false;
         try
         {
@@ -162,9 +164,10 @@ internal static class AmbientMove
             begun = true;
             steps.Enable(old.Task, false);
             await steps.EndAsync(old.Pid).ConfigureAwait(false);
-            if (import) await steps.ImportAsync(old.Folder).ConfigureAwait(false);
+            if (import) without = await steps.ImportAsync(old.Folder).ConfigureAwait(false);
             engine = true;
             await steps.UseAsync(true).ConfigureAwait(false);
+            return without;
         }
         catch (Exception error) when (Expected(error))
         {

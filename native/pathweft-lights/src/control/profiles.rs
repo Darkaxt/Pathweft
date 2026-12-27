@@ -284,9 +284,8 @@ impl House {
         for Planned { id, choice, .. } in &planned {
             match choice {
                 Some(c) => {
-                    let light = self.light(id);
-                    let sent = light.map_or(Sent::No, |l| l.chosen.sent_after(c));
-                    saved["effects"][id] = Chosen::record(c, light.is_some_and(|l| l.family.is_held(c)), sent);
+                    let sent = self.light(id).map_or(Sent::No, |l| l.chosen.sent_after(c));
+                    saved["effects"][id] = Chosen::record(c, sent);
                 }
                 None => {
                     if let Some(all) = saved["effects"].as_object_mut() {

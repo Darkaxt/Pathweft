@@ -68,7 +68,11 @@ internal sealed class AmbientSwitch : StackPanel
         return menu;
     }
 
-    internal Task OverAsync(bool import) => DoAsync(() => AmbientMove.OverAsync(old, import));
+    internal async Task OverAsync(bool import)
+    {
+        string without = null;
+        if (await DoAsync(async () => without = await AmbientMove.OverAsync(old, import)) && without != null) Say(without);
+    }
 
 #if DEBUG
     internal CheckBox BoxForVerification => box;

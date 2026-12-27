@@ -525,13 +525,13 @@ fn the_display_and_the_night_dim_the_lights() {
 #[test]
 fn white_shows_which_light_it_is_for_two_seconds() {
     let mut b = Bench::running(json!({}));
-    b.engine.test(Test::Identify { which: Some("b".into()), except: vec![] }, b.now);
+    b.engine.test(Test::Identify { which: Some("b".into()) }, b.now);
     b.beats(1);
     assert_eq!((b.a.colour(), b.b.colour()), (BLACK, Rgb(255, 255, 255)));
     b.beats(31);
     assert_eq!((b.a.colour(), b.b.colour()), (C, C));
     // not while it has to be dark
-    b.engine.test(Test::Identify { which: None, except: vec![] }, b.now);
+    b.engine.test(Test::Identify { which: None }, b.now);
     b.signals.locked.store(true, SeqCst);
     b.beats(1);
     assert_eq!(b.a.colour(), BLACK);

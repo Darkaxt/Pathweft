@@ -6,7 +6,7 @@ use crate::{
     capture::Shot,
     clock,
     config::{read_map, refused, Settings},
-    devices::{effect::Effect, plan::Plan, Info},
+    devices::{effect::{Choice, Effect}, plan::Plan, Info},
     engine::{Adjust, Engine},
     events::Signals,
     lights::Family,
@@ -153,17 +153,49 @@ pub(crate) fn has_own_effect(saved: &Value, family: &Family) -> bool {
     hardware::Chosen::read(saved, family).has_effect()
 }
 
+/// A choice for a light that has not been sent, as it is stored.
+pub(crate) fn chosen(choice: &Choice) -> Value {
+    hardware::Chosen::record(choice, hardware::Sent::No)
+}
+
+/// Lights that do not follow the screen and that a test leaves alone, because an effect of Pathweft's own may have them.
+#[derive(Default)]
+struct Spared {
+    /// The page has said which. Without that, only a light with an effect that was chosen here is known to be ours.
+    told: bool,
+    ids: Vec<String>,
+}
+
+impl Spared {
+    fn read(of: &Value) -> io::Result<Self> {
+        Ok(Self { told: !of.is_null(), ids: light_ids(of)? })
+    }
+
+    fn has(&self, light: &Held) -> bool {
+        self.ids.contains(&light.family.id) || !self.told && !light.chosen.has_effect()
+    }
+}
+
+/// Whose a test is, and so when it ends by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Keeper {
+    /// It goes with the connection that asked for it.
+    Connection(u64),
+    /// A page has its number and says from time to time that it is still there.
+    Page(Instant),
+}
+
 /// What a test shows on a light that does not follow the screen. The lights that do get it from the engine.
-fn tested(engine: &Engine, map: &[Value], id: &str, spared: &[String]) -> Override {
+fn tested(engine: &Engine, map: &[Value], light: &Held, spared: &Spared) -> Override {
+    let id = &light.family.id;
     let test = engine.current_test();
-    let place = map.iter().position(|entry| entry["id"] == id);
+    let place = map.iter().position(|entry| entry["id"] == **id);
     let (Some(place), false) = (place, engine.is_test_dark()) else { return Override::None };
     match test {
         Test::None => Override::None,
-        Test::Identify { except, .. } if except.iter().any(|e| e == id) => Override::None,
-        Test::Identify { which: Some(one), .. } if one != id => Override::Dark,
+        _ if spared.has(light) => Override::None,
+        Test::Identify { which: Some(one) } if one != id => Override::Dark,
         Test::Identify { .. } => Override::Identify,
-        _ if spared.iter().any(|s| s == id) => Override::None,
         // none before the first beat
         _ => engine.shown(place).map_or(Override::Dark, |all| Override::Colours(all.into())),
     }
@@ -256,11 +288,10 @@ pub struct House {
     rescan: Option<profiles::Rescan>,
     revision: u64,
     asks: Receiver<Ask>,
-    /// Lights the test that goes on leaves alone: an effect of Pathweft's own has them.
-    spared: Vec<String>,
-    /// The number of the last calibration or standby test, and when its page kept it last.
+    spared: Spared,
+    /// The number of the last calibration or standby test.
     test: u64,
-    kept: Option<Instant>,
+    keeper: Keeper,
     others: Option<Instant>,
     /// The other light program has been started.
     gives_way: bool,
@@ -307,10 +338,10 @@ impl House {
             rescan: None,
             revision: 1,
             asks,
-            spared: Vec::new(),
+            spared: Spared::default(),
             // a page of an earlier start does not have the number of a test of this one
             test: clock::now() as u64,
-            kept: None,
+            keeper: Keeper::Connection(0),
             others: None,
             gives_way: false,
             keys_changed: true,
@@ -349,9 +380,9 @@ impl House {
             let _ = ask.reply.send(answer);
             self.signals.ring(); // the next beat shows it
         }
-        let forgotten = self.kept.is_none_or(|at| now.at.saturating_duration_since(at) >= FORGOTTEN);
-        if forgotten && matches!(engine.current_test(), Test::Calibration | Test::Standby) {
+        if matches!(self.keeper, Keeper::Page(at) if now.at.saturating_duration_since(at) >= FORGOTTEN) {
             engine.test(Test::None, now.at);
+            self.keeper = Keeper::Connection(0);
         }
         self.keep_lights(engine);
         self.screen.tick(now, &mut self.store);
@@ -441,7 +472,7 @@ impl House {
                 if let Some(own) = light.chosen.runner.as_ref().filter(|_| woke) {
                     own.renew();
                 }
-                let mut override_ = tested(engine, &self.map, id, &self.spared);
+                let mut override_ = tested(engine, &self.map, light, &self.spared);
                 if light.family.shared {
                     light.wanted = override_ != Override::None && light.there;
                     if !light.wanted {
@@ -738,11 +769,24 @@ impl House {
         self.keep(next, map, engine)
     }
 
-    /// A test that lasts as long as its page keeps it.
+    /// `"except"`: the lights that effects of Pathweft's own have. `"numbered"`: the page will keep the test by its number.
     fn begin_test(&mut self, test: Test, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
-        self.spared = light_ids(&request["except"])?;
+        let spared = Spared::read(&request["except"])?;
+        let one = if let Test::Identify { which: Some(id) } = &test { self.light(id).filter(|l| !self.follows(&l.family.id)) } else { None };
+        if one.is_some_and(|l| spared.has(l)) {
+            return Err(refused("Pathweft's own effect has this light"));
+        }
+        let looks = matches!(test, Test::Identify { .. });
+        self.spared = spared;
         engine.test(test, now.at);
-        (self.test, self.kept) = (self.test + 1, Some(now.at));
+        self.keeper = Keeper::Connection(request["client"].as_u64().unwrap_or(0));
+        if looks {
+            return Ok(Answer::Ready(json!({"accepted": true})));
+        }
+        self.test += 1;
+        if request["numbered"] == true {
+            self.keeper = Keeper::Page(now.at);
+        }
         Ok(Answer::Ready(json!({"accepted": true, "test": self.test})))
     }
 
@@ -754,12 +798,8 @@ impl House {
     fn answer(&mut self, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
         let name = request["command"].as_str().unwrap_or_default();
         let accepted = || json!({"accepted": true});
-        let test = |engine: &mut Engine, test: Test| {
-            engine.test(test, now.at);
-            Ok(Answer::Ready(accepted()))
-        };
         // asked for again and again, and nothing changes by it
-        let looks = matches!(name, "snapshot" | "grid" | "keep_test") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
+        let looks = matches!(name, "snapshot" | "grid" | "keep_test" | "client_gone") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
         if !looks {
             self.log.write("control_action", json!({"command": name, "action": request["action"], "target": request["target"]}));
         }
@@ -817,23 +857,29 @@ impl House {
             }
             "network" => self.network(request),
             "stop_test" if !request["test"].is_null() && !self.is_test(&request["test"], engine) => Ok(Answer::Ready(accepted())),
-            "stop_test" => test(engine, Test::None),
+            "stop_test" => {
+                engine.test(Test::None, now.at);
+                Ok(Answer::Ready(accepted()))
+            }
+            "client_gone" => {
+                if self.keeper == Keeper::Connection(request["client"].as_u64().unwrap_or(0)) {
+                    engine.test(Test::None, now.at);
+                }
+                Ok(Answer::Ready(accepted()))
+            }
             "preview_standby" => self.begin_test(Test::Standby, request, engine, now),
             "calibrate" => self.begin_test(Test::Calibration, request, engine, now),
             "keep_test" => {
                 let present = self.is_test(&request["test"], engine);
                 if present {
-                    self.kept = Some(now.at);
+                    self.keeper = Keeper::Page(now.at);
                 }
                 Ok(Answer::Ready(json!({"accepted": present})))
             }
-            "identify_all" => test(engine, Test::Identify { which: None, except: light_ids(&request["except"])? }),
+            "identify_all" => self.begin_test(Test::Identify { which: None }, request, engine, now),
             "identify" => {
-                let (id, except) = (self.known_light(&request["device"])?, light_ids(&request["except"])?);
-                if except.contains(&id) && !self.follows(&id) {
-                    return Err(refused("Pathweft's own effect has this light"));
-                }
-                test(engine, Test::Identify { which: Some(id), except })
+                let id = self.known_light(&request["device"])?;
+                self.begin_test(Test::Identify { which: Some(id) }, request, engine, now)
             }
             "save" => {
                 self.save(request, engine)?;

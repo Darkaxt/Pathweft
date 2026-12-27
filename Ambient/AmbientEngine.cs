@@ -125,13 +125,18 @@ internal sealed class AmbientEngine : IDisposable
     }
 
     /// AMB-31: the OpenRGB light program's settings become the engine's. That program must have ended: the lamps are asked which is which.
-    internal static async Task ImportAsync(string from)
+    /// Returns the effects that have no counterpart here, in words; null: none.
+    internal static async Task<string> ImportAsync(string from)
     {
         string said;
         try { said = (await RunAsync(TimeSpan.FromMinutes(1), "--import", from, Own.Folder).ConfigureAwait(false)).Said; }
         catch (Exception error) when (error is IOException or Win32Exception or OperationCanceledException) { throw new InvalidOperationException("Ambilight's settings could not be taken over.", error); }
         if (ImportError(said) is { } why) throw new InvalidOperationException(why);
+        return ImportLeft(said);
     }
+
+    internal static string ImportLeft(string said)
+        => JsonNode.Parse(said).At("left") is JsonArray { Count: > 0 } left ? "Not taken over: " + string.Join(", ", left.Select(l => $"the effect {l.Text("effect")} of {l.Text("light")}")) + ". Choose another under Lights." : null;
 
     /// Null: it is done.
     internal static string ImportError(string said)

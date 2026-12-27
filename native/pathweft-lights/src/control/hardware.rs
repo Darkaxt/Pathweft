@@ -67,13 +67,13 @@ impl Chosen {
     }
 
     /// As `read` finds it again.
-    pub(super) fn record(choice: &Choice, hold: bool, sent: Sent) -> Value {
+    pub(super) fn record(choice: &Choice, sent: Sent) -> Value {
         let sent = match sent {
             Sent::No => "no",
             Sent::Begun => "begun",
             Sent::Yes => "yes",
         };
-        json!({"choice": choice.json(), "hold": hold, "v": 2, "sent": sent})
+        json!({"choice": choice.json(), "v": 2, "sent": sent})
     }
 
     /// Whether the light has this already, or is being given it.
@@ -160,7 +160,7 @@ impl Held {
     fn note(&mut self, sent: Sent, store: &mut Store) -> bool {
         let Some(choice) = &self.chosen.choice else { return false };
         let mut saved = store.get(PART).cloned().unwrap_or(json!({}));
-        saved["effects"][&self.family.id] = Chosen::record(choice, self.chosen.hold, sent);
+        saved["effects"][&self.family.id] = Chosen::record(choice, sent);
         self.chosen.sent = sent;
         self.chosen.error = store.set(PART, saved).err().map(|e| e.to_string());
         self.chosen.error.is_none()
@@ -260,6 +260,8 @@ impl House {
             light.choose(None);
             light.chosen.asked = None;
         }
+        // also from a test that goes on
+        self.spared.ids.push(id);
         Ok(Answer::Ready(json!({"accepted": true})))
     }
 
@@ -283,7 +285,7 @@ impl House {
         let known = light.chosen.runner.as_ref().filter(|r| r.state().online).and_then(|r| r.own_effects().effects);
         let Some(known) = known else { return Err(refused("the light is not there")) };
         let choice = Choice::read(&request["effect"])?.fitted(&known)?;
-        let record = Chosen::record(&choice, light.family.is_held(&choice), Sent::No);
+        let record = Chosen::record(&choice, Sent::No);
         let mut saved = self.store.get(PART).cloned().unwrap_or(json!({}));
         saved["effects"][&id] = record;
         self.save_plans_into(&mut saved);
@@ -345,7 +347,7 @@ impl House {
             return Err(refused("the light is not there"));
         };
         let choice = Choice::read(effect)?.fitted(&known)?;
-        let record = Chosen::record(&choice, self.light(id).is_some_and(|l| l.family.is_held(&choice)), Sent::No);
+        let record = Chosen::record(&choice, Sent::No);
         let mut next_map = self.map.clone();
         if let Some(entry) = next_map.iter_mut().find(|e| e["id"] == id) {
             entry["enabled"] = json!(false);

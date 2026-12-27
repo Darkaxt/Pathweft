@@ -116,7 +116,7 @@ internal sealed partial class FakeLightProgram
     }
 
     /// Null: not one of the own engine's commands.
-    JsonObject AnswerOwn(string command, JsonObject request, Func<JsonNode, JsonObject> good, Func<string, JsonObject> bad)
+    JsonObject AnswerOwn(string command, JsonObject request, NamedPipeServerStream from, Func<JsonNode, JsonObject> good, Func<string, JsonObject> bad)
     {
         if (State["lights"] is not JsonArray lights) return AnswerOld(command, request, good, bad);
         JsonNode Light(string id) => lights.FirstOrDefault(l => l.Text("id") == id);
@@ -125,6 +125,7 @@ internal sealed partial class FakeLightProgram
             case ("identify" or "identify_all", _): return good(null);
             case ("calibrate" or "preview_standby", _):
                 State["test_mode"] = command == "calibrate" ? "calibration" : "standby";
+                tester = request.Yes("numbered") ? null : from;
                 return good(new JsonObject { ["accepted"] = true, ["test"] = ++Test });
             case ("stop_test", _):
                 if (request.At("test") == null || request.Whole("test", 0) == Test) State["test_mode"] = "none";

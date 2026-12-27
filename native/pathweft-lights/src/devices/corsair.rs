@@ -43,6 +43,8 @@ const PLACES: [u8; LEDS] = [
 const SKIPPED_ANSI: [u8; 12] = [0x31, 0x3F, 0x41, 0x42, 0x51, 0x53, 0x55, 0x6F, 0x7E, 0x7F, 0x80, 0x81];
 const SKIPPED_ISO: [u8; 12] = [0x3F, 0x41, 0x42, 0x50, 0x53, 0x55, 0x6F, 0x78, 0x7E, 0x7F, 0x80, 0x81];
 
+/// Of the speed and of the brightness of its own effects.
+pub const STEPS: u8 = 3;
 const ACROSS: &[&str] = &["left", "right"];
 const ALL_WAYS: &[&str] = &["left", "right", "up", "down"];
 const SPIRAL: u8 = 2;
@@ -177,8 +179,8 @@ impl Light for K95 {
 
     fn effects(&mut self) -> io::Result<Vec<Effect>> {
         let one = |&(_, id, name, colours, directions): &(u8, &str, &str, usize, &'static [&'static str])| Effect {
-            speeds: 3,
-            brightness: 3,
+            speeds: STEPS,
+            brightness: STEPS,
             colours,
             random: colours > 0,
             directions,

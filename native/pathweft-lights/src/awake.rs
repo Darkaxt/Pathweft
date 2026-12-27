@@ -133,6 +133,10 @@ pub(crate) fn taken_over(of: &Value) -> io::Result<Value> {
             state[key] = value.clone();
         }
     }
+    // these are what Awake of PowerToys had
+    if of["imported_preferences"] == true {
+        state["imported"] = json!(true);
+    }
     check(&state)?;
     Ok(state)
 }

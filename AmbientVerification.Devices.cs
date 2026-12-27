@@ -62,7 +62,7 @@ public partial class MainWindow
             "AMB-28 each light says whether it is there and what it shows");
         fake.Take();
         AmbientClick(Card("l1").Identify); await Settled(); AmbientClick(tab.AllForVerification); await Settled();
-        check(string.Join(" ", fake.Take()) == """{"command":"identify","device":"l1"} {"command":"identify_all"}""", "AMB-28 one light or all are identified");
+        check(string.Join(" ", fake.Take()) == """{"command":"identify","device":"l1","except":[]} {"command":"identify_all","except":[]}""", "AMB-28 one light or all are identified");
 
         AmbientTick(Card("l1").Follows); await Settled(); AmbientTick(Card("l2").Follows); await Settled();
         check(!Follows(0) && Says("l1") == "Shows what is stored in it" && AmbientShown(Card("l1").Effect) && AmbientShown(Card("l1").Identify), "AMB-28 AMB-44 a light that is left alone offers its own effects, and is identified all the same");

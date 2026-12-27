@@ -244,7 +244,23 @@ fn go(
     let (show, claim) = (Box::new(move || page.set()), Box::new(move || keyboard.set()));
     let parts = control::Parts { signals: signals.clone(), log: log.clone(), store, screen, awake, outside, families: lights, network, folder: folder.to_owned(), error, show, claim };
     let (mut house, desk) = House::new(parts, &mut engine)?;
-    let handler: Handler = Arc::new(move |_, request| if request.is_null() { Ok(Value::Null) } else { desk.ask(request) });
+    let tester = AtomicUsize::new(0); // who began the last test
+    let handler: Handler = Arc::new(move |client, mut request| {
+        if request.is_null() {
+            // this client has gone
+            if tester.load(SeqCst) != client {
+                return Ok(Value::Null);
+            }
+            request = json!({"command": "client_gone"});
+        }
+        if matches!(request["command"].as_str(), Some("identify" | "identify_all" | "calibrate" | "preview_standby")) {
+            tester.store(client, SeqCst);
+        }
+        if request.is_object() {
+            request["client"] = json!(client);
+        }
+        desk.ask(request)
+    });
     let pipe = Pipe::open(folder, handler)?;
 
     let (told, asked) = (end.0 as usize, signals.clone());

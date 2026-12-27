@@ -40,6 +40,11 @@ public partial class MainWindow
         AmbientClick(tab.AllForVerification); await AmbientSettled(page);
         string all = string.Join(" ", fake.Take());
         check(all == """{"command":"identify_all","except":["l4"]}""", "AMB-22 AMB-28 and is left out when all are: " + all);
+        AmbientClick(Card("l1").Identify); await AmbientSettled(page);
+        using (var test = new AmbientTest()) { await test.CalibrateAsync(AmbientClient.Shared); await test.ShowStandbyAsync(AmbientClient.Shared); }
+        await AmbientUntil(() => AmbientTestMode(fake) == "none");
+        string others = string.Join(" ", fake.Take().Where(r => !r.Contains("stop_test")));
+        check(others == """{"command":"identify","device":"l1","except":["l4"]} {"command":"calibrate","numbered":true,"except":["l4"]} {"command":"preview_standby","numbered":true,"except":["l4"]}""", "AMB-22 AMB-50 every test names it, also one of another light, which would darken it: " + others);
 
         tab.PickForVerification = (_, _, _, _) => new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50);
         before.Clear(); AmbientClick(Card("l4").Effect); await AmbientSettled(page);
@@ -69,13 +74,13 @@ public partial class MainWindow
             var early = new AmbientTest();
             fake.Take(); fake.AnswerDelay = 400;
             var begins = early.CalibrateAsync(client);
-            await Task.Delay(150);
+            await Task.Delay(600); // the state is asked for first
             early.Dispose(); // the view is left before the answer
             await begins;
             fake.AnswerDelay = 0;
             bool ended = await AmbientUntil(() => AmbientTestMode(fake) == "none" && fake.Requests.Any(r => r.Contains("stop_test")));
             string sent = string.Join(" ", fake.Take());
-            check(ended && sent == """{"command":"calibrate"} {"command":"stop_test","test":1}""", "AMB-40 a test whose view was left before it began ends at once: " + sent);
+            check(ended && sent == """{"command":"calibrate","numbered":true,"except":[]} {"command":"stop_test","test":1}""", "AMB-40 a test whose view was left before it began ends at once: " + sent);
 
             AmbientTest first = new(), second = new();
             await first.CalibrateAsync(client); await second.ShowStandbyAsync(client);

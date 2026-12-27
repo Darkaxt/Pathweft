@@ -123,7 +123,7 @@ internal sealed partial class FakeLightProgram : IDisposable
             Requests.Enqueue(request.ToJsonString());
             if (Refuse is { } why) { Refuse = null; return Bad(why); }
             if (Silent) { Silent = false; return null; }
-            if (AnswerOwn(command, request, Good, Bad) is { } own) return own;
+            if (AnswerOwn(command, request, from, Good, Bad) is { } own) return own;
             var screen = (JsonObject)State["screen"];
             var awake = (JsonObject)State["status"]["awake"];
             switch (command, request.Text("action") ?? request.Text("target"))

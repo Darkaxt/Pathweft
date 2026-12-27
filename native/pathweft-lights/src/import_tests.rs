@@ -72,7 +72,7 @@ fn written(name: &str, files: &[(&str, Value)]) -> (Scratch, std::path::PathBuf)
 fn everything_is_taken_over_with_our_names_and_the_old_files_stay() {
     let (from, to) = written("import", &old());
     let before: Vec<_> = old().iter().map(|(name, _)| fs::read(from.0.join(name)).unwrap()).collect();
-    assert_eq!(take_over(&from.0, &to, &Home(vec![(BARS, "H8048"), (RING, "H6609")])).unwrap(), 4);
+    assert_eq!(take_over(&from.0, &to, &Home(vec![(BARS, "H8048"), (RING, "H6609")])).unwrap(), json!({"lights": 4, "left": []}));
 
     let store = Store::open(to.join("lights.json")).unwrap();
     let lights = store.get("lights").unwrap();
@@ -104,7 +104,7 @@ fn everything_is_taken_over_with_our_names_and_the_old_files_stay() {
 #[test]
 fn one_silent_lamp_is_told_by_the_other_and_of_two_only_the_model_is_known() {
     let (from, to) = written("import-silent", &old());
-    assert_eq!(take_over(&from.0, &to, &Home(Vec::new())).unwrap(), 4);
+    assert_eq!(take_over(&from.0, &to, &Home(Vec::new())).unwrap()["lights"], 4);
     let store = Store::open(to.join("lights.json")).unwrap();
     let lights = store.get("lights").unwrap();
     assert_eq!(lights["network"][0], json!({"id": "govee-1", "kind": "govee", "model": "H6609"}));
@@ -126,7 +126,7 @@ fn what_is_missing_or_broken_changes_nothing() {
     assert!(take_over(&from.0, &to, &Nowhere).unwrap_err().to_string().contains("office-screen.json"));
     assert!(!to.exists());
     fs::remove_file(from.0.join("office-screen.json")).unwrap();
-    assert_eq!(take_over(&from.0, &to, &Nowhere).unwrap(), 0);
+    assert_eq!(take_over(&from.0, &to, &Nowhere).unwrap()["lights"], 0);
     assert!(to.join("lights.json").exists() && !to.join("keys.bin").exists());
 }
 

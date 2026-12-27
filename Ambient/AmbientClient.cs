@@ -222,14 +222,20 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// AMB-28: device null: all lights, for two seconds. AMB-22: not those that Pathweft's own effects have.
     internal async Task IdentifyAsync(string device)
     {
-        var request = device == null ? new JsonObject { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device };
-        if (await StateAsync().ConfigureAwait(false) is { Own: true } state)
-        {
-            var taken = await AmbientOwner.TakenAsync(state, device == null ? state.Devices.Select(d => d.Id) : [device]).ConfigureAwait(false);
-            if (device != null && taken.Length > 0) throw new InvalidOperationException("Pathweft's own effect has this light.");
-            if (taken.Length > 0) request["except"] = new JsonArray([.. taken.Select(id => (JsonNode)id)]);
-        }
-        await AmbientTest.IdentifyAsync(this, request).ConfigureAwait(false);
+        await AmbientTest.IdentifyAsync(this, device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device }).ConfigureAwait(false);
+    }
+
+    /// AMB-22: a test reaches every light of the map, if only to darken it. The request names those that Pathweft's own effects have.
+    internal async Task PrepareTestAsync(JsonObject request)
+    {
+        if (await StateAsync().ConfigureAwait(false) is not { Own: true } state) return;
+        if (request.Text("command") is "calibrate" or "preview_standby") request["numbered"] = true; // kept by its number, not by the connection
+        string one = request.Text("device");
+        if (one != null && (await AmbientOwner.TakenAsync(state, [one]).ConfigureAwait(false)).Length > 0) throw new InvalidOperationException("Pathweft's own effect has this light.");
+        string[] taken;
+        try { taken = await AmbientOwner.TakenAsync(state, state.Devices.Select(d => d.Id)).ConfigureAwait(false); }
+        catch (InvalidOperationException) { taken = [.. state.Devices.Where(d => d.Vendor != 0 && d.Id != one && !state.Follows(d.Id)).Select(d => d.Id)]; } // not known, so none that it may have
+        request["except"] = new JsonArray([.. taken.Select(id => (JsonNode)id)]);
     }
 
     /// Whichever test it is, also another view's.
