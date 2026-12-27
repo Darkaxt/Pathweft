@@ -24,22 +24,28 @@ internal sealed partial class DownloadProgramsCommand
             keyed ? null : "This submission was made without a key.",
             ask.Delete ? "It deletes files, and that is asked each time." : beyond.Count > 0 ? "It reaches more than this program's own downloads." : null,
         }.OfType<string>());
-        using var open = OnlyReview(ask, ask.Submission, why);
         string heading = ask.Delete ? "delete its downloads and their files" : ask.Kind + " its downloads";
+        return await AskedAsync(ask, allowed, ask.Submission, heading, why, [.. ChangeRows(ask, a)], beyond, async () => await BeyondAsync(ask, Taken(await client.ProgramStatusAsync(ask.Submission))), () => ChangeNowAsync(ask));
+    }
+
+    /// Asks the owner, naming what is touched, and does it on Apply. `again` works out once more what it reaches; null when that can't change.
+    async Task<JsonObject> AskedAsync(Request ask, AllowedProgram allowed, string what, string heading, string why, List<string> rows, List<string> beyond, Func<Task<List<string>>> again, Func<Task<JsonObject>> act)
+    {
+        using var open = OnlyReview(ask, what, why);
         JsonObject done = null; Exception failed = null;
-        await ReviewAsync(ask, $"{ask.Program}: {heading}?", [.. ChangeRows(ask, a), .. beyond], why, null, async cancel =>
+        await ReviewAsync(ask, $"{ask.Program}: {heading}?", [.. rows, .. beyond], why, null, async cancel =>
         {
             try
             {
                 if (allowed != null) Still(ask);
                 // Only what the window has named: another download may have come before or beside these since.
-                if ((await BeyondAsync(ask, Taken(await client.ProgramStatusAsync(ask.Submission)))).Except(beyond).Any())
+                if (again != null && (await again()).Except(beyond).Any())
                     throw new Refusal(Refused, "refused", "changed_meanwhile", "The list of downloads has changed meanwhile and this would reach more than was shown; nothing was changed.");
-                done = await ChangeNowAsync(ask);
+                done = await act();
                 int bad = (done["errors"] as JsonArray)?.Count ?? 0;
                 return bad == 0 ? new("Accepted", "It was accepted.", null) : new("Partly applied", $"{bad} could not be done: " + (string)done["errors"][0]["message"], null);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or Refusal) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or Refusal) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
         });
         if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
         return done;
@@ -78,21 +84,26 @@ internal sealed partial class DownloadProgramsCommand
         var reached = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers));
         foreach (var d in reached.Downloads.Where(d => d.Shared).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number - 1]));
         if (ask.Queue == null && !ask.StartNow) return rows;
-
-        var list = await WholeListAsync();
         var ids = reached.Downloads.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
-        var own = reached.Own.ToHashSet();
-        if (ask.Queue != null && DownloadsClient.PassesOthers(list, ids, own, ask.Queue)) rows.Add("Goes before waiting downloads that are not its own");
-        if (!ask.StartNow || !list.Any(i => ids.Contains(i.Gid) && CanStart(i))) return rows;
-        if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
-        if (client.ReadSettings().ConcurrentBelowKbps > 0) return rows; // by speed none has to wait for it
-        var active = list.Where(i => i.Status == "active" && !DownloadsClient.IsJob(i.Gid)).ToArray();
-        int places = await client.PlacesByNumberAsync() ?? 0;
-        foreach (var i in active.Skip(Math.Max(0, places - 1)).Where(i => !own.Contains(i.Gid))) rows.Add("Has to wait for it: " + i.Name);
+        await PassedAsync(ask, await WholeListAsync(), ids, reached.Own.ToHashSet(), rows);
         return rows;
     }
 
-    async Task<List<DownloadItem>> WholeListAsync() => await client.ListAllAsync() is { } list ? [.. list] : throw new IOException(client.LastError ?? "The list of downloads could not be read; nothing was changed.");
+    /// Whom a place in the queue or a start at once pushes back.
+    async Task PassedAsync(Request ask, List<DownloadItem> list, HashSet<string> ids, HashSet<string> own, List<string> rows)
+    {
+        if (ask.Queue != null && DownloadsClient.PassesOthers(list, ids, own, ask.Queue)) rows.Add("Goes before waiting downloads that are not its own");
+        if (!ask.StartNow || !list.Any(i => ids.Contains(i.Gid) && CanStart(i))) return;
+        if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
+        if (client.ReadSettings().ConcurrentBelowKbps > 0) return; // by speed none has to wait for it
+        var active = list.Where(i => i.Status == "active" && !DownloadsClient.IsJob(i.Gid)).ToArray();
+        int places = await client.PlacesByNumberAsync() ?? 0;
+        foreach (var i in active.Skip(Math.Max(0, places - 1)).Where(i => !own.Contains(i.Gid))) rows.Add("Has to wait for it: " + Public(i.Name));
+    }
+
+    /// Contract 7: nothing is changed on half a list.
+    async Task<List<DownloadItem>> WholeListAsync() => await client.ListAllPagedAsync() is { } list && list.Complete ? list.Items
+        : throw new IOException($"The list of downloads could not be read whole ({client.LastError ?? "the service did not answer"}); nothing was changed.");
 
     static bool CanStart(DownloadItem i) => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid);
 
@@ -132,27 +143,30 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Queue == null && !ask.StartNow) return;
 
         var waits = downloads.SelectMany(d => d).ToArray();
-        await TryAsync(waits, async () =>
-        {
-            var list = await WholeListAsync();
-            var places = list.Where(i => downloads.Contains(i.Gid)).ToDictionary(i => i.Gid);
-            foreach (var d in downloads.Where(d => !places.TryGetValue(d.Key, out var i) || !(ask.StartNow && i.Status == "active") && !CanStart(i)))
-                failures.Add(d, "Pathweft still looks after it, or it waits for its next try; it has no place in the queue");
-            var ready = places.Values.Where(CanStart).ToArray();
-            if (ask.Queue != null)
-            {
-                foreach (var i in ready.Where(i => i.Status == "paused" && !ask.StartNow)) failures.Add(downloads[i.Gid], "It is paused; only a waiting download can be moved");
-                await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue);
-            }
-            if (ask.StartNow)
-                foreach (var (gid, error) in await client.StartNowAsync(ready, list)) failures.Add(downloads[gid], error);
-        });
+        await TryAsync(waits, () => PlaceAsync(ask, [.. downloads.Select(d => d.Key)], (id, message) => failures.Add(downloads[id], message)));
 
         async Task TryAsync(IEnumerable<int> of, Func<Task> act)
         {
             try { await act(); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { failures.Add(of, ex.Message); }
         }
+    }
+
+    /// The place in the queue, and starting at once.
+    async Task PlaceAsync(Request ask, HashSet<string> ids, Action<string, string> fail)
+    {
+        var list = await WholeListAsync();
+        var places = list.Where(i => ids.Contains(i.Gid)).ToDictionary(i => i.Gid);
+        foreach (string id in ids.Where(id => !places.TryGetValue(id, out var i) || !(ask.StartNow && i.Status == "active") && !CanStart(i)))
+            fail(id, "Pathweft still looks after it, or it waits for its next try; it has no place in the queue");
+        var ready = places.Values.Where(CanStart).ToArray();
+        if (ask.Queue != null)
+        {
+            foreach (var i in ready.Where(i => i.Status == "paused" && !ask.StartNow)) fail(i.Gid, "It is paused; only a waiting download can be moved");
+            await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue);
+        }
+        if (ask.StartNow)
+            foreach (var (id, error) in await client.StartNowAsync(ready, list)) fail(id, error);
     }
 
     /// One change leaves the others as they are, also among the headers (Contract 8).
@@ -230,6 +244,12 @@ internal sealed partial class DownloadProgramsCommand
             ReadTake(e);
             Queue = Text(e, "queue", 10) switch { null => null, var q when q is "top" or "up" or "down" or "bottom" => q, _ => throw new BadRequestException("queue must be top, up, down or bottom.") };
             StartNow = Text(e, "start", 10) switch { null => false, "now" => true, _ => throw new BadRequestException("start can only be now here; pause and resume are requests of their own.") };
+            if (OnList)
+            {
+                if (Take != null) throw new BadRequestException("take goes with a submission; files chooses the files of one download.");
+                if (Files.Length == 0 && !OfFiles) throw new BadRequestException("Give at least one of files, options, queue and start.");
+                return;
+            }
             if (Take == null && !OfFiles) throw new BadRequestException("Give at least one of take, options, queue and start.");
             if (Take?.Any(t => t.Files.Length == 0) == true) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one file of each link.");
             if (!OfFiles && Files.Length > 0) throw new BadRequestException("files goes with options, queue and start; take names its own.");

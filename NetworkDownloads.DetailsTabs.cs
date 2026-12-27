@@ -294,7 +294,7 @@ internal sealed partial class PerformancePanel
         return Path.GetFileName(fullPath);
     }
 
-    static string BytesLimitToKbpsText(string raw)
+    internal static string BytesLimitToKbpsText(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw) || raw == "0") return "0";
         if (raw.EndsWith("K", StringComparison.OrdinalIgnoreCase) && long.TryParse(raw[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long k))

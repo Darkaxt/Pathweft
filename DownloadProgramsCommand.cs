@@ -19,11 +19,16 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         ["capabilities"] = [], ["find"] = ["links", "password"],
         ["submit"] = ["key", "folder", "links", "partial", "review", "dry_run"], ["status"] = ["submission", "key"],
         ["pause"] = ["submission", "files", "review"], ["resume"] = ["submission", "files", "review"], ["cancel"] = ["submission", "files", "review"], ["change"] = ["submission", "files", "review"],
+        ["details"] = ["submission", "files", "downloads", "all", "review"], ["list"] = ["since", "review"], ["clear_finished"] = ["review"], ["drop_links"] = ["sessions", "review"], ["cancel_captcha"] = ["captcha", "review"],
+        ["allow_domain"] = ["domain", "review"], ["settings"] = ["set", "reset", "do", "secrets", "programs", "review"],
     };
+    /// These came with full requests and are never anything else.
+    static readonly string[] AlwaysFull = ["change", "details", "list", "clear_finished", "drop_links", "cancel_captcha", "allow_domain", "settings"];
     /// What a full request may hold beside these (docs/DOWNLOADS-PARITY.md, Contract 1).
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
-        ["find"] = ["text", "file", "wait", "session", "forget", "torbox", "review"], ["cancel"] = ["delete_files"], ["change"] = ["take", "options", "queue", "start"],
+        ["find"] = ["text", "file", "wait", "session", "forget", "torbox", "again", "review"], ["pause"] = ["downloads", "all"], ["resume"] = ["downloads", "all"], ["cancel"] = ["downloads", "all", "delete_files"],
+        ["change"] = ["downloads", "all", "take", "options", "queue", "start"],
         ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
     readonly AllowedPrograms programs = new(client);
@@ -76,7 +81,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             Request ask;
             try { using var doc = JsonDocument.Parse(bytes); ask = Request.Read(doc.RootElement); }
             catch (JsonException ex) { throw new BadRequestException(ex.Message); }
-            if (!client.Enabled) throw new Refusal(Unavailable, "unavailable", null, "Downloads is off in Pathweft (Settings, Downloads).");
+            if (!client.Enabled && ask.Kind != "settings") throw new Refusal(Unavailable, "unavailable", null, "Downloads is off in Pathweft (Settings, Downloads).");
             var allowed = programs.ByKey(ask.ProgramKey);
             if (ask.ProgramKey != null && allowed == null && ask.Kind != "capabilities")
                 throw new Refusal(Refused, "refused", "not_allowed", "This program is not, or no longer, on Pathweft's list of allowed programs. Without its key it can ask again.");
@@ -86,6 +91,14 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
                 "find" => ask.Full ? await FullFindAsync(ask, allowed) : await FindAsync(ask),
                 "submit" => ask.Full ? await FullSubmitAsync(ask, allowed) : await SubmitAsync(ask, allowed),
                 "status" => await StatusAsync(ask, allowed),
+                "list" => await ListAsync(ask, allowed),
+                "clear_finished" => await ClearFinishedAsync(ask, allowed),
+                "drop_links" => await DropLinksAsync(ask, allowed),
+                "cancel_captcha" => await CancelCaptchaAsync(ask, allowed),
+                "allow_domain" => await AllowDomainAsync(ask),
+                "settings" => await SettingsAsync(ask, allowed),
+                _ when ask.OnList => await OnListAsync(ask, allowed),
+                "details" => await DetailsAsync(ask, allowed),
                 _ => ask.Full ? await FullChangeAsync(ask, allowed) : await ChangeAsync(ask, allowed),
             };
             return (Ok, new JsonObject { ["protocol"] = 1, ["state"] = "ok" }.AddAll(answer).ToJsonString());
@@ -249,7 +262,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission, allowed?.Id, ask.Key));
         Own(a, allowed);
-        return Told(ask.Full ? a : AsBefore(a));
+        return ask.Full ? await WithRowsAsync(Told(a)) : Told(AsBefore(a));
     }
 
     async Task<JsonObject> ChangeAsync(Request ask, AllowedProgram allowed)
@@ -361,7 +374,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             if (!e.TryGetProperty("protocol", out var p) || p.ValueKind != JsonValueKind.Number || !p.TryGetInt32(out int version) || version != 1) throw new BadRequestException("protocol must be 1.");
             var r = new Request { Kind = Text(e, "request", 40) };
             if (r.Kind == null || !Members.TryGetValue(r.Kind, out var known)) throw new BadRequestException("request must be one of: " + string.Join(", ", Members.Keys) + ".");
-            r.Full = Flag(e, "full") || r.Kind == "change";
+            r.Full = Flag(e, "full") || AlwaysFull.Contains(r.Kind);
             Only(e, ["protocol", "request", "program", "full", .. known, .. r.Full ? FullMembers.GetValueOrDefault(r.Kind, []) : []], "");
             if (e.TryGetProperty("program", out var who))
             {
@@ -383,8 +396,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         void Need(JsonElement e)
         {
             if (!Full && Kind is ("find" or "submit") && Links.Length == 0) throw new BadRequestException("links is missing.");
-            if (Kind is "submit" or "pause" or "resume" or "cancel" or "change" && Program == null) throw new BadRequestException("program.name is missing.");
-            if (Kind is "pause" or "resume" or "cancel" or "change" && string.IsNullOrEmpty(Submission)) throw new BadRequestException("submission is missing.");
+            if (Program == null && (Kind == "settings" ? Changes || Programs : Again != null || Kind is not ("capabilities" or "find" or "status"))) throw new BadRequestException("program.name is missing.");
+            if (Kind is "pause" or "resume" or "cancel" or "change" or "details" && string.IsNullOrEmpty(Submission) != OnList) throw new BadRequestException(Full ? "Give one of submission, downloads and all." : "submission is missing.");
             if (Kind == "status" && string.IsNullOrEmpty(Submission) == string.IsNullOrEmpty(Key)) throw new BadRequestException("Give submission or key.");
             if (Kind == "status" && Key != null && ProgramKey == null) throw new BadRequestException("Only a program with a key can ask by its own key; give submission.");
             if (e.TryGetProperty("files", out _) && Files.Length == 0) throw new BadRequestException("files is empty; leave it out for all files.");

@@ -82,6 +82,10 @@ internal sealed partial class DownloadsClient
     internal async Task<ProgramAnswer> ProgramDownloadsAsync(string submission, int[] files, CancellationToken cancel = default) =>
         Submission(await CallLinksAsync("pathweft.programDownloads", new { submission, files }, false, cancel));
 
+    /// Contract 6: which downloads of the list are this program's alone.
+    internal async Task<string[]> ProgramOwnAsync(string program, CancellationToken cancel = default) =>
+        Submission(await CallLinksAsync("pathweft.programDownloads", new { program }, false, cancel)).Own;
+
     /// These were taken off the list for the program; kept: what they had written stays.
     internal async Task<ProgramAnswer> ProgramDeletedAsync(string submission, int[] files, bool kept, CancellationToken cancel = default) =>
         Submission(await CallLinksAsync("pathweft.programDeleted", new { submission, files, kept }, true, cancel));

@@ -49,11 +49,30 @@ public sealed class DownloadRow : INotifyPropertyChanged
     {
         Item = item;
         string eta = "";
-        if (item.Status == "active" && item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength)
+        if (SecondsLeft(item) is { } left)
         {
-            var sec = TimeSpan.FromSeconds((item.TotalLength - item.CompletedLength) / (double)item.DownloadSpeed);
+            var sec = TimeSpan.FromSeconds(left);
             eta = sec.TotalHours >= 1 ? $"{(int)sec.TotalHours}h {sec.Minutes}m" : sec.TotalMinutes >= 1 ? $"{sec.Minutes}m {sec.Seconds}s" : $"{Math.Max(1, sec.Seconds)}s";
         }
+        Name = DownloadSource.Shown(item.Name);
+        SourceText = item.From?.Text ?? "";
+        SourceTip = item.From?.Tip;
+        Folder = item.Dir;
+        SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
+        ProgressText = $"{item.Progress:0.#}%";
+        DownSpeedText = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "";
+        UpSpeedText = item.IsTorrent && item.UploadSpeed > 0 ? MainWindow.Fmt(item.UploadSpeed) + "/s" : "";
+        EtaText = eta;
+        StatusText = StatusOf(item, extraNote);
+    }
+
+    internal static double? SecondsLeft(DownloadItem item) =>
+        item.Status == "active" && item.DownloadSpeed > 0 && item.TotalLength > item.CompletedLength ? (item.TotalLength - item.CompletedLength) / (double)item.DownloadSpeed : null;
+
+    /// The Status column; extraNote goes before the note of the service.
+    internal static string StatusOf(DownloadItem item, string extraNote)
+    {
+        if (item.Blocked != null) return item.Blocked.Text;
         string status = item.Status switch
         {
             "active" => "Downloading",
@@ -66,20 +85,7 @@ public sealed class DownloadRow : INotifyPropertyChanged
         };
         string note = !string.IsNullOrEmpty(extraNote) ? extraNote : item.ModuleNote;
         if (item is { Status: "waiting", Again: > 0 } && !string.IsNullOrEmpty(note) && !note.Contains("next try", StringComparison.Ordinal)) note += ", tries again in " + Soon(item.Again);
-        if (item.Blocked != null) status = item.Blocked.Text;
-        else if (!string.IsNullOrEmpty(note))
-            status = string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
-
-        Name = DownloadSource.Shown(item.Name);
-        SourceText = item.From?.Text ?? "";
-        SourceTip = item.From?.Tip;
-        Folder = item.Dir;
-        SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—";
-        ProgressText = $"{item.Progress:0.#}%";
-        DownSpeedText = item.DownloadSpeed > 0 ? MainWindow.Fmt(item.DownloadSpeed) + "/s" : "";
-        UpSpeedText = item.IsTorrent && item.UploadSpeed > 0 ? MainWindow.Fmt(item.UploadSpeed) + "/s" : "";
-        EtaText = eta;
-        StatusText = status;
+        return string.IsNullOrEmpty(note) ? status : string.IsNullOrEmpty(status) ? note : $"{status} ({note})";
     }
 }
 

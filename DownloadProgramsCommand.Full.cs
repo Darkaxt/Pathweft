@@ -12,7 +12,7 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     const string UploadWhy = "A torrent sends to others while it runs, and this program may not do that without asking.", TorBoxWhy = "It wants to use your TorBox account, and this program may not do that without asking.";
@@ -22,7 +22,7 @@ internal sealed partial class DownloadProgramsCommand
         ["version"] = typeof(DownloadProgramsCommand).Assembly.GetName().Version?.ToString(3), ["allowed"] = allowed != null, ["folders"] = Array(allowed?.Folders ?? []),
         ["rights"] = new JsonObject { ["torbox"] = allowed?.Rights.TorBox == true, ["upload"] = allowed?.Rights.Upload == true, ["all"] = allowed?.Rights.All == true },
         ["max_links"] = MaxFullLinks, ["mirrors"] = true, ["schemes"] = Array([.. Schemes, "sftp", "magnet"]), ["files"] = Array(FileTypes), ["can"] = Array(Can),
-        ["hosts"] = new JsonArray([.. hosts.Select(h => new JsonObject { ["name"] = h.Name, ["sites"] = h.Sites, ["problem"] = string.IsNullOrEmpty(h.Problem) ? null : h.Problem })]),
+        ["hosts"] = new JsonArray([.. hosts.Select(h => new JsonObject { ["name"] = h.Name, ["sites"] = h.Sites, ["version"] = h.Version, ["origin"] = h.Origin, ["problem"] = string.IsNullOrEmpty(h.Problem) ? null : h.Problem })]),
     };
 
     // --- find (PROG-13, PROG-14) ---
@@ -34,12 +34,18 @@ internal sealed partial class DownloadProgramsCommand
             await client.ForgetResolveAsync(ask.Session);
             return new JsonObject { ["session"] = ask.Session, ["forgotten"] = true };
         }
+        if (ask.Again != null) return await AgainAsync(ask, allowed);
         if (ask.Plan.TorBox && allowed?.Rights.TorBox != true)
         {
             using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
             await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
         }
         string id = ask.Session ?? await LookAsync(ask, ask.Plan.TorBox);
+        return await FoundAsync(ask, id);
+    }
+
+    async Task<JsonObject> FoundAsync(Request ask, string id)
+    {
         var found = await KeptAsync(id, ask.Wait);
         return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found));
     }
@@ -274,6 +280,8 @@ internal sealed partial class DownloadProgramsCommand
 
         void ReadFull(JsonElement e)
         {
+            ReadList(e);
+            if (Kind == "settings") ReadSettings(e);
             (Typed, File, Session) = (Text(e, "text", MaxBytes), Text(e, "file", 32767), Text(e, "session", 100));
             Forget = Flag(e, "forget");
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
@@ -287,8 +295,8 @@ internal sealed partial class DownloadProgramsCommand
             }
             if (Kind is "find" or "submit")
             {
-                int given = new[] { Links.Length > 0, !string.IsNullOrWhiteSpace(Typed), File != null, Session != null }.Count(x => x);
-                if (given != 1) throw new BadRequestException("Give one of links, text, file and session.");
+                int given = new[] { Links.Length > 0, !string.IsNullOrWhiteSpace(Typed), File != null, Session != null, Again != null }.Count(x => x);
+                if (given != 1) throw new BadRequestException("Give one of links, text, file and session, or again with find.");
                 if (Forget && Session == null) throw new BadRequestException("forget needs a session.");
                 if (Kind == "find" && Plan.TorBox && (Session != null || Program == null)) throw new BadRequestException("torbox goes with what is looked up first, and with program.name.");
             }

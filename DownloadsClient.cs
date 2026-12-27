@@ -19,7 +19,8 @@ internal sealed record DownloadItem(
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
     long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
-    string Unpack = null) // DL-29: what happened to the archive
+    string Unpack = null, // DL-29: what happened to the archive
+    long Uploaded = 0, bool Seeding = false)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -274,7 +275,17 @@ internal sealed partial class DownloadsClient
 
     // #218, #224, #236: read calls may recover once per launch on stale rpc.json or transport failure; an
     // answered RPC error or a malformed reply is not recovered. Every failure returns null with LastError set.
+    /// How many readings gave nothing, so that an answer made of several can say that a part is missing.
+    internal int FailedReads { get; private set; }
+
     internal async Task<JsonElement?> CallReadAsync(string method, object[] extraParams = null, CancellationToken cancel = default, bool allowRestart = true)
+    {
+        var res = await ReadOrRecoverAsync(method, extraParams, cancel, allowRestart);
+        if (res == null) FailedReads++;
+        return res;
+    }
+
+    async Task<JsonElement?> ReadOrRecoverAsync(string method, object[] extraParams, CancellationToken cancel, bool allowRestart)
     {
         var (res, transportFailed) = await TryReadOnceAsync(method, extraParams, cancel);
         if (res != null || !transportFailed) return res;
@@ -619,7 +630,7 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true",
+        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
             From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address));
     }
 
