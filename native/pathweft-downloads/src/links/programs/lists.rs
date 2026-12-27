@@ -33,6 +33,12 @@ pub(super) struct Part {
     /// It stays paused once it is there.
     #[serde(default)]
     pub(super) paused: bool,
+    /// Its files are not known yet: a magnet without its description.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) names: bool,
+    /// It waits until its files are chosen.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) choose: bool,
     /// This run gave it to the engine, whose answer may still be on its way.
     #[serde(skip)]
     pub(super) here: bool,
@@ -94,7 +100,7 @@ pub(super) fn check_list(bytes: &[u8], engine: &HashMap<String, String>, upload:
 }
 
 impl Book {
-    fn part(&mut self, id: &str, part: usize) -> Option<(&mut Part, Vec<&mut Item>)> {
+    pub(super) fn part(&mut self, id: &str, part: usize) -> Option<(&mut Part, Vec<&mut Item>)> {
         let s = self.submissions.iter_mut().find(|s| s.id == id)?;
         Some((s.parts.get_mut(part)?, s.items.iter_mut().filter(|i| i.part == part).collect()))
     }
@@ -135,24 +141,33 @@ impl Book {
 }
 
 impl Links {
-    /// Gives a torrent or a link list to the engine for this link of the submission, which is written down already.
+    /// Gives a torrent, a link list or a magnet to the engine for this link of the submission, which is written down already.
     pub(super) async fn give_list(&self, id: &str, part: usize, f: &Found, chosen: &[usize], dir: &Path, plan: &Plan, upload: bool) {
         let (metalink, bytes) = match &f.kind {
-            Kind::Metalink(b) => (true, b),
-            Kind::Torrent(b) => (false, b),
+            Kind::Metalink(b) => (true, Some(b)),
+            Kind::Torrent(b) => (false, Some(b)),
+            Kind::Magnet => (false, None),
             _ => return,
         };
         let mut o = super::super::options(dir, plan.plain);
         merge_plan_options(&mut o, &plan.options, Vec::new(), false);
         o.insert("pause".into(), json!("true"));
         o.insert("pathweft-mark".into(), json!(mark(id, part)));
+        if bytes.is_none() {
+            // The owner's setting for magnets is for his own; a program says what it wants.
+            o.insert("pause-metadata".into(), json!(plan.choose.to_string()));
+        }
         if metalink && !upload {
             o.insert("pathweft-no-torrents".into(), json!("true"));
         }
         if !chosen.is_empty() {
             o.insert("select-file".into(), json!(chosen.iter().map(usize::to_string).collect::<Vec<_>>().join(",")));
         }
-        match self.rpc.add_file(metalink, base64::engine::general_purpose::STANDARD.encode(bytes), &o).await {
+        let added = match bytes {
+            Some(b) => self.rpc.add_file(metalink, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
+            None => self.rpc.add_uri(&[f.url.clone()], &o).await,
+        };
+        match added {
             Err(CallError::Rejected(e)) => {
                 self.programs.book().refuse(id, part, &super::super::plain_error(&e));
                 let _ = self.programs.save();
@@ -163,7 +178,7 @@ impl Links {
     }
 
     /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
-    async fn let_in(&self, id: &str, part: usize, last: bool, first: bool) {
+    pub(super) async fn let_in(&self, id: &str, part: usize, last: bool, first: bool) {
         // What the engine holds only in its memory would be gone after a cut, while the submission says that it is there.
         if self.rpc.save_session().await.is_err() {
             return;
@@ -182,7 +197,7 @@ impl Links {
         if self.programs.save().is_err() {
             return;
         }
-        let stays = self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused);
+        let stays = self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused || p.choose && !p.names);
         for (at, r) in rows.iter().filter(|r| r.waits).enumerate() {
             if first && self.rpc.change_position(&r.id, at as i64, "POS_SET").await.is_err() {
                 return;
@@ -202,10 +217,16 @@ impl Links {
     pub(super) async fn finish_lists(&self) {
         // While one is being added it is not half way.
         let Ok(_one) = self.programs.one.try_lock() else { return };
+        self.claim_jobs();
         let open = self.programs.book().on_the_way();
         for (id, part, p) in open {
+            // While its job is there, that decides (`start_here`).
+            if self.has_job(&id, part) {
+                continue;
+            }
             self.let_in(&id, part, !p.here, false).await;
         }
+        self.name_files().await;
     }
 }
 

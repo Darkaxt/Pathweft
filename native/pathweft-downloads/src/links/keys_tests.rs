@@ -273,7 +273,7 @@ impl Service {
         let sessions = Sessions::default();
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
-        let request = Request { text: text.into(), files: Vec::new(), password, package: None, from_page: false, sites: Vec::new() };
+        let request = Request { text: text.into(), files: Vec::new(), password, ..Default::default() };
         let id = sessions.start(Arc::new(web), public, request, async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
         let session = sessions.get(&id).unwrap();
         until("the links are read", async || session.done().then_some(())).await;
@@ -282,7 +282,7 @@ impl Service {
 
     async fn add(&self, session: &Session, count: usize) -> Vec<String> {
         let ids: Vec<usize> = (0..count).collect();
-        let plan = Plan { dir: Some(self.out.clone()), subfolders: false, torbox: false, plain: false, options: Map::new(), files: HashMap::new(), start: "now".into() };
+        let plan = Plan { dir: Some(self.out.clone()), start: "now".into(), ..Default::default() };
         let added = self.links.add(session.take(&ids), plan).await;
         assert!(added.errors.is_empty(), "{:?}", added.errors);
         added.jobs

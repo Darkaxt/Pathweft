@@ -3,12 +3,23 @@
 
 use super::lists::{Hand, Part, check_list};
 use super::*;
+use crate::links::Asked;
+use crate::links::torbox::is_padding;
 use crate::resolver::text::SameFiles;
 
 /// What a submission may do beside downloading from the links' own sites (Contract 4).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Routes {
+    /// Torrents of its own, which send too.
     pub upload: bool,
+    /// The owner's TorBox account.
+    pub torbox: bool,
+}
+
+impl Routes {
+    fn through_torbox(self, f: &Found) -> bool {
+        self.torbox && f.torbox || f.kind == Kind::TorBoxOnly
+    }
 }
 
 /// A link that was taken, with the numbers of its files when it is a torrent or a link list.
@@ -67,16 +78,14 @@ impl Item {
         if self.file == 0 {
             return (Own { name: has.name.clone(), path: has.path.clone(), size: has.size, done: has.done }, false);
         }
+        if self.alone {
+            return (Own { name: String::new(), path: has.path.clone(), size: has.size, done: has.done }, false);
+        }
         match self.own(has) {
             Some(f) => (Own { name: String::new(), path: f.path.clone(), size: f.size, done: f.done }, f.size > 0 && f.done >= f.size),
             None => (Own { path: self.path.clone(), done: if has.live.state == "complete" { self.size } else { self.done }, ..Default::default() }, false),
         }
     }
-}
-
-/// The engine opens such a file once it has it: more downloads come of it.
-fn starts_more(name: &str) -> bool {
-    crate::resolver::is_metalink(name) || name.to_ascii_lowercase().ends_with(".torrent")
 }
 
 /// Why this link is not taken, if so.
@@ -86,20 +95,22 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
     match &f.kind {
         Kind::Torrent(_) | Kind::Metalink(_) if f.files.is_empty() => Some(("not_added", f.detail.clone().unwrap_or_else(|| format!("{} has no files that can be read.", name())))),
         Kind::Torrent(_) | Kind::Metalink(_) if t.files.is_empty() => Some(("nothing_chosen", format!("Choose at least one file of {}.", name()))),
-        Kind::Torrent(_) if !routes.upload => Some(("needs_upload", format!("{} is a torrent, and this program may not upload.", name()))),
+        Kind::Torrent(_) | Kind::Magnet if !routes.upload && !routes.through_torbox(f) => Some(("needs_upload", format!("{} is a torrent, and this program may not upload.", name()))),
+        Kind::TorBoxOnly if !routes.torbox => Some(("needs_torbox", format!("{} comes only through TorBox, and this program may not use it.", name()))),
         Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
         Kind::Host(_) if f.no_file || f.state == crate::resolver::State::Offline => Some(("links_gone", f.detail.clone().unwrap_or_else(|| format!("There is no file behind {}.", name())))),
-        Kind::Direct if !plain && f.name.as_deref().is_some_and(starts_more) => Some(("not_supported", format!("{} cannot be started from its address yet; hand over the file itself.", name()))),
-        Kind::Direct | Kind::Host(_) if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
-        Kind::Direct | Kind::Host(_) => None,
-        Kind::Magnet | Kind::TorBoxOnly => Some(("not_supported", format!("{} cannot be taken.", name()))),
+        // The server opens these before; one that is still a link would start unseen.
+        Kind::Direct if !plain && crate::resolver::opened::starts_more(f) => Some(("not_added", format!("{} could not be opened.", name()))),
+        Kind::Magnet if !t.files.is_empty() => Some(("not_in_list", format!("The files of {} are not known yet; ask for choose_files and pick them then.", name()))),
+        _ if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
+        _ => None,
     }
 }
 
 impl Links {
     /// PROG-15: adds the chosen links and files. All is checked before anything is written down or added; `check` ends there.
-    pub async fn submission_add(self: Arc<Self>, o: Order, takes: Vec<Take>, plan: Plan, routes: Routes, check: bool) -> Result<Value, String> {
+    pub async fn submission_add(self: Arc<Self>, o: Order, mut takes: Vec<Take>, mut plan: Plan, routes: Routes, check: bool) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
         let known = self.program_find(&o).await?;
         if let Some(k) = known.as_object().filter(|k| !k.is_empty()) {
@@ -110,6 +121,22 @@ impl Links {
         if takes.is_empty() {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
         }
+        // Without a choice all files are taken and wait for one, if that was asked for.
+        let choose = std::mem::take(&mut plan.choose);
+        let held: Vec<bool> = takes.iter_mut().map(|t| {
+            let waits = choose && t.files.is_empty() && (t.found.kind == Kind::Magnet || !t.found.files.is_empty());
+            if waits {
+                t.files = t.found.files.iter().map(|f| f.index).collect();
+            }
+            // TorBox has no files that only fill a torrent up.
+            if routes.through_torbox(&t.found) {
+                let useful: Vec<usize> = t.files.iter().copied().filter(|n| t.found.files.iter().any(|f| f.index == *n && !is_padding(&f.path))).collect();
+                if !useful.is_empty() {
+                    t.files = useful;
+                }
+            }
+            waits
+        }).collect();
         let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.engine_options().await? } else { HashMap::new() };
         if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, plan.plain, routes, &engine)) {
             return Ok(refused(why, &message));
@@ -121,8 +148,10 @@ impl Links {
         let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());
         let mut numbers = Vec::new();
         for (part, t) in takes.iter().enumerate() {
+            let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
-            parts.push(Part { source: t.source.clone(), hand: if list { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", here: true });
+            let given = (list || magnet) && !routes.through_torbox(&t.found);
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], here: true });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -149,16 +178,29 @@ impl Links {
             return Ok(refused("not_added", &format!("Pathweft could not write its files: {e}")));
         }
         let mut plain = Vec::new();
+        // Files of one link that share its number.
+        let mut rows: HashMap<usize, usize> = HashMap::new();
+        plan.torbox = routes.torbox;
         for (part, t) in takes.into_iter().enumerate() {
-            if matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_)) {
+            let through = routes.through_torbox(&t.found);
+            if !through && matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_) | Kind::Magnet) {
                 let dir = self.place(&plan, &settings, &t.found);
-                self.give_list(&id, part, &t.found, &t.files, &dir, &plan, routes.upload).await;
-            } else {
-                plain.push((numbers[part], Some(t.found)));
+                self.give_list(&id, part, &t.found, &t.files, &dir, &Plan { choose: held[part], ..plan.clone() }, routes.upload).await;
+                continue;
             }
+            let number = numbers[part];
+            if through {
+                rows.insert(number, t.files.len().max(1));
+                plan.asked.insert(number, Asked { mark: super::lists::mark(&id, part), upload: routes.upload, choose: held[part] });
+                plan.files.insert(number, t.files);
+            }
+            plain.push((number, Some(t.found)));
         }
         let added = if plain.is_empty() { Default::default() } else { self.add(plain, plan).await };
-        self.program_added(&id, &added.ids, &added.errors);
+        let each = |n: usize| (0..rows.get(&n).copied().unwrap_or(1)).map(move |k| n.saturating_add(k));
+        let ids: Vec<_> = added.ids.iter().flat_map(|(n, id)| each(*n).map(move |n| (n, id.clone()))).collect();
+        let errors: Vec<_> = added.errors.iter().flat_map(|(n, e, u)| each(*n).map(move |n| (n, e.clone(), *u))).collect();
+        self.program_added(&id, &ids, &errors);
         self.after_change(&id).await
     }
 

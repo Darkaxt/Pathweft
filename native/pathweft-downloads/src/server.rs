@@ -4,7 +4,7 @@
 use crate::links::{Links, Order, Plan, Routes, Take, separate};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
-use crate::resolver::{Request, Sessions};
+use crate::resolver::{Request, Session, Sessions, opened};
 use crate::settings::Settings;
 use crate::testing::OVERRIDES;
 use axum::extract::{DefaultBodyLimit, State};
@@ -66,33 +66,34 @@ impl Api {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn resolve(&self, mut request: Request) -> Result<String, String> {
+    /// `account`: TorBox may be asked what it has of these links.
+    fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
-        self.sessions.start(web, public, request, async move { scoped.scope().await }, move |hashes| async move { links.cached(hashes).await })
+        self.sessions.start(web, public, request, async move { scoped.scope().await }, move |hashes| async move { if account { links.cached(hashes).await } else { Default::default() } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
     async fn program(&self, method: &str, p: &Value) -> Result<Value, String> {
         let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
         match method {
-            "pathweft.programFind" => self.links.program_find(&order(p)?).await,
+            "pathweft.programFind" => self.links.program_find(&order(p, false)?).await,
             "pathweft.programAdd" => {
                 let id = text("id").unwrap_or_default();
                 let session = self.sessions.get(&id).filter(|s| s.done()).ok_or("This list is no longer kept; send the request again")?;
                 let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p)?);
+                let (links, order) = (session.take(&chosen).into_iter().map(|(_, f)| f).collect(), order(p, true)?);
                 // In a task of its own: a caller that goes away must not leave it half added.
                 let r = tokio::spawn(Arc::clone(&self.links).program_add(order, links)).await.map_err(|e| e.to_string())?;
                 self.sessions.cancel(&id);
                 r
             }
             "pathweft.submissionAdd" => {
-                let order = order(p)?;
+                let order = order(p, false)?;
                 // PROG-03: a repeat is answered also when its list of links is long gone.
                 let known = self.links.program_find(&order).await?;
                 if known.as_object().is_some_and(|k| !k.is_empty()) {
@@ -111,6 +112,12 @@ impl Api {
                     let files = t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect();
                     takes.push(Take { source: source.into(), found, files });
                 }
+                let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
+                if p["torrents"] == "start" {
+                    if let Err(message) = self.open_lists(&session, &mut takes, choose, torbox).await {
+                        return Ok(json!({ "refused": "not_added", "message": message }));
+                    }
+                }
                 let options = p["options"].as_object().cloned().unwrap_or_default();
                 if options.contains_key("out") && (takes.len() != 1 || !takes[0].files.is_empty()) {
                     return Ok(json!({ "refused": "bad_option", "message": "A name can only be given to a single file." }));
@@ -118,8 +125,8 @@ impl Api {
                 if let Some((k, why)) = crate::options::check_options(&options, "download").into_iter().next() {
                     return Ok(json!({ "refused": "bad_option", "message": format!("{k}: {why}") }));
                 }
-                let plan = Plan { dir: Some(order.folder.clone()), subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
-                let routes = Routes { upload: p["upload"] == true };
+                let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
+                let routes = Routes { upload: p["upload"] == true, torbox };
                 // In a task of its own: a caller that goes away must not leave it half added.
                 let check = p["check"] == true;
                 let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, check)).await.map_err(|e| e.to_string())??;
@@ -127,6 +134,10 @@ impl Api {
                     self.sessions.cancel(&id);
                 }
                 Ok(r)
+            }
+            "pathweft.programTake" => {
+                let takes: Vec<(String, Vec<usize>)> = p["take"].as_array().into_iter().flatten().map(|t| (t["source"].as_str().unwrap_or("").to_string(), t["files"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect())).collect();
+                self.links.program_take(&text("submission").ok_or("Missing submission")?, &takes).await
             }
             "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
                 Some(id) => self.links.program_status(&id).await,
@@ -137,6 +148,27 @@ impl Api {
                 self.links.program_change(&text("submission").ok_or("Missing submission")?, &text("action").unwrap_or_default(), &files).await
             }
         }
+    }
+
+    /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
+    /// is added. All of them are taken when none was named; `choose` leaves them for later.
+    async fn open_lists(&self, session: &Session, takes: &mut [Take], choose: bool, torbox: bool) -> Result<(), String> {
+        for t in takes.iter_mut().filter(|t| opened::starts_more(&t.found)) {
+            t.found = match session.opened(&t.source) {
+                Some(f) => f,
+                None => {
+                    let (engine, scope) = (self.links.engine_options().await?, self.links.scope().await);
+                    let f = opened::open(&self.links.web(), t.found.clone(), &engine, scope.torrents).await?;
+                    session.keep_opened(&t.source, f.clone());
+                    f
+                }
+            };
+            t.found.torbox &= torbox;
+            if t.files.is_empty() && !choose {
+                t.files = t.found.files.iter().map(|f| f.index).collect();
+            }
+        }
+        Ok(())
     }
 
     async fn call(&self, method: &str, p: &Value) -> Result<Value, String> {
@@ -159,7 +191,7 @@ impl Api {
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
                 }
-                Ok(json!({ "id": self.resolve(request)? }))
+                Ok(json!({ "id": self.resolve(request, p["torbox"] != false)? }))
             }
             "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
             "pathweft.resolveCancel" => {
@@ -198,7 +230,7 @@ impl Api {
                     }
                 }
                 let start = text("start").unwrap_or_else(|| "now".to_string());
-                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain"), options, files, start };
+                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain"), options, files, start, ..Default::default() };
                 if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
                     return Err("The folder must be a full path".into());
                 }
@@ -250,7 +282,7 @@ impl Api {
                 let gid = text("gid").ok_or("Missing gid")?;
                 Ok(json!({ "started": self.links.force_start(&gid).await? }))
             }
-            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
+            "pathweft.programFind" | "pathweft.programAdd" | "pathweft.submissionAdd" | "pathweft.programTake" | "pathweft.programStatus" | "pathweft.programChange" => self.program(method, p).await,
             "pathweft.captchas" => Ok(self.links.captchas()),
             "pathweft.captchaAnswer" => {
                 let id = text("id").ok_or("Missing CAPTCHA id")?;
@@ -293,10 +325,11 @@ impl Api {
 const UNKNOWN: &str = "Unknown method";
 
 /// Who submits what (docs/DOWNLOADS-PROGRAMS.md).
-fn order(p: &Value) -> Result<Order, String> {
+/// `folder`: it must name one; without it the download folder and its folders by type decide.
+fn order(p: &Value, folder: bool) -> Result<Order, String> {
     let text = |name: &str| p[name].as_str().unwrap_or("").trim().to_string();
     let o = Order { program: text("program"), name: text("name"), key: text("key"), fingerprint: text("fingerprint"), folder: PathBuf::from(text("folder")) };
-    if o.name.is_empty() || o.key.is_empty() || o.fingerprint.is_empty() || !o.folder.is_absolute() {
+    if o.name.is_empty() || o.key.is_empty() || o.fingerprint.is_empty() || !o.folder.is_absolute() && (folder || !o.folder.as_os_str().is_empty()) {
         return Err("A submission needs a name, a key and a full folder path".into());
     }
     Ok(o)
@@ -381,7 +414,7 @@ async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) 
     let source = field("source").and_then(|s| url::Url::parse(s).ok()).and_then(|u| u.host_str().map(str::to_string));
     let package = field("package").map(str::to_string);
     let request = Request { text, package: package.clone(), from_page: true, ..Default::default() };
-    match api.resolve(request) {
+    match api.resolve(request, true) {
         Ok(id) => {
             api.waiting().push((id, package.or(source)));
             crate::win::signal_event(&api.event);

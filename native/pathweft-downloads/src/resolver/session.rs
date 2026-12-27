@@ -23,6 +23,8 @@ pub(super) struct Progress {
     pub(super) notes: Vec<String>,
     /// Of each found link, once all are there.
     sources: Vec<String>,
+    /// By source: linked torrents and link lists that were opened to be started.
+    opened: HashMap<String, Found>,
 }
 
 pub struct Session {
@@ -49,6 +51,14 @@ impl Session {
     pub fn by_source(&self, source: &str) -> Option<Found> {
         let p = self.progress();
         p.found.get(p.sources.iter().position(|s| s == source)?).cloned()
+    }
+
+    pub fn opened(&self, source: &str) -> Option<Found> {
+        self.progress().opened.get(source).cloned()
+    }
+
+    pub fn keep_opened(&self, source: &str, f: Found) {
+        self.progress().opened.insert(source.into(), f);
     }
 
     pub fn status(&self) -> Value {

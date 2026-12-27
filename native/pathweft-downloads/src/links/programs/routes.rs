@@ -1,0 +1,463 @@
+//! Which way a torrent or a magnet of a submission goes (docs/DOWNLOADS-PARITY.md, Contract 3 and 4): through TorBox it is a job, and what
+//! becomes of the job is written down with it. When TorBox cannot be reached it starts here only if the submission may do that.
+
+use super::lists::{Hand, Part};
+use super::*;
+use crate::links::torbox::chosen_numbers;
+use crate::links::{Asked, Job, Parted, Work};
+
+/// How a job stands with the submission it belongs to.
+pub(in crate::links) enum Stands {
+    /// It is being written down this moment.
+    Wait,
+    Own,
+    /// It was on its way into the engine when something came between.
+    Here,
+    /// The submission has the engine's download in its place already, or no longer wants it.
+    Gone,
+}
+
+fn whose(mark: &str) -> Option<(&str, usize)> {
+    let (id, part) = mark.rsplit_once(':')?;
+    Some((id, part.parse().ok()?))
+}
+
+impl Book {
+    fn marked(&mut self, mark: &str) -> Option<(&mut Part, Vec<&mut Item>)> {
+        let (id, part) = whose(mark)?;
+        self.part(id, part)
+    }
+
+    fn stands(&mut self, mark: &str, job: &str) -> Stands {
+        if self.adding.is_some() {
+            return Stands::Wait;
+        }
+        let Some((p, items)) = self.marked(mark) else { return Stands::Own };
+        if p.hand == Hand::Asked {
+            return Stands::Here;
+        }
+        let mine = |i: &&mut Item| i.id == job && matches!(i.state, State::Open | State::Failed) || i.id.is_empty() && i.state == State::Uncertain;
+        if items.iter().any(mine) { Stands::Own } else { Stands::Gone }
+    }
+
+    /// A cut between the job and its number in the submission: the job names the submission itself. True when something changed.
+    fn claim(&mut self, mark: &str, job: &str) -> bool {
+        let Some((_, items)) = self.marked(mark) else { return false };
+        let lost: Vec<_> = items.into_iter().filter(|i| i.id.is_empty() && i.state == State::Uncertain).collect();
+        let any = !lost.is_empty();
+        for i in lost {
+            (i.id, i.state) = (job.into(), State::Open);
+            i.error.clear();
+        }
+        any
+    }
+
+    /// A job of TorBox became one download for each of its files.
+    pub(super) fn parted(&mut self, p: &Parted) {
+        let several = p.files.len() > 1 || p.choose;
+        for s in &mut self.submissions {
+            let Some(first) = s.items.iter().position(|i| i.id == p.from && matches!(i.state, State::Open | State::Failed)) else { continue };
+            if s.items[first].file > 0 {
+                for i in s.items.iter_mut().filter(|i| i.id == p.from) {
+                    match p.files.iter().find(|f| f.wanted == i.name) {
+                        Some(f) => (i.id, i.state, i.size, i.alone) = (f.id.clone(), State::Open, f.size, true),
+                        None => (i.state, i.error) = (State::Failed, "TorBox does not have this file".into()),
+                    }
+                }
+                continue;
+            }
+            // Its files were not known before: the first takes the row that is there, the others follow at the end.
+            let one = s.items[first].clone();
+            for (n, f) in p.files.iter().enumerate() {
+                let i = Item { id: f.id.clone(), name: f.shown.clone(), size: f.size, state: State::Open, error: String::new(), file: if several { n + 1 } else { 0 }, alone: several, missing: None, ..one.clone() };
+                if n == 0 { s.items[first] = i } else { s.items.push(i) }
+            }
+            if let Some(part) = s.parts.get_mut(one.part) {
+                part.names = false;
+            }
+        }
+    }
+
+    /// The files of a magnet are known: each gets a row of its own.
+    fn name(&mut self, id: &str, part: usize, files: &[(usize, String, u64)]) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(first) = s.items.iter().position(|i| i.part == part) else { return };
+        let one = s.items[first].clone();
+        for (at, (number, name, size)) in files.iter().enumerate() {
+            let i = Item { name: name.clone(), size: *size, file: *number, path: String::new(), done: 0, ..one.clone() };
+            if at == 0 { s.items[first] = i } else { s.items.push(i) }
+        }
+        if let Some(p) = s.parts.get_mut(part) {
+            p.names = false;
+        }
+    }
+
+    /// The links whose files are not known yet, with the download that finds them.
+    fn unnamed(&self) -> Vec<(String, usize, String)> {
+        let of = |s: &Submission, n: usize| s.items.iter().find(|i| i.part == n && i.state == State::Open && !i.id.is_empty() && !i.id.starts_with("job-")).map(|i| (s.id.clone(), n, i.id.clone()));
+        self.submissions.iter().flat_map(|s| s.parts.iter().enumerate().filter(|(_, p)| p.names && p.hand == Hand::Done).filter_map(move |(n, _)| of(s, n))).collect()
+    }
+}
+
+/// The files a torrent's row names, by their place inside the torrent; none while its description is not there.
+fn named(d: &Value) -> Vec<(usize, String, u64)> {
+    let total: u64 = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
+    if total == 0 {
+        return Vec::new();
+    }
+    let dir = PathBuf::from(d["dir"].as_str().unwrap_or(""));
+    let root = d["bittorrent"]["info"]["name"].as_str().unwrap_or("");
+    full::inside(d).into_iter().map(|f| {
+        let path = Path::new(&f.path);
+        let inside = path.strip_prefix(&dir).unwrap_or(path);
+        // A torrent of one file is that file; one of several has a folder of its name.
+        let inside = inside.strip_prefix(root).ok().filter(|p| !p.as_os_str().is_empty()).unwrap_or(inside);
+        (f.index, inside.to_string_lossy().replace('\\', "/"), f.size)
+    }).collect()
+}
+
+impl Links {
+    pub(in crate::links) fn stands(&self, a: &Asked, job: &str) -> Stands {
+        self.programs.book().stands(&a.mark, job)
+    }
+
+    /// Jobs whose number a cut kept out of the submission.
+    pub(in crate::links) fn claim_jobs(&self) {
+        let s = self.store();
+        let mut b = self.programs.book();
+        let mut changed = false;
+        for j in &s.jobs {
+            if let Some(a) = &j.asked {
+                changed |= b.claim(&a.mark, &j.id);
+            }
+        }
+        drop(b);
+        if changed {
+            let _ = self.programs.save();
+        }
+    }
+
+    pub(super) fn has_job(&self, id: &str, part: usize) -> bool {
+        let mark = lists::mark(id, part);
+        self.store().jobs.iter().any(|j| j.asked.as_ref().is_some_and(|a| a.mark == mark))
+    }
+
+    /// PROG-15: a magnet's files get their rows as soon as the engine has its description.
+    pub(super) async fn name_files(&self) {
+        let open = self.programs.book().unnamed();
+        if open.is_empty() {
+            return;
+        }
+        let Ok(all) = self.everything().await else { return };
+        let mut changed = false;
+        for (id, part, gid) in open {
+            let files = all.iter().find(|d| d["gid"] == gid.as_str()).map(named).unwrap_or_default();
+            if !files.is_empty() {
+                self.programs.book().name(&id, part, &files);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.programs.save();
+        }
+    }
+
+    /// TorBox cannot be reached and the submission may start torrents here: the job goes into the engine as its own torrents do, held and
+    /// marked first, with its limits and the files that were chosen. The job is taken off the list when that is written down.
+    pub(in crate::links) async fn start_here(&self, job: &Job, a: &Asked) {
+        let Some((id, part)) = whose(&a.mark) else { return };
+        let mut f = Found::default();
+        let mut numbers = Vec::new();
+        match &job.work {
+            Work::Magnet { link } => (f.kind, f.url) = (Kind::Magnet, link.clone()),
+            Work::Torrent { path } => {
+                let Ok(bytes) = std::fs::read(path) else {
+                    self.edit(&job.id, |j| j.fail("The kept torrent file is gone"));
+                    return;
+                };
+                let Some(chosen) = chosen_numbers(job, &bytes) else {
+                    self.edit(&job.id, |j| j.fail("A chosen file is not in the torrent"));
+                    return;
+                };
+                numbers = chosen;
+                f.kind = Kind::Torrent(bytes);
+            }
+            _ => return,
+        }
+        let mark = lists::mark(id, part);
+        let there = {
+            let Ok(all) = self.everything().await else { return };
+            all.iter().any(|d| d["pathweftMark"].as_str() == Some(&mark))
+        };
+        let given = {
+            let mut b = self.programs.book();
+            let Some((p, items)) = b.marked(&a.mark) else { return };
+            // This run gave it already and waits for it to show.
+            let given = p.hand == Hand::Asked && p.here;
+            (p.hand, p.here, p.paused) = (Hand::Asked, true, job.paused);
+            p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
+            given
+        };
+        if self.programs.save().is_err() {
+            return;
+        }
+        if there || given {
+            self.let_in(id, part, false, job.start == "next").await;
+        } else {
+            let plan = Plan { plain: job.plain, options: job.options.clone(), start: job.start.clone(), choose: a.choose, ..Default::default() };
+            self.give_list(id, part, &f, &numbers, &job.dir, &plan, true).await;
+        }
+        let (hand, refused) = {
+            let mut b = self.programs.book();
+            let Some((p, items)) = b.marked(&a.mark) else { return };
+            (p.hand, items.iter().find(|i| i.id == job.id && i.state == State::Failed).map(|i| i.error.clone()))
+        };
+        if let Some(error) = refused {
+            self.edit(&job.id, |j| j.fail(error));
+        } else if hand != Hand::Asked {
+            self.drop_job(job);
+        }
+        let _ = self.save();
+    }
+
+    /// What was done to it is written down elsewhere; its kept torrent file goes too.
+    pub(in crate::links) fn drop_job(&self, job: &Job) {
+        self.store().jobs.retain(|j| j.id != job.id);
+        if let Work::Torrent { path } = &job.work {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// PROG-15, PROG-19: which files of a link are fetched, by its source and the numbers inside it. All is checked before anything changes.
+    pub async fn program_take(&self, id: &str, takes: &[(String, Vec<usize>)]) -> Result<Value, String> {
+        let _one = self.programs.one.lock().await;
+        self.look_at(Some(id), true).await?;
+        let Some(s) = self.programs.book().submissions.iter().find(|s| s.id == id).cloned() else {
+            return Ok(refused("unknown_submission", "Pathweft has no such submission."));
+        };
+        let mut all = Vec::new();
+        for (source, files) in takes {
+            let Some(part) = s.parts.iter().position(|p| p.source == *source) else { return Ok(refused("not_in_list", "The submission has no link of that source.")) };
+            if files.is_empty() {
+                return Ok(refused("nothing_chosen", "Choose at least one file."));
+            }
+            if s.parts[part].names || s.parts[part].hand != Hand::Done {
+                return Ok(refused("not_ready", "Its files are not known yet; ask for the state again."));
+            }
+            let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part).collect();
+            // One torrent in the engine has all of its files, also those that were not taken before.
+            let whole = items.first().filter(|f| f.file > 0 && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
+            let there = match &whole {
+                Some(gid) => named(&self.rpc.tell_status(gid).await?),
+                None => items.iter().filter(|i| i.file > 0 && !matches!(i.state, State::Cancelled)).map(|i| (i.file, i.name.clone(), i.size)).collect(),
+            };
+            if let Some(n) = files.iter().find(|n| there.iter().all(|(number, ..)| number != *n)) {
+                return Ok(refused("not_in_list", &format!("There is no file {n} to choose.")));
+            }
+            all.push((part, files, whole, there));
+        }
+        let mut errors = Vec::new();
+        for (part, files, whole, there) in all {
+            // One that was to be added paused stays so until it is resumed.
+            let held = s.parts[part].choose && !s.parts[part].paused;
+            let done = match &whole {
+                Some(gid) => self.choose_inside(gid, files).await,
+                None => self.choose_among(&s, part, files, held).await,
+            };
+            if let Err(message) = done {
+                errors.push(json!({ "source": s.parts[part].source, "message": message }));
+                continue;
+            }
+            self.programs.book().chosen(id, part, files, whole.is_some().then_some(there.as_slice()));
+            if self.programs.save().is_err() {
+                errors.push(json!({ "source": s.parts[part].source, "message": "Pathweft could not write its files" }));
+                continue;
+            }
+            if let Some(gid) = whole.filter(|_| held) {
+                if self.rpc.tell_status(&gid).await.is_ok_and(|d| d["status"] == "paused") {
+                    if let Err(message) = self.engine_does("aria2.unpause", &gid).await {
+                        errors.push(json!({ "source": s.parts[part].source, "message": message }));
+                    }
+                }
+            }
+        }
+        let _ = self.rpc.save_session().await;
+        let mut now = self.after_change(id).await?;
+        now["errors"] = json!(errors);
+        Ok(now)
+    }
+
+    async fn choose_inside(&self, gid: &str, files: &[usize]) -> Result<(), String> {
+        let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        self.change_held(gid, json!({ "select-file": list })).await
+    }
+
+    /// Each file is a download of its own, or all are one job of TorBox that has not become its files yet.
+    async fn choose_among(&self, s: &Submission, part: usize, files: &[usize], held: bool) -> Result<(), String> {
+        let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part && !i.id.is_empty() && matches!(i.state, State::Open | State::Failed)).collect();
+        let (wanted, left): (Vec<&Item>, Vec<&Item>) = items.into_iter().partition(|i| files.contains(&i.file));
+        if let Some(job) = wanted.first().filter(|w| w.id.starts_with("job-") && !w.alone) {
+            let names: Vec<String> = wanted.iter().map(|i| i.name.clone()).collect();
+            let mut store = self.store();
+            let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) else { return Err("Its files are being taken over this moment; try again".into()) };
+            j.selected_paths = names;
+            if let Some(a) = &mut j.asked {
+                a.choose = false;
+            }
+            drop(store);
+            return self.save();
+        }
+        for i in left {
+            let shared = wanted.iter().any(|w| w.id == i.id);
+            self.cancel_file(i, shared).await?;
+        }
+        if held {
+            for i in wanted {
+                self.pause_one(&i.id, false).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Book {
+    /// It runs because the program said so: a choice made later does not find it paused on purpose.
+    pub(super) fn resumed(&mut self, id: &str, at: usize) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(part) = s.items.get(at).map(|i| i.part) else { return };
+        if let Some(p) = s.parts.get_mut(part) {
+            p.paused = false;
+        }
+    }
+
+    /// Writes a choice down. `there`: the files of the torrent, when ones can be taken that were not in the submission before.
+    fn chosen(&mut self, id: &str, part: usize, files: &[usize], there: Option<&[(usize, String, u64)]>) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(one) = s.items.iter().find(|i| i.part == part).cloned() else { return };
+        for i in s.items.iter_mut().filter(|i| i.part == part) {
+            if !files.contains(&i.file) {
+                if i.state != State::Complete {
+                    (i.state, i.error) = (State::Cancelled, "Not chosen".into());
+                }
+            } else if there.is_some() && i.state == State::Cancelled {
+                (i.state, i.missing) = (State::Open, None);
+                i.error.clear();
+            }
+        }
+        for (number, name, size) in there.into_iter().flatten().filter(|(n, ..)| files.contains(n)) {
+            if s.items.iter().all(|i| i.part != part || i.file != *number) {
+                s.items.push(Item { name: name.clone(), size: *size, file: *number, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() });
+            }
+        }
+        if let Some(p) = s.parts.get_mut(part) {
+            p.choose = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::replacement::tests::{mock_rpc, test_links};
+    use super::*;
+    use crate::links::PartedFile;
+    use crate::torbox::TorBoxError;
+
+    fn item(file: usize, name: &str) -> Item {
+        Item { file, name: name.into(), size: 4, ..Item::of(&Found::default()) }
+    }
+
+    /// A submission of one link with these files, whose number in the list is still open.
+    fn book(items: Vec<Item>, part: Part) -> Book {
+        let mut b = Book::default();
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: "D:/Out".into() };
+        b.begin_with(o, items, vec![part]);
+        b.submissions[0].id = "sub-x".into();
+        b.adding = None;
+        b
+    }
+
+    fn file(id: &str, wanted: &str, shown: &str) -> PartedFile {
+        PartedFile { id: id.into(), wanted: wanted.into(), shown: shown.into(), size: 9 }
+    }
+
+    fn rows(b: &Book) -> Vec<(&str, &str, usize, State)> {
+        b.submissions[0].items.iter().map(|i| (i.id.as_str(), i.name.as_str(), i.file, i.state)).collect()
+    }
+
+    #[test]
+    fn a_cut_leaves_a_job_with_its_submission() {
+        let mut b = book(vec![item(0, "m")], Part { names: true, ..Default::default() });
+        assert!(matches!(b.stands("sub-x:0", "job-1"), Stands::Own));
+        assert!(b.claim("sub-x:0", "job-1") && !b.claim("sub-x:0", "job-1"));
+        assert_eq!(rows(&b), [("job-1", "m", 0, State::Open)]);
+        assert!(matches!(b.stands("sub-x:0", "job-1"), Stands::Own) && matches!(b.stands("sub-x:0", "job-2"), Stands::Gone));
+        b.submissions[0].parts[0].hand = Hand::Asked;
+        assert!(matches!(b.stands("sub-x:0", "job-1"), Stands::Here));
+        b.adding = Some("sub-y".into());
+        assert!(matches!(b.stands("sub-x:0", "job-1"), Stands::Wait));
+    }
+
+    #[test]
+    fn a_job_becomes_its_files() {
+        // The files were not known: each gets a row, once.
+        let mut b = book(vec![item(0, "m")], Part { names: true, choose: true, ..Default::default() });
+        b.claim("sub-x:0", "job-1");
+        let p = Parted { from: "job-1".into(), choose: true, files: vec![file("job-a", "", "a.bin"), file("job-b", "", "sub/b.bin")] };
+        b.parted(&p);
+        b.parted(&p);
+        assert_eq!(rows(&b), [("job-a", "a.bin", 1, State::Open), ("job-b", "sub/b.bin", 2, State::Open)]);
+        assert!(b.submissions[0].waits_for_choice(&b.submissions[0].items[0]));
+
+        // Chosen ones keep their numbers.
+        let mut b = book(vec![item(2, "x.bin"), item(5, "sub/y.bin")], Part::default());
+        b.claim("sub-x:0", "job-1");
+        b.parted(&Parted { from: "job-1".into(), choose: false, files: vec![file("job-y", "sub/y.bin", "y.bin")] });
+        assert_eq!(rows(&b), [("job-1", "x.bin", 2, State::Failed), ("job-y", "sub/y.bin", 5, State::Open)]);
+    }
+
+    #[test]
+    fn a_magnet_tells_its_files_when_it_knows_them() {
+        let row = |total: &str| json!({ "gid": "g", "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": total, "bittorrent": { "info": { "name": "Set" } },
+            "files": [{ "index": "1", "path": "D:/Out/Set/a.bin", "length": "4" }, { "index": "2", "path": "D:/Out/Set/sub/b.bin", "length": "5" }] });
+        assert!(named(&row("0")).is_empty());
+        let files = named(&row("9"));
+        assert_eq!(files, [(1, "a.bin".to_string(), 4), (2, "sub/b.bin".to_string(), 5)]);
+        let mut b = book(vec![item(0, "m")], Part { names: true, choose: true, ..Default::default() });
+        b.claim("sub-x:0", "g");
+        assert_eq!(b.unnamed(), [("sub-x".to_string(), 0, "g".to_string())]);
+        b.name("sub-x", 0, &files);
+        assert!(b.unnamed().is_empty());
+        b.chosen("sub-x", 0, &[2], Some(&files));
+        assert_eq!(rows(&b), [("g", "a.bin", 1, State::Cancelled), ("g", "sub/b.bin", 2, State::Open)]);
+        // Another choice brings the first one back.
+        b.chosen("sub-x", 0, &[1, 2], Some(&files));
+        assert!(b.submissions[0].items.iter().all(|i| i.state == State::Open) && !b.submissions[0].parts[0].choose);
+    }
+
+    #[tokio::test]
+    async fn without_the_right_to_upload_it_waits_for_torbox() {
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let noted = Arc::clone(&said);
+        let (l, dir) = test_links(mock_rpc(move |method, _| {
+            noted.lock().unwrap().push(method.to_string());
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "result": if method.starts_with("aria2.tell") { json!([]) } else { json!("g") } })
+        }).await);
+        let mut f = Found::default();
+        (f.kind, f.url) = (Kind::Magnet, "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
+        f.torbox = true;
+        let o = Order { program: "p1".into(), name: "Example".into(), key: "k".into(), fingerprint: "f".into(), folder: dir.clone() };
+        let plan = Plan { dir: Some(dir.clone()), start: "now".into(), ..Default::default() };
+        let take = || vec![Take { source: "s".into(), found: f.clone(), files: Vec::new() }];
+        let none = l.clone().submission_add(o.clone(), take(), plan.clone(), Routes::default(), false).await.unwrap();
+        assert_eq!(none["refused"], "needs_upload");
+        let r = l.clone().submission_add(o, take(), plan, Routes { torbox: true, ..Default::default() }, false).await.unwrap();
+        assert_eq!((&r["submission"]["state"], &r["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
+        let mut job = l.store().jobs[0].clone();
+        assert!(job.asked.as_ref().is_some_and(|a| !a.upload));
+        job.tries = 1;
+        l.not_sent(&job, TorBoxError { unreachable: true, retry: None, message: "TorBox does not answer".into() }).await;
+        assert!(l.store().jobs[0].after > now() && l.store().jobs[0].note.starts_with("Waiting for TorBox"));
+        assert!(said.lock().unwrap().iter().all(|m| !m.starts_with("aria2.add")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

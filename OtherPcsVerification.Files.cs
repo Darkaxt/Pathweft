@@ -393,15 +393,17 @@ public partial class MainWindow
 
         // Existing choice is never changed silently.
         string settings2 = Path.Combine(work, "s2");
+        // A program that mounts a drive takes a free letter from the end.
+        const string missing = @"A:\Missing\Pathweft";
         Directory.CreateDirectory(settings2);
-        File.WriteAllText(Path.Combine(settings2, "data-root.txt"), @"Z:\Missing\Pathweft");
+        File.WriteAllText(Path.Combine(settings2, "data-root.txt"), missing);
         bool threw = false;
         try
         {
             StartupStorage.SelectAndProvisionBulk(settings2, @"C:\", Path.Combine(work, "sysfallback"), "S-1-5-21-test", drives, _ => true);
         }
         catch (IOException) { threw = true; }
-        check(threw && File.ReadAllText(Path.Combine(settings2, "data-root.txt")).Trim() == @"Z:\Missing\Pathweft",
+        check(threw && File.ReadAllText(Path.Combine(settings2, "data-root.txt")).Trim() == missing,
             "PC-06: existing data-root.txt is never changed silently");
 
         // User-picked folder on Windows system drive is rejected and asked again until a data drive folder is chosen.

@@ -118,6 +118,34 @@ enum Step {
     Failed,
 }
 
+/// What a submission of another program wants of a job that goes through TorBox (docs/DOWNLOADS-PARITY.md, Contract 3 and 4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    /// The submission and the number of its link.
+    mark: String,
+    /// It may start here as an ordinary torrent when TorBox cannot be reached.
+    upload: bool,
+    /// Its files wait until they are chosen.
+    choose: bool,
+}
+
+/// A job of a submission that became one download per file: written down with the jobs until programs.json has it too.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Parted {
+    from: String,
+    choose: bool,
+    files: Vec<PartedFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PartedFile {
+    id: String,
+    /// The chosen path it stands for; empty when all were taken.
+    wanted: String,
+    shown: String,
+    size: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Job {
     id: String,
@@ -199,6 +227,9 @@ struct Job {
     /// It goes on with another of them, which may be asked for a fresh link of its own.
     #[serde(default)]
     turned: bool,
+    /// Of a submission that sent it through TorBox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<Asked>,
     /// Never written: after a restart the share asks for it again.
     #[serde(skip)]
     password: Option<String>,
@@ -274,6 +305,8 @@ struct Store {
     /// New ids of programs' files, written down with the change itself until programs.json has them too (#489).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     renamed: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parted: Vec<Parted>,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
@@ -352,6 +385,7 @@ impl Links {
             let _ = links.save();
         }
         links.follow_renamed();
+        links.claim_jobs();
         links.share_owned();
         Ok(Arc::new(links))
     }
@@ -712,7 +746,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));

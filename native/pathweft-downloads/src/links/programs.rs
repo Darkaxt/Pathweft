@@ -2,7 +2,7 @@
 //! A file is recorded as uncertain before it is added and gets its id afterwards, so a crash in between never adds it twice
 //! (PROG-03, PROG-06). Its id changes when its link is renewed; every part that adds a download again says so through `moved`.
 
-use super::{Links, Plan, Step, Store, now};
+use super::{Links, Plan, Source, Step, Store, now};
 use crate::modules::write_json_atomic;
 use crate::resolver::{Found, Kind, LinkFile};
 use crate::rpc_client::CallError;
@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 mod full;
 mod lists;
+mod routes;
 pub use full::{Routes, Take};
+pub(super) use routes::Stands;
 
 const KEPT: usize = 1000;
 /// How long a file must be in no list before it counts as finished or removed: the engine moves one between its lists
@@ -59,6 +61,9 @@ struct Item {
     /// Where a file of a link list goes: a torrent in it numbers its files in its own way.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place: String,
+    /// A file of a torrent that is a download of its own, as TorBox gives them.
+    #[serde(default, skip_serializing_if = "no")]
+    alone: bool,
     /// Since when it is in no list.
     #[serde(skip)]
     missing: Option<Instant>,
@@ -83,6 +88,16 @@ struct Submission {
 
 fn none(n: &usize) -> bool {
     *n == 0
+}
+
+fn no(b: &bool) -> bool {
+    !*b
+}
+
+impl Submission {
+    fn waits_for_choice(&self, i: &Item) -> bool {
+        self.parts.get(i.part).is_some_and(|p| p.choose && !p.names)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -114,6 +129,8 @@ struct Live {
     note: String,
     /// When a waiting file is tried again by itself (Unix seconds), 0 when that is not set.
     retry_at: u64,
+    /// It comes from TorBox.
+    torbox: bool,
 }
 
 pub struct Programs {
@@ -147,6 +164,7 @@ impl Item {
             part: 0,
             file: 0,
             place: String::new(),
+            alone: false,
             missing: None,
         }
     }
@@ -225,7 +243,7 @@ impl Book {
                     continue;
                 }
                 // The engine sets the space of a torrent's files aside at once: there the size alone says nothing.
-                if i.size > 0 && (i.file == 0 || i.done >= i.size) && whole(&i.path, i.size) {
+                if i.size > 0 && (i.file == 0 || i.alone || i.done >= i.size) && whole(&i.path, i.size) {
                     (i.state, i.done) = (State::Complete, i.size);
                     i.error.clear();
                     changed = true;
@@ -281,6 +299,7 @@ impl Book {
                 State::Complete => "complete",
                 State::Cancelled => "cancelled",
                 State::Failed => "failed",
+                State::Open if live.is_some_and(|l| l.state == "paused") && s.waits_for_choice(i) => "choose_files",
                 State::Open => live.map_or("waiting", |l| l.state),
             };
             states.push(state);
@@ -291,10 +310,11 @@ impl Book {
             if let Some(p) = s.parts.get(i.part) {
                 told["source"] = json!(p.source);
                 told["file"] = json!((i.file > 0).then_some(i.file));
+                told["torbox"] = json!(live.map(|l| l.torbox));
             }
             told
         }).collect();
-        let state = ["uncertain", "needs_owner", "downloading", "waiting", "paused", "failed", "cancelled"].into_iter().find(|w| states.contains(w)).unwrap_or("complete");
+        let state = ["uncertain", "needs_owner", "choose_files", "downloading", "waiting", "paused", "failed", "cancelled"].into_iter().find(|w| states.contains(w)).unwrap_or("complete");
         json!({ "id": s.id, "key": s.key, "program": s.program, "name": s.name, "folder": s.folder, "created": s.created, "state": state, "files": files })
     }
 }
@@ -397,6 +417,20 @@ impl Links {
         Ok(())
     }
 
+    /// A job of TorBox becomes one download for each file, by the same rule: written down with the jobs first, then in the submission.
+    pub(super) fn part_job(&self, s: &mut Store, parted: super::Parted, change: impl FnOnce(&mut Store)) -> Result<(), String> {
+        let before = s.clone();
+        s.parted.push(parted.clone());
+        change(s);
+        if let Err(e) = self.write(s) {
+            *s = before;
+            return Err(e);
+        }
+        self.programs.book().parted(&parted);
+        self.save_renamed(s);
+        Ok(())
+    }
+
     /// The ids of a submission's files are known. Between two changes of an id, never during one: it is told of the one before, and the
     /// next one finds the file (#489).
     fn program_added(&self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
@@ -406,8 +440,9 @@ impl Links {
     }
 
     fn save_renamed(&self, s: &mut Store) {
-        if !s.renamed.is_empty() && self.programs.save().is_ok() {
+        if !(s.renamed.is_empty() && s.parted.is_empty()) && self.programs.save().is_ok() {
             s.renamed.clear();
+            s.parted.clear();
         }
     }
 
@@ -416,6 +451,9 @@ impl Links {
         let mut s = self.store();
         for (old, new) in &s.renamed {
             self.programs.book().follow(old, new);
+        }
+        for p in &s.parted {
+            self.programs.book().parted(p);
         }
         self.save_renamed(&mut s);
     }
@@ -458,12 +496,14 @@ impl Links {
                 if let Some(note) = goes_on {
                     (row.live.state, row.live.note, row.error) = ("waiting", note, String::new());
                 }
+                row.live.torbox = s.downloads.get(gid).is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
                 seen.insert(gid.to_string(), row);
             }
             for j in s.jobs.iter().filter(|j| ids.contains(&j.id)) {
                 let failed = j.step == Step::Failed;
                 let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
-                let live = Live { state, speed: 0, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
+                let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
+                let live = Live { state, speed: j.speed, torbox, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: j.done(), error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -568,7 +608,8 @@ impl Links {
     /// PROG-07: pause, resume or cancel all files of a submission or the named ones (from 1).
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
         let (lives, _) = self.look_at(Some(id), true).await?;
-        let items: Vec<Item> = self.programs.book().submissions.iter().find(|s| s.id == id).map(|s| s.items.clone()).unwrap_or_default();
+        let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
+        let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
         }
@@ -588,6 +629,7 @@ impl Links {
                 ("cancel", _) if before == Some(Ok(())) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
                 (_, State::Open | State::Failed) if before.is_some() => before.unwrap_or(Ok(())),
                 ("pause", State::Open) if state != "paused" => self.pause_one(&i.id, true).await,
+                ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err("Its files are still to be chosen".into()),
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
@@ -600,8 +642,10 @@ impl Links {
             if matches!(i.state, State::Open | State::Failed) {
                 told.entry(&i.id).or_insert_with(|| done.clone());
             }
-            if let Err(message) = done {
-                errors.push(json!({ "number": at + 1, "message": message }));
+            match done {
+                Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
+                Ok(()) => {}
+                Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
             }
         }
         let _ = self.programs.save();

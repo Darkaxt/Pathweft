@@ -4,7 +4,7 @@
 use super::engine::merge_plan_options;
 use super::mirrors::{Mirror, Mirrors};
 use super::replacement::SIZE;
-use super::{Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error};
+use super::{Asked, Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error};
 use crate::resolver::{Found, Kind, State, text};
 use crate::rpc_client::CallError;
 use base64::Engine;
@@ -26,6 +26,10 @@ pub struct Plan {
     pub files: std::collections::HashMap<usize, Vec<usize>>,
     /// "now", "next" or "paused" (DL-25, DL-26).
     pub start: String,
+    /// Of a program: a magnet waits for the choice of its files as soon as they are known.
+    pub choose: bool,
+    /// Per link number, what a submission wants of the job it becomes in TorBox.
+    pub asked: std::collections::HashMap<usize, Asked>,
 }
 
 #[derive(Debug, Default)]
@@ -211,9 +215,10 @@ impl Links {
                 (Work::File { source: Source::Host { .. } }, Some(at)) => (at, f.detail.clone().unwrap_or_default()),
                 _ => (0, String::new()),
             };
+            let asked = plan.asked.get(&index).filter(|_| !matches!(work, Work::File { .. })).cloned();
             let id = new_id();
             out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
-            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
+            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, asked, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).

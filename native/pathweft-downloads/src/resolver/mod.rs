@@ -4,6 +4,7 @@
 pub mod containers;
 pub mod ext;
 pub mod hosts;
+pub mod opened;
 mod session;
 pub mod source;
 pub mod text;
@@ -14,8 +15,6 @@ pub use self::session::{Session, Sessions};
 use self::web::{Req, Web, is_page, is_private_host};
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
-use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
-use aria2_core::request::request_group::DownloadOptions;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -483,36 +482,6 @@ pub fn is_metalink(name: &str) -> bool {
     name.ends_with(".metalink") || name.ends_with(".meta4")
 }
 
-fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
-    if let Some(files) = &m.info.files {
-        files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| LinkFile {
-                index: i + 1,
-                path: f.path.join("/"),
-                size: f.length,
-            })
-            .collect()
-    } else if let Some(files) = &m.info.v2_files {
-        files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| LinkFile {
-                index: i + 1,
-                path: f.path.join("/"),
-                size: f.length,
-            })
-            .collect()
-    } else {
-        vec![LinkFile {
-            index: 1,
-            path: m.info.name.clone(),
-            size: m.total_size(),
-        }]
-    }
-}
-
 async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: TorBoxScope, mut cancelled: watch::Receiver<bool>) {
     ext::registry().refresh_if_changed();
     let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox, sites: request.sites.clone() });
@@ -523,29 +492,10 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
         let at = root(i);
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".torrent") {
-            let f = match TorrentMeta::parse(bytes) {
-                Ok(m) => {
-                    let files = torrent_files(&m);
-                    Found { size: Some(m.total_size()), name: Some(m.info.name.clone()), state: State::Online, torbox: crawl.torbox.torrents, kind: Kind::Torrent(bytes.clone()), files, ..at.found() }
-                }
-                Err(_) => Found { name: Some(name.clone()), state: State::Offline, detail: Some("This torrent file is damaged".into()), kind: Kind::Torrent(Vec::new()), ..at.found() },
-            };
+            let f = opened::torrent(name, bytes, crawl.torbox.torrents, at.found());
             session.progress().found.push(f);
         } else if is_metalink(name) {
-            let options = DownloadOptions::from_option_strings(&request.engine);
-            let (files, size, state) = match MetalinkToRequestGroup::new().selectable_files(bytes, &options) {
-                Ok(files) => {
-                    let list: Vec<LinkFile> = files.iter().map(|(number, f)| LinkFile {
-                        index: *number,
-                        path: f.name.clone(),
-                        size: f.size.unwrap_or(0),
-                    }).collect();
-                    let total: u64 = list.iter().map(|f| f.size).sum();
-                    (list, (total > 0).then_some(total), State::Online)
-                }
-                Err(_) => (Vec::new(), None, State::Unknown),
-            };
-            session.progress().found.push(Found { name: Some(name.clone()), size, state, kind: Kind::Metalink(bytes.clone()), files, ..at.found() });
+            session.progress().found.push(opened::metalink(name, bytes, &request.engine, at.found()));
         } else {
             match containers::open(crawl.web.as_ref(), name, bytes).await {
                 Ok(c) => queue.extend(contents(c, &at)),
@@ -664,6 +614,8 @@ fn arrange(found: &mut Vec<Found>) {
 pub mod tests {
     use super::web::{Body, Read, Resp, USER_AGENT};
     use super::*;
+    use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
+    use aria2_core::request::request_group::DownloadOptions;
     use async_trait::async_trait;
     use serde_json::Value;
     use std::sync::Mutex;

@@ -1,5 +1,7 @@
 //! What goes through TorBox: a job is sent, watched while TorBox fetches it, and becomes one job per file (DL-14, DL-24).
 
+use super::engine::merge_plan_options;
+use super::programs::Stands;
 use super::*;
 
 impl Links {
@@ -7,6 +9,23 @@ impl Links {
         let open = |j: &&Job| !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now();
         for _ in 0..5 {
             let Some(job) = self.store().jobs.iter().find(open).cloned() else { return };
+            if let Some(a) = &job.asked {
+                match self.stands(a, &job.id) {
+                    Stands::Own => {}
+                    Stands::Wait => return,
+                    Stands::Gone => {
+                        self.drop_job(&job);
+                        let _ = self.save();
+                        continue;
+                    }
+                    Stands::Here => {
+                        self.start_here(&job, a).await;
+                        // Still there: the engine could not be asked, or has not shown it yet.
+                        self.edit(&job.id, |j| j.after = now() + 3);
+                        continue;
+                    }
+                }
+            }
             let Some(account) = self.torbox() else {
                 self.edit(&job.id, |j| { j.after = now() + 10; j.note = "Waiting: TorBox is off or has no key".into(); });
                 continue;
@@ -56,7 +75,7 @@ impl Links {
         Ok((c.id, if c.hash.is_empty() { hash } else { c.hash }))
     }
 
-    async fn not_sent(&self, job: &Job, e: TorBoxError) {
+    pub(super) async fn not_sent(&self, job: &Job, e: TorBoxError) {
         if let Some(wait) = e.retry {
             self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + wait; j.note = format!("{} (next try in {})", e.message, minutes(wait)); });
             return;
@@ -69,8 +88,27 @@ impl Links {
             self.edit(&job.id, |j| { j.tries += 1; j.after = now() + 3; j.note = e.message; });
             return;
         }
-        // Without TorBox the add goes the ordinary way (DL-14).
-        let o = options(&job.dir, job.plain);
+        if let Some(a) = job.asked.as_ref().filter(|_| !matches!(job.work, Work::Link { .. })) {
+            if a.upload {
+                self.start_here(job, a).await;
+            }
+            // Also when it may not start here: TorBox is asked again.
+            self.edit(&job.id, |j| if j.step != Step::Failed { j.after = now() + if a.upload { 3 } else { 60 }; j.note = format!("Waiting for TorBox: {}", e.message); });
+            return;
+        }
+        // Without TorBox the add goes the ordinary way (DL-14), with what was set and chosen for it.
+        let mut o = options(&job.dir, job.plain);
+        merge_plan_options(&mut o, &job.options, Vec::new(), false);
+        if let Work::Torrent { path } = &job.work {
+            match std::fs::read(path).ok().map(|b| chosen_numbers(job, &b)) {
+                Some(Some(n)) if !n.is_empty() => { o.insert("select-file".into(), json!(n.iter().map(usize::to_string).collect::<Vec<_>>().join(","))); }
+                Some(None) => {
+                    self.edit(&job.id, |j| j.fail("A chosen file is not in the torrent"));
+                    return;
+                }
+                _ => {}
+            }
+        }
         let added = match &job.work {
             Work::Magnet { link } => self.rpc.add_uri(&[link.clone()], &o).await,
             Work::Torrent { path } => match std::fs::read(path) {
@@ -88,9 +126,11 @@ impl Links {
             Work::File { .. } => return,
         };
         match added {
-            Ok(_) => {
-                if let Work::Torrent { path } = &job.work { let _ = std::fs::remove_file(path); }
-                self.store().jobs.retain(|j| j.id != job.id);
+            Ok(gid) => {
+                if job.start == "next" {
+                    let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
+                }
+                self.drop_job(job);
                 let _ = self.rpc.save_session().await;
             }
             Err(CallError::Rejected(e)) => self.edit(&job.id, |j| j.fail(plain_error(&e))),
@@ -153,19 +193,26 @@ impl Links {
     }
 
     fn split(&self, job: &Job, section: Section, e: &Entry) {
-        let chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
+        let mut s = self.store();
+        // The files may have been chosen while TorBox was asked.
+        let Some(job) = s.jobs.iter().find(|j| j.id == job.id).cloned() else { return };
+        let mut chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
             e.files.iter().collect()
         } else {
             let matched = match_torbox_files(&e.files, &job.selected_paths, &e.name);
             if matched.len() != job.selected_paths.len() {
+                drop(s);
                 self.edit(&job.id, |j| j.fail("A chosen file was not found in TorBox"));
                 return;
             }
             matched
         };
-        let mut s = self.store();
+        if job.asked.is_some() && job.selected_paths.is_empty() && !chosen.iter().all(|f| is_padding(&torbox_path(f))) {
+            chosen.retain(|f| !is_padding(&torbox_path(f)));
+        }
+        let waits = job.asked.as_ref().is_some_and(|a| a.choose);
         let mut taken: HashSet<String> = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-        let files: Vec<Job> = chosen.into_iter().map(|f| {
+        let files: Vec<Job> = chosen.iter().map(|f| {
             let mut dir = job.dir.clone();
             if e.files.len() > 1 {
                 dir.extend(f.folder.iter().map(|p| text::safe_name(p)));
@@ -174,11 +221,23 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
+                paused: f.infected || waits, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, password: None,
             }
         }).collect();
-        if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
-            s.jobs.splice(at..=at, files);
+        let parted = job.asked.is_some().then(|| Parted {
+            from: job.id.clone(),
+            choose: waits,
+            files: chosen.iter().zip(&files).enumerate().map(|(n, (f, j))| PartedFile { id: j.id.clone(), wanted: job.selected_paths.get(n).cloned().unwrap_or_default(), shown: without_root(&torbox_path(f), &e.name), size: f.size }).collect(),
+        });
+        let change = |s: &mut Store| {
+            if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
+                s.jobs.splice(at..=at, files);
+            }
+        };
+        match parted {
+            // It is still one job then, and the next round tries again.
+            Some(p) => if self.part_job(&mut s, p, change).is_err() { return },
+            None => change(&mut s),
         }
         drop(s);
         if let Work::Torrent { path } = &job.work {
@@ -189,6 +248,30 @@ impl Links {
 
 fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
     list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !job.hash.is_empty() && e.hash == job.hash))
+}
+
+fn torbox_path(f: &crate::torbox::File) -> String {
+    f.folder.iter().chain([&f.name]).cloned().collect::<Vec<_>>().join("/")
+}
+
+/// TorBox gives a torrent's folder with its files.
+fn without_root(path: &str, root: &str) -> String {
+    match path.split_once('/') {
+        Some((first, rest)) if first.eq_ignore_ascii_case(root) => rest.into(),
+        _ => path.into(),
+    }
+}
+
+/// Files that only fill a torrent's pieces up and are of no use to anybody.
+pub(super) fn is_padding(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    path.split('/').any(|p| p == ".pad") || path.rsplit('/').next().is_some_and(|n| n.starts_with("_____padding_file"))
+}
+
+/// The numbers of a job's chosen files inside its torrent, none when all are taken; None when one of them is not there.
+pub(super) fn chosen_numbers(job: &Job, bytes: &[u8]) -> Option<Vec<usize>> {
+    let files = crate::resolver::opened::files_inside(bytes);
+    job.selected_paths.iter().map(|p| files.iter().find(|f| norm_rel_path(&f.path) == norm_rel_path(p)).map(|f| f.index)).collect()
 }
 
 fn norm_rel_path(p: &str) -> String {
