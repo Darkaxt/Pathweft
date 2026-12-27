@@ -250,6 +250,9 @@
             <span class="material-symbols-outlined" style="font-size:44px;color:rgba(20,245,255,.6);">warning</span>
             <h2>WebGL not available</h2>
             <p>This page needs WebGL to render the effects. Enable hardware acceleration in your browser settings and reload.</p>
+            <a href="index.html" class="btn-back" style="display:inline-flex;margin-top:14px;">
+                <span class="material-symbols-outlined">arrow_back</span>Back
+            </a>
         </div>
     </div>
 
@@ -1630,7 +1633,7 @@ void main(){
     }
 
     function goBack() {
-        const nav = () => history.length > 1 ? history.back() : window.close();
+        const nav = () => location.href = 'index.html';
         document.fullscreenElement ? document.exitFullscreen().then(nav).catch(nav) : nav();
     }
 

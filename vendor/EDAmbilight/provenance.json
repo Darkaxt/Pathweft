@@ -22,6 +22,6 @@
   "changes": [
     "Remove unused Eel script",
     "Namespace preview localStorage; original procedural/audio/preset behavior retained",
-    "Back closes the tab: Pathweft opens this page by itself, without the page of the light settings"
+    "index.html is Pathweft's own first page; Back leads to it"
   ]
 }

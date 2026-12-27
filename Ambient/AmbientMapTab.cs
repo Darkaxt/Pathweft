@@ -253,7 +253,7 @@ internal sealed partial class AmbientMapTab : DockPanel
     }
 
     /// EDAmbilight's page (vendor/EDAmbilight): it draws in the browser and the lights follow it as they do any program.
-    internal static string AnimationsPage => Path.Combine(AppContext.BaseDirectory, "vendor", "EDAmbilight", "preview.html");
+    internal static string AnimationsPage => Path.Combine(AppContext.BaseDirectory, "vendor", "EDAmbilight", "index.html");
 
     void OpenAnimations()
     {
