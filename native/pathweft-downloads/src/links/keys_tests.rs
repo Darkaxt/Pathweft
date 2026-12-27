@@ -562,9 +562,8 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
     s.ended("complete", 2).await;
-    assert!(std::fs::read(s.out.join("film.bin")).unwrap() == site.files["CCCCdddd"].plain);
-    let there: Vec<Vec<u8>> = std::fs::read_dir(&s.out).unwrap().filter_map(|f| std::fs::read(f.unwrap().path()).ok()).collect();
-    assert!(there.contains(&site.files["AAAAbbbb"].plain), "two sizes are two files");
+    let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
+    assert!(has("film.bin", "CCCCdddd") && has("film (2).bin", "AAAAbbbb"), "two sizes are two files");
     s.end().await;
 }
 

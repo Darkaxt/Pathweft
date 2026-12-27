@@ -180,6 +180,7 @@ fn live_connection_counts_separate_h1_connections_from_h2_sessions_and_streams()
         result_tx,
         clients: vec![reqwest::Client::new()],
         request_policy: HttpRequestPolicy::default(),
+        encrypted: false,
         cookie_helper: CookieHelper::new(Arc::new(crate::http::cookie::CookieStorage::new()), None),
         auth_options: AuthResolveOptions::default(),
         auth_factory: Arc::new(std::sync::Mutex::new(
@@ -254,6 +255,7 @@ async fn completion_event_reclaims_only_its_task() {
         result_tx,
         clients: vec![reqwest::Client::new()],
         request_policy: HttpRequestPolicy::default(),
+        encrypted: false,
         cookie_helper: CookieHelper::new(Arc::new(crate::http::cookie::CookieStorage::new()), None),
         auth_options: AuthResolveOptions::default(),
         auth_factory: Arc::new(std::sync::Mutex::new(
@@ -325,6 +327,7 @@ async fn selecting_next_result_does_not_drop_a_received_completion() {
         result_tx: executor_result_tx,
         clients: vec![reqwest::Client::new()],
         request_policy: HttpRequestPolicy::default(),
+        encrypted: false,
         cookie_helper: CookieHelper::new(Arc::new(crate::http::cookie::CookieStorage::new()), None),
         auth_options: AuthResolveOptions::default(),
         auth_factory: Arc::new(std::sync::Mutex::new(

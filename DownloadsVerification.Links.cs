@@ -331,6 +331,7 @@ internal static partial class DownloadsVerification
         ResolvedLink folderLater = Share(0, "Shared", "The transfer limit is reached", later), keyless = Share(1, "Other", "The Mega link has no key. The link needs its password: the key, which is the part after #");
         ResolvedLink real = new(2, null, "real.bin", "", 5, "online", "Mega", "https://mega.nz/file/2", null, "no", false, "host"), silent = new(3, null, "page.bin", "", null, "unknown", "a.example", "https://a.example/page.bin", "The site answered HTTP 503", "no", false, "file", NoFile: true);
         var shares = DownloadAddDialog.MakeForVerification(client, outDir);
+        shares.LinksForVerification.Text = "https://mega.nz/folder/0";
         shares.ShowForVerification(new(true, 4, 4, null, [folderLater, keyless, real, silent]));
         var shareRows = shares.RowsForVerification;
         bool first = shareRows.Select(r => r.Take).SequenceEqual([false, false, true, true]) && shareRows[0].StateText.Contains("look again after", StringComparison.Ordinal) && shares.PasswordRowForVerification == Visibility.Visible;
@@ -342,6 +343,13 @@ internal static partial class DownloadsVerification
         check(first && allTaken && shares.RowsForVerification.Select(r => r.Take).SequenceEqual([true, false, false, true]),
             $"HOST-17 the Add box does not offer a share without files as a file, says when to look again, and takes its files then: {string.Join("; ", shareRows.Select(r => r.Take + " " + r.StateText))}");
         shares.Close();
+        // A list a page sent: the box has no links to look at again, so it does not offer that and keeps the list.
+        var sent = DownloadAddDialog.MakeForVerification(client, outDir);
+        sent.ShowForVerification(new(true, 3, 3, null, [folderLater, keyless, real]));
+        var sentRows = sent.RowsForVerification;
+        check(sent.PasswordRowForVerification == Visibility.Collapsed && sentRows.Select(r => r.Take).SequenceEqual([false, false, true]) && sentRows[0].StateText.Contains("send the link again after", StringComparison.Ordinal) && sentRows[1].StateText.Contains("by itself", StringComparison.Ordinal),
+            $"HOST-17 a list from a page keeps its files and says what to do about the rest: {string.Join("; ", sentRows.Select(r => r.Take + " " + r.StateText))}");
+        sent.Close();
 
         // --- DL-16: links that expire ---
         var (freshId, fresh) = await Look("https://www.mediafire.com/file/freshkey/fresh.bin/file https://www.mediafire.com/file/deadkey/dead.bin/file");

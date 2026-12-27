@@ -25,7 +25,8 @@ internal sealed record DownloadAddRequest(
 }
 
 /// A row of the Add box's list (either one link, or one file inside a multi-file torrent/metalink).
-internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile torrentFile = null) : INotifyPropertyChanged
+/// given: in a list a page sent, of which the box has nothing to look at again.
+internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile torrentFile = null, bool given = false) : INotifyPropertyChanged
 {
     internal ResolvedLink Link => link;
     internal ResolvedTorrentFile TorrentFile => torrentFile;
@@ -40,7 +41,8 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public string Package => torrentFile != null ? (link.Name ?? link.Package ?? "Torrent") : (link.Package ?? "Links");
     public string StateText => link switch
     {
-        { ListFrom: { } at } => $"{link.Detail}, look again after {at:t}",
+        { ListFrom: { } at } => given ? $"{link.Detail}, send the link again after {at:t}" : $"{link.Detail}, look again after {at:t}",
+        { NeedsPassword: true } when given => link.Detail + ". Add the link by itself to give it",
         { State: "offline" } => link.Detail ?? "Gone",
         { Mirror: true } => "Mirror",
         { TorBox: "cached" } => "Ready in TorBox",
@@ -384,9 +386,9 @@ internal sealed class DownloadAddDialog : Window
         foreach (var l in now.Links)
         {
             if (l.Files is { Length: > 1 } tf)
-                foreach (var f in tf) built.Add(new DownloadLinkRow(l, f));
+                foreach (var f in tf) built.Add(new DownloadLinkRow(l, f, !HasInput));
             else
-                built.Add(new DownloadLinkRow(l));
+                built.Add(new DownloadLinkRow(l, given: !HasInput));
         }
         rows = built.ToArray();
         foreach (var r in rows)
@@ -402,7 +404,7 @@ internal sealed class DownloadAddDialog : Window
         progress = now;
         subfolders.Visibility = rows.Any(r => r.Link.Package != null) ? Visibility.Visible : Visibility.Collapsed;
         torBox.Visibility = rows.Any(r => r.Link.TorBox != "no") ? Visibility.Visible : Visibility.Collapsed;
-        passwordRow.Visibility = now.Done && (now.NeedsPassword || now.Links.Any(l => l.NotAFile)) ? Visibility.Visible : Visibility.Collapsed;
+        passwordRow.Visibility = HasInput && now.Done && (now.NeedsPassword || now.Links.Any(l => l.NotAFile)) ? Visibility.Visible : Visibility.Collapsed;
         Count();
     }
     ResolvedList progress;

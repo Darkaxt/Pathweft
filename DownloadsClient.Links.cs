@@ -29,6 +29,7 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
     /// A share whose files are not known (its key is missing, its site wants to be asked later), or a remark about one. An address that only
     /// did not answer as a file may still be one.
     internal bool NotAFile => NoFile && Kind == "host";
+    internal bool NeedsPassword => Detail?.Contains("needs its password", StringComparison.Ordinal) == true;
     /// From then on its site gives the list again.
     internal DateTime? ListFrom => NotAFile && RetryAt is { } at ? DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime : null;
     /// The files these links lead to: a mirror counts only when its file's own link is not among them.
@@ -39,7 +40,7 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
 }
 internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links)
 {
-    internal bool NeedsPassword => Links.Any(l => l.Detail?.Contains("needs its password", StringComparison.Ordinal) == true);
+    internal bool NeedsPassword => Links.Any(l => l.NeedsPassword);
 }
 
 /// A site TorBox fetches from (DL-33). A limit of 0 is none.

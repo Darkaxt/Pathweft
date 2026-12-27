@@ -3,7 +3,7 @@
 
 use super::engine::merge_plan_options;
 use super::mirrors::{Mirror, Mirrors};
-use super::{Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error, unique};
+use super::{Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error};
 use crate::resolver::{Found, Kind, State, text};
 use crate::rpc_client::CallError;
 use base64::Engine;
@@ -122,7 +122,7 @@ impl Links {
                     continue;
                 }
             }
-            let mut name = |wanted: &str| unique(&mut taken, &dir, wanted);
+            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, f.size.filter(|size| *size > 0).map(|size| (size, f.size_precision)));
             let selected_files = plan.files.get(&index).cloned().unwrap_or_default();
             let selected_paths: Vec<String> = selected_files
                 .iter()

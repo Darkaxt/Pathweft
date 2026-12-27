@@ -9,6 +9,7 @@ use crate::resolver::{Found, Kind, host_by_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use url::Url;
 
@@ -440,17 +441,14 @@ impl Store {
     /// A size is None when nobody told it: that of an empty file is one.
     fn same(&self, all: &[Value], key: &str, size: Option<Size>, not: &str) -> Option<Same> {
         let matches_size = |known: Option<Size>| known.zip(size).map_or(!not.is_empty(), |(known, size)| same_size(known, size));
-        // The site of a file with a key tells its size with its name or its address.
-        let of = |size: Size, source: &Source| (size.0 > 0 || keys::of(source).is_some()).then_some(size);
-        let size_of_job = |j: &Job| match &j.work { Work::File { source } => of((j.size, j.size_precision), source), _ => None };
+        let size_of_job = |j: &Job| match &j.work { Work::File { source } => told((j.size, j.size_precision), source), _ => None };
         let plain = |j: &Job| matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } }) && !j.unnamed;
         if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(size_of_job(j))) {
             return Some(Same::Job(i));
         }
-        let total = |d: &Value| d["totalLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         // One the engine's list does not have is gone, unless it was handed over after the list was read.
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size(of((h.size, h.size_precision), &h.source)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            h.key == key && matches_size(told((h.size, h.size_precision), &h.source)) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -459,7 +457,7 @@ impl Store {
             let gid = d["gid"].as_str()?;
             let path = d["files"][0]["path"].as_str()?;
             let handed = self.downloads.get(&self.owner(gid));
-            if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(total(d))) {
+            if self.replaced.contains(gid) || handed.is_some_and(|h| d["status"] == "complete" && h.not_the_file(declared(d))) {
                 return None;
             }
             let there = match handed {
@@ -467,14 +465,9 @@ impl Store {
                 _ => key_of(path) == key,
             };
             let web = d.get("infoHash").is_none() && d["files"].as_array().is_some_and(|f| f.len() == 1) && !handed.is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
-            let size_of = match (total(d), done(d)) {
-                (0, 0) if d["status"] == "complete" => Some((0, None)),
-                (0, 0) => handed.and_then(|h| of((h.size, h.size_precision), &h.source)),
-                (total, done) => Some((total.max(done), None)),
-            };
             // One with a sign-in in its address keeps to itself: the address would be written down.
             let own = handed.is_none() && addresses(d).iter().any(|a| signed_in(a));
-            if !there || !web || own || !matches_size(size_of) {
+            if !there || !web || own || !matches_size(self.size_of_row(d)) {
                 return None;
             }
             match d["status"].as_str()? {
@@ -486,7 +479,49 @@ impl Store {
     }
 }
 
+/// The size of a file when somebody told it: the site of one with a key does so with its name or its address, also when it is 0.
+fn told(size: Size, source: &Source) -> Option<Size> {
+    (size.0 > 0 || keys::of(source).is_some()).then_some(size)
+}
+
+fn declared(d: &Value) -> u64 {
+    d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
 impl Store {
+    /// The size of a file in the engine's list. What has come so far is one only when all has come.
+    fn size_of_row(&self, d: &Value) -> Option<Size> {
+        match declared(d) {
+            total if d["status"] == "complete" => Some((total.max(done(d)), None)),
+            0 => self.downloads.get(&self.owner(d["gid"].as_str()?)).and_then(|h| told((h.size, h.size_precision), &h.source)),
+            total => Some((total, None)),
+        }
+    }
+
+    /// A name for a new file of this size, not among those `taken`: the engine goes on with what lies under a name, so no other file may, in
+    /// its list or in the folder (#598). One of the same size or begun earlier and in no list may be this one, and of an unknown size nothing can be said.
+    pub(super) fn own_name(&self, all: &[Value], taken: &mut HashSet<String>, dir: &Path, name: &str, size: Option<Size>) -> String {
+        let Some(size) = size else { return unique(taken, dir, name) };
+        let other = |known: Size| !same_size(known, size);
+        let mut others: HashSet<String> = all
+            .iter()
+            .filter(|d| !matches!(d["status"].as_str(), Some("complete" | "removed")) && !d["gid"].as_str().is_some_and(|gid| self.replaced.contains(gid)))
+            .filter(|d| self.size_of_row(d).is_some_and(other))
+            .filter_map(|d| folder_and_name(d).map(|(dir, name)| path_key(&dir, &name)))
+            .collect();
+        // Handed over after the list was read.
+        let new = |gid: &str, h: &Handed| now().saturating_sub(h.at) < 30 && !all.iter().any(|d| d["gid"] == gid);
+        others.extend(self.downloads.iter().filter(|(gid, h)| new(gid, h) && told((h.size, h.size_precision), &h.source).is_some_and(other)).map(|(_, h)| h.key.clone()));
+        loop {
+            let one = unique(taken, dir, name);
+            let file = dir.join(&one);
+            let whole = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && other((m.len(), None))) && !dir.join(format!("{one}.aria2")).exists();
+            if !whole && !others.contains(&path_key(dir, &one)) {
+                return one;
+            }
+        }
+    }
+
     /// Gives these addresses to the download that has the file already: the one it now goes on with when it had given up, its row in the
     /// engine when that had failed, and whether it was a plain link so far.
     fn give(&mut self, found: Same, all: &[Value], key: &str, size: Size, new: Vec<Mirror>) -> (Option<usize>, Option<Value>, bool) {
@@ -552,7 +587,7 @@ impl Links {
             let Some(found) = found else {
                 if let Some((job, name)) = learned {
                     let mut taken = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-                    job.name = unique(&mut taken, &job.dir, name);
+                    job.name = s.own_name(all, &mut taken, &job.dir, name, size);
                     job.unnamed = false;
                     if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job.id) {
                         (j.name, j.unnamed) = (job.name.clone(), false);
@@ -786,6 +821,13 @@ mod tests {
         assert!(s.same(&[row("g", "active", "5")], &key, Some((6, None)), "").is_none(), "two sizes are two files");
         assert!(s.same(&[row("g", "active", "5")], &key, Some((0, None)), "job-learning").is_none(), "an empty file is not one of unknown size");
         assert!(s.same(&[row("g", "complete", "5")], &key, Some((5, None)), "").is_none(), "its file is gone");
+        // #603: what has come so far is no size.
+        let mut open = row("g", "active", "0");
+        open["completedLength"] = json!("5");
+        assert!(s.same(std::slice::from_ref(&open), &key, Some((5, None)), "").is_none());
+        s.downloads.insert("g".into(), Handed::plain(Source::Direct { url: "https://a.example/f.zip".into(), referer: None, cookie: None }, key.clone(), (2_097_152, None)));
+        assert!(s.same(std::slice::from_ref(&open), &key, Some((5, None)), "").is_none() && s.same(&[open], &key, Some((2_097_152, None)), "").is_some());
+        s.downloads.clear();
         let mut own = row("g", "active", "5");
         own["files"][0]["uris"][0]["uri"] = json!("https://name:secret@a.example/f.zip");
         assert!(s.same(&[own], &key, Some((5, None)), "").is_none(), "its address must not be written down");
@@ -796,6 +838,26 @@ mod tests {
         assert!(matches!(s.same(&[], &key, Some((5, None)), ""), Some(Same::Job(0))) && s.same(&[], &key, Some((5, None)), "job-1").is_none());
         s.jobs[0].unnamed = true;
         assert!(s.same(&[], &key, Some((5, None)), "").is_none());
+    }
+
+    /// #598: the engine goes on with a shorter file of the name it is given.
+    #[test]
+    fn a_new_file_does_not_go_on_with_another() {
+        let dir = std::env::temp_dir().join(format!("pathweft-names-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, size) in [("f.zip", 5), ("begun.zip", 5), ("begun.zip.aria2", 1)] {
+            std::fs::write(dir.join(name), vec![0; size]).unwrap();
+        }
+        let s = Store::default();
+        let row = |status: &str, name: &str, total: &str, done: &str| json!({ "gid": "g", "status": status, "totalLength": total, "completedLength": done, "files": [{ "path": dir.join(name) }] });
+        let name = |all: &[Value], name: &str, size: Option<u64>| s.own_name(all, &mut HashSet::new(), &dir, name, size.map(|s| (s, None)));
+        assert_eq!(name(&[], "f.zip", Some(9)), "f (2).zip");
+        assert_eq!((name(&[], "f.zip", Some(5)), name(&[], "f.zip", None), name(&[], "begun.zip", Some(9))), ("f.zip".into(), "f.zip".into(), "begun.zip".into()));
+        // One that waits or runs in the engine, by its declared size.
+        assert_eq!(name(&[row("paused", "g.zip", "7", "2")], "g.zip", Some(9)), "g (2).zip");
+        assert_eq!((name(&[row("paused", "g.zip", "9", "2")], "g.zip", Some(9)), name(&[row("removed", "g.zip", "7", "2")], "g.zip", Some(9))), ("g.zip".into(), "g.zip".into()));
+        assert_eq!(s.own_name(&[row("paused", "f (2).zip", "7", "2")], &mut HashSet::from([path_key(&dir, "f (3).zip")]), &dir, "f.zip", Some((9, None))), "f (4).zip");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
