@@ -11,6 +11,13 @@ internal readonly record struct MapArea(double Left, double Top, double Right, d
     internal double Height => Bottom - Top;
     internal bool Holds(double x, double y) => x >= Left && x <= Right && y >= Top && y <= Bottom;
 
+    /// Nothing can be drawn or looked at in an area that ends before it begins.
+    internal static MapArea Read(JsonNode r)
+    {
+        var area = new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3]);
+        return area.Width >= 0 && area.Height >= 0 ? area : throw new FormatException("An area ends before it begins.");
+    }
+
     internal static MapArea Around(IEnumerable<MapArea> all)
     {
         double left = 1, top = 1, right = 0, bottom = 0;
@@ -26,7 +33,7 @@ internal sealed record MapLight(string Id, string Name, bool Enabled, string[] L
 {
     internal static MapLight Read(JsonObject of)
     {
-        var areas = (of["regions"] as JsonArray ?? []).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray();
+        var areas = (of["regions"] as JsonArray ?? []).Select(MapArea.Read).ToArray();
         var turns = of["rotation_quarters"] is JsonArray { } t && t.Count == areas.Length ? t.Select(q => (int)q).ToArray() : new int[areas.Length];
         var names = of["led_names"] is JsonArray { } n ? n.Select(x => (string)x).ToArray() : [];
         var groups = (of["groups"] as JsonArray ?? []).Select(g => new MapGroup(g["id"]?.ToString() ?? "", (string)g["name"] ?? "", (int)g["first"], (int)g["count"], g.Yes("enabled", true)));
@@ -185,6 +192,8 @@ internal sealed class AmbientMap
     /// Back to the map as it was last read or saved. keep: Undo brings the draft back.
     internal void Discard(bool keep = false)
     {
+        // after a change on both sides, "as it is" is what the other one made of it
+        if (Elsewhere.Length > 0 && latest is { } theirs) { Load(new JsonObject { ["layout"] = theirs.DeepClone(), ["default_layout"] = standardBase?.DeepClone() }, discard: true); return; }
         if (drag is { } from) now = from.Before;
         if (keep && Changed) undo.Add(now); else undo.Clear();
         now = saved;

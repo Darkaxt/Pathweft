@@ -57,7 +57,8 @@ public partial class MainWindow
         return button.ActualWidth >= words.DesiredSize.Width + button.Padding.Left + button.Padding.Right;
     }
 
-    async Task VerifyAmbientMove(Action<bool, string> check)
+    /// The start task and what the import says; gives the lights of the old program that were read.
+    static JsonNode VerifyAmbientMoveRead(Action<bool, string> check)
     {
         const string task = """<Task><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>PC\me</UserId></LogonTrigger></Triggers><Principals><Principal><UserId>S-1-5-21-7</UserId></Principal></Principals><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>wscript.exe</Command><Arguments>//B //Nologo "C:\Tools\OpenRGB\automation\Start-AtLogon.vbs"</Arguments></Exec></Actions></Task>""";
         const string script = "\"C:\\Tools\\OpenRGB\\automation\\Start-AtLogon.vbs\"", exec = "<Command>wscript.exe</Command>";
@@ -86,7 +87,12 @@ public partial class MainWindow
             && AmbientEngine.ImportLeft("""{"lights":4,"left":[{"light":"One","effect":"Direct","other":false},{"light":"Two","effect":"Rain","other":true},{"light":"native-1f","effect":""},{"light":"Four","effect":"Ice","other":true}]}""", known)
                 == "the effect Direct of A keyboard, the effect Rain of A mouse (the light it was chosen for is not there), the effect of a light that is not there, the effect Ice of Four (the light it was chosen for is not there)",
             "AMB-51 each effect that is not taken over is named, with the light");
+        return lights;
+    }
 
+    async Task VerifyAmbientMove(Action<bool, string> check)
+    {
+        var lights = VerifyAmbientMoveRead(check);
         var steps = new MoveSteps();
         AmbientMove.UseForVerification(steps);
         AmbientEngine.ThereForVerification = () => (true, []);

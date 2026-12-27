@@ -94,7 +94,7 @@ public partial class MainWindow
         tab.PickForVerification = Once(new("slow_wave", 3, "left", ["FF0000", "00FF00"], false, false, 2));
         AmbientClick(Card("l1").Effect); await Settled();
         string sent = fake.Take().Single(r => r.Contains("\"effect\""));
-        check(sent == """{"command":"hardware","device":"l1","identity":"identity of l1","effect":{"id":"slow_wave","speed":3,"brightness":2,"direction":"left","colours":["FF0000","00FF00"]}}""" && Says("l1") == "Shows its own effect: Slow wave" && tab.MessageForVerification == null,
+        check(sent == """{"command":"hardware","device":"l1","effect":{"id":"slow_wave","speed":3,"brightness":2,"direction":"left","colours":["FF0000","00FF00"]},"identity":"identity of l1"}""" && Says("l1") == "Shows its own effect: Slow wave" && tab.MessageForVerification == null,
             "AMB-28 a chosen effect is sent once and shown by its name: " + sent);
         fake.EffectError = "the light did not take it";
         var tried = new List<(string Said, string Now)>();
@@ -219,7 +219,7 @@ public partial class MainWindow
         tab.PickForVerification = (_, parts, said) => { shown = parts[0].Leds; return said == null ? (0, new("pulse", 7, "up_left", ["FF0000", "00FF00", "0000FF"], false, false, 50)) : null; };
         fake.Take(); AmbientClick(Card("l1").Effect); await Settled();
         var sent = fake.Take();
-        check(sent.Count(r => r.Contains("\"effect\"")) == 1 && sent.All(r => r.StartsWith("{\"command\":\"hardware\",\"device\":\"l1\"", StringComparison.Ordinal)) && sent.Single(r => r.Contains("\"effect\"")).EndsWith("""{"id":"pulse","speed":7,"brightness":50,"direction":"up_left","colours":["FF0000","00FF00","0000FF"]}}""", StringComparison.Ordinal)
+        check(sent.Count(r => r.Contains("\"effect\"")) == 1 && sent.All(r => r.StartsWith("{\"command\":\"hardware\",\"device\":\"l1\"", StringComparison.Ordinal)) && sent.Single(r => r.Contains("\"effect\"")).EndsWith("""{"id":"pulse","speed":7,"brightness":50,"direction":"up_left","colours":["FF0000","00FF00","0000FF"]},"identity":"identity of l1"}""", StringComparison.Ordinal)
             && !Stored(0).Yes("enabled") && Card("l1").Follows.IsChecked == false && AmbientSays(Card("l1")) == "Shows its own effect: Pulse", "AMB-45 an effect chosen for a light that follows the screen ends the following, in one step: " + string.Join(" ", sent));
         check(shown is { Spots.Length: 8, Names.Length: 8 } && shown.Spots[7] is { Id: 7, X: 140 }, "AMB-45 the dialog knows the light's LEDs from the light map");
         check(await Dark1("l1"), "AMB-44 a light with an effect of its own is dark with the others");

@@ -1,5 +1,6 @@
 #if DEBUG
 using System.IO;
+using System.IO.Pipes;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Media;

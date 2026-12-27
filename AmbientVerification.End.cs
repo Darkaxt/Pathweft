@@ -1,0 +1,276 @@
+#if DEBUG
+using System.IO;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using FileExplorer.Ambient;
+using FileExplorer.Thermals;
+using Forms = System.Windows.Forms;
+
+namespace FileExplorer;
+
+// AMB-52 to AMB-54, AMB-56 (docs/AMBILIGHT-PARITY.md): the end of the lights, the notification area, the levels in quick controls and the
+// question about a draft. No program, task or engine is touched: the steps are made up.
+public partial class MainWindow
+{
+    sealed class EndSteps : AmbientMoveSteps
+    {
+        readonly List<string> done = [];
+        internal int? Pid = 7;
+        internal bool Known = true;
+        internal string Fails = "";
+        void Do(string what)
+        {
+            lock (done) done.Add(what);
+            if (Fails == what) throw new InvalidOperationException("Not now.");
+        }
+        /// Written down before anything is ended.
+        void Ending(string what) => Do(AmbientEnd.Is ? what : what + " without a note");
+        internal string Take() { lock (done) { string all = string.Join(", ", done); done.Clear(); return all; } }
+        internal override int? Program() => Pid;
+        internal override bool Elsewhere => false;
+        internal override AmbientOld Find() => Known ? new(7, "old", new("\\Lights at sign-in", "as found")) : null;
+        internal override Task EndEngineAsync() { Ending("engine ends"); return Task.CompletedTask; }
+        internal override Task EndAsync(int pid) { Ending("program ends"); Pid = null; return Task.CompletedTask; }
+        internal override void Start(AmbientTask task) { Do("start " + task.Path); Pid = 7; }
+        internal override Task ReturnedAsync() { Do("it answers"); return Task.CompletedTask; }
+        internal override Task EngineStartedAsync() { Do("engine starts"); return Task.CompletedTask; }
+    }
+
+    /// Made-up steps and sign-in; the settings and the note are put back.
+    static async Task WithEnd(Func<EndSteps, Task> run)
+    {
+        var steps = new EndSteps();
+        var before = ThermalsSettings.Read();
+        try
+        {
+            AmbientEnd.SessionForVerification = () => 1234;
+            AmbientEnd.UseForVerification(steps);
+            AmbientEnd.Forget();
+            await run(steps);
+        }
+        finally
+        {
+            AmbientEnd.Forget();
+            AmbientEnd.UseForVerification(null);
+            AmbientEnd.SessionForVerification = null;
+            AmbientTray.ForgetForVerification();
+            ThermalsSettings.Set(ThermalsSettings.AmbientKey, before.Ambient);
+            ThermalsSettings.Set(ThermalsSettings.LightsWindowKey, before.LightsWindow);
+        }
+    }
+
+    static Task VerifyAmbientEndSteps(Action<bool, string> check) => WithEnd(async steps =>
+    {
+        ThermalsSettings.Set(ThermalsSettings.AmbientKey, false);
+        steps.Pid = null;
+        check(await AmbientError(() => AmbientEnd.EndAsync()) == AmbientClient.NotRunning && !AmbientEnd.Is, "AMB-53 without a light program there is nothing to end");
+
+        ThermalsSettings.Set(ThermalsSettings.AmbientKey, true); steps.Pid = 7;
+        await AmbientEnd.EndAsync(); await AmbientEnd.EndAsync();
+        string ended = steps.Take();
+        bool noted = AmbientEnd.Is && File.Exists(Path.Combine(Settings.Dir, AmbientEnd.FileName));
+        await AmbientEnd.StartAsync();
+        string back = steps.Take();
+        check(ended == "engine ends, program ends" && noted && back == "start \\Lights at sign-in, it answers" && !AmbientEnd.Is, $"AMB-53 the end is written down first and ends both programs once, and the start brings back the one that drove the lights: {ended}; {back}");
+
+        steps.Pid = null;
+        await AmbientEnd.EndAsync(); await AmbientEnd.StartAsync();
+        string own = steps.Take();
+        check(own == "engine ends, engine starts" && !AmbientEnd.Is, "AMB-53 Pathweft's own engine alone is ended and started: " + own);
+
+        (steps.Pid, steps.Known) = (7, false);
+        await AmbientEnd.EndAsync(); steps.Take();
+        string unknown = await AmbientError(AmbientEnd.StartAsync);
+        check(unknown == "Pathweft does not know the task that starts the OpenRGB light program. Start it yourself." && !AmbientEnd.Is && steps.Take() == "", "AMB-53 a program that no known task starts is left to the user: " + unknown);
+
+        (steps.Pid, steps.Known) = (7, true);
+        await AmbientEnd.EndAsync(); steps.Take();
+        AmbientEnd.SessionForVerification = () => 5678;
+        bool next = !AmbientEnd.Is;
+        AmbientEnd.SessionForVerification = () => 1234;
+        AmbientEnd.Forget();
+        check(next, "AMB-53 the next sign-in has its lights again");
+
+        (steps.Pid, steps.Fails) = (7, "program ends");
+        string failed = await AmbientError(() => AmbientEnd.EndAsync());
+        steps.Fails = "";
+        check(failed == "Not now." && !AmbientEnd.Is, "AMB-53 an end that fails says why and holds nothing back: " + failed);
+        AmbientEnd.SessionForVerification = () => 0;
+        steps.Take();
+        check(await AmbientError(() => AmbientEnd.EndAsync()) is { } nosession && nosession.Contains("signed in") && steps.Take() == "", "AMB-53 without the time of the sign-in nothing is ended");
+        AmbientEnd.SessionForVerification = () => 1234;
+
+        // with Pathweft's window
+        ThermalsSettings.Set(ThermalsSettings.LightsWindowKey, false); steps.Pid = null; steps.Take();
+        await AmbientEnd.WindowAsync(false);
+        bool stay = !AmbientEnd.Is;
+        ThermalsSettings.Set(ThermalsSettings.LightsWindowKey, true);
+        await AmbientEnd.WindowAsync(false);
+        bool gone = AmbientEnd.Is;
+        await AmbientEnd.WindowAsync(true);
+        string with = steps.Take();
+        check(stay && gone && !AmbientEnd.Is && with == "engine ends, engine starts", "AMB-53 the lights end and start with the window only when that was chosen: " + with);
+        await AmbientEnd.EndAsync(); await AmbientEnd.WindowAsync(true);
+        check(AmbientEnd.Is, "AMB-53 an end that was asked for by hand outlasts the window");
+        await AmbientEnd.StartAsync();
+    });
+
+    /// The same end from the page, quick controls and the notification area, and what each says of it.
+    Task VerifyAmbientEndShown(Action<bool, string> check) => WithOldLights((fake, page) => WithEnd(async steps =>
+    {
+        ThermalsSettings.Set(ThermalsSettings.AmbientKey, false);
+        AmbientClient.UseForVerification(() => steps.Pid == null ? null : fake.Endpoint);
+        async Task Settled() { await AmbientUntil(() => page.QuietForVerification); await page.RefreshAsync(); await AmbientDrawn(); }
+        AmbientTray.ForgetForVerification();
+        await AmbientTray.LookAsync(null);
+        string lit = AmbientTray.Tip("Pathweft");
+        string[] Entries() { using var menu = new Forms.ContextMenuStrip(); AmbientTray.AddTo(menu, () => { }); return [.. menu.Items.Cast<Forms.ToolStripItem>().Select(i => i.Text)]; }
+        check(lit == "Pathweft\nLights: on, 80%\nWarm screen: on, 5200 K, 95%" && Entries().SequenceEqual(["Lights", AmbientEnd.End]), $"AMB-54 the icon tells of the lights and its menu leads to them: {lit.Replace('\n', '/')}; {string.Join(", ", Entries())}");
+        fake.Change(s => s["screen"]["managed"] = false);
+        AmbientTray.ForgetForVerification(); await AmbientTray.LookAsync(null);
+        string cold = AmbientTray.Tip("Pathweft");
+        fake.Change(s => s["screen"]["managed"] = true);
+        check(cold.EndsWith("Warm screen: not used (5200 K, 95%)", StringComparison.Ordinal) && AmbientTray.Tip(new string('x', 200)).Length == 127, "AMB-54 a warm screen that is not used says so, and the text is cut to what Windows takes: " + cold.Replace('\n', '/'));
+
+        AmbientChoose(AmbientItem(page.LightsMenu(), AmbientEnd.End));
+        await AmbientUntil(() => AmbientEnd.Is); await Settled();
+        check(steps.Take() == "program ends" && page.State == null && AmbientShown(page.StartForVerification) && !page.ControlsShownForVerification && page.MessageForVerification == AmbientEnd.Said, "AMB-53 the page says that the lights have ended, and offers only their start: " + page.MessageForVerification);
+        LaptopPicture(page, (int)page.ActualWidth, (int)page.ActualHeight, "ambient-ended");
+        AmbientTray.ForgetForVerification(); await AmbientTray.LookAsync(null);
+        check(AmbientTray.Tip("Pathweft") == "Pathweft\nLights: ended" && Entries().SequenceEqual(["Lights", AmbientEnd.Start]), "AMB-54 the icon says that they have ended, and its menu starts them");
+        await VerifyAmbientEndedTile(check);
+        await ToggleMode(SpecialMode.Lights);
+        await LookForLightsForVerification();
+        check(LightsLitForVerification == false && (string)LightsCommand.ToolTip == "Lights: ended", "AMB-53 the light bulb stays, dark, and says so: " + LightsCommand.ToolTip);
+        await ToggleMode(SpecialMode.Lights); await Settled();
+        AmbientClick(page.StartForVerification);
+        await AmbientUntil(() => !AmbientEnd.Is); await Settled(); await AmbientUntil(() => page.State != null);
+        check(steps.Take() == "start \\Lights at sign-in, it answers" && page.State != null && !AmbientShown(page.StartForVerification) && page.ControlsShownForVerification, "AMB-53 the button on the page starts them again");
+    }));
+
+    static async Task VerifyAmbientEndedTile(Action<bool, string> check)
+    {
+        var controller = new QuickControlsController
+        {
+            CoolerStatusAsync = _ => Task.FromResult<CoolerInfo>(null), ProtectStatusAsync = _ => Task.FromResult<bool?>(null),
+            ControlDHasTokenProvider = () => false, ReadingProvider = () => HardwareReading.Empty, BatteryProvider = () => (null, false),
+        };
+        var panel = new QuickControlsWindow(null, controller);
+        HiddenTrialPresentation.Prepare(panel);
+        var patience = QuickControlsController.AmbientPatience;
+        try
+        {
+            QuickControlsController.AmbientPatience = TimeSpan.FromSeconds(5);
+            await panel.RefreshAsync();
+            var tiles = panel.VisibleTiles.Where(t => t.Id.StartsWith("ambient.", StringComparison.Ordinal)).ToArray();
+            check(tiles is [{ Id: "ambient.lights", Subtitle: "Ended", Active: false }] && tiles[0].Choices.Select(c => c.Label).SequenceEqual([AmbientEnd.Start]), "AMB-53 quick controls keep one tile that starts them: " + string.Join(", ", tiles.Select(t => t.Id + " " + t.Subtitle)));
+        }
+        finally { QuickControlsController.AmbientPatience = patience; panel.Close(); }
+    }
+
+    /// Quick controls that open with the levels of the lights.
+    static async Task VerifyAmbientLevels(Action<bool, string> check)
+    {
+        using var fake = new FakeLightProgram();
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        var before = ThermalsSettings.Read();
+        var controller = new QuickControlsController
+        {
+            CoolerStatusAsync = _ => Task.FromResult<CoolerInfo>(null), ProtectStatusAsync = _ => Task.FromResult<bool?>(null),
+            ControlDHasTokenProvider = () => false, ReadingProvider = () => HardwareReading.Empty, BatteryProvider = () => (null, false),
+        };
+        var patience = QuickControlsController.AmbientPatience;
+        ThermalsSettings.Set(ThermalsSettings.LightsLevelsKey, true); ThermalsSettings.Set(ThermalsSettings.LightsFoldedKey, false);
+        var panel = new QuickControlsWindow(null, controller);
+        HiddenTrialPresentation.Prepare(panel);
+        try
+        {
+            QuickControlsController.AmbientPatience = TimeSpan.FromSeconds(5);
+            panel.Chrome.WorkForVerification = new(0, 0, 1920, 1032);
+            await panel.RefreshAsync();
+            panel.Chrome.Show(new(1500, 1036, 220, 40));
+            T[] All<T>() where T : DependencyObject => PreviewChildren<T>(panel.Content as DependencyObject).ToArray();
+            Button Named(string name) => All<Button>().FirstOrDefault(b => AutomationProperties.GetName(b) == name);
+            string[] Levels() => [.. All<Slider>().Select(AutomationProperties.GetName).Where(n => n.EndsWith(" level", StringComparison.Ordinal))];
+            void Laid() => panel.UpdateLayout();
+            panel.OpenWithLevelsForVerification(); Laid();
+            check(panel.ActiveChevronTileId == "ambient.lights" && Levels().Length == 3 && Named(AmbientEnd.End) != null, "AMB-54 quick controls open with the levels when that was chosen: " + string.Join(", ", Levels()));
+            AmbientClick(Named("Show only the level of all lights")); Laid();
+            bool one = Levels().SequenceEqual(["All lights level"]) && ThermalsSettings.Read().LightsFolded;
+            LaptopPicture((FrameworkElement)panel.Content, (int)panel.ActualWidth, (int)Math.Ceiling(panel.ActualHeight), "quick-ambient-folded", panel.Chrome.Skin.Tint);
+            AmbientClick(Named("Show the level of each light")); Laid();
+            check(one && Levels().Length == 3 && !ThermalsSettings.Read().LightsFolded, "AMB-54 the levels of the single lights fold away, and that is remembered");
+            panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(panel), Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            check(!panel.IsVisible, "AMB-54 Esc closes what opened with the levels");
+            ThermalsSettings.Set(ThermalsSettings.LightsLevelsKey, false);
+            await panel.RefreshAsync();
+            AmbientClient.UseForVerification(() => null);
+        }
+        finally
+        {
+            QuickControlsController.AmbientPatience = patience;
+            ThermalsSettings.Set(ThermalsSettings.LightsLevelsKey, before.LightsLevels); ThermalsSettings.Set(ThermalsSettings.LightsFoldedKey, before.LightsFolded);
+            panel.Close();
+        }
+    }
+
+    /// Closing Pathweft with a draft.
+    Task VerifyAmbientLeave(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
+    {
+        var drafts = AmbientDrafts.Shared;
+        await AmbientUntil(() => drafts.Map.Lights.Count > 0);
+        void Move() { drafts.Map.Pick(0, 1); drafts.Map.Nudge(0.05, 0); }
+        int asked = 0, closing = 0;
+        string told = "";
+        void Stay(object s, System.ComponentModel.CancelEventArgs e) { closing++; told += $" asked {asked}, draft {drafts.LightsChanged}/{drafts.ScreenChanged}, canceled {e.Cancel};"; e.Cancel = true; }
+        try
+        {
+            LeaveForVerification = () => { asked++; return 2; };
+            check(LeaveLightsDraft() && asked == 0 && LightsBlocker == null, "AMB-52 without a draft nothing is asked");
+            Move();
+            check(!LeaveLightsDraft() && asked == 1 && drafts.Changed && LightsBlocker == "Save or discard the changes to the lights first.", "AMB-52 a draft is asked about, and Cancel keeps the window and the draft");
+            LeaveForVerification = () => 1;
+            check(LeaveLightsDraft(), "AMB-52 Discard lets the window go");
+            fake.Take();
+            LeaveForVerification = () => { asked++; return 0; };
+            Closing += Stay; // the window of the checks has to stay
+            bool held = !LeaveLightsDraft();
+            await AmbientUntil(() => closing > 0);
+            check(held && closing >= 1 && asked == 2 && // a window that fades out closes twice
+                 !drafts.Changed && fake.Take().Count(r => r.Contains("\"command\":\"save\"")) == 1, $"AMB-52 Save saves first and closes the window afterwards: {closing}{told}");
+        }
+        finally { Closing -= Stay; LeaveForVerification = null; }
+    });
+
+    /// Help leads to the pages it speaks of, and what the light program tells of itself is judged.
+    Task VerifyAmbientHelp(string root, Action<bool, string> check) => WithOwnLights(async (_, page) =>
+    {
+        check(HelpRowsLights.Pages.Keys.All(k => HelpWindow.TextForVerification(k) is { Length: > 0 }), "AMB-56 every topic with a way to a page is there: " + string.Join(", ", HelpRowsLights.Pages.Keys.Where(k => HelpWindow.TextForVerification(k) == null)));
+        AmbientTab Open() => (AmbientTab)Array.FindIndex(page.CardsForVerification, c => Equals(c.Root.Tag, "on"));
+        List<string> wrong = [];
+        foreach (var (what, tab) in new[] { ("map", AmbientTab.Map), ("day", AmbientTab.Day), ("devices", AmbientTab.Devices) })
+        {
+            page.Select(AmbientTab.Lights);
+            OpenPath(active, LightsRequestFor + what);
+            if (!await AmbientUntil(() => Mode == SpecialMode.Lights && Open() == tab)) wrong.Add(what);
+        }
+        OpenPath(active, LightsRequestFor + "settings");
+        if (!await AmbientUntil(() => settingsWindow?.LightsRows is { IsVisible: true })) wrong.Add("settings");
+        check(wrong.Count == 0, "AMB-56 Help leads to the light map, the day, the devices and the settings: " + string.Join(", ", wrong));
+        settingsWindow?.Close();
+
+        string file = Path.Combine(root, "ambient", "told.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        File.Delete(file);
+        string none = AmbientPlace.Trouble(file);
+        string Told(string text) { File.WriteAllText(file, text); return AmbientPlace.Trouble(file); }
+        const string Unread = "What the light program tells of itself cannot be read. Start it again.";
+        check(none == null && Told("{\"endpoint\":") == Unread && Told("[]") == Unread && Told("""{"endpoint":"x","protocol":1}""") == Unread
+            && Told("""{"endpoint":"x","pid":5,"protocol":2}""") == "The light program is of another version than this Pathweft expects." && Told("""{"endpoint":"x","pid":5,"protocol":1}""") == null, "AMB-56 the page tells apart why no light program answers");
+    });
+}
+#endif

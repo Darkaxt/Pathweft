@@ -139,15 +139,11 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             ShowOther(card, light);
             unmapped.Add(card.Root);
         }
-        bool moved = false;
-        foreach (var (panel, roots) in new[] { (here, there), (others, unmapped), (away, missing) })
-        {
-            if (panel.Children.Cast<UIElement>().SequenceEqual(roots)) continue;
-            panel.Children.Clear();
+        var moved = new (WrapPanel Panel, List<UIElement> Roots)[] { (here, there), (others, unmapped), (away, missing) }.Where(p => !p.Panel.Children.Cast<UIElement>().SequenceEqual(p.Roots)).ToArray();
+        foreach (var (panel, _) in moved) panel.Children.Clear(); // all first: a light that came or went stands in another one now
+        foreach (var (panel, roots) in moved)
             foreach (var root in roots) panel.Children.Add(root);
-            moved = true;
-        }
-        if (moved) Widen();
+        if (moved.Length > 0) Widen();
         Shown(awayHeading, missing.Count > 0);
         Shown(othersHeading, unmapped.Count > 0);
         Shown(none, now != null && lights.Length == 0 && unmapped.Count == 0 && (now.Own || Old is { Detecting: false }));

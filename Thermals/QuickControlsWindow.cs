@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using FileExplorer.Ambient;
 
 namespace FileExplorer.Thermals;
 

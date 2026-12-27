@@ -17,41 +17,56 @@ public partial class MainWindow
     async Task VerifyAmbientAsync(string root, Action<bool, string> check)
     {
         var (connect, reply) = (AmbientClient.ConnectTimeout, AmbientClient.ReplyTimeout);
+        // every part runs, also after one that broke off
+        async Task Part(Func<Task> run)
+        {
+            try { await run(); }
+            catch (Exception error) { check(false, "a part of the light checks broke off: " + error); }
+            (AmbientClient.ConnectTimeout, AmbientClient.ReplyTimeout) = (TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10));
+        }
         try
         {
-            await VerifyAmbientFinding(root, check);
-            await VerifyAmbientBulb(check);
-            await VerifyAmbientPage(check);
-            await VerifyAmbientSettings(check);
-            await VerifyAmbientTiles(check);
-            VerifyAmbientMapModel(check);
-            await VerifyAmbientDraftModel(check);
-            await VerifyAmbientHardwareModel(check);
-            VerifyAmbientCanvas(check);
-            await VerifyAmbientMapTab(check);
-            await VerifyAmbientTabs(check);
-            await VerifyAmbientDoing(check);
-            await VerifyAmbientDay(check);
-            await VerifyAmbientMapTools(check);
-            VerifyAmbientTimes(check);
-            await VerifyAmbientDevices(check);
-            await VerifyAmbientDeviceParity(check);
-            await VerifyAmbientDeviceDraft(check);
-            await VerifyAmbientHandOver(check);
-            await VerifyAmbientTests(check);
-            await VerifyAmbientOlderEngine(check);
-            await VerifyAmbientOwnDark(check);
-            await VerifyAmbientOldDraft(check);
-            await VerifyAmbientOldModes(check);
-            await VerifyAmbientOldDevices(check);
-            VerifyAmbientEffectDialog(check);
-            await VerifyAmbientLooks(check);
-            await VerifyAmbientLists(check);
-            await VerifyAmbientSwitch(check);
-            await VerifyAmbientMove(check);
-            await VerifyAmbientOwners(root, check);
-            await VerifyAmbientEngine(root, check);
-            await VerifyAmbientAuditMap(check);
+            await Part(() => VerifyAmbientFinding(root, check));
+            await Part(() => VerifyAmbientBulb(check));
+            await Part(() => VerifyAmbientPage(check));
+            await Part(() => VerifyAmbientSettings(check));
+            await Part(() => VerifyAmbientTiles(check));
+            await Part(() => { VerifyAmbientMapModel(check); return Task.CompletedTask; });
+            await Part(() => VerifyAmbientDraftModel(check));
+            await Part(() => VerifyAmbientHardwareModel(check));
+            await Part(() => { VerifyAmbientCanvas(check); return Task.CompletedTask; });
+            await Part(() => VerifyAmbientMapTab(check));
+            await Part(() => VerifyAmbientTabs(check));
+            await Part(() => VerifyAmbientDoing(check));
+            await Part(() => VerifyAmbientDay(check));
+            await Part(() => VerifyAmbientMapTools(check));
+            await Part(() => { VerifyAmbientTimes(check); return Task.CompletedTask; });
+            await Part(() => VerifyAmbientDevices(check));
+            await Part(() => VerifyAmbientDeviceParity(check));
+            await Part(() => VerifyAmbientDeviceDraft(check));
+            await Part(() => VerifyAmbientHandOver(check));
+            await Part(() => VerifyAmbientTests(check));
+            await Part(() => VerifyAmbientOlderEngine(check));
+            await Part(() => VerifyAmbientOwnDark(check));
+            await Part(() => VerifyAmbientOldDraft(check));
+            await Part(() => VerifyAmbientOldModes(check));
+            await Part(() => VerifyAmbientOldDevices(check));
+            await Part(() => { VerifyAmbientEffectDialog(check); return Task.CompletedTask; });
+            await Part(() => VerifyAmbientLooks(check));
+            await Part(() => VerifyAmbientLists(check));
+            await Part(() => VerifyAmbientSwitch(check));
+            await Part(() => VerifyAmbientMove(check));
+            await Part(() => VerifyAmbientOwners(root, check));
+            await Part(() => VerifyAmbientEngine(root, check));
+            await Part(() => VerifyAmbientAuditMap(check));
+            await Part(() => { VerifyAmbientCanvasMore(check); return Task.CompletedTask; });
+            await Part(() => VerifyAmbientEndSteps(check));
+            await Part(() => VerifyAmbientEndShown(check));
+            await Part(() => VerifyAmbientLevels(check));
+            await Part(() => VerifyAmbientLeave(check));
+            await Part(() => VerifyAmbientOutside(check));
+            await Part(() => VerifyAmbientHelp(root, check));
+            await Part(() => VerifyAmbientExport(root, check));
         }
         finally
         {

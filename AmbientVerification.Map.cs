@@ -117,11 +117,17 @@ public partial class MainWindow
         var other = root.DeepClone();
         other["revision"] = 99; other["settings"]["fps"] = 30;
         bool same = map.Load(other) && map.Changed;
+        other = other.DeepClone(); // each answer is another one
         other["layout"][2]["enabled"] = false;
         bool joined = map.Load(other) && map.Changed && !map.Lights[2].Enabled && !map.Lights[1].Enabled;
-        other["layout"][0]["regions"][0][1] = 0.3;
-        bool conflict = !map.Load(other) && map.Changed && !Near(map.Lights[0].Areas[0].Top, 0.3) && map.Elsewhere.SequenceEqual([map.Lights[0].Name]);
+        other = other.DeepClone();
+        other["layout"][0]["regions"][0][1] = 0.05;
+        bool conflict = !map.Load(other) && map.Changed && !Near(map.Lights[0].Areas[0].Top, 0.05) && map.Elsewhere.SequenceEqual([map.Lights[0].Name]);
         check(same && joined && conflict && map.Load(other, discard: true) && !map.Changed && !map.Lights[2].Enabled && !map.CanUndo, "AMB-26 AMB-52 a draft stays when other settings change, takes in another light that was changed elsewhere, is not replaced when the same one was, and is dropped by Discard");
+        var broken = other.DeepClone(); broken["layout"][0]["regions"][0][3] = 0.01; // it ends above its beginning
+        bool refused = false;
+        try { map.Load(broken); } catch (FormatException) { refused = true; }
+        check(refused && Near(map.Lights[0].Areas[0].Top, 0.05), "AMB-26 a map with an area that cannot be drawn is refused, and the one shown stays");
         // a save under way
         map.Pick(0); map.Nudge(0, 0.01);
         var sent = map.Send();
@@ -256,16 +262,19 @@ public partial class MainWindow
             AmbientClick(bar.DiscardForVerification);
             check(told && await AmbientUntil(() => !map.Changed && Near(map.Lights[0].Areas[0].Top, 0.022) && !bar.IsVisible && bar.ReasonForVerification == null), "AMB-26 and Discard shows what is there");
 
-            fake.AnswerDelay = 300;
+            using var held = new ManualResetEventSlim();
+            bool under = false;
             map.Pick(0); map.Nudge(0, 0.005);
+            fake.Take();
+            fake.Meanwhile = _ => { under = true; held.Wait(5000); }; // the program has the save and has not answered; nothing may read the fake until then
             bar.Press();
-            await Task.Delay(100);
+            await AmbientUntil(() => under);
             bool waits = !bar.SaveForVerification.IsEnabled && !bar.DiscardForVerification.IsEnabled;
             map.Nudge(0, 0.005);
             double during = map.Lights[0].Areas[0].Top;
+            held.Set();
             await AmbientUntil(() => Near((double)Stored(0)["regions"][0][1], during - 0.005));
             await AmbientUntil(() => bar.SaveForVerification.IsEnabled);
-            fake.AnswerDelay = 0;
             await tab.ReadForVerification(); await tab.ReadForVerification();
             check(waits && map.Changed && Near(map.Lights[0].Areas[0].Top, during) && Near((double)Stored(0)["regions"][0][1], during - 0.005) && bar.ReasonForVerification == null, "AMB-26 a change made while a save is under way is not lost");
             bar.Press();
@@ -290,14 +299,14 @@ public partial class MainWindow
             await second.ReadForVerification();
             bool shares = second.MapForVerification == map;
             map.Nudge(0, 0.01);
-            Elsewhere(s => s["layout"][0]["regions"][0][1] = 0.4); // the page has not looked since
+            Elsewhere(s => s["layout"][0]["regions"][0][1] = 0.05); // the page has not looked since
             var after = Stored(0);
             fake.Take();
             bar.Press();
             bool refused = await AmbientUntil(() => bar.ReasonForVerification?.StartsWith("Changed elsewhere too: ", StringComparison.Ordinal) == true && !AmbientDrafts.Shared.Saving);
             check(shares && refused && map.Changed && fake.Take().Length == 0 && JsonNode.DeepEquals(after, Stored(0)), "AMB-26 two windows have the same draft, and what another program changed a moment before is not overwritten: " + bar.ReasonForVerification);
             AmbientClick(bar.DiscardForVerification);
-            await AmbientUntil(() => !map.Changed);
+            check(!map.Changed && Near(map.Lights[0].Areas[0].Top, 0.05), "AMB-26 Discard shows at once what the other one made of it, so the next change is no conflict: " + map.Lights[0].Areas[0].Top);
 
             map.Pick(0, 1);
             AmbientLeave(tab.NumbersForVerification[0], "10");
@@ -318,7 +327,7 @@ public partial class MainWindow
             // Review focus: the light program ends and comes back during a draft.
             fake.Dispose();
             bool gone = await AmbientUntil(() => page.State == null && tab.MessageForVerification == "The light program is not running.");
-            check(gone && page.Tab == AmbientTab.Map && map.Changed && bar.IsVisible && !bar.SaveForVerification.IsEnabled && bar.ReasonForVerification?.Contains("does not answer") == true, "AMB-26 AMB-62 a draft outlives the light program");
+            check(gone && page.Tab == AmbientTab.Map && map.Changed && bar.IsVisible && !bar.SaveForVerification.IsEnabled && bar.ReasonForVerification?.Contains("does not answer") == true, $"AMB-26 AMB-62 a draft outlives the light program: {gone}, {page.Tab}, {tab.MessageForVerification}, {bar.IsVisible}, {bar.ReasonForVerification}");
             var begunOn = map.Base.DeepClone();
             fake = new FakeLightProgram(); fake.MakeOwn();
             fake.Change(s => s["layout"] = begunOn.DeepClone()); // the same map, as after a restart

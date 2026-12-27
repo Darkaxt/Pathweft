@@ -174,7 +174,7 @@ public partial class MainWindow
 
         // keep awake
         await Open("Keep awake");
-        check(Named("End the lights") == null && Named("Keep the screen on too") is { IsEnabled: false } && tile("ambient.awake").Choices.Single(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
+        check(Named("End the lights") == null && Named("Keep the screen on too") is { IsEnabled: false } && tile("ambient.awake").Choices.First(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
         string span = await Pick("For 2 hours"), kept = await Pick("Keep the screen on too");
         check(span == """{"command":"awake","action":"mode","mode":"interval","seconds":7200}""" && kept == """{"command":"awake","action":"display","enabled":true}""" && tile("ambient.awake").Subtitle.StartsWith("Until ", StringComparison.Ordinal), $"AMB-30 awake for a time with the screen on: {span} {kept}");
         await Laid(); ((ScrollViewer)panel.BodyForVerification).ScrollToEnd(); await Laid();

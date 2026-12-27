@@ -466,7 +466,7 @@ internal sealed partial class AmbientSettings
 
     readonly StackPanel files = new();
     readonly TextBlock folder = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
-    AmbientEndpoint folderOf;
+    (AmbientEndpoint At, bool Own) folderOf;
 
     void BuildFiles()
     {
@@ -506,10 +506,11 @@ internal sealed partial class AmbientSettings
 
     async Task ShowFolderAsync(AmbientState state)
     {
-        if (folderOf == state.At && folder.Text != "") return;
-        folderOf = state.At;
+        var now = (state.At, state.Own);
+        if (folderOf == now && folder.Text != "") return;
+        folderOf = now;
         string path = await AmbientPlace.FolderAsync(state);
-        if (folderOf != state.At) return;
+        if (folderOf != now) return;
         folder.Text = path ?? "Not known";
         folder.ToolTip = path;
     }

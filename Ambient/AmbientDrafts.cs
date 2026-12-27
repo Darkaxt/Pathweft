@@ -117,10 +117,12 @@ internal sealed class AmbientDrafts
             if (!taken) { taken = true; Tell(); }
             return false;
         }
+        var before = (LightsHeld, ScreenHeld);
         if (at != source) Map.Forget();
         (source, taken) = (at, false);
         try { Take(root); }
         catch (InvalidOperationException) { return false; }
+        finally { if (before != (LightsHeld, ScreenHeld)) Tell(); } // what kept a draft from being saved has come or gone
         return true;
     }
 
@@ -165,7 +167,7 @@ internal sealed class AmbientDrafts
         return saved.At("settings") == null ? null : saved;
     });
 
-    internal Task SaveScreenAsync(bool insist = false) => SaveAsync(insist, () => ScreenChanged, () => ScreenHeld, Screen.Insist, async (client, root, _) =>
+    internal Task SaveScreenAsync(bool insist = false) => SaveAsync(insist, () => ScreenChanged, () => ScreenHeld, Screen.Insist, async (client, root, at) =>
     {
         var settings = Screen.Send();
         _ = await client.AskAsync(new() { ["command"] = "screen", ["action"] = "save", ["revision"] = root.At("screen").Whole("revision", 0), ["settings"] = settings.DeepClone() }) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);

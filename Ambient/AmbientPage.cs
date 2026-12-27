@@ -102,6 +102,7 @@ internal sealed partial class AmbientPage : Border
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         start.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(start, AmbientEnd.Start);
+        start.Tag = "on"; // there is nothing else to do then
         start.Click += (_, _) => _ = TurnAsync(true);
         var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         // two cards side by side where there is room, one under the other in a narrow window

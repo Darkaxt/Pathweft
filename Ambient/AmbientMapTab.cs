@@ -356,7 +356,7 @@ internal sealed partial class AmbientMapTab : DockPanel
         {
             bool ours = drafts.Load(root, at); // else the draft was begun on the lights of another program
             var shows = (root.At("colors") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(c => Color.FromRgb((byte)c[0], (byte)c[1], (byte)c[2])).ToArray()).ToArray();
-            var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray()).ToArray();
+            var used = (root.At("effective_regions") as JsonArray ?? []).Select(l => ((JsonArray)l).Select(MapArea.Read).ToArray()).ToArray();
             if (ours) canvas.SetLive(shows, used, there); else canvas.SetLive([], [], []);
             PickWanted();
         }

@@ -41,7 +41,9 @@ public partial class MainWindow
         string all = string.Join(" ", fake.Take());
         check(all == """{"command":"identify_all","except":["l4"]}""", "AMB-22 AMB-28 and is left out when all are: " + all);
         AmbientClick(Card("l1").Identify); await AmbientSettled(page);
-        using (var test = new AmbientTest()) { await test.CalibrateAsync(AmbientClient.Shared); await test.ShowStandbyAsync(AmbientClient.Shared); }
+        using (var test = new AmbientTest()) await test.CalibrateAsync(AmbientClient.Shared);
+        await AmbientUntil(() => AmbientTestMode(fake) == "none");
+        using (var test = new AmbientTest()) await test.ShowStandbyAsync(AmbientClient.Shared);
         await AmbientUntil(() => AmbientTestMode(fake) == "none");
         string others = string.Join(" ", fake.Take().Where(r => !r.Contains("stop_test")));
         check(others == """{"command":"identify","device":"l1","except":["l4"]} {"command":"calibrate","numbered":true,"except":["l4"]} {"command":"preview_standby","numbered":true,"except":["l4"]}""", "AMB-22 AMB-50 every test names it, also one of another light, which would darken it: " + others);

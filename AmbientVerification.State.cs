@@ -199,7 +199,7 @@ public partial class MainWindow
     }
 
     /// The window that asks: what cannot be is said in it, and it stays until it is right.
-    static void VerifyAmbientWhenDialog(AmbientAwake awake, DateTime until, Action<bool, string> check)
+    void VerifyAmbientWhenDialog(AmbientAwake awake, DateTime until, Action<bool, string> check)
     {
         string told = null, starts = null;
         bool stayed = false;

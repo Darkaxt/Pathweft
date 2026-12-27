@@ -178,9 +178,10 @@ public partial class MainWindow
         JsonNode Levels(string program) => rows.Out.At("fullscreen_profiles").At(program);
         bool read = rows.Get<ComboBox>("program").SelectedItem as string == "player.exe" && rows.Get<CheckBox>("program:use:l1").IsChecked == true && rows.Get<Slider>("program:level:l1").Value == 40 && !rows.Shown("program:level:l3");
         await rows.Slide("program:level:l1", 55); await rows.Tick("program:use:l3");
-        bool changed = Levels("player.exe").Number("l1") == 55 && Levels("player.exe").Number("l3") == 60 && rows.Shown("program:level:l3");
+        double common = rows.Fake.Read(s => s["intensity"]).Number("fullscreen") ?? -1; // a level of its own begins with it
+        bool changed = Levels("player.exe").Number("l1") == 55 && Levels("player.exe").Number("l3") == common && rows.Shown("program:level:l3");
         await rows.Tick("program:use:l1");
-        check(read && changed && Levels("player.exe").At("l1") == null, "AMB-29 a program has a level for each light, or the common one");
+        check(read && changed && Levels("player.exe").At("l1") == null, "AMB-29 a program has a level for each light, or the common one: " + $"{read} {changed} {Levels("player.exe")?.ToJsonString()}, common {common}");
         rows.Page.AskTextForVerification = _ => "\"C:\\Games\\Big Game.EXE\"";
         await rows.Click("program_add");
         bool more = Levels("big game.exe") is JsonObject { Count: 0 } && rows.Get<ComboBox>("program").SelectedItem as string == "big game.exe";
@@ -221,10 +222,10 @@ public partial class MainWindow
         bool taken = rows.Says("Show the Lights page"); await rows.Settled();
         rows.Page.SetShortcut("ToggleHotKey", ""); await rows.Kept();
         check(older && set && taken && rows.Warm.Text("IncreaseTemperatureOffsetHotKey") == null && Key("ToggleHotKey") == "" && rows.Warm.At("ToggleHotKey") == null, "AMB-29 shortcuts are shown in words, set, cleared, and not given twice");
-        check(AmbientShortcut.Text(ModifierKeys.Control | ModifierKeys.Shift, 'K') == "Ctrl+Shift+K" && AmbientShortcut.Text(ModifierKeys.Windows, 0x70) == "Win+F1" && AmbientShortcut.Text(ModifierKeys.None, 0x70) == null
-            && AmbientShortcut.Text(ModifierKeys.Shift, 'K') == null && AmbientShortcut.Text(ModifierKeys.Control, 0x11) == null, "AMB-29 a key alone, or with Shift only, is no shortcut");
+        check(AmbientShortcut.Text(ModifierKeys.Control | ModifierKeys.Shift, 'K') == "Ctrl+Shift+K" && AmbientShortcut.Text(ModifierKeys.Windows, 0x70) == "Win+F1" && AmbientShortcut.Text(ModifierKeys.None, 0x70) == "F1"
+            && AmbientShortcut.Text(ModifierKeys.Shift, 'K') == "Shift+K" && AmbientShortcut.Text(ModifierKeys.Control, 0x11) == null, "AMB-29 AMB-42 any key is a shortcut, alone or with others; Ctrl, Alt, Shift and Win by themselves are none");
         check(AmbientShortcut.Text(ModifierKeys.None, 0x7C) == "F13" && AmbientShortcut.Text(ModifierKeys.None, 0x87) == "F24" && AmbientShortcut.Text(ModifierKeys.Shift, 0x70) == "Shift+F1" && AmbientShortcut.Text(ModifierKeys.Shift, 0x25) == "Shift+Left"
-            && AmbientShortcut.Text(ModifierKeys.None, 0x25) == null, "AMB-42 F13 to F24 alone, and Shift with a function or arrow key, are shortcuts");
+            && AmbientShortcut.Text(ModifierKeys.None, 0x25) == "Left", "AMB-42 F13 to F24 and the arrow keys are shortcuts, alone and with Shift");
     }
 
     static async Task VerifyAmbientSpans(AmbientRows rows, Action<bool, string> check)

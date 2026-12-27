@@ -33,6 +33,12 @@ internal sealed partial class FakeLightProgram : IDisposable
     NamedPipeServerStream tester;
 
     internal AmbientEndpoint Endpoint => stop.IsCancellationRequested ? null : new(pipe, token, Environment.ProcessId);
+    /// The record by which another process finds this one, in a folder of the checks.
+    internal void Tell(string folder)
+    {
+        System.IO.Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "office-control.json"), new JsonObject { ["endpoint"] = pipe, ["token"] = token, ["pid"] = Environment.ProcessId, ["protocol"] = 1 }.ToJsonString());
+    }
     internal string[] Take() { var all = Requests.ToArray(); Requests.Clear(); return all; }
     internal void Change(Action<JsonObject> change) { lock (gate) change(State); }
     internal JsonNode Read(Func<JsonObject, JsonNode> read) { lock (gate) return read(State)?.DeepClone(); }
