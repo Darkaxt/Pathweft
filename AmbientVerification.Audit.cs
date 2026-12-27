@@ -125,6 +125,7 @@ public partial class MainWindow
     async Task VerifyAmbientAudit539(Action<bool, string> check)
     {
         SettingsWindow.ResetLightsCacheForVerification();
+        AmbientDrafts.RenewForVerification();
         using var fake = new FakeLightProgram();
         fake.MakeOwn();
         AmbientClient.UseForVerification(() => fake.Endpoint);
@@ -142,17 +143,17 @@ public partial class MainWindow
                 await Task.Delay(200);
                 return settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights);
             }
-            bool hiddenBeforeOpen = !await Found("Thinnest band") && !await Found("Its middle, from the left");
+            bool hiddenBeforeOpen = !await Found("Thinnest band") && !await Found("Its brightness");
             settings.SelectLights();
             var page = settings.AmbientForVerification;
             await AmbientUntil(() => page is { IsVisible: true, State: not null });
             await page.RefreshAsync();
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
-            bool hiddenAfterRefresh = !await Found("Thinnest band") && !await Found("Its middle, from the left");
+            bool hiddenAfterRefresh = !await Found("Thinnest band") && !await Found("Its brightness");
             fake.Change(s => { s["settings"]["strategy"] = "adaptive"; s["settings"]["standby"] = "rotate"; });
             await page.RefreshAsync();
             await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
-            bool shownWhenEnabled = await Found("Thinnest band") && await Found("Its middle, from the left");
+            bool shownWhenEnabled = await Found("Thinnest band") && await Found("Its brightness");
             settings.SettingsSearchBox.Text = "";
             settings.Close();
             settings = new SettingsWindow(this); // the choices are known before the page is first opened
@@ -160,7 +161,7 @@ public partial class MainWindow
             settings.Show();
             await settings.LightsOfferForVerification;
             settings.Body.Visibility = Visibility.Visible;
-            shownWhenEnabled &= await Found("Thinnest band") && await Found("Its middle, from the left");
+            shownWhenEnabled &= await Found("Thinnest band") && await Found("Its brightness");
             check(hiddenBeforeOpen && hiddenAfterRefresh && shownWhenEnabled,
                 $"Audit 539 hidden conditional Lights rows stay out of Settings search until enabled: before={hiddenBeforeOpen}, after={hiddenAfterRefresh}, enabled={shownWhenEnabled}");
         }
@@ -168,6 +169,7 @@ public partial class MainWindow
         {
             settings.Close();
             SettingsWindow.ResetLightsCacheForVerification();
+            AmbientDrafts.RenewForVerification();
         }
     }
 }

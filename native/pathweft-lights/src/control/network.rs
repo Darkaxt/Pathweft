@@ -259,22 +259,11 @@ impl House {
             let id = &light.family.id;
             let follows = crate::map::find(&self.map, id).map(|e| e["enabled"] != false);
             let own = network.iter().find(|n| n["id"] == **id);
-            let online = if light.runner.is_some() {
-                light.state.online
-            } else if let Some(r) = &light.chosen.runner {
-                if r.attempts() > 0 { r.state().online } else { light.there }
-            } else {
-                light.there
-            };
-            let leds = if light.runner.is_some() && light.state.online {
-                light.state.leds
-            } else if let Some(r) = light.chosen.runner.as_ref().filter(|r| r.state().online) {
-                r.state().leds
-            } else {
-                crate::map::find(&self.map, id).map_or(0, crate::map::count)
-            };
+            let online = light.is_online();
+            let leds = light.open_leds().unwrap_or_else(|| crate::map::find(&self.map, id).map_or(0, crate::map::count));
             json!({
                 "id": id,
+                "identity": light.identity(),
                 "vendor": light.family.usb.map(|u| u.0),
                 "kind": light.family.usb.map_or("network", |u| u.1),
                 "shared": light.family.shared,

@@ -236,7 +236,7 @@ mod tests {
         assert_eq!((&all.effects["logitech"]["choice"]["id"], &all.effects["logitech"]["sent"]), (&json!("off"), &json!("no")));
         let left = |light: &str, effect: &str| json!({"light": light, "effect": effect, "other": false});
         assert_eq!(all.left, [left("Keychron", "New one"), left("Strip", "Fire"), left("Strip", "Ice")], "the keyboard's rain is in the keyboard");
-        assert_eq!(layout.map(|l| l["enabled"].clone()), [false, true, false, false, false].map(|on| json!(on)));
+        assert_eq!(layout.each_ref().map(|l| l["enabled"].clone()), [false, true, false, false, false].map(|on| json!(on)));
 
         // one of another light, or of one that is not there, is not given to this one
         let all = taken_over(&old, &names, &[], &mut layout);

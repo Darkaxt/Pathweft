@@ -174,24 +174,21 @@ public partial class MainWindow
 
         // keep awake
         await Open("Keep awake");
-        check(Named("Keep the screen on too") == null && tile("ambient.awake").Choices.Single(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
+        check(Named("End the lights") == null && Named("Keep the screen on too") is { IsEnabled: false } && tile("ambient.awake").Choices.Single(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
         string span = await Pick("For 2 hours"), kept = await Pick("Keep the screen on too");
         check(span == """{"command":"awake","action":"mode","mode":"interval","seconds":7200}""" && kept == """{"command":"awake","action":"display","enabled":true}""" && tile("ambient.awake").Subtitle.StartsWith("Until ", StringComparison.Ordinal), $"AMB-30 awake for a time with the screen on: {span} {kept}");
         await Laid(); ((ScrollViewer)panel.BodyForVerification).ScrollToEnd(); await Laid();
         Picture("quick-ambient-awake");
         var box = All<TextBox>().Single();
         box.Text = "soon"; fake.Take(); Click(Named("Until: set")); await Laid();
-        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.Contains("is not a time ahead", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
-        All<TextBox>().Single().Text = DateTime.Now.AddMinutes(-5).ToString("t");
-        await Pick("Until: set");
-        long until = fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>();
-        check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(until) - DateTimeOffset.Now is { TotalHours: > 22 and < 25 }, "AMB-30 a time that has passed today is tomorrow's");
-        var noon = new DateTime(2026, 1, 1, 12, 0, 0);
-        check(AmbientTime.Until("18:30", noon) == noon.AddHours(6.5) && AmbientTime.Until("06:00", noon) == noon.AddHours(18) && AmbientTime.Until("", noon) == null, "AMB-30 times typed on a clock");
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("\u201Csoon\u201D is not a time.", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
+        void Day(DateTime at) => AmbientClick(panel.WhenForVerification.DaysForVerification(at)[at.Day - 1]);
+        Day(DateTime.Today); All<TextBox>().Single().Text = DateTime.Today.ToString("t"); Click(Named("Until: set")); await Laid();
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.EndsWith("is over. Choose a later time or another day.", StringComparison.Ordinal)), "AMB-43 a time that has passed today is refused in words");
         var later = DateTime.Today.AddDays(3).AddHours(9.5);
-        All<TextBox>().Single().Text = later.ToString("g");
+        Day(later); All<TextBox>().Single().Text = later.ToString("t");
         await Pick("Until: set");
-        check(DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>()).LocalDateTime == later, "AMB-43 and a date with a time");
+        check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>()).LocalDateTime == later, "AMB-43 and a day from the calendar with a time is taken");
         await Pick("Automatic, by maximised programs");
         await Back();
 

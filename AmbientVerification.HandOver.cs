@@ -17,7 +17,7 @@ public partial class MainWindow
         var tab = page.DevicesForVerification;
         AmbientDevicesTab.LightCard Card(string id) => tab.CardForVerification(id);
         await AmbientSettled(page);
-        AmbientTick(Card("l4").Follows); await AmbientSettled(page);
+        AmbientTick(Card("l4").Follows); await AmbientPageSaved(page); await AmbientSettled(page);
         tab.NameForVerification = () => "Evening";
         AmbientChoose(AmbientEntry(tab.MenuForVerification(), "Save as\u2026")); await AmbientSettled(page);
 
@@ -46,7 +46,7 @@ public partial class MainWindow
         string others = string.Join(" ", fake.Take().Where(r => !r.Contains("stop_test")));
         check(others == """{"command":"identify","device":"l1","except":["l4"]} {"command":"calibrate","numbered":true,"except":["l4"]} {"command":"preview_standby","numbered":true,"except":["l4"]}""", "AMB-22 AMB-50 every test names it, also one of another light, which would darken it: " + others);
 
-        tab.PickForVerification = (_, _, _, _) => new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50);
+        tab.PickForVerification = Once(new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50));
         before.Clear(); AmbientClick(Card("l4").Effect); await AmbientSettled(page);
         check(on && !fake.Take().Any(r => r.Contains("\"effect\"")) && tab.MessageForVerification?.Contains("did not let go") == true, "AMB-22 AMB-45 an effect is not sent to a light that Pathweft's own effect keeps");
         lets = true; before.Clear();
@@ -120,7 +120,7 @@ public partial class MainWindow
         await AmbientSettled(page);
         var (there, away) = (tab.CardForVerification("l1"), tab.CardForVerification("l2"));
         check(now && AmbientShown(there.Identify) && AmbientShown(tab.AllForVerification) && !AmbientShown(away.Identify) && !AmbientShown(tab.AgainForVerification) && !AmbientShown(there.Effect), "AMB-28 an older engine still identifies the lights that follow, and is asked nothing it does not know");
-        AmbientTick(there.Follows); await AmbientSettled(page);
+        AmbientTick(there.Follows); await AmbientPageSaved(page); await AmbientSettled(page);
         check(!AmbientShown(there.Identify) && AmbientShown(there.Effect), "AMB-28 and gives a light an effect once it does not follow");
     });
 
@@ -161,18 +161,18 @@ public partial class MainWindow
         page.Select(AmbientTab.Devices);
         var tab = page.DevicesForVerification;
         await AmbientSettled(page);
-        tab.PickForVerification = (_, _, _, _) => new("1", 4, null, ["FF0000"], false, false, 128);
+        tab.PickForVerification = Once(new("1", 4, null, ["FF0000"], false, false, 128));
         AmbientClick(tab.CardForVerification("l1").Effect); await AmbientSettled(page);
         page.Select(AmbientTab.Map);
         var map = page.MapForVerification.MapForVerification;
-        await AmbientUntil(() => map.Lights.Count == 4 && page.MapForVerification.Of(fake.Endpoint));
+        await AmbientUntil(() => map.Lights.Count == 4 && AmbientDrafts.Shared.IsOf(fake.Endpoint));
         map.Pick(2); map.Nudge(0, 0.05);
         page.Select(AmbientTab.Devices); await AmbientSettled(page);
         fake.Take();
         AmbientTick(tab.CardForVerification("l1").Follows); await AmbientSettled(page);
-        check(map.Changed && fake.Take().Length == 0 && tab.MessageForVerification?.Contains("not saved") == true && tab.CardForVerification("l1").Follows.IsChecked == false && AmbientSays(tab.CardForVerification("l1")) == "Shows its own effect: Breathing",
-            "AMB-36 AMB-44 under a draft of the light map a light keeps its own effect, which a discarded draft could not bring back: " + tab.MessageForVerification);
-        page.MapForVerification.MapForVerification.Discard();
+        string sent = string.Join(" ", fake.Take());
+        check(map.Changed && sent == """{"command":"hardware","action":"ambience","device":"l1","identity":"identity of l1"}""" && tab.MessageForVerification == null && tab.CardForVerification("l1").Follows.IsChecked == true && AmbientSays(tab.CardForVerification("l1")) == "Shows the screen's colours",
+            "AMB-36 AMB-44 an effect of a light's own ends at once, also under a draft of the light map, which stays: " + sent + tab.MessageForVerification);
     });
 }
 #endif

@@ -12,6 +12,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io,
     sync::Arc,
     time::Instant,
@@ -110,6 +111,33 @@ impl Chosen {
 }
 
 impl Held {
+    pub(super) fn is_online(&self) -> bool {
+        match &self.chosen.runner {
+            _ if self.runner.is_some() => self.state.online,
+            Some(own) if own.attempts() > 0 => own.state().online,
+            _ => self.there,
+        }
+    }
+
+    /// How many LEDs the light has said it has, while it is open.
+    pub(super) fn open_leds(&self) -> Option<usize> {
+        if self.runner.is_some() && self.state.online {
+            return Some(self.state.leds);
+        }
+        self.chosen.runner.as_ref().map(|r| r.state()).filter(|s| s.online).map(|s| s.leds)
+    }
+
+    /// AMB-62: another one when another light is at this place. `None`: the light is not open, so nobody knows. Its firmware may change.
+    pub(super) fn identity(&self) -> Option<String> {
+        let leds = self.open_leds()?;
+        if self.info.is_empty() {
+            return None;
+        }
+        let mut hash = DefaultHasher::new();
+        (&self.info.maker, &self.info.model, &self.info.serial, &self.info.connection, leds).hash(&mut hash);
+        Some(format!("{:016x}", hash.finish()))
+    }
+
     /// Whether a light that is to follow the screen may be opened now. One that Pathweft drives too is given up by it first; `claim`
     /// asks for that, again and again until it is said to be free.
     pub(super) fn may_start(&mut self, claim: &dyn Fn()) -> bool {
@@ -276,6 +304,11 @@ impl House {
         }
         if request["effect"].is_null() {
             return self.hardware_query(&id, follows, now);
+        }
+        let light = self.lights.iter().find(|l| l.family.id == id).unwrap();
+        // an app from before this names none
+        if request["identity"].as_str().is_some_and(|meant| light.identity().is_some_and(|there| there != meant)) {
+            return Err(refused("another light is there now than the one this was chosen for"));
         }
         if follows {
             return self.hardware_from_followed(&id, &request["effect"], engine, now);

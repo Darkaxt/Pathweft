@@ -26,6 +26,20 @@ public partial class MainWindow
 
     /// Null: the menu has no such entry.
     static MenuItem AmbientEntry(ItemsControl menu, string header) => menu.Items.OfType<MenuItem>().FirstOrDefault(i => (string)i.Header == header);
+    /// Chooses this effect for the whole light; Cancel when it is asked again because the light refused it.
+    static Func<string, LightEffectPart[], string, (int Part, LightEffectChoice Choice)?> Once(LightEffectChoice choice) => (_, _, said) => said == null ? (0, choice) : null;
+
+    /// Save on the page, as with the mouse, and the end of it.
+    async Task<bool> AmbientPageSaved(AmbientPage page)
+    {
+        await AmbientDrawn();
+        bool pressed = page.BarForVerification.Press();
+        await AmbientUntil(() => !AmbientDrafts.Shared.Saving);
+        return pressed;
+    }
+
+    static CheckBox AmbientGroup(AmbientDevicesTab.LightCard card, int group) => (CheckBox)((Panel)card.Groups.Children[group]).Children[0];
+
     static void AmbientChoose(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
     /// The Lights page over a made-up OpenRGB program; everything is put back afterwards.
@@ -33,6 +47,7 @@ public partial class MainWindow
     {
         using var fake = new FakeLightProgram();
         fake.MakeOld();
+        AmbientDrafts.RenewForVerification();
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await LookForLightsForVerification();
         if (Mode != SpecialMode.None) await ToggleMode(Mode);
@@ -41,6 +56,7 @@ public partial class MainWindow
         try { await AmbientUntil(() => page.State is { Own: false }); await run(fake, page); }
         finally
         {
+            AmbientDrafts.RenewForVerification();
             page.Select(AmbientTab.Lights);
             if (Mode == SpecialMode.Lights) await ToggleMode(SpecialMode.Lights);
         }
@@ -55,6 +71,7 @@ public partial class MainWindow
         AmbientDevicesTab.LightCard Card(string id) => tab.CardForVerification(id);
         string Says(string id) => AmbientSays(Card(id));
         async Task Settled() { await AmbientUntil(() => tab.QuietForVerification && page.QuietForVerification, 12_000); await page.RefreshAsync(); await AmbientDrawn(); }
+        async Task Save() { await AmbientPageSaved(page); await Settled(); }
         async Task Look() { await AmbientUntil(() => tab.QuietForVerification); await tab.LookForVerification(); }
         bool Follows(int light) => fake.Read(s => s["layout"][light]).Yes("enabled", true);
         await Settled(); await Look();
@@ -65,24 +82,38 @@ public partial class MainWindow
         check(string.Join(" ", fake.Take()) == """{"command":"identify","device":"l1","except":[]} {"command":"identify_all","except":[]}""", "AMB-28 one light or all are identified");
 
         AmbientTick(Card("l1").Follows); await Settled(); AmbientTick(Card("l2").Follows); await Settled();
+        check(Follows(0) && Card("l1").Follows.IsChecked == false && Card("l1").State.Text.EndsWith("Not saved yet", StringComparison.Ordinal) && fake.Take().Length == 0, "AMB-52 a switch waits for Save, and the light says so: " + Card("l1").State.Text);
+        await Save();
         check(!Follows(0) && Says("l1") == "Shows what is stored in it" && AmbientShown(Card("l1").Effect) && AmbientShown(Card("l1").Identify), "AMB-28 AMB-44 a light that is left alone offers its own effects, and is identified all the same");
         check(!Follows(1) && Says("l2") != "Not connected" && AmbientShown(Card("l2").Effect), "AMB-28 a network light that is left alone was not asked, so it is not called disconnected");
 
         LightEffectKind[] offered = null;
-        tab.PickForVerification = (_, kinds, _, _) => { offered = kinds; return null; };
+        tab.PickForVerification = (_, parts, _) => { offered = parts.Single().Kinds; return null; };
         fake.Take(); AmbientClick(Card("l1").Effect); await Settled();
         check(offered is { Length: 4 } && offered[1] is { Name: "Slow wave", Colours: LightColours.Exactly, Count: 2, Brightness: 3, Speed: true, Random: true, Directions.Length: 2 } && fake.Take().All(r => !r.Contains("\"effect\"")), "AMB-28 the light is asked what it can show; a cancelled choice changes nothing");
-        tab.PickForVerification = (_, _, _, _) => new("slow_wave", 3, "left", ["FF0000", "00FF00"], false, false, 2);
+        tab.PickForVerification = Once(new("slow_wave", 3, "left", ["FF0000", "00FF00"], false, false, 2));
         AmbientClick(Card("l1").Effect); await Settled();
         string sent = fake.Take().Single(r => r.Contains("\"effect\""));
-        check(sent == """{"command":"hardware","device":"l1","effect":{"id":"slow_wave","speed":3,"brightness":2,"direction":"left","colours":["FF0000","00FF00"]}}""" && Says("l1") == "Shows its own effect: Slow wave" && tab.MessageForVerification == null,
+        check(sent == """{"command":"hardware","device":"l1","identity":"identity of l1","effect":{"id":"slow_wave","speed":3,"brightness":2,"direction":"left","colours":["FF0000","00FF00"]}}""" && Says("l1") == "Shows its own effect: Slow wave" && tab.MessageForVerification == null,
             "AMB-28 a chosen effect is sent once and shown by its name: " + sent);
         fake.EffectError = "the light did not take it";
+        var tried = new List<(string Said, string Now)>();
+        tab.PickForVerification = (_, parts, said) => { tried.Add((said, parts[0].Now?.Type)); return tried.Count < 2 ? (0, new("slow_wave", 1, "left", ["FF0000", "00FF00"], false, false, 2)) : null; };
         AmbientClick(Card("l1").Effect); await Settled();
-        check(tab.MessageForVerification == "The light did not take it.", "AMB-28 an effect that was not taken is said: " + tab.MessageForVerification);
+        check(tried.Count == 2 && tried[1] == ("The light did not take it.", "slow_wave") && tab.MessageForVerification == "The light did not take it.", "AMB-28 AMB-62 an effect that was not taken is said, and the choice comes back to be tried again: " + tab.MessageForVerification);
+        fake.EffectError = null;
+        tried.Clear(); fake.Take();
+        tab.PickForVerification = (_, _, said) =>
+        {
+            tried.Add((said, ""));
+            if (tried.Count == 1) fake.Change(s => s["lights"][0]["identity"] = "another one");
+            return tried.Count < 3 ? (0, new("slow_wave", 1, "left", ["FF0000", "00FF00"], false, false, 2)) : null;
+        };
+        AmbientClick(Card("l1").Effect); await Settled();
+        check(tried.Count == 2 && tried[1].Said?.StartsWith("Another light is there now", StringComparison.Ordinal) == true && fake.Take().Count(r => r.Contains("\"effect\"")) == 1 && tab.MessageForVerification == null, "AMB-62 a light that was exchanged while its effects were looked at is said, and gets the effect only when it is applied again: " + string.Join("; ", tried.Select(t => t.Said)));
 
         // AMB-22: one writer.
-        AmbientTick(Card("l4").Follows); await Settled();
+        AmbientTick(Card("l4").Follows); await Save();
         var lamp = new LampDeviceInfo("d1", "Desk mouse", "mouse", 8, true, true, null, 0x046D);
         bool on = true, lets = false;
         var order = new List<string>();
@@ -90,11 +121,12 @@ public partial class MainWindow
         AmbientOwner.OffForVerification = id => { order.Add(id + (Follows(3) ? " late" : " first")); if (lets) on = false; return new(lets, lets ? "applied" : "failed", "It is busy."); };
         await Look();
         check(Says("l4") == "Shows Pathweft's own effects" && !AmbientShown(Card("l4").Effect), "AMB-22 a light with Pathweft's own effects says so");
-        AmbientTick(Card("l4").Follows); await Settled();
-        check(!Follows(3) && Card("l4").Follows.IsChecked == false && tab.MessageForVerification?.Contains("did not let go") == true, "AMB-22 when the own effect does not let go, the light does not begin to follow: " + tab.MessageForVerification);
+        AmbientTick(Card("l4").Follows); await Save();
+        var bar = page.BarForVerification;
+        check(!Follows(3) && Card("l4").Follows.IsChecked == true && bar.ReasonForVerification?.Contains("did not let go") == true, "AMB-22 when the own effect does not let go, the light does not begin to follow, and the change stays to be saved again: " + bar.ReasonForVerification);
         lets = true;
-        AmbientTick(Card("l4").Follows); await Settled();
-        check(Follows(3) && order.SequenceEqual(["d1 first", "d1 first"]) && Says("l4") == "Shows the screen's colours" && tab.MessageForVerification == null, "AMB-22 the own effect lets go before the light follows the screen");
+        await Save();
+        check(Follows(3) && order.SequenceEqual(["d1 first", "d1 first"]) && Says("l4") == "Shows the screen's colours" && bar.ReasonForVerification == null, "AMB-22 the own effect lets go before the light follows the screen");
         hub = true; await Look();
         check((Card("l4").Note.Tag as string)?.StartsWith("G HUB", StringComparison.Ordinal) == true && Card("l3").Note.Tag == null, "AMB-22 while G HUB runs the mouse says who changes its colours");
         fake.Change(s => s["lights"][3]["error"] = "the light sleeps"); await Settled();
@@ -152,17 +184,24 @@ public partial class MainWindow
         check(signs.SequenceEqual(["Lamp", "Keyboard", "Mouse", "Keyboard"]), "AMB-44 a sign says what kind of light it is, also in words: " + string.Join(", ", signs));
 
         string[] Facts(string id) => [.. Card(id).Facts.Children.OfType<TextBox>().Select(b => b.Text)];
+        string[] Parts(string id) => [.. Card(id).Parts.Children.OfType<TextBlock>().Select(b => b.Text)];
         AmbientClick(Card("l1").Details);
-        check(AmbientShown(Card("l1").Facts) && Facts("l1").SequenceEqual(["A maker", "H0000", "1.02", "Network, 192.0.2.7"]) && Card("l1").Facts.Children.OfType<TextBox>().All(b => b.IsReadOnly) && !AmbientShown(Card("l3").Details),
+        check(AmbientShown(Card("l1").Facts) && Facts("l1").SequenceEqual(["A maker", "H0000", "1.02", "Network, 192.0.2.7", "2"]) && Card("l1").Facts.Children.OfType<TextBox>().All(b => b.IsReadOnly) && Facts("l3").SequenceEqual(["2"]) && !AmbientShown(Card("l3").Facts),
             "AMB-44 what a light says of itself opens in its card, without what it does not say: " + string.Join("; ", Facts("l1")));
+        check(AmbientShown(Card("l1").Parts) && Parts("l1").Take(5).SequenceEqual(["Name", "Kind", "First LED", "LEDs", ""]) && Parts("l1").Skip(6).Take(3).SequenceEqual(["Group", "1", "4"]) && Parts("l1").Skip(11).Take(3).SequenceEqual(["Group", "5", "4"]), "AMB-59 and its groups with their LEDs: " + string.Join("; ", Parts("l1")));
         AmbientClick(Card("l1").Details);
 
         fake.Take();
-        AmbientTick((CheckBox)Card("l1").Groups.Children[1]); await Settled();
-        check(fake.Take().Length == 1 && !Stored(0)["groups"][1].Yes("enabled", true) && Stored(0)["groups"][0].Yes("enabled", true) && Stored(0).Yes("enabled") && !AmbientShown(Card("l4").Groups), "AMB-44 a group has a switch of its own where there is more than one");
-        AmbientTick((CheckBox)Card("l1").Groups.Children[0]); await Settled();
+        async Task Save() { await AmbientPageSaved(page); await Settled(); }
+        AmbientTick(AmbientGroup(Card("l1"), 1)); await Save();
+        check(fake.Take().Length == 1 && !Stored(0)["groups"][1].Yes("enabled", true) && Stored(0)["groups"][0].Yes("enabled", true) && Stored(0).Yes("enabled") && Card("l4").Groups.Children.Count == 1, "AMB-44 AMB-59 each group has a switch of its own, also the only one");
+        AmbientTick(AmbientGroup(Card("l1"), 0)); await Save();
         check(AmbientSays(Card("l1")) == "Dark: its groups are switched off", "AMB-44 a light without a group that follows is dark: " + AmbientSays(Card("l1")));
-        foreach (int group in new[] { 0, 1 }) { AmbientTick((CheckBox)Card("l1").Groups.Children[group]); await Settled(); }
+        foreach (int group in new[] { 0, 1 }) AmbientTick(AmbientGroup(Card("l1"), group));
+        await Save();
+        AmbientClick((Button)((Panel)Card("l1").Groups.Children[1]).Children[1]); await AmbientDrawn();
+        check(page.Tab == AmbientTab.Map && page.MapForVerification.MapForVerification.Picked.SetEquals([(0, 1)]), "AMB-59 a group leads to its place on the map");
+        page.Select(AmbientTab.Devices); await Settled();
 
         async Task<bool> Dark(string why, Action<JsonObject> make, Action<JsonObject> back)
         {
@@ -177,7 +216,7 @@ public partial class MainWindow
 
         // AMB-45: an effect while the light follows the screen, in one step.
         LightLeds shown = null;
-        tab.PickForVerification = (_, _, _, leds) => { shown = leds; return new("pulse", 7, "up_left", ["FF0000", "00FF00", "0000FF"], false, false, 50); };
+        tab.PickForVerification = (_, parts, said) => { shown = parts[0].Leds; return said == null ? (0, new("pulse", 7, "up_left", ["FF0000", "00FF00", "0000FF"], false, false, 50)) : null; };
         fake.Take(); AmbientClick(Card("l1").Effect); await Settled();
         var sent = fake.Take();
         check(sent.Count(r => r.Contains("\"effect\"")) == 1 && sent.All(r => r.StartsWith("{\"command\":\"hardware\",\"device\":\"l1\"", StringComparison.Ordinal)) && sent.Single(r => r.Contains("\"effect\"")).EndsWith("""{"id":"pulse","speed":7,"brightness":50,"direction":"up_left","colours":["FF0000","00FF00","0000FF"]}}""", StringComparison.Ordinal)
@@ -192,7 +231,7 @@ public partial class MainWindow
             return said == "Dark: the display is off" && AmbientSays(Card(id)) == "Shows its own effect: Pulse";
         }
         string[] each = [.. Enumerable.Repeat("102030", 8)];
-        tab.PickForVerification = (_, _, _, _) => new("leds", 0, null, [], false, false, 100, each);
+        tab.PickForVerification = Once(new("leds", 0, null, [], false, false, 100, each));
         AmbientClick(Card("l1").Effect); await Settled();
         var written = JsonNode.Parse(fake.Take().Single(r => r.Contains("\"effect\"")))["effect"];
         check(written.Text("id") == "leds" && ((JsonArray)written["leds"]).Select(c => (string)c).SequenceEqual(each) && AmbientSays(Card("l1")) == "Shows its own effect: A colour for each LED", "AMB-45 each LED can have a colour of its own: " + written.ToJsonString());
@@ -216,7 +255,7 @@ public partial class MainWindow
     {
         page.Select(AmbientTab.Map);
         var map = page.MapForVerification.MapForVerification;
-        await AmbientUntil(() => map.Lights.Count == 5 && page.MapForVerification.Of(fake.Endpoint));
+        await AmbientUntil(() => map.Lights.Count == 5 && AmbientDrafts.Shared.IsOf(fake.Endpoint));
         map.Pick(3); map.Nudge(0, 0.05);
         double top = map.Lights[3].Areas[0].Top;
         page.Select(AmbientTab.Devices);
@@ -225,18 +264,18 @@ public partial class MainWindow
         await AmbientSettled(page);
         fake.Take();
         AmbientTick(Card("l3").Follows); await AmbientSettled(page);
-        AmbientTick((CheckBox)Card("l1").Groups.Children[1]); await AmbientSettled(page);
-        check(fake.Take().Length == 0 && map.Changed && !map.Lights[2].Enabled && !map.Lights[0].Groups[1].Enabled && map.Lights[0].Enabled && Near(map.Lights[3].Areas[0].Top, top) && Card("l3").Follows.IsChecked == false && Card("l3").State.Text.EndsWith("not saved yet", StringComparison.Ordinal),
+        AmbientTick(AmbientGroup(Card("l1"), 1)); await AmbientSettled(page);
+        check(fake.Take().Length == 0 && map.Changed && !map.Lights[2].Enabled && !map.Lights[0].Groups[1].Enabled && map.Lights[0].Enabled && Near(map.Lights[3].Areas[0].Top, top) && Card("l3").Follows.IsChecked == false && Card("l3").State.Text.EndsWith("Not saved yet", StringComparison.Ordinal),
             "AMB-44 with a draft of the light map a switch joins it, and nothing is written yet: " + Card("l3").State.Text);
-        tab.PickForVerification = (_, _, _, _) => new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50);
+        tab.PickForVerification = Once(new("pulse", 7, "horizontal", ["FF0000", "00FF00", "0000FF"], false, false, 50));
         AmbientClick(Card("l1").Effect); await AmbientSettled(page);
         check(fake.Take().Length == 0 && tab.MessageForVerification?.Contains("not saved") == true && map.Changed, "AMB-45 an effect that would change the map under the draft is not begun, and the draft stays: " + tab.MessageForVerification);
         AmbientClick(Card("l3").Map); await AmbientDrawn();
         check(page.Tab == AmbientTab.Map && map.Picked.SetEquals([(2, -1)]), "AMB-44 a light is shown on the map, picked there");
-        AmbientClick(page.MapForVerification.SaveForVerification);
+        await AmbientPageSaved(page);
         await AmbientUntil(() => !map.Changed);
         var stored = fake.Read(s => s["layout"]);
-        check(!stored[2].Yes("enabled", true) && !stored[0]["groups"][1].Yes("enabled", true) && Near((double)stored[3]["regions"][0][1], top), "AMB-44 the draft is saved with what was moved and with what was switched: " + map.Changed + page.MapForVerification.MessageForVerification + stored[2]["enabled"] + stored[0]["groups"] + stored[3]["regions"][0] + top);
+        check(!stored[2].Yes("enabled", true) && !stored[0]["groups"][1].Yes("enabled", true) && Near((double)stored[3]["regions"][0][1], top), "AMB-44 the draft is saved with what was moved and with what was switched: " + map.Changed + page.BarForVerification.ReasonForVerification + stored[2]["enabled"] + stored[0]["groups"] + stored[3]["regions"][0] + top);
     });
 
     /// The OpenRGB program's modes as effects, and a choice as the mode it takes.
@@ -282,31 +321,32 @@ public partial class MainWindow
         AmbientDevicesTab.LightCard Card(string id) => tab.CardForVerification(id);
         Task Settled() => AmbientSettled(page);
         await Settled();
-        check(tab.TotalsForVerification == "4 lights, 32 LEDs" && AmbientSays(Card("l1")) == "Shows the screen's colours" && AmbientSays(Card("l2")) == "Not connected" && AmbientShown(Card("l1").Effect) && AmbientShown(Card("l1").Identify) && Card("native-1") == null,
+        check(tab.TotalsForVerification == "4 lights, 32 LEDs, and 1 not in the light map" && AmbientSays(Card("l1")) == "Shows the screen's colours" && AmbientSays(Card("l2")) == "Not connected" && AmbientShown(Card("l1").Effect) && AmbientShown(Card("l1").Identify) && Card("native-1") == null && Card("\0native-1") is { Mapped: false },
             "AMB-36 the lights of the OpenRGB program have the same cards: " + tab.TotalsForVerification);
         check(!AmbientShown(Card("l4").Effect) && !AmbientShown(Card("l2").Effect) && !AmbientShown(Card("l2").Identify) && !AmbientShown(Card("l1").Keep) && !AmbientShown(Card("l1").Keyboard), "AMB-36 a light is offered nothing it cannot do");
         string[] facts = [.. Card("l1").Facts.Children.OfType<TextBox>().Select(b => b.Text)];
-        check(facts.SequenceEqual(["A maker", "Model of l1", "2.1", "HID: made up"]) && Card("l3").Sign.ToolTip as string == "Keyboard" && Card("l4").Sign.ToolTip as string == "Light strip", "AMB-44 its details come from the program's hardware: " + string.Join("; ", facts));
+        check(facts.SequenceEqual(["A maker", "Model of l1", "2.1", "HID: made up", "2", "1"]) && Card("l3").Sign.ToolTip as string == "Keyboard" && Card("l4").Sign.ToolTip as string == "Light strip", "AMB-44 its details come from the program's hardware: " + string.Join("; ", facts));
         int looks = fake.HardwareLooks, asked = fake.Snapshots;
         await Task.Delay(2500);
         check(fake.HardwareLooks - looks <= 1 && fake.Snapshots > asked, $"AMB-36 the large answer is not asked for every second: {fake.HardwareLooks - looks} of {fake.Snapshots - asked}");
 
         fake.Take();
-        tab.PickForVerification = (_, _, _, _) => new("1", 4, null, ["FF0000"], false, false, 128);
+        tab.PickForVerification = Once(new("1", 4, null, ["FF0000"], false, false, 128));
         AmbientClick(Card("l1").Effect); await Settled();
         var sent = fake.Take();
         var request = sent.Length == 1 ? JsonNode.Parse(sent[0]) : null;
         check(request.Text("action") == "mode" && request.Text("device") == "l1" && request.Text("identity") == "identity of l1" && request.At("mode").Whole("speed", -1) == 3 && request.At("mode").Whole("index", -1) == 1 && AmbientSays(Card("l1")) == "Shows its own effect: Breathing"
-              && Card("l1").Follows.IsChecked == false && AmbientShown(Card("l1").Keep) && !AmbientShown(Card("l1").Groups), "AMB-36 a mode is chosen as an effect, and the light says that it shows it: " + string.Join(" ", sent));
+              && Card("l1").Follows.IsChecked == false && AmbientShown(Card("l1").Keep), "AMB-36 a mode is chosen as an effect, and the light says that it shows it: " + string.Join(" ", sent));
         AmbientClick(Card("l1").Keep); await Settled();
         AmbientTick(Card("l1").Follows); await Settled();
         check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"save_mode","device":"l1","identity":"identity of l1","mode":1,"name":"Breathing"} {"command":"hardware","action":"ambience","device":"l1","identity":"identity of l1"}"""
             && AmbientSays(Card("l1")) == "Shows the screen's colours" && Card("l1").Follows.IsChecked == true, "AMB-36 the effect is kept in the light only when it is told to, and the switch gives the light back to the screen");
 
-        AmbientTick(Card("l1").Follows); await Settled();
+        async Task Save() { await AmbientPageSaved(page); await Settled(); }
+        AmbientTick(Card("l1").Follows); await Save();
         bool off = !fake.Read(s => s["layout"][0]).Yes("enabled", true) && AmbientSays(Card("l1")) == "Dark: it does not follow the screen";
-        AmbientTick(Card("l1").Follows); await Settled();
-        AmbientTick((CheckBox)Card("l1").Groups.Children[1]); await Settled();
+        AmbientTick(Card("l1").Follows); await Save();
+        AmbientTick(AmbientGroup(Card("l1"), 1)); await Save();
         var saves = fake.Take();
         check(off && fake.Read(s => s["layout"][0]).Yes("enabled") && !fake.Read(s => s["layout"][0]["groups"][1]).Yes("enabled", true) && saves.Length == 3 && saves.All(s => s.Contains("\"command\":\"save\"")), $"AMB-44 lights and groups are switched in the light map of this program too: {off} {fake.Read(s => s["layout"][0]["groups"]).ToJsonString()} {saves.Length} {tab.MessageForVerification}");
 

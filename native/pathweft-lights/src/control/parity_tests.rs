@@ -102,6 +102,18 @@ fn effects_while_following_switches_off_atomically_and_errors_change_nothing() {
     assert!(b.ask(json!({"command": "hardware", "device": "ring", "effect": {"id": "wave"}})).is_err());
     assert!(b.ask(json!({"command": "hardware", "device": "lamp", "effect": {"id": "nope"}})).is_err());
     assert!(b.ask(json!({"command": "hardware", "device": "lamp", "effect": {"id": LEDS, "leds": ["FF0000"]}})).is_err());
+    // the light was exchanged after its effects had been looked at
+    let meant = b.house.lights[2].identity().unwrap();
+    assert_eq!(b.see()["lights"].as_array().unwrap().iter().find(|l| l["id"] == "lamp").unwrap()["identity"], json!(meant));
+    b.house.lights[2].info.firmware = "2.0".into();
+    assert_eq!(b.house.lights[2].identity().unwrap(), meant, "an update makes no other light of it");
+    b.house.lights[2].info.serial = "SN-43".into();
+    let other = b.house.lights[2].identity().unwrap();
+    assert_ne!(other, meant);
+    b.house.lights[2].info.serial = "SN-42".into();
+    let refused = b.ask(json!({"command": "hardware", "device": "lamp", "identity": other, "effect": {"id": "wave", "speed": 2}})).unwrap_err();
+    assert!(refused.to_string().contains("another light is there now"), "{refused}");
+    assert_eq!(b.see()["layout"][1]["enabled"], json!(true));
     // simulate disk conflict before atomic switch
     std::fs::write(b.scratch.0.join("lights.json"), b"{\"other\":1}").unwrap();
     assert!(b.ask(json!({"command": "hardware", "device": "lamp", "effect": {"id": "wave", "speed": 2}})).is_err());

@@ -223,8 +223,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     {
         if (state is not { Own: true }) { await ChooseOldAsync(engine, card); return; }
         KeepDraft(state.Follows(card.Id) && drafts.Map.Holds(card.Id));
-        string identity = state.Device(card.Id)?.Identity;
         var parts = await OwnPartsAsync(engine, card);
+        string identity = (await engine.StateAsync())?.Device(card.Id)?.Identity; // known once the light is open
         var open = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         open.Tick += async (_, _) => { try { await engine.EffectsAsync(card.Id); } catch (InvalidOperationException) { } }; // Apply says what is wrong
         open.Start();
@@ -234,8 +234,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             {
                 if (await engine.StateAsync() is not { } fresh) throw new InvalidOperationException(AmbientClient.NotAnswering);
                 string there = fresh.Device(card.Id)?.Identity, meant = identity;
-                identity = there; // the next Apply means the one that is there now
-                if (there != meant) throw new InvalidOperationException("Another light is there now than the one this was chosen for. Apply it again if it is meant for this one.");
+                identity = there ?? meant; // the next Apply means the one that is there now
+                if (there != null && meant != null && there != meant) throw new InvalidOperationException("Another light is there now than the one this was chosen for. Apply it again if it is meant for this one.");
                 await AmbientOwner.TakeAsync(fresh, [card.Id]); // AMB-22: one writer
                 await engine.EffectsAsync(card.Id, AmbientEffects.Write(choice), identity);
                 // while the lights are dark it is kept, and shown when they come back

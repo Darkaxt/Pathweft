@@ -47,7 +47,7 @@ internal sealed partial class FakeLightProgram
                 {
                     ["id"] = id, ["vendor"] = i switch { 2 => 0x1234, 3 => 0x046D, 4 => 0x4321, _ => null }, ["kind"] = i switch { 2 or 4 => "keyboard", 3 => "mouse", _ => "network" },
                     ["shared"] = i == 4, ["effects"] = i < 4, ["effect"] = null, ["online"] = there, ["error"] = null,
-                    ["leds"] = leds, ["can_identify"] = there, ["info"] = new JsonObject { ["maker"] = i == 0 ? "A maker" : "", ["model"] = i == 0 ? "H0000" : "", ["firmware"] = i == 0 ? "1.02" : "", ["serial"] = "", ["connection"] = i == 0 ? "Network, 192.0.2.7" : "" },
+                    ["leds"] = leds, ["can_identify"] = there, ["identity"] = there ? "identity of " + id : null, ["info"] = new JsonObject { ["maker"] = i == 0 ? "A maker" : "", ["model"] = i == 0 ? "H0000" : "", ["firmware"] = i == 0 ? "1.02" : "", ["serial"] = "", ["connection"] = i == 0 ? "Network, 192.0.2.7" : "" },
                     ["network"] = i switch
                     {
                         0 => new JsonObject { ["kind"] = "govee", ["address"] = "192.0.2.7", ["model"] = "H0000", ["sections"] = null },
@@ -148,6 +148,7 @@ internal sealed partial class FakeLightProgram
                 if (Light(request.Text("device")) is not { } light) return bad("unknown light");
                 if (request["effect"] is { } effect)
                 {
+                    if (request.Text("identity") is { } meant && light.Text("identity") is { } now && meant != now) return bad("another light is there now than the one this was chosen for");
                     light["effect"] = effect.DeepClone();
                     var place = ((JsonArray)State["layout"]).First(l => l.Text("id") == request.Text("device"));
                     if (place.Yes("enabled")) (place["enabled"], State["revision"]) = (false, State.Whole("revision", 0) + 1); // in one step

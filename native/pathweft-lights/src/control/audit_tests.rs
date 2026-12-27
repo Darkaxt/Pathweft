@@ -510,6 +510,7 @@ fn a_rest_leaves_the_state_file_alone_and_only_commands_that_change_something_ar
     let (revision, encodes) = (b.house.revision, b.engine.shot().map_or(0, |s| s.preview_stats().0));
     b.house.checkpoint.maybe_write(&state, revision, encodes, Instant::now(), true, &b.house.log);
     assert_eq!(std::fs::read(&status).unwrap(), b"as it was", "also when it is asked for once more at the end");
+    b.ask(json!({"command": "intensity", "target": "master", "value": 41})).unwrap();
     b.house.end(&mut b.engine);
-    assert_ne!(std::fs::read(&status).unwrap(), b"as it was", "the lights were let go of: that is new");
+    assert_ne!(std::fs::read(&status).unwrap(), b"as it was", "what changed just before the end is written with it");
 }

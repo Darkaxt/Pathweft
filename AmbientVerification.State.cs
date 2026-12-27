@@ -27,7 +27,7 @@ public partial class MainWindow
         });
         await Settled();
         string facts = string.Join("; ", page.FactsForVerification);
-        check(page.DoingForVerification == "On" && facts.Contains("Picture: player.exe, fullscreen") && facts.Contains("Updates: " + 14.6.ToString("0.#") + " a second") && facts.Contains("Display: Dims the lights to 40%"), "AMB-37 the card says what the lights do and what they follow: " + facts);
+        check(page.DoingForVerification == "On" && facts.Contains("Picture: player.exe, fullscreen") && facts.Contains("Updates: " + 14.6.ToString("0.#") + " a second") && facts.Contains("Display: Dims the lights to " + 40.0.ToString("0.0") + "%") && facts.Contains("Program: OpenRGB"), "AMB-37 the card says what the lights do and what they follow: " + facts);
         LaptopPicture(page, (int)Math.Ceiling(page.ActualWidth), (int)Math.Ceiling(page.ActualHeight), "ambient-state");
         check(await Says(s => s["status"]["rest_reason"] = "session-locked") == "Dark: the PC is locked" && await Says(s => { s["status"]["rest_reason"] = ""; s["intensity"]["master"] = 0; }) == "Dark: all lights are at level 0"
             && await Says(s => { s["intensity"]["master"] = 80; s["settings"]["enabled"] = false; }) == "Off in Settings" && await Says(s => s["settings"]["enabled"] = true) == "On", "AMB-37 and why they are dark");
@@ -46,20 +46,21 @@ public partial class MainWindow
         await Press("Details");
         check(open && !page.DetailsForVerification.IsVisible && !AmbientNamed(commands, "Copy").IsVisible, "AMB-37 everything the program tells can be looked at, and put away");
         string folder = "none";
-        page.OpenFolderForVerification = f => folder = f;
+        AmbientPlace.OpenForVerification = f => folder = f;
         await Press("Open the log");
         check(await AmbientUntil(() => folder != "none") && (folder == null || Path.GetFileName(folder) == "logs"), "AMB-37 the log's folder is opened");
-        page.OpenFolderForVerification = null;
+        AmbientPlace.OpenForVerification = null;
 
         // AMB-43
         var until = DateTime.Today.AddDays(2).AddHours(18.5);
-        page.AskTimeForVerification = _ => until.ToString("g");
+        AmbientWhen.AskForVerification = _ => until;
         AmbientChoose(AmbientEntry(page.AwakeMenu(), "Until a time or a date\u2026")); await Settled();
         bool dated = page.State.Awake is { Mode: "expiration", Until: { } end } && end == until;
-        page.AskTimeForVerification = _ => "yesterday"; fake.Take();
+        AmbientWhen.AskForVerification = _ => null; fake.Take();
         AmbientChoose(AmbientEntry(page.AwakeMenu(), "Until a time or a date\u2026")); await Settled();
-        check(dated && fake.Take().Length == 0 && page.MessageForVerification?.Contains("is not a time ahead") == true, "AMB-43 keep awake until a date and a time; words that are none send nothing: " + page.MessageForVerification);
-        page.AskTimeForVerification = null;
+        check(dated && fake.Take().Length == 0 && page.State.Awake.Until == until, "AMB-43 keep awake until a day and a time; Cancel sends nothing");
+        AmbientWhen.AskForVerification = null;
+        VerifyAmbientWhenDialog(page.State.Awake, until, check);
         fake.Change(s => s["status"]["awake"]["system_required"] = true); await Settled();
         bool only = page.State.AwakeSay.EndsWith(": the PC stays on", StringComparison.Ordinal);
         fake.Change(s => s["status"]["awake"]["display_required"] = true); await Settled();
@@ -113,6 +114,7 @@ public partial class MainWindow
             JsonNode Out() => fake.Read(s => s["settings"]);
             Button Tool(string text) => AmbientNamed(tab.ToolsForVerification, text);
 
+            var bar = page.BarForVerification;
             map.Pick(0, 1); await AmbientDrawn();
             bool all = tab.CountForVerification.Text == "4 LEDs, 5 to 8" && tab.LedForVerification.Items.Count == 5;
             tab.LedForVerification.SelectedIndex = 2; await AmbientDrawn();
@@ -121,10 +123,10 @@ public partial class MainWindow
             AmbientLeave(tab.NameForVerification, "Back edge"); await AmbientDrawn();
             check(map.Led < 0 && map.Lights[0].Groups[1].Name == "Back edge" && PreviewChildren<TextBlock>(tab.ListForVerification).Any(t => t.Text == "Back edge"), "AMB-39 a group is named in its card");
             LaptopPicture(page, (int)Math.Ceiling(page.ActualWidth), (int)Math.Ceiling(page.ActualHeight), "ambient-map-group");
-            AmbientClick(tab.DiscardForVerification); await AmbientDrawn();
+            AmbientClick(bar.DiscardForVerification); await AmbientDrawn();
             check(!map.Changed && map.CanUndo, "AMB-40 Discard can be undone");
 
-            AmbientClick(Tool("Grid"));
+            if (!tab.CanvasForVerification.ShowGrid) AmbientClick(Tool("Grid"));
             bool steps = tab.StepForVerification.IsVisible;
             AmbientLeave(tab.StepForVerification, "2.5"); await AmbientDrawn();
             AmbientClick(Tool("Colours")); await AmbientDrawn();
@@ -133,12 +135,27 @@ public partial class MainWindow
 
             fake.Take();
             tab.BlurForVerification.Value = 3;
-            bool saved = await AmbientUntil(() => Out().Number("blur") == 3);
-            check(saved && Near(tab.CanvasForVerification.Reach, 0.03) && !map.Changed, "AMB-40 the blur is tried in the picture and then saved, apart from the draft");
-            fake.Change(s => s["settings"]["standby"] = "rotate");
-            bool middle = await UntilTrue(async () => { await Settled(); return Tool("Middle \u25BE").IsVisible && tab.CanvasForVerification.Middle != null; }, 5000);
-            tab.MiddleForVerification(new(0.25, 0.75));
-            check(middle && await AmbientUntil(() => Out().Number("effect_center_x") == 0.25 && Out().Number("effect_center_y") == 0.75), "AMB-40 the turning effect's middle is set where it is used");
+            await Settled();
+            check(Near(tab.CanvasForVerification.Reach, 0.03) && Out().Number("blur") != 3 && !map.Changed && bar.IsVisible, "AMB-40 AMB-52 the blur is tried in the picture, and is a draft until it is saved");
+            bar.Press();
+            check(await AmbientUntil(() => Out().Number("blur") == 3 && !bar.IsVisible), "AMB-40 and Save writes it");
+            bool none = Tool("Middle \u25BE").IsVisible && tab.CanvasForVerification.Middle == null;
+            AmbientChoose(AmbientEntry(tab.MiddlesForVerification(), "Drag it in the picture")); await Settled();
+            bool handle = tab.CanvasForVerification.Middle is { X: 0.5, Y: 0.5 };
+            AmbientChoose(AmbientEntry(tab.MiddlesForVerification(), "Top")); await Settled();
+            bool top = tab.CanvasForVerification.Middle is { X: 0.5, Y: 0 } && AmbientEntry(tab.MiddlesForVerification(), "Top").IsChecked;
+            tab.MiddleForVerification(new(0.25, 0.75)); await Settled();
+            bool waits = Out().Number("effect_center_x", 0.5) == 0.5;
+            bar.Press();
+            check(none && handle && top && waits && await AmbientUntil(() => Out().Number("effect_center_x") == 0.25 && Out().Number("effect_center_y") == 0.75), $"AMB-40 AMB-58 the turning effect's middle is one of five places or dragged, whatever effect is chosen, and is saved with the rest: {none}, {handle}, {top}, {waits}");
+            int asked = 0;
+            AmbientDraftBar.AskForVerification = _ => ++asked > 1;
+            tab.BlurForVerification.Value = 5;
+            AmbientClick(bar.DiscardForVerification);
+            bool keeps = bar.IsVisible;
+            AmbientClick(bar.DiscardForVerification); await Settled();
+            check(keeps && asked == 2 && !bar.IsVisible && Near(tab.CanvasForVerification.Reach, 0.03), $"AMB-52 what Undo cannot bring back is asked about before it is discarded: {asked}");
+            AmbientDraftBar.AskForVerification = null;
 
             // a test belongs to the tab: it is kept while the tab is there and ends when it is left, although the page goes on asking
             AmbientClick(Tool("Calibrate"));
@@ -154,14 +171,49 @@ public partial class MainWindow
             string beside = opened == null ? "" : Path.GetDirectoryName(opened);
             check(File.Exists(opened) && File.Exists(Path.Combine(beside, "LICENSE")) && !File.ReadAllText(opened).Contains("https://", StringComparison.Ordinal), "AMB-41 the page of moving pictures is there, with its licence, and loads nothing from elsewhere: " + Path.GetFileName(opened));
         }
-        finally { Settings.AmbientMap = look; Settings.Save(); }
+        finally { AmbientDraftBar.AskForVerification = null; Settings.AmbientMap = look; Settings.Save(); }
     });
 
     static void VerifyAmbientTimes(Action<bool, string> check)
     {
-        var now = new DateTime(2026, 1, 31, 20, 0, 0);
-        check(AmbientTime.Until("21:15", now) == now.Date.AddHours(21.25) && AmbientTime.Until("7:00", now) == now.Date.AddDays(1).AddHours(7) && AmbientTime.Until("2026-02-03 09:30", now) == new DateTime(2026, 2, 3, 9, 30, 0)
-            && AmbientTime.Until("2026-01-30 09:30", now) == null && AmbientTime.Until("soon", now) == null && AmbientTime.Until(AmbientTime.Start(now), now) == now.AddHours(2), "AMB-43 a time is today's or tomorrow's, a date counts as it is, and what is over is refused");
+        check(AmbientTime.Clock("18:30") == TimeSpan.FromHours(18.5) && AmbientTime.Clock("7.05") == new TimeSpan(7, 5, 0) && AmbientTime.Clock("6:30 PM") == TimeSpan.FromHours(18.5) && AmbientTime.Clock("25:00") == null && AmbientTime.Clock("soon") == null && AmbientTime.Clock("") == null,
+            "AMB-43 a time is typed as people write it");
+        var later = DateTime.Today.AddDays(3).AddHours(9.5);
+        var field = new AmbientWhen(later);
+        bool kept = field.Read(out string why) == later && why == null && field.DayForVerification.StartsWith(later.ToString("ddd d MMM yyyy"), StringComparison.Ordinal);
+        field.TimeForVerification.Text = "soon";
+        bool word = field.Read(out why) == null && why.StartsWith("\u201Csoon\u201D is not a time.", StringComparison.Ordinal);
+        bool over = new AmbientWhen(DateTime.Today).Read(out why) == null && why.EndsWith("is over. Choose a later time or another day.", StringComparison.Ordinal);
+        check(kept && word && over, "AMB-43 AMB-55 the field holds a day with its weekday and a time, and says what is wrong with them: " + why);
+
+        field.TimeForVerification.Text = later.ToString("t"); field.TimeForVerification.CaretIndex = 0; field.StepForVerification(1);
+        bool hour = field.Read(out _) == later.AddHours(1);
+        field.TimeForVerification.CaretIndex = field.TimeForVerification.Text.Length; field.StepForVerification(-1);
+        check(hour && field.Read(out _) == later.AddMinutes(59), "AMB-55 the steps change the hour or the minute, wherever the cursor stands: " + field.TimeForVerification.Text);
+
+        var next = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1);
+        var month = field.DaysForVerification(DateTime.Today);
+        bool past = month.Length == DateTime.DaysInMonth(DateTime.Today.Year, DateTime.Today.Month) && month.Select(d => d.IsEnabled).SequenceEqual(Enumerable.Range(1, month.Length).Select(d => d >= DateTime.Today.Day));
+        AmbientClick(field.DaysForVerification(next)[9]);
+        check(past && field.Read(out _) == next.AddDays(9) + later.AddMinutes(59).TimeOfDay && Equals(field.DaysForVerification(next)[9].Tag, "on"), "AMB-55 a day is chosen in the calendar, never one that is over");
+    }
+
+    /// The window that asks: what cannot be is said in it, and it stays until it is right.
+    static void VerifyAmbientWhenDialog(AmbientAwake awake, DateTime until, Action<bool, string> check)
+    {
+        string told = null, starts = null;
+        bool stayed = false;
+        AmbientWhen.DialogForVerification = (field, take, said) =>
+        {
+            starts = field.Read(out _)?.ToString("g");
+            RenderThemeCaptures((FrameworkElement)Window.GetWindow(field).Content, 380, 170, "ambient-when");
+            field.TimeForVerification.Text = "later"; take();
+            told = said();
+            stayed = field.IsDescendantOf((DependencyObject)Window.GetWindow(field)?.Content ?? field);
+            field.TimeForVerification.Text = until.AddMinutes(30).ToString("t"); take();
+        };
+        try { check(AmbientWhen.Ask(null, awake) == until.AddMinutes(30) && starts == until.ToString("g") && told?.Contains("is not a time") == true && stayed, $"AMB-43 AMB-62 the window begins with the end that is set, says what is wrong and can be corrected: {starts}; {told}"); }
+        finally { AmbientWhen.DialogForVerification = null; }
     }
 }
 #endif

@@ -18,6 +18,7 @@ public partial class MainWindow
     {
         using var fake = new FakeLightProgram();
         fake.MakeOwn();
+        AmbientDrafts.RenewForVerification();
         AmbientClient.UseForVerification(() => fake.Endpoint);
         AmbientOwner.LampsForVerification = () => [];
         await LookForLightsForVerification();
@@ -30,6 +31,7 @@ public partial class MainWindow
             page.Select(AmbientTab.Lights);
             if (Mode == SpecialMode.Lights) await ToggleMode(SpecialMode.Lights);
             (AmbientOwner.LampsForVerification, AmbientOwner.OffForVerification) = (null, null);
+            AmbientDrafts.RenewForVerification();
         }
     }
 
@@ -55,7 +57,9 @@ public partial class MainWindow
         string[] here = ["managed", "DayT", "NightT", "NightB", "transition"], elsewhere = ["enabled", "awake", "display", "preview", "night:l1"];
         check(filled && here.All(k => Get<FrameworkElement>(k) is { IsVisible: true }) && elsewhere.All(k => Get<FrameworkElement>(k) is not { IsVisible: true }) && day.NightForVerification.ControlForVerification<FrameworkElement>("night:l1") is { IsVisible: true } && Get<FrameworkElement>("ToggleHotKey") == null, "AMB-27 beside it are the warm screen and the night levels, and nothing else of Settings");
         Get<Slider>("NightT").Value = 3300;
-        check(await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 a value is changed here as in Settings");
+        await page.RefreshAsync(); await AmbientDrawn();
+        bool draft = fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") != 3300 && cards[(int)AmbientTab.Day].Line.Text == "Unsaved changes" && !page.BarForVerification.IsVisible;
+        check(draft && await AmbientSaved(rows) && await AmbientUntil(() => fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300), "AMB-27 AMB-52 a value is changed here as in Settings, and saved on this tab");
         fake.Change(s => { s["screen"]["managed"] = false; s["screen"]["cycle_state"] = "off"; });
         await page.RefreshAsync(); await page.RefreshAsync();
         check(dial.SaysForChecks.EndsWith("Not used", StringComparison.Ordinal) && Says(AmbientTab.Day) == "Off|Warm screen", "AMB-27 a warm screen that is off is shown as such");

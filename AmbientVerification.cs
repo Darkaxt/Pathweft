@@ -62,6 +62,15 @@ public partial class MainWindow
         }
     }
 
+    /// Save, as with the mouse, for each draft of these rows that is there and can be saved. False: nothing could be pressed.
+    static async Task<bool> AmbientSaved(AmbientSettings page)
+    {
+        bool pressed = false;
+        foreach (var bar in new[] { page.LightsBarForVerification, page.ScreenBarForVerification })
+            if (bar.Press()) { pressed = true; await AmbientUntil(() => !AmbientDrafts.Shared.Saving); }
+        return pressed;
+    }
+
     static Task<bool> AmbientUntil(Func<bool> done, int ms = 5000) => UntilTrue(() => Task.FromResult(done()), ms);
 
     static async Task<string> AmbientError(Func<Task> run)
@@ -249,6 +258,7 @@ public partial class MainWindow
     async Task VerifyAmbientSettings(Action<bool, string> check)
     {
         SettingsWindow.ResetLightsCacheForVerification();
+        AmbientDrafts.RenewForVerification();
         using var fake = new FakeLightProgram();
         AmbientClient.UseForVerification(() => fake.Endpoint);
         var settings = new SettingsWindow(this);
@@ -267,7 +277,7 @@ public partial class MainWindow
             check(listed && filled && settings.LightsHost.Visibility == Visibility.Collapsed, $"AMB-06 Lights is listed for the light program alone, without a Dynamic Lighting device: listed {listed}, filled {filled}");
             T Get<T>(string key) where T : FrameworkElement => page.ControlForVerification<T>(key);
             string[] keys = ["enabled", "fullscreen", "saturation", "brightness", "smoothing", "fps", "strategy", "standby", "black_bar_detect", "follow_display_brightness", "follow:l1", "night:l1", "managed",
-                "DayT", "DayB", "NightT", "NightB", "IsManualSunriseSunsetEnabled", "ManualSunriseTime", "ManualSunsetTime", "transition", "IsConfigurationSmoothingEnabled", "IsPauseWhenFullScreenEnabled", "preview", "awake", "display"];
+                "DayT", "DayB", "NightT", "NightB", "IsManualSunriseSunsetEnabled", "ManualSunriseTime", "ManualSunsetTime", "Latitude", "Longitude", "transition", "IsConfigurationSmoothingEnabled", "IsPauseWhenFullScreenEnabled", "preview", "awake", "display"];
             var hidden = keys.Where(k => Get<FrameworkElement>(k) is not { IsVisible: true, ActualWidth: > 0 }).ToArray();
             check(hidden.Length == 0, "AMB-06 every setting is on the page: missing " + string.Join(", ", hidden));
             check(Get<Slider>("NightT").Value == 3900 && Get<Slider>("saturation").Value == 120 && Get<Slider>("fullscreen").Value == 60 && Get<TextBox>("ManualSunsetTime").Text == "16:30" && Get<Slider>("transition").Value == 40
@@ -281,29 +291,16 @@ public partial class MainWindow
             fake.Take();
             foreach (int k in new[] { 3800, 3600, 3300 }) Get<Slider>("NightT").Value = k;
             await Settled();
+            bool waits = fake.Take().Length == 0 && page.ScreenBarForVerification.IsVisible && !page.LightsBarForVerification.IsVisible;
+            await AmbientSaved(page); await Settled();
             var saves = fake.Take();
-            check(saves.Length == 1 && fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300 && fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Brightness") == 0.85, $"AMB-06 a slider writes its last value once: {saves.Length}");
+            check(waits && saves.Length == 1 && !page.ScreenBarForVerification.IsVisible && fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature") == 3300 && fake.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Brightness") == 0.85, $"AMB-52 a slider's value waits for Save, and is written once: {waits}, {saves.Length}");
             Get<Slider>("saturation").Value = 150; Tick("enabled"); Get<ComboBox>("strategy").SelectedIndex = 4;
             await Settled();
+            check(!fake.Read(s => s["settings"]).Yes("enabled", true) && fake.Read(s => s["settings"]).Number("saturation") == 1.2 && Get<Slider>("saturation").Value == 150, "AMB-52 the switch counts at once, and the values beside it wait for Save");
+            await AmbientSaved(page); await Settled();
             check(fake.Read(s => s["settings"]) is { } o && o.Number("saturation") == 1.5 && !o.Yes("enabled", true) && o.Text("strategy") == "dominant" && o.At("a_later_setting") != null, "AMB-07 three settings changed at once all arrive");
-            // another light program takes the place of the one that is shown, while a slider still waits
-            using (var other = new FakeLightProgram())
-            {
-                double? Night(FakeLightProgram of) => of.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature");
-                fake.Take();
-                Get<Slider>("NightT").Value = 3450;
-                AmbientClient.UseForVerification(() => other.Endpoint);
-                await page.RefreshAsync(); await Settled();
-                bool shown = await AmbientUntil(() => Get<Slider>("NightT").Value == 3900);
-                check(shown && Night(fake) == 3450 && Night(other) == 3900 && other.Take().Length == 0, "AMB-07 a delayed change goes to the light program it was made for, not to its successor");
-                fake.Take();
-                Get<Slider>("NightT").Value = 3600;
-                other.Dispose();
-                AmbientClient.UseForVerification(() => fake.Endpoint);
-                await Settled();
-                check(Night(fake) == 3450 && fake.Take().Length == 0 && page.NotesForVerification.Contains(AmbientClient.NotAnswering), "AMB-07 when that program is gone, the change is refused in words and nobody else gets it: " + string.Join(" | ", page.NotesForVerification));
-                await AmbientUntil(() => Get<Slider>("NightT").Value == 3450);
-            }
+            await VerifyAmbientSuccessor(page, fake, check);
             Tick("enabled"); Tick("follow:l3"); await Settled();
             bool own = Get<Slider>("night:l3").IsVisible && Get<Slider>("night:l3").Value == 85;
             Get<Slider>("night:l3").Value = 15; await Settled();
@@ -312,22 +309,25 @@ public partial class MainWindow
             check(own && fifteen && fake.Read(s => s["intensity"]["devices"][2]).At("night") == null, $"AMB-06 a light's own night level starts where the screen is and can follow it again: {own}, {fifteen}");
             Type("ManualSunriseTime", "6:05"); await Settled();
             Type("ManualSunsetTime", "late"); await Settled();
-            check(fake.Read(s => s["screen"]["settings"]).Text("ManualSunriseTime") == "06:05:00" && fake.Read(s => s["screen"]["settings"]).Text("ManualSunsetTime") == "16:30:00" && Get<TextBox>("ManualSunsetTime").Text == "16:30", "AMB-06 a time is written when the field is left; a text that is no time is put back");
+            await AmbientSaved(page); await Settled();
+            check(fake.Read(s => s["screen"]["settings"]).Text("ManualSunriseTime") == "06:05:00" && fake.Read(s => s["screen"]["settings"]).Text("ManualSunsetTime") == "16:30:00" && Get<TextBox>("ManualSunsetTime").Text == "16:30", "AMB-06 a time is taken when the field is left; a text that is no time is put back");
             Tick("IsManualSunriseSunsetEnabled"); await Settled();
-            bool asks = page.NotesForVerification.Any(n => n.Contains("latitude")) && Get<TextBox>("Latitude").IsVisible && Get<CheckBox>("IsManualSunriseSunsetEnabled").IsChecked == true;
+            bool asks = page.ScreenBarForVerification.ReasonForVerification?.Contains("latitude") == true && !await AmbientSaved(page) && fake.Read(s => s["screen"]["settings"]).Yes("IsManualSunriseSunsetEnabled");
             Type("Latitude", 12.5.ToString()); await Settled(); Type("Longitude", (-7).ToString()); await Settled();
-            check(asks && fake.Read(s => s["screen"]["settings"]) is { } place && !place.Yes("IsManualSunriseSunsetEnabled", true) && place.At("Location").Number("Latitude") == 12.5 && place.At("Location").Number("Longitude") == -7 && !Get<TextBox>("ManualSunriseTime").IsVisible,
-                $"AMB-06 sunrise by place asks for the place first and then changes: asks {asks}");
+            await AmbientSaved(page); await Settled();
+            check(asks && fake.Read(s => s["screen"]["settings"]) is { } place && !place.Yes("IsManualSunriseSunsetEnabled", true) && place.At("Location").Number("Latitude") == 12.5 && place.At("Location").Number("Longitude") == -7 && Get<TextBox>("ManualSunriseTime").IsVisible,
+                $"AMB-57 sunrise by the place is not saved without the place, and both ways stay in sight: asks {asks}");
 
-            page.AskTimeForVerification = _ => "23:59"; Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
+            var wanted = DateTime.Today.AddDays(1).AddHours(23).AddMinutes(59);
+            AmbientWhen.AskForVerification = _ => wanted; Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
             var until = DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]).Whole("until_ms", 0)).LocalDateTime;
-            check(until > DateTime.Now && until.TimeOfDay == new TimeSpan(23, 59, 0) && AmbientTime.Next(new(7, 0, 0), new(2026, 1, 31, 8, 0, 0)) == new DateTime(2026, 2, 1, 7, 0, 0), "AMB-06 keep awake until a time, today or tomorrow");
-            page.AskTimeForVerification = _ => null; Get<ComboBox>("awake").SelectedIndex = 1; await Settled(); fake.Take();
+            check(until == wanted, "AMB-06 keep awake until a day and a time: " + until);
+            AmbientWhen.AskForVerification = _ => null; Get<ComboBox>("awake").SelectedIndex = 1; await Settled(); fake.Take();
             Get<ComboBox>("awake").SelectedIndex = 2; await Settled();
             check(fake.Take().Length == 0 && Get<ComboBox>("awake").SelectedIndex == 1, "AMB-06 a cancelled question leaves the mode as it was");
             check(page.NotesForVerification.Any(n => n.Contains("flickers")), "AMB-08 the page warns while Pathweft's own effects are on too");
             Tick("managed"); await Settled();
-            check(!Get<Slider>("NightT").IsVisible && !fake.Read(s => s["screen"]).Yes("managed"), "AMB-06 warm screen off hides its settings");
+            check(Get<Slider>("NightT").IsVisible && !Get<Button>("preview").IsVisible && Get<TextBlock>("night_needs").IsVisible && !fake.Read(s => s["screen"]).Yes("managed"), "AMB-57 while the warm screen is off its settings can be seen and set, the preview goes, and the night levels say that they need it");
             WholePagePicture(settings, "settings-ambient-warm-off");
 
             settings.SettingsSearchBox.Text = "standby effect";
@@ -340,7 +340,44 @@ public partial class MainWindow
             settings.SelectLights(); fake.Dispose(); await Settled();
             check(await AmbientUntil(() => !page.IsVisible), "AMB-06 the part goes when the light program has ended");
         }
-        finally { AmbientOwner.LampsForVerification = null; settings.Close(); }
+        finally { AmbientWhen.AskForVerification = null; AmbientOwner.LampsForVerification = null; settings.Close(); AmbientDrafts.RenewForVerification(); }
+    }
+
+    /// Another light program takes the place of the one that is shown: a level that is on its way, and a draft that waits.
+    async Task VerifyAmbientSuccessor(AmbientSettings page, FakeLightProgram fake, Action<bool, string> check)
+    {
+        async Task Settled() { await AmbientUntil(() => page.QuietForVerification); await page.RefreshAsync(); await AmbientDrawn(); }
+        T Get<T>(string key) where T : FrameworkElement => page.ControlForVerification<T>(key);
+        static double? Night(FakeLightProgram of) => of.Read(s => s["screen"]["settings"]["NightConfiguration"]).Number("Temperature");
+        static double? Level(FakeLightProgram of) => of.Read(s => s["intensity"]["devices"][0]).Number("night");
+        using var other = new FakeLightProgram();
+        var bar = page.ScreenBarForVerification;
+        fake.Take();
+        Get<Slider>("night:l1").Value = 40; Get<Slider>("NightT").Value = 3450;
+        AmbientClient.UseForVerification(() => other.Endpoint);
+        await page.RefreshAsync(); await Settled();
+        check(Level(fake) == 40 && Level(other) == 25 && other.Take().Length == 0, "AMB-07 a level that was on its way goes to the light program it was made for, not to its successor");
+        check(bar.ReasonForVerification?.StartsWith("Another light program", StringComparison.Ordinal) == true && !await AmbientSaved(page) && Get<Slider>("NightT").Value == 3450 && Night(fake) == 3300 && Night(other) == 3900,
+            "AMB-52 a draft is not saved to the successor, and says so: " + bar.ReasonForVerification);
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        await Settled();
+        await AmbientSaved(page); await Settled();
+        check(Night(fake) == 3450 && Night(other) == 3900, "AMB-52 when its own light program is back, the draft can be saved");
+
+        AmbientClient.UseForVerification(() => other.Endpoint);
+        Get<Slider>("NightT").Value = 3700; await Settled();
+        string asked = null;
+        AmbientDraftBar.AskForVerification = question => { asked = question; return true; };
+        AmbientClick(bar.DiscardForVerification); await Settled();
+        AmbientDraftBar.AskForVerification = null;
+        check(asked != null && Get<Slider>("NightT").Value == 3900 && !bar.IsVisible, "AMB-52 Discard asks first, and then shows what the program has that runs now: " + asked);
+        fake.Take();
+        Get<Slider>("night:l1").Value = 60;
+        other.Dispose();
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        await Settled();
+        check(Level(fake) == 40 && fake.Take().Length == 0 && page.NotesForVerification.Contains(AmbientClient.NotAnswering), "AMB-07 when that program is gone, the change is refused in words and nobody else gets it: " + string.Join(" | ", page.NotesForVerification));
+        await AmbientUntil(() => Get<Slider>("night:l1").Value == 40);
     }
 }
 #endif

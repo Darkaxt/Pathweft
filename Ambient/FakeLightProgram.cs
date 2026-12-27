@@ -42,7 +42,7 @@ internal sealed partial class FakeLightProgram : IDisposable
         State = (JsonObject)JsonNode.Parse("""
             {"revision":7,"online":["l1"],
              "settings":{"monitor":"primary","enabled":true,"fps":15,"smoothing_ms":140,"strategy":"mapped","black_bar_detect":true,"saturation":1.2,"brightness":1,
-               "follow_display_brightness":true,"standby":"hold","fullscreen_profiles":{"C:/Films/player.exe":40},"a_later_setting":{"x":[1,2.5]}},
+               "follow_display_brightness":true,"standby":"hold","fullscreen_intensity":60,"fullscreen_profiles":{"C:/Films/player.exe":40},"a_later_setting":{"x":[1,2.5]}},
              "layout":[{"id":"l1","x":0.125,"y":0.5}],
              "intensity":{"revision":3,"master":80,"fullscreen":60,"night_weight":0,"devices":[]},
              "status":{"awake":{"mode":"automatic","keep_screen_on":false,"until_ms":0,"interval_seconds":0,"active":false,"error":"",
@@ -134,7 +134,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                     tester = command == "stop_test" ? null : from;
                     return Good(null);
                 case ("intensity", "master"): State["intensity"]["master"] = request["value"].DeepClone(); return Good(State["intensity"]);
-                case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); return Good(State["intensity"]);
+                case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); State["settings"]["fullscreen_intensity"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", var what):
                     var light = (JsonObject)((JsonArray)State["intensity"]["devices"]).First(d => d.Text("id") == request.Text("device"));
                     light[what == "night" ? "night" : "value"] = request["value"]?.DeepClone();
@@ -142,6 +142,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                 case ("save", _):
                     if (request.Whole("revision", 0) != State.Whole("revision", 0)) return Bad("Settings changed in another panel. Reload before saving");
                     State["settings"] = request["settings"].DeepClone(); State["layout"] = request["layout"].DeepClone(); State["revision"] = State.Whole("revision", 0) + 1;
+                    if (State["settings"].At("fullscreen_intensity") is { } full) State["intensity"]["fullscreen"] = full.DeepClone();
                     return Good(State);
                 case ("screen", "save"):
                     if (request.Whole("revision", 0) != screen.Whole("revision", 0)) return Bad("Settings changed in another panel. Reload before saving");
