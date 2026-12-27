@@ -290,6 +290,8 @@ internal sealed class LightEffectDialog : Window
         return picked == "accent" && TryFindResource("Accent") is SolidColorBrush a ? $"{a.Color.R:X2}{a.Color.G:X2}{a.Color.B:X2}" : picked;
     }
 
+    const int MostDrawn = 200; // the rest counts, and keeps its colour
+
     void RebuildSwatches(LightEffectKind takes)
     {
         bool multi = takes.Colours == LightColours.Several;
@@ -297,7 +299,7 @@ internal sealed class LightEffectDialog : Window
         while (colours.Count < takes.LeastColours) colours.Add("FFFFFF");
         int count = Math.Min(colours.Count, takes.MostColours);
         countText.Text = count.ToString(CultureInfo.CurrentCulture);
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < Math.Min(count, MostDrawn); i++)
         {
             int idx = i;
             var b = new Button { Width = 26, Height = 24, Margin = new(0, 0, 4, 2), Background = new SolidColorBrush(LightStripPreview.Hex(colours[idx])) };

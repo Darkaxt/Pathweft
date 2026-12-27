@@ -96,7 +96,7 @@ internal sealed class AmbientDrafts
         ["saturation"] = "Colour strength", ["brightness"] = "Brightness", ["min_luminance"] = "Never darker than", ["blur"] = "Blur the picture", ["black_bar_detect"] = "Leave out black bars around a film",
         ["fps"] = "Updates per second", ["smoothing_mode"] = "How changes are smoothed", ["smoothing_ms"] = "Smooth changes", ["ema_alpha"] = "Share of the new picture", ["scene_cut"] = "Change at once from a step of",
         ["standby"] = "Standby effect", ["standby_brightness"] = "Brightness of the standby effect", ["effect_center_x"] = "Middle of the standby effect", ["effect_center_y"] = "Middle of the standby effect",
-        ["follow_display_brightness"] = "Dim with the display", ["fullscreen_profiles"] = "Levels in fullscreen programs", ["monitor"] = "Screen",
+        ["follow_display_brightness"] = "Dim with the display", ["fullscreen_profiles"] = "Levels in fullscreen programs", ["monitor"] = "Screen", ["fullscreen_intensity"] = "Level in fullscreen programs",
         ["IsManualSunriseSunsetEnabled"] = "Sunrise and sunset at fixed times", ["ManualSunriseTime"] = "Sunrise", ["ManualSunsetTime"] = "Sunset", ["Location"] = "Latitude and longitude",
         ["ConfigurationTransitionDuration"] = "Length of the change", ["ConfigurationTransitionOffset"] = "Part of the change by daylight", ["ConfigurationSmoothingMaxDuration"] = "Longest smooth change",
         ["IsConfigurationSmoothingEnabled"] = "Smooth changes", ["IsPauseWhenFullScreenEnabled"] = "Pause in fullscreen programs", ["IsApplicationWhitelistEnabled"] = "Pause for chosen programs",

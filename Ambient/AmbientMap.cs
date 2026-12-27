@@ -133,7 +133,7 @@ internal sealed class AmbientMap
         var theirs = Read(layout);
         bool Mine(MapLight light) => Array.IndexOf(saved, light) < 0;
         MapLight There(string id) => theirs.FirstOrDefault(t => t.Id == id);
-        Elsewhere = [.. now.Where(Mine).Where(m => There(m.Id) is not { } t || !JsonNode.DeepEquals(t.Source, saved.First(s => s.Id == m.Id).Source)).Select(m => m.Name)];
+        Elsewhere = [.. now.Where(Mine).Where(m => There(m.Id) is not { } t || !JsonNode.DeepEquals(t.Source, saved.FirstOrDefault(s => s.Id == m.Id)?.Source)).Select(m => m.Name)];
         if (Elsewhere.Length > 0) { Edited?.Invoke(); return false; }
         Rebase(theirs, layout, defaults);
         return true;

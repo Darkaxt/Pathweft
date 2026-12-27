@@ -114,7 +114,8 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
             yield return kind with
             {
                 Colours = !palette || most <= 0 ? LightColours.None : most == 1 ? LightColours.One : least >= most ? LightColours.Exactly : LightColours.Several,
-                Count = palette ? (int)Math.Clamp(most, 0, int.MaxValue) : 0, Least = (int)Math.Clamp(least, 0, int.MaxValue), Random = palette && random,
+                Count = palette ? (int)Math.Clamp(most, 0, ushort.MaxValue) : 0, Least = (int)Math.Clamp(least, 0, ushort.MaxValue), // more cannot be sent
+                Random = palette && random,
             };
         // "Direct" is OpenRGB's word for it
         if (each) yield return kind with { Id = id + EachLed, Leds = LedNames.Length, Name = name == "Direct" ? AmbientEffects.EachLed : palette || random ? name + ", a colour for each LED" : name };

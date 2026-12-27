@@ -44,7 +44,7 @@ public partial class MainWindow
             await client.LevelAsync(null, 80);
             await client.LevelAsync(light, 40);
             await client.NightLevelAsync(light, 15);
-            await client.FullscreenLevelAsync(30);
+            await client.SaveOutputAsync("fullscreen_intensity", 30);
             await client.SaveOutputAsync("standby", System.Text.Json.Nodes.JsonValue.Create("aurora"));
             await client.AwakeAsync("interval", 1800);
             await client.KeepDisplayAsync(true);

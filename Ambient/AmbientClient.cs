@@ -133,8 +133,6 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientLevels.Parse(root) : null;
     }
 
-    internal Task FullscreenLevelAsync(int level) => AskAsync(new() { ["command"] = "intensity", ["target"] = "fullscreen", ["value"] = level });
-
     /// level null: the light follows the screen at night.
     internal Task NightLevelAsync(string device, int? level)
         => AskAsync(new() { ["command"] = "intensity", ["target"] = "night", ["device"] = device, ["value"] = level is { } n ? JsonValue.Create(n) : null });
