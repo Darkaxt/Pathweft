@@ -283,7 +283,7 @@ impl Links {
     }
 
     /// The options a new download starts from, as text.
-    pub async fn engine_options(&self) -> Result<HashMap<String, String>, String> {
+    pub async fn global_options(&self) -> Result<HashMap<String, String>, String> {
         let all = self.rpc.get_global_option().await?;
         Ok(all.into_iter().filter_map(|(name, value)| Some((name, value.as_str()?.to_string()))).collect())
     }

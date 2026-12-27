@@ -144,7 +144,7 @@ impl Links {
             }
             waits
         }).collect();
-        let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.engine_options().await? } else { HashMap::new() };
+        let engine = if takes.iter().any(|t| matches!(t.found.kind, Kind::Metalink(_))) { self.global_options().await? } else { HashMap::new() };
         if let Some((why, message)) = takes.iter().find_map(|t| refusal(t, plan.plain, routes, &engine)) {
             return Ok(refused(why, &message));
         }

@@ -7,7 +7,6 @@ use super::*;
 use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
 use aria2_core::request::request_group::DownloadOptions;
 use base64::Engine;
-use serde_json::Map;
 
 const NOT_ADDED: &str = "Pathweft was stopped before this was added; submit it again with another key";
 

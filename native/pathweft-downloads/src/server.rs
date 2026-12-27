@@ -159,7 +159,7 @@ impl Api {
             t.found = match session.opened(&t.source) {
                 Some(f) => f,
                 None => {
-                    let (engine, scope) = (self.links.engine_options().await?, self.links.scope().await);
+                    let (engine, scope) = (self.links.global_options().await?, self.links.scope().await);
                     let f = opened::open(&self.links.web(), t.found.clone(), &engine, scope.torrents).await?;
                     session.keep_opened(&t.source, f.clone());
                     f
@@ -188,7 +188,7 @@ impl Api {
                     }
                     files.push((name.clone(), tokio::fs::read(&path).await.map_err(|e| format!("{name}: {e}"))?));
                 }
-                let engine = if files.iter().any(|(name, _)| crate::resolver::is_metalink(name)) { self.links.engine_options().await? } else { Default::default() };
+                let engine = if files.iter().any(|(name, _)| crate::resolver::is_metalink(name)) { self.links.global_options().await? } else { Default::default() };
                 let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), engine, ..Default::default() };
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
