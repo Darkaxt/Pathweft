@@ -5,55 +5,64 @@
 //! published with `mem` locked for writing (`upkeep`), so all that one search
 //! reads here is of one state. It never waits for `conn` with `mem` held.
 
+use super::checks::Checks;
 use super::entries::{hex, unhex32, unpack, Item, Sum};
 use super::memory::build;
 use super::times::Times;
 use super::{blocks, db, lock, ArchiveStore};
 use crate::log::warning;
 use pathweft_index::protocol::ArchiveSum;
-use pathweft_index::query::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, Wanted};
+use pathweft_index::query::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, Wanted, Zone};
 use pathweft_index::store::image;
 use pathweft_index::store::Store;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, Statement};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) const DAMAGED: &str = "damaged entries in the archive index";
 
-/// The packed entries of a listing, which has `count` of them. A missing row is
-/// damage like one that does not unpack.
-pub(super) fn items(conn: &Connection, id: i64, count: u64) -> Result<Vec<Item>, String> {
+/// The packed entries of a listing, which has `count` of them, and the check
+/// values of its rows. A missing or changed row is damage like one that does not
+/// unpack.
+pub(super) fn items(conn: &Connection, id: i64, count: u64) -> Result<(Vec<Item>, Vec<u8>), String> {
+    let checks = Checks::load(conn, id)?;
     let mut st = conn.prepare("SELECT first, data FROM rows WHERE archive = ?1 ORDER BY first").map_err(db)?;
     let mut rows = st.query([id]).map_err(db)?;
-    let mut out = Vec::new();
+    let (mut out, mut sums) = (Vec::new(), checks.start());
     while let Some(r) = rows.next().map_err(db)? {
-        let (first, items) = row(r)?.ok_or(DAMAGED)?;
+        let (first, data, items) = row(r, &checks)?.ok_or(DAMAGED)?;
         if first != out.len() as i64 {
             return Err(DAMAGED.into());
         }
+        checks.add(&mut sums, first, data);
         out.extend(items);
     }
     if out.len() as u64 != count {
         return Err(DAMAGED.into());
     }
-    Ok(out)
+    Ok((out, sums))
 }
 
-/// A row of packed entries: the number of its first one, and the entries. None
-/// when it is damaged.
-fn row(r: &rusqlite::Row) -> Result<Option<(i64, Vec<Item>)>, String> {
-    let (first, data) = (r.get_ref(0).map_err(db)?.as_i64(), r.get_ref(1).map_err(db)?.as_blob());
-    Ok(first.ok().zip(data.ok().and_then(unpack)))
+/// A row of packed entries: the number of its first one, its data and the
+/// entries. None when it is damaged.
+#[allow(clippy::type_complexity)]
+fn row<'a>(r: &'a rusqlite::Row, checks: &Checks) -> Result<Option<(i64, &'a [u8], Vec<Item>)>, String> {
+    let (Ok(first), Ok(data)) = (r.get_ref(0).map_err(db)?.as_i64(), r.get_ref(1).map_err(db)?.as_blob()) else { return Ok(None) };
+    Ok(if checks.hold(first, data) { unpack(data).map(|v| (first, data, v)) } else { None })
 }
 
-/// Whether `item` is the entry the search found in the image, which has a check
-/// value: if not, the packed entries are damaged (issue 510). An image holds at
-/// most 64 KB of a name (`Store`), so of longer paths the start is compared.
-fn is_entry(item: &Item, w: &Wanted) -> bool {
-    const NAME: usize = u16::MAX as usize;
-    let crc = if let Sum::Crc(c) = item.sum { Some(c) } else { None };
-    let same = || item.path.bytes().zip(w.path.bytes()).take_while(|(a, b)| a == b).count();
-    crc == w.crc && (item.path == w.path || item.path.len() > NAME && same() > NAME - 4)
+/// Whether the table `blake2sp:` looks in says the same of an entry as its row:
+/// it has no check value of its own (issue 609).
+fn listed_as(sums: &mut Statement, id: i64, n: i64, sum: &Sum) -> Result<bool, String> {
+    let mut rows = sums.query(params![id, n]).map_err(db)?;
+    let mut left = if let Sum::Blake(b) = sum { Some(&b[..]) } else { None };
+    while let Some(r) = rows.next().map_err(db)? {
+        let value = r.get_ref(0).map_err(db)?.as_blob().ok();
+        if value.is_none() || value != left.take() {
+            return Ok(false);
+        }
+    }
+    Ok(left.is_none())
 }
 
 /// The key of an image: of this archive as listed at this time.
@@ -105,7 +114,7 @@ impl Listing<'_> {
         }
         // No image yet, or a damaged one: the packed entries say the same.
         match self.store.reading(|conn| items(conn, a.id, a.entries as u64)) {
-            Ok(v) if self.fill(a, &build(&v).image(a.image.key).entries) => self.hand_over(a, found),
+            Ok((v, _)) if self.fill(a, &build(&v).image(a.image.key).entries) => self.hand_over(a, found),
             Ok(_) => return Err(format!("{}: its listing cannot be searched", a.path)),
             Err(e) if e == DAMAGED => self.store.relist(a.id, &a.path),
             Err(e) => return Err(e),
@@ -206,6 +215,10 @@ impl ArchiveSource for ArchiveStore {
         bytes <= lock(&self.cache).limit()
     }
 
+    fn zone(&self) -> Arc<Zone> {
+        lock(&self.times).zone.clone()
+    }
+
     fn read(&self, keep: bool, work: &mut dyn FnMut(&mut dyn ArchiveReader) -> Result<(), String>) -> Result<(), String> {
         let times = lock(&self.times).clone();
         let to = Listing { store: self, keep, times, raw: Vec::new(), own: Store::blank() };
@@ -218,21 +231,35 @@ impl ArchiveSource for ArchiveStore {
         order.sort_by_key(|&i| (wanted[i].archive, wanted[i].entry));
         let read = self.reading(|conn| {
             let mut read = conn.prepare("SELECT first, data FROM rows WHERE archive = ?1 AND first <= ?2 ORDER BY first DESC LIMIT 1").map_err(db)?;
+            let mut sums = conn.prepare("SELECT value FROM blake WHERE archive = ?1 AND entry = ?2").map_err(db)?;
+            let mut checks: Option<(i64, Checks)> = None;
             // The row read last: hits of one archive share it.
             let mut last: Option<(i64, i64, Vec<Item>)> = None;
             for i in order {
                 let (id, n) = (wanted[i].archive, wanted[i].entry as i64);
+                if checks.as_ref().map(|c| c.0) != Some(id) {
+                    let c = Checks::load(conn, id)?;
+                    if !c.known() {
+                        // By an older version: `make_images` adds them.
+                        lock(&self.spoiled).insert(id);
+                    }
+                    checks = Some((id, c));
+                }
+                let Some((_, checks)) = &checks else { continue };
                 if !last.as_ref().is_some_and(|(a, first, items)| *a == id && (*first..*first + items.len() as i64).contains(&n)) {
                     let mut rows = read.query(params![id, n]).map_err(db)?;
-                    let found = rows.next().map_err(db)?.map(row).transpose()?.flatten();
-                    last = found.map(|(first, items)| (id, first, items));
+                    let found = rows.next().map_err(db)?.map(|r| row(r, checks)).transpose()?.flatten();
+                    last = found.map(|(first, _, items)| (id, first, items));
                 }
                 // The search has just found this entry: without it here, its row
                 // is damaged or gone.
-                let item = last.as_ref().and_then(|(_, first, items)| items.get(usize::try_from(n - first).ok()?)).filter(|x| is_entry(x, &wanted[i]));
-                let Some(item) = item else {
-                    self.relist(id, &format!("archive {id}"));
-                    continue;
+                let item = last.as_ref().and_then(|(_, first, items)| items.get(usize::try_from(n - first).ok()?));
+                let item = match item {
+                    Some(x) if listed_as(&mut sums, id, n, &x.sum)? => x,
+                    _ => {
+                        self.relist(id, &format!("archive {id}"));
+                        continue;
+                    }
                 };
                 let sum = match &item.sum {
                     Sum::None => None,

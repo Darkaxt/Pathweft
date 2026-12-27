@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::archives::memory::{build, Cache};
-use pathweft_index::query::{ArchiveDetail, ArchiveReader, ArchiveSource, Wanted};
+use pathweft_index::query::{days_from_civil, zone_named, ArchiveDetail, ArchiveReader, ArchiveSource, Wanted};
 use pathweft_index::store::image;
 use std::sync::atomic::AtomicU32;
 
@@ -97,6 +97,9 @@ impl ArchiveSource for During<'_> {
     }
     fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String> {
         self.a.blake2sp(value)
+    }
+    fn zone(&self) -> Arc<Zone> {
+        self.a.zone()
     }
     fn fits(&self, bytes: u64) -> bool {
         self.a.fits(bytes)
@@ -278,10 +281,22 @@ fn listings_in_use_stay_in_the_cache() {
     assert!(c.holds(5) && c.bytes <= one * 2 + one / 2);
 }
 
-/// Issue 522: local times follow the time zone, however the listing is read.
+const HOUR: u64 = 3600 * 10_000_000;
+
+/// Zones Windows is not in, with their real rules: what is converted by those of
+/// Windows shows. In August they are 7 hours behind and 9 ahead of UTC.
+fn west() -> ZoneKey {
+    zone_named("Pacific Standard Time").unwrap()
+}
+
+fn east() -> ZoneKey {
+    zone_named("Tokyo Standard Time").unwrap()
+}
+
+/// Issue 522: local times follow the time zone, however the listing is read,
+/// and so do the dates they are compared with.
 #[test]
 fn local_times_follow_the_time_zone() {
-    const HOUR: u64 = 3600 * 10_000_000;
     let (a, sr) = ready();
     // Ten minutes to midnight, and a time that is already UTC.
     let late = T0 / (24 * HOUR) * 24 * HOUR + 23 * HOUR + HOUR / 6 * 5;
@@ -289,18 +304,19 @@ fn local_times_follow_the_time_zone() {
     list(&a, &lease(&a, 1)[A], 100, entries());
     let times = |q: &str| -> Vec<u64> { hits_as(&a, &sr, q, ArchiveMode::Only, &ME).unwrap().into_iter().map(|h| h.modified).collect() };
     let branch = r"Q:\Docs\ ext:txt";
-    let west = Zone { key: || [1; 43], utc: |t| t + 5 * HOUR };
-    let east = Zone { key: || [2; 43], utc: |t| t - 9 * HOUR };
-    for (zone, want) in [(west, late + 5 * HOUR), (east, late - 9 * HOUR), (west, late + 5 * HOUR)] {
+    let (west, east): (fn() -> ZoneKey, fn() -> ZoneKey) = (west, east);
+    for (zone, want) in [(west, late + 7 * HOUR), (east, late - 9 * HOUR), (west, late + 7 * HOUR)] {
         *lock(&a.zone) = zone;
         assert_eq!(times("ext:txt"), [want, late], "from the image");
         assert_eq!(times(branch), [want, late], "into the cache");
         assert_eq!(cached(&a), [A]);
         assert_eq!(times(branch), [want, late], "from the cache");
+        assert_eq!(times("local dm:2025-08-18"), [want], "its day");
+        assert!(times("local <dm:2025-08-17|dm:2025-08-19>").is_empty());
     }
     lock(&a.conn).execute_batch("UPDATE archives SET image_at = 0;").unwrap();
     forget_cached(&a);
-    assert_eq!(times("ext:txt"), [late + 5 * HOUR, late], "from the packed entries");
+    assert_eq!(times("ext:txt"), [late + 7 * HOUR, late], "from the packed entries");
 }
 
 /// Issue 523: what a stop or an older version leaves of the images is noticed
@@ -321,12 +337,13 @@ fn incomplete_images_are_completed() {
     };
     let sql = |s: &str| Connection::open(dir.join("archives.db")).unwrap().execute_batch(s).unwrap();
     type Damage<'a> = (&'a str, &'a dyn Fn(), i64);
-    let damages: [Damage; 7] = [
+    let damages: [Damage; 8] = [
         ("the last image is half written", &|| cut(60), 3),
         ("so is the first", &|| cut(std::fs::metadata(file()).unwrap().len() - 100), 3),
         ("the file is missing", &|| std::fs::remove_file(file()).unwrap(), 0),
         ("it is not one of ours", &|| std::fs::write(file(), [1; 5000]).unwrap(), 0),
         ("the database knows no images", &|| sql("ALTER TABLE archives DROP COLUMN image_at"), 3),
+        ("the database knows no check values", &|| sql("ALTER TABLE archives DROP COLUMN checks"), 0),
         ("an older version replaced a listing", &|| sql("UPDATE archives SET indexed = indexed + 1"), 3),
         ("a stop while the file was written anew", &|| std::fs::write(dir.join("images-99.bin"), b"PWimage3").unwrap(), 3),
     ];
@@ -343,6 +360,8 @@ fn incomplete_images_are_completed() {
         assert_eq!(only(&a, &sr, ""), want, "{what}");
         a.make_images(|| false).unwrap();
         assert!(images(&a) == 3 && all_images_whole(&a), "{what}");
+        let checked: i64 = lock(&a.conn).query_row("SELECT count(*) FROM archives WHERE length(checks) = 20", [], |r| r.get(0)).unwrap();
+        assert_eq!(checked, 3, "{what}");
         assert_eq!(only(&a, &sr, ""), want, "{what}");
         assert!(lock(&a.spoiled).is_empty() && lock(&a.damaged).is_empty(), "{what}");
         assert_eq!(only(&a, &sr, r"Q:\ report").len(), 3);
@@ -475,11 +494,13 @@ fn a_missing_image_file_is_made_later() {
 fn rows_that_disagree_with_the_image_are_damage() {
     let entry = |name: &str, crc: &str| ArchiveEntry { sum: sum("crc32", crc), ..plain(name, 1) };
     let packed = |e: ArchiveEntry| entries::pack(&[entries::check(e, 0).unwrap()]);
-    let damages: [(&str, rusqlite::types::Value); 4] = [
+    let damages: [(&str, rusqlite::types::Value); 6] = [
         ("another path", packed(entry("rexort.txt", "00000001")).into()),
         ("another checksum", packed(entry("report.txt", "00000002")).into()),
         ("no checksum", packed(plain("report.txt", 1)).into()),
         ("not packed entries at all", "text".to_string().into()),
+        ("another stored path", packed(ArchiveEntry { path: Some("report.txt".into()), ..entry("Report.txt", "00000001") }).into()),
+        ("another size", packed(ArchiveEntry { size: 2, ..entry("report.txt", "00000001") }).into()),
     ];
     for (what, data) in damages {
         let (a, sr) = ready();
@@ -493,6 +514,83 @@ fn rows_that_disagree_with_the_image_are_damage() {
         assert_eq!(lock(&a.damaged).iter().copied().collect::<Vec<_>>(), [l[A].0], "{what}");
         a.repair().unwrap();
         assert_eq!(info(&a, A)["state"], json!("pending"), "{what}");
+    }
+}
+
+/// Issue 510: no part of a path is left out, however long it is and wherever
+/// the image shortens it.
+#[test]
+fn a_changed_name_below_long_folders_is_damage() {
+    let deep = |leaf: &str| format!("{}/{}/{leaf}", "\u{4e00}".repeat(11_000), "\u{4e01}".repeat(11_000));
+    let long = |end: &str| format!("report{}{end}", "\u{4e00}".repeat(30_000));
+    for (is, was) in [(deep("report1.txt"), deep("report2.txt")), (long("1"), long("2"))] {
+        let (a, sr) = ready();
+        let l = lease(&a, 1);
+        list(&a, &l[A], 100, vec![plain(&was, 1)]);
+        let stored = || hits_as(&a, &sr, "file: report", ArchiveMode::Only, &ME).unwrap()[0].archive.as_ref().unwrap().get("stored").cloned();
+        assert_eq!(stored(), Some(json!(was)));
+        assert!(lock(&a.damaged).is_empty());
+        lock(&a.conn).execute("UPDATE rows SET data = ?1", [entries::pack(&[entries::check(plain(&is, 1), 0).unwrap()])]).unwrap();
+        assert_eq!(stored(), None);
+        assert_eq!(lock(&a.damaged).len(), 1);
+    }
+}
+
+/// Issue 609: a BLAKE2sp checksum is kept twice. When the two do not agree, no
+/// details are given and the archive is listed again.
+#[test]
+fn blake2sp_checksums_have_to_agree() {
+    let other = "ff".repeat(32);
+    let entry = |value: &str| ArchiveEntry { sum: sum("blake2sp", value), ..plain("report.dll", 1) };
+    let packed = |e: ArchiveEntry| entries::pack(&[entries::check(e, 0).unwrap()]).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let damages = [
+        ("another value in the row", format!("UPDATE rows SET data = x'{}'", packed(entry(&other)))),
+        ("none in the row", format!("UPDATE rows SET data = x'{}'", packed(plain("report.dll", 1)))),
+        ("another value to look up", format!("UPDATE blake SET value = x'{other}'")),
+        ("none to look up", "DELETE FROM blake".into()),
+        ("one more to look up", format!("INSERT INTO blake SELECT x'{other}', archive, entry FROM blake")),
+        ("no value to look up", "UPDATE blake SET value = 'text'".into()),
+    ];
+    for (what, damage) in damages {
+        let (a, sr) = ready();
+        let l = lease(&a, 1);
+        list(&a, &l[A], 100, vec![entry(BLAKE)]);
+        list(&a, &l[B], 50, vec![entry(BLAKE)]);
+        list(&a, &l[D], 10, vec![plain("report.dll", 1)]);
+        let id = l[A].0;
+        lock(&a.conn).execute_batch(&format!("{damage} WHERE archive = {id};")).unwrap();
+        let sums = |q: &str| -> Vec<Value> { hits_as(&a, &sr, q, ArchiveMode::Only, &ME).unwrap().iter().map(|h| h.archive.as_ref().unwrap()["sum"]["value"].clone()).collect() };
+        assert_eq!(sums("report"), [json!(null), json!(BLAKE), json!(null)], "{what}");
+        assert_eq!(lock(&a.damaged).iter().copied().collect::<Vec<_>>(), [id], "{what}");
+        if what.contains("more") {
+            assert_eq!(sums(&format!("blake2sp:{other}")), [json!(null)], "found by a value it does not have");
+        }
+        a.repair().unwrap();
+        assert_eq!((&info(&a, A)["state"], &info(&a, B)["state"]), (&json!("pending"), &json!("current")), "{what}");
+    }
+}
+
+/// Check values are added to a listing of an older version, and count from then
+/// on; those of the listing it replaced do not.
+#[test]
+fn older_listings_get_check_values() {
+    for older in ["UPDATE archives SET image_at = 0, checks = NULL", "UPDATE archives SET indexed = indexed + 1"] {
+        let (a, sr) = ready();
+        list(&a, &lease(&a, 1)[A], 100, vec![plain("report.txt", 1)]);
+        lock(&a.conn).execute_batch(older).unwrap();
+        a.change_mem(|m| m.list = None);
+        let stored = || hits_as(&a, &sr, "report", ArchiveMode::Only, &ME).unwrap()[0].archive.as_ref().unwrap().get("stored").cloned();
+        assert_eq!(stored(), Some(json!("report.txt")), "{older}");
+        assert!(lock(&a.damaged).is_empty());
+        a.make_images(|| false).unwrap();
+        assert_eq!(stored(), Some(json!("report.txt")), "{older}");
+        assert!(lock(&a.damaged).is_empty() && lock(&a.spoiled).is_empty() && all_images_whole(&a));
+        lock(&a.conn).execute("UPDATE rows SET data = ?1", [entries::pack(&[entries::check(ArchiveEntry { modified: T0 + 1, ..plain("report.txt", 1) }, 0).unwrap()])]).unwrap();
+        assert_eq!(stored(), None, "{older}");
+        // An image is never made again from rows that were changed.
+        lock(&a.conn).execute_batch("UPDATE archives SET image_at = 0;").unwrap();
+        a.make_images(|| false).unwrap();
+        assert_eq!((images(&a), info(&a, A)["state"].clone()), (0, json!("pending")), "{older}");
     }
 }
 
@@ -518,6 +616,9 @@ impl ArchiveSource for Within<'_> {
     fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String> {
         self.0.blake2sp(value)
     }
+    fn zone(&self) -> Arc<Zone> {
+        self.0.zone()
+    }
     fn fits(&self, bytes: u64) -> bool {
         self.0.fits(bytes)
     }
@@ -535,19 +636,22 @@ impl ArchiveSource for Within<'_> {
 /// of the old zone in the cache.
 #[test]
 fn a_running_search_keeps_no_times_of_the_old_zone() {
-    const HOUR: u64 = 3600 * 10_000_000;
     let (a, sr) = ready();
     let a = &a;
-    list(a, &lease(a, 1)[A], 100, vec![ArchiveEntry { modified: T0, zone: Some("local".into()), ..plain("local.txt", 1) }]);
-    *lock(&a.zone) = Zone { key: || [1; 43], utc: |t| t + 5 * HOUR };
-    let branch = r"Q:\Docs\ ext:txt";
+    let time = |y, m, d, hours: u64| (days_from_civil(y, m, d) + 134_774) as u64 * 24 * HOUR + hours * HOUR;
+    let entry = |name: &str, modified: u64| ArchiveEntry { modified, zone: Some("local".into()), ..plain(name, 1) };
+    // Two on the day the clock changes in the west, and the last hour of the range.
+    let (one, three, last) = (time(2025, 3, 9, 1), time(2025, 3, 9, 3), time(2025, 8, 18, 23));
+    list(a, &lease(a, 1)[A], 100, vec![entry("a.txt", one), entry("b.txt", three), entry("c.txt", last)]);
+    *lock(&a.zone) = west;
+    let branch = r"Q:\Docs\ ext:txt dm:2025-03-09..2025-08-18";
     std::thread::scope(|scope| {
         let (done, end) = std::sync::mpsc::channel();
         let end = Mutex::new(end);
         let act = || {
             let done = done.clone();
             scope.spawn(move || {
-                *lock(&a.zone) = Zone { key: || [2; 43], utc: |t| t - 9 * HOUR };
+                *lock(&a.zone) = east;
                 drop(a.searchable().unwrap()); // another search begins
                 let _ = done.send(());
             });
@@ -558,10 +662,10 @@ fn a_running_search_keeps_no_times_of_the_old_zone() {
         let source = Within(a, AtomicU32::new(0), &act);
         let Outcome::Done(view) = mem.view(std::slice::from_ref(&sr), &ME, &source) else { panic!() };
         let Outcome::Done(r) = query_with(std::slice::from_ref(&sr), &query(branch), &ME, None, Some(&view)).unwrap() else { panic!() };
-        assert_eq!(r.hits.iter().map(|h| h.modified).collect::<Vec<_>>(), [T0 + 5 * HOUR], "all of one zone");
+        assert_eq!(r.hits.iter().map(|h| h.modified).collect::<Vec<_>>(), [one + 8 * HOUR, three + 7 * HOUR, last + 7 * HOUR], "all of one zone");
     });
     let later = hits_as(a, &sr, branch, ArchiveMode::Only, &ME).unwrap();
-    assert_eq!(later[0].modified, T0 - 9 * HOUR);
+    assert_eq!(later.iter().map(|h| h.modified).collect::<Vec<_>>(), [one, three, last].map(|t| t - 9 * HOUR));
 }
 
 /// Issue 595: hits with equal sort values come by when their archive was first
@@ -597,4 +701,21 @@ fn equal_hits_have_one_order() {
     check(&a, "after a restart");
     drop(a);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Issue 595: a folder has the place where its path first occurs, also when that
+/// is in the path of an entry and it is listed itself only later.
+#[test]
+fn a_folder_comes_where_it_is_first_named() {
+    let (a, sr) = ready();
+    let folder = |name: &str| ArchiveEntry { folder: true, ..plain(name, 0) };
+    list(&a, &lease(&a, 1)[A], 100, vec![plain("m.txt", 1), plain("z/k/c.txt", 1), folder("b/"), folder("z/"), plain("b/a.txt", 1)]);
+    let mem = a.searchable().unwrap();
+    let Outcome::Done(view) = mem.view(std::slice::from_ref(&sr), &ME, &a) else { panic!() };
+    // All are equal by the time of creation.
+    let q = QueryRequest { sort: SortKey::Created, ..query("") };
+    let Outcome::Done(r) = query_with(std::slice::from_ref(&sr), &q, &ME, None, Some(&view)).unwrap() else { panic!() };
+    let got: Vec<&str> = r.hits.iter().map(|h| &h.path[A.len() + 1..]).collect();
+    assert_eq!(got, ["m.txt", "z", r"z\k", r"z\k\c.txt", "b", r"b\a.txt"]);
+    assert_eq!((&r.hits[1].archive.as_ref().unwrap()["index"], r.hits[2].archive.as_ref().unwrap().get("index")), (&json!(3), None), "z is listed, k is not");
 }

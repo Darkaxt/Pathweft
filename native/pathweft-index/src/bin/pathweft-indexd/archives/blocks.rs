@@ -96,6 +96,10 @@ impl Blocks {
                 tx.execute_batch(&format!("ALTER TABLE archives ADD COLUMN {c} INT NOT NULL DEFAULT 0;")).map_err(db)?;
             }
         }
+        // There is no image without the check values of its rows (`checks`).
+        if tx.prepare("SELECT checks FROM archives LIMIT 1").is_err() {
+            tx.execute_batch("ALTER TABLE archives ADD COLUMN checks BLOB; UPDATE archives SET image_at = 0;").map_err(db)?;
+        }
         let number: Option<i64> = tx.query_row("SELECT value FROM meta WHERE key = 'images'", [], |r| r.get(0)).optional().map_err(db)?;
         let mut number = number.unwrap_or(0);
         let known = dir.and_then(|d| open(d, number).ok());

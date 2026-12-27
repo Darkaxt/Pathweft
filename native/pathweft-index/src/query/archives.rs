@@ -6,13 +6,14 @@
 //! per archive first, so archives outside the searched folder are not read; of
 //! the others the names are read first, and the rest only if they can match.
 
-use super::{eval, fold_path, path_term, simplify, Cand, Exec, Matcher, Node, Top, Worker};
+use super::{eval, fold_path, path_term, simplify, Cand, Exec, Matcher, Node, Top, Worker, Zone};
 use crate::protocol::{ArchiveSum, Hit, Stamp};
 use crate::store::image::TOP;
 use crate::store::{Store, ATTR_DIRECTORY};
 use memchr::memmem::Finder;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// Slot number of archive listings, which are no volume or folder root.
 pub const ARCHIVE_SLOT: usize = u32::MAX as usize;
@@ -73,15 +74,12 @@ pub struct ArchiveInfo {
     pub read: Option<Stamp>,
 }
 
-/// An entry whose details are wanted, as the search found it.
+/// An entry whose details are wanted.
 #[derive(Debug, Clone, Copy)]
-pub struct Wanted<'a> {
+pub struct Wanted {
     pub archive: i64,
     /// Its number in the listing.
     pub entry: u32,
-    /// Its path in the archive.
-    pub path: &'a str,
-    pub crc: Option<u32>,
 }
 
 /// What an archive stores for one entry.
@@ -94,11 +92,13 @@ pub struct ArchiveDetail {
 /// Where listings come from. From the making of a view until its last use the
 /// listings, their stamps, details and checksums stay as they are.
 pub trait ArchiveSource: Sync {
-    /// Details of entries; none for one that is stored as another entry than
-    /// the search found, which the source then sees to.
+    /// Details of entries; none for one that is no longer stored as it was
+    /// written, which the source then sees to.
     fn details(&self, wanted: &[Wanted]) -> Vec<Option<ArchiveDetail>>;
     /// Entries with this BLAKE2sp checksum, as (archive id, entry number).
     fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String>;
+    /// The time zone of the times it gives, the same for a whole search.
+    fn zone(&self) -> Arc<Zone>;
     /// Whether listings of this many bytes together fit in the cache.
     fn fits(&self, bytes: u64) -> bool;
     /// Gives `work`, one thread of a search, a reader of listings. `keep`: the
@@ -354,8 +354,8 @@ impl Exec<'_> {
 
 /// Fills in the hits of `page` that are archive entries.
 pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &mut [Option<Hit>]) -> Result<(), String> {
-    // Per hit: archive, entry number, where its path in the archive starts, CRC32.
-    let mut found: Vec<(usize, i64, u32, usize, Option<u32>)> = Vec::new();
+    // The hits that are entries of the listing, not folders it only implies.
+    let mut found: Vec<(usize, Wanted)> = Vec::new();
     let mut by: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, t) in page.iter().enumerate().filter(|(_, t)| t.slot as usize == ARCHIVE_SLOT) {
         by.entry(t.at).or_default().push(i);
@@ -389,8 +389,7 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
                     }
                     if rec.attrs & entry::IMPLIED == 0 {
                         about["index"] = (rec.ctime as u32).into();
-                        let crc = (rec.attrs & entry::CRC != 0).then_some((rec.ctime >> 32) as u32);
-                        found.push((i, a.id, rec.ctime as u32, a.path.len() + 1, crc));
+                        found.push((i, Wanted { archive: a.id, entry: rec.ctime as u32 }));
                     }
                     hits[i] = Some(Hit {
                         visible: true,
@@ -408,10 +407,9 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
         }
         Ok(())
     })?;
-    let path = |i: usize, from: usize| hits[i].as_ref().and_then(|h| h.path.get(from..)).unwrap_or_default();
-    let wanted: Vec<Wanted> = found.iter().map(|&(i, archive, entry, from, crc)| Wanted { archive, entry, path: path(i, from), crc }).collect();
+    let wanted: Vec<Wanted> = found.iter().map(|&(_, w)| w).collect();
     let details = v.source.details(&wanted);
-    for ((i, ..), d) in found.into_iter().zip(details) {
+    for ((i, _), d) in found.into_iter().zip(details) {
         let (Some(Hit { archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
         about["stored"] = d.stored.into();
         if let Some(s) = d.sum {

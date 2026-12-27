@@ -23,7 +23,7 @@ pub struct Image {
 
 /// A check value of `data`; `key` says what it belongs to. Every step is
 /// reversible, so data that differs in a single word never has the same value.
-fn check(key: u64, data: &[u8]) -> u64 {
+pub fn check(key: u64, data: &[u8]) -> u64 {
     const K: u64 = 0x9E37_79B9_7F4A_7C15;
     let step = |h: u64, w: u64| (h ^ w).wrapping_mul(K).rotate_left(29);
     let mut words = data.chunks_exact(8);

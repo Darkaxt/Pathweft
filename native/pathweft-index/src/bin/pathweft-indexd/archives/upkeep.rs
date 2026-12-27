@@ -2,6 +2,7 @@
 //! published, search images, and what becomes of damaged listings.
 
 use super::blocks::set_number;
+use super::checks;
 use super::entries::Item;
 use super::memory::{build, Mem};
 use super::search::{items, key, DAMAGED};
@@ -68,8 +69,8 @@ impl ArchiveStore {
             .map_err(db)
     }
 
-    /// Makes the images still missing: of listings from before there were any,
-    /// and those found damaged. A listing that cannot be read is asked for again.
+    /// Makes the images still missing, with the check values of their rows: of
+    /// listings from before there were any, and those found damaged. A listing that cannot be read is asked for again.
     pub fn make_images(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
         let ids: Vec<i64> = {
             let conn = lock(&self.conn);
@@ -97,10 +98,10 @@ impl ArchiveStore {
                     // It may have been listed anew or be gone by now.
                     let now: Option<(i64, i64)> = conn.query_row("SELECT entries, indexed FROM archives WHERE id = ?1 AND entries > 0 AND image_at = 0", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?;
                     let Some((count, indexed)) = now else { continue };
-                    items(&conn, id, count as u64).map(|v| (indexed, v))
+                    items(&conn, id, count as u64).map(|(v, sums)| (indexed, v, sums))
                 };
                 let done = match read {
-                    Ok((indexed, v)) => self.add_image(id, indexed, v).map(|image| made.push((id, image))),
+                    Ok((indexed, v, sums)) => self.add_image(id, indexed, v).map(|image| made.push((id, image, sums))),
                     Err(e) if e == DAMAGED => {
                         warning!("archive {id}: {e}; it will be listed again");
                         self.list_again(id)
@@ -113,8 +114,13 @@ impl ArchiveStore {
                 }
             }
             // Those made before a stop or an error count too.
-            let point = |tx: &Transaction| made.iter().try_for_each(|&(id, image)| Self::point(tx, id, image));
-            self.publish(&mut lock(&self.conn), point, |m, ()| made.iter().for_each(|&(id, (at, bytes))| m.imaged(id, at, Some(bytes))))?;
+            let point = |tx: &Transaction| {
+                made.iter().try_for_each(|(id, image, sums)| {
+                    checks::save(tx, *id, sums)?;
+                    Self::point(tx, *id, *image)
+                })
+            };
+            self.publish(&mut lock(&self.conn), point, |m, ()| made.iter().for_each(|&(id, (at, bytes), _)| m.imaged(id, at, Some(bytes))))?;
             if let Some(end) = end {
                 return end;
             }
