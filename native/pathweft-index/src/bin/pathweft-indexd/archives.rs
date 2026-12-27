@@ -18,7 +18,7 @@ use crate::scan::Impersonation;
 use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::{wide, GetDriveTypeW, Handle, DRIVE_FIXED, DRIVE_REMOVABLE};
 use pathweft_index::protocol::{ArchiveCommit, ArchiveEntry, ContentScope, Stamp};
-use pathweft_index::query::ArchiveInfo;
+use pathweft_index::query::{ArchiveInfo, Zone, ZoneKey};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 mod blocks;
+mod checks;
 mod entries;
 mod memory;
 mod search;
@@ -39,7 +40,7 @@ use entries::{check, pack, Sum};
 use memory::{Cache, Mem, Place};
 use blocks::Blocks;
 use search::items;
-use times::{Times, Zone};
+use times::Times;
 use upkeep::image_at;
 
 const PENDING: i64 = 0;
@@ -98,7 +99,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS rows_at ON rows(archive, first);
 -- BLAKE2sp checksums (CRC32s are in the images, see `blocks`).
 CREATE TABLE IF NOT EXISTS blake(value BLOB NOT NULL, archive INT NOT NULL, entry INT NOT NULL);
 CREATE INDEX IF NOT EXISTS blake_value ON blake(value);
-CREATE INDEX IF NOT EXISTS blake_archive ON blake(archive);
+DROP INDEX IF EXISTS blake_archive;
+CREATE INDEX IF NOT EXISTS blake_entry ON blake(archive, entry);
 INSERT OR IGNORE INTO meta(key, value) VALUES('schema', 1);
 ";
 
@@ -193,7 +195,8 @@ pub struct ArchiveStore {
     damaged: Mutex<HashSet<i64>>,
     spoiled: Mutex<HashSet<i64>>,
     images: Blocks,
-    zone: Mutex<Zone>,
+    /// Asks for the zone in use now; tests put in others.
+    zone: Mutex<fn() -> ZoneKey>,
     times: Mutex<Arc<Times>>,
     file: Option<PathBuf>,
     loaded: AtomicBool,
@@ -282,8 +285,8 @@ impl ArchiveStore {
             damaged: Mutex::new(HashSet::new()),
             spoiled: Mutex::new(HashSet::new()),
             images,
-            zone: Mutex::new(Zone::system()),
-            times: Mutex::new(Arc::new(Times::new(Zone::system()))),
+            zone: Mutex::new(Zone::read as fn() -> ZoneKey),
+            times: Mutex::new(Arc::new(Times::new(Zone::current()))),
             file: file.map(Path::to_path_buf),
             loaded: AtomicBool::new(false),
         })
@@ -319,15 +322,14 @@ impl ArchiveStore {
     /// reads is of one zone, and none puts a listing with times of the zone
     /// before into the cache afterwards (issue 522).
     fn follow_zone(&self) {
-        let zone = *lock(&self.zone);
-        let key = (zone.key)();
-        if lock(&self.times).key == key {
+        let key = (*lock(&self.zone))();
+        if *lock(&self.times).zone.key() == key {
             return;
         }
         let _m = self.mem.write().unwrap_or_else(PoisonError::into_inner);
         let mut times = lock(&self.times);
-        if times.key != key {
-            *times = Arc::new(Times::new(zone));
+        if *times.zone.key() != key {
+            *times = Arc::new(Times::new(Arc::new(Zone::new(key))));
             lock(&self.cache).clear();
         }
     }
@@ -724,13 +726,15 @@ impl ArchiveStore {
             let retry = if state == STALE { now() + STALE_SECS * FILETIME_SEC } else { 0 };
             let at = read.map_or((-1, -1), |s| (s.size as i64, s.modified as i64));
             tx.execute(
-                "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11, image_at = 0 WHERE id = ?1",
+                "UPDATE archives SET state = ?2, outcome = ?3, lsize = ?4, lmodified = ?5, entries = ?6, skipped = ?7, error = ?8, indexed = ?9, version = ?10, retry = ?11, image_at = 0, checks = NULL WHERE id = ?1",
                 params![id, state, c.outcome, at.0, at.1, b.entries as i64, c.skipped as i64, error, indexed, b.version, retry as i64],
             )
             .map_err(db)?;
             let mut info = None;
             if b.entries > 0 {
-                let (image, bytes) = self.put_image(tx, id, indexed, items(tx, id, b.entries)?).unwrap_or_else(|e| {
+                let (v, sums) = items(tx, id, b.entries)?;
+                checks::save(tx, id, &sums)?;
+                let (image, bytes) = self.put_image(tx, id, indexed, v).unwrap_or_else(|e| {
                     warning!("{e}");
                     Default::default()
                 });

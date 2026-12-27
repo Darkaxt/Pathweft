@@ -522,7 +522,7 @@ fn searching_entries() {
     let h = &mode("x.dll", ArchiveMode::Only).unwrap()[0].archive.clone().unwrap();
     assert_eq!((&h["stored"], &h["flags"], &h["sum"]["value"]), (&json!("../x.dll"), &json!(["encrypted", "unsafe"]), &json!(BLAKE)));
     let h = &mode("readme size:0", ArchiveMode::Only).unwrap()[0];
-    assert_eq!(h.modified, query::local_to_utc(T0));
+    assert_eq!(h.modified, query::Zone::current().utc(T0));
     assert_eq!(h.archive.as_ref().unwrap()["zone"], "local");
     let deep = mode("folder: deep", ArchiveMode::Only).unwrap()[0].archive.clone().unwrap();
     assert!(deep.get("index").is_none() && deep.get("stored").is_none(), "{deep}");

@@ -314,9 +314,9 @@ extern "system" {
     pub fn ResetEvent(h: HANDLE) -> BOOL;
     pub fn WaitForSingleObject(h: HANDLE, ms: u32) -> u32;
     pub fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
-    pub fn GetLocalTime(st: *mut SYSTEMTIME);
     /// `info`: a TIME_ZONE_INFORMATION.
-    pub fn GetTimeZoneInformation(info: *mut [u32; 43]) -> u32;
+    pub fn GetDynamicTimeZoneInformation(zone: *mut [u32; 108]) -> u32;
+    pub fn GetTimeZoneInformationForYear(year: u16, zone: *const [u32; 108], rules: *mut [u32; 43]) -> BOOL;
     pub fn TzSpecificLocalTimeToSystemTime(tz: *const c_void, local: *const SYSTEMTIME, utc: *mut SYSTEMTIME) -> BOOL;
     pub fn SystemTimeToFileTime(st: *const SYSTEMTIME, ft: *mut FILETIME) -> BOOL;
     pub fn GetOverlappedResult(h: HANDLE, ov: *mut OVERLAPPED, transferred: *mut u32, wait: BOOL) -> BOOL;
@@ -342,6 +342,7 @@ pub const ERROR_NOTIFY_ENUM_DIR: u32 = 1022;
 
 #[link(name = "advapi32")]
 extern "system" {
+    pub fn EnumDynamicTimeZoneInformation(index: u32, zone: *mut [u32; 108]) -> u32;
     pub fn OpenProcessToken(process: HANDLE, access: u32, token: *mut HANDLE) -> BOOL;
     pub fn OpenThreadToken(thread: HANDLE, access: u32, open_as_self: BOOL, token: *mut HANDLE) -> BOOL;
     pub fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut LUID) -> BOOL;

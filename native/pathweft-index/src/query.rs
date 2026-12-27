@@ -15,11 +15,15 @@ use std::sync::{Arc, RwLock};
 
 mod archives;
 mod dates;
+mod zone;
 
 use archives::{archive_page, find_sums, uses_sums};
 pub use archives::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, ArchiveView, ImageAt, Wanted, ARCHIVE_SLOT};
-use dates::{local_midnight, local_today, parse_date};
-pub use dates::{civil_from_days, days_from_civil, local_to_utc};
+use dates::parse_date;
+pub use dates::{civil_from_days, days_from_civil};
+#[cfg(windows)]
+pub use zone::zone_named;
+pub use zone::{Calendar, Zone, ZoneKey};
 
 pub const CHUNK: usize = 65_536;
 
@@ -156,8 +160,7 @@ struct Parser {
     s: Vec<char>,
     i: usize,
     depth: usize,
-    /// Today's local date (days since 1970-01-01), for relative dates.
-    today: i64,
+    dates: Calendar,
 }
 
 impl Parser {
@@ -297,9 +300,9 @@ impl Parser {
                 "dm" | "datemodified" | "dc" | "datecreated" => {
                     self.i = after;
                     let arg = self.read_comparison()?;
-                    let (lo, hi) = parse_date(&arg, self.today)?;
+                    let (lo, hi) = parse_date(&arg, self.dates.today)?;
                     let created = name.starts_with("dc") || name == "datecreated";
-                    return Ok(wrap(Node::Date { created, lo: local_midnight(lo), hi: local_midnight(hi) }, m));
+                    return Ok(wrap(Node::Date { created, lo: self.dates.zone.midnight(lo), hi: self.dates.zone.midnight(hi) }, m));
                 }
                 "parent" => {
                     self.i = after;
@@ -526,7 +529,7 @@ fn parse_size(arg: &str) -> Result<SizeRange, String> {
 }
 
 /// Compiles a request into a query tree (before path resolution).
-pub fn compile(req: &QueryRequest) -> Result<Node, String> {
+pub fn compile(req: &QueryRequest, dates: &Calendar) -> Result<Node, String> {
     let base = Mods { case: req.match_case, path: req.match_path, ww: req.whole_word, ..Default::default() };
     if req.regex {
         let q = req.query.trim();
@@ -537,7 +540,7 @@ pub fn compile(req: &QueryRequest) -> Result<Node, String> {
         let q = q.strip_prefix('"').and_then(|x| x.strip_suffix('"')).map(|x| x.replace("\"\"", "\"")).unwrap_or(q.to_string());
         return build_term(q, Mods { regex: true, ..base });
     }
-    let mut p = Parser { s: req.query.chars().collect(), i: 0, depth: 0, today: local_today() };
+    let mut p = Parser { s: req.query.chars().collect(), i: 0, depth: 0, dates: dates.clone() };
     let node = p.parse_and(base)?;
     if p.i < p.s.len() {
         return Err("Unbalanced Everything search groups.".into());
@@ -1353,17 +1356,19 @@ pub fn query_with(
     content: Option<&dyn Content>,
     archives: Option<&ArchiveView>,
 ) -> Result<Outcome<QueryResult>, String> {
-    let mut node = compile(req)?;
     let archives = match req.archives {
         ArchiveMode::Hide => None,
         _ => Some(archives.ok_or("This index service instance has no archive index; archives cannot be searched.")?),
     };
+    // One zone and one today, also for the times of archive entries.
+    let dates = Calendar::now(archives.map_or_else(Zone::current, |v| v.source.zone()));
+    let mut node = compile(req, &dates)?;
     if archives.is_none() && uses_sums(&node) {
         return Err("Only files inside archives have stored checksums; include archive contents to use crc32: or blake2sp:.".into());
     }
     let inside = match archives {
         Some(v) => {
-            let mut n = compile(req)?;
+            let mut n = compile(req, &dates)?;
             find_sums(&mut n, v.source)?;
             simplify(n)
         }
@@ -1694,6 +1699,14 @@ impl Requested<'_> {
 mod tests {
     use super::*;
     use crate::store::Entry;
+
+    fn compile(req: &QueryRequest) -> Result<Node, String> {
+        super::compile(req, &Calendar::now(Zone::current()))
+    }
+
+    fn local_midnight(day: i64) -> u64 {
+        Zone::current().midnight(day)
+    }
 
     struct Fake {
         denied: Vec<u32>,

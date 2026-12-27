@@ -485,12 +485,16 @@ three formats store a checksum and a time for nearly every file.
   in the listing, checksum, time zone flag and the worker's flags, and the size
   and modified time the archive file had when it was listed (absent if it changed
   while being read), so a client can tell that it was replaced.
-- A local time is converted with this PC's time zone for `dm:` and sorting.
+- A local time is converted with this PC's time zone for `dm:` and sorting, by
+  the rules for its year. Zone, rules and today's date are read once per search
+  and used for all its times and for the limits of its dates.
 - Hits with equal sort values, whatever the sort: files and folders come before
   archive entries. Entries come in the order in which their archives were first
-  found, and within an archive in the order of its listing, a folder it only
-  implies just before the first entry that needs it. All entries are equal when
-  sorted by creation time, which archives do not have. Descending is the exact
+  found, and within an archive in the order in which their paths first occur in
+  its listing. A folder also occurs in the path of an entry below it: it comes
+  just before the first such entry unless it is listed earlier itself, and keeps
+  that place when it is listed later. All entries are equal when sorted by
+  creation time, which archives do not have. Descending is the exact
   reverse. (Before 1.1.290 the same held after each start of the service, but
   archives listed since then came in the places of others or last.)
 - An entry is returned only if the caller may read the archive (IDX-18);
@@ -515,9 +519,15 @@ three formats store a checksum and a time for nearly every file.
 - Both parts of an image carry a check value bound to the archive and to the time
   it was listed. It is verified before the part is used, also before the names
   rule a listing out. A missing, foreign or damaged image is replaced by the
-  packed entries, never by a missing result, and made again. An archive whose
-  packed entries or hit details are missing, damaged or not those of its image is
-  listed again.
+  packed entries, never by a missing result, and made again.
+- Each row of packed entries has a check value too, bound to the archive, the time
+  it was listed and its place in the listing. They are written together with the
+  image and from the same rows, so rows that pass are those of the image. They are
+  verified whenever a row is read, for the details of a hit or for making an image.
+  The table in which `blake2sp:` looks must hold exactly the checksum the row has.
+  If any of this fails, the hit has no details and the archive is listed again.
+  Listings of a version without check values get them with their image, in the
+  background; until then their rows only have to be readable.
 - Images are made one listing at a time: only one is held unpacked for it.
 - Images hold local times as the archive has them; they are converted when read.
   A changed time zone applies from the next search on, which waits for those
