@@ -40,7 +40,7 @@ internal sealed class CaptchaPanel : Border
         AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
 
         var close = new Button { Content = "\uE711", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 10, MinWidth = 32, MinHeight = 32, ToolTip = "Close; the download stops until Try again" };
-        close.SetResourceReference(StyleProperty, "Ghost");
+        close.Does("cancel_captcha").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(close, "Close the CAPTCHA");
         close.Click += async (_, _) => await SettleAsync(null);
         var header = new DockPanel { Margin = new Thickness(12, 6, 6, 4) };
@@ -137,7 +137,7 @@ internal sealed class CaptchaPanel : Border
         page?.Dispose(); page = null;
         chosen = new(340, 190); Fit();
         var again = new Button { Content = "Load again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
-        again.SetResourceReference(StyleProperty, "Tab");
+        again.Does("window:reload_captcha").SetResourceReference(StyleProperty, "Tab");
         again.Click += (_, _) => { if (shown == presentation) Open(ask); };
         body.Content = new StackPanel { Margin = new Thickness(12, 4, 12, 12), Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, again } };
     }
@@ -154,10 +154,10 @@ internal sealed class CaptchaPanel : Border
         }
         catch (Exception ex) when (ex is FormatException or NotSupportedException or IOException or InvalidOperationException or ArgumentException) { return new TextBlock { Text = "The picture of this CAPTCHA could not be read.", Margin = new Thickness(12, 4, 12, 12), TextWrapping = TextWrapping.Wrap }; }
         AutomationProperties.SetName(question, "CAPTCHA picture");
-        var box = new TextBox().Styled(narrow: true);
+        var box = new TextBox().Styled(narrow: true).Does("owner:answer_captcha");
         AutomationProperties.SetName(box, "Text in the picture");
         var send = new Button { Content = "Send", Margin = new Thickness(6, 0, 0, 0) };
-        send.SetResourceReference(StyleProperty, "Tab");
+        send.Does("owner:answer_captcha").SetResourceReference(StyleProperty, "Tab");
         long shown = presentation;
         async Task Send() { if (box.Text.Trim() is { Length: > 0 } text && shown == presentation) await SettleAsync(text); }
         send.Click += async (_, _) => await Send();
@@ -188,6 +188,8 @@ internal sealed class CaptchaPanel : Border
     }
 
 #if DEBUG
+    /// What it shows only when it asks or has failed.
+    internal DependencyObject[] PartsForVerification() { Say("", null); var again = (DependencyObject)body.Content; body.Content = null; Visibility = Visibility.Collapsed; return [this, again, Picture(new("", "", "", "", "text", "", "", "", false, null, "?"))]; }
     internal string TitleForVerification => title.Text;
     internal object BodyForVerification => body.Content;
 #endif

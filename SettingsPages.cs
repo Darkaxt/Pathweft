@@ -162,6 +162,6 @@ public partial class SettingsWindow
 
     void EnsureDownloadsView()
     {
-        DownloadsHost.Content ??= new DownloadsSettingsView(this);
+        DownloadsHost.Content ??= new DownloadsSettingsView(this, () => ServicesDownloads);
     }
 }

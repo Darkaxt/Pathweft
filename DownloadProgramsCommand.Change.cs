@@ -230,6 +230,8 @@ internal sealed partial class DownloadProgramsCommand
         return told;
     }
 
+    static readonly string[] Places = ["top", "up", "down", "bottom"];
+
     sealed partial class Request
     {
         internal string Queue;
@@ -242,7 +244,7 @@ internal sealed partial class DownloadProgramsCommand
         void ReadChange(JsonElement e)
         {
             ReadTake(e);
-            Queue = Text(e, "queue", 10) switch { null => null, var q when q is "top" or "up" or "down" or "bottom" => q, _ => throw new BadRequestException("queue must be top, up, down or bottom.") };
+            Queue = e.TryGetProperty("queue", out _) ? OneOf(e, "queue", Places) : null;
             StartNow = Text(e, "start", 10) switch { null => false, "now" => true, _ => throw new BadRequestException("start can only be now here; pause and resume are requests of their own.") };
             if (OnList)
             {
@@ -258,7 +260,7 @@ internal sealed partial class DownloadProgramsCommand
         /// An empty text takes an option away again, as an emptied box in Details does.
         static Dictionary<string, string> Cleared(JsonElement o, Dictionary<string, string> built)
         {
-            foreach (string once in new[] { "name", "checksum", "sign_in" })
+            foreach (string once in OnceOptions)
                 if (o.TryGetProperty(once, out _)) throw new BadRequestException($"options.{once} is given with submit; it cannot be changed.");
             built ??= new(StringComparer.Ordinal);
             if (o.TryGetProperty("referer", out _)) built.TryAdd("referer", "");

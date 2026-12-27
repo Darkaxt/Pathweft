@@ -15,6 +15,9 @@ internal sealed partial class DownloadProgramsCommand
     static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
+    /// Given once, with submit.
+    static readonly string[] OnceOptions = ["name", "checksum", "sign_in"];
+    static readonly string[] Starts = ["now", "next", "paused"], TorrentWays = ["save", "start"];
     const string UploadWhy = "A torrent sends to others while it runs, and this program may not do that without asking.", TorBoxWhy = "It wants to use your TorBox account, and this program may not do that without asking.";
 
     static JsonObject FullCapabilities(IEnumerable<DownloadHost> hosts, AllowedProgram allowed) => new()
@@ -285,8 +288,8 @@ internal sealed partial class DownloadProgramsCommand
             (Typed, File, Session) = (Text(e, "text", MaxBytes), Text(e, "file", 32767), Text(e, "session", 100));
             Forget = Flag(e, "forget");
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
-            bool torrents = Text(e, "torrents", 10) switch { null or "save" => false, "start" => true, _ => throw new BadRequestException("torrents must be start or save.") };
-            string start = Text(e, "start", 10) switch { null => "now", var s when s is "now" or "next" or "paused" => s, _ => throw new BadRequestException("start must be now, next or paused.") };
+            bool torrents = OneOf(e, "torrents", TorrentWays) == "start";
+            string start = OneOf(e, "start", Starts);
             Plan = new(torrents, start, Flag(e, "subfolders"), Options(e, Kind == "change"), Flag(e, "torbox"), Flag(e, "choose_files"));
             if (File != null)
             {
@@ -308,6 +311,9 @@ internal sealed partial class DownloadProgramsCommand
             if (Given.Contains("sign_in")) SignIn = ReadSignIn(o.GetProperty("sign_in"));
             if (Session != null != (Take != null)) throw new BadRequestException("session and take go together.");
         }
+
+        /// The first one stands for none.
+        static string OneOf(JsonElement e, string name, string[] choices) => Text(e, name, 40) is not { } s ? choices[0] : choices.Contains(s) ? s : throw new BadRequestException($"{name} must be one of: {string.Join(", ", choices)}.");
 
         void ReadTake(JsonElement e)
         {

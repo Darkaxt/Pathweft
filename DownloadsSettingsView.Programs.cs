@@ -11,7 +11,7 @@ internal sealed partial class DownloadsSettingsView
 {
     readonly StackPanel programsPanel = new();
 
-    void BuildProgramsSection() => optionsPanel.Children.Add(programsPanel);
+    void BuildProgramsSection() => optionsPanel.Children.Add(programsPanel.Does("settings.programs"));
 
     /// Shown only while there is one: a program gets on the list through its own review.
     void ShowPrograms()
@@ -82,7 +82,7 @@ internal sealed partial class DownloadsSettingsView
 
     Button Small(string text, string name, Action does)
     {
-        var b = new Button { Content = text };
+        var b = new Button { Content = text }.Does("owner:programs");
         b.SetResourceReference(StyleProperty, "Tab");
         AutomationProperties.SetName(b, name);
         b.Click += (_, _) => Try(does);

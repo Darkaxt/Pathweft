@@ -153,7 +153,7 @@ internal sealed partial class PerformancePanel
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         var closeBtn = new Button { Content = "×", Width = 28, Height = 26, Padding = new Thickness(0), ToolTip = "Close details" };
-        closeBtn.SetResourceReference(StyleProperty, "Ghost");
+        closeBtn.Does("window:details_pane").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(closeBtn, "Close details");
         closeBtn.Click += (_, _) => { downloadsDetailsOpen = false; UpdateDetailsVisibility(); };
         DockPanel.SetDock(closeBtn, Dock.Right);
@@ -161,10 +161,11 @@ internal sealed partial class PerformancePanel
 
         string[] labels = ["Overview", "Files", "Mirrors", "Peers", "Trackers", "Servers", "Options"];
         string[] glyphs = ["\uE946", "\uE8B7", "\uE71B", "\uE716", "\uE774", "\uE968", "\uE713"];
+        string[] does = ["details=pieces details=connections details=speeds", "details=file_list", "details=mirror_states", "details=peers", "details=trackers", "details=servers", "details=options"];
         for (int i = 0; i < labels.Length; i++)
         {
             int idx = i;
-            var btn = new Button();
+            var btn = new Button().Does(does[i]);
             NetworkSegment(btn, glyphs[i], labels[i], labels[i]);
             btn.Click += (_, _) => SelectDetailsTab((DetailsTab)idx);
             detailsTabButtons[i] = btn;
@@ -191,7 +192,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(contentHost, 1);
         root.Children.Add(contentHost);
 
-        downloadsDetailsPane.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
+        downloadsDetailsPane.Does("details").SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
         downloadsDetailsPane.Child = root;
         Grid.SetRow(downloadsDetailsPane, 5);
         downloadsPage.Children.Add(downloadsDetailsPane);

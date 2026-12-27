@@ -8,6 +8,13 @@ internal sealed record DownloadOptions
 {
     internal string Name, Connections, DownloadLimit, UploadLimit, Referer, UserAgent, Cookies, Headers, Sum, SeedRatio, SeedMinutes, MaxPeers, PieceOrder;
 
+    /// All that the engine has.
+    internal static readonly (string Text, string Value)[] PieceOrders =
+    [
+        ("As they come", "default"), ("In order (for watching)", "sequential"), ("Rarest first", "rarest-first"), ("At random", "random"),
+        ("Longest gap first", "longest-sequence"), ("By priority", "priority"), ("At random, the beginning sooner", "geometric"),
+    ];
+
     /// Null when nothing was given, or with an error.
     internal Dictionary<string, string> Build(out string error)
     {

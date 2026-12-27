@@ -42,7 +42,7 @@ internal sealed partial class DownloadsSettingsView
             Padding = new Thickness(4, 4, 8, 4),
             Margin = new Thickness(-4, 14, 0, 4),
         };
-        advancedHeaderBtn.SetResourceReference(StyleProperty, "Ghost");
+        advancedHeaderBtn.Does("window:advanced").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(advancedHeaderBtn, "Advanced engine options");
         advancedHeaderBtn.Click += (_, _) =>
         {
@@ -55,7 +55,7 @@ internal sealed partial class DownloadsSettingsView
 
         advancedBody = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
         advancedFilterBox = new TextBox { Tag = "Filter engine options", Margin = new Thickness(0, 0, 0, 6) };
-        advancedFilterBox.SetResourceReference(StyleProperty, "AuxiliaryText");
+        advancedFilterBox.Does("window:advanced").SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(advancedFilterBox, "Filter engine options");
         advancedFilterBox.TextChanged += (_, _) => { advancedFilterTimer.Stop(); advancedFilterTimer.Start(); };
         advancedBody.Children.Add(advancedFilterBox);
@@ -169,7 +169,7 @@ internal sealed partial class DownloadsSettingsView
         errorText.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
 
         var reset = new Button { Content = "Reset", Margin = new Thickness(6, 0, 0, 0), Visibility = isChanged ? Visibility.Visible : Visibility.Collapsed };
-        reset.SetResourceReference(StyleProperty, "Tab");
+        reset.Does("settings.reset").SetResourceReference(StyleProperty, "Tab");
         Grid.SetColumn(reset, 2);
         top.Children.Add(reset);
 
@@ -233,7 +233,7 @@ internal sealed partial class DownloadsSettingsView
             };
             editor = tb;
         }
-        Grid.SetColumn(editor, 1);
+        Grid.SetColumn(editor.Sets(option.Name), 1);
         top.Children.Add(editor);
 
         stack.Children.Add(top);

@@ -481,7 +481,7 @@ internal sealed class DownloadChangeWindow : Window
     /// The three switches of a program (PROG-23), here and in Settings.
     internal static CheckBox[] RightBoxes(ProgramRights now, Action<Func<ProgramRights, ProgramRights>> set)
     {
-        var boxes = ProgramRights.Texts.Select(t => new CheckBox { Content = new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 4, 0, 0) }).ToArray();
+        var boxes = ProgramRights.Texts.Select(t => new CheckBox { Content = new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 4, 0, 0) }.Does("owner:rights")).ToArray();
         (boxes[0].IsChecked, boxes[1].IsChecked, boxes[2].IsChecked) = (now.TorBox, now.Upload, now.All);
         for (int i = 0; i < boxes.Length; i++)
         {

@@ -24,22 +24,22 @@ internal sealed partial class DownloadsLinksPanel : StackPanel
     {
         this.client = client;
         this.changed = changed;
-        torBox = Switch("TorBox", "Enable TorBox", "Torrents, magnet links and links of file hosts are fetched by your TorBox account and downloaded from there");
+        torBox = Switch("TorBox", "Enable TorBox", "Torrents, magnet links and links of file hosts are fetched by your TorBox account and downloaded from there").Sets("torbox.enabled");
         torBox.Click += (_, _) => _ = ShowSitesAsync(true);
-        key.SetResourceReference(StyleProperty, "SettingsSecret");
+        key.Does("settings.secrets.torbox_key").SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(key, "TorBox API key");
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0) };
-        Button Action(string text, Action click)
+        Button Action(string text, string does, Action click)
         {
-            var b = new Button { Content = text };
+            var b = new Button { Content = text }.Does(does);
             b.SetResourceReference(StyleProperty, "Tab");
             b.Click += (_, _) => click();
             buttons.Children.Add(b);
             return b;
         }
-        Action("Save", () => SaveKey());
-        remove = Action("Remove", RemoveKey);
-        check = Action("Check", () => _ = CheckAsync());
+        Action("Save", "settings.secrets.torbox_key", () => SaveKey());
+        remove = Action("Remove", "settings.secrets.torbox_key", RemoveKey);
+        check = Action("Check", "settings.do=check_torbox", () => _ = CheckAsync());
         check.ToolTip = "Asks TorBox for your plan and its sites again";
         var keyRow = Row("API key", new GridLength(170), key, new GridLength(1, GridUnitType.Star));
         keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -51,14 +51,14 @@ internal sealed partial class DownloadsLinksPanel : StackPanel
         AutomationProperties.SetName(chips, "TorBox state");
         AutomationProperties.SetLiveSetting(chips, AutomationLiveSetting.Polite);
         details.Children.Add(chips);
-        use.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        use.Sets("torbox.use").SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(use, "Use TorBox for");
         foreach (var (text, value) in DownloadsRules.TorBoxUses) use.Items.Add(new KeyValuePair<string, string>(value, text));
         use.SelectionChanged += (_, _) => { if (!showing) this.changed(); };
         details.Children.Add(Row("Use TorBox for", new GridLength(1, GridUnitType.Star), use, new GridLength(160)));
         BuildSites();
         Children.Add(details);
-        clickNLoad = Switch("Click'n'Load", "Enable Click'n'Load", "The Click'n'Load button of a web page opens the Add box with its links. It uses the same port as JDownloader (9666).");
+        clickNLoad = Switch("Click'n'Load", "Enable Click'n'Load", "The Click'n'Load button of a web page opens the Add box with its links. It uses the same port as JDownloader (9666).").Sets("clicknload.enabled");
     }
 
     CheckBox Switch(string text, string name, string tip)

@@ -11,7 +11,8 @@ namespace FileExplorer;
 // DL-18..DL-21, DL-27..DL-29: Settings, Internet, Downloads page.
 internal sealed partial class DownloadsSettingsView : StackPanel
 {
-    readonly SettingsWindow window;
+    readonly Window window;
+    readonly Func<DownloadsClient> services;
     bool building;
     string problem;
     EngineOption[] engineCatalogue = [];
@@ -36,7 +37,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         "user-agent", "all-proxy", "no-proxy",
     };
 
-    DownloadsClient Client => window.ServicesDownloads;
+    DownloadsClient Client => services();
     bool HasCatalogue => engineCatalogue.Length > 0;
     string EngineDefault(string name) => engineByName.TryGetValue(name, out var o) ? (o.Default ?? "") : "";
 
@@ -45,28 +46,28 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     readonly ItemsControl stateChips;
     readonly StackPanel optionsPanel;
 
-    internal DownloadsSettingsView(SettingsWindow window)
+    internal DownloadsSettingsView(Window window, Func<DownloadsClient> services)
     {
-        this.window = window;
+        (this.window, this.services) = (window, services);
         statePollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         statePollTimer.Tick += async (_, _) => { statePollTimer.Stop(); await RefreshStateAsync(); };
         Unloaded += (_, _) => statePollTimer.Stop();
 
         var header = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
         refreshButton = new Button { Content = "Refresh", Margin = new Thickness(6, 0, 0, 0) };
-        refreshButton.SetResourceReference(StyleProperty, "Tab");
+        refreshButton.Does("settings").SetResourceReference(StyleProperty, "Tab");
         refreshButton.Click += async (_, _) => await RefreshAsync();
         DockPanel.SetDock(refreshButton, Dock.Right);
         header.Children.Add(refreshButton);
 
         restartButton = new Button { Content = "Restart", Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
-        restartButton.SetResourceReference(StyleProperty, "Tab");
+        restartButton.Does("settings.do=restart").SetResourceReference(StyleProperty, "Tab");
         restartButton.ToolTip = "Restart the downloads service so changes that need a restart take effect";
         restartButton.Click += Restart_Click;
         DockPanel.SetDock(restartButton, Dock.Right);
         header.Children.Add(restartButton);
 
-        enableBox = new CheckBox { Content = "Downloads service", VerticalAlignment = VerticalAlignment.Center };
+        enableBox = new CheckBox { Content = "Downloads service", VerticalAlignment = VerticalAlignment.Center }.Sets("enabled");
         AutomationProperties.SetName(enableBox, "Enable Downloads service");
         enableBox.Click += Enable_Click;
         header.Children.Add(enableBox);
@@ -399,6 +400,8 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         combo.SelectedItem is KeyValuePair<T, string> kv ? kv.Key : fallback;
 
 #if DEBUG
+    internal static Action<Window> SignInShownForVerification;
+    internal void AskSignInForVerification() => AddSiteSignIn();
     internal CheckBox EnableBoxForVerification => enableBox;
     internal StackPanel OptionsPanelForVerification => optionsPanel;
     internal Button RestartButtonForVerification => restartButton;

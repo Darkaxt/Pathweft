@@ -67,14 +67,14 @@ internal sealed partial class DownloadsSettingsView
     void BuildFoldersSection()
     {
         SectionHeading("Folders");
-        dirBox = MakeTextBox("Download folder", DownloadsSettings.DefaultDir(), _ => SaveMainSettings());
+        dirBox = MakeTextBox("Download folder", DownloadsSettings.DefaultDir(), _ => SaveMainSettings()).Sets("dir");
         var dirRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         dirRow.Children.Add(new TextBlock { Text = "Download folder", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         Grid.SetColumn(dirBox, 1); dirRow.Children.Add(dirBox);
-        var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
+        var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) }.Sets("dir");
         browse.SetResourceReference(StyleProperty, "Tab");
         browse.Click += (_, _) =>
         {
@@ -84,7 +84,7 @@ internal sealed partial class DownloadsSettingsView
         Grid.SetColumn(browse, 2); dirRow.Children.Add(browse);
         optionsPanel.Children.Add(dirRow);
 
-        foldersByTypeBox = new CheckBox { Content = "Sort downloads into folders by file type", Margin = new Thickness(0, 8, 0, 4) };
+        foldersByTypeBox = new CheckBox { Content = "Sort downloads into folders by file type", Margin = new Thickness(0, 8, 0, 4) }.Sets("folders.enabled");
         AutomationProperties.SetName(foldersByTypeBox, "Sort downloads into folders by file type");
         foldersByTypeBox.Click += (_, _) =>
         {
@@ -101,7 +101,7 @@ internal sealed partial class DownloadsSettingsView
         folderRulesRows = new StackPanel();
         foldersByTypePanel.Children.Add(folderRulesRows);
         var addRule = new Button { Content = "Add rule", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
-        addRule.SetResourceReference(StyleProperty, "Tab");
+        addRule.Sets("folders.rules").SetResourceReference(StyleProperty, "Tab");
         addRule.Click += (_, _) =>
         {
             folderRules.Add(new DownloadsFolderRule { Name = "Custom", Types = [], Dir = "" });
@@ -125,7 +125,7 @@ internal sealed partial class DownloadsSettingsView
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var nameBox = MakeTextBox("Rule name", "Name", tb => { if (rule.Name != tb.Text.Trim()) { rule.Name = tb.Text.Trim(); SaveFolderRules(); } });
+            var nameBox = MakeTextBox("Rule name", "Name", tb => { if (rule.Name != tb.Text.Trim()) { rule.Name = tb.Text.Trim(); SaveFolderRules(); } }).Sets("folders.rules");
             nameBox.Text = rule.Name;
             nameBox.Margin = new Thickness(0, 0, 4, 0);
             row.Children.Add(nameBox);
@@ -135,11 +135,11 @@ internal sealed partial class DownloadsSettingsView
                 var next = DownloadsRules.Types(tb.Text);
                 if (!rule.Types.SequenceEqual(next)) { rule.Types = next; SaveFolderRules(); }
             });
-            typesBox.Text = string.Join(", ", rule.Types);
+            typesBox.Sets("folders.rules").Text = string.Join(", ", rule.Types);
             typesBox.Margin = new Thickness(0, 0, 4, 0);
             Grid.SetColumn(typesBox, 1); row.Children.Add(typesBox);
 
-            var targetBox = MakeTextBox("Rule folder", "Inside download folder", tb => { if (rule.Dir != tb.Text.Trim()) { rule.Dir = tb.Text.Trim(); SaveFolderRules(); } });
+            var targetBox = MakeTextBox("Rule folder", "Inside download folder", tb => { if (rule.Dir != tb.Text.Trim()) { rule.Dir = tb.Text.Trim(); SaveFolderRules(); } }).Sets("folders.rules");
             targetBox.Text = rule.Dir;
             targetBox.ToolTip = Path.IsPathRooted(rule.Dir) ? rule.Dir : "Relative path inside the download folder";
             targetBox.Margin = new Thickness(0, 0, 4, 0);
@@ -148,7 +148,7 @@ internal sealed partial class DownloadsSettingsView
             var actions = new StackPanel { Orientation = Orientation.Horizontal };
             Button IconBtn(string glyph, string tip, Action click, bool enabled = true)
             {
-                var b = new Button { Content = glyph, FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(6, 4, 6, 4), ToolTip = tip, IsEnabled = enabled };
+                var b = new Button { Content = glyph, FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(6, 4, 6, 4), ToolTip = tip, IsEnabled = enabled }.Sets("folders.rules");
                 b.SetResourceReference(StyleProperty, "Ghost");
                 AutomationProperties.SetName(b, tip);
                 b.Click += (_, _) => click();
@@ -187,43 +187,43 @@ internal sealed partial class DownloadsSettingsView
 
         atOnceBox = new(() => Task.FromResult(Client.ReadSettings()), change => Task.FromResult(MutateSettings(change)));
         LabeledRow(DownloadsAtOnce.Label, atOnceBox, 250);
-        connectionsBox = MakeIntCombo("Connections per server", Enumerable.Range(1, 16).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray(), SaveMainSettings);
+        connectionsBox = MakeIntCombo("Connections per server", Enumerable.Range(1, 16).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray(), SaveMainSettings).Sets("connections_per_server");
         LabeledRow("Connections per server", connectionsBox, 160);
 
-        smallestPartBox = MakeStringCombo("Smallest part per connection", DownloadsRules.SmallestParts, () => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["min-split-size"] = SelectedKey(smallestPartBox, EngineDefault("min-split-size")) }));
+        smallestPartBox = MakeStringCombo("Smallest part per connection", DownloadsRules.SmallestParts, () => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["min-split-size"] = SelectedKey(smallestPartBox, EngineDefault("min-split-size")) })).Sets("min-split-size");
         LabeledRow("Smallest part per connection", smallestPartBox, 160, engineBacked: true);
 
-        triesBox = MakeTextBox("Tries", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = tb.Text.Trim() }, triesErrorText), "0 means unlimited");
+        triesBox = MakeTextBox("Tries", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-tries"] = tb.Text.Trim() }, triesErrorText), "0 means unlimited").Sets("max-tries");
         LabeledRow("Tries", triesBox, 160, engineBacked: true);
         triesErrorText = MakeErrorLine();
 
-        retryWaitBox = MakeTextBox("Wait between tries (seconds)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["retry-wait"] = tb.Text.Trim() }, retryWaitErrorText));
+        retryWaitBox = MakeTextBox("Wait between tries (seconds)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["retry-wait"] = tb.Text.Trim() }, retryWaitErrorText)).Sets("retry-wait");
         LabeledRow("Wait between tries (seconds)", retryWaitBox, 160, engineBacked: true);
         retryWaitErrorText = MakeErrorLine();
 
-        timeoutBox = MakeTextBox("Give up after no answer (seconds)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["timeout"] = tb.Text.Trim() }, timeoutErrorText));
+        timeoutBox = MakeTextBox("Give up after no answer (seconds)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["timeout"] = tb.Text.Trim() }, timeoutErrorText)).Sets("timeout");
         LabeledRow("Give up after no answer (seconds)", timeoutBox, 160, engineBacked: true);
         timeoutErrorText = MakeErrorLine();
 
-        lowestSpeedBox = MakeTextBox("Drop servers slower than (KB/s)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["lowest-speed-limit"] = DownloadsRules.EngineSpeed(tb.Text) }, lowestSpeedErrorText));
+        lowestSpeedBox = MakeTextBox("Drop servers slower than (KB/s)", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["lowest-speed-limit"] = DownloadsRules.EngineSpeed(tb.Text) }, lowestSpeedErrorText)).Sets("lowest-speed-limit");
         LabeledRow("Drop servers slower than (KB/s)", lowestSpeedBox, 160, engineBacked: true);
         lowestSpeedErrorText = MakeErrorLine();
 
         remoteTimeBox = EngineCheck("Keep the server's file date", "remote-time");
 
-        existsBox = MakeStringCombo("When the file exists", DownloadsRules.Exists.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Exists.For(SelectedKey(existsBox, "rename"))));
+        existsBox = MakeStringCombo("When the file exists", DownloadsRules.Exists.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Exists.For(SelectedKey(existsBox, "rename")))).Sets(DownloadsRules.Exists.Id);
         LabeledRow("When the file exists", existsBox, 160, engineBacked: true);
     }
 
     void BuildSpeedSection()
     {
         SectionHeading("Speed");
-        downLimitCombo = MakeSpeedCombo("Global download limit", kbps => MutateSettings(s => s.MaxDownloadKbps = kbps));
-        upLimitCombo = MakeSpeedCombo("Global upload limit", kbps => MutateSettings(s => s.MaxUploadKbps = kbps));
-        perDownLimitCombo = MakeSpeedCombo("Limit per download, down", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-download-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true);
-        perUpLimitCombo = MakeSpeedCombo("Limit per download, up", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-upload-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true);
+        downLimitCombo = MakeSpeedCombo("Global download limit", kbps => MutateSettings(s => s.MaxDownloadKbps = kbps)).Sets("max_download_kbps");
+        upLimitCombo = MakeSpeedCombo("Global upload limit", kbps => MutateSettings(s => s.MaxUploadKbps = kbps)).Sets("max_upload_kbps");
+        perDownLimitCombo = MakeSpeedCombo("Limit per download, down", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-download-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true).Sets("max-download-limit");
+        perUpLimitCombo = MakeSpeedCombo("Limit per download, up", kbps => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["max-upload-limit"] = DownloadsRules.EngineSpeed(kbps) }), engineBacked: true).Sets("max-upload-limit");
 
-        scheduleBox = new CheckBox { Content = "Speed schedule", Margin = new Thickness(0, 8, 0, 4) };
+        scheduleBox = new CheckBox { Content = "Speed schedule", Margin = new Thickness(0, 8, 0, 4) }.Sets("schedule.enabled");
         AutomationProperties.SetName(scheduleBox, "Enable speed schedule");
         scheduleBox.Click += (_, _) => { UpdateVisibility(); SaveSchedule(); };
         optionsPanel.Children.Add(scheduleBox);
@@ -233,7 +233,7 @@ internal sealed partial class DownloadsSettingsView
         string[] dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
         for (int i = 0; i < 7; i++)
         {
-            var btn = new Button { Content = dayNames[i], Margin = new Thickness(0, 0, 4, 0) };
+            var btn = new Button { Content = dayNames[i], Margin = new Thickness(0, 0, 4, 0) }.Sets("schedule.days");
             btn.SetResourceReference(StyleProperty, "Tab");
             AutomationProperties.SetName(btn, dayNames[i]);
             btn.Click += (_, _) => { btn.Tag = (btn.Tag as string) == "on" ? null : "on"; SaveSchedule(); };
@@ -241,13 +241,13 @@ internal sealed partial class DownloadsSettingsView
             daysRow.Children.Add(btn);
         }
         schedulePanel.Children.Add(daysRow);
-        scheduleFromBox = MakeTextBox("Schedule from", "08:00", _ => SaveSchedule());
+        scheduleFromBox = MakeTextBox("Schedule from", "08:00", _ => SaveSchedule()).Sets("schedule.from");
         LabeledRow("From (HH:mm)", scheduleFromBox, 120, parent: schedulePanel);
-        scheduleToBox = MakeTextBox("Schedule to", "18:00", _ => SaveSchedule());
+        scheduleToBox = MakeTextBox("Schedule to", "18:00", _ => SaveSchedule()).Sets("schedule.to");
         LabeledRow("To (HH:mm)", scheduleToBox, 120, parent: schedulePanel);
         scheduleErrorText = MakeErrorLine(schedulePanel);
-        scheduleDownCombo = MakeSpeedCombo("Scheduled download limit", _ => SaveSchedule(), parent: schedulePanel);
-        scheduleUpCombo = MakeSpeedCombo("Scheduled upload limit", _ => SaveSchedule(), parent: schedulePanel);
+        scheduleDownCombo = MakeSpeedCombo("Scheduled download limit", _ => SaveSchedule(), parent: schedulePanel).Sets("schedule.max_download_kbps");
+        scheduleUpCombo = MakeSpeedCombo("Scheduled upload limit", _ => SaveSchedule(), parent: schedulePanel).Sets("schedule.max_upload_kbps");
         optionsPanel.Children.Add(schedulePanel);
     }
 
@@ -286,29 +286,29 @@ internal sealed partial class DownloadsSettingsView
     void BuildBitTorrentSection()
     {
         SectionHeading("BitTorrent");
-        seedingBox = MakeStringCombo("BitTorrent seeding", DownloadsRules.Seeding, () => { UpdateVisibility(); SaveMainSettings(); });
+        seedingBox = MakeStringCombo("BitTorrent seeding", DownloadsRules.Seeding, () => { UpdateVisibility(); SaveMainSettings(); }).Sets("seeding");
         LabeledRow("Seeding", seedingBox, 160);
 
         seedingLimitRow = new StackPanel { Visibility = Visibility.Collapsed };
-        seedRatioBox = MakeTextBox("Seed ratio", "1.0", _ => SaveMainSettings(), "0 means no ratio limit");
+        seedRatioBox = MakeTextBox("Seed ratio", "1.0", _ => SaveMainSettings(), "0 means no ratio limit").Sets("seed_ratio");
         LabeledRow("Stop at ratio", seedRatioBox, 160, parent: seedingLimitRow);
-        seedMinutesBox = MakeTextBox("Seed minutes", "60", _ => SaveMainSettings(), "0 means no time limit");
+        seedMinutesBox = MakeTextBox("Seed minutes", "60", _ => SaveMainSettings(), "0 means no time limit").Sets("seed_minutes");
         LabeledRow("Stop after minutes", seedMinutesBox, 160, parent: seedingLimitRow);
         optionsPanel.Children.Add(seedingLimitRow);
 
-        btPeersBox = MakeTextBox("Peers per torrent", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-max-peers"] = tb.Text.Trim() }, btPeersErrorText));
+        btPeersBox = MakeTextBox("Peers per torrent", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-max-peers"] = tb.Text.Trim() }, btPeersErrorText)).Sets("bt-max-peers");
         LabeledRow("Peers per torrent", btPeersBox, 160, engineBacked: true);
         btPeersErrorText = MakeErrorLine();
 
-        btUploadSlotsBox = MakeTextBox("Upload slots", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-max-upload-slots"] = tb.Text.Trim() }, btUploadSlotsErrorText));
+        btUploadSlotsBox = MakeTextBox("Upload slots", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-max-upload-slots"] = tb.Text.Trim() }, btUploadSlotsErrorText)).Sets("bt-max-upload-slots");
         LabeledRow("Upload slots", btUploadSlotsBox, 160, restart: true, engineBacked: true);
         btUploadSlotsErrorText = MakeErrorLine();
 
-        btPortsBox = MakeTextBox("Peer listening ports", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["listen-port"] = tb.Text.Trim() }, btPortsErrorText));
+        btPortsBox = MakeTextBox("Peer listening ports", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["listen-port"] = tb.Text.Trim() }, btPortsErrorText)).Sets("listen-port");
         LabeledRow("Peer ports", btPortsBox, 160, restart: true, engineBacked: true);
         btPortsErrorText = MakeErrorLine();
 
-        dhtPortBox = MakeTextBox("DHT listening port", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["dht-listen-port"] = tb.Text.Trim() }, dhtPortErrorText));
+        dhtPortBox = MakeTextBox("DHT listening port", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["dht-listen-port"] = tb.Text.Trim() }, dhtPortErrorText)).Sets("dht-listen-port");
         LabeledRow("DHT port", dhtPortBox, 160, restart: true, engineBacked: true);
         dhtPortErrorText = MakeErrorLine();
 
@@ -319,18 +319,18 @@ internal sealed partial class DownloadsSettingsView
         utpBox = EngineCheck("uTP", "enable-utp");
         publicTrackersBox = EngineCheck("Public trackers", "enable-public-trackers");
 
-        btTrackersBox = MakeTextBox("More trackers", "Comma-separated URLs", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-tracker"] = tb.Text.Trim() }, btTrackersErrorText));
+        btTrackersBox = MakeTextBox("More trackers", "Comma-separated URLs", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["bt-tracker"] = tb.Text.Trim() }, btTrackersErrorText)).Sets("bt-tracker");
         LabeledRow("More trackers", btTrackersBox, 220, engineBacked: true);
         btTrackersErrorText = MakeErrorLine();
 
-        encryptionBox = MakeStringCombo("BitTorrent encryption", DownloadsRules.Encryption.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Encryption.For(SelectedKey(encryptionBox, "allowed"))));
+        encryptionBox = MakeStringCombo("BitTorrent encryption", DownloadsRules.Encryption.Choices, () => _ = CommitEngineOptionsAsync(DownloadsRules.Encryption.For(SelectedKey(encryptionBox, "allowed")))).Sets(DownloadsRules.Encryption.Id);
         LabeledRow("Encryption", encryptionBox, 160, engineBacked: true);
-        magnetFilesBox = EngineCheck("Choose the files of a magnet link before it starts", "pause-metadata");
+        magnetFilesBox = EngineCheck("Choose the files of a magnet link before it starts", "pause-metadata").Does("settings.set.pause-metadata submit.choose_files");
     }
 
     CheckBox EngineCheck(string label, string option)
     {
-        var box = new CheckBox { Content = label, Margin = new Thickness(0, 3, 0, 3) };
+        var box = new CheckBox { Content = label, Margin = new Thickness(0, 3, 0, 3) }.Sets(option);
         box.Click += (_, _) => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { [option] = box.IsChecked == true ? "true" : "false" });
         optionsPanel.Children.Add(box);
         engineRows.Add(box);
@@ -341,29 +341,27 @@ internal sealed partial class DownloadsSettingsView
     void BuildConnectionSection()
     {
         SectionHeading("Connection");
-        proxyBox = new CheckBox
-        {
-            Content = "Use a proxy",
-            Margin = new Thickness(0, 2, 0, 4),
-            ToolTip = "Torrents reach their peers directly, only trackers and web seeds use the proxy.",
-        };
+        proxyBox = new CheckBox().Sets("proxy.enabled");
+        proxyBox.Content = "Use a proxy";
+        proxyBox.Margin = new Thickness(0, 2, 0, 4);
+        proxyBox.ToolTip = "Torrents reach their peers directly, only trackers and web seeds use the proxy.";
         AutomationProperties.SetName(proxyBox, "Use a proxy");
         proxyBox.Click += (_, _) => { UpdateVisibility(); SaveProxy(); };
         optionsPanel.Children.Add(proxyBox);
 
         proxyPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        proxyAddressBox = MakeTextBox("Proxy address", "http://host:port or socks5://host:port", _ => SaveProxy());
+        proxyAddressBox = MakeTextBox("Proxy address", "http://host:port or socks5://host:port", _ => SaveProxy()).Sets("proxy.address");
         LabeledRow("Proxy address", proxyAddressBox, 220, parent: proxyPanel);
-        proxyUserBox = MakeTextBox("Proxy user name", "", _ => SaveProxy());
+        proxyUserBox = MakeTextBox("Proxy user name", "", _ => SaveProxy()).Sets("proxy.user");
         LabeledRow("User name", proxyUserBox, 220, parent: proxyPanel);
 
-        proxyPasswordBox = new PasswordBox { ToolTip = "Kept in Windows Credential Manager only." };
+        proxyPasswordBox = new PasswordBox { ToolTip = "Kept in Windows Credential Manager only." }.Does("settings.secrets.proxy_password");
         proxyPasswordBox.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(proxyPasswordBox, "Proxy password");
         var pwButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0) };
-        var pwSave = new Button { Content = "Save" }; pwSave.SetResourceReference(StyleProperty, "Tab");
+        var pwSave = new Button { Content = "Save" }.Does("settings.secrets.proxy_password"); pwSave.SetResourceReference(StyleProperty, "Tab");
         pwSave.Click += (_, _) => SaveProxyPassword();
-        var pwRemove = new Button { Content = "Remove" }; pwRemove.SetResourceReference(StyleProperty, "Tab");
+        var pwRemove = new Button { Content = "Remove" }.Does("settings.secrets.proxy_password"); pwRemove.SetResourceReference(StyleProperty, "Tab");
         pwRemove.Click += (_, _) => RemoveProxyPassword();
         pwButtons.Children.Add(pwSave); pwButtons.Children.Add(pwRemove);
         var pwRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };
@@ -379,11 +377,11 @@ internal sealed partial class DownloadsSettingsView
         proxyPasswordStatus.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
         proxyPanel.Children.Add(proxyPasswordStatus);
 
-        proxyBypassBox = MakeTextBox("Bypass proxy for hosts", "example.com, *.local", _ => SaveProxy());
+        proxyBypassBox = MakeTextBox("Bypass proxy for hosts", "example.com, *.local", _ => SaveProxy()).Sets("proxy.bypass");
         LabeledRow("Bypass hosts", proxyBypassBox, 220, parent: proxyPanel);
         optionsPanel.Children.Add(proxyPanel);
 
-        userAgentBox = MakeTextBox("User agent", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["user-agent"] = tb.Text.Trim() }, userAgentErrorText));
+        userAgentBox = MakeTextBox("User agent", "", tb => _ = CommitEngineOptionsAsync(new Dictionary<string, string> { ["user-agent"] = tb.Text.Trim() }, userAgentErrorText)).Sets("user-agent");
         LabeledRow("User agent", userAgentBox, 220, engineBacked: true);
         userAgentErrorText = MakeErrorLine();
     }
@@ -426,13 +424,13 @@ internal sealed partial class DownloadsSettingsView
     void BuildLinksSection()
     {
         SectionHeading("Links");
-        byparrBox = new CheckBox { Content = "Byparr", Margin = new Thickness(0, 2, 0, 4) };
+        byparrBox = new CheckBox { Content = "Byparr", Margin = new Thickness(0, 2, 0, 4) }.Sets("byparr.enabled");
         AutomationProperties.SetName(byparrBox, "Enable Byparr");
         byparrBox.Click += (_, _) => { UpdateVisibility(); SaveMainSettings(); };
         optionsPanel.Children.Add(byparrBox);
 
         byparrPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        byparrUrlBox = MakeTextBox("Byparr address", "http://localhost:8191", _ => SaveMainSettings());
+        byparrUrlBox = MakeTextBox("Byparr address", "http://localhost:8191", _ => SaveMainSettings()).Sets("byparr.url");
         LabeledRow("Byparr address", byparrUrlBox, 220, parent: byparrPanel);
         optionsPanel.Children.Add(byparrPanel);
 
@@ -446,7 +444,7 @@ internal sealed partial class DownloadsSettingsView
         sitesListPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
         optionsPanel.Children.Add(sitesListPanel);
         var addSite = new Button { Content = "Add…", HorizontalAlignment = HorizontalAlignment.Left };
-        addSite.SetResourceReference(StyleProperty, "Tab");
+        addSite.Does("settings.secrets.sign_ins").SetResourceReference(StyleProperty, "Tab");
         addSite.Click += (_, _) => AddSiteSignIn();
         optionsPanel.Children.Add(addSite);
     }
@@ -458,7 +456,7 @@ internal sealed partial class DownloadsSettingsView
         {
             string host = site.Host;
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-            var remove = new Button { Content = "Remove", Margin = new Thickness(6, 0, 0, 0) };
+            var remove = new Button { Content = "Remove", Margin = new Thickness(6, 0, 0, 0) }.Does("settings.secrets.sign_ins");
             remove.SetResourceReference(StyleProperty, "Tab");
             remove.Click += (_, _) =>
             {
@@ -514,15 +512,15 @@ internal sealed partial class DownloadsSettingsView
         dlg.Content = root;
         AuxiliaryWindows.Prepare(dlg, root);
 
-        var hostBox = new TextBox { Tag = "files.example.com or *.example.com", Margin = new Thickness(0, 4, 0, 10) };
+        var hostBox = new TextBox { Tag = "files.example.com or *.example.com", Margin = new Thickness(0, 4, 0, 10) }.Does("settings.secrets.sign_ins");
         hostBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(hostBox, "Host");
 
-        var userBox = new TextBox { Margin = new Thickness(0, 4, 0, 10) };
+        var userBox = new TextBox { Margin = new Thickness(0, 4, 0, 10) }.Does("settings.secrets.sign_ins");
         userBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(userBox, "User name");
 
-        var passBox = new PasswordBox { Margin = new Thickness(0, 4, 0, 10) };
+        var passBox = new PasswordBox { Margin = new Thickness(0, 4, 0, 10) }.Does("settings.secrets.sign_ins");
         passBox.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(passBox, "Password");
 
@@ -539,9 +537,9 @@ internal sealed partial class DownloadsSettingsView
 
         (string Host, string User, string Password)? output = null;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) }.Does("window:close");
         cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        var save = new Button { Content = "Save", IsDefault = true, Tag = "on" };
+        var save = new Button { Content = "Save", IsDefault = true, Tag = "on" }.Does("settings.secrets.sign_ins");
         save.SetResourceReference(StyleProperty, "AuxiliaryAction");
         save.Click += (_, _) =>
         {
@@ -556,6 +554,9 @@ internal sealed partial class DownloadsSettingsView
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
         stack.Children.Add(buttons);
+#if DEBUG
+        if (SignInShownForVerification != null) { SignInShownForVerification(dlg); return null; }
+#endif
         dlg.ShowDialog();
         return output;
     }
@@ -563,12 +564,12 @@ internal sealed partial class DownloadsSettingsView
     void BuildUnpackSection()
     {
         SectionHeading("When finished");
-        unpackBox = new CheckBox { Content = "Unpack finished archives", Margin = new Thickness(0, 2, 0, 4) };
+        unpackBox = new CheckBox { Content = "Unpack finished archives", Margin = new Thickness(0, 2, 0, 4) }.Sets("unpack.enabled");
         AutomationProperties.SetName(unpackBox, "Unpack finished archives");
         unpackBox.Click += (_, _) => { UpdateVisibility(); SaveUnpack(); };
         optionsPanel.Children.Add(unpackBox);
 
-        unpackRecycleBox = new CheckBox { Content = "Move the archive to the Recycle Bin afterwards", Margin = new Thickness(22, 2, 0, 4), Visibility = Visibility.Collapsed };
+        unpackRecycleBox = new CheckBox { Content = "Move the archive to the Recycle Bin afterwards", Margin = new Thickness(22, 2, 0, 4), Visibility = Visibility.Collapsed }.Sets("unpack.recycle");
         AutomationProperties.SetName(unpackRecycleBox, "Move unpacked archive to the Recycle Bin");
         unpackRecycleBox.Click += (_, _) => SaveUnpack();
         optionsPanel.Children.Add(unpackRecycleBox);
@@ -579,20 +580,20 @@ internal sealed partial class DownloadsSettingsView
     void BuildAgentSection()
     {
         SectionHeading("Agent downloads");
-        agentBox = new CheckBox { Content = "Agent downloads", Margin = new Thickness(0, 2, 0, 4) };
+        agentBox = new CheckBox { Content = "Agent downloads", Margin = new Thickness(0, 2, 0, 4) }.Sets("agent.enabled");
         AutomationProperties.SetName(agentBox, "Enable agent downloads");
         agentBox.Click += (_, _) => { UpdateVisibility(); SaveMainSettings(); };
         optionsPanel.Children.Add(agentBox);
 
         agentPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        agentDirBox = MakeTextBox("Agent folder", "", _ => SaveMainSettings());
+        agentDirBox = MakeTextBox("Agent folder", "", _ => SaveMainSettings()).Sets("agent.dir");
         var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(new TextBlock { Text = "Agent folder", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         Grid.SetColumn(agentDirBox, 1); row.Children.Add(agentDirBox);
-        var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
+        var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) }.Sets("agent.dir");
         browse.SetResourceReference(StyleProperty, "Tab");
         browse.Click += (_, _) =>
         {

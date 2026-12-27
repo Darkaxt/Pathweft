@@ -132,6 +132,8 @@ internal sealed partial class DownloadProgramsCommand
         return gaps.Into(new JsonObject { ["downloads"] = all });
     }
 
+    static readonly string[] DetailParts = ["link", "connections", "pieces", "speeds", "mirror_states", "file_list", "peers", "trackers", "servers", "options"];
+
     /// All tabs of Details. Peers, trackers and servers exist only while it runs.
     async Task<JsonObject> DetailAsync(DownloadItem i, DownloadsState state)
     {

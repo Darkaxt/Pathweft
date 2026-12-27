@@ -9,6 +9,7 @@ namespace FileExplorer;
 // (DownloadsRules). Reading needs no right; what the owner alone sees there are the allowed programs.
 internal sealed partial class DownloadProgramsCommand
 {
+    static readonly string[] Secrets = ["torbox_key", "proxy_password", "sign_ins"];
     static readonly string[] Actions = ["start", "restart", "update_hosts", "check_torbox", "torbox_sites"];
 
     async Task<JsonObject> SettingsAsync(Request ask, AllowedProgram allowed)
@@ -314,7 +315,7 @@ internal sealed partial class DownloadProgramsCommand
             }
             if (!e.TryGetProperty("secrets", out var secrets)) return;
             if (secrets.ValueKind != JsonValueKind.Object) throw new BadRequestException("secrets must be an object.");
-            Only(secrets, ["torbox_key", "proxy_password", "sign_ins"], "secrets.");
+            Only(secrets, Secrets, "secrets.");
             (HasTorBoxKey, TorBoxKey) = Secret(secrets, "torbox_key");
             (HasProxyPassword, ProxyPassword) = Secret(secrets, "proxy_password");
             SignIns = [.. Items(secrets, "sign_ins", 1000, JsonValueKind.Object).Select(i =>

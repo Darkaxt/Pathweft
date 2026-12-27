@@ -139,7 +139,7 @@ internal sealed partial class PerformancePanel
         // Stopped banner (DL-03)
         var bannerGrid = new DockPanel();
         var startBtn = new Button { Content = "Start", Margin = new Thickness(12, 0, 0, 0) };
-        startBtn.SetResourceReference(StyleProperty, "Tab");
+        startBtn.Does("settings.do=start").SetResourceReference(StyleProperty, "Tab");
         startBtn.Click += async (_, _) => await RunDownloadsCommandAsync(async () =>
         {
             bool ok = await DownloadsClientInstance.StartAsync();
@@ -167,7 +167,7 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn { Header = "Status", CellTemplate = TextCell("StatusText"), Width = 220 });
         downloadsList.View = view;
         downloadsList.ItemsSource = downloadsRows;
-        AutomationProperties.SetName(downloadsList, "Downloads list");
+        AutomationProperties.SetName(downloadsList.Does("list details.all change.all cancel.all"), "Downloads list"); // Ctrl+A takes them all
         downloadsList.MouseDoubleClick += DownloadsList_DoubleClick;
         downloadsList.SelectionChanged += (_, _) => { ShowDownloadsAllow(); OnDownloadSelectionChanged(); };
         downloadsList.PreviewKeyDown += DownloadsList_KeyDown;
@@ -195,34 +195,34 @@ internal sealed partial class PerformancePanel
     ContextMenu BuildDownloadsContextMenu()
     {
         var menu = new ContextMenu();
-        MenuItem Item(string header, Func<Task> action, string tip = null)
+        MenuItem Item(string header, string does, Func<Task> action, string tip = null)
         {
-            var m = new MenuItem { Header = header, ToolTip = tip };
+            var m = new MenuItem { Header = header, ToolTip = tip }.Does(does);
             m.Click += async (_, _) => await RunDownloadsCommandAsync(action);
             menu.Items.Add(m);
             return m;
         }
-        var open = Item("Open", () => { OpenSelectedDownload(); return Task.CompletedTask; });
-        var show = Item("Show in Pathweft", () => { ShowSelectedDownloadInPathweft(); return Task.CompletedTask; });
-        var chooseFiles = Item("Choose files", () => { OpenChooseFilesForSelected(); return Task.CompletedTask; });
-        var limit = Item("Limit speed…", LimitSelectedDownloadSpeedAsync);
+        var open = Item("Open", "window:open_file", () => { OpenSelectedDownload(); return Task.CompletedTask; });
+        var show = Item("Show in Pathweft", "window:show_in_folder", () => { ShowSelectedDownloadInPathweft(); return Task.CompletedTask; });
+        var chooseFiles = Item("Choose files", "change.take", () => { OpenChooseFilesForSelected(); return Task.CompletedTask; });
+        var limit = Item("Limit speed…", "change.options.download_limit_kb", LimitSelectedDownloadSpeedAsync);
         menu.Items.Add(new Separator());
-        var forceStart = Item("Force start", ForceStartSelectedAsync,
+        var forceStart = Item("Force start", "change.start=now", ForceStartSelectedAsync,
             "Starts now. If all places are taken, the last started download waits meanwhile.");
-        var moveTop = Item("Move to top", () => MoveSelectedQueueAsync("top"));
-        var moveUp = Item("Move up\tAlt+Up", () => MoveSelectedQueueAsync("up"));
-        var moveDown = Item("Move down\tAlt+Down", () => MoveSelectedQueueAsync("down"));
-        var moveBottom = Item("Move to bottom", () => MoveSelectedQueueAsync("bottom"));
+        var moveTop = Item("Move to top", "change.queue=top", () => MoveSelectedQueueAsync("top"));
+        var moveUp = Item("Move up\tAlt+Up", "change.queue=up", () => MoveSelectedQueueAsync("up"));
+        var moveDown = Item("Move down\tAlt+Down", "change.queue=down", () => MoveSelectedQueueAsync("down"));
+        var moveBottom = Item("Move to bottom", "change.queue=bottom", () => MoveSelectedQueueAsync("bottom"));
         menu.Items.Add(new Separator());
-        var pause = Item("Pause", PauseSelectedAsync);
-        var resume = Item("Resume", ResumeSelectedAsync);
-        var tryAgain = Item("Try again", TryAgainSelectedAsync);
-        var allow = Item("Allow in Control D…", AllowBlockedDownloadAsync);
-        var copyLink = Item("Copy link", CopySelectedLinkAsync);
-        var addAgain = Item("Add again", AddAgainSelectedAsync);
+        var pause = Item("Pause", "pause", PauseSelectedAsync);
+        var resume = Item("Resume", "resume", ResumeSelectedAsync);
+        var tryAgain = Item("Try again", "resume", TryAgainSelectedAsync);
+        var allow = Item("Allow in Control D…", "allow_domain", AllowBlockedDownloadAsync);
+        var copyLink = Item("Copy link", "details=link", CopySelectedLinkAsync);
+        var addAgain = Item("Add again", "find.again", AddAgainSelectedAsync);
         menu.Items.Add(new Separator());
-        Item("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
-        Item("Remove and delete files", () => DownloadsRemoveSelectedAsync(deleteFiles: true));
+        Item("Remove", "cancel", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
+        Item("Remove and delete files", "cancel.delete_files", () => DownloadsRemoveSelectedAsync(deleteFiles: true));
 
         menu.Opened += (_, _) =>
         {
@@ -252,12 +252,15 @@ internal sealed partial class PerformancePanel
         return menu;
     }
 
+    static readonly Dictionary<Key, string> QueueKeys = new() { [Key.Up] = "up", [Key.Down] = "down" };
+
     void DownloadsList_KeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers != ModifierKeys.Alt) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key == Key.Up) { e.Handled = true; _ = RunDownloadsCommandAsync(() => MoveSelectedQueueAsync("up")); }
-        else if (key == Key.Down) { e.Handled = true; _ = RunDownloadsCommandAsync(() => MoveSelectedQueueAsync("down")); }
+        if (!QueueKeys.TryGetValue(key, out string where)) return;
+        e.Handled = true;
+        _ = RunDownloadsCommandAsync(() => MoveSelectedQueueAsync(where));
     }
 
     void ShowDownloadsAllow() => downloadsAllow.Visibility = BlockedDownloadRows().Length > 0 ? Visibility.Visible : Visibility.Collapsed; // DL-32
@@ -671,6 +674,7 @@ internal sealed partial class PerformancePanel
     internal ObservableCollection<DownloadRow> DownloadsRowsForVerification => downloadsRows;
     internal DownloadsAtOnce AtOnceForVerification => downloadsAtOnce;
     internal FrameworkElement DownloadsPageForVerification => downloadsPage;
+    internal static string[] QueueKeysForVerification => [.. QueueKeys.Values];
     internal string DownloadsMessageForVerification => downloadsActionStatus.Text;
     internal bool AllowShownForVerification => downloadsAllow.Visibility == Visibility.Visible;
     internal bool DownloadsTimerEnabledForVerification => downloadsTimer.IsEnabled;

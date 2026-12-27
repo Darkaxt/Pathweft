@@ -115,6 +115,9 @@ public partial class MainWindow
         finally { failureNoticeRead.Release(); }
     }
 
+    /// What the question about further requests of a page does.
+    internal const string GrabDoes = "drop_links";
+
     async Task ShowGrabbedAsync(DownloadsClient client)
     {
         if (grabOpen || grabWait == null) return;

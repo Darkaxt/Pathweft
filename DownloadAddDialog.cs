@@ -107,7 +107,7 @@ internal sealed class DownloadAddDialog : Window
         var panel = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
 
         panel.Children.Add(Label("Links, pages or magnet links"));
-        linksBox = Field("Links, pages or magnet links");
+        linksBox = Field("Links, pages or magnet links").Does("find find.links find.text submit submit.links submit.text");
         linksBox.AcceptsReturn = true;
         linksBox.TextWrapping = TextWrapping.Wrap;
         linksBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -119,15 +119,15 @@ internal sealed class DownloadAddDialog : Window
         panel.Children.Add(linksBox);
 
         panel.Children.Add(Label("Torrent, metalink or container file", top: 10));
-        panel.Children.Add(WithBrowse(fileBox = Field("Torrent, metalink or container file"), PickFile));
+        panel.Children.Add(WithBrowse(fileBox = Field("Torrent, metalink or container file").Does("find.file submit.file"), PickFile));
         fileBox.TextChanged += (_, _) => LookSoon();
 
         BuildList();
         panel.Children.Add(found);
 
-        passwordBox = Field("Share password");
+        passwordBox = Field("Share password").Does("find.password submit.password");
         passwordButton = new Button { Content = "Look again", Margin = new Thickness(6, 0, 0, 0) };
-        passwordButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        passwordButton.Does("find").SetResourceReference(StyleProperty, "AuxiliaryAction");
         passwordButton.Click += (_, _) => _ = LookAsync();
         var passwordLabel = Label("Share password");
         passwordLabel.Margin = new Thickness(2, 0, 10, 0);
@@ -139,11 +139,11 @@ internal sealed class DownloadAddDialog : Window
         panel.Children.Add(passwordRow);
 
         panel.Children.Add(Label("Save into folder", top: 10));
-        panel.Children.Add(WithBrowse(folderBox = Field("Save into folder"), PickFolder));
+        panel.Children.Add(WithBrowse(folderBox = Field("Save into folder").Does("submit.folder"), PickFolder));
         folderBox.Text = initialFolder ?? "";
         subfolders.Visibility = torBox.Visibility = Visibility.Collapsed;
-        panel.Children.Add(subfolders);
-        panel.Children.Add(torBox);
+        panel.Children.Add(subfolders.Does("submit.subfolders"));
+        panel.Children.Add(torBox.Does("submit.torbox"));
 
         BuildOptionsPart(panel);
         scroll.Content = panel;
@@ -151,10 +151,10 @@ internal sealed class DownloadAddDialog : Window
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 6, 0) };
-        cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        cancel.Does("find.forget").SetResourceReference(StyleProperty, "AuxiliaryAction");
         cancel.Click += (_, _) => Close();
         addButton = new Button { Content = "Add", Tag = "on", IsEnabled = false };
-        addButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        addButton.Does("submit submit.torrents=start").SetResourceReference(StyleProperty, "AuxiliaryAction");
         addButton.Click += (_, _) => _ = AddAsync();
         buttons.Children.Add(cancel);
         buttons.Children.Add(addButton);
@@ -184,7 +184,7 @@ internal sealed class DownloadAddDialog : Window
     void BuildOptionsPart(StackPanel panel)
     {
         optionsToggle = new Button { Content = "Options ▸", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
-        optionsToggle.SetResourceReference(StyleProperty, "Ghost");
+        optionsToggle.Does("window:open_options").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(optionsToggle, "Download options");
         optionsToggle.Click += (_, _) =>
         {
@@ -194,14 +194,14 @@ internal sealed class DownloadAddDialog : Window
         };
         panel.Children.Add(optionsToggle);
 
-        optOutBox = AddOptField("File name (single link)", "File name");
-        optConnBox = AddOptField("Connections per server", "Connections", "1–16");
-        optSpeedBox = AddOptField("Speed limit (KB/s)", "Speed limit", "0 = unlimited");
-        optRefererBox = AddOptField("Referer", "Referer");
-        optUaBox = AddOptField("User agent", "User agent");
-        optCookiesBox = AddOptField("Cookies", "Cookies", "name=value; name2=value2");
-        optHeadersBox = AddOptField("More headers (one per line)", "More headers", multiline: true);
-        optSignInUserBox = AddOptField("Sign-in user name", "Sign-in user name");
+        optOutBox = AddOptField("File name (single link)", "File name").Does("submit.options.name");
+        optConnBox = AddOptField("Connections per server", "Connections", "1–16").Does("submit.options.connections");
+        optSpeedBox = AddOptField("Speed limit (KB/s)", "Speed limit", "0 = unlimited").Does("submit.options.download_limit_kb");
+        optRefererBox = AddOptField("Referer", "Referer").Does("submit.options.referer");
+        optUaBox = AddOptField("User agent", "User agent").Does("submit.options.user_agent");
+        optCookiesBox = AddOptField("Cookies", "Cookies", "name=value; name2=value2").Does("submit.options.cookies");
+        optHeadersBox = AddOptField("More headers (one per line)", "More headers", multiline: true).Does("submit.options.headers");
+        optSignInUserBox = AddOptField("Sign-in user name", "Sign-in user name").Does("submit.options.sign_in");
 
         var passGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         passGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
@@ -210,14 +210,14 @@ internal sealed class DownloadAddDialog : Window
         passLbl.VerticalAlignment = VerticalAlignment.Center;
         passLbl.Margin = new Thickness(2, 0, 8, 0);
         passGrid.Children.Add(passLbl);
-        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center };
+        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center }.Does("submit.options.sign_in");
         optSignInPassBox.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(optSignInPassBox, "Sign-in password");
         Grid.SetColumn(optSignInPassBox, 1);
         passGrid.Children.Add(optSignInPassBox);
         optionsBody.Children.Add(passGrid);
 
-        optChecksumBox = AddOptField("Checksum", "Checksum", "MD5, SHA-1, SHA-256 or SHA-512 hex");
+        optChecksumBox = AddOptField("Checksum", "Checksum", "MD5, SHA-1, SHA-256 or SHA-512 hex").Does("submit.options.checksum");
 
         var startGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         startGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
@@ -226,7 +226,7 @@ internal sealed class DownloadAddDialog : Window
         startLbl.VerticalAlignment = VerticalAlignment.Center;
         startLbl.Margin = new Thickness(2, 0, 8, 0);
         startGrid.Children.Add(startLbl);
-        optStartCombo = new ComboBox();
+        optStartCombo = new ComboBox().Does("submit.start");
         optStartCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(optStartCombo, "Start mode");
         optStartCombo.Items.Add(new ComboBoxItem { Content = "Start now", Tag = "now" });
@@ -275,7 +275,7 @@ internal sealed class DownloadAddDialog : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(box);
         var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
-        browse.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        browse.Does(string.Join(' ', DownloadFunctions.Of(box))).SetResourceReference(StyleProperty, "AuxiliaryAction");
         browse.Click += (_, _) => pick();
         Grid.SetColumn(browse, 1);
         row.Children.Add(browse);
@@ -291,8 +291,8 @@ internal sealed class DownloadAddDialog : Window
 
     void BuildList()
     {
-        AutomationProperties.SetName(list, "Files found");
-        AutomationProperties.SetName(all, "Take all files");
+        AutomationProperties.SetName(list.Does("submit.take find.torbox"), "Files found"); // its State column says what TorBox has ready
+        AutomationProperties.SetName(all.Does("submit.take"), "Take all files");
         summary.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
         static DataTemplate Cell(string property)
         {
