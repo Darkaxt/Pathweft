@@ -12,9 +12,9 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
-    static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order"];
+    static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     const string UploadWhy = "A torrent sends to others while it runs, and this program may not do that without asking.", TorBoxWhy = "It wants to use your TorBox account, and this program may not do that without asking.";
 
     static JsonObject FullCapabilities(IEnumerable<DownloadHost> hosts, AllowedProgram allowed) => new()
@@ -102,6 +102,7 @@ internal sealed partial class DownloadProgramsCommand
             id ??= await LookAsync(ask, ask.Plan.TorBox && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
+            string site = ask.SignIn == null ? null : SiteOf(found, take);
             for (int again = 0; ; again++)
             {
                 // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
@@ -118,15 +119,24 @@ internal sealed partial class DownloadProgramsCommand
                 why = Why(ask, allowed, look.Folders, look.TorBox.Length > 0, asks);
                 if (why == null)
                 {
-                    var added = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload, look.Folders);
+                    var added = await AddAsync(order, default);
                     // Contract 5: a rule for folders has changed since; it is looked at again.
                     if (added.Refused == "folder_changed" && again < 3) continue;
                     return Told(Taken(added));
                 }
                 open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
                 var (rows, count) = Rows(ask, found, take, upload, look);
-                try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, (o, cancel) => client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel)); }
+                if (site != null) rows.Add($"Saves a sign-in for {site}, as {ask.SignIn.Value.User}");
+                try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, AddAsync); }
                 catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
+
+                Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
+                {
+                    if (site != null)
+                        try { DownloadSignIns.Save(site, ask.SignIn.Value.User, ask.SignIn.Value.Password, client); }
+                        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("Credential Manager refused the sign-in: " + ex.Message); }
+                    return client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel);
+                }
             }
         }
         finally
@@ -135,6 +145,13 @@ internal sealed partial class DownloadProgramsCommand
             // A session of the program's own stays: after a review that was closed it may choose again.
             if (id != null && ask.Session == null) _ = client.ForgetResolveAsync(id);
         }
+    }
+
+    /// The one site a sign-in is for, as in the Add box.
+    static string SiteOf(ResolvedList found, ProgramTake[] take)
+    {
+        var sites = ResolvedLink.SitesOf(found.Links.Where(l => take.Any(t => t.Source == l.Source)));
+        return sites.Length == 1 ? sites[0] : throw new Refusal(Refused, "refused", "bad_option", sites.Length == 0 ? "sign_in: these links are on no site." : "sign_in: these links are on several sites; submit them one site at a time.");
     }
 
     /// Why the owner is asked, null when the program may do all of it. Folders: null while they are not known.
@@ -146,6 +163,7 @@ internal sealed partial class DownloadProgramsCommand
             folders?.All(a.Covers) == false ? folders.Length == 1 ? "This folder is outside the folders the program may use." : "Not all of these folders are among those the program may use." : null,
             // Contract 6: a place before downloads that are not the program's own.
             ask.Plan.Start == "next" && !a.Rights.All ? "It wants to go before the other downloads that wait." : null,
+            ask.SignIn != null && !a.Rights.All ? "It wants to save a sign-in for a site." : null,
             torBox && !a.Rights.TorBox ? TorBoxWhy : null, uploads ? UploadWhy : null,
         }.OfType<string>().ToArray();
         return all.Length == 0 ? null : string.Join(" ", all);
@@ -239,7 +257,7 @@ internal sealed partial class DownloadProgramsCommand
         {
             ["session"] = ask.Take == null ? null : new JsonArray([.. ask.Take.Select(t => new JsonArray(t.Source, new JsonArray([.. (t.Files ?? []).Select(n => (JsonNode)n)])))]),
             ["links"] = ask.Links.Length == 0 ? null : Array(ask.Links), ["text"] = ask.Typed, ["file"] = ask.File?.ToLowerInvariant(),
-            ["folder"] = ask.Folder?.ToLowerInvariant(), ["torbox"] = ask.Plan.TorBox, ["choose_files"] = ask.Plan.Choose, ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password,
+            ["folder"] = ask.Folder?.ToLowerInvariant(), ["torbox"] = ask.Plan.TorBox, ["choose_files"] = ask.Plan.Choose, ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password, ["sign_in"] = ask.SignIn is { } sign ? new JsonArray(sign.User, sign.Password) : null,
             ["options"] = ask.Plan.Options == null ? null : new JsonObject(ask.Plan.Options.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => KeyValuePair.Create(o.Key, (JsonNode)o.Value))),
         };
         string content = "-";
@@ -251,13 +269,16 @@ internal sealed partial class DownloadProgramsCommand
 
     sealed partial class Request
     {
+        /// Saved for the site of the links before they are added (OPT-9).
+        internal (string User, string Password)? SignIn;
+
         void ReadFull(JsonElement e)
         {
             (Typed, File, Session) = (Text(e, "text", MaxBytes), Text(e, "file", 32767), Text(e, "session", 100));
             Forget = Flag(e, "forget");
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
             bool torrents = Text(e, "torrents", 10) switch { null or "save" => false, "start" => true, _ => throw new BadRequestException("torrents must be start or save.") };
-            string start = Text(e, "start", 10) switch { null => "now", "now" or "next" or "paused" and var s => s, _ => throw new BadRequestException("start must be now, next or paused.") };
+            string start = Text(e, "start", 10) switch { null => "now", var s when s is "now" or "next" or "paused" => s, _ => throw new BadRequestException("start must be now, next or paused.") };
             Plan = new(torrents, start, Flag(e, "subfolders"), Options(e, Kind == "change"), Flag(e, "torbox"), Flag(e, "choose_files"));
             if (File != null)
             {
@@ -271,13 +292,28 @@ internal sealed partial class DownloadProgramsCommand
                 if (Forget && Session == null) throw new BadRequestException("forget needs a session.");
                 if (Kind == "find" && Plan.TorBox && (Session != null || Program == null)) throw new BadRequestException("torbox goes with what is looked up first, and with program.name.");
             }
+            if (e.TryGetProperty("options", out var o)) Given = [.. o.EnumerateObject().Select(m => m.Name)];
             if (Kind == "change") ReadChange(e);
             Delete = Flag(e, "delete_files");
             if (Kind != "submit") return;
-            if (e.TryGetProperty("take", out _)) Take = [.. Items(e, "take", MaxFullLinks, JsonValueKind.Object).Select(TakeOne)];
+            ReadTake(e);
+            if (Given.Contains("sign_in")) SignIn = ReadSignIn(o.GetProperty("sign_in"));
             if (Session != null != (Take != null)) throw new BadRequestException("session and take go together.");
-            if (Take?.Length == 0) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one link.");
-            if (Take?.Select(t => t.Source).Distinct().Count() != Take?.Length) throw new BadRequestException("take names a source twice.");
+        }
+
+        void ReadTake(JsonElement e)
+        {
+            if (!e.TryGetProperty("take", out _)) return;
+            Take = [.. Items(e, "take", MaxFullLinks, JsonValueKind.Object).Select(TakeOne)];
+            if (Take.Length == 0) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one link.");
+            if (Take.Select(t => t.Source).Distinct().Count() != Take.Length) throw new BadRequestException("take names a source twice.");
+        }
+
+        static (string, string) ReadSignIn(JsonElement s)
+        {
+            if (s.ValueKind != JsonValueKind.Object) throw new BadRequestException("options.sign_in must be an object.");
+            Only(s, ["user", "password"], "options.sign_in.");
+            return Text(s, "user", 256)?.Trim() is { Length: > 0 } user && Text(s, "password", 256) is { Length: > 0 } password ? (user, password) : throw new BadRequestException("options.sign_in needs user and password.");
         }
 
         /// PROG-18: the options of the Add box and of Details, by their names there.

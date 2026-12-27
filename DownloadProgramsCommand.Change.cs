@@ -1,0 +1,250 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace FileExplorer;
+
+// Full requests on a submission (docs/DOWNLOADS-PARITY.md, PROG-19): what Details, the queue and "Remove and delete files" do on the page. What
+// reaches beyond the program's own downloads is worked out before anything changes (Contract 6).
+internal sealed partial class DownloadProgramsCommand
+{
+    async Task<JsonObject> FullChangeAsync(Request ask, AllowedProgram allowed)
+    {
+        if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
+            throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
+        var a = Taken(await client.ProgramStatusAsync(ask.Submission));
+        Own(a, allowed);
+        if (ask.Files.Any(n => n > FilesOf(a).Length)) throw new Refusal(Refused, "refused", "unknown_submission", "The submission has no file of that number.");
+        var beyond = await BeyondAsync(ask, a);
+        bool keyed = a.Program.Length > 0;
+        if (keyed && (allowed.Rights.All || beyond.Count == 0)) return await ChangeNowAsync(ask);
+
+        string why = string.Join(" ", new[]
+        {
+            keyed ? null : "This submission was made without a key.",
+            ask.Delete ? "It deletes files, and that is asked each time." : beyond.Count > 0 ? "It reaches more than this program's own downloads." : null,
+        }.OfType<string>());
+        using var open = OnlyReview(ask, ask.Submission, why);
+        string heading = ask.Delete ? "delete its downloads and their files" : ask.Kind + " its downloads";
+        JsonObject done = null; Exception failed = null;
+        await ReviewAsync(ask, $"{ask.Program}: {heading}?", [.. ChangeRows(ask, a), .. beyond], why, null, async cancel =>
+        {
+            try
+            {
+                if (allowed != null) Still(ask);
+                // Only what the window has named: another download may have come before or beside these since.
+                if ((await BeyondAsync(ask, Taken(await client.ProgramStatusAsync(ask.Submission)))).Except(beyond).Any())
+                    throw new Refusal(Refused, "refused", "changed_meanwhile", "The list of downloads has changed meanwhile and this would reach more than was shown; nothing was changed.");
+                done = await ChangeNowAsync(ask);
+                int bad = (done["errors"] as JsonArray)?.Count ?? 0;
+                return bad == 0 ? new("Accepted", "It was accepted.", null) : new("Partly applied", $"{bad} could not be done: " + (string)done["errors"][0]["message"], null);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or Refusal) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
+        });
+        if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
+        return done;
+    }
+
+    static JsonObject[] FilesOf(ProgramAnswer a) => [.. a.Submission["files"]!.AsArray().Select(f => f.AsObject())];
+    static string Shown(JsonObject file) => (string)file["name"] ?? ((string)file["url"])?.Split('#')[0];
+    static bool Ended(JsonObject file) => (string)file["state"] is "complete" or "cancelled";
+
+    static IEnumerable<string> ChangeRows(Request ask, ProgramAnswer a)
+    {
+        if ((string)a.Submission["folder"] is { Length: > 0 } folder) yield return "Folder: " + folder;
+        if (ask.Queue != null) yield return "Place in the queue: " + ask.Queue;
+        if (ask.StartNow) yield return "Starts at once";
+        if (ask.Plan.Options != null) yield return "Changes its options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' ')));
+        var files = FilesOf(a);
+        foreach (var t in ask.Take ?? [])
+            yield return $"Fetches {t.Files.Length} {(t.Files.Length == 1 ? "file" : "files")} of {Shown(files.FirstOrDefault(f => (string)f["source"] == t.Source) ?? new JsonObject { ["name"] = t.Source })}";
+        var named = Reached(ask, files).Select(n => files[n - 1]).ToArray();
+        foreach (var f in named.Take(MaxShownFiles)) yield return $"{Shown(f)}: {(string)f["state"]}";
+        if (named.Length > MaxShownFiles) yield return $"and {named.Length - MaxShownFiles} more";
+    }
+
+    /// The numbers of the files a request is about.
+    static int[] Reached(Request ask, JsonObject[] files) =>
+        [.. Enumerable.Range(1, files.Length).Where(n => ask.OfFiles && (ask.Files.Length == 0 || ask.Files.Contains(n)) || ask.Take?.Any(t => t.Source == (string)files[n - 1]["source"]) == true)];
+
+    /// Contract 6, as the review shows it: empty when only the program's own downloads are touched.
+    async Task<List<string>> BeyondAsync(Request ask, ProgramAnswer a)
+    {
+        var rows = new List<string>();
+        var files = FilesOf(a);
+        int[] numbers = [.. Reached(ask, files).Where(n => ask.Delete || !Ended(files[n - 1]))];
+        if (ask.Delete) rows.Add("Deletes what was downloaded of these files; they don't go to the Recycle Bin");
+        if (numbers.Length == 0) return rows;
+        var reached = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers));
+        foreach (var d in reached.Downloads.Where(d => d.Shared).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number - 1]));
+        if (ask.Queue == null && !ask.StartNow) return rows;
+
+        var list = await WholeListAsync();
+        var ids = reached.Downloads.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
+        var own = reached.Own.ToHashSet();
+        if (ask.Queue != null && DownloadsClient.PassesOthers(list, ids, own, ask.Queue)) rows.Add("Goes before waiting downloads that are not its own");
+        if (!ask.StartNow || !list.Any(i => ids.Contains(i.Gid) && CanStart(i))) return rows;
+        if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
+        if (client.ReadSettings().ConcurrentBelowKbps > 0) return rows; // by speed none has to wait for it
+        var active = list.Where(i => i.Status == "active" && !DownloadsClient.IsJob(i.Gid)).ToArray();
+        int places = await client.PlacesByNumberAsync() ?? 0;
+        foreach (var i in active.Skip(Math.Max(0, places - 1)).Where(i => !own.Contains(i.Gid))) rows.Add("Has to wait for it: " + i.Name);
+        return rows;
+    }
+
+    async Task<List<DownloadItem>> WholeListAsync() => await client.ListAllAsync() is { } list ? [.. list] : throw new IOException(client.LastError ?? "The list of downloads could not be read; nothing was changed.");
+
+    static bool CanStart(DownloadItem i) => i.Status is "waiting" or "paused" && !i.Returning && !DownloadsClient.IsJob(i.Gid);
+
+    /// What could not be done, by the number of the file.
+    sealed class Failures
+    {
+        internal readonly JsonArray List = [];
+        internal void Add(IEnumerable<int> numbers, string message) { foreach (int n in numbers) List.Add(new JsonObject { ["number"] = n, ["message"] = message }); }
+        internal void AddAll(JsonNode errors) { if (errors is JsonArray all) foreach (var e in all) List.Add(e.DeepClone()); }
+    }
+
+    async Task<JsonObject> ChangeNowAsync(Request ask)
+    {
+        if (ask.Delete) return await DeleteFilesAsync(ask);
+        if (ask.Kind != "change") return Told(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files)));
+        var failures = new Failures();
+        if (ask.Take != null) failures.AddAll(Taken(await client.ProgramTakeAsync(ask.Submission, ask.Take)).Errors);
+        if (ask.OfFiles)
+        {
+            var files = FilesOf(Taken(await client.ProgramStatusAsync(ask.Submission)));
+            int[] all = ask.Files.Length > 0 ? [.. ask.Files.Distinct()] : [.. Enumerable.Range(1, files.Length)];
+            var open = all.Where(n => !Ended(files[n - 1])).ToArray();
+            // Named one by one, a finished file is a mistake worth telling; with all of them it is just left as it is.
+            if (ask.Files.Length > 0) failures.Add(all.Except(open), "It is finished or was cancelled");
+            if (open.Length > 0) await ChangeDownloadsAsync(ask, open, failures);
+        }
+        return Told(Taken(await client.ProgramStatusAsync(ask.Submission)) with { Errors = failures.List });
+    }
+
+    async Task ChangeDownloadsAsync(Request ask, int[] numbers, Failures failures)
+    {
+        var downloads = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads.ToLookup(d => d.Id, d => d.Number);
+        failures.Add(numbers.Except(downloads.SelectMany(d => d)), "It has no download in the list");
+        if (ask.Plan.Options != null)
+            foreach (var d in downloads)
+                await TryAsync(d, async () => { if (!await ChangeOneAsync(ask, d.Key)) throw new IOException(client.LastError ?? "The options could not be changed"); });
+        if (ask.Queue == null && !ask.StartNow) return;
+
+        var waits = downloads.SelectMany(d => d).ToArray();
+        await TryAsync(waits, async () =>
+        {
+            var list = await WholeListAsync();
+            var places = list.Where(i => downloads.Contains(i.Gid)).ToDictionary(i => i.Gid);
+            foreach (var d in downloads.Where(d => !places.TryGetValue(d.Key, out var i) || !(ask.StartNow && i.Status == "active") && !CanStart(i)))
+                failures.Add(d, "Pathweft still looks after it, or it waits for its next try; it has no place in the queue");
+            var ready = places.Values.Where(CanStart).ToArray();
+            if (ask.Queue != null)
+            {
+                foreach (var i in ready.Where(i => i.Status == "paused" && !ask.StartNow)) failures.Add(downloads[i.Gid], "It is paused; only a waiting download can be moved");
+                await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue);
+            }
+            if (ask.StartNow)
+                foreach (var (gid, error) in await client.StartNowAsync(ready, list)) failures.Add(downloads[gid], error);
+        });
+
+        async Task TryAsync(IEnumerable<int> of, Func<Task> act)
+        {
+            try { await act(); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { failures.Add(of, ex.Message); }
+        }
+    }
+
+    /// One change leaves the others as they are, also among the headers (Contract 8).
+    async Task<bool> ChangeOneAsync(Request ask, string id)
+    {
+        var change = new Dictionary<string, string>(ask.Plan.Options, StringComparer.Ordinal);
+        bool job = DownloadsClient.IsJob(id);
+        if (change.TryGetValue("header", out string given))
+        {
+            var now = job ? await client.JobOptionsAsync(id) : await client.GetOptionsAsync(id);
+            // Not known is not none: then nothing is written over.
+            if (!job && now.Count == 0) return false;
+            var lines = Lines(given);
+            bool cookie = ask.Given.Contains("cookies") || lines.Any(IsCookie), others = ask.Given.Contains("headers");
+            change["header"] = string.Join("\n", Lines(now.GetValueOrDefault("header")).Where(l => IsCookie(l) ? !cookie : !others).Concat(lines));
+        }
+        if (!job) return await client.ChangeOptionsAsync(id, change);
+        await client.JobOptionsAsync(id, change);
+        return true;
+
+        static string[] Lines(string text) => (text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        static bool IsCookie(string line) => line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// "Remove and delete files" of the page: only what is proven to be the download's own goes; what another uses too stays.
+    async Task<JsonObject> DeleteFilesAsync(Request ask)
+    {
+        var files = FilesOf(Taken(await client.ProgramStatusAsync(ask.Submission)));
+        int[] numbers = [.. Reached(ask, files).Where(n => (string)files[n - 1]["state"] != "cancelled")];
+        var failures = new Failures();
+        JsonArray deleted = [], kept = [];
+        void Keep(string path, string reason) { if (path != null) kept.Add(new JsonObject { ["path"] = path, ["reason"] = reason }); }
+        string At(int n) => (string)files[n - 1]["path"];
+        var downloads = numbers.Length == 0 ? [] : Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads;
+        // These only leave the submission.
+        var only = numbers.Except(downloads.Select(d => d.Number)).ToList();
+        foreach (var d in downloads.GroupBy(d => d.Id))
+        {
+            int[] of = [.. d.Select(x => x.Number)];
+            if (d.First() is { Shared: var shared, Whole: var whole } && (shared || !whole))
+            {
+                only.AddRange(of);
+                foreach (int n in of) Keep(At(n), shared ? "you or another program use this download too" : "other files of the same download stay");
+                continue;
+            }
+            try
+            {
+                var gone = await client.RemoveAndDeleteAsync(d.Key, true);
+                foreach (string path in gone.Deleted) deleted.Add(path);
+                foreach (var (path, reason) in gone.Kept ?? []) Keep(path, reason);
+                foreach (var (path, error) in gone.Failed) Keep(path, error);
+                if (gone.Removed || gone.Stopped) await client.ProgramDeletedAsync(ask.Submission, of, kept: gone.Deleted.Length == 0);
+                else if (of.All(n => (string)files[n - 1]["state"] == "complete")) foreach (int n in of) Keep(At(n), "it is no longer in the list, so it is not proven to be this download's own");
+                else failures.Add(of, gone.Error ?? "It could not be removed");
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { failures.Add(of, ex.Message); }
+        }
+        if (only.Count > 0) failures.AddAll(Taken(await client.ProgramChangeAsync(ask.Submission, "cancel", [.. only])).Errors);
+        var told = Told(Taken(await client.ProgramStatusAsync(ask.Submission)) with { Errors = failures.List });
+        (told["deleted"], told["kept"]) = (deleted, kept);
+        return told;
+    }
+
+    sealed partial class Request
+    {
+        internal string Queue;
+        internal bool StartNow, Delete;
+        /// The names of the options as they were given.
+        internal string[] Given = [];
+        /// Beside a choice of files inside a link, which names its own.
+        internal bool OfFiles => Kind != "change" || Plan.Options != null || Queue != null || StartNow;
+
+        void ReadChange(JsonElement e)
+        {
+            ReadTake(e);
+            Queue = Text(e, "queue", 10) switch { null => null, var q when q is "top" or "up" or "down" or "bottom" => q, _ => throw new BadRequestException("queue must be top, up, down or bottom.") };
+            StartNow = Text(e, "start", 10) switch { null => false, "now" => true, _ => throw new BadRequestException("start can only be now here; pause and resume are requests of their own.") };
+            if (Take == null && !OfFiles) throw new BadRequestException("Give at least one of take, options, queue and start.");
+            if (Take?.Any(t => t.Files.Length == 0) == true) throw new Refusal(Refused, "refused", "nothing_chosen", "Choose at least one file of each link.");
+            if (!OfFiles && Files.Length > 0) throw new BadRequestException("files goes with options, queue and start; take names its own.");
+        }
+
+        /// An empty text takes an option away again, as an emptied box in Details does.
+        static Dictionary<string, string> Cleared(JsonElement o, Dictionary<string, string> built)
+        {
+            foreach (string once in new[] { "name", "checksum", "sign_in" })
+                if (o.TryGetProperty(once, out _)) throw new BadRequestException($"options.{once} is given with submit; it cannot be changed.");
+            built ??= new(StringComparer.Ordinal);
+            if (o.TryGetProperty("referer", out _)) built.TryAdd("referer", "");
+            if (o.TryGetProperty("user_agent", out _)) built.TryAdd("user-agent", "");
+            if (o.TryGetProperty("cookies", out _) || o.TryGetProperty("headers", out _)) built.TryAdd("header", "");
+            return built.Count > 0 ? built : throw new BadRequestException("options holds nothing to change.");
+        }
+    }
+}

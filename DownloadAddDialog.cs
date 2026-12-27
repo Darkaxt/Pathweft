@@ -469,7 +469,7 @@ internal sealed class DownloadAddDialog : Window
             string signPass = optSignInPassBox.Password;
             if (!string.IsNullOrEmpty(signUser) && !string.IsNullOrEmpty(signPass))
             {
-                var hosts = links.Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : l.Host).Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var hosts = ResolvedLink.SitesOf(links);
                 if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
                 try { if (hosts.Length == 1) DownloadSignIns.Save(hosts[0], signUser, signPass, client); }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
