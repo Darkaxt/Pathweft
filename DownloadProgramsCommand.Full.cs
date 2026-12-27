@@ -12,10 +12,10 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order"];
-    const string UploadWhy = "A torrent sends to others while it runs, and this program may not do that without asking.";
+    const string UploadWhy = "A torrent sends to others while it runs, and this program may not do that without asking.", TorBoxWhy = "It wants to use your TorBox account, and this program may not do that without asking.";
 
     static JsonObject FullCapabilities(IEnumerable<DownloadHost> hosts, AllowedProgram allowed) => new()
     {
@@ -27,16 +27,32 @@ internal sealed partial class DownloadProgramsCommand
 
     // --- find (PROG-13, PROG-14) ---
 
-    async Task<JsonObject> FullFindAsync(Request ask)
+    async Task<JsonObject> FullFindAsync(Request ask, AllowedProgram allowed)
     {
         if (ask.Forget)
         {
             await client.ForgetResolveAsync(ask.Session);
             return new JsonObject { ["session"] = ask.Session, ["forgotten"] = true };
         }
-        string id = ask.Session ?? await client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password);
+        if (ask.Plan.TorBox && allowed?.Rights.TorBox != true)
+        {
+            using var open = OnlyReview(ask, "find\n" + ask.Program, TorBoxWhy);
+            await ReviewAsync(ask, $"{ask.Program}: ask your TorBox account what it has of these?", [.. GivenRows(ask)], TorBoxWhy, null, _ => Task.FromResult(new DownloadChangeWindow.Outcome("Confirmed", "The account is asked this once.", null)));
+        }
+        string id = ask.Session ?? await LookAsync(ask, ask.Plan.TorBox);
         var found = await KeptAsync(id, ask.Wait);
         return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found));
+    }
+
+    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account);
+
+    /// What was given, without the keys in it.
+    static IEnumerable<string> GivenRows(Request ask)
+    {
+        if (ask.File != null) return ["From the file " + ask.File];
+        var given = ask.Links.Length > 0 ? ask.Links : [.. ask.Typed.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Where(t => t.Contains(':'))];
+        var rows = given.Take(MaxNamed).Select(l => l.Split('#')[0]);
+        return given.Length > MaxNamed ? rows.Append($"and {given.Length - MaxNamed} more") : rows;
     }
 
     static string Given(Request ask) => ask.Typed ?? string.Join("\n", ask.Links);
@@ -60,6 +76,8 @@ internal sealed partial class DownloadProgramsCommand
             {
                 ["source"] = l.Source, ["package"] = l.Package, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["name"] = l.Name, ["url"] = l.Url, ["kind"] = l.Kind, ["host"] = l.Host, ["size"] = l.Size,
                 ["found"] = l.State, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt, ["can_take"] = l.Wanted, ["mirror"] = l.Mirror, ["torbox"] = l.TorBox != "no",
+                // Whether it has it ready: only the account can say, and of a site's link not even that.
+                ["torbox_ready"] = l.TorBox == "cached" ? true : found.Account && l.Kind is "magnet" or "torrent" ? false : null,
                 ["files"] = l.Files == null ? null : new JsonArray([.. l.Files.Select(f => new JsonObject { ["number"] = f.Index, ["path"] = f.Path, ["size"] = f.Size })]),
             })]),
             ["chosen"] = new JsonObject { ["count"] = chosen.Length, ["size"] = chosen.Sum(l => l.Size ?? 0), ["unknown_sizes"] = chosen.Count(l => l.Size == null) },
@@ -70,35 +88,46 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> FullSubmitAsync(Request ask, AllowedProgram allowed)
     {
-        var order = new ProgramOrder(allowed?.Id ?? "", allowed?.Name ?? ask.Program, ask.Key, Identity(ask), ask.Folder);
-        if (await KnownAsync(order) is { } before) return ask.DryRun ? Dry(false, "This was submitted before; the same request answers with it.") : Told(before, repeated: true);
-        string why = Why(allowed);
+        var order = new ProgramOrder(allowed?.Id ?? "", allowed?.Name ?? ask.Program, ask.Key, Identity(ask), ask.Folder ?? "");
+        if (await KnownAsync(order) is { } before) return ask.DryRun ? new JsonObject { ["dry_run"] = true, ["review"] = false, ["message"] = "This was submitted before; the same request answers with it." } : Told(before, repeated: true);
+        var at = ask.Folder == null ? null : new[] { ask.Folder };
+        string why = Why(ask, allowed, at, false, false);
         // A trial asks no site; what is not known without one reads as a review.
-        if (ask.DryRun) return why != null ? Dry(true, why) : allowed.Rights.Upload || ask.Links.Length > 0 && !ask.Plan.Torrents ? Dry(false, "Nothing would be asked.") : Dry(true, "If a torrent is among the files: " + UploadWhy);
+        if (ask.DryRun) return Trial(ask, allowed, why);
 
-        var open = why == null ? null : OnlyReview(ask, order.Name + "\n" + order.Key, why);
+        IDisposable open = why == null ? null : OnlyReview(ask, order.Name + "\n" + order.Key, why);
         string id = ask.Session;
         try
         {
-            id ??= await client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password);
+            id ??= await LookAsync(ask, ask.Plan.TorBox && allowed?.Rights.TorBox == true);
             var found = await KeptAsync(id, wait: true);
             var take = ask.Take ?? Everything(ask, found);
-            // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
-            bool upload = allowed?.Rights.Upload == true, asks = false;
-            var answer = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload, check: true);
-            if (answer.Refused == "needs_upload" && !upload) answer = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload = asks = true, check: true);
-            Taken(answer);
-            if (answer.Submission != null) return Told(answer, repeated: true); // another request with this key was first
-            if (allowed != null)
+            for (int again = 0; ; again++)
             {
-                why = Why(allowed = Still(ask)); // PROG-09: the owner may have changed the list meanwhile
-                asks = upload && !allowed.Rights.Upload;
+                // First with what the program may do. A link list is taken without its torrents then, when its files have other addresses.
+                bool upload = allowed?.Rights.Upload == true, asks = false;
+                var look = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload);
+                if (look.Refused == "needs_upload" && !upload) look = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload = asks = true);
+                Taken(look);
+                if (look.Submission != null) return Told(look, repeated: true); // another request with this key was first
+                if (allowed != null)
+                {
+                    allowed = Still(ask); // PROG-09: the owner may have changed the list meanwhile
+                    asks = upload && !allowed.Rights.Upload;
+                }
+                why = Why(ask, allowed, look.Folders, look.TorBox.Length > 0, asks);
+                if (why == null)
+                {
+                    var added = await client.SubmissionAddAsync(order, id, take, ask.Plan, upload, look.Folders);
+                    // Contract 5: a rule for folders has changed since; it is looked at again.
+                    if (added.Refused == "folder_changed" && again < 3) continue;
+                    return Told(Taken(added));
+                }
+                open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
+                var (rows, count) = Rows(ask, found, take, upload, look);
+                try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, (o, cancel) => client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel)); }
+                catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
             }
-            if (asks) why = why == null ? UploadWhy : why + " " + UploadWhy;
-            if (why == null) return Told(Taken(await client.SubmissionAddAsync(order, id, take, ask.Plan, upload, check: false)));
-            open ??= OnlyReview(ask, order.Name + "\n" + order.Key, why);
-            var (rows, count) = Rows(ask, found, take, upload);
-            return await ReviewAddAsync(ask, allowed, order, rows, count, why, (o, cancel) => client.SubmissionAddAsync(o, id, take, ask.Plan, upload, check: false, cancel));
         }
         finally
         {
@@ -106,11 +135,45 @@ internal sealed partial class DownloadProgramsCommand
             // A session of the program's own stays: after a review that was closed it may choose again.
             if (id != null && ask.Session == null) _ = client.ForgetResolveAsync(id);
         }
+    }
 
-        // Contract 6: a place before downloads that are not the program's own.
-        string Why(AllowedProgram a) => a == null ? "This program is not on the list of allowed programs." : !a.Covers(ask.Folder) ? "This folder is outside the folders the program may use."
-            : ask.Plan.Start == "next" && !a.Rights.All ? "It wants to go before the other downloads that wait." : null;
-        static JsonObject Dry(bool review, string message) => new() { ["dry_run"] = true, ["review"] = review, ["message"] = message };
+    /// Why the owner is asked, null when the program may do all of it. Folders: null while they are not known.
+    static string Why(Request ask, AllowedProgram a, string[] folders, bool torBox, bool uploads)
+    {
+        if (a == null) return string.Join(" ", new[] { "This program is not on the list of allowed programs.", torBox ? TorBoxWhy : null, uploads ? UploadWhy : null }.OfType<string>());
+        var all = new[]
+        {
+            folders?.All(a.Covers) == false ? folders.Length == 1 ? "This folder is outside the folders the program may use." : "Not all of these folders are among those the program may use." : null,
+            // Contract 6: a place before downloads that are not the program's own.
+            ask.Plan.Start == "next" && !a.Rights.All ? "It wants to go before the other downloads that wait." : null,
+            torBox && !a.Rights.TorBox ? TorBoxWhy : null, uploads ? UploadWhy : null,
+        }.OfType<string>().ToArray();
+        return all.Length == 0 ? null : string.Join(" ", all);
+    }
+
+    JsonObject Trial(Request ask, AllowedProgram allowed, string why)
+    {
+        if (why == null && ask.Folder == null && !PossibleFolders().All(allowed.Covers)) why = "The folder follows the type of the file, and not all folders it can be are among those the program may use.";
+        if (why == null && ask.Plan.TorBox && !allowed.Rights.TorBox) why = "If TorBox takes any of this: " + TorBoxWhy;
+        bool files = ask.Links.Length > 0 && !ask.Plan.Torrents && !ask.Links.Any(l => l.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase));
+        if (why == null && !allowed.Rights.Upload && !files) why = "If a torrent is among the files: " + UploadWhy;
+        return new() { ["dry_run"] = true, ["review"] = why != null, ["message"] = why ?? "Nothing would be asked." };
+    }
+
+    /// PROG-16: the download folder and those of its rules by file type. A rule that leads out of it is not followed by the service either.
+    string[] PossibleFolders()
+    {
+        var s = client.ReadSettings();
+        var rules = s.Folders.Enabled ? s.Folders.Rules.Select(r => r.Dir?.Trim()).Where(d => !string.IsNullOrEmpty(d)) : [];
+        return [.. rules.Select(d => DownloadsClient.FullOrNull(Path.IsPathFullyQualified(d) ? d : Path.Combine(s.Dir, d))).OfType<string>().Append(s.Dir).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// The folder that holds all of these, for the owner to allow; null when there is none.
+    static string Around(string[] folders)
+    {
+        string at = folders.FirstOrDefault();
+        while (at != null && !folders.All(f => (f.TrimEnd('\\') + "\\").StartsWith(at.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) at = Path.GetDirectoryName(at);
+        return at;
     }
 
     /// Without a choice: all that is there, with its mirrors, and every file of a torrent or a link list (PROG-04 holds).
@@ -121,20 +184,22 @@ internal sealed partial class DownloadProgramsCommand
         if (gone.Length > 0 && (!ask.Partial || all.Length == 0))
             throw new Refusal(Refused, "refused", "links_gone", gone.All(l => l.ListFrom != null) ? "Nothing was added: the site gives the list of files only later; retry_at says when." : $"Nothing was added: {gone.Length} of {found.Links.Length} found are gone or lead to no file.", Links(gone));
         if (all.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
-        return [.. all.Select(l => new ProgramTake(l.Source, [.. (l.Files ?? []).Select(f => f.Index)]))];
+        return [.. all.Select(l => new ProgramTake(l.Source, ask.Plan.Choose ? [] : [.. (l.Files ?? []).Select(f => f.Index)]))];
     }
 
     /// What the review shows, and how many files that is.
-    static (List<string> Rows, int Count) Rows(Request ask, ResolvedList found, ProgramTake[] take, bool upload)
+    static (List<string> Rows, int Count) Rows(Request ask, ResolvedList found, ProgramTake[] take, bool upload, ProgramAnswer look)
     {
         var chosen = take.Select(t => (Link: found.Links.First(l => l.Source == t.Source), t.Files)).ToArray();
         var files = ResolvedLink.FilesOf(chosen, c => c.Link).ToArray();
-        var rows = new List<string> { FolderRow(ask.Folder) };
+        var rows = look.Folders.Take(MaxNamed).Select(FolderRow).ToList();
+        if (look.Folders.Length > MaxNamed) rows.Add($"and {look.Folders.Length - MaxNamed} more folders");
         if (ask.File != null) rows.Add("From the file " + ask.File);
         if (ask.Plan.Start == "next") rows.Add("Goes before the other downloads that wait");
         if (ask.Plan.Start == "paused") rows.Add("Added paused");
+        foreach (var c in files.Where(c => look.TorBox.Contains(c.Link.Source))) rows.Add($"Through TorBox, with your account: {c.Link.ShownName}");
         if (upload)
-            foreach (var c in files.Where(c => c.Link.Kind is "torrent" or "metalink")) rows.Add($"May upload: {c.Link.ShownName} {(c.Link.Kind == "torrent" ? "is a torrent and sends" : "is a link list; what comes of it as a torrent sends")} to others while it runs");
+            foreach (var c in files.Where(c => c.Link.Kind is "torrent" or "metalink" or "magnet" && !look.TorBox.Contains(c.Link.Source))) rows.Add($"May upload: {c.Link.ShownName} {(c.Link.Kind == "metalink" ? "is a link list; what comes of it as a torrent sends" : "is a torrent and sends")} to others while it runs");
         long known = 0; int unknown = 0, count = 0;
         var each = new List<string>();
         foreach (var (link, numbers) in files)
@@ -143,6 +208,12 @@ internal sealed partial class DownloadProgramsCommand
             {
                 (known, unknown, count) = (known + (link.Size ?? 0), unknown + (link.Size == null ? 1 : 0), count + 1);
                 each.Add((link.Size is { } s ? MainWindow.Fmt(s) + "  " : "") + link.ShownName + "  (" + link.Url + ")");
+                continue;
+            }
+            if (numbers.Length == 0)
+            {
+                (known, count) = (known + inside.Sum(f => f.Size), count + 1);
+                each.Add($"{link.ShownName}: {inside.Length} files, held until the program says which");
                 continue;
             }
             var mine = inside.Where(f => numbers.Contains(f.Index)).ToArray();
@@ -168,7 +239,7 @@ internal sealed partial class DownloadProgramsCommand
         {
             ["session"] = ask.Take == null ? null : new JsonArray([.. ask.Take.Select(t => new JsonArray(t.Source, new JsonArray([.. (t.Files ?? []).Select(n => (JsonNode)n)])))]),
             ["links"] = ask.Links.Length == 0 ? null : Array(ask.Links), ["text"] = ask.Typed, ["file"] = ask.File?.ToLowerInvariant(),
-            ["folder"] = ask.Folder.ToLowerInvariant(), ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password,
+            ["folder"] = ask.Folder?.ToLowerInvariant(), ["torbox"] = ask.Plan.TorBox, ["choose_files"] = ask.Plan.Choose, ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password,
             ["options"] = ask.Plan.Options == null ? null : new JsonObject(ask.Plan.Options.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => KeyValuePair.Create(o.Key, (JsonNode)o.Value))),
         };
         string content = "-";
@@ -187,7 +258,7 @@ internal sealed partial class DownloadProgramsCommand
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
             bool torrents = Text(e, "torrents", 10) switch { null or "save" => false, "start" => true, _ => throw new BadRequestException("torrents must be start or save.") };
             string start = Text(e, "start", 10) switch { null => "now", "now" or "next" or "paused" and var s => s, _ => throw new BadRequestException("start must be now, next or paused.") };
-            Plan = new(torrents, start, Flag(e, "subfolders"), Options(e));
+            Plan = new(torrents, start, Flag(e, "subfolders"), Options(e, Kind == "change"), Flag(e, "torbox"), Flag(e, "choose_files"));
             if (File != null)
             {
                 if (!Path.IsPathFullyQualified(File) || DownloadsClient.FullOrNull(File) is not { } full) throw new BadRequestException("file must be a full path.");
@@ -198,7 +269,10 @@ internal sealed partial class DownloadProgramsCommand
                 int given = new[] { Links.Length > 0, !string.IsNullOrWhiteSpace(Typed), File != null, Session != null }.Count(x => x);
                 if (given != 1) throw new BadRequestException("Give one of links, text, file and session.");
                 if (Forget && Session == null) throw new BadRequestException("forget needs a session.");
+                if (Kind == "find" && Plan.TorBox && (Session != null || Program == null)) throw new BadRequestException("torbox goes with what is looked up first, and with program.name.");
             }
+            if (Kind == "change") ReadChange(e);
+            Delete = Flag(e, "delete_files");
             if (Kind != "submit") return;
             if (e.TryGetProperty("take", out _)) Take = [.. Items(e, "take", MaxFullLinks, JsonValueKind.Object).Select(TakeOne)];
             if (Session != null != (Take != null)) throw new BadRequestException("session and take go together.");
@@ -207,7 +281,7 @@ internal sealed partial class DownloadProgramsCommand
         }
 
         /// PROG-18: the options of the Add box and of Details, by their names there.
-        static Dictionary<string, string> Options(JsonElement e)
+        static Dictionary<string, string> Options(JsonElement e, bool change)
         {
             if (!e.TryGetProperty("options", out var o)) return null;
             if (o.ValueKind != JsonValueKind.Object) throw new BadRequestException("options must be an object.");
@@ -222,6 +296,7 @@ internal sealed partial class DownloadProgramsCommand
                 SeedMinutes = Number("seed_minutes"), MaxPeers = Number("max_peers"), PieceOrder = Text(o, "piece_order", 40),
             }.Build(out string error);
             if (built?.Values.Any(v => v.Contains('\r') || v.Contains('\0')) == true || built?.Any(b => b.Key != "header" && b.Value.Contains('\n')) == true) throw new BadRequestException("options must be single lines.");
+            if (change) built = Cleared(o, built);
             return error == null ? built : throw new Refusal(Refused, "refused", "bad_option", error);
         }
 

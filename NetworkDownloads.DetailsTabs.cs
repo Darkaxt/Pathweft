@@ -46,11 +46,6 @@ internal sealed partial class PerformancePanel
     TextBlock optStatus;
     string detailsOptionsGid;
 
-    static readonly HashSet<string> LiveDownloadOptions = new(StringComparer.Ordinal)
-    {
-        "max-download-limit", "max-upload-limit", "bt-max-peers"
-    };
-
     void BuildDetailsFilesTab()
     {
         detailsFilesRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -359,8 +354,7 @@ internal sealed partial class PerformancePanel
             return;
         }
 
-        bool needsRestart = changed.Keys.Any(k => !LiveDownloadOptions.Contains(k));
-        bool ok = await DownloadsClientInstance.ChangeOptionWithRestartAsync(detailsOptionsGid, changed, needsRestart);
+        bool ok = await DownloadsClientInstance.ChangeOptionsAsync(detailsOptionsGid, changed);
         if (!ok) { ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not apply options."); return; }
         foreach (var (k, v) in changed) optLoaded[k] = k is "max-download-limit" or "max-upload-limit" ? BytesLimitToKbpsText(v) : v; // as the box shows it
         optStatus.Text = "Saved.";

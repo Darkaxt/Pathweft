@@ -68,6 +68,7 @@ impl Api {
 
     /// `account`: TorBox may be asked what it has of these links.
     fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
+        request.account = account;
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let web = self.links.web();
@@ -140,7 +141,7 @@ impl Api {
                 self.links.program_take(&text("submission").ok_or("Missing submission")?, &takes).await
             }
             "pathweft.programDownloads" => self.links.program_downloads(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"])).await,
-            "pathweft.programDeleted" => self.links.program_deleted(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"])).await,
+            "pathweft.programDeleted" => self.links.program_deleted(&text("submission").ok_or("Missing submission")?, &numbers(&p["files"]), p["kept"] != true).await,
             "pathweft.programStatus" => match text("submission").or_else(|| self.links.program_by_key(&text("program")?, &text("key")?)) {
                 Some(id) => self.links.program_status(&id).await,
                 None => Ok(json!({ "refused": "unknown_submission", "message": "Pathweft has no such submission." })),
@@ -326,12 +327,12 @@ impl Api {
 
 const UNKNOWN: &str = "Unknown method";
 
-/// Who submits what (docs/DOWNLOADS-PROGRAMS.md).
-/// `folder`: it must name one; without it the download folder and its folders by type decide.
 fn numbers(list: &Value) -> Vec<usize> {
     list.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect()
 }
 
+/// Who submits what (docs/DOWNLOADS-PROGRAMS.md).
+/// `folder`: it must name one; without it the download folder and its folders by type decide.
 fn order(p: &Value, folder: bool) -> Result<Order, String> {
     let text = |name: &str| p[name].as_str().unwrap_or("").trim().to_string();
     let o = Order { program: text("program"), name: text("name"), key: text("key"), fingerprint: text("fingerprint"), folder: PathBuf::from(text("folder")) };

@@ -25,6 +25,7 @@ pub(super) struct Progress {
     sources: Vec<String>,
     /// By source: linked torrents and link lists that were opened to be started.
     opened: HashMap<String, Found>,
+    account: bool,
 }
 
 pub struct Session {
@@ -104,6 +105,7 @@ impl Session {
             "state": if p.done { "done" } else { "running" },
             "checked": p.checked,
             "total": p.total,
+            "account": p.account,
             "note": (!p.notes.is_empty()).then(|| p.notes.join(" ")),
             "packages": packages.into_iter().map(|(n, l)| json!({ "name": n.map(text::safe_name), "links": l })).collect::<Vec<_>>(),
         })
@@ -152,6 +154,7 @@ impl Sessions {
             all.insert(id.clone(), Arc::clone(&session));
             tokio::spawn(async move {
                 let given = Given::of(&request);
+                session.progress().account = request.account;
                 run(&session, web, public, request, torbox.await, cancelled).await;
                 {
                     let mut p = session.progress();

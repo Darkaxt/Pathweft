@@ -18,12 +18,13 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         ["capabilities"] = [], ["find"] = ["links", "password"],
         ["submit"] = ["key", "folder", "links", "partial", "review", "dry_run"], ["status"] = ["submission", "key"],
-        ["pause"] = ["submission", "files", "review"], ["resume"] = ["submission", "files", "review"], ["cancel"] = ["submission", "files", "review"],
+        ["pause"] = ["submission", "files", "review"], ["resume"] = ["submission", "files", "review"], ["cancel"] = ["submission", "files", "review"], ["change"] = ["submission", "files", "review"],
     };
     /// What a full request may hold beside these (docs/DOWNLOADS-PARITY.md, Contract 1).
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
-        ["find"] = ["text", "file", "wait", "session", "forget"], ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options"],
+        ["find"] = ["text", "file", "wait", "session", "forget", "torbox"], ["cancel"] = ["delete_files"], ["change"] = ["take", "options", "queue", "start"],
+        ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
     readonly AllowedPrograms programs = new(client);
 
@@ -32,6 +33,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     sealed class Refusal(int exit, string state, string reason, string message, JsonNode links = null) : Exception(message)
     {
         internal int Exit => exit;
+        internal string Reason => reason;
+        internal bool Gives => program != null;
         JsonObject program;
         internal JsonObject Answer => new JsonObject { ["protocol"] = 1, ["state"] = state }.Also("reason", reason).Also("message", Message).Also("links", links).Also("program", program);
         /// The key of a program that was allowed although nothing was added.
@@ -80,10 +83,10 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             var answer = ask.Kind switch
             {
                 "capabilities" => await CapabilitiesAsync(ask, allowed),
-                "find" => ask.Full ? await FullFindAsync(ask) : await FindAsync(ask),
+                "find" => ask.Full ? await FullFindAsync(ask, allowed) : await FindAsync(ask),
                 "submit" => ask.Full ? await FullSubmitAsync(ask, allowed) : await SubmitAsync(ask, allowed),
                 "status" => await StatusAsync(ask, allowed),
-                _ => await ChangeAsync(ask, allowed),
+                _ => ask.Full ? await FullChangeAsync(ask, allowed) : await ChangeAsync(ask, allowed),
             };
             return (Ok, new JsonObject { ["protocol"] = 1, ["state"] = "ok" }.AddAll(answer).ToJsonString());
         }
@@ -194,7 +197,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (mirrors.Length > 0) rows.Add($"Mirrors, used when one of these gives no file: {mirrors.Length} at {string.Join(", ", mirrors.Select(l => l.Host).Distinct())}");
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
-        return await ReviewAddAsync(ask, allowed, order, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, cancel));
+        return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, cancel));
     }
 
     static string FolderRow(string folder)
@@ -205,12 +208,12 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     }
 
     /// The review of a submission. Apply adds it, and allows the program when the owner said so.
-    async Task<JsonObject> ReviewAddAsync(Request ask, AllowedProgram allowed, ProgramOrder order, List<string> rows, int count, string why, Func<ProgramOrder, CancellationToken, Task<ProgramAnswer>> add)
+    async Task<JsonObject> ReviewAddAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string folder, List<string> rows, int count, string why, Func<ProgramOrder, CancellationToken, Task<ProgramAnswer>> add)
     {
         // Another request with this key may have been answered while this one looked at the links.
         if (await KnownAsync(order) is { } before) return Told(before, repeated: true);
 
-        var folders = AllowedPrograms.Around(ask.Folder);
+        var folders = folder == null ? [] : AllowedPrograms.Around(folder);
         var allow = folders.Length == 0 ? null : new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", folders, AllowedPrograms.Lasting(folders), ask.Full ? allowed?.Rights ?? default(ProgramRights) : null);
 
         ProgramAnswer taken = null; string newKey = null; Exception failed = null;
@@ -246,14 +249,14 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission, allowed?.Id, ask.Key));
         Own(a, allowed);
-        return Told(a);
+        return Told(ask.Full ? a : AsBefore(a));
     }
 
     async Task<JsonObject> ChangeAsync(Request ask, AllowedProgram allowed)
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission));
         Own(a, allowed);
-        if (a.Program.Length > 0) return Told(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files)));
+        if (a.Program.Length > 0) return Told(AsBefore(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files))));
 
         const string why = "This submission was made without a key.";
         using var open = OnlyReview(ask, ask.Submission, why);
@@ -267,7 +270,21 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
         });
         if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
-        return Told(Taken(done));
+        return Told(AsBefore(Taken(done)));
+    }
+
+    /// Contract 1: a request of 1.1.290 gets its states and members, also about a submission that was made with more.
+    static ProgramAnswer AsBefore(ProgramAnswer a)
+    {
+        if (a.Submission == null) return a;
+        var s = a.Submission.DeepClone().AsObject();
+        if ((string)s["state"] == "choose_files") s["state"] = "paused";
+        foreach (var f in s["files"]!.AsArray().Select(f => f.AsObject()))
+        {
+            if ((string)f["state"] == "choose_files") (f["state"], f["note"]) = ("paused", "Its files are still to be chosen; ask with \"full\": true.");
+            foreach (string more in new[] { "source", "file", "torbox" }) f.Remove(more);
+        }
+        return a with { Submission = s };
     }
 
     /// PROG-08: shows the review; closed or unanswered it ends the request.
@@ -302,6 +319,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var s = a.Submission.DeepClone().AsObject();
         s.Remove("program"); s.Remove("name");
+        if ((string)s["folder"] == "") s["folder"] = null;
         var o = new JsonObject { ["repeated"] = repeated ?? a.Repeated, ["submission"] = s };
         if (a.Errors is JsonArray errors) { o.Remove("repeated"); o["errors"] = errors.DeepClone(); }
         return o;
@@ -343,7 +361,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             if (!e.TryGetProperty("protocol", out var p) || p.ValueKind != JsonValueKind.Number || !p.TryGetInt32(out int version) || version != 1) throw new BadRequestException("protocol must be 1.");
             var r = new Request { Kind = Text(e, "request", 40) };
             if (r.Kind == null || !Members.TryGetValue(r.Kind, out var known)) throw new BadRequestException("request must be one of: " + string.Join(", ", Members.Keys) + ".");
-            r.Full = Flag(e, "full");
+            r.Full = Flag(e, "full") || r.Kind == "change";
             Only(e, ["protocol", "request", "program", "full", .. known, .. r.Full ? FullMembers.GetValueOrDefault(r.Kind, []) : []], "");
             if (e.TryGetProperty("program", out var who))
             {
@@ -365,14 +383,15 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         void Need(JsonElement e)
         {
             if (!Full && Kind is ("find" or "submit") && Links.Length == 0) throw new BadRequestException("links is missing.");
-            if (Kind is "submit" or "pause" or "resume" or "cancel" && Program == null) throw new BadRequestException("program.name is missing.");
-            if (Kind is "pause" or "resume" or "cancel" && string.IsNullOrEmpty(Submission)) throw new BadRequestException("submission is missing.");
+            if (Kind is "submit" or "pause" or "resume" or "cancel" or "change" && Program == null) throw new BadRequestException("program.name is missing.");
+            if (Kind is "pause" or "resume" or "cancel" or "change" && string.IsNullOrEmpty(Submission)) throw new BadRequestException("submission is missing.");
             if (Kind == "status" && string.IsNullOrEmpty(Submission) == string.IsNullOrEmpty(Key)) throw new BadRequestException("Give submission or key.");
             if (Kind == "status" && Key != null && ProgramKey == null) throw new BadRequestException("Only a program with a key can ask by its own key; give submission.");
             if (e.TryGetProperty("files", out _) && Files.Length == 0) throw new BadRequestException("files is empty; leave it out for all files.");
             if (Kind != "submit") return;
             if (string.IsNullOrWhiteSpace(Key)) throw new BadRequestException("key is missing.");
             string given = Text(e, "folder", 32767);
+            if (given == null && Full) return; // PROG-16: the settings decide
             if (given == null || !Path.IsPathFullyQualified(given) || DownloadsClient.FullOrNull(given) is not { } full || full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
                 throw new BadRequestException("folder must be a full path.");
             Folder = Path.TrimEndingDirectorySeparator(full);

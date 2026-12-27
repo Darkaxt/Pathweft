@@ -38,7 +38,8 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
     internal static ResolvedLink[] FilesOf(IEnumerable<ResolvedLink> all) => [.. FilesOf(all, l => l)];
     internal string ShownName => (Folder.Length > 0 ? Folder + "\\" : "") + (Name ?? Url);
 }
-internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links)
+/// Account: the TorBox account was asked what it has ready.
+internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links, bool Account = false)
 {
     internal bool NeedsPassword => Links.Any(l => l.NeedsPassword);
 }
@@ -89,8 +90,8 @@ internal sealed partial class DownloadsClient
         }
     }
 
-    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default) =>
-        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password }, false, cancel)).GetProperty("id").GetString();
+    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default, bool torbox = true) =>
+        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password, torbox }, false, cancel)).GetProperty("id").GetString();
 
     internal async Task<ResolvedList> ResolveStatusAsync(string id, CancellationToken cancel = default)
     {
@@ -115,7 +116,7 @@ internal sealed partial class DownloadsClient
                     ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source")));
             }
         }
-        return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());
+        return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray(), r.TryGetProperty("account", out var account) && account.ValueKind == JsonValueKind.True);
     }
 
     /// Asks until the list is complete; the service itself stops after three minutes.

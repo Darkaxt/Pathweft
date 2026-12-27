@@ -65,14 +65,18 @@ impl Links {
         Ok(self.programs.book().downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
     }
 
-    /// PROG-19: the files of these downloads were deleted with them; they do not read as complete, nor as removed by somebody else.
-    pub async fn program_deleted(&self, id: &str, files: &[usize]) -> Result<Value, String> {
+    /// PROG-19: these downloads were taken off the list for the program, and what they had written was `deleted` or stays. They do not read as
+    /// removed by somebody else; a whole file that stays is still complete.
+    pub async fn program_deleted(&self, id: &str, files: &[usize], deleted: bool) -> Result<Value, String> {
         {
             let mut b = self.programs.book();
             let items = b.submissions.iter_mut().find(|s| s.id == id).map(|s| &mut s.items).into_iter().flatten().enumerate();
-            for (_, i) in items.filter(|(n, _)| files.contains(&(n + 1))) {
-                (i.state, i.done) = (State::Cancelled, 0);
-                i.error = "Its files were deleted".into();
+            for (_, i) in items.filter(|(n, i)| files.contains(&(n + 1)) && (deleted || i.state != State::Complete)) {
+                i.state = State::Cancelled;
+                i.error = if deleted { "Its files were deleted".into() } else { String::new() };
+                if deleted {
+                    i.done = 0;
+                }
             }
         }
         self.programs.save()?;
@@ -138,7 +142,7 @@ mod tests {
         use crate::links::replacement::tests::{mock_rpc, test_links};
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
         let sub = l.programs.with_file("a");
-        let v = l.program_deleted(&sub, &[1]).await.unwrap();
+        let v = l.program_deleted(&sub, &[1], true).await.unwrap();
         assert_eq!((v["submission"]["files"][0]["state"].as_str(), v["submission"]["files"][0]["error"].as_str()), (Some("cancelled"), Some("Its files were deleted")));
         let _ = std::fs::remove_dir_all(&dir);
     }
