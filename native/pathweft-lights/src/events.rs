@@ -119,6 +119,10 @@ impl Signals {
     pub(crate) fn take_pressed(&self) -> Vec<usize> {
         std::mem::take(&mut lock(&self.pressed))
     }
+    #[cfg(test)]
+    pub(crate) fn note_pressed_for_test(&self, which: usize) {
+        lock(&self.pressed).push(which);
+    }
     pub(crate) fn take_refused(&self) -> Option<Vec<usize>> {
         lock(&self.refused).take()
     }
@@ -317,7 +321,12 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, window: HWND, obje
     if event == EVENT_SYSTEM_DESKTOPSWITCH || object == OBJID_WINDOW {
         // SAFETY: plain query
         let in_front = event == EVENT_OBJECT_LOCATIONCHANGE && unsafe { GetForegroundWindow() } == window;
-        here(|signals, _| signals.event(event, in_front));
+        here(|signals, log| {
+            if event == EVENT_SYSTEM_DESKTOPSWITCH {
+                log.write("desktop_switch", json!({}));
+            }
+            signals.event(event, in_front);
+        });
     }
 }
 

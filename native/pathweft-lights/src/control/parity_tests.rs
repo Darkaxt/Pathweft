@@ -316,3 +316,200 @@ fn old_stored_speed_maps_to_wide_scale_and_status_and_default_layout_work() {
     b2.house.saved_plans.remove("ring");
     assert_eq!(b2.see()["default_layout"][0], Value::Null);
 }
+
+#[test]
+fn state_fields_report_display_window_timings_and_rescan_status() {
+    let mut b = Bench::joined("parity-state-fields");
+    // trigger a live frame on an app window with pid/class
+    let mut win = app(42, "player.exe");
+    win.pid = 4242;
+    win.class = "PlayerWnd".into();
+    b.world.lock().unwrap().windows = vec![win];
+    b.signals.look_again();
+    b.step();
+    b.world.lock().unwrap().shots.last().unwrap().give(Rgb(10, 20, 30), 20);
+    b.step();
+
+    let snap = b.ask(json!({"command": "snapshot", "preview": true})).unwrap();
+    assert_eq!(snap["preview_encodes"], 1);
+    assert!(snap["preview_encode_ms"].as_f64().unwrap() > 0.0);
+
+    let st = &snap["status"];
+    assert_eq!(st["detection_status"], "");
+    assert_eq!(st["display_brightness_display"], "main");
+    assert_eq!(st["capture_display"], "main");
+    assert_eq!(st["capture_bounds"], json!([0, 0, 3840, 1600]));
+    assert_eq!(st["input_desktop"], "Default");
+    assert_eq!(st["source_hwnd"], 42);
+    assert_eq!(st["rest_resume"]["held"], false);
+    assert_eq!(st["rest_resume"]["awaiting_input"], false);
+    assert_eq!(st["rest_resume"]["input_query_ok"], true);
+    assert_eq!(st["rest_resume"]["last_input_tick"], 1);
+    assert_eq!(st["wallpaper_image_submitted"], true);
+    assert!(st["wallpaper_image_load_ms"].as_f64().is_some());
+    assert_eq!(st["wallpaper_image_error"], "");
+    assert!(st["led_writes"].as_u64().unwrap() >= 20);
+    assert!(st["callback_to_native_submit_ms"].as_f64().unwrap() >= 0.0);
+    assert!(st["native_submit_ms"].as_f64().unwrap() >= 0.0);
+    assert!(st["frame_age_ms"].as_f64().is_some());
+    assert!(st["first_frame_after_switch_ms"].as_f64().unwrap() >= 0.0);
+    assert!(st["output_thread"].as_u64().unwrap() > 0);
+    assert_eq!(st["application_model"], "unified");
+    assert_eq!(st["status_file_cadence"], "state-change");
+    assert!(st["updated_utc"].as_str().is_some_and(|s| s.ends_with('Z')));
+
+    // pending probe reports detection_status
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let gate_rx = Arc::new(Mutex::new(gate_rx));
+    let slow = Family {
+        id: "slow-lamp".into(),
+        streams: false,
+        times: Times::default(),
+        open: Box::new(move || {
+            let rx = gate_rx.clone();
+            Box::new(move || {
+                let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
+                Ok(None)
+            })
+        }),
+        usb: None,
+        effects: false,
+        holds: false,
+        shared: false,
+        there: Box::new(|| None),
+    };
+    b.house.lights.push(Held::new(slow, None));
+    b.ask(json!({"command": "hardware", "action": "rescan"})).unwrap();
+    let during = b.see()["status"].clone();
+    assert_eq!(during["detecting"], true);
+    assert!(matches!(during["detection_status"].as_str(), Some("strip" | "slow-lamp")), "got {}", during["detection_status"]);
+    let _ = gate_tx.send(());
+}
+
+#[test]
+fn log_events_include_envelope_health_at_rest_and_transitions() {
+    let scratch = Scratch::new("parity-log-events");
+    let log_path = scratch.0.join("events.jsonl");
+    let log = Arc::new(Log::new(log_path.clone()));
+    let strip = Arc::default();
+    let mut b = open_with_log(&scratch, &desktop(), &strip, None, log).unwrap();
+    std::mem::forget(scratch);
+    b.until("ring joins", |b| b.heard("ring 90,80,70") == 1);
+
+    // switch to an app window and deliver a live frame (wallpaper_image_replaced + awake_transition)
+    let mut win = app(77, "game.exe");
+    win.pid = 7777;
+    win.class = "GameClass".into();
+    b.world.lock().unwrap().windows = vec![win];
+    b.signals.look_again();
+    b.step();
+    b.world.lock().unwrap().shots.last().unwrap().give(Rgb(5, 6, 7), 20);
+    b.step();
+
+    // control_action with device, value, revision
+    b.ask(json!({"command": "intensity", "target": "device", "device": "ring", "value": 60})).unwrap();
+    b.ask(json!({"command": "hardware", "action": "rescan"})).unwrap();
+
+    // rest + resume triggers stream_reassert (using a fake streaming lamp)
+    struct StreamLamp;
+    impl crate::engine::Lamp for StreamLamp {
+        fn show(&self, _: Arc<[Rgb]>) {}
+        fn renew(&self) {}
+    }
+    b.engine.add("stream-one", Box::new(StreamLamp), true);
+    b.signals.locked.store(true, SeqCst);
+    b.step();
+    // force 10 s health cadence while at rest
+    b.house.health = Instant::now() - Duration::from_secs(11);
+    b.house.step(&mut b.engine);
+    b.signals.locked.store(false, SeqCst);
+    b.signals.start_again();
+    b.step();
+
+    // screen_event_error via shortcut when store file was edited externally
+    b.ask(json!({"command": "screen", "action": "managed", "enabled": true})).unwrap();
+    std::fs::write(b.scratch.0.join("lights.json"), b"{\"external\":true}").unwrap();
+    b.signals.note_pressed_for_test(0);
+    b.house.hear_windows(Now { ms: clock::now(), at: Instant::now() });
+
+    let lines: Vec<Value> = std::fs::read_to_string(&log_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(!lines.is_empty());
+    // C-251: envelope fields on every line
+    for line in &lines {
+        for key in ["utc", "elapsed_ms", "pid", "tid", "uptime_ms", "session", "sequence", "build", "event", "data"] {
+            assert!(line.get(key).is_some(), "missing {key} in {line}");
+        }
+        assert!(line["tid"].as_u64().unwrap() > 0);
+        assert!(!line["session"].as_str().unwrap().is_empty());
+    }
+    let find = |name: &str| lines.iter().find(|l| l["event"] == name);
+    assert!(find("input_desktop").is_some(), "C-256");
+    let sw = find("source_switch_begin").expect("C-255 begin");
+    assert!(sw["data"]["display"] == "main" && sw["data"]["bounds"] == json!([0, 0, 3840, 1600]));
+    let app_sw = lines.iter().find(|l| l["event"] == "source_switch_begin" && l["data"]["new_hwnd"] == 77).expect("app switch");
+    assert_eq!((&app_sw["data"]["source_process"], &app_sw["data"]["source_class"], &app_sw["data"]["source_pid"]), (&json!("game.exe"), &json!("GameClass"), &json!(7777)));
+    assert!(find("source_switch_complete").is_some(), "C-255 complete");
+    assert!(find("wallpaper_image_submitted").is_some(), "C-265 submitted");
+    assert!(find("wallpaper_image_replaced").is_some(), "C-265 replaced");
+    assert!(find("awake_transition").is_some(), "C-253");
+    let ca = lines.iter().find(|l| l["event"] == "control_action" && l["data"]["command"] == "intensity").expect("C-254");
+    assert_eq!((&ca["data"]["device"], &ca["data"]["value"]), (&json!("ring"), &json!(60)));
+    assert!(ca["data"]["revision"].as_u64().is_some());
+    assert!(find("detection_started").is_some(), "C-262 detection");
+    assert!(find("stream_reassert").is_some(), "C-262 reassert");
+    let health = find("health").expect("C-252 health at rest");
+    assert_eq!(health["data"]["rest_reason"], "session-locked");
+    assert!(health["data"]["screen"].is_object() && health["data"]["awake"].is_object() && health["data"]["devices"].is_number());
+    assert!(find("screen_event_error").is_some(), "C-266");
+}
+
+#[test]
+fn status_file_checkpoints_state_changes_without_tokens() {
+    let mut b = Bench::joined("parity-status-file");
+    // finish opening the moving wallpaper source so later ticks only advance counters
+    b.step();
+    // place a pretend control record with a secret token beside the settings
+    let secret = "SECRET_CONTROL_TOKEN_NEVER_IN_STATUS";
+    std::fs::write(b.scratch.0.join(crate::pipe::RECORD), json!({"endpoint": "pipe-x", "token": secret, "pid": 1, "protocol": 1}).to_string()).unwrap();
+
+    let status_path = b.scratch.0.join(state::STATUS_FILE);
+    assert!(status_path.exists(), "initial status checkpoint written");
+    // settle the checkpoint after ring has joined
+    let t1 = Instant::now() + Duration::from_secs(2);
+    let st1 = b.house.status(&b.engine, Now { ms: clock::now(), at: t1 });
+    b.house.checkpoint.maybe_write(&st1, b.house.revision, 0, t1, false, &b.house.log);
+    let raw = std::fs::read_to_string(&status_path).unwrap();
+    assert!(!raw.contains(secret) && !raw.contains("\"token\"") && !raw.contains("\"endpoint\""));
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed["status_file_cadence"], "state-change");
+    assert!(parsed["screen"].is_object() && parsed["awake"].is_object());
+
+    // counter-only ticks do not rewrite the file
+    let before_frames = parsed["output_frames"].as_u64().unwrap();
+    let t2 = t1 + Duration::from_secs(2);
+    b.engine.tick(t2);
+    let st2 = b.house.status(&b.engine, Now { ms: clock::now(), at: t2 });
+    assert!(st2["output_frames"].as_u64().unwrap() > before_frames);
+    b.house.checkpoint.maybe_write(&st2, b.house.revision, 0, t2, false, &b.house.log);
+    assert_eq!(std::fs::read_to_string(&status_path).unwrap(), raw, "counter-only change did not rewrite status file");
+
+    // rate limit: a state change within 1 s does not rewrite yet
+    b.signals.locked.store(true, SeqCst);
+    b.engine.tick(t2 + Duration::from_millis(200));
+    let locked_early = b.house.status(&b.engine, Now { ms: clock::now(), at: t2 + Duration::from_millis(200) });
+    b.house.checkpoint.maybe_write(&locked_early, b.house.revision, 0, t2 + Duration::from_millis(200), false, &b.house.log);
+    assert_eq!(std::fs::read_to_string(&status_path).unwrap(), raw, "rate-limited within 1 s");
+
+    // a real state change rewrites the file once the 1 s cadence elapsed
+    let t3 = t2 + Duration::from_secs(2);
+    let locked_st = b.house.status(&b.engine, Now { ms: clock::now(), at: t3 });
+    b.house.checkpoint.maybe_write(&locked_st, b.house.revision, 0, t3, false, &b.house.log);
+    let locked_raw = std::fs::read_to_string(&status_path).unwrap();
+    let locked_json: Value = serde_json::from_str(&locked_raw).unwrap();
+    assert_eq!(locked_json["rest_reason"], "session-locked");
+    assert!(!locked_raw.contains(secret));
+}

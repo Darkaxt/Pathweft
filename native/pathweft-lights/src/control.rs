@@ -35,6 +35,7 @@ use std::{
 mod hardware;
 pub mod network;
 mod profiles;
+mod state;
 
 const PART: &str = "lights";
 /// AMB-32: the light program that drives the same lights. While it runs, this one touches nothing.
@@ -107,6 +108,9 @@ impl Answer {
                     Ok(None) => {}
                     Err(e) => all["preview_error"] = json!(e.to_string()),
                 }
+                let (encodes, encode_ms) = shot.preview_stats();
+                all["preview_encodes"] = json!(encodes);
+                all["preview_encode_ms"] = json!(encode_ms);
                 Ok(all)
             }
             Self::Work(work) => work(),
@@ -251,6 +255,8 @@ pub struct House {
     /// Tells one picture's preview from another's.
     shot: Option<Weak<dyn Shot>>,
     shots: u64,
+    health: Instant,
+    checkpoint: state::Checkpoint,
     error: Option<String>,
 }
 
@@ -264,6 +270,7 @@ impl House {
         let saved_plans = saved.get("plans").and_then(Value::as_object).cloned().unwrap_or_default();
         let (ask, asks) = channel();
         let desk = Desk(ask, signals.clone());
+        let checkpoint = state::Checkpoint::new(&folder);
         let held = |family: Family| {
             let chosen = saved["effects"].get(&family.id);
             Held::new(family, chosen)
@@ -298,6 +305,8 @@ impl House {
             keys_changed: true,
             shot: None,
             shots: 0,
+            health: Instant::now(),
+            checkpoint,
             error,
         };
         house.apply(engine)?;
@@ -337,7 +346,12 @@ impl House {
         }
         self.keep_lights(engine);
         self.screen.tick(now, &mut self.store);
+        let awake_before = self.awake.status();
         self.awake.tick(self.context(engine), now.ms, &mut self.store);
+        let awake_after = self.awake.status();
+        if awake_after != awake_before {
+            self.log.write("awake_transition", awake_after);
+        }
         engine.adjust = Adjust {
             paused: self.screen.lights_paused(now),
             brightness: engine.display().and_then(|d| self.screen.brightness(d)),
@@ -345,6 +359,16 @@ impl House {
         };
         if std::mem::take(&mut self.keys_changed) {
             self.signals.want_shortcuts(self.screen.shortcuts());
+        }
+        let health_due = now.at.saturating_duration_since(self.health) >= state::HEALTH;
+        if health_due || self.checkpoint.is_due(now.at) {
+            let status = self.status(engine, now);
+            let preview_encodes = engine.shot().map_or(0, |s| s.preview_stats().0);
+            self.checkpoint.maybe_write(&status, self.revision, preview_encodes, now.at, false, &self.log);
+            if health_due {
+                self.health = now.at;
+                self.log.write("health", status);
+            }
         }
         Some(if self.screen.is_moving() { MOVING } else { CALM })
     }
@@ -361,7 +385,11 @@ impl House {
             self.screen.displays_changed();
         }
         if signals.take_clock() {
+            let before = self.screen.error().map(str::to_owned);
             self.screen.clock_changed(&mut self.store);
+            if let Some(msg) = self.screen.error().filter(|m| before.as_deref() != Some(*m)) {
+                self.log.write("screen_event_error", json!({"source": "clock", "message": msg}));
+            }
         }
         if signals.take_devices() {
             for light in &mut self.lights {
@@ -376,8 +404,12 @@ impl House {
             self.screen.shortcut_error = (!names.is_empty()).then(|| format!("Another program has the shortcut for: {}", names.join(", ")));
         }
         for which in signals.take_pressed() {
+            let before = self.screen.error().map(str::to_owned);
             if self.screen.shortcut(which, now, &mut self.store) {
                 (self.show)();
+            }
+            if let Some(msg) = self.screen.error().filter(|m| before.as_deref() != Some(*m)) {
+                self.log.write("screen_event_error", json!({"source": "shortcut", "which": which, "message": msg}));
             }
         }
         if self.others.is_none_or(|at| now.at >= at) {
@@ -511,9 +543,10 @@ impl House {
         all["devices"] = json!(self.map.len());
         all["leds"] = json!(self.map.iter().map(map::count).sum::<usize>());
         all["online_devices"] = json!(self.map.iter().filter(|e| self.is_online(e)).count());
-        let (detecting, detection_percent) = self.rescan_status();
+        let (detecting, detection_percent, detection_status) = self.rescan_status();
         all["detecting"] = json!(detecting);
         all["detection_percent"] = json!(detection_percent);
+        all["detection_status"] = json!(detection_status);
         all["controller_error"] = json!(self.fault().unwrap_or_default());
         all
     }
@@ -599,6 +632,7 @@ impl House {
             effective.push(own.iter().map(|r| [r.0, r.1, r.2, r.3]).collect::<Vec<_>>());
             rest = others;
         }
+        let (preview_encodes, preview_encode_ms) = engine.shot().map_or((0, 0.0), |s| s.preview_stats());
         let all = json!({
             "revision": self.revision,
             "online": self.map.iter().map(|e| self.is_online(e)).collect::<Vec<_>>(),
@@ -615,6 +649,8 @@ impl House {
             "preview_png": "",
             "preview_generation": "",
             "preview_blur": blur.unwrap_or(-1.0),
+            "preview_encodes": preview_encodes,
+            "preview_encode_ms": preview_encode_ms,
             "preview_error": "",
             "test_mode": match engine.current_test() {
                 Test::None => "none",
@@ -744,10 +780,7 @@ impl House {
         };
         // asked for again and again, and nothing changes by it
         let looks = matches!(name, "snapshot" | "grid" | "keep_test") || name == "hardware" && request["effect"].is_null() && request["action"].is_null();
-        if !looks {
-            self.log.write("control_action", json!({"command": name, "action": request["action"], "target": request["target"]}));
-        }
-        match name {
+        let done = match name {
             "snapshot" => self.snapshot(request, engine, now),
             "grid" if request["columns"].is_null() => Ok(Answer::Ready(json!({"keyboard": self.has_shared()}))),
             "grid" => {
@@ -763,7 +796,15 @@ impl House {
                 self.keys_changed = true;
                 answer.map(Answer::Ready)
             }
-            "awake" => self.awake.command(request, now.ms, &mut self.store).map(Answer::Ready),
+            "awake" => {
+                let before = self.awake.status();
+                let answer = self.awake.command(request, now.ms, &mut self.store).map(Answer::Ready);
+                let after = self.awake.status();
+                if after != before {
+                    self.log.write("awake_transition", after);
+                }
+                answer
+            }
             "intensity" => self.set_intensity(request, engine).map(Answer::Ready),
             "recover" => {
                 self.signals.start_again();
@@ -816,7 +857,23 @@ impl House {
                 self.snapshot(&json!({}), engine, now)
             }
             _ => Err(refused("this command is not known")),
+        };
+        if !looks {
+            let mut data = json!({"command": name, "action": request["action"], "target": request["target"]});
+            if !request["device"].is_null() {
+                data["device"] = request["device"].clone();
+            }
+            if !request["value"].is_null() || (name == "intensity" && request["target"] == "night") {
+                data["value"] = request["value"].clone();
+            }
+            if matches!(name, "intensity" | "save") && done.is_ok() {
+                data["revision"] = json!(self.revision);
+            } else if !request["revision"].is_null() {
+                data["revision"] = request["revision"].clone();
+            }
+            self.log.write("control_action", data);
         }
+        done
     }
 
     /// Whether it ends because the other light program runs.
@@ -840,6 +897,9 @@ impl House {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.log.write("lights_released", json!({"hanging": all.iter().filter(|r| !r.has_ended()).count()}));
+        let now = Now { ms: clock::now(), at: Instant::now() };
+        let status = self.status(engine, now);
+        self.checkpoint.maybe_write(&status, self.revision, 0, now.at, true, &self.log);
     }
 }
 

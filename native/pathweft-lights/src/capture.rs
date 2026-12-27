@@ -70,6 +70,10 @@ pub trait Shot: Send + Sync {
     /// Other settings or another map for as many lights, used on the picture that is there.
     fn set(&self, settings: &Settings, regions: &[Region]) -> io::Result<()>;
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>>;
+    /// How many previews were encoded on this shot, and how long the last one took in ms.
+    fn preview_stats(&self) -> (u64, f64) {
+        (0, 0.0)
+    }
     /// AMB-35: see `Sampler::grid`.
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>>;
     /// Ends it without waiting.
@@ -93,11 +97,18 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type Made = Option<(Option<u64>, Arc<Preview>)>;
 
+#[derive(Default)]
+struct PreviewState {
+    made: Made,
+    encodes: u64,
+    encode_ms: f64,
+}
+
 /// The sampler and what it has found.
 struct Core {
     sampler: Mutex<Sampler>,
     look: Mutex<Look>,
-    preview: Mutex<Made>,
+    preview: Mutex<PreviewState>,
 }
 
 impl Core {
@@ -134,19 +145,27 @@ impl Core {
 
     /// Several pages that ask share one picture. It is packed after the sampler is free again.
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
-        let mut made = lock(&self.preview);
+        let mut state = lock(&self.preview);
         let mut sampler = lock(&self.sampler);
         let which = (blur.map(f64::to_bits), sampler.passes);
-        if let Some((blur, preview)) = made.as_ref() {
+        if let Some((blur, preview)) = state.made.as_ref() {
             if (*blur, preview.number) == which {
                 return Ok(Some(preview.clone()));
             }
         }
         let Some(picture) = sampler.preview(blur)? else { return Ok(None) };
         drop(sampler);
+        let began = Instant::now();
         let preview = Arc::new(Preview { number: which.1, png: png(&picture)? });
-        *made = Some((which.0, preview.clone()));
+        state.encodes += 1;
+        state.encode_ms = began.elapsed().as_secs_f64() * 1000.0;
+        state.made = Some((which.0, preview.clone()));
         Ok(Some(preview))
+    }
+
+    fn preview_stats(&self) -> (u64, f64) {
+        let state = lock(&self.preview);
+        (state.encodes, state.encode_ms)
     }
 }
 
@@ -196,6 +215,9 @@ impl Shot for Still {
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
         self.0.preview(blur)
     }
+    fn preview_stats(&self) -> (u64, f64) {
+        self.0.preview_stats()
+    }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         lock(&self.0.sampler).grid(columns, rows)
     }
@@ -232,32 +254,43 @@ impl Shot for Live {
     fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
         self.core.preview(blur)
     }
+    fn preview_stats(&self) -> (u64, f64) {
+        self.core.preview_stats()
+    }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         lock(&self.core.sampler).grid(columns, rows)
     }
     fn retire(self: Arc<Self>) {
-        self.wanted.store(false, Ordering::Relaxed);
         let (log, number) = (self.log.clone(), self.number);
+        log.write("capture_stop_begin", json!({"generation": number}));
+        self.wanted.store(false, Ordering::Relaxed);
         aside(move || {
             self.end();
             drop(self);
         });
         log.write("capture_release", json!({"generation": number, "pending": ending()}));
+        log.write("capture_stop_complete", json!({"generation": number}));
     }
 }
 
 impl Live {
     fn end(&self) {
         let Some(s) = lock(&self.stream).take() else { return };
-        let step = |name: &str, done: windows::core::Result<()>| {
-            let error = done.err().map(|e| e.code().0);
-            self.log.write("capture_release_step", json!({"generation": self.number, "operation": name, "hresult": error}));
+        let step = |name: &str, run: &mut dyn FnMut() -> windows::core::Result<()>| {
+            self.log.write("capture_release_begin", json!({"generation": self.number, "operation": name}));
+            match run() {
+                Ok(()) => self.log.write("capture_release_complete", json!({"generation": self.number, "operation": name})),
+                Err(e) => self.log.write("capture_release_error", json!({"generation": self.number, "operation": name, "hresult": e.code().0})),
+            }
         };
-        step("unsubscribe", s.pool.RemoveFrameArrived(s.arrived).and(s.item.RemoveClosed(s.closed)));
-        step("session_close", s.session.Close());
-        step("pool_close", s.pool.Close());
-        drop(s);
-        step("released", Ok(()));
+        step("unsubscribe", &mut || s.pool.RemoveFrameArrived(s.arrived).and(s.item.RemoveClosed(s.closed)));
+        step("session_close", &mut || s.session.Close());
+        step("pool_close", &mut || s.pool.Close());
+        let mut s = Some(s);
+        step("references_release", &mut || {
+            s = None;
+            Ok(())
+        });
     }
 }
 
@@ -317,9 +350,10 @@ impl Receiver {
         };
         frame.Close()?;
         if !same && new.Width > 0 && new.Height > 0 {
+            self.log.write("capture_resize_begin", json!({"generation": self.number, "width": new.Width, "height": new.Height}));
             pool.Recreate(&shared(&sampler.device)?, FORMAT, 2, new)?;
             *size = new;
-            self.log.write("capture_resize", json!({"generation": self.number, "width": new.Width, "height": new.Height}));
+            self.log.write("capture_resize_complete", json!({"generation": self.number, "width": new.Width, "height": new.Height}));
         }
         done
     }
@@ -327,14 +361,20 @@ impl Receiver {
 
 impl Camera for Real {
     fn live(&mut self, window: isize, at: Rect, display: Rect, regions: &[Region], settings: &Settings, number: u64) -> io::Result<Arc<dyn Shot>> {
+        self.log.write("gpu_create_begin", json!({"generation": number}));
         let sampler = Sampler::new(Card::Real, at, display, regions, settings)?;
+        self.log.write("gpu_create_complete", json!({"generation": number}));
         let device = shared(&sampler.device)?;
+        self.log.write("capture_item_create_begin", json!({"generation": number}));
         let maker = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         // SAFETY: a window that is gone is refused
         let item: GraphicsCaptureItem = unsafe { maker.CreateForWindow(HWND(window as *mut _))? };
         let size = item.Size()?;
+        self.log.write("capture_item_create_complete", json!({"generation": number}));
+        self.log.write("capture_pool_create_begin", json!({"generation": number}));
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
+        self.log.write("capture_pool_create_complete", json!({"generation": number}));
         let (core, wanted) = (Arc::new(Core::new(sampler)), Arc::new(AtomicBool::new(true)));
         let live = |stream| Arc::new(Live { core: core.clone(), wanted: wanted.clone(), stream: Mutex::new(Some(stream)), log: self.log.clone(), number });
         let (seen, log) = (core.clone(), self.log.clone());
@@ -349,13 +389,17 @@ impl Camera for Real {
             Ok(())
         }))?;
         let live = live(Stream { item, pool, session: session.clone(), arrived, closed });
+        self.log.write("capture_start_begin", json!({"generation": number}));
         let started = session.SetIsCursorCaptureEnabled(false).and_then(|()| {
             // older Windows, or not allowed: there is a border then
             let _ = session.SetIsBorderRequired(false);
             session.StartCapture()
         });
         match started {
-            Ok(()) => Ok(live),
+            Ok(()) => {
+                self.log.write("capture_start_complete", json!({"generation": number}));
+                Ok(live)
+            }
             Err(e) => {
                 live.retire();
                 Err(e.into())

@@ -79,13 +79,19 @@ fn class(window: HWND) -> String {
     text(&name)
 }
 
+fn pid(window: HWND) -> u32 {
+    let mut id = 0;
+    // SAFETY: plain query
+    unsafe { GetWindowThreadProcessId(window, &mut id) };
+    id
+}
+
 fn program(window: HWND) -> String {
     let mut path = vec![0u16; 1024];
     let mut length = path.len() as u32;
+    let id = pid(window);
     // SAFETY: the process handle is closed here; the length is that of the buffer
     let fine = unsafe {
-        let mut id = 0;
-        GetWindowThreadProcessId(window, &mut id);
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
         if process.is_null() {
             return String::new();
@@ -190,6 +196,7 @@ fn seen(window: HWND) -> Option<Window> {
     };
     Some(Window {
         handle: window as isize,
+        pid: pid(window),
         class: class(window),
         program: program(window),
         bounds,
@@ -232,7 +239,7 @@ impl Eyes for Real {
             }
         });
         let host = |root: HWND| {
-            let mut host = Host { handle: root as isize, bounds: bounds(root)?, ..Host::default() };
+            let mut host = Host { handle: root as isize, pid: pid(root), class: class(root), program: program(root), bounds: bounds(root)?, ..Host::default() };
             windows_of(Some(root), |w| {
                 if !is_shown(w) {
                     return;

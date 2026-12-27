@@ -239,6 +239,10 @@ impl Screen {
         self.saved.managed
     }
 
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
     pub fn lights_paused(&self, now: Now) -> bool {
         self.saved.lights.is_active(now.ms)
     }

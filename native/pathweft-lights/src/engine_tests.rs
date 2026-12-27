@@ -62,12 +62,16 @@ pub(crate) struct FakeShot {
     look: Mutex<Look>,
     retired: AtomicBool,
     sets: Mutex<usize>,
+    previews: Mutex<(u64, f64)>,
 }
 
 impl FakeShot {
     pub(crate) fn give(&self, colour: Rgb, lights: usize) {
         let mut look = self.look.lock().unwrap();
+        let now = Instant::now();
         look.frames += 1;
+        look.first = look.first.or(Some(now));
+        look.last = Some(now);
         look.colours = vec![colour; lights].into();
     }
 }
@@ -82,7 +86,16 @@ impl Shot for FakeShot {
     }
     fn preview(&self, _: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
         let number = self.look().frames;
-        Ok((number > 0).then(|| Arc::new(Preview { number, png: b"picture".to_vec() })))
+        if number == 0 {
+            return Ok(None);
+        }
+        let mut stats = self.previews.lock().unwrap();
+        stats.0 += 1;
+        stats.1 = 1.25;
+        Ok(Some(Arc::new(Preview { number, png: b"picture".to_vec() })))
+    }
+    fn preview_stats(&self) -> (u64, f64) {
+        *self.previews.lock().unwrap()
     }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         let first = self.look().colours.first().copied();
@@ -172,7 +185,7 @@ pub(crate) fn app(handle: isize, program: &str) -> Window {
 }
 
 pub(crate) fn moving_wallpaper() -> Vec<Host> {
-    vec![Host { handle: 7, bounds: MAIN, inside: vec![("wallpaper64.exe".into(), MAIN)], icons: false }]
+    vec![Host { handle: 7, bounds: MAIN, inside: vec![("wallpaper64.exe".into(), MAIN)], icons: false, ..Host::default() }]
 }
 
 impl Bench {
