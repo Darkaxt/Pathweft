@@ -13,9 +13,16 @@ static class DesktopLaunch
     static readonly TimeSpan ResultChannelStart=TimeSpan.FromMinutes(2);
     [UnmanagedFunctionPointer(CallingConvention.StdCall,CharSet=CharSet.Unicode)]
     delegate int Launch([MarshalAs(UnmanagedType.LPWStr)]string file,[MarshalAs(UnmanagedType.LPWStr)]string arguments,[MarshalAs(UnmanagedType.LPWStr)]string directory,int show);
+    /// UPDATE-06: Pathweft's own copy, or the integration module's (the same file) where an update that stopped half way took it.
+    internal static IntPtr LoadShellLibrary()=>NativeLibrary.Load(ShellLibraryIn(AppContext.BaseDirectory));
+    internal static string ShellLibraryIn(string folder)
+    {
+        string own=Path.Combine(folder,"PathweftShell-x64.dll"),module=Path.Combine(folder,"services","integration","PathweftShell-x64.dll");
+        return !File.Exists(own)&&File.Exists(module)?module:own;
+    }
     internal static void Start(string arguments,int show=1)
     {
-        var library=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"PathweftShell-x64.dll"));
+        var library=LoadShellLibrary();
         try{Marshal.ThrowExceptionForHR(Marshal.GetDelegateForFunctionPointer<Launch>(NativeLibrary.GetExport(library,"PathweftLaunchDesktop"))(Environment.ProcessPath,arguments,AppContext.BaseDirectory,show));}
         finally{NativeLibrary.Free(library);}
     }

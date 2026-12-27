@@ -120,10 +120,18 @@ internal sealed partial class DownloadsClient
         if (!await IsAliveAsync(cancel)) await StartAsync(cancel);
     }
 
+    // UPDATE-06: setup takes the service's program away while it replaces it (SetupMutex in Pathweft.iss)
+    internal static Func<bool> SetupRunning = () =>
+    {
+        try { if (!Mutex.TryOpenExisting(@"Global\PathweftSetup", out var setup)) return false; setup.Dispose(); return true; }
+        catch (UnauthorizedAccessException) { return true; } // setup runs as administrator
+        catch (IOException) { return false; }
+    };
+
     internal async Task<bool> StartAsync(CancellationToken cancel = default)
     {
         string exe = ExecutablePath();
-        if (!File.Exists(exe)) { LastError = "Downloads service executable not found."; return false; }
+        if (!File.Exists(exe)) { LastError = SetupRunning() ? "Pathweft is being updated; downloads go on when that is done. Try again in a minute." : "Downloads service executable not found."; return false; }
         Directory.CreateDirectory(DownloadsDir);
         if (await IsAliveAsync(cancel)) return true;
         var psi = new ProcessStartInfo(exe)

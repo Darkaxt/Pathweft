@@ -46,7 +46,7 @@ Pushing `native/pathweft-downloads/hosts` to main is a deployment by itself: ins
 | Preview code | the appearance-preview scenario; `existing` does not cover it |
 | Index code | the indexed-sizes, index-service and content-index scenarios |
 | A new Windows build | `maxBuild` in `MaintenanceGuidance.json`; above it every row says "Not assessed" |
-| The installer | `scripts/Invoke-UpdateProgressChecks.ps1` with a new run root; Inno's `{ }` comments end at the first `}` |
+| The installer | `scripts/Invoke-UpdateProgressChecks.ps1` with a new run root and two different builds of the downloads service (`-DownloadsService` this release's, `-PreviousDownloadsService` an earlier one); Inno's `{ }` comments end at the first `}` |
 
 ## Scenarios
 

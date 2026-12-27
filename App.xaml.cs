@@ -63,7 +63,9 @@ static partial class Program
         if(args.Contains("--desktop-launch"))
         {
             try{Environment.ExitCode=DesktopLaunch.FromSetup(args.Contains("--resume-agent"),args.Contains("--set-default"),args.Contains("--full-update"));}
-            catch(Exception error)when(error is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException){Environment.ExitCode=1;}
+            // TypeLoadException: the shell library or its function is missing (DllNotFoundException, EntryPointNotFoundException);
+            // setup then shows its own failure window, instead of nothing after a crash here
+            catch(Exception error)when(error is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or TypeLoadException or BadImageFormatException){Environment.ExitCode=1;}
             return;
         }
         if(args.FirstOrDefault(a=>a.StartsWith("--desktop-result=")) is { } desktopResult)
