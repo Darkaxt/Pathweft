@@ -28,7 +28,10 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::Path,
     ptr::null,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{

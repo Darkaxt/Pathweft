@@ -174,7 +174,7 @@ fn a_light_pathweft_drives_too_is_waited_for() {
     assert_eq!(grid(&mut b), false);
     // it can be found all the same: asked for again, white, and given back
     let (starts, claims) = (b.heard("mouse start"), b.claims.load(SeqCst));
-    b.ask(json!({"command": "identify", "device": "mouse"})).unwrap();
+    b.ask(json!({"command": "identify", "device": "mouse", "except": []})).unwrap();
     (0..3).for_each(|_| b.step());
     assert!(b.claims.load(SeqCst) > claims && grid(&mut b) == true && b.heard("mouse start") == starts);
     b.ask(json!({"command": "keyboard_free"})).unwrap();

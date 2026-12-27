@@ -93,7 +93,7 @@ fn everything_is_taken_over_with_our_names_and_the_old_files_stay() {
     let screen = store.get("screen").unwrap();
     assert_eq!((&screen["managed"], &screen["temperature_offset"], &screen["settings"]["NightConfiguration"]["Temperature"]), (&json!(true), &json!(100.0), &json!(3400)));
     assert!(screen["settings"].get("IsAutoUpdateEnabled").is_none() && screen["settings"].get("DayConfiguration").is_some());
-    assert_eq!(store.get("awake").unwrap(), &json!({"mode": "off", "keep_screen_on": true, "until_ms": 0, "intervals": [{"label": "An hour", "seconds": 3600}]}));
+    assert_eq!(store.get("awake").unwrap(), &json!({"mode": "off", "keep_screen_on": true, "until_ms": 0, "imported": true, "intervals": [{"label": "An hour", "seconds": 3600}]}));
 
     assert!(keys::load(&to.join("keys.bin")).unwrap()["nanoleaf-1"] == Key::new("secretkey").unwrap());
     assert!(!fs::read_to_string(to.join("lights.json")).unwrap().contains("secretkey"));

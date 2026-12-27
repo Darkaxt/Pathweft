@@ -209,13 +209,14 @@ fn identify_works_for_non_following_light_that_is_left_alone() {
     let lamp = lights.as_array().unwrap().iter().find(|l| l["id"] == "lamp").unwrap();
     assert_eq!((&lamp["can_identify"], &lamp["leds"], &lamp["info"]["maker"], &lamp["info"]["serial"]), (&json!(true), &json!(4), &json!("Acme"), &json!("SN-42")));
     // identify single non-following light with no chosen effect
-    b.ask(json!({"command": "identify", "device": "lamp"})).unwrap();
+    assert!(b.ask(json!({"command": "identify", "device": "lamp"})).is_err(), "nobody says that Pathweft's own effect does not have it");
+    b.ask(json!({"command": "identify", "device": "lamp", "except": []})).unwrap();
     b.until("flashes white", |b| b.heard("lamp 255,255,255") >= 1);
     b.ask(json!({"command": "stop_test"})).unwrap();
     b.until("returns via release", |b| b.heard("lamp release") >= 2);
     assert!(played.lock().unwrap().is_empty(), "left alone, never calls play");
     // identify_all includes non-following lights too
-    b.ask(json!({"command": "identify_all"})).unwrap();
+    b.ask(json!({"command": "identify_all", "except": []})).unwrap();
     b.until("flashes white on identify_all", |b| b.heard("lamp 255,255,255") >= 2);
     b.ask(json!({"command": "stop_test"})).unwrap();
     b.until("released after identify_all", |b| b.heard("lamp release") >= 3);

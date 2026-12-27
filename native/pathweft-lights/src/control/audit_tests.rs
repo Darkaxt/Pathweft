@@ -354,7 +354,7 @@ fn a_page_keeps_and_stops_only_its_own_test() {
 #[test]
 fn a_test_without_a_page_ends_with_its_connection_and_no_other() {
     let mut b = Bench::joined("audit-connection");
-    let mut from = |b: &mut Bench, client: u64, command: &str| b.ask(json!({"command": command, "client": client})).unwrap();
+    let from = |b: &mut Bench, client: u64, command: &str| b.ask(json!({"command": command, "client": client})).unwrap();
     from(&mut b, 1, "calibrate");
     let end = Instant::now() + FORGOTTEN + Duration::from_millis(300);
     while Instant::now() < end {
@@ -414,7 +414,7 @@ fn lights_that_are_switched_off_can_still_be_found() {
     b.until("white all the same", |b| b.heard("ring 255,255,255") == 1);
     b.ask(json!({"command": "stop_test"})).unwrap();
     b.until("dark again", |b| b.heard("ring 0,0,0") == 2);
-    b.ask(json!({"command": "pause", "target": "lighting", "mode": "indefinite"})).unwrap();
+    b.ask(json!({"command": "pause_output"})).unwrap();
     b.go_on();
     b.ask(json!({"command": "identify_all"})).unwrap();
     b.go_on();
@@ -424,6 +424,7 @@ fn lights_that_are_switched_off_can_still_be_found() {
 #[test]
 fn looking_anew_searches_lights_that_do_not_follow_too() {
     let (mut b, there, _) = left_alone("audit-recover", false);
+    b.house.lights.retain(|l| l.family.id != "strip"); // that one is always away
     assert_eq!(b.ask(json!({"command": "recover"})).unwrap()["rescan"], false);
     there.store(false, SeqCst);
     b.signals.devices_changed();

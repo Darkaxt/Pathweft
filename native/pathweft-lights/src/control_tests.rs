@@ -332,12 +332,12 @@ fn a_dark_display_does_not_let_the_pc_sleep_but_a_locked_pc_does() {
 #[test]
 fn tests_end_with_the_page_that_began_them() {
     let mut b = Bench::joined("control-tests");
-    let first = b.ask(json!({"command": "calibrate"})).unwrap()["test"].clone();
+    let first = b.ask(json!({"command": "calibrate", "numbered": true})).unwrap()["test"].clone();
     b.step();
     assert_eq!(b.see()["test_mode"], "calibration");
     // only its own page keeps it going, not another one that asks for something
     for (request, then) in [(json!({"command": "keep_test", "test": first}), "calibration"), (json!({"command": "snapshot"}), "none")] {
-        b.house.kept = Instant::now().checked_sub(FORGOTTEN);
+        b.house.keeper = Keeper::Page(Instant::now().checked_sub(FORGOTTEN).unwrap());
         b.desk.0.send(Ask { request, join: None, reply: sync_channel(1).0 }).unwrap();
         b.step();
         assert_eq!(b.see()["test_mode"], then);
