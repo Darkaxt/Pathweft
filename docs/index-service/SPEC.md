@@ -486,6 +486,13 @@ three formats store a checksum and a time for nearly every file.
   and modified time the archive file had when it was listed (absent if it changed
   while being read), so a client can tell that it was replaced.
 - A local time is converted with this PC's time zone for `dm:` and sorting.
+- Hits with equal sort values, whatever the sort: files and folders come before
+  archive entries. Entries come in the order in which their archives were first
+  found, and within an archive in the order of its listing, a folder it only
+  implies just before the first entry that needs it. All entries are equal when
+  sorted by creation time, which archives do not have. Descending is the exact
+  reverse. (Before 1.1.290 the same held after each start of the service, but
+  archives listed since then came in the places of others or last.)
 - An entry is returned only if the caller may read the archive (IDX-18);
   otherwise it is dropped, not flagged. Entries never count in folder sizes.
 - *Accept:* unit tests per term and for visibility. Measured on real
@@ -509,9 +516,12 @@ three formats store a checksum and a time for nearly every file.
   it was listed. It is verified before the part is used, also before the names
   rule a listing out. A missing, foreign or damaged image is replaced by the
   packed entries, never by a missing result, and made again. An archive whose
-  packed entries or hit details are missing or damaged is listed again.
-- Images hold local times as the archive has them; they are converted when read,
-  so a changed time zone applies at once.
+  packed entries or hit details are missing, damaged or not those of its image is
+  listed again.
+- Images are made one listing at a time: only one is held unpacked for it.
+- Images hold local times as the archive has them; they are converted when read.
+  A changed time zone applies from the next search on, which waits for those
+  still running, so that each search uses one zone.
 - One search sees one state of the listings: its total, page, details, sums and
   stamp agree, also while listings change.
 - A search limited to a folder or an archive keeps the listings it reads in the
@@ -530,7 +540,9 @@ three formats store a checksum and a time for nearly every file.
 - A branch is a folder with what is below it, or an archive's listing. A branch
   is loaded into memory when a query is limited to it or keeps reading it, and
   stays pinned until nobody has queried it for a set time. The cache has a total
-  size limit; past it, the branch unused the longest goes first, but none that a
+  size limit (64 MiB). That is a limit of what is kept between searches, not of
+  the memory of the service: a running search also holds the listings it is
+  reading. Past the limit, the branch unused the longest goes first, but none that a
   search is using. A branch larger than the limit is read from disk, not loaded,
   and drops nothing from the cache; its size is known before it is read.
 - Besides the cache, memory holds changes not written yet and small fixed

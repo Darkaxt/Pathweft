@@ -17,7 +17,7 @@ mod archives;
 mod dates;
 
 use archives::{archive_page, find_sums, uses_sums};
-pub use archives::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, ArchiveView, ImageAt, ARCHIVE_SLOT};
+pub use archives::{entry, ArchiveDetail, ArchiveInfo, ArchiveReader, ArchiveSource, ArchiveView, ImageAt, Wanted, ARCHIVE_SLOT};
 use dates::{local_midnight, local_today, parse_date};
 pub use dates::{civil_from_days, days_from_civil, local_to_utc};
 

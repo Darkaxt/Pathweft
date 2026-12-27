@@ -73,10 +73,20 @@ pub struct ArchiveInfo {
     pub read: Option<Stamp>,
 }
 
+/// An entry whose details are wanted, as the search found it.
+#[derive(Debug, Clone, Copy)]
+pub struct Wanted<'a> {
+    pub archive: i64,
+    /// Its number in the listing.
+    pub entry: u32,
+    /// Its path in the archive.
+    pub path: &'a str,
+    pub crc: Option<u32>,
+}
+
 /// What an archive stores for one entry.
 #[derive(Debug, Clone, Default)]
 pub struct ArchiveDetail {
-    pub path: String,
     pub stored: String,
     pub sum: Option<ArchiveSum>,
 }
@@ -84,8 +94,9 @@ pub struct ArchiveDetail {
 /// Where listings come from. From the making of a view until its last use the
 /// listings, their stamps, details and checksums stay as they are.
 pub trait ArchiveSource: Sync {
-    /// Details of entries given as (archive id, entry number).
-    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>>;
+    /// Details of entries; none for one that is stored as another entry than
+    /// the search found, which the source then sees to.
+    fn details(&self, wanted: &[Wanted]) -> Vec<Option<ArchiveDetail>>;
     /// Entries with this BLAKE2sp checksum, as (archive id, entry number).
     fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String>;
     /// Whether listings of this many bytes together fit in the cache.
@@ -343,7 +354,8 @@ impl Exec<'_> {
 
 /// Fills in the hits of `page` that are archive entries.
 pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &mut [Option<Hit>]) -> Result<(), String> {
-    let mut wanted: Vec<(usize, (i64, u32))> = Vec::new();
+    // Per hit: archive, entry number, where its path in the archive starts, CRC32.
+    let mut found: Vec<(usize, i64, u32, usize, Option<u32>)> = Vec::new();
     let mut by: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, t) in page.iter().enumerate().filter(|(_, t)| t.slot as usize == ARCHIVE_SLOT) {
         by.entry(t.at).or_default().push(i);
@@ -377,7 +389,8 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
                     }
                     if rec.attrs & entry::IMPLIED == 0 {
                         about["index"] = (rec.ctime as u32).into();
-                        wanted.push((i, (a.id, rec.ctime as u32)));
+                        let crc = (rec.attrs & entry::CRC != 0).then_some((rec.ctime >> 32) as u32);
+                        found.push((i, a.id, rec.ctime as u32, a.path.len() + 1, crc));
                     }
                     hits[i] = Some(Hit {
                         visible: true,
@@ -395,15 +408,14 @@ pub(super) fn archive_page(page: &[&Top], v: &ArchiveView, node: &Node, hits: &m
         }
         Ok(())
     })?;
-    let keys: Vec<(i64, u32)> = wanted.iter().map(|w| w.1).collect();
-    for ((i, _), d) in wanted.into_iter().zip(v.source.details(&keys)) {
-        let (Some(Hit { path, archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
-        // Only when it is the same entry: the details are stored apart.
-        if about["path"].as_str().is_some_and(|a| path.len() == a.len() + 1 + d.path.len() && path.ends_with(&d.path)) {
-            about["stored"] = d.stored.into();
-            if let Some(s) = d.sum {
-                about["sum"] = serde_json::json!({"algo": s.algo, "value": s.value});
-            }
+    let path = |i: usize, from: usize| hits[i].as_ref().and_then(|h| h.path.get(from..)).unwrap_or_default();
+    let wanted: Vec<Wanted> = found.iter().map(|&(i, archive, entry, from, crc)| Wanted { archive, entry, path: path(i, from), crc }).collect();
+    let details = v.source.details(&wanted);
+    for ((i, ..), d) in found.into_iter().zip(details) {
+        let (Some(Hit { archive: Some(about), .. }), Some(d)) = (&mut hits[i], d) else { continue };
+        about["stored"] = d.stored.into();
+        if let Some(s) = d.sum {
+            about["sum"] = serde_json::json!({"algo": s.algo, "value": s.value});
         }
     }
     Ok(())

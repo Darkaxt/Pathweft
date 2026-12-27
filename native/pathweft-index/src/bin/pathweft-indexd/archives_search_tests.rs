@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::archives::memory::{build, Cache};
-use pathweft_index::query::{ArchiveDetail, ArchiveReader, ArchiveSource};
+use pathweft_index::query::{ArchiveDetail, ArchiveReader, ArchiveSource, Wanted};
 use pathweft_index::store::image;
 use std::sync::atomic::AtomicU32;
 
@@ -89,7 +89,7 @@ struct During<'a> {
 }
 
 impl ArchiveSource for During<'_> {
-    fn details(&self, wanted: &[(i64, u32)]) -> Vec<Option<ArchiveDetail>> {
+    fn details(&self, wanted: &[Wanted]) -> Vec<Option<ArchiveDetail>> {
         if self.at_details {
             (self.act)();
         }
@@ -414,4 +414,187 @@ fn a_branch_larger_than_the_cache_leaves_it_alone() {
     assert_eq!(cached(&a), [D]);
     assert_eq!(only(&a, &sr, r"Q:\Docs\ report").len(), 40);
     assert_eq!(cached(&a), [D]);
+}
+
+/// Issue 592: preparing writes and lets go of each listing before it unpacks
+/// the next, and keeps what is made when it is stopped.
+#[test]
+fn listings_are_prepared_one_at_a_time() {
+    let (a, sr) = ready();
+    let l = lease(&a, 1);
+    [A, B, D].into_iter().zip([100, 50, 10]).for_each(|(p, size)| _ = list(&a, &l[p], size, sample()));
+    lock(&a.conn).execute_batch("UPDATE archives SET image_at = 0;").unwrap();
+    let written = Mutex::new(Vec::new());
+    a.make_images(|| {
+        let mut w = lock(&written);
+        w.push(a.images.len());
+        w.len() == 3
+    })
+    .unwrap();
+    let w = lock(&written).clone();
+    assert!(w.len() == 3 && w[0] < w[1] && w[1] < w[2], "{w:?}");
+    assert_eq!(images(&a), 2, "made before the stop");
+    a.make_images(|| false).unwrap();
+    assert!(images(&a) == 3 && all_images_whole(&a));
+    assert_eq!(only(&a, &sr, "report").len(), 3);
+}
+
+/// Issue 593: the file of the images could not be made at the start; once it
+/// can, the images are made without a restart.
+#[test]
+fn a_missing_image_file_is_made_later() {
+    let (dir, a, sr) = on_disk("later");
+    let number = lock(&a.conn).query_row("SELECT value FROM meta WHERE key = 'images'", [], |r| r.get::<_, i64>(0)).unwrap();
+    drop(a);
+    let file = |n| dir.join(format!("images-{n}.bin"));
+    std::fs::remove_file(file(number)).unwrap();
+    // A folder in its place.
+    std::fs::create_dir(file(number + 1)).unwrap();
+    let a = open_dir(&dir, false).unwrap();
+    reconcile(&a, &sr);
+    let l = lease(&a, 1);
+    [A, B, D].into_iter().zip([100, 50, 10]).for_each(|(p, size)| _ = list(&a, &l[p], size, sample()));
+    assert!(a.make_images(|| false).is_err());
+    assert_eq!((images(&a), only(&a, &sr, "report").len()), (0, 3), "from the packed entries");
+    std::fs::remove_dir(file(number + 1)).unwrap();
+    a.make_images(|| false).unwrap();
+    assert!(images(&a) == 3 && all_images_whole(&a));
+    let want = only(&a, &sr, "");
+    drop(a);
+    let a = open_dir(&dir, false).unwrap();
+    reconcile(&a, &sr);
+    assert!(images(&a) == 3 && all_images_whole(&a), "also after a restart");
+    assert_eq!(only(&a, &sr, ""), want);
+    drop(a);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Issue 510: a row that can be read but holds something else than the image,
+/// or cannot even be taken for a row, gets the archive listed again.
+#[test]
+fn rows_that_disagree_with_the_image_are_damage() {
+    let entry = |name: &str, crc: &str| ArchiveEntry { sum: sum("crc32", crc), ..plain(name, 1) };
+    let packed = |e: ArchiveEntry| entries::pack(&[entries::check(e, 0).unwrap()]);
+    let damages: [(&str, rusqlite::types::Value); 4] = [
+        ("another path", packed(entry("rexort.txt", "00000001")).into()),
+        ("another checksum", packed(entry("report.txt", "00000002")).into()),
+        ("no checksum", packed(plain("report.txt", 1)).into()),
+        ("not packed entries at all", "text".to_string().into()),
+    ];
+    for (what, data) in damages {
+        let (a, sr) = ready();
+        let l = lease(&a, 1);
+        list(&a, &l[A], 100, vec![entry("report.txt", "00000001")]);
+        list(&a, &l[B], 50, vec![entry("report.txt", "00000003")]);
+        lock(&a.conn).execute("UPDATE rows SET data = ?2 WHERE archive = ?1", params![l[A].0, data]).unwrap();
+        let h = hits_as(&a, &sr, "report", ArchiveMode::Only, &ME).unwrap();
+        let stored: Vec<_> = h.iter().map(|h| h.archive.as_ref().unwrap().get("stored").cloned()).collect();
+        assert_eq!(stored, [None, Some(json!("report.txt"))], "{what}");
+        assert_eq!(lock(&a.damaged).iter().copied().collect::<Vec<_>>(), [l[A].0], "{what}");
+        a.repair().unwrap();
+        assert_eq!(info(&a, A)["state"], json!("pending"), "{what}");
+    }
+}
+
+/// An image keeps 64 KB of a name; that is not damage.
+#[test]
+fn very_long_names_are_not_damage() {
+    let (a, sr) = ready();
+    let long = format!("report-{}", "\u{4e00}".repeat(30_000));
+    list(&a, &lease(&a, 1)[A], 100, vec![plain(&long, 1), plain(&format!("{long}\\below.txt"), 1)]);
+    let mut h = hits_as(&a, &sr, "report- | below", ArchiveMode::Only, &ME).unwrap();
+    h.retain(|h| !h.folder); // one is implied
+    assert!(h.len() == 2 && h.iter().all(|h| h.archive.as_ref().unwrap()["stored"].as_str().unwrap().starts_with(&long)));
+    assert!(lock(&a.damaged).is_empty());
+}
+
+/// Does something while a search has its reader, once.
+struct Within<'a>(&'a ArchiveStore, AtomicU32, &'a (dyn Fn() + Sync));
+
+impl ArchiveSource for Within<'_> {
+    fn details(&self, wanted: &[Wanted]) -> Vec<Option<ArchiveDetail>> {
+        self.0.details(wanted)
+    }
+    fn blake2sp(&self, value: &str) -> Result<Vec<(i64, u32)>, String> {
+        self.0.blake2sp(value)
+    }
+    fn fits(&self, bytes: u64) -> bool {
+        self.0.fits(bytes)
+    }
+    fn read(&self, keep: bool, work: &mut dyn FnMut(&mut dyn ArchiveReader) -> Result<(), String>) -> Result<(), String> {
+        self.0.read(keep, &mut |reader| {
+            if self.1.fetch_add(1, Ordering::Relaxed) == 0 {
+                (self.2)();
+            }
+            work(reader)
+        })
+    }
+}
+
+/// Issue 522: a search that began before the time zone changed leaves nothing
+/// of the old zone in the cache.
+#[test]
+fn a_running_search_keeps_no_times_of_the_old_zone() {
+    const HOUR: u64 = 3600 * 10_000_000;
+    let (a, sr) = ready();
+    let a = &a;
+    list(a, &lease(a, 1)[A], 100, vec![ArchiveEntry { modified: T0, zone: Some("local".into()), ..plain("local.txt", 1) }]);
+    *lock(&a.zone) = Zone { key: || [1; 43], utc: |t| t + 5 * HOUR };
+    let branch = r"Q:\Docs\ ext:txt";
+    std::thread::scope(|scope| {
+        let (done, end) = std::sync::mpsc::channel();
+        let end = Mutex::new(end);
+        let act = || {
+            let done = done.clone();
+            scope.spawn(move || {
+                *lock(&a.zone) = Zone { key: || [2; 43], utc: |t| t - 9 * HOUR };
+                drop(a.searchable().unwrap()); // another search begins
+                let _ = done.send(());
+            });
+            // Enough for it, unless it waits for this search.
+            let _ = lock(&end).recv_timeout(Duration::from_millis(400));
+        };
+        let mem = a.searchable().unwrap();
+        let source = Within(a, AtomicU32::new(0), &act);
+        let Outcome::Done(view) = mem.view(std::slice::from_ref(&sr), &ME, &source) else { panic!() };
+        let Outcome::Done(r) = query_with(std::slice::from_ref(&sr), &query(branch), &ME, None, Some(&view)).unwrap() else { panic!() };
+        assert_eq!(r.hits.iter().map(|h| h.modified).collect::<Vec<_>>(), [T0 + 5 * HOUR], "all of one zone");
+    });
+    let later = hits_as(a, &sr, branch, ArchiveMode::Only, &ME).unwrap();
+    assert_eq!(later[0].modified, T0 - 9 * HOUR);
+}
+
+/// Issue 595: hits with equal sort values come by when their archive was first
+/// found, then as in the archive; descending is the exact reverse. Neither a
+/// new listing nor a restart changes that.
+#[test]
+fn equal_hits_have_one_order() {
+    let (dir, a, sr) = on_disk("ties");
+    let files = || vec![plain("m.txt", 7), plain("c.txt", 7)];
+    // The later one is listed first.
+    let l = lease(&a, 1);
+    let mut both = [(l[A].0, A, 100), (l[D].0, D, 10)];
+    both.sort();
+    both.iter().rev().for_each(|&(_, p, size)| _ = list(&a, &l[p], size, files()));
+    let want: Vec<String> = both.iter().flat_map(|b| ["m.txt", "c.txt"].map(|n| format!(r"{}\{n}", b.1))).collect();
+    let check = |a: &ArchiveStore, what: &str| {
+        for (sort, descending) in [SortKey::Size, SortKey::Created, SortKey::Modified].into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            let mem = a.searchable().unwrap();
+            let Outcome::Done(view) = mem.view(std::slice::from_ref(&sr), &ME, a) else { panic!() };
+            let q = QueryRequest { sort, descending, ..query("ext:txt") };
+            let Outcome::Done(r) = query_with(std::slice::from_ref(&sr), &q, &ME, None, Some(&view)).unwrap() else { panic!() };
+            let mut got: Vec<String> = r.hits.into_iter().map(|h| h.path).collect();
+            if descending {
+                got.reverse();
+            }
+            assert_eq!(got, want, "{what}, descending {descending}");
+        }
+    };
+    check(&a, "listed in the other order");
+    drop(a);
+    let a = open_dir(&dir, false).unwrap();
+    reconcile(&a, &sr);
+    check(&a, "after a restart");
+    drop(a);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

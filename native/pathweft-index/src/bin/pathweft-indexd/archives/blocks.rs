@@ -23,7 +23,8 @@ const MAGIC: &[u8; 8] = b"PWimage3";
 const SMALL: u64 = if cfg!(test) { 4 << 10 } else { 16 << 20 };
 
 enum Kept {
-    /// It could not be opened: searches read the packed entries.
+    /// It could not be made: searches read the packed entries, and the next
+    /// image to be added tries again.
     None,
     File(File),
     /// For a database in memory (tests).
@@ -151,6 +152,11 @@ impl Blocks {
     /// Adds an image; it counts once the database says where it is.
     pub(super) fn add(&self, names: &[u8], entries: &[u8], key: u64) -> io::Result<ImageAt> {
         let mut now = lock(&self.now);
+        if let (Kept::None, Some(d)) = (&now.kept, &self.dir) {
+            // Nothing points into a file of this number (issue 593).
+            now.kept = Kept::File(create(d, now.number)?);
+            now.end = MAGIC.len() as u64;
+        }
         let at = now.end;
         let middle = at + names.len() as u64;
         match &mut now.kept {
