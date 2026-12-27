@@ -214,6 +214,17 @@ impl BtTorrentPostDownloadHandler {
         }
 
         let child = Arc::new(std::sync::RwLock::new(child_group));
+        // Pathweft DL-24: its files are listed while it waits for the choice.
+        if self.pause_requested {
+            let options = child.recover().options().clone();
+            crate::engine::bittorrent::download::command::prepare_group_metadata(
+                Arc::clone(&child),
+                torrent_data,
+                &options,
+                options.dir.as_deref(),
+                &[],
+            )?;
+        }
 
         debug!(
             parent_gid = parent_gid.value(),

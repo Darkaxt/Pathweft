@@ -4,6 +4,8 @@
 //! remove, complete, error, and halt. These methods mutate the download
 //! status and record timing information.
 
+use std::sync::Arc;
+
 use tracing::debug;
 
 use crate::engine::download_event_hooks::{DownloadEvent, DownloadEventHooks};
@@ -91,13 +93,29 @@ impl super::RequestGroup {
         Ok(())
     }
 
+    /// Pathweft DL-24: paused by `pause-metadata` with its files known, and not started since.
+    pub fn waits_for_choice(&self) -> bool {
+        self.options.pause_metadata
+            && self.status().is_paused()
+            && (self.bt_metadata_data.recover().is_some() || self.following_gid().is_some())
+    }
+
     /// Resume a paused download. Running commands remain Active; stopped groups
     /// transition to Waiting so the request group manager can schedule them.
     pub fn resume(&mut self) -> Result<()> {
+        // Pathweft DL-24: started once, it no longer waits for a choice of files.
+        let waited = self.waits_for_choice();
+        if waited {
+            Arc::make_mut(&mut self.options).pause_metadata = false;
+            if let Some(snapshot) = &mut self.option_snapshot {
+                snapshot.insert("pause-metadata".to_string(), "false".into());
+            }
+        }
         let mut status = self.status.recover_mut();
 
         if matches!(*status, DownloadStatus::Paused) {
-            *status = if self.num_commands() > 0 {
+            // What fetched the description may still be ending; the torrent itself starts from the queue.
+            *status = if self.num_commands() > 0 && !waited {
                 DownloadStatus::Active
             } else {
                 DownloadStatus::Waiting

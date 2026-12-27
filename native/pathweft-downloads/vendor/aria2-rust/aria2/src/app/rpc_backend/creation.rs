@@ -111,6 +111,17 @@ impl CoreRpcBackend {
         ))
     }
 
+    /// Pathweft DL-24: the files of a torrent or a link list that is added as a file were known before, so it does not wait
+    /// for a choice; `pause-metadata` is for magnets and for links to such files.
+    #[cfg(any(feature = "bittorrent", feature = "metalink"))]
+    fn without_choice(
+        options: &mut DownloadOptions,
+        snapshot: &mut HashMap<String, serde_json::Value>,
+    ) {
+        options.pause_metadata = false;
+        snapshot.insert("pause-metadata".to_string(), "false".into());
+    }
+
     pub(super) async fn add_torrent(
         &self,
         data: Vec<u8>,
@@ -129,7 +140,8 @@ impl CoreRpcBackend {
         #[cfg(feature = "bittorrent")]
         {
             Self::validate_torrent_data(&data)?;
-            let (download_options, snapshot) = self.merged_task_options(options).await?;
+            let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
+            Self::without_choice(&mut download_options, &mut snapshot);
             let gid = self.group_man.next_available_gid();
             let uris = vec![format!("bt://{}", gid.to_hex_string())];
             let gid_hex = self.add_group(
@@ -164,7 +176,8 @@ impl CoreRpcBackend {
 
         #[cfg(feature = "metalink")]
         {
-            let (download_options, snapshot) = self.merged_task_options(options).await?;
+            let (mut download_options, mut snapshot) = self.merged_task_options(options).await?;
+            Self::without_choice(&mut download_options, &mut snapshot);
             let converter =
                 aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup::new();
             let mut gids = std::iter::from_fn(|| Some(self.group_man.next_available_gid()));

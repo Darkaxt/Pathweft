@@ -171,6 +171,12 @@ fn apply_completion_state(
                     // Preserve the resumable state instead of turning
                     // the pause into a terminal completion.
                     group.mark_paused();
+                } else if matches!(halt_reason, HaltReason::None)
+                    && matches!(group.status(), DownloadStatus::Waiting)
+                    && group.bt_metadata_data().is_some()
+                {
+                    // Pathweft DL-24: a magnet that was resumed before the command that fetched its description had ended.
+                    group.mark_waiting();
                 } else {
                     match halt_reason {
                         HaltReason::UserRequest => group.mark_removed(),

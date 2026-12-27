@@ -65,6 +65,9 @@ impl CoreRpcBackend {
         // Pathweft PROG-15.
         info.pathweft_mark = group.options().pathweft_mark.clone();
 
+        // Pathweft DL-24.
+        info.pathweft_choose = group.waits_for_choice().then(|| "true".to_string());
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }

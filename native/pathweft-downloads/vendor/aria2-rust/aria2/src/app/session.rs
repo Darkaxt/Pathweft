@@ -170,6 +170,30 @@ impl App {
                         restored_count += 1;
                         info!("Successfully restored task #{}", gid.value());
 
+                        // Pathweft DL-24: a torrent that is paused lists its files after a restart too.
+                        #[cfg(feature = "bittorrent")]
+                        if (entry.paused || entry.status == "paused")
+                            && !entry.options.contains_key("aria2-rust-file-mappings")
+                            && let Some(group) = man.find_group(gid)
+                            && let Some(data) = entry
+                                .options
+                                .get("aria2-rust-bt-metadata-data")
+                                .and_then(|encoded| decode_bt_session_metadata(encoded).ok())
+                        {
+                            let options = group.recover().options().clone();
+                            if let Err(error) =
+                                aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
+                                    group,
+                                    &data,
+                                    &options,
+                                    options.dir.as_deref(),
+                                    &[],
+                                )
+                            {
+                                warn!(gid = %gid.value(), %error, "Could not list the files of a paused torrent");
+                            }
+                        }
+
                         // Store BT bitfield if present
                         if let Some(group_lock) = man.find_group(gid) {
                             let mut group = group_lock.recover_mut();

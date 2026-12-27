@@ -121,6 +121,11 @@ impl RequestGroupMan {
         let mut registered = Vec::with_capacity(groups.len());
         for group in groups {
             let gid = group.recover().gid();
+            // Pathweft DL-24: a child that shall wait is a paused download, not a waiting one that never starts.
+            let waits = group.recover().is_pause_requested();
+            if waits && let Err(error) = group.recover_mut().pause() {
+                warn!(gid = gid.value(), %error, "Failed to pause a child download");
+            }
             if self.register_group(Arc::clone(&group)) {
                 registered.push(group);
             } else {

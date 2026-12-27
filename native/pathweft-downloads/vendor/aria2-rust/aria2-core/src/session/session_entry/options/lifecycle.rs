@@ -6,9 +6,11 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if opts.pause {
         map.insert("pause".to_string(), "true".to_string());
     }
-    if opts.pause_metadata {
-        map.insert("pause-metadata".to_string(), "true".to_string());
-    }
+    // Pathweft DL-24: always told; left out, a started download would take the general setting at the next start and wait again.
+    map.insert(
+        "pause-metadata".to_string(),
+        opts.pause_metadata.to_string(),
+    );
     if opts.force_save {
         map.insert("force-save".to_string(), "true".to_string());
     }
