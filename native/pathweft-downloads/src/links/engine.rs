@@ -532,6 +532,7 @@ impl Links {
             let next = {
                 let mut s = self.store();
                 let Some(h) = s.downloads.get_mut(gid).filter(|h| !h.settled()) else { continue };
+                h.believe(d);
                 let next = way(h, d);
                 if next == Way::Over { h.settle(); }
                 next

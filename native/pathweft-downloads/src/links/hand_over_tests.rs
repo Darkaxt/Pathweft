@@ -633,6 +633,38 @@ async fn a_sign_in_typed_into_a_link_is_written_nowhere() {
 }
 
 /// DL-38 (#607): a typed name is one name like the others.
+/// #612: a download that waited once already has a size in the list, and the site declares another one before it fails again.
+#[tokio::test]
+async fn a_later_try_keeps_the_size_the_site_declared() {
+    for (total, mirrors, by_hand, size) in [("8", &[][..], false, 8), ("8", &[][..], true, 8), ("0", &[][..], false, 10), ("8", &["https://b.example/f.zip"][..], false, 10)] {
+        let (links, dir, _) = engine_with(move |links, method, _| {
+            let row = json!({ "gid": A, "status": "error", "errorCode": "29", "errorMessage": "Recoverable error: Server returned error: 503", "completedLength": "3", "totalLength": total, "files": [{ "path": links.data_dir().join("f.zip"), "uris": [{ "uri": "https://a.example/f.zip" }] }] });
+            Ok(match method {
+                "aria2.tellStopped" => json!([row]),
+                "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                "aria2.tellStatus" => row,
+                "aria2.getOption" => json!({ "out": "f.zip", "pathweft-size": "10" }),
+                "aria2.getGlobalStat" => json!({ "numStopped": "1", "numStoppedTotal": "1" }),
+                "aria2.getGlobalOption" => json!({}),
+                _ => json!("OK"),
+            })
+        })
+        .await;
+        links.handed(&job(mirrors), A, false, false);
+        links.store().downloads.get_mut(A).unwrap().size = 10;
+        if by_hand {
+            links.add_again(A).await.unwrap();
+        } else {
+            links.freshen().await;
+        }
+        let s = links.store();
+        let j = &s.jobs[0];
+        assert_eq!((s.jobs.len(), j.known_size(&plain("https://a.example/f.zip")), j.had), (1, Some((size, None)), 3), "{total} {by_hand}");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[tokio::test]
 async fn a_typed_name_does_not_go_on_with_another_file() {
     let added = Arc::<Mutex<Vec<String>>>::default();

@@ -458,7 +458,11 @@ impl Links {
                 name = self.free_name(&dir, &name).await?;
                 return self.back_to_waiting(gid, 0, &dir, &name, o, |_| Next::Restart).await;
             }
-            return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;
+            let next = |h: &mut Handed| {
+                h.believe(&status);
+                Next::Restart
+            };
+            return self.back_to_waiting(gid, done(&status), &dir, &name, o, next).await;
         }
 
         let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {

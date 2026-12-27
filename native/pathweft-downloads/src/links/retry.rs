@@ -135,6 +135,15 @@ fn size_again(d: &Value, options: &Map<String, Value>) -> u64 {
 }
 
 impl Handed {
+    /// #612: the size the site declared for a try that failed is this file's from now on, whatever is done with it next. With several addresses the
+    /// one it was found with stays, as it tells a page from the file, and so does that of an encrypted file, which comes with its key.
+    pub(super) fn believe(&mut self, d: &Value) {
+        let total = declared(d);
+        if total > 0 && !self.mirrors.several() && keys::of(&self.source).is_none() {
+            (self.size, self.size_precision, self.empty) = (total, None, false);
+        }
+    }
+
     fn silence_left(&self, had: u64) -> bool {
         had > self.had || self.silent < OUT_OF_REACH
     }
