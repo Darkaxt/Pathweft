@@ -105,6 +105,10 @@ struct Bench {
 }
 
 fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Option<Value>) -> io::Result<Bench> {
+    open_with_log(scratch, world, strip, saved, Arc::new(Log::none()))
+}
+
+fn open_with_log(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Option<Value>, log: Arc<Log>) -> io::Result<Bench> {
     let mut store = scratch.store();
     if let Some(saved) = saved {
         store.set(PART, saved)?;
@@ -116,7 +120,6 @@ fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Optio
     let screen = Screen::new(&store, gamma, Box::new(Ahead(1.0)), now)?;
     let awake = Awake::new(&store, Box::new(power.clone()))?;
     let camera: Box<dyn Camera> = Box::new(FakeCamera(world.clone()));
-    let log = Arc::new(Log::none());
     let parts = engine::Parts { signals: signals.clone(), eyes: Box::new(FakeEyes(world.clone())), camera, gate: Gate::default(), log: log.clone() };
     let mut engine = Engine::new(parts, Settings::default(), Vec::new(), now.at);
     let on = Arc::new(AtomicBool::new(true));

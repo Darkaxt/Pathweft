@@ -56,6 +56,7 @@ impl Desk {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
     pub handle: isize,
+    pub pid: u32,
     pub class: String,
     /// The program's file name in small letters, empty when it is not told.
     pub program: String,
@@ -75,6 +76,9 @@ pub struct Window {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Host {
     pub handle: isize,
+    pub pid: u32,
+    pub class: String,
+    pub program: String,
     pub bounds: Rect,
     /// The windows inside that are shown: program and place.
     pub inside: Vec<(String, Rect)>,

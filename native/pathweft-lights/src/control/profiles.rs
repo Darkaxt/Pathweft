@@ -39,6 +39,7 @@ type ProbeResult = (bool, Option<Plan>, Info);
 
 struct Probe {
     id: String,
+    name: String,
     done: Arc<AtomicBool>,
     result: Arc<Mutex<Option<ProbeResult>>>,
 }
@@ -46,7 +47,7 @@ struct Probe {
 pub(super) struct Rescan {
     total: usize,
     done_static: usize,
-    runners: Vec<(Arc<Runner>, u64)>,
+    runners: Vec<(String, Arc<Runner>, u64)>,
     probes: Vec<Probe>,
     deadline: Instant,
 }
@@ -70,7 +71,12 @@ impl House {
         let mut done_static = 0;
         let mut runners = Vec::new();
         let mut probes = Vec::new();
-        for light in &mut self.lights {
+        let names: Vec<String> = self
+            .lights
+            .iter()
+            .map(|l| map::find(&self.map, &l.family.id).and_then(|e| e["name"].as_str()).unwrap_or(&l.family.id).to_owned())
+            .collect();
+        for (light, label) in self.lights.iter_mut().zip(names) {
             if let Some(runner) = light.runner.as_ref().or(light.chosen.runner.as_ref()) {
                 if runner.state().online {
                     continue;
@@ -78,7 +84,7 @@ impl House {
                 total += 1;
                 let before = runner.attempts();
                 runner.look();
-                runners.push((runner.clone(), before));
+                runners.push((label, runner.clone(), before));
                 continue;
             }
             if light.there {
@@ -104,12 +110,13 @@ impl House {
                     signals.ring();
                 });
                 if spawned.is_ok() {
-                    probes.push(Probe { id: light.family.id.clone(), done, result });
+                    probes.push(Probe { id: light.family.id.clone(), name: label, done, result });
                 } else {
                     done_static += 1;
                 }
             }
         }
+        self.log.write("detection_started", json!({"lights": total}));
         if total > done_static {
             self.rescan = Some(Rescan { total, done_static, runners, probes, deadline: now + RESCAN_DEADLINE });
         }
@@ -119,7 +126,7 @@ impl House {
     pub(super) fn poll_rescan(&mut self, now: Instant) {
         let Some(rescan) = &mut self.rescan else { return };
         let mut completed = rescan.done_static;
-        for (runner, before) in &rescan.runners {
+        for (_, runner, before) in &rescan.runners {
             if runner.attempts() > *before || runner.state().online || runner.has_ended() {
                 completed += 1;
             }
@@ -145,23 +152,28 @@ impl House {
         }
     }
 
-    pub(super) fn rescan_status(&self) -> (bool, u8) {
-        let Some(rescan) = &self.rescan else { return (false, 0) };
+    pub(super) fn rescan_status(&self) -> (bool, u8, String) {
+        let Some(rescan) = &self.rescan else { return (false, 0, String::new()) };
         if rescan.total == 0 {
-            return (false, 0);
+            return (false, 0, String::new());
         }
         let mut completed = rescan.done_static;
-        for (runner, before) in &rescan.runners {
+        let mut current = None;
+        for (label, runner, before) in &rescan.runners {
             if runner.attempts() > *before || runner.state().online || runner.has_ended() {
                 completed += 1;
+            } else if current.is_none() {
+                current = Some(label.as_str());
             }
         }
         for probe in &rescan.probes {
             if probe.done.load(SeqCst) {
                 completed += 1;
+            } else if current.is_none() {
+                current = Some(probe.name.as_str());
             }
         }
-        (true, ((completed * 100) / rescan.total).min(100) as u8)
+        (true, ((completed * 100) / rescan.total).min(100) as u8, current.unwrap_or_default().to_owned())
     }
 
     pub(super) fn profile_names(&self) -> Vec<String> {

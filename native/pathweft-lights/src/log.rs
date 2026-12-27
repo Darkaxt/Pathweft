@@ -9,10 +9,19 @@ use std::{
     sync::{Mutex, PoisonError},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_WRITE_THROUGH, FILE_SHARE_DELETE, FILE_SHARE_READ};
+use windows_sys::Win32::{
+    Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG},
+    Storage::FileSystem::{FILE_FLAG_WRITE_THROUGH, FILE_SHARE_DELETE, FILE_SHARE_READ},
+    System::Threading::GetCurrentThreadId,
+};
+
+extern "system" {
+    fn GetTickCount64() -> u64;
+}
 
 pub struct Log {
     began: Instant,
+    session: String,
     inner: Mutex<Inner>,
 }
 
@@ -33,11 +42,11 @@ impl Log {
     }
 
     fn with(path: PathBuf, most: u64, files: u32) -> Self {
-        Self { began: Instant::now(), inner: Mutex::new(Inner { path: Some(path), most, files, ..Inner::default() }) }
+        Self { began: Instant::now(), session: session_id(), inner: Mutex::new(Inner { path: Some(path), most, files, ..Inner::default() }) }
     }
 
     pub fn none() -> Self {
-        Self { began: Instant::now(), inner: Mutex::default() }
+        Self { began: Instant::now(), session: String::new(), inner: Mutex::default() }
     }
 
     pub fn error(&self) -> Option<String> {
@@ -51,11 +60,17 @@ impl Log {
             return;
         }
         inner.count += 1;
+        // SAFETY: plain OS queries with no pointers
+        let (tid, uptime_ms) = unsafe { (GetCurrentThreadId(), GetTickCount64()) };
         let line = json!({
             "utc": utc(SystemTime::now()),
             "elapsed_ms": self.began.elapsed().as_millis() as u64,
             "pid": std::process::id(),
+            "tid": tid,
+            "uptime_ms": uptime_ms,
+            "session": self.session,
             "sequence": inner.count,
+            "build": env!("CARGO_PKG_VERSION"),
             "event": event,
             "data": data,
         });
@@ -112,8 +127,20 @@ impl Inner {
     }
 }
 
+/// Random session mark for correlating lines from one run.
+fn session_id() -> String {
+    let mut bytes = [0u8; 16];
+    // SAFETY: the size matches the array
+    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status == 0 {
+        return bytes.iter().map(|b| format!("{b:02x}")).collect();
+    }
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{:08x}{:024x}", std::process::id(), since)
+}
+
 /// Like 2026-01-31T09:05:00.123Z.
-fn utc(at: SystemTime) -> String {
+pub(crate) fn utc(at: SystemTime) -> String {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (days, second) = ((since.as_secs() / 86400) as i64, since.as_secs() % 86400);
     // after Howard Hinnant, http://howardhinnant.github.io/date_algorithms.html (civil_from_days)
