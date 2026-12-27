@@ -2,6 +2,8 @@
 
 DL-30 and DL-31 of [DOWNLOADS.md](DOWNLOADS.md) in detail: a local program hands links to Pathweft's downloads and follows them, without a chat. Owner (2026-12-24): "since you are gating everything behind the approval "gate", you may as well include a whitelist so I can authorized [a program] to work without my supervision".
 
+Planned next: everything the Downloads page can do, PROG-13 to PROG-27 in [DOWNLOADS-PARITY.md](DOWNLOADS-PARITY.md). Until that is released the table below holds.
+
 ## Requirements
 
 | ID | Requirement |
