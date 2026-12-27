@@ -61,6 +61,7 @@ impl OptionRegistry {
             | "content-disposition-default-utf8"
             | "use-head"
             | "pathweft-encrypted"
+            | "pathweft-mark"
             | "pathweft-output"
             | "pathweft-size"
             | "no-want-digest-header"

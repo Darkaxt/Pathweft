@@ -167,6 +167,13 @@ impl RequestGroupMan {
                 .saturating_add(1),
             Ordering::SeqCst,
         );
+        // Pathweft PROG-15: added paused, a torrent of a metalink waits like its plain files do.
+        for group in [&graph.metadata, &graph.payload] {
+            let paused = group.recover().options().pause;
+            if paused && let Err(error) = group.recover_mut().pause() {
+                warn!(%error, "Failed to apply initial pause option");
+            }
+        }
         self.reserved
             .push_back_batch([graph.metadata, graph.payload]);
         info!(

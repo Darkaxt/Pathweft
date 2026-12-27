@@ -174,6 +174,13 @@ impl App {
                         if let Some(group_lock) = man.find_group(gid) {
                             let mut group = group_lock.recover_mut();
                             group.set_option_snapshot(option_snapshot.clone());
+                            // Pathweft PROG-15: a metalink's file that had not begun keeps the name the list gives it.
+                            if let Some(name) = entry.options.get("aria2-rust-output-name")
+                                && !entry.options.contains_key("out")
+                                && !entry.options.contains_key("pathweft-output")
+                            {
+                                group.set_output_name(name.clone());
+                            }
                             if entry.bitfield.is_some() {
                                 group.set_bt_bitfield(entry.bitfield.clone());
                                 debug!(

@@ -455,6 +455,14 @@ impl crate::config::OptionRegistry {
             ..Default::default()
         });
         self.register(OptionDef {
+            name: "pathweft-mark".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "Whose download this is; the service sets it".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
             name: "pathweft-output".into(),
             opt_type: OptionType::String,
             default_value: OptionValue::None,

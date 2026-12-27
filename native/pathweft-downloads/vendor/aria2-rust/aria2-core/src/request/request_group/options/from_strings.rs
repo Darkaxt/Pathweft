@@ -416,6 +416,7 @@ impl DownloadOptions {
                 .get("pathweft-encrypted")
                 .map(|v| v == "true")
                 .unwrap_or(false),
+            pathweft_mark: options.get("pathweft-mark").filter(|v| !v.is_empty()).cloned(),
             pathweft_output: options.get("pathweft-output").filter(|v| !v.is_empty()).cloned(),
             pathweft_size: options.get("pathweft-size").and_then(|v| v.parse().ok()),
             check_certificate: options

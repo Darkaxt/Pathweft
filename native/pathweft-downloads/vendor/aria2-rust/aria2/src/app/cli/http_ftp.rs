@@ -336,6 +336,10 @@ pub struct HttpFtpArgs {
     )]
     pub pathweft_encrypted: Option<bool>,
 
+    /// Whose download this is; the service sets it
+    #[arg(long = "pathweft-mark", value_name = "TEXT")]
+    pub pathweft_mark: Option<String>,
+
     /// The file the download has claimed; the engine sets it
     #[arg(long = "pathweft-output", value_name = "PATH")]
     pub pathweft_output: Option<String>,

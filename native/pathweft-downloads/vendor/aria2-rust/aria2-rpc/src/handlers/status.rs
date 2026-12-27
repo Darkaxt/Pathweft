@@ -140,6 +140,7 @@ fn serialize_status(
     add_optional!("stopping", &status.stopping);
     add_optional!("writtenFile", &status.written_file);
     add_optional!("pathweftSize", &status.pathweft_size);
+    add_optional!("pathweftMark", &status.pathweft_mark);
 
     Ok(serde_json::Value::Object(fields))
 }

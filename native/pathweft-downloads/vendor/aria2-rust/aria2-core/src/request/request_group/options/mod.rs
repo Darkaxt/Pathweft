@@ -276,6 +276,8 @@ pub struct DownloadOptions {
     pub no_want_digest_header: bool,
     /// Pathweft HOST-17: the file is encrypted at its site; see `util::pathweft_crypt`.
     pub pathweft_encrypted: bool,
+    /// Pathweft PROG-15: what the service added this download for. All downloads of one metalink have the same.
+    pub pathweft_mark: Option<String>,
     /// Pathweft DL-38: the file this download has claimed. The engine sets it.
     pub pathweft_output: Option<String>,
     /// Pathweft DL-38: the exact size the file was found with, 0 for an empty

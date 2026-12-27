@@ -62,6 +62,9 @@ impl CoreRpcBackend {
         // Pathweft DL-38.
         info.pathweft_size = group.options().pathweft_size.map(|size| size.to_string());
 
+        // Pathweft PROG-15.
+        info.pathweft_mark = group.options().pathweft_mark.clone();
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -158,6 +161,7 @@ impl CoreRpcBackend {
             .with_num_pieces(result.num_pieces);
         info.written_file = result.attrs.get("writtenFile").cloned();
         info.pathweft_size = result.attrs.get("pathweftSize").cloned();
+        info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(

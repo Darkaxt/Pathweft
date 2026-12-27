@@ -95,6 +95,9 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if opts.pathweft_encrypted {
         map.insert("pathweft-encrypted".to_string(), "true".to_string());
     }
+    if let Some(ref v) = opts.pathweft_mark {
+        map.insert("pathweft-mark".to_string(), v.clone());
+    }
     if let Some(ref v) = opts.pathweft_output {
         map.insert("pathweft-output".to_string(), v.clone());
     }

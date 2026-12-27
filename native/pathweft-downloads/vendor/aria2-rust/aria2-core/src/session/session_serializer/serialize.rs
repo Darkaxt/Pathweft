@@ -94,6 +94,10 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
             if let Some(output_name) = group.output_name() {
                 options.insert("aria2-rust-output-name".to_string(), output_name);
             }
+            // Pathweft PROG-15: restored, a metalink's file is a plain download; its checksum goes on with it.
+            if let Some(checksum) = group.metalink_checksum.recover().clone() {
+                options.entry("checksum".to_string()).or_insert(checksum);
+            }
 
             #[cfg(feature = "bittorrent")]
             if let Some((memory_source, fallback_uris, file_mappings)) = bt_dependency {

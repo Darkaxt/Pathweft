@@ -127,6 +127,11 @@ impl MetalinkToRequestGroup {
                 .set_metalink_source(metalink_data.to_vec(), index);
             group.recover().set_metalink_base_uri(base_uri);
             group.recover().set_output_name(file.name.clone());
+            // Pathweft PROG-15.
+            *group.recover().metalink_checksum.recover_mut() = file
+                .strongest_hash()
+                .filter(|hash| hash.is_valid())
+                .map(|hash| format!("{}={}", hash.algo.as_standard_name(), hash.value));
             if self.pause_requested {
                 group.recover().request_pause();
             }

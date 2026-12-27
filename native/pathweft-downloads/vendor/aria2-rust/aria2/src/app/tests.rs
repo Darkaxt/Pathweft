@@ -3235,3 +3235,53 @@ http://example.com/new2.iso
     let group_count = man.count();
     assert_eq!(group_count, 2, "Should restore both 0/0 progress groups");
 }
+
+/// Pathweft PROG-15: a mixed metalink added paused with a mark has not begun, also after a restart, and its files keep their names,
+/// their numbers and their checksums.
+#[cfg(all(feature = "metalink", feature = "bittorrent"))]
+#[tokio::test]
+async fn a_metalink_added_paused_is_held_and_marked_over_a_restart() {
+    let hash = "a".repeat(64);
+    let list = format!(
+        r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+<file name="german.bin"><language>de</language><url>http://127.0.0.1:1/x1</url></file>
+<file name="plain.bin"><language>en</language><hash type="sha-256">{hash}</hash><url>http://127.0.0.1:1/x2</url></file>
+<file name="one.bin"><language>en</language><metaurl mediatype="torrent" name="one.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+<file name="two.bin"><language>en</language><metaurl mediatype="torrent" name="two.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+</metalink>"#
+    );
+    let dir = TempDir::new().expect("scratch");
+    let session = dir.path().join("session.txt").to_string_lossy().into_owned();
+    let app = App::new();
+    app.config.write().await.set_global_option("save-session", OptionValue::Str(session.clone())).await.expect("session output");
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = super::rpc_backend::CoreRpcBackend::new(app.request_man.clone(), sender, app.config.clone(), None, "test");
+    let options = [("pause", "true"), ("pathweft-mark", "sub-1:0"), ("metalink-language", "en"), ("dir", &*dir.path().to_string_lossy())]
+        .into_iter().map(|(name, value)| (name.to_string(), serde_json::json!(value))).collect();
+    aria2_rpc::RpcBackend::execute(&backend, aria2_rpc::BackendRequest::AddMetalink { data: list.into_bytes(), options, position: None })
+        .await
+        .expect("the list is taken");
+
+    let seen = |app: &App| {
+        let mut seen: Vec<(Option<String>, bool, bool, Option<String>)> = app.request_man.list_groups().iter().map(|group| {
+            let group = group.recover();
+            assert_eq!(group.options().pathweft_mark.as_deref(), Some("sub-1:0"));
+            let helper = group.belongs_to_gid().is_some();
+            ((!helper).then(|| group.output_name()).flatten(), helper, group.status().is_paused(), group.metalink_checksum.recover().clone().or_else(|| group.options().checksum.as_ref().map(|(name, value)| format!("{name}={value}"))))
+        }).collect();
+        seen.sort();
+        seen
+    };
+    let expected = vec![
+        (None, true, true, None),
+        (Some("one.bin".to_string()), false, true, None),
+        (Some("plain.bin".to_string()), false, true, Some(format!("sha-256={hash}"))),
+    ];
+    assert_eq!(seen(&app), expected);
+
+    app.save_session_on_shutdown().await.expect("saved");
+    let again = App::new();
+    again.config.write().await.set_global_option("input-file", OptionValue::Str(session)).await.expect("session input");
+    assert_eq!(again.restore_session().await.expect("restored"), 3);
+    assert_eq!(seen(&again), expected);
+}

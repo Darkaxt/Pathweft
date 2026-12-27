@@ -58,6 +58,23 @@ fn test_add_metalink_graph_is_metadata_first_and_dependency_gated() {
     );
 }
 
+/// Pathweft PROG-15: added paused, neither the description of a metalink's torrent nor its files are asked for; one resume lets both go.
+#[cfg(all(feature = "metalink", feature = "bittorrent"))]
+#[test]
+fn a_paused_metalink_graph_waits_as_one() {
+    let man = RequestGroupMan::new();
+    let options = DownloadOptions { pause: true, pathweft_mark: Some("sub-1:0".into()), ..Default::default() };
+    let graph = crate::engine::metalink::request_graph::MetalinkRequestGraph::new_memory("https://example.test/file.torrent", "file.bin", &options, GroupId::new(62), GroupId::new(63)).unwrap();
+    man.add_metalink_graph(graph).unwrap();
+    for gid in [62, 63] {
+        let group = man.find_group(GroupId::new(gid)).unwrap();
+        assert!(group.recover().status().is_paused(), "{gid}");
+        assert_eq!(group.recover().options().pathweft_mark.as_deref(), Some("sub-1:0"));
+    }
+    man.unpause_group(GroupId::new(63)).unwrap();
+    assert!([62, 63].iter().all(|gid| !man.find_group(GroupId::new(*gid)).unwrap().recover().status().is_paused()));
+}
+
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 #[test]
 fn metadata_dependency_emits_resolved_event_for_payload_gid() {
