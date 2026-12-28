@@ -321,10 +321,10 @@ internal sealed class DownloadAddDialog : Window
         check.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(DownloadLinkRow.Name)));
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { CellTemplate = new DataTemplate { VisualTree = check }, Width = 56 });
-        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = Cell(nameof(DownloadLinkRow.Title), nameof(DownloadLinkRow.Name)), Width = 230 });
+        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = Cell(nameof(DownloadLinkRow.Title), nameof(DownloadLinkRow.Name)), Width = 220 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = Cell(nameof(DownloadLinkRow.SizeText)), Width = 70 });
         view.Columns.Add(new GridViewColumn { Header = "From", CellTemplate = Cell(nameof(DownloadLinkRow.Host)), Width = 95 });
-        view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = Cell(nameof(DownloadLinkRow.StateText)), Width = 130 });
+        view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = Cell(nameof(DownloadLinkRow.StateText)), Width = 115 });
         list.View = view;
         var caption = new FrameworkElementFactory(typeof(DockPanel));
         caption.SetValue(MarginProperty, new Thickness(2, 8, 0, 4));
