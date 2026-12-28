@@ -10,7 +10,7 @@ namespace FileExplorer;
 internal sealed partial class DownloadProgramsCommand
 {
     static readonly string[] Secrets = ["torbox_key", "proxy_password", "sign_ins"];
-    static readonly string[] Actions = ["start", "restart", "update_hosts", "check_torbox", "torbox_sites"];
+    static readonly string[] Actions = ["start", "restart", "update_hosts", "check_torbox", "torbox_sites", "check_sign_ins"];
 
     async Task<JsonObject> SettingsAsync(Request ask, AllowedProgram allowed)
     {
@@ -21,7 +21,7 @@ internal sealed partial class DownloadProgramsCommand
 
         var plan = await PlanSettingsAsync(ask);
         if (plan.Rows.Count == 0) return (await ReadAsync()).Also("changed", new JsonArray());
-        bool account = ask.Do.Any(d => d is "check_torbox" or "torbox_sites"), others = plan.Changes || ask.Do.Any(d => d is "start" or "restart" or "update_hosts");
+        bool account = ask.Do.Any(d => d is "check_torbox" or "torbox_sites"), others = plan.Changes || ask.Do.Any(d => d is "start" or "restart" or "update_hosts" or "check_sign_ins");
         // The programs' list is read only (PROG-23), but it is shown to one with the third right only.
         bool all = allowed?.Rights.All == true;
         if (allowed != null && !plan.TurnsOn && (all || !others && !ask.Programs) && (!account || allowed.Rights.TorBox)) return await ChangeSettingsAsync(ask);
@@ -60,7 +60,11 @@ internal sealed partial class DownloadProgramsCommand
             ["secrets"] = new JsonObject
             {
                 ["torbox_key"] = TorBoxKey.Saved, ["proxy_password"] = DownloadsSecrets.Saved(DownloadsSecrets.ProxyTarget),
-                ["sign_ins"] = new JsonArray([.. DownloadSignIns.List(client).Select(i => new JsonObject { ["host"] = i.Host, ["user"] = i.User })]),
+                ["sign_ins"] = new JsonArray([.. DownloadSignIns.List(client).Select(i =>
+                {
+                    string trouble = state?.Accounts?.GetValueOrDefault(i.Host);
+                    return new JsonObject { ["host"] = i.Host, ["user"] = i.User, ["needs_attention"] = state == null ? null : trouble != null, ["reason"] = trouble == null ? null : Public(trouble) };
+                })]),
             },
             ["restart_needed"] = Array(waits), ["schedule"] = Schedule(state),
             ["refused"] = new JsonArray([.. (state?.Refused ?? []).Select(r => new JsonObject { ["name"] = r.Key, ["message"] = Public(r.Value) })]),
@@ -178,7 +182,7 @@ internal sealed partial class DownloadProgramsCommand
         plan.Rows.AddRange(ask.Do.Select(d => d switch
         {
             "start" => "Starts the downloads service", "restart" => "Restarts the downloads service; running downloads stop for a moment", "update_hosts" => "Looks for newer host files",
-            "check_torbox" => "Checks your TorBox account", _ => "Reads which sites your TorBox account fetches from, and what is left of today's share",
+            "check_torbox" => "Checks your TorBox account", "check_sign_ins" => "Asks Mega what your account there is and has left", _ => "Reads which sites your TorBox account fetches from, and what is left of today's share",
         }));
         return wrong.Count == 0 ? plan : throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong));
     }
@@ -256,6 +260,10 @@ internal sealed partial class DownloadProgramsCommand
         });
         foreach (var i in ask.SignIns) Keep("secrets.sign_ins " + i.Host, true, () => { if (i.Password == null) DownloadSignIns.Remove(i.Host, client); else DownloadSignIns.Save(i.Host, i.User, i.Password, client); });
         if (plan.Enable is { } on && !await client.SetEnabledAsync(on)) Fail("enabled", client.LastError ?? (on ? "The downloads service did not start." : "The downloads service did not stop."));
+        // MEGA-R1: whether it works is said at once; a code is the owner's to type, in Settings.
+        if (plan.Ids.Contains("secrets.sign_ins " + DownloadSignIns.Mega) && ask.SignIns.Any(i => i.Host == DownloadSignIns.Mega && i.Password != null) && client.Enabled && !ask.Do.Contains("check_sign_ins"))
+            try { await DownloadSignIns.Ending; await client.CheckSiteAsync(DownloadSignIns.Mega); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Fail("secrets.sign_ins " + DownloadSignIns.Mega, ex.Message); }
         foreach (string action in Actions.Where(ask.Do.Contains))
             try { did[action] = await DoAsync(action); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { did[action] = new JsonObject { ["ok"] = false, ["message"] = Public(ex.Message) }; Fail(action, ex.Message); }
@@ -280,6 +288,15 @@ internal sealed partial class DownloadProgramsCommand
                 case "check_torbox":
                     var (ok, message) = await client.CheckTorBoxAsync();
                     return new JsonObject { ["ok"] = ok, ["message"] = message };
+                case "check_sign_ins":
+                    var accounts = new JsonArray();
+                    // The only site whose account can be asked.
+                    if (DownloadSignIns.List(client).Any(s => s.Host == DownloadSignIns.Mega))
+                    {
+                        await DownloadSignIns.Ending;
+                        accounts.Add(Account(DownloadSignIns.Mega, await client.CheckSiteAsync(DownloadSignIns.Mega)));
+                    }
+                    return Fine().Also("accounts", accounts);
                 default:
                     return Fine().Also("sites", new JsonArray([.. (await client.TorBoxSitesAsync()).Select(s => new JsonObject
                     {
@@ -288,6 +305,13 @@ internal sealed partial class DownloadProgramsCommand
                     })]));
             }
             static JsonObject Fine() => new() { ["ok"] = true };
+            static JsonObject Account(string host, SiteAccount a) => new()
+            {
+                ["host"] = host, ["works"] = a.Ok && a.Message == null, ["message"] = a.Message == null ? null : Public(a.Message), ["kind"] = a.Kind, ["paid"] = a.Ok ? a.Paid : null,
+                ["until"] = a.Until?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), ["ended"] = a.Ok ? a.Expired : null, ["cycle"] = a.Cycle,
+                ["traffic"] = a.Traffic is not { } t ? null : new JsonObject { ["most"] = t.Most, ["used"] = t.Used, ["reserved"] = t.Reserved, ["usable"] = t.Usable },
+                ["shared"] = a.Shared is not { } s ? null : new JsonObject { ["percent"] = s.Percent, ["reserved"] = s.Reserved },
+            };
         }
     }
 

@@ -55,8 +55,8 @@ internal static class DownloadAdds
         try
         {
             var (id, list) = await LookAsync(client, null, file);
-            var links = list.Links.Where(l => l.Wanted).ToArray();
-            if (links.Length == 0) return new(1, [], [(file, list.Links.FirstOrDefault()?.Detail ?? list.Note ?? "Nothing to download in this file")], false, 0);
+            var links = list.Links.Where(l => l.Ticked).ToArray();
+            if (links.Length == 0) return new(1, [], [(file, (list.Links.Any(l => l.Wanted) ? null : list.Links.FirstOrDefault()?.Detail) ?? list.Note ?? "Nothing to download in this file")], false, 0);
             return await AddAsync(client, id, links, folder, torBox: true, plain: false, readBack: false);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new(1, [], [(file, ex.Message)], false, 0); }

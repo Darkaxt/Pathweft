@@ -24,6 +24,9 @@ internal sealed record DownloadAddRequest(
     }
 }
 
+/// Of a group in the Add box's list: the folder's own name, and its whole path when that says more.
+internal sealed record DownloadLinkHeading(string Title, string Path);
+
 /// A row of the Add box's list (either one link, or one file inside a multi-file torrent/metalink).
 /// given: in a list a page sent, of which the box has nothing to look at again.
 internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile torrentFile = null, bool given = false) : INotifyPropertyChanged
@@ -31,14 +34,19 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     internal ResolvedLink Link => link;
     internal ResolvedTorrentFile TorrentFile => torrentFile;
     /// Gone, or no file: its State says why, and it cannot be chosen.
-    public bool CanTake => link.Wanted;
-    bool take = link.Wanted;
+    public bool CanTake => link.Wanted && !link.Taken;
+    bool take = link.Ticked;
     public bool Take { get => take; set { if (take == value) return; take = value; PropertyChanged?.Invoke(this, new(nameof(Take))); } }
     public string Name => torrentFile != null ? torrentFile.Path : link.ShownName;
+    /// Without the folder, which the heading has.
+    public string Title => torrentFile != null ? torrentFile.Path : link.Name ?? link.Url;
     public long? EffectiveSize => torrentFile != null ? torrentFile.Size : link.Size;
     public string SizeText => EffectiveSize is { } s ? MainWindow.Fmt(s) : "";
     public string Host => link.Host ?? "";
     public string Package => torrentFile != null ? (link.Name ?? link.Package ?? "Torrent") : (link.Package ?? "Links");
+    public DownloadLinkHeading Heading => torrentFile != null || link.Folder.Length == 0 ? new(Package, "")
+        : new(link.Folder[(link.Folder.LastIndexOf('\\') + 1)..], link.Package == null ? link.Folder : link.Package + "\\" + link.Folder);
+    internal bool Has(string text) => text.Length == 0 || Name.Contains(text, StringComparison.CurrentCultureIgnoreCase) || Package.Contains(text, StringComparison.CurrentCultureIgnoreCase);
     public string StateText => link switch
     {
         { ListFrom: { } at } => given ? $"{link.Detail}, send the link again after {at:t}" : $"{link.Detail}, look again after {at:t}",
@@ -67,7 +75,11 @@ internal sealed class DownloadAddDialog : Window
     readonly Button addButton, passwordButton;
     readonly ListView list = new() { MaxHeight = 260, BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent };
     readonly TextBlock summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 6) };
-    readonly CheckBox all = new() { Content = "All", Margin = new Thickness(0, 0, 0, 6) };
+    readonly CheckBox all = new() { Content = "All", VerticalAlignment = VerticalAlignment.Center };
+    // MEGA-R4: All works on what the search shows; the rest keeps its state.
+    readonly TextBox search = new() { Tag = "Search these files", Width = 230, Visibility = Visibility.Collapsed };
+    readonly Button lookAgain = new() { Content = "Look again", Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
+    readonly DockPanel listBar = new() { Margin = new Thickness(0, 0, 0, 6) };
     readonly CheckBox subfolders = new() { Content = "A folder for each package", Margin = new Thickness(0, 8, 0, 0) };
     readonly CheckBox torBox = new() { Content = "Through TorBox", IsChecked = true, Margin = new Thickness(0, 8, 0, 0) };
     readonly StackPanel found = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
@@ -128,7 +140,7 @@ internal sealed class DownloadAddDialog : Window
         passwordBox = Field("Share password").Does("find.password submit.password");
         passwordButton = new Button { Content = "Look again", Margin = new Thickness(6, 0, 0, 0) };
         passwordButton.Does("find").SetResourceReference(StyleProperty, "AuxiliaryAction");
-        passwordButton.Click += (_, _) => _ = LookAsync();
+        passwordButton.Click += (_, _) => _ = LookAsync(fresh: true);
         var passwordLabel = Label("Share password");
         passwordLabel.Margin = new Thickness(2, 0, 10, 0);
         passwordLabel.VerticalAlignment = VerticalAlignment.Center;
@@ -294,11 +306,11 @@ internal sealed class DownloadAddDialog : Window
         AutomationProperties.SetName(list.Does("submit.take find.torbox"), "Files found"); // its State column says what TorBox has ready
         AutomationProperties.SetName(all.Does("submit.take"), "Take all files");
         summary.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
-        static DataTemplate Cell(string property)
+        static DataTemplate Cell(string property, string whole = null)
         {
             var text = new FrameworkElementFactory(typeof(TextBlock));
             text.SetBinding(TextBlock.TextProperty, new Binding(property));
-            text.SetBinding(ToolTipProperty, new Binding(property));
+            text.SetBinding(ToolTipProperty, new Binding(whole ?? property));
             text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
             text.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
             return new DataTemplate { VisualTree = text };
@@ -309,29 +321,51 @@ internal sealed class DownloadAddDialog : Window
         check.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(DownloadLinkRow.Name)));
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { CellTemplate = new DataTemplate { VisualTree = check }, Width = 56 });
-        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = Cell(nameof(DownloadLinkRow.Name)), Width = 230 });
+        view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = Cell(nameof(DownloadLinkRow.Title), nameof(DownloadLinkRow.Name)), Width = 230 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = Cell(nameof(DownloadLinkRow.SizeText)), Width = 70 });
         view.Columns.Add(new GridViewColumn { Header = "From", CellTemplate = Cell(nameof(DownloadLinkRow.Host)), Width = 95 });
         view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = Cell(nameof(DownloadLinkRow.StateText)), Width = 130 });
         list.View = view;
-        var caption = new FrameworkElementFactory(typeof(TextBlock));
-        caption.SetBinding(TextBlock.TextProperty, new Binding("Name"));
-        caption.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        var caption = new FrameworkElementFactory(typeof(DockPanel));
         caption.SetValue(MarginProperty, new Thickness(2, 8, 0, 4));
+        var title = new FrameworkElementFactory(typeof(TextBlock));
+        title.SetBinding(TextBlock.TextProperty, new Binding("Name." + nameof(DownloadLinkHeading.Title)));
+        title.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        var path = new FrameworkElementFactory(typeof(TextBlock));
+        path.SetBinding(TextBlock.TextProperty, new Binding("Name." + nameof(DownloadLinkHeading.Path)));
+        path.SetBinding(ToolTipProperty, new Binding("Name." + nameof(DownloadLinkHeading.Path)));
+        path.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        path.SetValue(MarginProperty, new Thickness(10, 0, 0, 0));
+        path.SetResourceReference(TextBlock.ForegroundProperty, "Palette.B4BFCE");
+        caption.AppendChild(title);
+        caption.AppendChild(path);
         list.GroupStyle.Add(new GroupStyle { HeaderTemplate = new DataTemplate { VisualTree = caption } });
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(list, true);
         all.Click += (_, _) =>
         {
             bool on = all.IsChecked == true;
             showing = true;
-            foreach (var r in rows) r.Take = on && r.CanTake;
+            foreach (var r in rows.Where(r => r.Has(Searched))) r.Take = on && r.CanTake;
             showing = false;
             Count();
         };
         found.Children.Add(summary);
-        found.Children.Add(all);
+        search.Does("window:search_files").SetResourceReference(StyleProperty, "PerformanceFilter");
+        AutomationProperties.SetName(search, "Search these files");
+        search.TextChanged += (_, _) => { (list.ItemsSource as ListCollectionView)?.Refresh(); Count(); };
+        search.KeyDown += (_, e) => { if (e.Key == Key.Escape && search.Text.Length > 0) { search.Text = ""; e.Handled = true; } };
+        lookAgain.Does("find.fresh").SetResourceReference(StyleProperty, "AuxiliaryAction");
+        lookAgain.Click += (_, _) => _ = LookAsync(fresh: true);
+        DockPanel.SetDock(lookAgain, Dock.Right);
+        DockPanel.SetDock(search, Dock.Right);
+        listBar.Children.Add(lookAgain);
+        listBar.Children.Add(search);
+        listBar.Children.Add(all);
+        found.Children.Add(listBar);
         found.Children.Add(list);
     }
+
+    string Searched => search.Text.Trim();
 
     string[] Files => string.IsNullOrWhiteSpace(fileBox.Text) ? [] : [fileBox.Text.Trim()];
 
@@ -344,7 +378,8 @@ internal sealed class DownloadAddDialog : Window
         Count();
     }
 
-    async Task LookAsync()
+    /// fresh: a folder's list that is kept for a while is not used (MEGA-R7).
+    async Task LookAsync(bool fresh = false)
     {
         settle.Stop();
         looking?.Cancel();
@@ -358,7 +393,7 @@ internal sealed class DownloadAddDialog : Window
         summary.Text = "Looking…";
         try
         {
-            string id = await client.ResolveAsync(text, files, string.IsNullOrWhiteSpace(passwordBox.Text) ? null : passwordBox.Text, cancel.Token);
+            string id = await client.ResolveAsync(text, files, string.IsNullOrWhiteSpace(passwordBox.Text) ? null : passwordBox.Text, cancel.Token, fresh: fresh);
             if (cancel.IsCancellationRequested) { _ = client.ForgetResolveAsync(id); return; }
             await FollowAsync(id, cancel.Token);
         }
@@ -370,10 +405,18 @@ internal sealed class DownloadAddDialog : Window
     async Task FollowAsync(string id, CancellationToken cancel)
     {
         listId = id;
-        var list = await client.ResolvedAsync(id, new Progress<ResolvedList>(p => { if (!cancel.IsCancellationRequested && !done && listId == id) Show(p); }), cancel);
+        var list = await client.ResolvedAsync(id, new Progress<ResolvedList>(p => { if (!cancel.IsCancellationRequested && !done && listId == id) Meanwhile(p); }), cancel);
         cancel.ThrowIfCancellationRequested();
         Show(list);
         done = true;
+        Count();
+    }
+
+    /// Nothing is known yet: what was there stays, so that a look at the same links again keeps what was chosen.
+    void Meanwhile(ResolvedList now)
+    {
+        if (now.Links.Length > 0 || rows.Length == 0) { Show(now); return; }
+        progress = now;
         Count();
     }
 
@@ -396,9 +439,11 @@ internal sealed class DownloadAddDialog : Window
             if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.CanTake) r.Take = take;
             r.PropertyChanged += (_, _) => { if (!showing) Count(); };
         }
-        var view = new ListCollectionView(rows);
-        if (rows.Any(r => r.Link.Package != null || r.TorrentFile != null)) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(DownloadLinkRow.Package)));
+        if (rows.Length < 2) search.Text = "";
+        var view = new ListCollectionView(rows) { Filter = r => ((DownloadLinkRow)r).Has(Searched) };
+        if (rows.Any(r => r.Link.Package != null || r.Link.Folder.Length > 0 || r.TorrentFile != null)) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(DownloadLinkRow.Heading)));
         list.ItemsSource = view;
+        search.Visibility = rows.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         list.Visibility = all.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         found.Visibility = Visibility.Visible;
         progress = now;
@@ -416,7 +461,10 @@ internal sealed class DownloadAddDialog : Window
         optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
         addButton.Content = adding ? "Checking…" : "Add";
-        all.IsChecked = rows.Length > 0 && taken.Length > 0 && taken.Length == rows.Count(r => r.CanTake);
+        var shown = rows.Where(r => r.CanTake && r.Has(Searched)).ToArray();
+        all.IsChecked = shown.Length > 0 && shown.All(r => r.Take);
+        // The password's row has the same button.
+        lookAgain.Visibility = done && HasInput && passwordRow.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         if (progress == null) return;
         var one = ResolvedLink.FilesOf(taken, r => r.Link).ToArray();
         long bytes = one.Sum(r => r.EffectiveSize ?? 0);
@@ -471,7 +519,7 @@ internal sealed class DownloadAddDialog : Window
             {
                 var hosts = ResolvedLink.SitesOf(links);
                 if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
-                try { if (hosts.Length == 1) DownloadSignIns.Save(hosts[0], signUser, signPass, client); }
+                try { if (hosts.Length == 1) { DownloadSignIns.Save(hosts[0], signUser, signPass, client); await DownloadSignIns.Ending; } }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
             }
 
@@ -508,7 +556,7 @@ internal sealed class DownloadAddDialog : Window
     void Box_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape) Close();
-        else if (e.Key == Key.Enter && sender == passwordBox) _ = LookAsync();
+        else if (e.Key == Key.Enter && sender == passwordBox) _ = LookAsync(fresh: true);
         else if (e.Key == Key.Enter && (sender != linksBox && sender != optHeadersBox || Keyboard.Modifiers == ModifierKeys.Control)) _ = AddAsync();
     }
 
@@ -559,6 +607,9 @@ internal sealed class DownloadAddDialog : Window
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
     internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
+    internal TextBox SearchForVerification => search;
+    internal ListView ListForVerification => list;
+    internal Button AgainForVerification => lookAgain;
     internal bool? AllForVerification { get => all.IsChecked; set { all.IsChecked = value; all.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); } }
     internal Task AddForVerification() => AddAsync();
 #endif

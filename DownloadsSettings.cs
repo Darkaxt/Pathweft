@@ -28,6 +28,7 @@ internal sealed class DownloadsSettings
     [JsonPropertyName("folders")] public DownloadsFoldersSettings Folders { get; set; } = new();
     [JsonPropertyName("unpack")] public DownloadsUnpackSettings Unpack { get; set; } = new();
     [JsonPropertyName("hosts")] public DownloadsHostsSettings Hosts { get; set; } = new();
+    [JsonPropertyName("mega")] public DownloadsMegaSettings Mega { get; set; } = new();
     [JsonExtensionData] public Dictionary<string, JsonElement> Extra { get; set; }
 
     // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
@@ -77,6 +78,9 @@ internal sealed class DownloadsSettings
         Folders.Rules ??= [];
         Unpack ??= new();
         Hosts ??= new();
+        Mega ??= new();
+        Mega.FolderMinutes = Math.Clamp(Mega.FolderMinutes, 0, 60);
+        if (Mega.Damaged is not ("keep" or "delete" or "again_keep" or "again_delete")) Mega.Damaged = "keep";
     }
 }
 
@@ -126,6 +130,18 @@ internal sealed class DownloadsFolderRule
 internal sealed class DownloadsHostsSettings
 {
     [JsonPropertyName("dailyUpdate")] public bool DailyUpdate { get; set; }
+}
+
+/// MEGA-R7 to MEGA-R9.
+internal sealed class DownloadsMegaSettings
+{
+    /// At the transfer limit every file of Mega waits, and not only the one that met it.
+    [JsonPropertyName("allWait")] public bool AllWait { get; set; }
+    [JsonPropertyName("largeNeedPaid")] public bool LargeNeedPaid { get; set; }
+    /// How long a folder's list is kept; 0 for not at all.
+    [JsonPropertyName("folderMinutes")] public int FolderMinutes { get; set; } = 5;
+    /// keep, delete, again_keep or again_delete.
+    [JsonPropertyName("damaged")] public string Damaged { get; set; } = "keep";
 }
 
 internal sealed class DownloadsUnpackSettings
@@ -178,7 +194,37 @@ internal static class DownloadsSecrets
 /// DL-21: shared site sign-in storage used by both the Downloads settings page and the Add box.
 internal static class DownloadSignIns
 {
+    internal const string Mega = "mega.nz";
+
+    /// Done once the service has let go of the session of a sign-in that was saved or removed here. Never fails.
+    internal static Task Ending { get; private set; } = Task.CompletedTask;
+
+    /// A site with an account of its own kind: the session that was made with the former sign-in ends, at the site too (MEGA-R1).
+    static void EndSession(string host, DownloadsClient client)
+    {
+        if (host != Mega) return;
+        client ??= DownloadsClient.Shared;
+        Ending = Task.Run(async () =>
+        {
+            try
+            {
+                if (client.Enabled && await client.IsAliveAsync()) { await client.ForgetSiteAsync(host); return; }
+            }
+            catch (InvalidOperationException) { return; } // the site could not be told; nothing is kept here
+            catch (IOException) { }
+            try { DownloadsSecrets.Remove(DownloadsSecrets.TargetPrefix + "Site/" + host + "/session/v1"); }
+            catch (System.ComponentModel.Win32Exception) { } // it opens only with the password that is gone
+        });
+    }
+
     internal static string NormalizeHost(string input)
+    {
+        string host = HostOf(input), bare = host.StartsWith("*.", StringComparison.Ordinal) ? host[2..] : host;
+        // One account, whatever name of the site was typed.
+        return new[] { Mega, "mega.co.nz", "mega.io" }.Any(m => bare == m || bare.EndsWith("." + m, StringComparison.Ordinal)) ? Mega : host;
+    }
+
+    static string HostOf(string input)
     {
         if (string.IsNullOrWhiteSpace(input)) return "";
         string raw = input.Trim();
@@ -212,6 +258,7 @@ internal static class DownloadSignIns
             s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase));
             s.Sites.Add(new DownloadsSiteSignIn { Host = normalized, User = trimmedUser });
         });
+        EndSession(normalized, client);
     }
 
     /// Puts back what is saved for this host now.
@@ -229,5 +276,6 @@ internal static class DownloadSignIns
         DownloadsSecrets.Remove(DownloadsSecrets.SiteTarget(normalized));
         (client ?? DownloadsClient.Shared).UpdateSettings(s =>
             s.Sites.RemoveAll(x => string.Equals(x.Host, normalized, StringComparison.OrdinalIgnoreCase)));
+        EndSession(normalized, client);
     }
 }

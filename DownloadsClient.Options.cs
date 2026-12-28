@@ -15,7 +15,9 @@ internal sealed record DownloadsState(
     string[] Restart,
     Dictionary<string, string> Refused,
     DownloadsScheduleState Schedule,
-    Dictionary<string, string> Notes);
+    Dictionary<string, string> Notes,
+    /// By site: why its account is not used (MEGA-R1).
+    Dictionary<string, string> Accounts = null);
 
 internal sealed partial class DownloadsClient
 {
@@ -145,7 +147,10 @@ internal sealed partial class DownloadsClient
         var notes = new Dictionary<string, string>(StringComparer.Ordinal);
         if (r.TryGetProperty("notes", out var nt) && nt.ValueKind == JsonValueKind.Object)
             foreach (var p in nt.EnumerateObject()) notes[p.Name] = p.Value.GetString() ?? "";
-        return new DownloadsState(restart, refused, schedule, notes);
+        var accounts = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.TryGetProperty("accounts", out var ac) && ac.ValueKind == JsonValueKind.Object)
+            foreach (var p in ac.EnumerateObject()) accounts[p.Name] = p.Value.GetString() ?? "";
+        return new DownloadsState(restart, refused, schedule, notes, accounts);
     }
 
     internal async Task<bool> RestartAsync(CancellationToken cancel = default)

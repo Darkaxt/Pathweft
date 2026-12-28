@@ -22,10 +22,13 @@ internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
 
 /// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached. Ready: what the account said of it, if it did.
 internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
-    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null, bool? Ready = null)
+    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null, bool? Ready = null, bool Chosen = true, bool Taken = false)
 {
     /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
     internal bool Wanted => State != "offline" && !NotAFile;
+    /// Taken when nobody chooses. Not chosen: what a shared folder has when the linked place in it is gone (MEGA-R6). Taken: by a program, from
+    /// this list, before (MEGA-R4).
+    internal bool Ticked => Wanted && Chosen && !Taken;
     /// A share whose files are not known (its key is missing, its site wants to be asked later), or a remark about one. An address that only
     /// did not answer as a file may still be one.
     internal bool NotAFile => NoFile && Kind == "host";
@@ -92,8 +95,8 @@ internal sealed partial class DownloadsClient
         }
     }
 
-    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default, bool torbox = true) =>
-        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password, torbox }, false, cancel)).GetProperty("id").GetString();
+    internal async Task<string> ResolveAsync(string text, string[] files = null, string password = null, CancellationToken cancel = default, bool torbox = true, bool fresh = false) =>
+        (await CallLinksAsync("pathweft.resolve", new { text = text ?? "", files = files ?? [], password, torbox, fresh }, false, cancel)).GetProperty("id").GetString();
 
     internal async Task<ResolvedList> ResolveStatusAsync(string id, CancellationToken cancel = default)
     {
@@ -115,7 +118,8 @@ internal sealed partial class DownloadsClient
                 links.Add(new((int)ParseLong(l, "id"), package, Str(l, "name"), Str(l, "folder") ?? "", ParseLong(l, "size", -1) is >= 0 and var size ? size : null, Str(l, "state"), Str(l, "host"),
                     Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True,
                     Str(l, "kind") ?? "file", tfiles, l.TryGetProperty("nofile", out var none) && none.ValueKind == JsonValueKind.True,
-                    ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source"), l.TryGetProperty("ready", out var ready) && ready.ValueKind is JsonValueKind.True or JsonValueKind.False ? ready.GetBoolean() : null));
+                    ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source"), l.TryGetProperty("ready", out var ready) && ready.ValueKind is JsonValueKind.True or JsonValueKind.False ? ready.GetBoolean() : null,
+                    !l.TryGetProperty("chosen", out var chosen) || chosen.ValueKind != JsonValueKind.False, l.TryGetProperty("taken", out var taken) && taken.ValueKind == JsonValueKind.True));
             }
         }
         return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());
@@ -140,10 +144,11 @@ internal sealed partial class DownloadsClient
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { } // it is forgotten after half an hour anyway
     }
 
-    /// Whether the list was there and is ended now, or waits for an answer to the web page that sent it.
-    internal async Task<(bool Ended, bool Waits)> EndListAsync(string id, CancellationToken cancel = default)
+    /// Whether the list was there and is ended now, or waits for an answer to the web page that sent it. One that a program has begun to take
+    /// is ended by that program only.
+    internal async Task<(bool Ended, bool Waits)> EndListAsync(string id, string program = null, CancellationToken cancel = default)
     {
-        var r = await CallLinksAsync("pathweft.resolveCancel", new { id }, true, cancel);
+        var r = await CallLinksAsync("pathweft.resolveCancel", new { id, program }, true, cancel);
         return (r.GetProperty("cancelled").GetBoolean(), r.GetProperty("waits").GetBoolean());
     }
 

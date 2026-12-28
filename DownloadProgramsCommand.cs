@@ -27,9 +27,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     /// What a full request may hold beside these (docs/DOWNLOADS-PARITY.md, Contract 1).
     static readonly Dictionary<string, string[]> FullMembers = new()
     {
-        ["find"] = ["text", "file", "wait", "session", "forget", "torbox", "again", "review"], ["pause"] = ["downloads", "all"], ["resume"] = ["downloads", "all"], ["cancel"] = ["downloads", "all", "delete_files"],
+        ["find"] = ["text", "file", "wait", "session", "from", "fresh", "forget", "torbox", "again", "review"], ["pause"] = ["downloads", "all"], ["resume"] = ["downloads", "all"], ["cancel"] = ["downloads", "all", "delete_files"],
         ["change"] = ["downloads", "all", "take", "options", "queue", "start"],
-        ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
+        ["submit"] = ["text", "file", "session", "take", "keep", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
     /// What answers each request: the only way in, so PROG-26 compares this with the page and with Members.
     static readonly Dictionary<string, Func<DownloadProgramsCommand, Request, AllowedProgram, Task<JsonObject>>> Handlers = new()
@@ -78,6 +78,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             using var output = CommandLine.Open(-11, "CONOUT$");
             var (exit, answer) = new DownloadProgramsCommand(DownloadsClient.Shared, Parent()).AnswerAsync(ReadRequest(Console.OpenStandardInput())).GetAwaiter().GetResult();
             output.WriteLine(answer);
+            // A session that ends at its site; the program has its answer already.
+            DownloadSignIns.Ending.Wait(TimeSpan.FromSeconds(20));
             return exit;
         }
         finally { McpReview.Shutdown(); }
@@ -139,13 +141,16 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: false);
         await client.ForgetResolveAsync(id);
+        var files = found.Links.Where(l => !l.Mirror).ToArray();
+        // MEGA-R4: no list was longer before.
+        string more = files.Length > MaxFullLinks ? $"These are the first {MaxFullLinks} of {files.Length:N0} files; a full request (\"full\": true) reads the rest." : null;
         return new JsonObject
         {
-            ["files"] = new JsonArray([.. found.Links.Where(l => !l.Mirror).Select(l => new JsonObject
+            ["files"] = new JsonArray([.. files.Take(MaxFullLinks).Select(l => new JsonObject
             {
                 ["url"] = l.Url, ["name"] = l.Name, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["size"] = l.Size, ["found"] = l.State, ["host"] = l.Host, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt,
-            })]),
-            ["note"] = found.Note,
+            }.Also("chosen", l.Chosen ? null : false))]),
+            ["note"] = more == null ? found.Note : string.Join(" ", new[] { found.Note, more }.OfType<string>()),
         };
     }
 
@@ -169,7 +174,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
             var foreign = files.Where(Foreign).ToArray();
             if (foreign.Length > 0) throw new Refusal(Refused, "refused", "not_supported", "Nothing was added: Pathweft itself cannot download these links.", Links(foreign));
             // The mirrors go along; they are no files of the submission (DL-35).
-            int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Wanted && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
+            int[] numbers = [.. found.Links.Where(l => files.Contains(l) || l.Mirror && l.Ticked && !l.NoFile && !Foreign(l)).Select(l => l.Id)];
             // PROG-09: the owner may have changed the list while the sites were asked.
             if (allowed != null) why = Why(allowed = Still(ask));
             if (why == null) return Told(Taken(await client.ProgramAddAsync(order, id, numbers)));
@@ -199,7 +204,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     static ResolvedLink[] Files(Request ask, ResolvedList found)
     {
         var gone = found.Links.Where(Missing).ToArray();
-        var files = found.Links.Where(l => l.Wanted && !l.Mirror && !l.NoFile).ToArray();
+        var files = found.Links.Where(l => l.Ticked && !l.Mirror && !l.NoFile).ToArray();
+        if (Instead(found) && (!ask.Partial || files.Length == 0)) throw NotThere(found);
         if (gone.Length > 0 && (!ask.Partial || files.Length == 0))
             throw new Refusal(Refused, "refused", "links_gone", gone.All(l => l.ListFrom != null) ? "Nothing was added: the site gives the list of files only later; retry_at says when." : $"Nothing was added: {gone.Length} of {found.Links.Length} {(found.Links.Length == 1 ? "link" : "links")} {(gone.All(l => l.State == "offline") ? gone.Length == 1 ? "is gone" : "are gone" : gone.Length == 1 ? "leads to no file" : "lead to no file")}.", Links(gone));
         if (files.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
@@ -209,6 +215,10 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
 
     /// Gone, or an address with no file behind it: a page, an error, a site that does not answer.
     static bool Missing(ResolvedLink l) => l.State == "offline" || l.NoFile;
+
+    /// MEGA-R6: a linked place in a shared folder is gone, and the list has the whole folder instead, of which nothing is taken without a choice.
+    static bool Instead(ResolvedList found) => found.Links.Any(l => !l.Chosen);
+    static Refusal NotThere(ResolvedList found) => new(Refused, "refused", "links_gone", "Nothing was added: " + (found.Note ?? "a linked place in a shared folder is gone."), Links(found.Links.Where(Missing)));
 
     async Task<JsonObject> ReviewSubmitAsync(Request ask, AllowedProgram allowed, ProgramOrder order, string id, int[] numbers, ResolvedLink[] files, ResolvedList found, string why)
     {
@@ -220,6 +230,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (mirrors.Length > 0) rows.Add($"Mirrors, used when one of these gives no file: {mirrors.Length} at {string.Join(", ", mirrors.Select(l => l.Host).Distinct())}");
         int gone = found.Links.Count(Missing);
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
+        if (Instead(found)) rows.Add("Left out: " + found.Note);
         return await ReviewAddAsync(ask, allowed, order, ask.Folder, rows, files.Length, why, (o, cancel) => client.ProgramAddAsync(o, id, numbers, cancel));
     }
 
@@ -366,7 +377,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         internal ProgramPlan Plan;
         internal string[] Links = [];
         internal int[] Files = [];
-        internal bool Partial, DryRun, MayReview = true, Full, Wait = true, Forget;
+        internal bool Partial, DryRun, MayReview = true, Full, Wait = true, Forget, Keep, Fresh;
+        /// Of the list, where the answer to find begins (MEGA-R4).
+        internal int From;
 
         internal static Request Read(JsonElement e)
         {

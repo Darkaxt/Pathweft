@@ -65,11 +65,11 @@ internal sealed partial class DownloadsClient
 
     /// PROG-15: links and files chosen from a finished list. Without folders it only says why it would be refused, or which folders and what of
     /// TorBox it comes to; with them it is added, unless the folders have become others.
-    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, string[] folders = null, CancellationToken cancel = default)
+    internal async Task<ProgramAnswer> SubmissionAddAsync(ProgramOrder o, string session, ProgramTake[] take, ProgramPlan plan, bool upload, string[] folders = null, bool keep = false, CancellationToken cancel = default)
     {
         bool check = folders == null;
         var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
-            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders }, !check, cancel));
+            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders, keep }, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

@@ -12,7 +12,7 @@ internal sealed partial class DownloadProgramsCommand
 {
     const int MaxFullLinks = 500, MaxShownFiles = 100, MaxNamed = 10;
     /// What is new since 1.1.290; an old program reads it in the answer to capabilities.
-    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings"];
+    static readonly string[] Can = ["full", "sessions", "take", "text", "torrent_files", "metalink_files", "options", "start", "subfolders", "magnets", "default_folder", "torbox", "choose_files", "change", "delete_files", "sign_in", "details", "list", "downloads", "again", "clear_finished", "browser_links", "captchas", "allow_domain", "settings", "from", "keep", "fresh"];
     static readonly string[] FileTypes = [".torrent", ".metalink", ".meta4", ".dlc", ".ccf", ".rsdf"];
     static readonly string[] OptionNames = ["name", "connections", "download_limit_kb", "upload_limit_kb", "referer", "user_agent", "cookies", "headers", "checksum", "seed_ratio", "seed_minutes", "max_peers", "piece_order", "sign_in"];
     /// Given once, with submit.
@@ -34,7 +34,7 @@ internal sealed partial class DownloadProgramsCommand
     {
         if (ask.Forget)
         {
-            var (ended, waits) = await client.EndListAsync(ask.Session);
+            var (ended, waits) = await client.EndListAsync(ask.Session, allowed?.Name ?? ask.Program);
             if (!waits) return new JsonObject { ["session"] = ask.Session, ["forgotten"] = ended };
             // Contract 9: a web page has sent it, and to forget it is to drop it.
             if (ask.Program == null) throw new BadRequestException("program.name is missing: a web page has sent these links, and they wait for an answer.");
@@ -55,10 +55,10 @@ internal sealed partial class DownloadProgramsCommand
     async Task<JsonObject> FoundAsync(Request ask, string id)
     {
         var found = await KeptAsync(id, ask.Wait);
-        return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found));
+        return new JsonObject { ["session"] = id, ["done"] = found.Done, ["checked"] = found.Checked, ["total"] = found.Total, ["note"] = found.Note }.AddAll(Shown(found, ask.From));
     }
 
-    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account);
+    Task<string> LookAsync(Request ask, bool account) => client.ResolveAsync(Given(ask), ask.File == null ? [] : [Readable(ask.File)], ask.Password, torbox: account, fresh: ask.Fresh);
 
     /// What was given, without the keys in it.
     static IEnumerable<string> GivenRows(Request ask)
@@ -80,20 +80,23 @@ internal sealed partial class DownloadProgramsCommand
         catch (InvalidOperationException) { throw new Refusal(Refused, "refused", "session_expired", "This list of links is no longer kept; look at the links again."); }
     }
 
-    static JsonObject Shown(ResolvedList found)
+    /// At most MaxFullLinks of the list, from this one on; `chosen` is about all of it.
+    static JsonObject Shown(ResolvedList found, int from)
     {
         // As the box ticks them at first: all that is there, a file with mirrors counted once.
-        var chosen = ResolvedLink.FilesOf(found.Links.Where(l => l.Wanted));
+        var chosen = ResolvedLink.FilesOf(found.Links.Where(l => l.Ticked));
+        int next = Math.Min(from, found.Links.Length) + MaxFullLinks;
         return new JsonObject
         {
-            ["links"] = new JsonArray([.. found.Links.Select(l => new JsonObject
+            ["links"] = new JsonArray([.. found.Links.Skip(from).Take(MaxFullLinks).Select(l => new JsonObject
             {
                 ["source"] = l.Source, ["package"] = l.Package, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["name"] = l.Name, ["url"] = l.Url, ["kind"] = l.Kind, ["host"] = l.Host, ["size"] = l.Size,
-                ["found"] = l.State, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt, ["can_take"] = l.Wanted, ["mirror"] = l.Mirror, ["torbox"] = l.TorBox != "no",
+                ["found"] = l.State, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt, ["can_take"] = l.Wanted && !l.Taken, ["chosen"] = l.Ticked, ["taken"] = l.Taken, ["mirror"] = l.Mirror, ["torbox"] = l.TorBox != "no",
                 // Whether it has it ready: only an answer of the account can say, and of a site's link not even that.
                 ["torbox_ready"] = l.Ready,
                 ["files"] = l.Files == null ? null : new JsonArray([.. l.Files.Select(f => new JsonObject { ["number"] = f.Index, ["path"] = f.Path, ["size"] = f.Size })]),
             })]),
+            ["links_total"] = found.Links.Length, ["next_from"] = next < found.Links.Length ? next : null,
             ["chosen"] = new JsonObject { ["count"] = chosen.Length, ["size"] = chosen.Sum(l => l.Size ?? 0), ["unknown_sizes"] = chosen.Count(l => l.Size == null) },
         };
     }
@@ -151,7 +154,8 @@ internal sealed partial class DownloadProgramsCommand
                     bool keep = false;
                     try
                     {
-                        var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel);
+                        if (site != null) await DownloadSignIns.Ending;
+                        var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, ask.Keep, cancel);
                         keep = added.Refused == null;
                         return added;
                     }
@@ -231,10 +235,13 @@ internal sealed partial class DownloadProgramsCommand
     static ProgramTake[] Everything(Request ask, ResolvedList found)
     {
         var gone = found.Links.Where(Missing).ToArray();
-        var all = found.Links.Where(l => l.Wanted && !l.NoFile).ToArray();
+        var all = found.Links.Where(l => l.Ticked && !l.NoFile).ToArray();
+        if (Instead(found) && (!ask.Partial || all.Length == 0)) throw NotThere(found);
         if (gone.Length > 0 && (!ask.Partial || all.Length == 0))
             throw new Refusal(Refused, "refused", "links_gone", gone.All(l => l.ListFrom != null) ? "Nothing was added: the site gives the list of files only later; retry_at says when." : $"Nothing was added: {gone.Length} of {found.Links.Length} found are gone or lead to no file.", Links(gone));
         if (all.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
+        // MEGA-R4: never only the first part.
+        if (all.Length > MaxFullLinks) throw new Refusal(Refused, "refused", "too_many", $"Nothing was added: these links lead to {all.Length:N0} files, and {MaxFullLinks} is the most for one submission. Look at them with find, then submit them in parts, with session, take and \"keep\": true.");
         return [.. all.Select(l => new ProgramTake(l.Source, ask.Plan.Choose ? [] : [.. (l.Files ?? []).Select(f => f.Index)]) { Whole = !ask.Plan.Choose })];
     }
 
@@ -279,6 +286,7 @@ internal sealed partial class DownloadProgramsCommand
         if (mirrors > 0) rows.Add($"Mirrors, used when one of these gives no file: {mirrors}");
         int gone = ask.Take == null ? found.Links.Count(Missing) : 0;
         if (gone > 0) rows.Add($"Left out: {gone} that {(gone == 1 ? "leads" : "lead")} to no file");
+        if (ask.Take == null && Instead(found)) rows.Add("Left out: " + found.Note);
         return (rows, count);
     }
 
@@ -310,7 +318,8 @@ internal sealed partial class DownloadProgramsCommand
             ReadList(e);
             if (Kind == "settings") ReadSettings(e);
             (Typed, File, Session) = (Text(e, "text", MaxBytes), Text(e, "file", 32767), Text(e, "session", 100));
-            Forget = Flag(e, "forget");
+            (Forget, Keep, Fresh) = (Flag(e, "forget"), Flag(e, "keep"), Flag(e, "fresh"));
+            if (e.TryGetProperty("from", out var at) && (at.ValueKind != JsonValueKind.Number || !at.TryGetInt32(out From) || From < 0)) throw new BadRequestException("from must be a number from 0.");
             Wait = !e.TryGetProperty("wait", out _) || Flag(e, "wait");
             bool torrents = OneOf(e, "torrents", TorrentWays) == "start";
             string start = OneOf(e, "start", Starts);
@@ -325,6 +334,8 @@ internal sealed partial class DownloadProgramsCommand
                 int given = new[] { Links.Length > 0, !string.IsNullOrWhiteSpace(Typed), File != null, Session != null, Again != null }.Count(x => x);
                 if (given != 1) throw new BadRequestException("Give one of links, text, file and session, or again with find.");
                 if (Forget && Session == null) throw new BadRequestException("forget needs a session.");
+                if (Fresh && (Session != null || Again != null)) throw new BadRequestException("fresh goes with what is looked up first.");
+                if ((Keep || e.TryGetProperty("from", out _)) && (Session == null || Forget)) throw new BadRequestException(Keep ? "keep goes with session and take." : "from goes with a session that is read.");
                 if (Kind == "find" && Plan.TorBox && (Session != null || Program == null)) throw new BadRequestException("torbox goes with what is looked up first, and with program.name.");
             }
             if (e.TryGetProperty("options", out var o)) Given = [.. o.EnumerateObject().Select(m => m.Name)];

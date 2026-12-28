@@ -91,6 +91,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         BuildLinksSection();
         BuildHostsSection();
         BuildSitesSection();
+        BuildMegaSection();
         BuildUnpackSection();
         BuildAgentSection();
         BuildProgramsSection();
@@ -168,6 +169,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         if (!string.IsNullOrEmpty(Client.DamagedSettingsNotice)) chips.Add(new(Client.DamagedSettingsNotice, Tone("RiskCaution")));
         if (!string.IsNullOrEmpty(problem)) chips.Add(new(problem, Tone("RiskHigh")));
         stateChips.ItemsSource = chips;
+        ShowMega(running);
         if (loadCatalogue || running != hostsUpdate.IsEnabled)
         {
             await ShowHostsAsync(running);

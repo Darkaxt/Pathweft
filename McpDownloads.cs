@@ -201,9 +201,9 @@ internal static partial class McpTools
 
         // DL-13: what the links lead to, looked at before anybody is asked.
         var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, list, torrent, null, cancel);
-        var wanted = found.Links.Where(l => l.Wanted).ToArray();
+        var wanted = found.Links.Where(l => l.Ticked).ToArray();
         var files = ResolvedLink.FilesOf(wanted);
-        if (files.Length == 0) throw new InvalidOperationException("Nothing to download: " + (found.Links.FirstOrDefault()?.Detail ?? found.Note ?? "no links found"));
+        if (files.Length == 0) throw new InvalidOperationException("Nothing to download: " + ((found.Links.Any(l => l.Wanted) ? null : found.Links.FirstOrDefault()?.Detail) ?? found.Note ?? "no links found"));
         // Without a review nothing goes through TorBox, and a page cannot bring a whole site.
         if (direct && files.Length <= 64 && wanted.All(l => DownloadsAgent.IsDirectScheme(l.Url) && l.Host != null && !OnlyTorBox(l)))
             return await DownloadAddDirectAsync(id, wanted, targetDir, cancel);
@@ -212,7 +212,8 @@ internal static partial class McpTools
         foreach (var l in files.Take(200)) rows.Add((l.Size is { } size ? MainWindow.Fmt(size) + "  " : "") + l.ShownName + "  (" + l.Url + ")" + (l.TorBox != "no" ? "  through TorBox" : ""));
         if (files.Length > 200) rows.Add($"and {files.Length - 200} more");
         if (wanted.Length > files.Length) rows.Add($"Mirrors, used when one of these gives no file: {wanted.Length - files.Length} at {string.Join(", ", wanted.Except(files).Select(l => l.Host).Distinct())}");
-        if (found.Links.Length > wanted.Length) rows.Add($"Left out: {found.Links.Length - wanted.Length} that are gone");
+        int gone = found.Links.Count(l => !l.Wanted);
+        if (gone > 0) rows.Add($"Left out: {gone} that are gone");
         if (found.Note != null) rows.Add(found.Note);
         if (folder != null) rows.Add("Folder: " + folder);
 
@@ -235,13 +236,15 @@ internal static partial class McpTools
         if (string.IsNullOrWhiteSpace(text) && file == null) throw new ArgumentException("Give text or file.");
         var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, text == null ? [] : [text], file == null ? null : FullPath(file), arguments.Text("password", max: 256), cancel);
         _ = McpDownloadsClient.ForgetResolveAsync(id);
+        const int most = 500;
+        string more = found.Links.Length > most ? $"These are the first {most} of {found.Links.Length:N0} files; download_request reads the rest (its request find with \"full\": true, then with session and from)." : null;
         return new
         {
-            enabled = true, count = found.Links.Length, note = found.Note,
-            packages = found.Links.GroupBy(l => l.Package).Select(g => new
+            enabled = true, count = found.Links.Length, note = more == null ? found.Note : string.Join(" ", new[] { found.Note, more }.OfType<string>()),
+            packages = found.Links.Take(most).GroupBy(l => l.Package).Select(g => new
             {
                 name = g.Key,
-                files = g.Select(l => new { name = l.Name, folder = l.Folder.Length > 0 ? l.Folder : null, size = l.Size, state = l.State, host = l.Host, url = l.Url, detail = l.Detail, torbox = l.TorBox == "no" ? null : l.TorBox, mirror = l.Mirror ? true : (bool?)null })
+                files = g.Select(l => new { name = l.Name, folder = l.Folder.Length > 0 ? l.Folder : null, size = l.Size, state = l.State, host = l.Host, url = l.Url, detail = l.Detail, torbox = l.TorBox == "no" ? null : l.TorBox, mirror = l.Mirror ? true : (bool?)null, chosen = l.Chosen ? (bool?)null : false })
             })
         };
     }

@@ -34,6 +34,7 @@ internal static class DownloadsRules
     internal static readonly (string Text, string Value)[] SmallestParts = [("1 MB", "1M"), ("5 MB", "5M"), ("10 MB", "10M"), ("20 MB", "20M"), ("50 MB", "50M")];
     internal static readonly (string Text, string Value)[] Seeding = [("Don't seed", "none"), ("Until a limit", "until"), ("Always", "always")];
     internal static readonly (string Text, string Value)[] TorBoxUses = [("Both", "both"), ("Torrents and magnets", "torrents"), ("Hoster links", "hosters")];
+    internal static readonly (string Text, string Value)[] MegaDamaged = [("Keep it", "keep"), ("Delete it", "delete"), ("Fetch it again, then keep it", "again_keep"), ("Fetch it again, then delete it", "again_delete")];
 
     internal static readonly EngineChoice Exists = new("when_exists", [("New name", "rename"), ("Overwrite", "overwrite")], ["allow-overwrite", "auto-file-renaming"],
         now => On(now("allow-overwrite")) ? "overwrite" : "rename", c => c == "overwrite" ? ["true", "false"] : ["false", "true"]);
@@ -90,6 +91,10 @@ internal static class DownloadsRules
         Choice("torbox.use", TorBoxUses, s => s.TorBox.Use, (s, c) => s.TorBox.Use = c),
         new("clicknload.enabled", "bool", s => s.ClickNLoad.Enabled, (s, v) => s.ClickNLoad.Enabled = Flag(v)),
         new("hosts.dailyUpdate", "bool", s => s.Hosts.DailyUpdate, (s, v) => s.Hosts.DailyUpdate = Flag(v)),
+        new("mega.allWait", "bool", s => s.Mega.AllWait, (s, v) => s.Mega.AllWait = Flag(v)),
+        new("mega.largeNeedPaid", "bool", s => s.Mega.LargeNeedPaid, (s, v) => s.Mega.LargeNeedPaid = Flag(v)),
+        Count("mega.folderMinutes", 0, 60, s => s.Mega.FolderMinutes, (s, n) => s.Mega.FolderMinutes = n),
+        Choice("mega.damaged", MegaDamaged, s => s.Mega.Damaged, (s, c) => s.Mega.Damaged = c),
         new("unpack.enabled", "bool", s => s.Unpack.Enabled, (s, v) => s.Unpack.Enabled = Flag(v)),
         new("unpack.recycle", "bool", s => s.Unpack.Recycle, (s, v) => s.Unpack.Recycle = Flag(v)),
         new("agent.enabled", "bool", s => s.Agent.Enabled, (s, v) => s.Agent.Enabled = Flag(v)),

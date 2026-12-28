@@ -369,6 +369,15 @@ internal sealed partial class PerformancePanel
     }
 
     string downloadsWaitingLine;
+    readonly HashSet<string> downloadsAccountsTold = new(StringComparer.Ordinal);
+
+    /// MEGA-R1: once for each trouble; the files go on without the account.
+    void TellOfAccounts(Dictionary<string, string> accounts)
+    {
+        foreach (var (site, trouble) in accounts ?? [])
+            if (downloadsAccountsTold.Add(site + "\n" + trouble))
+                ShowDownloadsMessage($"The sign-in for {site} needs your attention: {trouble}. Files go on without it. Settings, Downloads has the account under Mega.");
+    }
 
     internal async Task RefreshDownloadsAsync()
     {
@@ -401,6 +410,7 @@ internal sealed partial class PerformancePanel
         {
             var st = await DownloadsClientInstance.StateAsync();
             stateNotes = st?.Notes;
+            TellOfAccounts(st?.Accounts);
             if (st?.Schedule is { On: true } s)
                 schedBadge = string.IsNullOrEmpty(s.Until) ? "Schedule active" : $"Schedule until {s.Until}";
         }
