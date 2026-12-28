@@ -23,7 +23,7 @@ internal static class HandheldsChecks
 
     internal static void Run(Action<bool, string> check)
     {
-        check(Handhelds.All.Length == 9, "Handhelds.All has 9 readers");
+        check(Handhelds.All.Length == 10, "Handhelds.All has 10 readers");
         CheckNintendo3DS(check);
         CheckNintendoDS(check);
         CheckGameBoy(check);

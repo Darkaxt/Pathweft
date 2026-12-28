@@ -13,6 +13,7 @@ internal static class Handhelds
         new WonderSwan(),
         new AtariLynx(),
         new VirtualBoy(),
-        new PokemonMini()
+        new PokemonMini(),
+        new GameCom()
     ];
 }

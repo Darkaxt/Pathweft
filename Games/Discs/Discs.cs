@@ -8,5 +8,6 @@ internal static class Discs
         new GameCubeWiiFormat(),
         new WiiUFormat(),
         new PlayStationFormat(),
+        new XboxFormat(),
     ];
 }
