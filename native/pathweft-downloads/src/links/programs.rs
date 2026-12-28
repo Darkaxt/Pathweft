@@ -645,7 +645,7 @@ impl Links {
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
-        let _ = self.settle(id).await;
+        let _ = self.settle_choice(id).await;
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();

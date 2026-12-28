@@ -249,7 +249,7 @@ impl Links {
         // While one is being added it is not half way.
         let Ok(_one) = self.programs.one.try_lock() else { return };
         self.claim_jobs();
-        self.settle_all().await;
+        self.settle_choices().await;
         let open = self.programs.book().on_the_way();
         for (id, part, p) in open {
             // While its job is there, that decides (`start_here`).

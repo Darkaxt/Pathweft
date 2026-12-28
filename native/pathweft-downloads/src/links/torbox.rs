@@ -333,6 +333,7 @@ mod tests {
     use super::super::replacement::tests::{mock_rpc, test_links};
     use super::*;
     use crate::resolver::web::{Req, Resp, Web};
+    use crate::resolver::{Found, Kind};
 
     /// The account's list is empty, and the owner pauses while it is asked for.
     struct PausedMeanwhile(Arc<Links>, std::sync::atomic::AtomicUsize);

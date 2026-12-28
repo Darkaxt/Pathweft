@@ -83,11 +83,11 @@ impl Links {
             }
             return Err("Pathweft could not write its files; nothing was changed".into());
         }
-        self.settle(id).await
+        self.settle_choice(id).await
     }
 
     /// Carries out what is written down for this submission, if anything.
-    pub(super) async fn settle(&self, id: &str) -> Result<(), String> {
+    pub(super) async fn settle_choice(&self, id: &str) -> Result<(), String> {
         let Some(c) = self.programs.book().choice(id).and_then(|c| c.clone()) else { return Ok(()) };
         match self.select(&c.gid, &c.list).await {
             Ok(()) => {}
@@ -122,10 +122,10 @@ impl Links {
     }
 
     /// The choices that a cut or a lost answer left half way.
-    pub(super) async fn settle_all(&self) {
+    pub(super) async fn settle_choices(&self) {
         let open: Vec<String> = self.programs.book().submissions.iter().filter(|s| s.choice.is_some()).map(|s| s.id.clone()).collect();
         for id in open {
-            let _ = self.settle(&id).await;
+            let _ = self.settle_choice(&id).await;
         }
     }
 

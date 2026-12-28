@@ -245,7 +245,7 @@ impl Links {
     /// PROG-15, PROG-19: which files of a link are fetched, by its source and the numbers inside it. All is checked before anything changes.
     pub async fn program_take(&self, id: &str, takes: &[(String, Vec<usize>)]) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
-        let _ = self.settle(id).await;
+        let _ = self.settle_choice(id).await;
         self.look_at(Some(id), true).await?;
         let Some(s) = self.programs.book().submissions.iter().find(|s| s.id == id).cloned() else {
             return Ok(refused("unknown_submission", "Pathweft has no such submission."));
