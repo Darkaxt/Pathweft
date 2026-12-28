@@ -204,7 +204,7 @@ pub struct Standing {
     pub cycle: Option<String>,
     pub traffic: Option<Traffic>,
     /// Per cent of the traffic that the account gives to others, and what of it is reserved now.
-    pub shared: Option<(f64, u64)>,
+    pub shared: Option<(f64, Option<u64>)>,
 }
 
 impl Standing {
@@ -212,24 +212,29 @@ impl Standing {
     pub fn gives_all(&self) -> bool {
         self.shared.is_some_and(|(percent, _)| percent >= 100.0)
     }
+
+    /// Whether this account is a paid one that can be used for downloads at `now` (seconds since 1970).
+    pub fn usable_paid(&self, now: u64) -> bool {
+        self.paid && !self.expired && !self.gives_all() && self.until.is_none_or(|u| u > now)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Traffic {
     pub most: u64,
-    pub used: u64,
+    pub used: Option<u64>,
     /// By transfers that are running.
-    pub reserved: u64,
+    pub reserved: Option<u64>,
 }
 
 impl Traffic {
-    pub fn left(&self) -> u64 {
-        self.most.saturating_sub(self.used)
+    pub fn left(&self) -> Option<u64> {
+        self.used.map(|used| self.most.saturating_sub(used))
     }
 
     /// What a new download can use.
-    pub fn usable(&self) -> u64 {
-        self.left().saturating_sub(self.reserved)
+    pub fn usable(&self) -> Option<u64> {
+        Some(self.left()?.saturating_sub(self.reserved?))
     }
 }
 
@@ -255,18 +260,30 @@ pub async fn standing(http: &dyn Http, session: &Session, now: u64) -> Result<St
         101 => ("Pro Flexi".into(), true),
         _ => (format!("Unknown kind of account ({kind})"), false),
     };
-    let of = |name: &str| number(&body[name]).unwrap_or(0);
+    let sum = |names: &[&str]| -> Option<u64> {
+        let mut total: Option<u64> = None;
+        for name in names {
+            if let Some(n) = number(&body[*name]) {
+                total = Some(total.unwrap_or(0).saturating_add(n));
+            }
+        }
+        total
+    };
     let until = number(&body["suntil"]).filter(|_| paid);
     let expired = until.is_some_and(|u| u <= now);
     paid &= !expired;
     let traffic = number(&body["mxfer"]).map(|most| Traffic {
         most,
-        used: ["caxfer", "tuo", "csxfer", "tua"].iter().fold(0, |sum: u64, n| sum.saturating_add(of(n))),
-        reserved: of("ruo").saturating_add(of("rua")),
+        used: sum(&["caxfer", "tuo", "csxfer", "tua"]),
+        reserved: sum(&["ruo", "rua"]),
     });
     // As the reference has it: traffic that is left counts, whatever the kind says.
-    paid |= traffic.is_some_and(|t| t.left() > 0);
+    paid |= traffic.is_some_and(|t| t.left().is_some_and(|l| l > 0));
     let ratio = body["srvratio"].as_f64().or_else(|| body["srvratio"].as_str()?.parse().ok()).unwrap_or(0.0);
+    let shared = (ratio > 0.0).then(|| (ratio, number(&body["rua"])));
+    if shared.is_some_and(|(percent, _)| percent >= 100.0) {
+        paid = false;
+    }
     let cycle = body["scycle"].as_str().filter(|c| !c.is_empty() && kind != 0).map(str::to_string);
-    Ok(Standing { kind: name, paid, until, expired, cycle, traffic, shared: (ratio > 0.0).then(|| (ratio, of("rua"))) })
+    Ok(Standing { kind: name, paid, until, expired, cycle, traffic, shared })
 }

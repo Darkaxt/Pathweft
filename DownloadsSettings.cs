@@ -196,25 +196,38 @@ internal static class DownloadSignIns
 {
     internal const string Mega = "mega.nz";
 
+    static readonly object endingLock = new();
+    static long megaRevision;
+    static Task ending = Task.CompletedTask;
+
+    /// Increments on every Mega sign-in save or removal, so late checks and stale UI answers are dropped (MEGA-R1).
+    internal static long MegaRevision => Interlocked.Read(ref megaRevision);
+
     /// Done once the service has let go of the session of a sign-in that was saved or removed here. Never fails.
-    internal static Task Ending { get; private set; } = Task.CompletedTask;
+    internal static Task Ending { get { lock (endingLock) return ending; } }
 
     /// A site with an account of its own kind: the session that was made with the former sign-in ends, at the site too (MEGA-R1).
     static void EndSession(string host, DownloadsClient client)
     {
         if (host != Mega) return;
+        Interlocked.Increment(ref megaRevision);
         client ??= DownloadsClient.Shared;
-        Ending = Task.Run(async () =>
+        lock (endingLock)
         {
-            try
+            Task previous = ending;
+            ending = Task.Run(async () =>
             {
-                if (client.Enabled && await client.IsAliveAsync()) { await client.ForgetSiteAsync(host); return; }
-            }
-            catch (InvalidOperationException) { return; } // the site could not be told; nothing is kept here
-            catch (IOException) { }
-            try { DownloadsSecrets.Remove(DownloadsSecrets.TargetPrefix + "Site/" + host + "/session/v1"); }
-            catch (System.ComponentModel.Win32Exception) { } // it opens only with the password that is gone
-        });
+                await previous;
+                try
+                {
+                    if (client.Enabled && await client.IsAliveAsync()) { await client.ForgetSiteAsync(host); return; }
+                }
+                catch (InvalidOperationException) { return; } // the site could not be told; nothing is kept here
+                catch (IOException) { }
+                try { DownloadsSecrets.Remove(DownloadsSecrets.TargetPrefix + "Site/" + host + "/session/v1"); }
+                catch (System.ComponentModel.Win32Exception) { } // it opens only with the password that is gone
+            });
+        }
     }
 
     internal static string NormalizeHost(string input)

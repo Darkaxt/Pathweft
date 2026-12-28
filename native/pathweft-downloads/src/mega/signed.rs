@@ -51,13 +51,32 @@ struct State {
     refused: bool,
 }
 
+/// Identifies the current sign-in; changes on `forget` or when the saved user or password changes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Revision {
+    changes: u64,
+    owner: Option<Owner>,
+}
+
+#[derive(Clone, Copy)]
+struct PaidCache {
+    paid: bool,
+    until: Option<u64>,
+}
+
+impl PaidCache {
+    fn valid_at(self, now: u64) -> bool {
+        !self.paid || self.until.is_none_or(|u| u > now)
+    }
+}
+
 pub struct Account {
     kept: Box<dyn Kept>,
     state: Mutex<State>,
     /// What is wrong with the account, for the page.
     trouble: Shared<Option<String>>,
-    /// Whether the account is a paid one, once it was asked.
-    paid: Shared<Option<bool>>,
+    /// Whether the account is a paid one, once it was asked, with its known end date.
+    paid: Shared<Option<PaidCache>>,
     /// Goes up when the user changes or removes the sign-in: what was asked before that is thrown away.
     changes: AtomicU64,
 }
@@ -67,12 +86,47 @@ impl Account {
         Self { kept, state: Mutex::default(), trouble: Shared::default(), paid: Shared::default(), changes: AtomicU64::new(0) }
     }
 
+    /// Snapshot of the current sign-in for `user`.
+    pub fn revision(&self, user: &str) -> Revision {
+        let changes = self.changes.load(Ordering::SeqCst);
+        let owner = self.kept.password().filter(|p| !p.is_empty()).map(|p| Owner::new(user, &p));
+        Revision { changes, owner }
+    }
+
+    /// True if the sign-in for `user` has not changed since `before`.
+    pub fn unchanged(&self, before: &Revision, user: &str) -> bool {
+        self.revision(user) == *before
+    }
+
     pub fn trouble(&self) -> Option<String> {
         self.trouble.lock().unwrap().clone()
     }
 
     fn says(&self, trouble: Option<String>) {
         *self.trouble.lock().unwrap() = trouble;
+    }
+
+    /// One eligibility and trouble rule for both Check and the paid look-up.
+    fn apply_standing(&self, state: &mut State, answer: &Result<Standing, SignInError>, now: u64) -> bool {
+        match answer {
+            Ok(s) => {
+                let gives_all = s.gives_all();
+                state.refused = gives_all;
+                let paid = s.usable_paid(now);
+                *self.paid.lock().unwrap() = Some(PaidCache { paid, until: s.until });
+                self.says(gives_all.then(|| SignInError::GivesAll.to_string()));
+                paid
+            }
+            Err(e) => {
+                let refused = matches!(e, SignInError::Blocked | SignInError::Wrong | SignInError::Code { .. } | SignInError::GivesAll);
+                state.refused = refused;
+                if refused {
+                    *self.paid.lock().unwrap() = Some(PaidCache { paid: false, until: None });
+                }
+                self.says(Some(e.to_string()));
+                false
+            }
+        }
     }
 
     /// The session to use, signing in when there is none. One at a time: files that start together share one sign-in.
@@ -138,52 +192,60 @@ impl Account {
 
     /// Whether files are asked for with a paid account. Asked once for a sign-in; one that does not work is none.
     pub async fn paid(&self, http: &dyn Http, user: &str) -> Result<bool, MegaError> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.paid_at(http, user, now).await
+    }
+
+    pub(crate) async fn paid_at(&self, http: &dyn Http, user: &str, now: u64) -> Result<bool, MegaError> {
         let mut ended = None;
         loop {
+            let before = self.revision(user);
             let session = match self.session(http, user, None, ended.as_ref(), false).await {
                 Ok(session) => session,
                 Err(SignInError::Mega(e)) => return Err(e),
                 Err(_) => return Ok(false),
             };
-            if let Some(paid) = *self.paid.lock().unwrap() {
-                return Ok(paid);
+            if let Some(cached) = *self.paid.lock().unwrap()
+                && cached.valid_at(now)
+            {
+                return Ok(cached.paid);
             }
-            let before = self.changes.load(Ordering::SeqCst);
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
             match account::standing(http, &session, now).await {
-                Ok(s) => {
-                    let paid = s.paid && !s.expired;
-                    if self.changes.load(Ordering::SeqCst) == before {
-                        *self.paid.lock().unwrap() = Some(paid);
-                    }
-                    return Ok(paid);
-                }
                 Err(SignInError::Mega(MegaError::SignedOut)) if ended.is_none() => ended = Some(session),
-                Err(SignInError::Mega(e)) => return Err(e),
-                Err(_) => return Ok(false),
+                answer => {
+                    let mut state = self.state.lock().await;
+                    if !self.unchanged(&before, user) {
+                        return Ok(false);
+                    }
+                    let paid = self.apply_standing(&mut state, &answer, now);
+                    return match answer {
+                        Err(SignInError::Mega(e)) => Err(e),
+                        _ => Ok(paid),
+                    };
+                }
             }
         }
     }
 
     /// The user asks what the account has, or types its code.
     pub async fn check(&self, http: &dyn Http, user: &str, code: Option<&str>) -> Result<Standing, SignInError> {
-        let before = self.changes.load(Ordering::SeqCst);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.check_at(http, user, code, now).await
+    }
+
+    pub(crate) async fn check_at(&self, http: &dyn Http, user: &str, code: Option<&str>, now: u64) -> Result<Standing, SignInError> {
+        let before = self.revision(user);
         let mut ended = None;
         loop {
             let session = self.session(http, user, code, ended.as_ref(), true).await?;
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
             match account::standing(http, &session, now).await {
                 Err(SignInError::Mega(MegaError::SignedOut)) if ended.is_none() => ended = Some(session),
                 answer => {
                     let mut state = self.state.lock().await;
-                    if self.changes.load(Ordering::SeqCst) != before {
+                    if !self.unchanged(&before, user) {
                         return Err(SignInError::Changed);
                     }
-                    let gives_all = answer.as_ref().is_ok_and(Standing::gives_all);
-                    // Files go on without an account that cannot serve them.
-                    state.refused = gives_all;
-                    *self.paid.lock().unwrap() = answer.as_ref().ok().map(|s| s.paid && !s.expired);
-                    self.says(if gives_all { Some(SignInError::GivesAll.to_string()) } else { answer.as_ref().err().map(ToString::to_string) });
+                    self.apply_standing(&mut state, &answer, now);
                     return answer;
                 }
             }
