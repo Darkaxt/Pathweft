@@ -302,6 +302,7 @@ internal static class DiscsChecks
     {
         const int Chunk = 8 << 20;
         var g0 = new byte[Chunk];
+        if (!compressible) new Random(3).NextBytes(g0.AsSpan(0x1000, 0x10000)); // the three together: just over 16 MB
         Encoding.ASCII.GetBytes("GZLE01").CopyTo(g0, 0);
         g0[6] = 0; g0[7] = 1;
         BinaryPrimitives.WriteUInt32BigEndian(g0.AsSpan(0x1C), 0xC2339F3D);

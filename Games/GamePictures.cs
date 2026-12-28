@@ -58,7 +58,24 @@ internal static class GamePictures
     {
         if (picture?.Bgra == null || picture.Bgra.Length > bytes) return null;
         var (w, h) = picture.Width == 0 ? Measured(picture.Bgra) : (picture.Width, picture.Height);
-        return w > 0 && w <= width && h > 0 && h <= height ? Bitmap(picture) : null;
+        return w > 0 && w <= width && h > 0 && h <= height && !Broken(picture) ? Bitmap(picture) : null;
+    }
+    /// A PNG that ends early or has wrong bytes: Windows shows what it can of it, the rest empty.
+    static bool Broken(GamePicture picture)
+    {
+        ReadOnlySpan<byte> file = picture.Bgra;
+        if (picture.Width != 0 || file.Length < 8 || file[0] != 0x89 || !file[1..8].SequenceEqual("PNG\r\n\u001a\n"u8)) return false;
+        for (int at = 8; file.Length - at >= 12;)
+        {
+            uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(file[at..]);
+            if (length > file.Length - at - 12) return true;
+            var part = file.Slice(at + 4, 4 + (int)length);
+            // parts whose name begins with a small letter are extras
+            if (part[0] < 'a' && System.IO.Hashing.Crc32.HashToUInt32(part) != System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(file[(at + 8 + (int)length)..])) return true;
+            if (part.StartsWith("IEND"u8)) return false;
+            at += 12 + (int)length;
+        }
+        return true;
     }
     /// A PNG's or JPEG's size without its pixels.
     static (int, int) Measured(byte[] file)

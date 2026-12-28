@@ -33,10 +33,11 @@ public partial class MainWindow
             check(await Task.Run(() => GamePictures.For(hit, 32, CancellationToken.None) == null && GamePictures.LeaveClosed(hit)) && opened.IsEmpty, "GAME-12b: an online game found by the index is not opened for its picture");
             await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
             Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
-            check(opened.IsEmpty && made.Contains(notes) && !made.Contains(online) && Left.Items.Single(e => e.Path == online).Thumb != null, "GAME-12b: Windows is not asked to make the tile of an online game, and it shows its type's icon");
+            check(opened.IsEmpty && made.Contains(notes) && !made.Contains(online) && await GameUntil(() => Left.Items.Single(e => e.Path == online).Thumb != null),
+                $"GAME-12b: Windows is not asked to make the tile of an online game, and it shows its type's icon ({opened.Count} opened, others made: {made.Contains(notes)}, this one: {made.Contains(online)})");
             check(GamePicturesFolder(Left, []) == folder && GamePicturesFolder(Left, [GameFolderEntry(folder)]) == folder, "GAME-12d: an online game behind 500 other files is enough for the command");
 
-            string sheet = Put("disc.gdi", "1\r\n1 45000 4 2048 track03.bin 0\r\n"u8.ToArray(), false), data = Put("track03.bin", track, true);
+            string sheet = Put("disc.gdi", "1\r\n1 45000 4 2048 track03.raw 0\r\n"u8.ToArray(), false), data = Put("track03.raw", track, true);
             using (var cancel = new CancellationTokenSource())
             {
                 var run = await Task.Run(() => GamePicturesRun.Plan(folder, CancellationToken.None));

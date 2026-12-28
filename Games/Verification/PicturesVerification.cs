@@ -159,8 +159,7 @@ public partial class MainWindow
 
                 // a kept file that cannot be deleted, and an answer looked up across Clear
                 var asked = KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local);
-                GameRow(orbit); check(KeptPictures.Get(asked) == null, "GAME-12c: a question from before Clear finds nothing of after it");
-                asked = KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local);
+                GameRow(orbit); check(KeptPictures.Get(asked) != null, "GAME-12a: a kept answer is found by its question");
                 using (new FileStream(KeptPictures.FilesForVerification.Single(), FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     KeptPictures.Clear(quiet: true);

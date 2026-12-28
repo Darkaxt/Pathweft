@@ -201,7 +201,7 @@ public partial class MainWindow
         using (var zip = ZipFile.Open(discs, ZipArchiveMode.Create))
             foreach (var (name, data) in new[] { ("disc.gdi", Encoding.ASCII.GetBytes("3\r\n1 0 4 2048 track01.raw 0\r\n2 600 0 2352 track02.raw 0\r\n3 45000 4 2048 track03.raw 0\r\n")), ("track01.raw", new byte[4096]), ("track02.raw", new byte[2352 * 900]), ("track03.raw", SampleDreamcast("COMET RAW")) })
                 using (var to = zip.CreateEntry(name, CompressionLevel.Fastest).Open()) to.Write(data);
-        check(GameInArchive.Find(Archive.Read(discs))?.Path == "track03.raw" && Read(discs) is { Title: "COMET RAW", Icon: not null }, "GAME-13: a packed GD-ROM shows its third track's picture, however the tracks are named");
+        check(GameInArchive.Find(Archive.Read(discs))?.Path == "track03.raw" && Read(discs) is { Title: "COMET RAW", Banner: not null }, "GAME-13: a packed GD-ROM shows its third track's picture, however the tracks are named");
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
