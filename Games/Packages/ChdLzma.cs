@@ -44,9 +44,12 @@ internal sealed class ChdLzma
         Array.Fill(probs, (ushort)1024);
     }
 
+    internal static long WorkspaceBytes(int lc, int lp) => (long)(Literal + (768 << (lc + lp))) * sizeof(ushort);
+    internal const long MaxLzma2Workspace = (long)(Literal + (768 << 4)) * sizeof(ushort);
+
     bool InitRange(int offset, int length)
     {
-        if (length < 5 || offset < 0 || offset + length > src.Length || src[offset] != 0) return false;
+        if (length < 5 || offset < 0 || offset > src.Length - length || src[offset] != 0) return false;
         range = 0xFFFFFFFFu;
         code = GameText.U32Big(src, offset + 1);
         at = offset + 5;
@@ -56,40 +59,44 @@ internal sealed class ChdLzma
     }
 
     /// How many bytes came out; -1 for damaged data. CHD uses lc 3, lp 0, pb 2.
-    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst) => Decode(src, dst, lc: 3, lp: 0, pb: 2);
+    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst) => Decode(src.ToArray(), 0, src.Length, dst, lc: 3, lp: 0, pb: 2);
 
     /// Raw LZMA with explicit lc, lp, pb; -1 for damaged data.
-    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst, int lc, int lp, int pb)
+    internal static int Decode(byte[] src, Span<byte> dst, int lc, int lp, int pb) =>
+        src is null ? -1 : Decode(src, 0, src.Length, dst, lc, lp, pb);
+
+    internal static int Decode(byte[] src, int offset, int length, Span<byte> dst, int lc, int lp, int pb)
     {
         if (lc < 0 || lc > 8 || lp < 0 || lp > 4 || pb < 0 || pb > 4) return -1;
-        if (src.Length < 5 || src[0] != 0 || dst.IsEmpty) return -1;
-        var dec = new ChdLzma(src.ToArray(), lc, lp, pb);
-        return dec.InitRange(0, src.Length) ? dec.Run(dst, 0, dst.Length, 0) : -1;
+        if (src is null || offset < 0 || length < 5 || offset > src.Length - length || src[offset] != 0 || dst.IsEmpty) return -1;
+        var dec = new ChdLzma(src, lc, lp, pb);
+        return dec.InitRange(offset, length) ? dec.Run(dst, 0, dst.Length, 0) : -1;
     }
 
     /// LZMA2 stream framing over raw LZMA chunks; -1 for damaged data.
-    internal static int DecodeLzma2(ReadOnlySpan<byte> src, Span<byte> dst)
+    internal static int DecodeLzma2(byte[] src, Span<byte> dst) => src is null ? -1 : DecodeLzma2(src, 0, src.Length, dst);
+
+    internal static int DecodeLzma2(byte[] src, int offset, int length, Span<byte> dst)
     {
-        if (src.IsEmpty) return -1;
-        byte[] buf = src.ToArray();
+        if (src is null || offset < 0 || length <= 0 || offset > src.Length - length) return -1;
         ChdLzma dec = null;
-        int si = 0, di = 0, dictStart = 0;
+        int si = offset, end = offset + length, di = 0, dictStart = 0;
         bool needDictReset = true, needProps = true;
 
-        while (si < buf.Length)
+        while (si < end)
         {
-            byte ctrl = buf[si++];
+            byte ctrl = src[si++];
             if (ctrl == 0) return di;
 
             if (ctrl == 1 || ctrl == 2)
             {
                 if (ctrl == 1) { dictStart = di; needDictReset = false; }
                 else if (needDictReset) return -1;
-                if (si + 2 > buf.Length) return -1;
-                int size = ((buf[si] << 8) | buf[si + 1]) + 1;
+                if (si + 2 > end) return -1;
+                int size = ((src[si] << 8) | src[si + 1]) + 1;
                 si += 2;
-                if (size > buf.Length - si || size > dst.Length - di) return -1;
-                buf.AsSpan(si, size).CopyTo(dst.Slice(di, size));
+                if (size > end - si || size > dst.Length - di) return -1;
+                src.AsSpan(si, size).CopyTo(dst.Slice(di, size));
                 si += size;
                 di += size;
                 continue;
@@ -101,27 +108,27 @@ internal sealed class ChdLzma
             else if (needDictReset) return -1;
             if (mode < 2 && needProps) return -1;
 
-            if (si + 4 > buf.Length) return -1;
-            int unpacked = (((ctrl & 0x1F) << 16) | (buf[si] << 8) | buf[si + 1]) + 1;
-            int packed = ((buf[si + 2] << 8) | buf[si + 3]) + 1;
+            if (si + 4 > end) return -1;
+            int unpacked = (((ctrl & 0x1F) << 16) | (src[si] << 8) | src[si + 1]) + 1;
+            int packed = ((src[si + 2] << 8) | src[si + 3]) + 1;
             si += 4;
             if (unpacked > dst.Length - di) return -1;
 
             if (mode >= 2)
             {
-                if (si >= buf.Length) return -1;
-                int prop = buf[si++];
+                if (si >= end) return -1;
+                int prop = src[si++];
                 if (prop >= 225) return -1;
                 int cLc = prop % 9; prop /= 9;
                 int cLp = prop % 5, cPb = prop / 5;
                 if (cLc + cLp > 4) return -1;
-                if (dec is null) dec = new ChdLzma(buf, cLc, cLp, cPb);
+                if (dec is null) dec = new ChdLzma(src, cLc, cLp, cPb);
                 else { dec.SetProps(cLc, cLp, cPb); dec.ResetState(); }
                 needProps = false;
             }
             else if (mode == 1) dec.ResetState();
 
-            if (packed > buf.Length - si || !dec.InitRange(si, packed)) return -1;
+            if (packed > end - si || !dec.InitRange(si, packed)) return -1;
             int got = dec.Run(dst, di, di + unpacked, dictStart);
             if (got != unpacked) return -1;
             si += packed;

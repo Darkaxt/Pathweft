@@ -235,6 +235,94 @@ internal static class DiscsChecks
         long groups = (long)BinaryPrimitives.ReadUInt64BigEndian(badOffset.AsSpan(0x110));
         BinaryPrimitives.WriteUInt32BigEndian(badOffset.AsSpan((int)groups), uint.MaxValue);
         check(fmt.Read(new MemBytes(badOffset), "far.rvz") is not { Banner: not null }, "RVZ chunk outside the file -> no banner");
+
+        // 11. Three-group budget boundary through GameStream: fitting vs over budget.
+        byte[] fitRvz = BuildThreeGroupRvz(compressible: true);
+        using (var fitStream = new CountingStream(fitRvz))
+        {
+            var fitGs = new GameStream(fitStream, CancellationToken.None);
+            GameInfo fitInfo = fmt.Read(fitGs, "fit3.rvz");
+            check(fitInfo is not null && fitInfo.Banner is not null && fitInfo.Title == "Three Groups"
+                && HasRow(fitInfo, "Product code", "GZLE01") && HasRow(fitInfo, "Region", "USA")
+                && fitStream.BytesRead <= GameStream.Budget && fitStream.BytesRead == fitGs.Used
+                && fitStream.BytesRead >= fitRvz.Length - 16,
+                "GAME-10: three-group RVZ under 16 MB budget shows banner and reads all three groups");
+        }
+
+        byte[] overRvz = BuildThreeGroupRvz(compressible: false);
+        using (var overStream = new CountingStream(overRvz))
+        {
+            var overGs = new GameStream(overStream, CancellationToken.None);
+            GameInfo overInfo = fmt.Read(overGs, "over3.rvz");
+            check(overInfo is not null && overInfo.Banner is null && overInfo.Title == "Three Groups"
+                && HasRow(overInfo, "Product code", "GZLE01") && HasRow(overInfo, "Region", "USA")
+                && overStream.BytesRead <= GameStream.Budget && overStream.BytesRead == overGs.Used,
+                "GAME-10: three-group RVZ over 16 MB budget drops banner, keeps title/code/region and respects budget");
+        }
+
+        // 12. Group whose working-set total exceeds 64 MiB is refused without the big allocation.
+        var overMem = (byte[])rvzNone.Clone();
+        long omGroups = (long)BinaryPrimitives.ReadUInt64BigEndian(overMem.AsSpan(0x110));
+        BinaryPrimitives.WriteUInt32BigEndian(overMem.AsSpan((int)omGroups + 8), 65u << 20);
+        RvzReader omReader = RvzReader.TryOpen(new MemBytes(overMem), overMem);
+        bool refused = false;
+        long beforeOm = GC.GetAllocatedBytesForCurrentThread();
+        try { omReader?.Take(0x458, 4); }
+        catch (InvalidDataException) { refused = true; }
+        long omAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeOm;
+        check(omReader is not null && refused && omAlloc < (1L << 20),
+            "GAME-10: RVZ group exceeding 64 MiB working set is refused without allocating");
+
+        // 13. bzip2, LZMA and LZMA2 decode without copying the packed input.
+        var decDst = new byte[0x8000];
+        long b0 = GC.GetAllocatedBytesForCurrentThread();
+        int bzGot = Bzip2Decoder.Decode(bzChunk, decDst);
+        long bzAlloc = GC.GetAllocatedBytesForCurrentThread() - b0;
+        long l0 = GC.GetAllocatedBytesForCurrentThread();
+        int lzGot = ChdLzma.Decode(lzChunk, decDst, 2, 1, 1);
+        long lzAlloc = GC.GetAllocatedBytesForCurrentThread() - l0;
+        var lz2Big = new byte[4 * (3 + 65536) + 1];
+        for (int i = 0; i < 4; i++)
+        {
+            int p = i * (3 + 65536);
+            lz2Big[p] = 1; lz2Big[p + 1] = 0xFF; lz2Big[p + 2] = 0xFF;
+        }
+        var bigDst = new byte[4 * 65536];
+        long l20 = GC.GetAllocatedBytesForCurrentThread();
+        int lz2Got = ChdLzma.DecodeLzma2(lz2Big, bigDst);
+        long lz2Alloc = GC.GetAllocatedBytesForCurrentThread() - l20;
+        check(bzGot == 0x8000 && bzAlloc < Bzip2Decoder.MaxWorkspace
+            && lzGot == 0x8000 && lzAlloc < ChdLzma.WorkspaceBytes(2, 1) + 4096
+            && lz2Got == bigDst.Length && lz2Alloc < 4096,
+            "GAME-10: bzip2, LZMA and LZMA2 decode without copying packed input");
+    }
+
+    /// 3 x 8 MiB Zstd RVZ: header/region in group 0, FST in group 1, opening.bnr in group 2.
+    static byte[] BuildThreeGroupRvz(bool compressible)
+    {
+        const int Chunk = 8 << 20;
+        var g0 = new byte[Chunk];
+        Encoding.ASCII.GetBytes("GZLE01").CopyTo(g0, 0);
+        g0[6] = 0; g0[7] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(g0.AsSpan(0x1C), 0xC2339F3D);
+        Encoding.ASCII.GetBytes("Three Groups").CopyTo(g0, 0x20);
+        BinaryPrimitives.WriteUInt32BigEndian(g0.AsSpan(0x424), (uint)Chunk); // FST in group 1
+        BinaryPrimitives.WriteUInt32BigEndian(g0.AsSpan(0x428), 0x40);
+        BinaryPrimitives.WriteUInt32BigEndian(g0.AsSpan(0x458), 1); // USA
+
+        var g1 = new byte[Chunk];
+        BinaryPrimitives.WriteUInt32BigEndian(g1.AsSpan(8), 2);
+        BinaryPrimitives.WriteUInt32BigEndian(g1.AsSpan(16), (uint)(2 * Chunk)); // opening.bnr in group 2
+        BinaryPrimitives.WriteUInt32BigEndian(g1.AsSpan(20), 0x1960);
+        Encoding.ASCII.GetBytes("opening.bnr\0").CopyTo(g1, 24);
+        if (!compressible) new Random(1).NextBytes(g1.AsSpan(0x100));
+
+        var g2 = new byte[Chunk];
+        Encoding.ASCII.GetBytes("BNR1").CopyTo(g2, 0);
+        BinaryPrimitives.WriteUInt16BigEndian(g2.AsSpan(0x20), 0xFC00);
+        if (!compressible) new Random(2).NextBytes(g2.AsSpan(0x2000));
+
+        return BuildRvzWia(isRvz: true, comp: 5, chunkSize: (uint)Chunk, g0, [g0, g1, g2], null, discLength: 3L * Chunk);
     }
 
     internal static byte[] MakeGcnDisc(int size, string title, int bnrOff)
@@ -292,8 +380,9 @@ internal static class DiscsChecks
         return packed;
     }
 
-    internal static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes)
+    internal static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes, long discLength = 0)
     {
+        long discLen = discLength > 0 ? discLength : disc.Length;
         using var ms = new MemoryStream();
         ms.Write(new byte[0x124]);
         var grpTable = new byte[groups.Length * (isRvz ? 12 : 8)];
@@ -326,7 +415,7 @@ internal static class DiscsChecks
         }
         var rawTable = new byte[24];
         BinaryPrimitives.WriteUInt64BigEndian(rawTable.AsSpan(0), 0x80);
-        BinaryPrimitives.WriteUInt64BigEndian(rawTable.AsSpan(8), (ulong)(disc.Length - 0x80));
+        BinaryPrimitives.WriteUInt64BigEndian(rawTable.AsSpan(8), (ulong)(discLen - 0x80));
         BinaryPrimitives.WriteUInt32BigEndian(rawTable.AsSpan(16), 0);
         BinaryPrimitives.WriteUInt32BigEndian(rawTable.AsSpan(20), (uint)groups.Length);
 
@@ -339,7 +428,7 @@ internal static class DiscsChecks
         long grpOff = ms.Position; ms.Write(grpOut);
         byte[] file = ms.ToArray();
         Encoding.ASCII.GetBytes(isRvz ? "RVZ\x01" : "WIA\x01").CopyTo(file, 0);
-        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(0x24), (ulong)disc.Length);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(0x24), (ulong)discLen);
         BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x48), 1);
         BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x4C), comp);
         BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x54), chunkSize);
@@ -591,6 +680,22 @@ internal static class DiscsChecks
             int n = (int)Math.Min(into.Length, data.Length - at);
             data.AsSpan((int)at, n).CopyTo(into);
             if (at + n > MaxOffsetRead) MaxOffsetRead = at + n;
+            return n;
+        }
+    }
+    sealed class CountingStream(byte[] data) : MemoryStream(data, writable: false)
+    {
+        internal long BytesRead { get; private set; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int n = base.Read(buffer, offset, count);
+            BytesRead += n;
+            return n;
+        }
+        public override int Read(Span<byte> buffer)
+        {
+            int n = base.Read(buffer);
+            BytesRead += n;
             return n;
         }
     }

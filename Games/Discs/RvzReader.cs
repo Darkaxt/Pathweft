@@ -1,5 +1,6 @@
 // GAME-10 (docs/GAMES-PICTURES.md): Dolphin WIA and RVZ compressed GameCube disc container reader.
 // Written from Dolphin's public WIA/RVZ format specification (docs/WiaAndRvz.md).
+using System.IO;
 using ZstdSharp;
 
 namespace FileExplorer.Games;
@@ -13,6 +14,7 @@ internal sealed class RvzReader : SparseDisc
     const uint MinRvzChunk = 32 * 1024;
     const uint MinWiaChunk = 2 * 1024 * 1024;
     const uint MaxChunk = 16 * 1024 * 1024;
+    internal const long MaxWorkingSet = 64L << 20;
     const int MaxTableSize = 1 * 1024 * 1024;
     const ulong MaxDiscSize = 16UL * 1024 * 1024 * 1024;
     const int HeaderSize = 0x48 + 0xDC; // wia_file_head_t + wia_disc_t
@@ -242,12 +244,17 @@ internal sealed class RvzReader : SparseDisc
             compressed = compression != CompNone;
         }
 
+        if (expectedSize < 0 || expectedSize > BlockSize) return false;
         if (dataSize == 0)
         {
             chunkCache.AsSpan(0, expectedSize).Clear();
             cachedGroup = groupIndex;
             return true;
         }
+
+        bool needsRaw = compressed && compression != CompNone;
+        if (WorkingSetBytes(rvzPackedSize, dataSize, needsRaw) > MaxWorkingSet)
+            throw new InvalidDataException("RVZ/WIA group exceeds the 64 MiB working-memory limit.");
 
         ulong dataOff = (ulong)dataOff4 * 4UL;
         if (dataOff > (ulong)file.Length || dataSize > (ulong)file.Length - dataOff) return false;
@@ -260,22 +267,13 @@ internal sealed class RvzReader : SparseDisc
         byte[] packedDst = rvzPackedSize != 0 ? new byte[rvzPackedSize] : null;
         Span<byte> target = packedDst is not null ? packedDst.AsSpan() : chunkCache.AsSpan(0, expectedSize);
 
-        if (!compressed || compression == CompNone)
+        if (!needsRaw)
         {
             if (dataSize != (uint)decompTarget) return false;
             if (file.Read((long)dataOff, target) != decompTarget) return false;
         }
-        else
-        {
-            var raw = new byte[dataSize];
-            if (file.Read((long)dataOff, raw) != (int)dataSize) return false;
-            if (compression == CompPurge)
-            {
-                if (!DecodePurge(raw, target)) return false;
-            }
-            else if (Decompress(compression, lzmaLc, lzmaLp, lzmaPb, raw, target) != decompTarget)
-                return false;
-        }
+        else if (!ReadAndDecompress(dataOff, (int)dataSize, target, decompTarget))
+            return false;
 
         if (packedDst is not null && !UnpackRvz(packedDst, chunkCache.AsSpan(0, expectedSize)))
             return false;
@@ -284,7 +282,32 @@ internal sealed class RvzReader : SparseDisc
         return true;
     }
 
-    static int Decompress(uint comp, int lc, int lp, int pb, ReadOnlySpan<byte> src, Span<byte> dst)
+    bool ReadAndDecompress(ulong dataOff, int dataSize, Span<byte> target, int decompTarget)
+    {
+        // Scoped here so the packed input is no longer referenced once decoded.
+        var raw = new byte[dataSize];
+        if (file.Read((long)dataOff, raw) != dataSize) return false;
+        if (compression == CompPurge) return DecodePurge(raw, target);
+        return Decompress(compression, lzmaLc, lzmaLp, lzmaPb, raw, target) == decompTarget;
+    }
+
+    long WorkingSetBytes(uint rvzPackedSize, uint dataSize, bool needsRaw)
+    {
+        ulong total = (ulong)BlockSize + rvzPackedSize;
+        if (needsRaw) total += dataSize + (ulong)MethodWorkspace(compression, lzmaLc, lzmaLp);
+        return total > (ulong)long.MaxValue ? long.MaxValue : (long)total;
+    }
+
+    static long MethodWorkspace(uint comp, int lc, int lp) => comp switch
+    {
+        CompBzip2 => Bzip2Decoder.MaxWorkspace,
+        CompLzma => ChdLzma.WorkspaceBytes(lc, lp),
+        CompLzma2 => ChdLzma.MaxLzma2Workspace,
+        CompZstd => 256 * 1024, // ZstdSharp single-shot DCtx
+        _ => 0,
+    };
+
+    static int Decompress(uint comp, int lc, int lp, int pb, byte[] src, Span<byte> dst)
     {
         if (comp == CompBzip2) return Bzip2Decoder.Decode(src, dst);
         if (comp == CompLzma) return ChdLzma.Decode(src, dst, lc, lp, pb);

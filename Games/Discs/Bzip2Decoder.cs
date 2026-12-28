@@ -8,27 +8,37 @@ internal sealed class Bzip2Decoder
     const ulong EndMagic = 0x177245385090UL;
     const int MaxGroups = 6;
     const int MaxSelectors = 32768;
+    /// Worst-case block tables (level 9: 900 KB bwt + 3.6 MB tt) plus Huffman/selector tables.
+    internal const long MaxWorkspace = 9L * 500_000 + 65_536;
 
     readonly byte[] src;
+    readonly int end;
     int pos;
     ulong bitBuf;
     int bitCount;
     bool eof;
 
-    Bzip2Decoder(byte[] src) => this.src = src;
+    Bzip2Decoder(byte[] src, int start, int end)
+    {
+        this.src = src;
+        pos = start;
+        this.end = end;
+    }
 
     /// Decompresses a bzip2 stream into dst; returns bytes written, or -1 on damaged or oversized data.
-    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst)
+    internal static int Decode(byte[] src, Span<byte> dst) => src is null ? -1 : Decode(src, 0, src.Length, dst);
+
+    internal static int Decode(byte[] src, int offset, int length, Span<byte> dst)
     {
-        if (src.Length < 14 || src[0] != (byte)'B' || src[1] != (byte)'Z' || src[2] != (byte)'h') return -1;
-        int level = src[3] - '0';
+        if (src is null || offset < 0 || length < 14 || offset > src.Length - length) return -1;
+        if (src[offset] != (byte)'B' || src[offset + 1] != (byte)'Z' || src[offset + 2] != (byte)'h') return -1;
+        int level = src[offset + 3] - '0';
         if (level < 1 || level > 9) return -1;
-        return new Bzip2Decoder(src.ToArray()).Run(level * 100_000, dst);
+        return new Bzip2Decoder(src, offset + 4, offset + length).Run(level * 100_000, dst);
     }
 
     int Run(int blockSize, Span<byte> dst)
     {
-        pos = 4;
         var bwt = new byte[blockSize];
         var tt = new uint[blockSize];
         int di = 0;
@@ -258,7 +268,7 @@ internal sealed class Bzip2Decoder
     {
         while (bitCount < count)
         {
-            if (pos >= src.Length) { eof = true; return 0; }
+            if (pos >= end) { eof = true; return 0; }
             bitBuf = (bitBuf << 8) | src[pos++];
             bitCount += 8;
         }
