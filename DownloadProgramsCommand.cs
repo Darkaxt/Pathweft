@@ -127,7 +127,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
 
     async Task<JsonObject> FindAsync(Request ask)
     {
-        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password);
+        var (id, found) = await DownloadAdds.LookAsync(client, ask.Links, null, ask.Password, torbox: false);
         await client.ForgetResolveAsync(id);
         return new JsonObject
         {
@@ -153,7 +153,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         string id = null;
         try
         {
-            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null);
+            (id, var found) = await DownloadAdds.LookAsync(client, ask.Links, null, torbox: false);
             var files = Files(ask, found);
             static bool Foreign(ResolvedLink l) => !DownloadsAgent.IsDirectScheme(l.Url) || l.Host == null || McpTools.OnlyTorBox(l);
             var foreign = files.Where(Foreign).ToArray();

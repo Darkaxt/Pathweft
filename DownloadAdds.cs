@@ -28,9 +28,9 @@ internal sealed record DownloadAddResult(int Expected, List<string> Gids, List<(
 internal static class DownloadAdds
 {
     /// The finished list of what the links and files lead to.
-    internal static async Task<(string Id, ResolvedList List)> LookAsync(DownloadsClient client, IEnumerable<string> links, string file, string password = null, CancellationToken cancel = default)
+    internal static async Task<(string Id, ResolvedList List)> LookAsync(DownloadsClient client, IEnumerable<string> links, string file, string password = null, CancellationToken cancel = default, bool torbox = true)
     {
-        string id = await client.ResolveAsync(string.Join("\n", links ?? []), file == null ? [] : [file], password, cancel);
+        string id = await client.ResolveAsync(string.Join("\n", links ?? []), file == null ? [] : [file], password, cancel, torbox);
         try { return (id, await client.ResolvedAsync(id, null, cancel)); }
         catch (OperationCanceledException) { _ = client.ForgetResolveAsync(id); throw; }
     }

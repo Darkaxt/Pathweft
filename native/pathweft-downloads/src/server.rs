@@ -72,7 +72,8 @@ impl Api {
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
-        self.sessions.start(web, public, request, async move { scoped.scope().await }, move |hashes| async move { if account { links.cached(hashes).await } else { Default::default() } })
+        let keep = self.from_pages.waiting_ids();
+        self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { Default::default() } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
@@ -178,7 +179,7 @@ impl Api {
             t.found = match session.opened(&t.source) {
                 Some(f) => f,
                 None => {
-                    let (engine, scope) = (self.links.global_options().await?, self.links.scope().await);
+                    let (engine, scope) = (self.links.global_options().await?, self.links.scope(false).await);
                     let f = opened::open(&self.links.web(), t.found.clone(), &engine, scope.torrents).await?;
                     session.keep_opened(&t.source, f.clone());
                     f
@@ -190,6 +191,62 @@ impl Api {
             }
         }
         Ok(())
+    }
+
+    async fn add_resolved(&self, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+        let flag = |name: &str| p[name] == true;
+        let id = text("id").unwrap_or_default();
+        self.from_pages.claim(&id, "window")?;
+        let ready = (|| -> Result<_, String> {
+            let session = self.sessions.get(&id).ok_or("This list is no longer kept; look again")?;
+            if !session.done() {
+                return Err("The links are still being checked".into());
+            }
+            let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+            let options: Map<String, Value> = p["options"].as_object().cloned().unwrap_or_default();
+            let links = session.take(&chosen);
+            if !options.is_empty() {
+                if options.contains_key("out") && separate(&links) > 1 {
+                    return Err("File name (out) can only be set for a single link".into());
+                }
+                let errs = crate::options::check_options(&options, "download");
+                if let Some((k, msg)) = errs.into_iter().next() {
+                    return Err(format!("{k}: {msg}"));
+                }
+            }
+            let mut files: HashMap<usize, Vec<usize>> = HashMap::new();
+            if let Some(obj) = p["files"].as_object() {
+                for (k, v) in obj {
+                    if let Ok(link_id) = k.parse::<usize>() {
+                        let list: Vec<usize> = v.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|x| x as usize)).filter(|&x| x > 0).collect();
+                        if list.is_empty() {
+                            return Err("Choose at least one file".into());
+                        }
+                        files.insert(link_id, list);
+                    }
+                }
+            }
+            let start = text("start").unwrap_or_else(|| "now".to_string());
+            let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain"), options, files, start, ..Default::default() };
+            if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+                return Err("The folder must be a full path".into());
+            }
+            Ok((links, plan))
+        })();
+        let (links, plan) = match ready {
+            Ok(ready) => ready,
+            Err(e) => {
+                self.from_pages.give_back(&id, "window");
+                return Err(e);
+            }
+        };
+        let a = self.links.add(links, plan).await;
+        // The list has done its work; one with a link that failed stays for another try.
+        if a.errors.is_empty() {
+            self.sessions.cancel(&id);
+        }
+        Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
     }
 
     async fn call(&self, method: &str, p: &Value) -> Result<Value, String> {
@@ -220,49 +277,7 @@ impl Api {
                 self.from_pages.drop_these(std::slice::from_ref(&id));
                 Ok(json!({ "cancelled": self.sessions.cancel(&id) }))
             }
-            "pathweft.addResolved" => {
-                let id = text("id").unwrap_or_default();
-                self.from_pages.claim(&id, "window")?;
-                let session = self.sessions.get(&id).ok_or("This list is no longer kept; look again")?;
-                if !session.done() {
-                    return Err("The links are still being checked".into());
-                }
-                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                let options: Map<String, Value> = p["options"].as_object().cloned().unwrap_or_default();
-                let links = session.take(&chosen);
-                if !options.is_empty() {
-                    if options.contains_key("out") && separate(&links) > 1 {
-                        return Err("File name (out) can only be set for a single link".into());
-                    }
-                    let errs = crate::options::check_options(&options, "download");
-                    if let Some((k, msg)) = errs.into_iter().next() {
-                        return Err(format!("{k}: {msg}"));
-                    }
-                }
-                let mut files: HashMap<usize, Vec<usize>> = HashMap::new();
-                if let Some(obj) = p["files"].as_object() {
-                    for (k, v) in obj {
-                        if let Ok(link_id) = k.parse::<usize>() {
-                            let list: Vec<usize> = v.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|x| x as usize)).filter(|&x| x > 0).collect();
-                            if list.is_empty() {
-                                return Err("Choose at least one file".into());
-                            }
-                            files.insert(link_id, list);
-                        }
-                    }
-                }
-                let start = text("start").unwrap_or_else(|| "now".to_string());
-                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain"), options, files, start, ..Default::default() };
-                if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
-                    return Err("The folder must be a full path".into());
-                }
-                let a = self.links.add(links, plan).await;
-                // The list has done its work; one with a link that failed stays for another try.
-                if a.errors.is_empty() {
-                    self.sessions.cancel(&id);
-                }
-                Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
-            }
+            "pathweft.addResolved" => self.add_resolved(p).await,
             "pathweft.engineOptions" => Ok(crate::options::catalogue()),
             "pathweft.checkOptions" => {
                 let options = p["options"].as_object().cloned().unwrap_or_default();
@@ -554,5 +569,32 @@ mod tests {
         assert!(!local(&with("evil.example:9666")) && !local(&HeaderMap::new()));
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
         assert_eq!(fields(b"urls=http%3A%2F%2Fa.example%2F1&package=My+set"), [("urls".to_string(), "http://a.example/1".to_string()), ("package".into(), "My set".into())]);
+    }
+
+    #[tokio::test]
+    async fn refused_add_resolved_leaves_request_openable_and_accepted_removes_it() {
+        let dir = std::env::temp_dir().join(format!("pathweft-srv-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let rpc = crate::rpc_client::RpcClient::new(1, "s").unwrap();
+        let clients = Arc::new(RwLock::new(crate::resolver::web::Clients::new(Default::default()).unwrap()));
+        let settings = Arc::new(RwLock::new(Settings::default()));
+        let links = Links::new(rpc, clients, settings, Default::default(), &dir, Default::default()).unwrap();
+        let api = Api::new("s", links, Arc::new(RwLock::new(ServiceState::default())), String::new());
+        let id = api.resolve(Request::default(), false).unwrap();
+        while !api.sessions.get(&id).unwrap().done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        api.from_pages.add(id.clone(), Some("Pkg".into()));
+        // Refused before add (relative dir): given back, still waiting and openable by another caller.
+        assert!(api.add_resolved(&json!({ "id": id, "dir": "relative" })).await.is_err());
+        assert_eq!(api.from_pages.count(), 1);
+        assert!(api.from_pages.claim(&id, "program/1").is_ok());
+        api.from_pages.give_back(&id, "program/1");
+        // Accepted add: taken off the waiting list and session removed.
+        assert!(api.add_resolved(&json!({ "id": id, "links": [] })).await.is_ok());
+        assert_eq!(api.from_pages.count(), 0);
+        assert!(api.sessions.get(&id).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
