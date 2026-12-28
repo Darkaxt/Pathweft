@@ -72,6 +72,9 @@ impl super::RequestGroup {
             self.request_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Pausing download task #{}", self.gid.value());
+        } else if status.is_paused() {
+            // Pathweft DL-26: one that was only stopped to start again stays paused now.
+            self.control_flags.clear_restart();
         }
 
         Ok(())
@@ -88,6 +91,8 @@ impl super::RequestGroup {
             self.control_flags.request_force_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Force-pausing download task #{}", self.gid.value());
+        } else if status.is_paused() {
+            self.control_flags.clear_restart();
         }
 
         Ok(())
@@ -103,8 +108,12 @@ impl super::RequestGroup {
     /// Resume a paused download. Running commands remain Active; stopped groups
     /// transition to Waiting so the request group manager can schedule them.
     pub fn resume(&mut self) -> Result<()> {
-        // Pathweft DL-26: it starts again by itself, with the options that wait for that.
-        if self.is_restart_requested() && self.num_commands() > 0 && !self.pending_options().is_empty() {
+        // Pathweft DL-26: the command that still ends knows nothing of the options that wait: it starts again once that is gone.
+        if self.status().is_paused()
+            && self.num_commands() > 0
+            && !self.pending_options().is_empty()
+        {
+            self.request_restart();
             return Ok(());
         }
         // Pathweft DL-24: started once, it no longer waits for a choice of files.

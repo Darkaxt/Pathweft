@@ -59,9 +59,8 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
                 return None;
             }
 
-            let snapshot = group.effective_option_snapshot();
-            let mut options =
-                download_options_to_map_with_snapshot(group.options(), snapshot.as_ref());
+            let (typed, snapshot) = group.options_to_save();
+            let mut options = download_options_to_map_with_snapshot(&typed, snapshot.as_ref());
 
             #[cfg(feature = "bittorrent")]
             let bt_dependency = group.bt_dependency_descriptor();
@@ -123,7 +122,9 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
             {
                 options.insert("aria2-rust-bt-metadata-data".to_string(), encoded);
             }
-            let paused = matches!(status, DownloadStatus::Paused);
+            // Pathweft DL-26: stopped only to start again with new options, it goes on after a restart too.
+            let restarts = status.is_paused() && group.is_restart_requested();
+            let paused = status.is_paused() && !restarts;
 
             // Extract progress information using new atomic fields (lock-free)
             let total_length = group.get_total_length_atomic();
@@ -134,6 +135,7 @@ pub fn group_to_entry(group: &RequestGroup) -> Option<SessionEntry> {
             // Convert DownloadStatus to string representation
             let status_str = match status {
                 DownloadStatus::Active => "active",
+                _ if restarts => "waiting",
                 DownloadStatus::Waiting => "waiting",
                 DownloadStatus::Paused => "paused",
                 DownloadStatus::Complete | DownloadStatus::Removed => "complete",

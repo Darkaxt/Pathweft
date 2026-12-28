@@ -123,4 +123,25 @@ impl super::super::RequestGroup {
         options.extend(self.runtime_options());
         Some(crate::config::project_initial_options(options))
     }
+
+    /// Pathweft DL-26: what a saved session holds, typed and as given: a restored
+    /// download has nothing to wait for, so the options that wait for this
+    /// one's next start are in.
+    pub fn options_to_save(
+        &self,
+    ) -> (
+        super::super::DownloadOptions,
+        Option<HashMap<String, serde_json::Value>>,
+    ) {
+        let mut options = self.options().clone();
+        let pending = self.pending_options();
+        for (key, value) in &pending {
+            let _ = super::runtime_update::apply_runtime_option_value(&mut options, key, value);
+        }
+        let snapshot = self.effective_option_snapshot().map(|mut snapshot| {
+            snapshot.extend(pending);
+            crate::config::project_initial_options(snapshot)
+        });
+        (options, snapshot)
+    }
 }

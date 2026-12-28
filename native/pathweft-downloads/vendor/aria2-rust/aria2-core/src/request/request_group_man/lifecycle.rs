@@ -221,21 +221,22 @@ impl RequestGroupMan {
 
     // ── Pause/Unpause ───────────────────────────────────────────────────
 
+    /// Pathweft DL-26: also one that is only stopped to start again; it stays paused then.
+    fn can_pause(group: &RequestGroup) -> bool {
+        match group.status() {
+            DownloadStatus::Active | DownloadStatus::Waiting => true,
+            DownloadStatus::Paused => group.is_restart_requested(),
+            _ => false,
+        }
+    }
+
     pub fn pause_group(&self, gid: GroupId) -> Result<()> {
         let _lifecycle = self.lifecycle_guard();
         let group_lock = self.find_group(gid).ok_or_else(|| {
             crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
         })?;
         let group = group_lock.recover();
-        // Pathweft: one that is only stopped to start again stays paused now.
-        if group.status().is_paused() && group.is_restart_requested() {
-            group.clear_restart();
-            return Ok(());
-        }
-        if !matches!(
-            group.status(),
-            DownloadStatus::Active | DownloadStatus::Waiting
-        ) {
+        if !Self::can_pause(&group) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be paused now",
                 gid.to_hex_string()
@@ -275,10 +276,7 @@ impl RequestGroupMan {
             crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
         })?;
         let group = group_lock.recover();
-        if !matches!(
-            group.status(),
-            DownloadStatus::Active | DownloadStatus::Waiting
-        ) {
+        if !Self::can_pause(&group) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be paused now",
                 gid.to_hex_string()
@@ -421,7 +419,9 @@ impl RequestGroupMan {
         let running = group.status().is_running();
         let restart = changes.remove("pathweft-restart").is_some() && running;
         let mut classified = group.classify_runtime_options(changes, running && !restart)?;
-        if restart {
+        // Others wait already: a newer value must not come before them, or the older one would win at the next start.
+        let stopping = group.status().is_paused() && !group.pending_options().is_empty();
+        if restart || stopping {
             classified.pending.extend(classified.immediate.drain());
         }
 
