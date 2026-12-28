@@ -19,6 +19,10 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     BASE64.decode(clean).ok()
 }
 
+pub(super) fn encode(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
+}
+
 /// A file's key: the cipher's key mixed with the rest, the start of the counter, and the integrity value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FileKey([u8; 32]);
@@ -38,7 +42,7 @@ impl FileKey {
     }
 
     pub fn cipher(&self) -> Aes128 {
-        cipher(&self.parts().0)
+        block_cipher(&self.parts().0)
     }
 
     /// The cipher's key, the upper half of its counter, and the value the finished file is checked against.
@@ -72,7 +76,7 @@ impl FolderKey {
     }
 
     pub fn cipher(&self) -> Aes128 {
-        cipher(&self.0)
+        block_cipher(&self.0)
     }
 
     /// The key of a file or folder inside, as the list has it.
@@ -92,7 +96,7 @@ impl fmt::Debug for FolderKey {
     }
 }
 
-fn cipher(key: &[u8; 16]) -> Aes128 {
+pub(super) fn block_cipher(key: &[u8; 16]) -> Aes128 {
     Aes128::new_from_slice(key).expect("16 bytes")
 }
 

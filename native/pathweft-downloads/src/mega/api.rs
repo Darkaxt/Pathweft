@@ -1,6 +1,7 @@
 //! The questions to MEGA's API: what a file is, and where its encrypted form is for now.
 
 use super::MegaError;
+use super::account::Session;
 use super::crypt::attributes;
 use super::link::FileLink;
 use crate::resolver::text::safe_name;
@@ -69,9 +70,10 @@ pub async fn file_info(http: &dyn Http, links: &[FileLink]) -> Result<(usize, Fi
     Err(MegaError::WrongKey)
 }
 
-pub async fn address(http: &dyn Http, link: &FileLink) -> Result<Address, MegaError> {
+/// `session`: of the account whose traffic it is to use.
+pub async fn address(http: &dyn Http, link: &FileLink, session: Option<&Session>) -> Result<Address, MegaError> {
     // ssl 2 is what the reference sends by default.
-    let answer = ask(http, link.folder.as_deref(), command(link, json!({ "a": "g", "g": 1, "ssl": 2, "v": 1 })), ONE_FILE).await?;
+    let answer = ask_with(http, session, link.folder.as_deref(), command(link, json!({ "a": "g", "g": 1, "ssl": 2, "v": 1 })), ONE_FILE).await?;
     let url = match &answer.body["g"] {
         Value::String(url) => url,
         Value::Array(parts) => match parts.as_slice() {
@@ -119,12 +121,40 @@ impl Answer {
     }
 }
 
+/// Why an answer is none: MEGA's number for it, which means different things to different questions, or something else.
+pub(super) enum Trouble {
+    Code(i64, Option<u64>),
+    Mega(MegaError),
+}
+
+impl From<MegaError> for Trouble {
+    fn from(e: MegaError) -> Self {
+        Self::Mega(e)
+    }
+}
+
+impl From<Trouble> for MegaError {
+    fn from(trouble: Trouble) -> Self {
+        match trouble {
+            Trouble::Code(code, time_left) => refused(code, time_left),
+            Trouble::Mega(e) => e,
+        }
+    }
+}
+
 pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value, most: usize) -> Result<Answer, MegaError> {
+    Ok(ask_with(http, None, folder, command, most).await?)
+}
+
+pub(super) async fn ask_with(http: &dyn Http, session: Option<&Session>, folder: Option<&str>, command: Value, most: usize) -> Result<Answer, Trouble> {
     // Each request has a number of its own; the clock keeps them apart over restarts.
     static NUMBER: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)));
     let mut url = format!("{API}?id={}", NUMBER.fetch_add(1, Ordering::Relaxed));
     if let Some(folder) = folder {
         url += &format!("&n={folder}");
+    }
+    if let Some(session) = session {
+        url += &format!("&sid={}", session.secret());
     }
     let (status, time_left, bytes) = http
         .post(&url, json!([command]), most)
@@ -132,29 +162,30 @@ pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value, m
         .map_err(|e| MegaError::Other(e.replace(&url, "Mega's address")))?;
     match status {
         200 => {}
-        509 => return Err(limit(time_left)),
+        509 => return Err(limit(time_left).into()),
         // "Server is Busy" in the reference.
-        500 => return Err(MegaError::Again { seconds: 600 }),
-        _ => return Err(MegaError::Other(format!("Mega answered with HTTP {status}"))),
+        500 => return Err(MegaError::Again { seconds: 600 }.into()),
+        _ => return Err(MegaError::Other(format!("Mega answered with HTTP {status}")).into()),
     }
     let unreadable = || MegaError::Other("Mega's answer could not be read".into());
     let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
     if let Value::Array(list) = &mut body {
         if list.len() != 1 {
-            return Err(unreadable());
+            return Err(unreadable().into());
         }
         body = list.remove(0);
     }
     match body {
         Value::Object(_) => Ok(Answer { body, time_left }),
-        Value::Number(code) => Err(code.as_i64().map_or_else(unreadable, |code| refused(code, time_left))),
-        _ => Err(unreadable()),
+        Value::Number(code) => Err(code.as_i64().map_or_else(|| unreadable().into(), |code| Trouble::Code(code, time_left))),
+        _ => Err(unreadable().into()),
     }
 }
 
 fn refused(code: i64, time_left: Option<u64>) -> MegaError {
     match code {
         -9 | -16 => MegaError::Gone,
+        -15 => MegaError::SignedOut,
         // The reference waits an hour after this one.
         -17 => limit(time_left.or(Some(3600))),
         -3 | -4 | -6 | -18 => MegaError::Again { seconds: 300 },

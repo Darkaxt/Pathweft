@@ -34,7 +34,7 @@ fn refusal(e: MegaError) -> Refusal {
     match e {
         MegaError::Gone => Refusal::Gone,
         MegaError::Limit { seconds } | MegaError::Again { seconds } => Refusal::Retry(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string()),
-        MegaError::WrongKey | MegaError::Other(_) => Refusal::Other(e.to_string()),
+        MegaError::WrongKey | MegaError::SignedOut | MegaError::Other(_) => Refusal::Other(e.to_string()),
     }
 }
 
@@ -129,7 +129,7 @@ impl Host for Mega {
             },
             MegaLink::Refused(why) => return Err(Refusal::Other(why.to_string())),
         };
-        let address = api::address(&Api(web), &link).await.map_err(refusal)?;
+        let address = api::address(&Api(web), &link, None).await.map_err(refusal)?;
         // Up to ten connections, as the reference opens them.
         Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), ..Default::default() })
     }

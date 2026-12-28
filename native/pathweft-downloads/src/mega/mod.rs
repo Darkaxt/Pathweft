@@ -1,12 +1,18 @@
 //! After JDownloader's MegaConz plugin (https://svn.jdownloader.org/projects/jd).
 //!
-//! MEGA's public links without an account: a link gives an id and a key, the API gives the encrypted name and a temporary
+//! MEGA's public links, with an account (account.rs) or without: a link gives an id and a key, the API gives the encrypted name and a temporary
 //! address of the encrypted file. The engine decrypts it while it downloads (util/pathweft_crypt.rs there), with the key links/keys.rs lends it.
 
+pub mod account;
 pub mod api;
 pub mod crypt;
 pub mod folder;
 pub mod link;
+pub mod signed;
+#[cfg(test)]
+mod account_tests;
+#[cfg(test)]
+mod signed_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -23,6 +29,8 @@ pub enum MegaError {
     Limit { seconds: u64 },
     /// MEGA is busy.
     Again { seconds: u64 },
+    /// The session of the account has ended.
+    SignedOut,
     Other(String),
 }
 
@@ -33,6 +41,7 @@ impl fmt::Display for MegaError {
             Self::WrongKey => f.write_str("The key in the link is wrong"),
             Self::Limit { seconds } => write!(f, "The transfer limit is reached; it ends in {} minutes", seconds.div_ceil(60)),
             Self::Again { seconds } => write!(f, "Busy; try again in {} minutes", seconds.div_ceil(60)),
+            Self::SignedOut => f.write_str("Mega has ended the account's sign-in"),
             Self::Other(text) => f.write_str(text),
         }
     }

@@ -776,6 +776,37 @@ pub fn read_credential(_target: &str) -> Option<String> {
     None
 }
 
+/// Writes a generic credential on this PC only; None removes it, and one that is not there is as good.
+#[cfg(windows)]
+pub fn write_credential(target: &str, user: &str, secret: Option<&str>) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
+    use windows_sys::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredWriteW};
+    let (mut wide, mut user) = (to_wide_null(target), to_wide_null(user));
+    let failed = || std::io::Error::last_os_error();
+    let Some(secret) = secret else {
+        if unsafe { CredDeleteW(wide.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+            let e = failed();
+            return if e.raw_os_error() == Some(ERROR_NOT_FOUND as i32) { Ok(()) } else { Err(e.to_string()) };
+        }
+        return Ok(());
+    };
+    let mut blob: Vec<u8> = secret.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    // All zeros is a valid CREDENTIALW; the buffers outlive the call.
+    let mut c: CREDENTIALW = unsafe { std::mem::zeroed() };
+    c.Type = CRED_TYPE_GENERIC;
+    c.TargetName = wide.as_mut_ptr();
+    c.UserName = user.as_mut_ptr();
+    c.CredentialBlob = blob.as_mut_ptr();
+    c.CredentialBlobSize = blob.len() as u32;
+    c.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    if unsafe { CredWriteW(&c, 0) } == 0 { Err(failed().to_string()) } else { Ok(()) }
+}
+
+#[cfg(not(windows))]
+pub fn write_credential(_target: &str, _user: &str, _secret: Option<&str>) -> Result<(), String> {
+    Err("Credential Manager is part of Windows".into())
+}
+
 /// The event Pathweft waits on for links a web page sent (DL-17).
 pub fn derive_grab_event_name(profile_dir: &Path) -> String {
     derive_mutex_name(profile_dir).replace("Pathweft.Downloads.", "Pathweft.Downloads.Grab.")

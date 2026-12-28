@@ -112,7 +112,7 @@ pub(crate) fn sealed_key(key: &[u8]) -> String {
 
 /// Answers in order and keeps what was asked.
 #[derive(Default)]
-struct Mega {
+pub(super) struct Mega {
     answers: Mutex<VecDeque<Result<(u16, Option<u64>, Vec<u8>), String>>>,
     asked: Mutex<Vec<(String, Value)>>,
 }
@@ -125,17 +125,27 @@ impl Http for Mega {
     }
 }
 
-fn mega(status: u16, time_left: Option<u64>, body: &str) -> Mega {
+pub(super) fn mega(status: u16, time_left: Option<u64>, body: &str) -> Mega {
     let mega = Mega::default();
     mega.answers.lock().unwrap().push_back(Ok((status, time_left, body.into())));
     mega
 }
 
-fn says(body: Value) -> Mega {
+pub(super) fn says(body: Value) -> Mega {
     mega(200, None, &json!([body]).to_string())
 }
 
-fn a_file(folder: Option<&str>) -> FileLink {
+/// The same with one more answer after it.
+pub(super) fn then(mega: Mega, body: String) -> Mega {
+    mega.answers.lock().unwrap().push_back(Ok((200, None, body)));
+    mega
+}
+
+pub(super) fn asked(mega: &Mega) -> Vec<(String, Value)> {
+    mega.asked.lock().unwrap().clone()
+}
+
+pub(super) fn a_file(folder: Option<&str>) -> FileLink {
     FileLink { id: "AAAAbbbb".into(), key: FileKey::from_bytes(&file_key([1; 8])).unwrap(), folder: folder.map(str::to_string) }
 }
 
@@ -368,19 +378,19 @@ fn only_an_answer_decides_between_two_whole_keys() {
 async fn the_address_comes_alone_or_in_a_list_of_one() {
     for g in [json!("https://files.example/x"), json!(["https://files.example/x"])] {
         let web = says(json!({ "s": 5, "g": g }));
-        let address = api::address(&web, &a_file(None)).await.unwrap();
+        let address = api::address(&web, &a_file(None), None).await.unwrap();
         assert_eq!((address.url.as_str(), address.size, address.name.as_deref()), ("https://files.example/x", 5, None));
         assert!(!format!("{address:?}").contains("example"));
         assert_eq!(web.asked.lock().unwrap()[0].1, json!([{ "a": "g", "g": 1, "ssl": 2, "v": 1, "p": "AAAAbbbb" }]));
     }
     let named = |key| says(json!({ "s": 5, "g": "https://files.example/x", "at": sealed_name("a.txt", key) }));
-    assert_eq!(api::address(&named(&AES_KEY), &a_file(None)).await.unwrap().name.as_deref(), Some("a.txt"));
-    assert_eq!(api::address(&named(&MASTER), &a_file(None)).await, Err(MegaError::WrongKey));
+    assert_eq!(api::address(&named(&AES_KEY), &a_file(None), None).await.unwrap().name.as_deref(), Some("a.txt"));
+    assert_eq!(api::address(&named(&MASTER), &a_file(None), None).await, Err(MegaError::WrongKey));
     let parts = says(json!({ "s": 5, "g": ["https://a.example/", "https://b.example/"] }));
-    let error = api::address(&parts, &a_file(None)).await.unwrap_err();
+    let error = api::address(&parts, &a_file(None), None).await.unwrap_err();
     assert!(matches!(&error, MegaError::Other(text) if !text.contains("example")));
     let limited = says(json!({ "s": 5, "e": -17 }));
-    assert_eq!(api::address(&limited, &a_file(None)).await, Err(MegaError::Limit { seconds: 3600 }));
+    assert_eq!(api::address(&limited, &a_file(None), None).await, Err(MegaError::Limit { seconds: 3600 }));
 }
 
 #[tokio::test]
@@ -390,25 +400,26 @@ async fn every_error_number_has_its_meaning() {
             let error = api::file_info(&mega(200, None, &body), &[a_file(None)]).await.unwrap_err();
             match code {
                 -9 | -16 => assert_eq!(error, MegaError::Gone),
+                -15 => assert_eq!(error, MegaError::SignedOut),
                 -17 => assert_eq!(error, MegaError::Limit { seconds: 3600 }),
                 -3 | -4 | -6 | -18 => assert_eq!(error, MegaError::Again { seconds: 300 }),
                 _ => assert!(matches!(&error, MegaError::Other(text) if text.contains(&code.to_string())), "{code}"),
             }
         }
     }
-    let error = api::address(&mega(200, Some(7200), "-17"), &a_file(None)).await;
+    let error = api::address(&mega(200, Some(7200), "-17"), &a_file(None), None).await;
     assert_eq!(error, Err(MegaError::Limit { seconds: 7200 }));
 }
 
 #[tokio::test]
 async fn http_errors_have_their_meaning() {
     for (time_left, seconds) in [(None, 1800), (Some(5), 1800), (Some(9000), 9000)] {
-        let error = api::address(&mega(509, time_left, ""), &a_file(None)).await;
+        let error = api::address(&mega(509, time_left, ""), &a_file(None), None).await;
         assert_eq!(error, Err(MegaError::Limit { seconds }));
     }
-    assert_eq!(api::address(&mega(500, None, ""), &a_file(None)).await, Err(MegaError::Again { seconds: 600 }));
+    assert_eq!(api::address(&mega(500, None, ""), &a_file(None), None).await, Err(MegaError::Again { seconds: 600 }));
     for (status, body) in [(404, "-9"), (200, ""), (200, "<html>"), (200, "[]"), (200, "[-9,-9]"), (200, "[{}]"), (200, "null")] {
-        let error = api::address(&mega(status, None, body), &a_file(None)).await;
+        let error = api::address(&mega(status, None, body), &a_file(None), None).await;
         assert!(matches!(error, Err(MegaError::Other(_))), "{status} {body}");
     }
 }

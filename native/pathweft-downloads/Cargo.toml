@@ -96,6 +96,9 @@ aria2-protocol.workspace = true
 aria2-core.workspace = true
 # DL-13, DL-17: container files, links in pages, and Pathweft's own loopback calls.
 aes = "0.9"
+# MEGA-R1: the sign-in of a Mega account.
+num-bigint = "0.5"
+pbkdf2.workspace = true
 regex = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 # HOST-01..03: JavaScript file-host extensions embedded and loaded at runtime.
