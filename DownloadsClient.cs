@@ -579,7 +579,7 @@ internal sealed partial class DownloadsClient
         if (IsJob(gid)) return await PauseJobAsync(gid, true, cancel);
         bool held = (await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel)).GetProperty("held").GetInt32() > 0;
         return await PauseEngineAsync("aria2.pause", [gid], lasting ? "It is paused, but the downloads service could not write that down; after a restart it may go on." : null,
-            held ? "Its chosen files do not start it any more, but the engine did not pause it: " : null, cancel);
+            held ? "The new choice of files does not start it by itself any more, but it may still run: " : null, cancel);
     }
 
     /// partly: what has changed already when the engine then pauses nothing; that is told and is no plain refusal (#643).
@@ -604,7 +604,7 @@ internal sealed partial class DownloadsClient
         {
             if (w.TryGetProperty("error", out var error)) throw new DownloadUncertainOutcomeException(error.GetString() + ".");
             // Those that wait for an address or for TorBox are paused already, and a choice of files starts nothing any more: that is not nothing.
-            if (w.GetProperty("changed").GetInt32() + w.GetProperty("held").GetInt32() > 0) partly = "Only those that were still waiting or whose files were just chosen are paused; the engine did not pause the others: ";
+            if (w.GetProperty("changed").GetInt32() + w.GetProperty("held").GetInt32() > 0) partly = "Those that wait for an address or for TorBox are paused, and a new choice of files starts nothing by itself any more; what the engine has may still run: ";
         }
         return await PauseEngineAsync("aria2.pauseAll", null, "All are paused, but the downloads service could not write that down; after a restart some may go on.", partly, cancel);
     }
