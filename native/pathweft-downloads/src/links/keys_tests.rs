@@ -687,7 +687,7 @@ async fn a_paused_plain_link_is_no_mirror_of_another_size() {
         (found.size, found.state) = (Some(size as u64), crate::resolver::State::Online);
         let paused = Plan { dir: Some(s.out.clone()), start: "paused".into(), ..Default::default() };
         let gid = s.links.add(vec![(0, Some(found))], paused).await.gids.remove(0);
-        *site.limit.lock().unwrap() = Some((7200, "-17"));
+        *site.limit.lock().unwrap() = Some((7200, "-3"));
         let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
         let job = s.add(&session, 1).await.remove(0);
         *site.limit.lock().unwrap() = None;
@@ -828,19 +828,27 @@ async fn a_damaged_file_is_deleted_or_fetched_again_as_chosen() {
     until("it ends", async || s.links.store().downloads.values().any(Handed::settled).then_some(())).await;
     // Whichever came last is there under its own name.
     assert!(s.out.join("film.bin").exists() && !s.out.join("film (2).bin").exists());
-    // #715: removing a settled damaged download and adding the same link anew gives it its own first retry.
-    for d in s.rpc.tell_stopped_all().await.unwrap() {
-        if let Some(gid) = d["gid"].as_str() {
-            let _ = s.rpc.remove_download_result(gid).await;
-        }
-    }
-    let _ = std::fs::remove_file(s.out.join("film.bin"));
+    s.end().await;
+}
+
+/// #715: removing a settled damaged download and adding the same link anew gives it its own first retry.
+#[tokio::test]
+async fn a_removed_and_readded_damaged_download_gets_its_own_retry() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let file = &site.files["AAAAbbbb"];
+    s.links.settings.write().unwrap().mega.damaged = "again_delete".into();
     site.damaged.store(true, SeqCst);
-    choose("again_delete");
-    let before_readd = site.given.load(SeqCst);
     let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
     s.add(&session, 1).await;
-    until("re-added download gets its own retry", async || (site.given.load(SeqCst) >= before_readd + 2).then_some(())).await;
+    until("first download settles after one retry", async || s.links.store().downloads.values().any(|h| h.settled() && h.note.contains("deleted")).then_some(())).await;
+    assert_eq!(site.given.load(SeqCst), 2);
+    let row = s.ended("error", 1).await.remove(0);
+    s.rpc.remove_download_result(row["gid"].as_str().unwrap()).await.unwrap();
+    // Add the same link anew: it must get its own first retry (2 more fetches -> 4 total).
+    let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
+    s.add(&session, 1).await;
+    until("re-added download gets its own retry", async || (site.given.load(SeqCst) >= 4).then_some(())).await;
     s.end().await;
 }
 

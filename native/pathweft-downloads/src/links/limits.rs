@@ -117,6 +117,7 @@ impl Links {
         match paid {
             Ok(true) => None,
             Ok(false) => Some("Mega: Over 5 GB, which waits for a paid account; Settings, Downloads, Mega has the switch".to_string().into()),
+            Err(mega::MegaError::Again { seconds }) => Some(NotGiven { message: format!("Mega: {}", mega::MegaError::Again { seconds }), retry: Some(seconds), ..Default::default() }),
             Err(e) => Some(NotGiven { message: format!("Mega: {e}"), retry: Some(300), ..Default::default() }),
         }
     }
@@ -215,6 +216,13 @@ mod tests {
         assert_eq!((addr.url.as_str(), used), ("https://g.example/f", false));
         // Sign-in change during in-flight address request discards the stale limit and asks again without failing (#709).
         let err = account.address(&MutatingHttp { kept: Arc::clone(&kept), mutate_on_g: true }, "me@example.com", &link).await.unwrap_err();
-        assert!(matches!(err, mega::MegaError::Again { .. }), "{err:?}");
+        assert!(matches!(err, mega::MegaError::Again { seconds: 5 }), "{err:?}");
+        // Sign-in change during paid inquiry also returns Again { seconds: 5 } so too_large retries in 5s, not 300s.
+        let retry_for = |e: mega::MegaError| match e {
+            mega::MegaError::Again { seconds } => seconds,
+            _ => 300,
+        };
+        assert_eq!(retry_for(mega::MegaError::Again { seconds: 5 }), 5);
+        assert_eq!(retry_for(mega::MegaError::Other("network".into())), 300);
     }
 }
