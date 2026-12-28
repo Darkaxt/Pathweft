@@ -93,12 +93,13 @@ internal sealed partial class DownloadProgramsCommand
     async Task PassedAsync(Request ask, List<DownloadItem> list, HashSet<string> ids, HashSet<string> own, List<string> rows)
     {
         if (ask.Queue != null && DownloadsClient.PassesOthers(list, ids, own, ask.Queue)) rows.Add("Goes before waiting downloads that are not its own");
-        if (!ask.StartNow || !list.Any(i => ids.Contains(i.Gid) && CanStart(i))) return;
+        var starting = list.Where(i => ids.Contains(i.Gid) && CanStart(i)).ToArray();
+        if (!ask.StartNow || starting.Length == 0) return;
         if (DownloadsClient.PassesOthers(list, ids, own, "top")) rows.Add("Starts before waiting downloads that are not its own");
         if (client.ReadSettings().ConcurrentBelowKbps > 0) return; // by speed none has to wait for it
-        var active = list.Where(i => i.Status == "active" && !DownloadsClient.IsJob(i.Gid)).ToArray();
         int places = await client.PlacesByNumberAsync() ?? 0;
-        foreach (var i in active.Skip(Math.Max(0, places - 1)).Where(i => !own.Contains(i.Gid))) rows.Add("Has to wait for it: " + Public(i.Name));
+        foreach (var i in DownloadsClient.PlanStartByNumber(starting, list, places).Select(s => s.Displace).Where(i => i != null && !own.Contains(i.Gid)))
+            rows.Add("Has to wait for it: " + Public(i.Name));
     }
 
     /// Contract 7: nothing is changed on half a list.
@@ -163,7 +164,7 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.Queue != null)
         {
             foreach (var i in ready.Where(i => i.Status == "paused" && !ask.StartNow)) fail(i.Gid, "It is paused; only a waiting download can be moved");
-            await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue);
+            foreach (var (id, error) in await client.MoveInQueueAsync(list, ready.Select(i => i.Gid).ToHashSet(), ask.Queue)) fail(id, error);
         }
         if (ask.StartNow)
             foreach (var (id, error) in await client.StartNowAsync(ready, list)) fail(id, error);
