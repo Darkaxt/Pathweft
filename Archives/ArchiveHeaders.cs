@@ -176,6 +176,31 @@ static partial class RarHeaders
         finally { if (source != first) source?.Dispose(); }
     }
 
+    /// What of this one volume does not lie in it whole, by its headers alone; null: no RAR, or one that is no volume.
+    internal static HashSet<string> SplitIn(Stream volume, CancellationToken token)
+    {
+        var source = ArchiveSource.Over(volume, token);
+        var head = new byte[64];
+        int read = source.ReadAt(0, head);
+        if (read < 20 || !head.AsSpan(0, 6).SequenceEqual("Rar!\u001a\u0007"u8)) return null;
+        bool five = head[6] == 1, more;
+        if (five)
+        {
+            int at = 12; // after the signature and the first header's checksum
+            _ = Vint(head, ref at);
+            ulong type = Vint(head, ref at), flags = Vint(head, ref at);
+            if ((flags & 1) != 0) _ = Vint(head, ref at);
+            if ((flags & 2) != 0) _ = Vint(head, ref at);
+            more = type == 1 && (Vint(head, ref at) & 1) != 0;
+        }
+        else more = head[9] == 0x73 && (ZipDirectory.U16(head, 10) & 1) != 0;
+        if (!more) return null;
+        var sink = new ArchiveSink(ArchiveLimits.Default) { Split = [] };
+        Open open = null;
+        _ = five ? Five(source, sink, ref open) : Four(source, sink, ref open);
+        return [.. sink.Split.Select(Archive.Clean)];
+    }
+
     static void Close(ArchiveSink sink, ref Open open, bool whole)
     {
         if (open is not { } f) return;
@@ -186,6 +211,7 @@ static partial class RarHeaders
     // One header for each part of a file: the first starts it, the last ends it.
     static void Part(ArchiveSink sink, ref Open open, Open part, bool before, bool after)
     {
+        if (before || after) sink.Split?.Add(part.Name);
         if (before && open != null) { open.Packed += part.Packed; open.Crc = part.Crc; open.Blake = part.Blake; }
         else { Close(sink, ref open, whole: false); open = part; if (before) return; } // its first volume was never seen
         if (!after) Close(sink, ref open, whole: true);

@@ -169,6 +169,19 @@ public partial class MainWindow
                 }
                 KeptPictures.Clear(quiet: true);
                 check(KeptPictures.FilesForVerification.Length == 0, "GAME-12c: the next Clear removes it");
+                GameRow(orbit);
+                using (new FileStream(KeptPictures.FilesForVerification.Single(), FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (new FileStream(Path.Combine(DataFolder.Cache, "game-pictures", "games.state"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    KeptPictures.Clear(quiet: true); KeptPictures.ForgetMemoryForVerification();
+                    check(KeptPictures.OnDisk().Count == 0 && KeptPictures.Get(KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local)) == null, "GAME-12c: with the file that says which answers hold in use as well, the old ones are not found after a restart");
+                    check(Reads(() => shown = GameRow(orbit)) == 1 && shown != null, "GAME-12c: the picture is read again meanwhile");
+                }
+                KeptPictures.ForgetMemoryForVerification();
+                check(KeptPictures.OnDisk().Count == 0 && Reads(() => GameRow(orbit)) == 1 && KeptPictures.OnDisk().Count == 1, "GAME-12c: nor once both are free, and the next answer is kept");
+                KeptPictures.ForgetMemoryForVerification();
+                check(Reads(() => GameRow(orbit)) == 0 && Directory.GetFiles(Path.Combine(DataFolder.Cache, "game-pictures"), "*.gone").Length == 0, "GAME-12a: that one holds after a restart, and nothing is left of the old state");
+                KeptPictures.Clear(quiet: true);
 
                 // where the file is
                 var opened = new List<string>(); GameFiles.OpenedForVerification = opened.Add;

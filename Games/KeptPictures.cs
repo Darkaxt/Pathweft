@@ -37,13 +37,15 @@ internal static class KeptPictures
         lock (gate) return (ofSwitch ? ref switches : ref games) ??= Saved(ofSwitch, 1);
     }
     static string StateFile(bool ofSwitch) => Path.Combine(Folder, ofSwitch ? "switch.state" : "games.state");
+    /// Beside a state file that could not be removed: what it names was cleared.
+    static string GoneFile(string name) => Path.Combine(Folder, name + ".gone");
     static State Fresh(bool ofSwitch, int number) => new(number, (ofSwitch ? "s" : "g") + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant());
     static State Saved(bool ofSwitch, int number)
     {
         try
         {
             string name = File.ReadAllText(StateFile(ofSwitch));
-            if (name.Length == 9 && name[0] == (ofSwitch ? 's' : 'g') && name[1..].All(char.IsAsciiHexDigitLower)) return new(number, name) { OnDisk = true };
+            if (name.Length == 9 && name[0] == (ofSwitch ? 's' : 'g') && name[1..].All(char.IsAsciiHexDigitLower) && !File.Exists(GoneFile(name))) return new(number, name) { OnDisk = true };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return Fresh(ofSwitch, number);
@@ -100,19 +102,20 @@ internal static class KeptPictures
     {
         foreach (bool kind in switches is { } one ? [one] : new[] { false, true })
         {
-            string valid;
+            List<FileInfo> old;
             lock (gate)
             {
-                var next = Fresh(kind, Number(kind) + 1);
-                valid = next.Name;
+                var before = Now(kind); var next = Fresh(kind, before.Number + 1);
                 memory.Remove(key => GameFiles.IsSwitch(key[..key.IndexOf('|')]) == kind);
+                old = [.. Files().Where(f => f.Name[0] == next.Name[0])];
                 Delete(new(StateFile(kind)));
-                // still there (in use): it must not name the old answers after a restart
-                if (File.Exists(StateFile(kind))) Remember(kind, next);
+                if (!File.Exists(StateFile(kind))) Unmark(kind);
+                // in use: it cannot be rewritten either, and must not name the old answers after a restart. A file of its own says so, which nobody holds
+                else foreach (string name in old.Where(f => f.Name.Length > 9).Select(f => f.Name[..9]).Append(before.Name).Distinct()) Mark(name);
                 Volatile.Write(ref kind ? ref KeptPictures.switches : ref games, next);
             }
-            // from here on nobody finds the old files; removing them may take its time
-            foreach (var file in Files().Where(f => f.Name[0] == valid[0] && !f.Name.StartsWith(valid, StringComparison.Ordinal))) Delete(file);
+            // from here on nobody finds the old files; removing them may take its time. A Clear after this one has others
+            foreach (var file in old) Delete(file);
             lock (gate) onDisk = -1;
             if (!quiet) Cleared?.Invoke(kind);
         }
@@ -135,7 +138,7 @@ internal static class KeptPictures
     /// All answers, also those of an earlier state.
     static IEnumerable<FileInfo> Files()
     {
-        try { var folder = new DirectoryInfo(Folder); return folder.Exists ? folder.GetFiles().Where(f => f.Extension != ".state") : []; }
+        try { var folder = new DirectoryInfo(Folder); return folder.Exists ? folder.GetFiles().Where(f => f.Extension is not (".state" or ".gone")) : []; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
     static long Taken(FileInfo file) => (file.Length + Cluster - 1) / Cluster * Cluster;
@@ -146,8 +149,18 @@ internal static class KeptPictures
 
     static bool Remember(bool ofSwitch, State state)
     {
-        try { File.WriteAllText(StateFile(ofSwitch), state.Name); return state.OnDisk = true; }
+        try { File.WriteAllText(StateFile(ofSwitch), state.Name); Unmark(ofSwitch); return state.OnDisk = true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+    static void Mark(string name)
+    {
+        try { File.WriteAllBytes(GoneFile(name), []); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+    /// The state file names none of them any more.
+    static void Unmark(bool ofSwitch)
+    {
+        try { foreach (string file in Directory.GetFiles(Folder, (ofSwitch ? "s" : "g") + "*.gone")) Delete(new(file)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// A full or damaged store never stops a list: the picture is then read again another time.

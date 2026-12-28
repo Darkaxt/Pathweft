@@ -27,7 +27,8 @@ internal static partial class GameInArchive
         if (sheets.Count == 1)
         {
             var tracks = files.Where(e => e != sheets[0] && Track(e.Path)).ToList();
-            // a GD-ROM's game starts in its third track, also when that is named .raw as the music is; with other names the largest that is no .raw
+            // a GD-ROM's game starts in its third track, also when that is named .raw as the music is; with other names the largest that is no .raw,
+            // until Read asks the sheet
             game = dreamcast ? tracks.FirstOrDefault(e => Third().IsMatch(Path.GetFileName(e.Path))) ?? tracks.Where(e => !Raw(e.Path)).MaxBy(e => e.Size) ?? tracks.MaxBy(e => e.Size)
                 : tracks.MinBy(e => e.Path, ExplorerOrder.Instance);
         }
@@ -41,6 +42,15 @@ internal static partial class GameInArchive
 
     static bool WholeBlocks(Archive.Raw entry) => Path.GetExtension(entry.Path).ToLowerInvariant() is not (".md" or ".bin" or ".iso" or ".img") || entry.Size % 512 == 0 || entry.Size % 2352 == 0;
     static bool Patch(string path) => Path.GetExtension(path).ToLowerInvariant() is ".ips" or ".bps" or ".ups" or ".xdelta" or ".vcdiff" or ".ppf";
+    static Archive.Raw Gdi(IReadOnlyList<Archive.Raw> entries) => entries.FirstOrDefault(e => !e.IsDir && e.Path.EndsWith(".gdi", StringComparison.OrdinalIgnoreCase));
+    /// The names count the tracks from 1 on, each once: then the third is the one named so.
+    static bool NumberedTracks(IReadOnlyList<Archive.Raw> entries)
+    {
+        var numbers = entries.Where(e => !e.IsDir && Track(e.Path) && !e.Path.EndsWith(".cue", StringComparison.OrdinalIgnoreCase))
+            .Select(e => LastNumber().Match(Path.GetFileName(e.Path)) is { Success: true } m && int.TryParse(m.Groups[1].Value, out int n) ? n : -1).Order().ToList();
+        return numbers.Count >= 3 && numbers.SequenceEqual(Enumerable.Range(1, numbers.Count));
+    }
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\d+)\D*$")] private static partial System.Text.RegularExpressions.Regex LastNumber();
     static bool Raw(string path) => path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase);
     [System.Text.RegularExpressions.GeneratedRegex(@"(?<!\d)0*3\D*$")] private static partial System.Text.RegularExpressions.Regex Third();
     static bool Track(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cue" or ".bin" or ".raw" or ".iso" or ".img";
@@ -51,24 +61,54 @@ internal static partial class GameInArchive
 #endif
     /// Everything read of the archive for the game counts, its directory and earlier files too: at most 16 MB (GAME-07). What is there
     /// by then makes the card.
-    internal static GameInfo Read(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, CancellationToken cancel)
+    internal static GameInfo Read(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, CancellationToken cancel) => Read(archive, entries, ref entry, cancel);
+    /// entry: then the one that was read; of a GD-ROM the track its sheet names.
+    internal static GameInfo Read(string archive, IReadOnlyList<Archive.Raw> entries, ref Archive.Raw entry, CancellationToken cancel)
     {
         using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0);
         var counted = new GameStream(file, cancel);
-        string name = Raw(entry.Path) ? "disc.gdi" : Path.GetFileName(entry.Path); // only a sheet makes a .raw a disc's track: it is read as the sheet would be
+        try
+        {
+            HashSet<string> split;
+            try { split = RarHeaders.SplitIn(new Counted(counted, cancel), cancel); }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException)) { return null; } // a volume that does not say what lies in it whole
+            var sheet = Gdi(entries);
+            // a sheet that cannot be had leaves the track Find chose; its content still decides whether it is the game
+            if (sheet != null && !NumberedTracks(entries) && !sheet.Encrypted && sheet.Size is > 0 and <= GameFiles.LongestSheet && split?.Contains(sheet.Path) != true
+                && Unpacked(counted, archive, entries, sheet, sheet.Path, cancel) is { Enough: true } lines)
+            {
+                string track = GameFiles.TrackName(GameFiles.SheetLines(lines.Bytes), ".gdi"), folder = sheet.Path[..(sheet.Path.LastIndexOf('/') + 1)];
+                entry = track == null ? null : entries.FirstOrDefault(e => !e.IsDir && e.Path.Equals(folder + track, StringComparison.OrdinalIgnoreCase));
+                if (entry == null || entry.Encrypted || entry.Size <= 0) { entry = sheet; return null; }
+            }
+            // one that ends in another volume has no card, however much of it is here
+            return split?.Contains(entry.Path) == true ? null : Game(counted, archive, entries, entry, sheet != null, cancel);
+        }
+        finally
+        {
+#if DEBUG
+            UsedForVerification = counted.Used;
+#endif
+        }
+    }
+    static GameInfo Game(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, bool ofSheet, CancellationToken cancel)
+    {
+        string name = ofSheet ? "disc.gdi" : Path.GetFileName(entry.Path); // a disc's track, whatever its type is: read as the sheet would be
         if (entry.Method == "Store" && GameBytes.Optional(() => GameInZip.Stored(counted, entry)) is { } whole) return GameFiles.Read(whole, name);
-        using var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
+        var start = Unpacked(counted, archive, entries, entry, name, cancel);
+        // it ended although nobody stopped it: damaged
+        if (!start.Enough && counted.Left > 0) return null;
+        return start.Count == 0 ? null : GameFiles.Read(start.Read().Marked(), name);
+    }
+    static Start Unpacked(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, string name, CancellationToken cancel)
+    {
+        var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
         using var from = new Counted(counted, cancel);
         // stopped by the output once it has enough, or by the end of the budget
         try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry)); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
-#if DEBUG
-        UsedForVerification = counted.Used;
-#endif
-        // it ended although nobody stopped it: the rest is in another volume, or damaged
-        if (!start.Enough && counted.Left > 0) return null;
-        return start.Count == 0 ? null : GameFiles.Read(start.Read().Marked(), name);
+        return start;
     }
 
     /// The first bytes of a longer file, and for DS the banner further in: what else there is is not here, and readers leave out what they would find in it.
@@ -121,6 +161,7 @@ internal static partial class GameInArchive
         bool asked = !ds;
         internal bool Enough => at >= Math.Min(size, End);
         internal int Count => (int)Math.Min(at, bytes.Length);
+        internal ReadOnlySpan<byte> Bytes => bytes.AsSpan(0, Count);
         long End => far == null ? bytes.Length : farAt + far.Length;
         internal Beginning Read() => new(bytes, Count, size, far, farAt, far == null ? 0 : (int)Math.Clamp(at - farAt, 0, far.Length));
 

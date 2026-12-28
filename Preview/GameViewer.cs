@@ -20,7 +20,7 @@ internal sealed class GameViewer(Entry entry) : IViewer
         KeptPictures.Question question = null;
         if (path == entry.Path && GameFiles.MayHavePicture(path) && GameSource.Known(entry) is { } now && GameSource.Of(path, now.Attributes) is var origin && origin.Keeps())
             question = KeptPictures.Ask(path, now.Modified, now.Size, origin);
-        var tracks = new SheetTracks();
+        var tracks = SheetTracks.Chosen();
         game = GameFiles.Read(path, CancellationToken.None, tracks: tracks);
         var pictures = GamePictures.Decoded(game);
         picture = GamePictures.Wide(pictures);
@@ -74,6 +74,10 @@ internal sealed class GameViewer(Entry entry) : IViewer
         return card;
     }
 
+#if DEBUG
+    /// A card above a tree was read and is not shown yet.
+    internal static Action CardReadForVerification;
+#endif
     /// The one game an archive holds, above the archive's own tree. The tree shows at once; the card comes when the game's start is unpacked.
     internal static async Task AboveTree(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, UIElement tree, ContextObject context)
     {
@@ -85,9 +89,11 @@ internal sealed class GameViewer(Entry entry) : IViewer
         context.Token.ThrowIfCancellationRequested();
         context.ViewerContent = panel;
         // GAME-09: another key file lets the card of a Switch game say something else
+        int latest = 0;
         if (GameFiles.IsSwitch(entry.Path))
         {
-            void Again() => place.Dispatcher.BeginInvoke(() => { if (context.IsCurrent) context.Track(Show()); });
+            // what the keys before showed goes at once, also when the archive cannot be read again
+            void Again() => place.Dispatcher.BeginInvoke(() => { if (!context.IsCurrent) return; place.Content = null; context.Track(Show()); });
             SwitchKeyFile.Changed += Again;
             context.Token.Register(() => SwitchKeyFile.Changed -= Again);
         }
@@ -95,14 +101,20 @@ internal sealed class GameViewer(Entry entry) : IViewer
 
         async Task Show()
         {
+            int mine = ++latest; // on the window's thread, as the end of this is: a slower one before it shows nothing any more
             try
             {
-                var (game, picture) = await PreviewThread.Run(() =>
+                var (game, picture, size) = await PreviewThread.Run(() =>
                 {
-                    var found = GameInArchive.Read(archive, entries, entry, context.Token);
-                    return (found, GamePictures.Wide(GamePictures.Decoded(found)));
+                    var read = entry;
+                    var found = GameInArchive.Read(archive, entries, ref read, context.Token);
+                    var shown = GamePictures.Wide(GamePictures.Decoded(found));
+#if DEBUG
+                    CardReadForVerification?.Invoke();
+#endif
+                    return (found, shown, read.Size);
                 }, context.Token);
-                if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
+                if (game != null && mine == latest && context.IsCurrent) place.Content = Card(game, picture, size, brief: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the tree is still the answer
         }

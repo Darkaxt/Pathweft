@@ -78,8 +78,14 @@ internal sealed record TrackStamp(string Name, long Size, long Ticks)
 }
 
 /// The files a sheet leads to. Each is asked about by itself: a sheet does not download the disc beside it (CORE-51).
-internal sealed class SheetTracks(Func<FileInfo, bool> may = null)
+/// expected: a track that must be there; when it is not, nothing was learned of the sheet.
+internal sealed class SheetTracks(Func<FileInfo, bool> may, Func<FileInfo, bool> expected = null)
 {
+    /// For a list: only where lists read, whatever the sheet's own place is.
+    internal static SheetTracks Listed() => new(file => GameSource.Of(file.FullName, file.Attributes).ListsRead());
+    /// For a sheet the user chose: every track that is here. On a private drive a placeholder is not told apart as Online, so that is asked too.
+    internal static SheetTracks Chosen() => new(file => !HashCache.IsPlaceholder(file.Attributes) && GameSource.Of(file.FullName, file.Attributes) != GameOrigin.Online);
+
     /// Every file the sheet names.
     internal List<TrackStamp> Asked { get; } = [];
     /// One may not be read: what was found then is no lasting answer.
@@ -96,8 +102,9 @@ internal sealed class SheetTracks(Func<FileInfo, bool> may = null)
     /// The path of a track that may be opened, or null.
     internal string Open(string sheet, string name)
     {
-        if (Note(sheet, name) is not { Exists: true } file) return null;
-        if (may?.Invoke(file) ?? GameSource.Of(file.FullName, file.Attributes) != GameOrigin.Online) return file.FullName;
+        if (Note(sheet, name) is not { } file) return null;
+        if (!file.Exists) { Refused |= expected?.Invoke(file) == true; return null; }
+        if (may(file)) return file.FullName;
         Refused = true;
         return null;
     }

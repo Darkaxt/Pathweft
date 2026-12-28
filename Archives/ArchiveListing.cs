@@ -108,6 +108,8 @@ sealed class ArchiveSink(ArchiveLimits limits)
 {
     internal readonly List<ListedEntry> Entries = new();
     internal long Skipped;
+    /// Asked for one volume alone: the names of what begins before it or goes on after it.
+    internal HashSet<string> Split;
     long pathBytes;
     readonly HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
 
@@ -192,10 +194,13 @@ internal sealed class ArchiveSource : Stream
     readonly CancellationToken token;
     long length, position;
     bool split;
+    Stream over;
     Exception failure;
     internal long BytesRead { get; private set; }
 
     ArchiveSource(CancellationToken token) => this.token = token;
+    /// A stream the caller keeps, and nothing else.
+    internal static ArchiveSource Over(Stream stream, CancellationToken token) => new(token) { over = stream, length = stream.Length };
     internal static ArchiveSource Open(string path, CancellationToken token)
     {
         var source = new ArchiveSource(token);
@@ -245,6 +250,13 @@ internal sealed class ArchiveSource : Stream
         {
             token.ThrowIfCancellationRequested();
             if (buffer.Length == 0 || position < 0 || position >= length) return 0;
+            if (over != null)
+            {
+                over.Position = position;
+                int got = over.Read(buffer);
+                position += got; BytesRead += got;
+                return got;
+            }
             int index = parts.Count - 1;
             while (parts[index].Start > position) index--;
             var (file, start) = parts[index];

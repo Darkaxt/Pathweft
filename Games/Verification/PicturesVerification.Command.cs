@@ -174,7 +174,7 @@ public partial class MainWindow
             return rom;
         }
         File.WriteAllBytes(ds, Sample(false)); File.WriteAllBytes(noisy, Sample(true));
-        GameInfo Read(string archive) { var listed = Archive.Read(archive); return GameInArchive.Find(listed) is { } entry ? GameInArchive.Read(archive, listed, entry, CancellationToken.None) : null; }
+        GameInfo Read(string archive) { GameInArchive.UsedForVerification = 0; var listed = Archive.Read(archive); return GameInArchive.Find(listed) is { } entry ? GameInArchive.Read(archive, listed, entry, CancellationToken.None) : null; }
         string Zip(string name, string file, CompressionLevel level)
         {
             string path = Path.Combine(folder, name);
@@ -195,13 +195,25 @@ public partial class MainWindow
         foreach (string archive in new[] { Zip("noise.zip", noisy, CompressionLevel.Fastest), Tar("noise.tgz", noisy) })
             check(Read(archive) is { Title: "FAR GAME", Icon: null } && GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: where 16 MB of {Path.GetFileName(archive)} do not reach the picture, the card stands without it ({GameInArchive.UsedForVerification:N0} read)");
         string packed = Path.Combine(folder, "noise.7z"); Archive.Create(packed, new() { ["noise.nds"] = noisy });
-        Read(packed); check(GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: no more than 16 MB of a 7z are read either ({GameInArchive.UsedForVerification:N0})");
+        var noise = Read(packed);
+        check(noise is { Title: "FAR GAME", Icon: null } && GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: no more than 16 MB of a 7z are read either, and the title stays ({GameInArchive.UsedForVerification:N0} read, {noise?.Title})");
         // a GD-ROM whose tracks are all named .raw: the third is the game, also beside longer music
         string discs = Path.Combine(folder, "raw.zip");
         using (var zip = ZipFile.Open(discs, ZipArchiveMode.Create))
             foreach (var (name, data) in new[] { ("disc.gdi", Encoding.ASCII.GetBytes("3\r\n1 0 4 2048 track01.raw 0\r\n2 600 0 2352 track02.raw 0\r\n3 45000 4 2048 track03.raw 0\r\n")), ("track01.raw", new byte[4096]), ("track02.raw", new byte[2352 * 900]), ("track03.raw", SampleDreamcast("COMET RAW")) })
                 using (var to = zip.CreateEntry(name, CompressionLevel.Fastest).Open()) to.Write(data);
         check(GameInArchive.Find(Archive.Read(discs))?.Path == "track03.raw" && Read(discs) is { Title: "COMET RAW", Banner: not null }, "GAME-13: a packed GD-ROM shows its third track's picture, however the tracks are named");
+        // names that do not count: the sheet says which track is the game
+        string Disc(string name, string note, string music, string data)
+        {
+            string path = Path.Combine(folder, name);
+            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+            foreach (var (file, content) in new[] { ("a/disc.gdi", Encoding.ASCII.GetBytes($"3\r\n1 0 4 2048 {note} 0\r\n2 600 0 2352 {music} 0\r\n3 45000 4 2048 {data} 0\r\n")), ("a/" + note, new byte[2048 * 40]), ("a/" + music, new byte[2352 * 900]), ("a/" + data, SampleDreamcast("COMET NAMED")) })
+                using (var to = zip.CreateEntry(file, CompressionLevel.Fastest).Open()) to.Write(content);
+            return path;
+        }
+        foreach (string archive in new[] { Disc("named.zip", "intro.bin", "music.raw", "main.raw"), Disc("image.zip", "track01.bin", "track02.raw", "track03.img"), Disc("order.zip", "end3.bin", "music.raw", "game.bin") })
+            check(Read(archive) is { Title: "COMET NAMED", Banner: not null } && GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: the sheet of a packed GD-ROM says which track is the game ({Path.GetFileName(archive)})");
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
@@ -212,9 +224,21 @@ public partial class MainWindow
         string half = Path.Combine(folder, "half.dat"), split = Path.Combine(folder, "split.3dsx"); File.WriteAllBytes(half, random[..340_000]); File.WriteAllBytes(split, [.. SampleGame3ds("Split Example"), .. random[..200_000]]);
         string both = Path.Combine(folder, Archive.Create(Path.Combine(folder, "split.rar"), new() { ["a.dat"] = half, ["split.3dsx"] = split }, options: new() { VolumeSize = 400_000 }).Order().First());
         string[] others = [.. Directory.GetFiles(folder, "split*.rar").Where(f => f != both)];
-        var held = others.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
-        try { check(others.Length > 0 && Read(both) == null, $"GAME-13: nor does one that begins in this volume and ends in another ({others.Length} more)"); }
-        finally { foreach (var one in held) one.Dispose(); }
+        // the tree lists all volumes; the game is then looked for in the first alone
+        void Splits(string archive, string[] more, string what)
+        {
+            var listed = Archive.Read(archive); var game = GameInArchive.Find(listed);
+            GameInArchive.UsedForVerification = 0;
+            var held = more.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
+            try { check(more.Length > 0 && game != null && GameInArchive.Read(archive, listed, game, CancellationToken.None) == null && GameInArchive.UsedForVerification > 0, $"GAME-13: {what} shows none ({more.Length} more volumes, {GameInArchive.UsedForVerification:N0} read)"); }
+            finally { foreach (var one in held) one.Dispose(); }
+        }
+        Splits(both, others, "one that begins in this volume and ends in another");
+        string vast = Path.Combine(folder, "vast.3dsx"); var much = new byte[24 << 20]; new Random(15).NextBytes(much); File.WriteAllBytes(vast, [.. SampleGame3ds("Vast Example"), .. much]);
+        string whole = Path.Combine(folder, Archive.Create(Path.Combine(folder, "whole.rar"), new() { ["vast.3dsx"] = vast }).Single());
+        check(Read(whole)?.Title == "Vast Example", "GAME-13: a game larger than 16 MB in one RAR shows its card");
+        string parts = Path.Combine(folder, Archive.Create(Path.Combine(folder, "vast.rar"), new() { ["vast.3dsx"] = vast }, options: new() { VolumeSize = 20_000_000 }).Order().First());
+        Splits(parts, [.. Directory.GetFiles(folder, "vast*.rar").Where(f => f != parts)], "one whose first 16 MB are here but that ends in another volume");
         File.Delete(ds); File.Delete(noisy);
     });
 

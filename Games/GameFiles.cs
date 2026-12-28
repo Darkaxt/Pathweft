@@ -34,6 +34,8 @@ internal static class GameFiles
     internal static bool IsGameName(string path) => byExtension.Value.ContainsKey(Path.GetExtension(path)) || InContentFolder(path);
     internal static bool SharedType(string path) => Path.GetExtension(path) is "" or null || Shared.Contains(Path.GetExtension(path));
     internal static bool IsSheet(string path) => Sheets.Contains(Path.GetExtension(path));
+    /// Types a sheet's tracks have.
+    internal static bool TrackType(string path) => Path.GetExtension(path).ToLowerInvariant() is ".bin" or ".iso" or ".img" or ".raw";
     /// Types that are games and nothing else, or that a list may show a picture of.
     internal static bool SurelyGame(string path) => MayHavePicture(path) || IsGameName(path) && !SharedType(path);
     internal static bool IsSwitch(string path) => SwitchTypes.Contains(Path.GetExtension(path));
@@ -47,7 +49,7 @@ internal static class GameFiles
     /// tracks: gets what a sheet asked of the files beside it, and decides which may be opened.
     internal static GameInfo Read(string path, CancellationToken cancel, bool forPicture = false, SheetTracks tracks = null)
     {
-        tracks ??= new();
+        tracks ??= SheetTracks.Chosen();
         string file = path;
         string[] sheet = null;
         if (Sheets.Contains(Path.GetExtension(path)))
@@ -115,9 +117,10 @@ internal static class GameFiles
     }
 #endif
 
-    const int LongestSheet = 256 * 1024;
+    internal const int LongestSheet = 256 * 1024;
     /// A Dreamcast game starts at this sector of its GD-ROM.
     const long HighDensityStart = 45000;
+    internal static string[] SheetLines(ReadOnlySpan<byte> sheet) => System.Text.Encoding.UTF8.GetString(sheet).Split('\n', StringSplitOptions.TrimEntries);
     static string[] SheetLines(string sheet, CancellationToken cancel)
     {
         var info = new FileInfo(sheet);

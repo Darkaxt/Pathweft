@@ -114,7 +114,7 @@ internal static class GamePictures
 #if DEBUG
                 Interlocked.Increment(ref ReadsForVerification);
 #endif
-                var tracks = new SheetTracks();
+                var tracks = SheetTracks.Listed();
                 game = Images(Decoded(GameFiles.Read(entry.Path, cancel, forPicture: true, tracks)), tracks);
                 if (!tracks.Refused && !KeptPictures.Keep(question, game)) return null; // cleared meanwhile: asked again
             }
@@ -138,11 +138,18 @@ internal static class GamePictures
     /// Still this row's: neither cleared, nor was the file or a track of the sheet rewritten. Asks the folder for the tracks: not on the window's thread.
     internal static bool Current(ImageSource image, Entry entry) => image != null && own.TryGetValue(image, out var given) && !Forgotten(image)
         && given.Modified == entry.Modified && given.Size == entry.Size && TrackStamp.AllHold(given.Tracks, entry.Path);
+    /// A .raw is a photo as well: by the names in its folder it is a disc's track. Opens nothing.
+    static bool BesideSheet(string path) => !RemoteAddress.IsRemote(path) && Path.GetDirectoryName(path) is { } folder && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.gdi").Any();
     /// A game no list may open: Windows is not asked to make a thumbnail of it either, as the programs it has for that open the file.
     internal static bool LeaveClosed(Entry entry)
     {
-        if (entry.IsDir || entry.IsUp || !GameFiles.SurelyGame(entry.Path)) return false;
-        try { return GameSource.Known(entry) is { } now && GameSource.Of(entry.Path, now.Attributes) is GameOrigin.Online or GameOrigin.Vault; }
+        if (entry.IsDir || entry.IsUp) return false;
+        try
+        {
+            if (!GameFiles.SurelyGame(entry.Path) && !(GameFiles.TrackType(entry.Path) && BesideSheet(entry.Path))) return false;
+            // one that does not answer is closed too: nobody says that it is here
+            return GameSource.Of(entry.Path, GameSource.Known(entry)?.Attributes ?? 0) is GameOrigin.Online or GameOrigin.Vault;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return true; }
     }
 }

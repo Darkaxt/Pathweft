@@ -37,7 +37,15 @@ public partial class MainWindow
                 $"GAME-12b: Windows is not asked to make the tile of an online game, and it shows its type's icon ({opened.Count} opened, others made: {made.Contains(notes)}, this one: {made.Contains(online)})");
             check(GamePicturesFolder(Left, []) == folder && GamePicturesFolder(Left, [GameFolderEntry(folder)]) == folder, "GAME-12d: an online game behind 500 other files is enough for the command");
 
+            check(GamePicturesFolder(Left, [GameFolderEntry(Path.Combine(folder, "gone"))]) == null, "GAME-12d: the menu of a folder that is gone opens without the command");
+            var lost = new Entry { Path = Path.Combine(folder, "lost.3dsx"), Name = "lost.3dsx", Size = 5000, Modified = DateTime.Now };
+            check(await Task.Run(() => GamePictures.LeaveClosed(lost)), "GAME-12b: nor is Windows asked about a found game of which nobody says where it is");
+
+            await S1Verification.Navigate(Left, root); made.Clear();
             string sheet = Put("disc.gdi", "1\r\n1 45000 4 2048 track03.raw 0\r\n"u8.ToArray(), false), data = Put("track03.raw", track, true);
+            await S1Verification.Navigate(Left, folder); await Left.ThumbsCompletionForVerification;
+            check(await GameUntil(() => Left.Items.Single(e => e.Path == data).Thumb != null) && !made.Contains(data) && !made.Contains(online) && !opened.Contains(data), "GAME-12b: nor to make the tile of a sheet's online track, whatever its type");
+            opened.Clear();
             using (var cancel = new CancellationTokenSource())
             {
                 var run = await Task.Run(() => GamePicturesRun.Plan(folder, CancellationToken.None));
@@ -53,10 +61,28 @@ public partial class MainWindow
             File.SetAttributes(data, FileAttributes.Normal); File.WriteAllBytes(data, [.. track, 0]);
             await changed.Run(() => { }, CancellationToken.None);
             check(!opened.Contains(data) && changed.LeftOut == 1, $"GAME-12d: a track that changed after the question is left out, also when it is here now ({changed.LeftOut} left out)");
+            bool Remembered() => KeptPictures.Get(KeptPictures.Ask(sheet, File.GetLastWriteTime(sheet), new FileInfo(sheet).Length, GameOrigin.Local)) != null;
+            Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, root); await Left.IconsCompletionForVerification; // the list would remember the sheet itself
+            Put("track03.raw", track, true); KeptPictures.Clear(quiet: true);
+            var without = await Task.Run(() => GamePicturesRun.Plan(folder, CancellationToken.None));
+            File.Delete(data);
+            await without.Run(() => { }, CancellationToken.None);
+            check(without.LeftOut == 1 && !Remembered(), $"GAME-12d: so is a sheet whose track is gone since, and nothing is remembered of it ({without.LeftOut} left out)");
+
+            // a private drive: the sheet is here, its track is not
+            var origins = new Dictionary<string, GameOrigin> { [sheet] = GameOrigin.Private, [data] = GameOrigin.Vault };
+            Put("track03.raw", track, true); KeptPictures.Clear(quiet: true); opened.Clear();
+            GameSource.ForVerification = path => origins.TryGetValue(path, out var origin) ? origin : null;
+            var chosen = new GameViewer(GameEntry(sheet));
+            check(await Task.Run(() => GameRow(sheet) == null && !chosen.CanHandle(sheet)) && opened.Contains(sheet) && !opened.Contains(data) && !Remembered(), "GAME-12b: a sheet on a private drive opens no track that is not here, in a list or for its card, and nothing is remembered");
+            File.SetAttributes(data, FileAttributes.Normal); origins[data] = GameOrigin.Private;
+            check(await Task.Run(() => GameRow(sheet)) != null && opened.Contains(data), "GAME-12b: once the track is here, the picture shows");
+            origins[sheet] = origins[data] = GameOrigin.Vault;
+            check(await Task.Run(() => chosen.CanHandle(sheet)), "GAME-12b: on a mounted vault a chosen sheet shows its card");
         }
         finally
         {
-            GameFiles.OpenedForVerification = null; Thumbnails.MadeForVerification = null;
+            GameFiles.OpenedForVerification = null; Thumbnails.MadeForVerification = null; GameSource.ForVerification = null;
             foreach (string file in Directory.GetFiles(folder)) File.SetAttributes(file, FileAttributes.Normal);
             Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, root);
         }
@@ -117,13 +143,32 @@ public partial class MainWindow
             check(await GameUntil(() => !GameTexts(body.Content).Contains("Orbit Switch")), "GAME-09: and the card follows another key file");
             await Use(keys);
             check(await GameUntil(() => GameTexts(body.Content).Contains("Orbit Switch")), "GAME-09: also back");
+            using (new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await Use("");
+                check(await GameUntil(() => !GameTexts(body.Content).Contains("Orbit Switch")), "GAME-09: with the keys removed the card goes, also when the archive cannot be read again");
+            }
+            await Use(keys);
+            check(await GameUntil(() => GameTexts(body.Content).Contains("Orbit Switch")), "GAME-09: and comes back when it can");
+            using (var held = new ManualResetEventSlim()) using (var waiting = new ManualResetEventSlim())
+            {
+                int cards = 0;
+                GameViewer.CardReadForVerification = () => { if (Interlocked.Increment(ref cards) == 1) { waiting.Set(); held.Wait(20_000); } };
+                await Use(Path.Combine(root, "gone.keys"));
+                bool reached = await GameUntil(() => waiting.IsSet);
+                await Use(keys);
+                bool newer = await GameUntil(() => GameTexts(body.Content).Contains("Orbit Switch"));
+                held.Set(); await session.Completion; await Task.Delay(200);
+                check(reached && newer && GameTexts(body.Content).Contains("Orbit Switch") && !GameTexts(body.Content).Contains("cannot be used"), "GAME-09: a card read with the keys before, and ready late, does not replace the newer one");
+                GameViewer.CardReadForVerification = null;
+            }
             session.Show(GameEntry(game)); await session.Completion;
             await Task.Delay(100); await session.Completion;
             opened.Clear(); await Task.Run(() => KeptPictures.Clear()); await Task.Delay(300); await session.Completion;
             check(opened.IsEmpty && GameTexts(body.Content).Contains("Orbit Switch"), "GAME-12c: Clear leaves the card on screen and does not open its file again");
             session.Clear(); await PreviewSession.DrainAsync();
         }
-        finally { GameFiles.OpenedForVerification = null; await Use(before); Settings.Preview = false; ApplyPreview(); await S1Verification.Navigate(Left, root); }
+        finally { GameFiles.OpenedForVerification = null; GameViewer.CardReadForVerification = null; await Use(before); Settings.Preview = false; ApplyPreview(); await S1Verification.Navigate(Left, root); }
     }
 }
 #endif

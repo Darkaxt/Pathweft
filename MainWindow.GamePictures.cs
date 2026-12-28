@@ -35,7 +35,13 @@ public partial class MainWindow
             return !p.InSearch && !PaneView.IsVirtual(p.Dir) && p.Items.Any(e => !e.IsDir && CloudVolumes.OnlineOnly(e.Path, e.Attributes)) ? p.Dir : null;
         string folder = selected[0].FolderTarget;
         if (folder == null || PaneView.IsVirtual(folder) || RemoteAddress.IsRemote(folder)) return null;
-        return CloudVolumes.OnGoogleDrive(folder) || BrowsedPath.Ask(() => new DirectoryInfo(folder).EnumerateFiles().Any(f => HashCache.IsPlaceholder(f.Attributes)), true) ? folder : null;
+        return CloudVolumes.OnGoogleDrive(folder) || BrowsedPath.Ask(() => AnyOnline(folder), true) ? folder : null;
+    }
+    /// A folder that is gone or closed to the user has no command, and its menu opens as before.
+    static bool AnyOnline(string folder)
+    {
+        try { return new DirectoryInfo(folder).EnumerateFiles().Any(f => HashCache.IsPlaceholder(f.Attributes)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
     MenuItem GamePicturesItem(string folder) => Item("Get game pictures…", "\uE7FC", "", () => GetGamePictures(folder), !gamePictureRuns.ContainsKey(folder));
 

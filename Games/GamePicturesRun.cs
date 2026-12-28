@@ -10,7 +10,6 @@ internal sealed class GamePicturesRun
     const int MostFailures = 10;
     /// Every file of the folder as it was when the question was asked: nothing else, and none changed since, is read.
     IReadOnlyDictionary<string, Item> planned;
-    static readonly HashSet<string> TrackTypes = new(StringComparer.OrdinalIgnoreCase) { ".bin", ".iso", ".img", ".raw" };
 
     internal string Folder { get; private init; }
     /// The files that may be downloaded, each once, and the games worked on, sheets first.
@@ -42,7 +41,7 @@ internal sealed class GamePicturesRun
         var online = files.Where(f => f.Origin == GameOrigin.Online).ToList();
         var games = online.Where(f => unknown.Contains(f.Path) && !ofSheets.Contains(f.Path)).ToList();
         // a sheet's tracks are not known before it is read, so all that could be one count
-        var tracks = sheets.Count == 0 ? [] : online.Where(f => TrackTypes.Contains(Path.GetExtension(f.Path)));
+        var tracks = sheets.Count == 0 ? [] : online.Where(f => GameFiles.TrackType(f.Path));
         return new()
         {
             Folder = folder, planned = all.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase),
@@ -95,7 +94,7 @@ internal sealed class GamePicturesRun
         cancel.ThrowIfCancellationRequested();
         if (!Approved(new(item.Path))) return (null, true, []);
         var question = KeptPictures.Ask(item.Path, item.Modified, item.Size, item.Origin);
-        var tracks = new SheetTracks(Approved);
+        var tracks = new SheetTracks(Approved, expected: file => planned.ContainsKey(file.FullName));
         var images = GamePictures.Images(GamePictures.Decoded(GameFiles.Read(item.Path, cancel, forPicture: true, tracks)), tracks);
         var names = tracks.Asked.Select(t => Path.Combine(Folder, t.Name)).ToList();
         if (tracks.Refused) return (null, true, names);
