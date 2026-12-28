@@ -682,7 +682,7 @@ pub mod tests {
     async fn resolve(web: impl Web + 'static, request: Request, torbox: TorBoxScope) -> Value {
         let web: Arc<dyn Web> = Arc::new(web);
         let sessions = Sessions::default();
-        let id = sessions.start(Arc::clone(&web), web, request, async move { torbox }, |h: Vec<String>| async move { h.into_iter().take(1).collect() }).unwrap();
+        let id = sessions.start(Arc::clone(&web), web, request, &HashSet::new(), async move { torbox }, |h: Vec<String>| async move { h.into_iter().take(1).collect() }).unwrap();
         let s = sessions.get(&id).unwrap();
         while !s.done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -719,7 +719,7 @@ pub mod tests {
         let rows: String = (0..60).map(|i| format!("<a href=\"f{i}.bin\">f{i}.bin</a>  2026-01-01 10:00  {}\n", if i == 0 { "1.5K".into() } else { i.to_string() })).collect();
         let web = Arc::new(Pages::new([("https://a.example/long/", 200, &format!("<title>Index of /long</title><pre>{rows}</pre>"))]));
         let sessions = Sessions::default();
-        let id = sessions.start(web.clone(), web.clone(), text_request("https://a.example/long/"), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        let id = sessions.start(web.clone(), web.clone(), text_request("https://a.example/long/"), &HashSet::new(), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
         while !sessions.get(&id).unwrap().done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

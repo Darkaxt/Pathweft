@@ -274,7 +274,7 @@ impl Service {
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
         let request = Request { text: text.into(), files: Vec::new(), password, ..Default::default() };
-        let id = sessions.start(Arc::new(web), public, request, async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        let id = sessions.start(Arc::new(web), public, request, &HashSet::new(), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
         let session = sessions.get(&id).unwrap();
         until("the links are read", async || session.done().then_some(())).await;
         session

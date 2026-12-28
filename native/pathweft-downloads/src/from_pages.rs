@@ -3,7 +3,7 @@
 
 use crate::resolver::KEPT;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -39,6 +39,10 @@ impl FromPages {
 
     pub fn count(&self) -> usize {
         self.all().waiting.len()
+    }
+
+    pub fn waiting_ids(&self) -> HashSet<String> {
+        self.all().waiting.iter().map(|a| a.id.clone()).collect()
     }
 
     pub fn list(&self) -> Value {

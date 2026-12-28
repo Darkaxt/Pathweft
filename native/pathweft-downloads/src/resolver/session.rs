@@ -131,8 +131,8 @@ impl Sessions {
         self.all().remove(id).map(|s| s.cancel.send(true)).is_some()
     }
 
-    /// Starts a resolve; `cached` answers which of these magnet hashes TorBox has.
-    pub fn start<S, F, R>(&self, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: S, cached: F) -> Result<String, String>
+    /// Starts a resolve; `keep` ids are never evicted while waiting, and `cached` answers which of these magnet hashes TorBox has.
+    pub fn start<S, F, R>(&self, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, keep: &HashSet<String>, torbox: S, cached: F) -> Result<String, String>
     where
         S: Future<Output = TorBoxScope> + Send + 'static,
         F: FnOnce(Vec<String>) -> R + Send + 'static,
@@ -142,7 +142,7 @@ impl Sessions {
             let mut all = self.all();
             all.retain(|_, s| s.made.elapsed() < KEPT);
             if all.len() >= MAX_SESSIONS {
-                let oldest = all.iter().filter(|(_, s)| s.done()).min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
+                let oldest = all.iter().filter(|(id, s)| !keep.contains(*id) && s.done()).min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
                 oldest.and_then(|id| all.remove(&id));
             }
             if all.len() >= MAX_SESSIONS {
@@ -172,5 +172,40 @@ impl Sessions {
             id
         };
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolver::web::{Req, Resp};
+
+    struct EmptyWeb;
+
+    impl Web for EmptyWeb {
+        fn send<'a>(&'a self, _req: Req) -> std::pin::Pin<Box<dyn Future<Output = Result<Resp, String>> + Send + 'a>> {
+            Box::pin(async { Err("offline".into()) })
+        }
+        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+        fn cookie_header(&self, _url: &str) -> Option<String> { None }
+        fn user_agent(&self, _url: &str) -> String { String::new() }
+    }
+
+    #[tokio::test]
+    async fn a_waiting_request_survives_newer_finished_lists() {
+        let sessions = Sessions::default();
+        let web: Arc<dyn Web> = Arc::new(EmptyWeb);
+        let kept = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &HashSet::new(), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        while !sessions.get(&kept).unwrap().done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let keep = HashSet::from([kept.clone()]);
+        for _ in 0..MAX_SESSIONS {
+            let id = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &keep, async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+            while !sessions.get(&id).unwrap().done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        assert!(sessions.get(&kept).is_some());
     }
 }

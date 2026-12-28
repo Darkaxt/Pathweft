@@ -516,19 +516,24 @@ impl Links {
         waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| Some((item["gid"].as_str()?.to_string(), "Choose files".to_string()))).collect()
     }
 
-    /// What TorBox can take now; its host list is asked for every six hours.
-    pub async fn scope(&self) -> TorBoxScope {
+    /// What TorBox can take now; its host list is asked for every six hours when `account` is allowed.
+    pub async fn scope(&self, account: bool) -> TorBoxScope {
+        self.scope_with(account, self.torbox()).await
+    }
+
+    async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
         let s = self.settings().torbox;
-        let Some(account) = self.torbox() else { return TorBoxScope::default() };
+        let Some(torbox) = torbox else { return TorBoxScope::default() };
         let mut scope = TorBoxScope { torrents: s.torrents(), ..Default::default() };
         if s.hosters() {
             let kept = self.hosters.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(t, _)| t.elapsed() < HOSTERS_KEPT).map(|(_, d)| d.clone());
             let sites = match kept {
                 Some(d) => d,
-                None => self.torbox_sites(&account).await.unwrap_or_else(|e| {
+                None if account => self.torbox_sites(&torbox).await.unwrap_or_else(|e| {
                     tracing::warn!("TorBox's host list: {}", e.message);
                     Vec::new()
                 }),
+                None => Vec::new(),
             };
             (scope.domains, scope.streams) = (crate::torbox::domains(&sites, false), crate::torbox::domains(&sites, true));
         }
@@ -777,5 +782,34 @@ mod tests {
     fn engine_errors_read_plainly() {
         assert_eq!(plain_error(r#"RPC aria2.addUri error: {"code":1,"message":"No URI"}"#), "No URI");
         assert_eq!((minutes(45), minutes(3600)), ("45 s".into(), "60 min".into()));
+    }
+
+    #[tokio::test]
+    async fn scope_without_account_makes_no_account_calls() {
+        struct CountingWeb(std::sync::atomic::AtomicUsize);
+        impl crate::resolver::web::Web for CountingWeb {
+            fn send<'a>(&'a self, _req: crate::resolver::web::Req) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::resolver::web::Resp, String>> + Send + 'a>> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async { Err("unexpected account call".into()) })
+            }
+            fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+            fn cookie_header(&self, _url: &str) -> Option<String> { None }
+            fn user_agent(&self, _url: &str) -> String { String::new() }
+        }
+
+        let rpc = replacement::tests::mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} })).await;
+        let (links, dir) = replacement::tests::test_links(rpc);
+        links.settings.write().unwrap().torbox.enabled = true;
+        let web = Arc::new(CountingWeb(Default::default()));
+        let account = TorBox::new(Arc::clone(&web) as Arc<dyn crate::resolver::web::Web>, "key".into());
+        // Empty host cache without account right: uses settings for torrents, makes zero account calls.
+        let cold = links.scope_with(false, Some(account)).await;
+        assert!(cold.torrents && cold.domains.is_empty() && cold.streams.is_empty());
+        assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // With account right and empty host cache: asks the account for its host list.
+        let account = TorBox::new(Arc::clone(&web) as Arc<dyn crate::resolver::web::Web>, "key".into());
+        let _ = links.scope_with(true, Some(account)).await;
+        assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
