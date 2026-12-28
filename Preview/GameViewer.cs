@@ -12,14 +12,27 @@ namespace FileExplorer.Preview;
 internal sealed class GameViewer(Entry entry) : IViewer
 {
     GameInfo game;
+    BitmapSource picture;
     /// By content: a Markdown file named .md or a disc image of Windows goes on to the next viewer.
-    public bool CanHandle(string path) => (game = GameFiles.Read(path, CancellationToken.None)) != null;
+    public bool CanHandle(string path)
+    {
+        // GAME-12: kept for the lists only when this is the file itself, not a copy out of an archive, a server or the administrator's session
+        KeptPictures.Question question = null;
+        if (path == entry.Path && GameFiles.MayHavePicture(path) && GameSource.Of(path, entry.Attributes) is var origin && origin.Keeps())
+            question = KeptPictures.Ask(path, entry.Modified, entry.Size, origin);
+        var tracks = new SheetTracks();
+        game = GameFiles.Read(path, CancellationToken.None, tracks: tracks);
+        var pictures = GamePictures.Decoded(game);
+        picture = GamePictures.Wide(pictures);
+        if (question != null && !tracks.Refused && KeptPictures.Get(question) == null && KeptPictures.Keep(question, GamePictures.Images(pictures, tracks)) && picture != null)
+            KeptPictures.Tell(path);
+        return game != null;
+    }
     public void Init() { }
     public void Prepare(string path, ContextObject context) => context.Title = entry.Name + " · Game";
     public async Task View(string path, ContextObject context)
     {
         long size = await PreviewThread.Run(() => new FileInfo(path).Length, context.Token);
-        var picture = await PreviewThread.Run(() => GamePictures.Bitmap(game.Banner ?? game.Icon), context.Token);
         context.Token.ThrowIfCancellationRequested();
         context.ViewerContent = new ScrollViewer { Content = Card(game, picture, size), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
@@ -75,9 +88,8 @@ internal sealed class GameViewer(Entry entry) : IViewer
         {
             var (game, picture) = await PreviewThread.Run(() =>
             {
-                if (GameInArchive.FarInside(entries, entry) && Archive.IsSolid(archive)) return (null, null);
-                var found = GameInArchive.Read(archive, entry, context.Token);
-                return (found, GamePictures.Bitmap(found?.Banner ?? found?.Icon));
+                var found = GameInArchive.Read(archive, entries, entry, context.Token);
+                return (found, GamePictures.Wide(GamePictures.Decoded(found)));
             }, context.Token);
             if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
         }

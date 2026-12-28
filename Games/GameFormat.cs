@@ -66,12 +66,13 @@ internal abstract class GameBytes
 }
 
 /// A stream with a budget: one file never costs more than 16 MB of reading, the other tracks of its sheet included.
-/// with: the file whose budget this one shares.
-internal sealed class GameStream(Stream stream, CancellationToken cancel, GameStream with = null) : GameBytes
+/// with: the file whose budget this one shares; spent: what its sheet cost already.
+internal sealed class GameStream(Stream stream, CancellationToken cancel, GameStream with = null, long spent = 0) : GameBytes
 {
     internal const long Budget = 16 << 20;
     sealed class Purse { internal long Left = Budget; }
-    readonly Purse purse = with?.purse ?? new Purse();
+    readonly Purse purse = with?.purse ?? new Purse { Left = Budget - spent };
+    internal long Left => purse.Left;
     internal long Used => Budget - purse.Left;
     internal override long Length { get; } = stream.Length;
     internal override int Read(long at, Span<byte> into)

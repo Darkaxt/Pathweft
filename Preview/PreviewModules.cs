@@ -8,7 +8,8 @@ internal sealed record PreviewModule(string Id, string Name, string Description,
 {
     internal bool Enabled => !Settings.DisabledPreviewModules.Contains(Id);
     internal bool Matches(Entry entry) => Id=="clsid"&&ShellClassInspection.IsInput(entry.Path)||Id=="binary"&&!entry.IsDir&&!ShellClassInspection.IsInput(entry.Path)||Id == "archive" && (entry.IsDir || Archive.IsArchiveName(entry.Path)) ||
-        !entry.IsDir && (Id == "text" || (Id == "f3d" ? F3dViewer.Supports(entry.Path) : Extensions.Contains(Path.GetExtension(entry.Path), StringComparer.OrdinalIgnoreCase)));
+        !entry.IsDir && (Id == "text" || Id == "game" && Path.GetExtension(entry.Path) == "" || // GAME-17: by its first four bytes
+         (Id == "f3d" ? F3dViewer.Supports(entry.Path) : Extensions.Contains(Path.GetExtension(entry.Path), StringComparer.OrdinalIgnoreCase)));
 }
 
 internal static class PreviewModules

@@ -230,7 +230,7 @@ public partial class MainWindow
         // a large game: only its start comes out
         var large = new byte[GameStream.Budget + (4 << 20)]; SampleGame3ds("Orbit Example").CopyTo(large, 0);
         string stored = Pack("large.7z", ("large.3dsx", large));
-        var game = await Task.Run(() => GameInArchive.Read(stored, GameInArchive.Find(Archive.Read(stored)), CancellationToken.None));
+        var game = await Task.Run(() => { var listed = Archive.Read(stored); return GameInArchive.Read(stored, listed, GameInArchive.Find(listed), CancellationToken.None); });
         check(game?.Title == "Orbit Example" && game.Icon != null, "GAME-07: of a game larger than 16 MB inside an archive only the start is unpacked, and it is enough");
         // a .tar.gz whose end is damaged: the game before it still reads, so the rest was not unpacked
         string tar = Path.Combine(folder, "early.tgz");
@@ -242,7 +242,8 @@ public partial class MainWindow
                     writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream(data) });
             File.WriteAllBytes(tar, packed.ToArray()[..(4 << 20)]);
         }
-        var early = await Task.Run(() => GameInArchive.Read(tar, File_(0, "orbit.3dsx", SampleGame3ds("Orbit Example").Length), CancellationToken.None));
+        var first = File_(0, "orbit.3dsx", SampleGame3ds("Orbit Example").Length);
+        var early = await Task.Run(() => GameInArchive.Read(tar, [first], first, CancellationToken.None));
         check(early?.Title == "Orbit Example" && Archive.IsSolid(tar), "GAME-07: of a .tar.gz nothing behind the game is unpacked");
         // the track of a sheet that is only online
         string sheet = Path.Combine(folder, "disc.cue"), track = Path.Combine(folder, "disc.bin");

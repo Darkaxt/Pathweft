@@ -200,6 +200,7 @@ internal static partial class Archive
         try { return Read(archive).Any(e => e.Encrypted && picked.Any(p => p.Length == 0 || Under(e.Path, p))); }
         catch (Exception ex) when (ex is IOException or SharpSevenZipException) { return false; } // the read itself reports it
     }
+    static bool DeclaredZip(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is ".apk" or ".nupkg" or ".jar" or ".vsix" or ".whl";
     static SharpSevenZipExtractor Open(string path)
     {
         _ = native.Value;
@@ -209,8 +210,7 @@ internal static partial class Archive
             // inference does not know APK/NuGet/JAR names when the signature is
             // invalid; select the declared container instead of throwing an
             // unrelated ArgumentException on the icon worker.
-            string extension=System.IO.Path.GetExtension(path).ToLowerInvariant();
-            return extension is ".apk" or ".nupkg" or ".jar" or ".vsix" or ".whl"
+            return DeclaredZip(path)
                 ?new SharpSevenZipExtractor(path,passwords.GetValueOrDefault(path,""),InArchiveFormat.Zip)
                 :new SharpSevenZipExtractor(path,passwords.GetValueOrDefault(path,""));
         }
@@ -308,7 +308,11 @@ internal static partial class Archive
     static void VisitTarGzip(string archive, Action<string, bool, long, DateTime, Stream> each, Func<bool> done = null)
     {
         using var file = File.OpenRead(archive);
-        using var gzip = new GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
+        VisitTarGzip(file, each, done);
+    }
+    static void VisitTarGzip(Stream file, Action<string, bool, long, DateTime, Stream> each, Func<bool> done)
+    {
+        using var gzip = new GZipStream(file, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true);
         using var tar = new System.Formats.Tar.TarReader(gzip);
         while (tar.GetNextEntry() is { } entry)
         {
@@ -809,7 +813,9 @@ internal static partial class Archive
         return archive;
     }
     /// Whether the archive is solid, as 7-Zip reports it; a .tar.gz is one stream.
+#if DEBUG
     internal static bool IsSolid(string archive) { if (TarGzip(archive)) return true; using var reader = Open(archive); return reader.IsSolid; }
+#endif
 
     /// A new archive of `files` (entry name → input file, null for a folder), staged beside it, read back and checked
     /// entry by entry before it takes its name. `options` (ARCHIVE-12, Compress…) sets level, method, password and

@@ -267,6 +267,8 @@ internal sealed class PreviewSession : IDisposable
         finally { await PreviewThread.Run(release); }
     }
     internal bool HandleKey(System.Windows.Input.Key key) => viewer is F3dViewer model ? model.HandleKey(key) : viewer is BuiltinViewer builtin && builtin.HandleKey(key);
+    /// GAME-09: the card of a Switch file says what the key file lets it say.
+    internal static void RefreshSwitch() { foreach (var session in sessions.ToArray()) if (session.Entry is { } entry && Games.GameFiles.IsSwitch(entry.Path)) session.Refresh(); }
     internal static void RefreshAll() { foreach (var session in sessions.ToArray()) session.Refresh(); }
     internal static void ClearAll() { foreach (var session in sessions.ToArray()) session.Clear(); }
     internal static async Task DrainAsync()

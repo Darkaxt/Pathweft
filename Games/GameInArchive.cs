@@ -1,4 +1,4 @@
-// GAME-06 (docs/GAMES.md): the one game an archive holds. Only the start of the file is unpacked, and nothing when that start
+// GAME-06 (docs/GAMES.md): the one game an archive holds. Only the start of the file is unpacked, and for DS its banner, and nothing when that start
 // is far inside a solid archive or behind a password.
 using System.IO;
 
@@ -41,45 +41,97 @@ internal static class GameInArchive
     static bool Patch(string path) => Path.GetExtension(path).ToLowerInvariant() is ".ips" or ".bps" or ".ups" or ".xdelta" or ".vcdiff" or ".ppf";
     static bool Track(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cue" or ".bin" or ".raw" or ".iso" or ".img";
 
-    internal static GameInfo Read(string archive, Archive.Raw entry, CancellationToken cancel)
+    /// Everything read of the archive for the game counts, its directory and earlier files too: at most 16 MB (GAME-07). What is there
+    /// by then makes the card.
+    internal static GameInfo Read(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, CancellationToken cancel)
     {
-        using var start = new Start((int)Math.Min(entry.Size, GameStream.Budget), cancel);
-        // the output stops the unpacking as soon as it has enough
-        try { Archive.CopyEntry(archive, entry, start); }
-        catch (Exception) when (start.Full) { }
+        using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0);
+        var counted = new GameStream(file, cancel);
+        string name = Path.GetFileName(entry.Path);
+        if (entry.Method == "Store" && GameBytes.Optional(() => GameInZip.Stored(counted, entry)) is { } whole) return GameFiles.Read(whole, name);
+        using var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
+        using var from = new Counted(counted, cancel);
+        // stopped by the output once it has enough, or by the end of the budget
+        try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry)); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
-        return GameFiles.Read(new Beginning(start.Bytes, start.Count, entry.Size), Path.GetFileName(entry.Path));
+        return start.Count == 0 ? null : GameFiles.Read(start.Read(), name);
     }
 
-    /// The first bytes of a longer file: what lies behind them is not there, and readers leave out what they would find in it.
-    internal sealed class Beginning(byte[] bytes, int count, long length) : GameBytes
+    /// The first bytes of a longer file, and for DS the banner further in: what else there is is not here, and readers leave out what they would find in it.
+    internal sealed class Beginning(byte[] bytes, int count, long length, byte[] far = null, long farAt = 0, int farCount = 0) : GameBytes
     {
         internal override long Length => length;
         internal override int Read(long at, Span<byte> into)
         {
-            if (at < 0 || at >= count) return 0;
-            int n = (int)Math.Min(into.Length, count - at);
-            bytes.AsSpan((int)at, n).CopyTo(into);
+            var (from, first, have) = far != null && at >= farAt ? (far, farAt, farCount) : (bytes, 0L, count);
+            if (at < first || at - first >= have) return 0;
+            int n = (int)Math.Min(into.Length, have - (at - first));
+            from.AsSpan((int)(at - first), n).CopyTo(into);
             return n;
         }
     }
 
-    sealed class Start(int most, CancellationToken cancel) : Stream
+    /// The archive for an unpacker: past the budget, or when the user moved on, it simply ends. An exception would have to cross native code.
+    sealed class Counted(GameStream file, CancellationToken cancel) : Stream
     {
-        internal byte[] Bytes { get; } = new byte[most];
-        internal int Count { get; private set; }
-        internal bool Full => Count == most;
-        public override void Write(byte[] buffer, int offset, int count)
+        long position;
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(Span<byte> buffer)
+        {
+            int most = (int)Math.Min(buffer.Length, file.Left);
+            if (most == 0 || cancel.IsCancellationRequested) return 0;
+            int got;
+            try { got = file.Read(position, buffer[..most]); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException) { return 0; }
+            position += got;
+            return got;
+        }
+        public override long Seek(long offset, SeekOrigin origin) =>
+            Position = offset + (origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? position : file.Length);
+        public override bool CanRead => true; public override bool CanSeek => true; public override bool CanWrite => false;
+        public override long Length => file.Length;
+        public override long Position { get => position; set => position = value >= 0 ? value : throw new IOException("Before the archive's start."); }
+        public override void Flush() { }
+        public override void SetLength(long v) => throw new NotSupportedException(); public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+    }
+
+    /// Holds the first 16 MB. A DS header names its banner's place: when that is further in, the unpacking goes on to it and drops what is between.
+    sealed class Start(long size, bool ds, CancellationToken cancel) : Stream
+    {
+        const int Banner = 64 << 10;
+        const long MostOfGame = 128L << 20;
+        readonly byte[] bytes = new byte[(int)Math.Min(size, GameStream.Budget)];
+        byte[] far;
+        long farAt, at;
+        bool asked = !ds;
+        internal int Count => (int)Math.Min(at, bytes.Length);
+        long End => far == null ? bytes.Length : farAt + far.Length;
+        internal Beginning Read() => new(bytes, Count, size, far, farAt, far == null ? 0 : (int)Math.Clamp(at - farAt, 0, far.Length));
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> data)
         {
             cancel.ThrowIfCancellationRequested();
-            int n = Math.Min(count, most - Count);
-            buffer.AsSpan(offset, n).CopyTo(Bytes.AsSpan(Count));
-            Count += n;
-            if (n < count) throw new IOException("Enough of the game was read.");
+            Take(data, bytes, 0);
+            if (!asked && at + data.Length >= 0x6C)
+            {
+                asked = true;
+                long banner = GameText.U32(bytes, 0x68);
+                if (banner + Banner > bytes.Length && banner < Math.Min(size, MostOfGame)) (farAt, far) = (banner, new byte[Math.Min(Banner, Math.Min(size, MostOfGame) - banner)]);
+            }
+            if (far != null) Take(data, far, farAt);
+            at += data.Length;
+            if (at >= End && at < size) throw new IOException("Enough of the game was read.");
+        }
+        void Take(ReadOnlySpan<byte> data, byte[] into, long first)
+        {
+            long from = Math.Max(at, first), to = Math.Min(at + data.Length, first + into.Length);
+            if (from < to) data[(int)(from - at)..(int)(to - at)].CopyTo(into.AsSpan((int)(from - first)));
         }
         public override void Flush() { }
         public override bool CanRead => false; public override bool CanSeek => false; public override bool CanWrite => true;
-        public override long Length => Count; public override long Position { get => Count; set => throw new NotSupportedException(); }
+        public override long Length => at; public override long Position { get => at; set => throw new NotSupportedException(); }
         public override int Read(byte[] b, int o, int c) => throw new NotSupportedException();
         public override long Seek(long o, SeekOrigin s) => throw new NotSupportedException(); public override void SetLength(long v) => throw new NotSupportedException();
     }

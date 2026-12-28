@@ -15,8 +15,8 @@ internal sealed class SwitchFormat : IGameFormat
     const int MaxXmlBytes = 64 * 1024;
     const int MaxNcasToScan = 64;
 
-    /// Set by the manager when the user chooses a Switch key file; null by default.
-    internal static Func<SwitchKeys> Keys;
+    /// Null, or an answer of null: without keys.
+    internal static Func<SwitchKeys> Keys = SwitchKeyFile.Read;
 
     public string[] Extensions { get; } = [".nsp", ".nsz", ".xci", ".xcz"];
 

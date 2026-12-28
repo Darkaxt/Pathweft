@@ -25,28 +25,39 @@ internal static class GameFiles
     static readonly HashSet<string> Pictured = new(StringComparer.OrdinalIgnoreCase)
     {
         ".3ds", ".cci", ".cia", ".cxi", ".3dsx", ".zcci", ".zcia", ".zcxi", ".z3dsx", ".nds", ".dsi", ".srl",
-        ".iso", ".gcm", ".ciso", ".gcz", ".cso", ".chd", ".wua", ".vpk", ".rvz", ".wia",
+        ".iso", ".gcm", ".ciso", ".gcz", ".cso", ".zso", ".jso", ".dax", ".chd", ".wua", ".vpk", ".rvz", ".wia",
+        ".bin", ".img", ".gdi", ".cue", ".cdi", ".xbe", ".xiso", ".tgc",
     };
+    static readonly HashSet<string> SwitchTypes = new(StringComparer.OrdinalIgnoreCase) { ".nsp", ".nsz", ".xci", ".xcz" };
 
     internal static IReadOnlyCollection<string> Extensions => byExtension.Value.Keys;
-    internal static bool IsGameName(string path) => byExtension.Value.ContainsKey(Path.GetExtension(path));
-    internal static bool SharedType(string path) => Shared.Contains(Path.GetExtension(path));
-    internal static bool MayHavePicture(string path) => Pictured.Contains(Path.GetExtension(path)) && IsGameName(path);
+    internal static bool IsGameName(string path) => byExtension.Value.ContainsKey(Path.GetExtension(path)) || InContentFolder(path);
+    internal static bool SharedType(string path) => Path.GetExtension(path) is "" or null || Shared.Contains(Path.GetExtension(path));
+    internal static bool IsSheet(string path) => Sheets.Contains(Path.GetExtension(path));
+    internal static bool IsSwitch(string path) => SwitchTypes.Contains(Path.GetExtension(path));
+    /// Without the key file no list opens a Switch file (GAME-09b).
+    internal static bool MayHavePicture(string path) => Pictured.Contains(Path.GetExtension(path)) || IsSwitch(path) && SwitchFormat.Keys?.Invoke()?.HeaderKey != null || InContentFolder(path);
+    /// GAME-17: Xbox 360 packages have no extension; lists know them by their folder alone.
+    static bool InContentFolder(string path) => Path.GetExtension(path) == "" && Xbox360Package.ContentFolder(Path.GetFileName(Path.GetDirectoryName(path)));
 
     /// The game a file holds, or null. A file that only looks like one, a damaged one and one that asks for too much give null too.
     /// forPicture: for a list, which leaves alone what would cost much and give no picture.
-    internal static GameInfo Read(string path, CancellationToken cancel, bool forPicture = false)
+    /// tracks: gets what a sheet asked of the files beside it, and decides which may be opened.
+    internal static GameInfo Read(string path, CancellationToken cancel, bool forPicture = false, SheetTracks tracks = null)
     {
+        tracks ??= new();
         string file = path;
         string[] sheet = null;
         if (Sheets.Contains(Path.GetExtension(path)))
         {
             sheet = SheetLines(path);
-            file = sheet == null ? null : Beside(path, TrackName(sheet, Path.GetExtension(path)));
+            // of the discs that come with a sheet only the Dreamcast's have a picture
+            if (sheet == null || forPicture && !HighDensity(sheet, Path.GetExtension(path))) return null;
+            file = tracks.Open(path, TrackName(sheet, Path.GetExtension(path)));
             if (file == null) return null;
         }
         using var stream = Open(file);
-        var bytes = new GameStream(stream, cancel);
+        var bytes = new GameStream(stream, cancel, spent: sheet == null ? 0 : new FileInfo(path).Length);
         var later = new List<FileStream>();
         try
         {
@@ -56,7 +67,7 @@ internal static class GameFiles
                 bytes.TrackAt = sector =>
                 {
                     if (later.Count >= 4 || LaterTrack(sheet, Path.GetExtension(path), sector) is not var (first, name)) return null;
-                    if (Beside(path, name) is not { } other || other.Equals(file, StringComparison.OrdinalIgnoreCase)) return null;
+                    if (tracks.Open(path, name) is not { } other || other.Equals(file, StringComparison.OrdinalIgnoreCase)) return null;
                     later.Add(Open(other));
                     return new GameStream(later[^1], cancel, bytes) { FirstSector = first };
                 };
@@ -70,6 +81,7 @@ internal static class GameFiles
     /// name: the file's own name; its extension chooses the readers.
     internal static GameInfo Read(GameBytes bytes, string name)
     {
+        if (Path.GetExtension(name) is "" or null) return GameBytes.Optional(() => Xbox360Package.Read(bytes));
         if (!byExtension.Value.TryGetValue(Path.GetExtension(name), out var formats)) return null;
         foreach (var format in formats)
         {
@@ -115,15 +127,6 @@ internal static class GameFiles
         if (parts.Length < 6 || !long.TryParse(parts[1], out long first)) return null;
         int quote = line.IndexOf('"');
         return (first, parts[2] == "4", quote >= 0 ? Quoted(line[quote..]) : parts[4]);
-    }
-    /// A track in the sheet's own folder: a name with a path in it is not followed.
-    static string Beside(string sheet, string name)
-    {
-        if (name == null || name != Path.GetFileName(name)) return null;
-        string file = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sheet)), name);
-        var track = new FileInfo(file);
-        // CORE-51: choosing a small sheet does not download the disc beside it
-        return track.Exists && !HashCache.IsPlaceholder(track.Attributes) ? file : null;
     }
     internal static string TrackName(IReadOnlyList<string> lines, string extension)
     {

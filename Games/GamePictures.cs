@@ -47,34 +47,60 @@ internal static class GamePictures
         return result;
     }
 
+    /// GAME-11, "Fallback": the one choice of picture for lists, tiles, the preview and the card above a tree, made after decoding.
+    /// What is damaged or too large is left out, so that the other picture takes its place.
+    internal static (BitmapSource Icon, BitmapSource Banner) Decoded(GameInfo game) =>
+        game == null ? default : (Within(game.Icon, 512, 512, 1 << 20), Within(game.Banner, 1920, 1088, 9 << 20));
+    internal static BitmapSource Wide((BitmapSource Icon, BitmapSource Banner) pictures) => pictures.Banner ?? pictures.Icon;
+    static BitmapSource Within(GamePicture picture, int width, int height, int bytes)
+    {
+        if (picture?.Bgra == null || picture.Bgra.Length > bytes) return null;
+        var (w, h) = picture.Width == 0 ? Measured(picture.Bgra) : (picture.Width, picture.Height);
+        return w > 0 && w <= width && h > 0 && h <= height ? Bitmap(picture) : null;
+    }
+    /// A PNG's or JPEG's size without its pixels.
+    static (int, int) Measured(byte[] file)
+    {
+        try
+        {
+            using var stream = new MemoryStream(file, false);
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            return (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or FileFormatException or ArgumentException or OverflowException or System.Runtime.InteropServices.COMException) { return default; }
+    }
+
     // One answer per file version, "none" included: a folder shown again is not read again. The pictures are kept as small as
     // the file has them and enlarged where they are shown: 3,000 tiles of 256 pixels would hold 790 MB.
-    static readonly PictureCache known = new(64L << 20);
+    internal static GameImages Images((BitmapSource Icon, BitmapSource Banner) pictures, SheetTracks tracks) => new(Small(pictures.Icon), Small(pictures.Banner)) { Tracks = [.. tracks.Asked] };
 #if DEBUG
     internal static int ReadsForVerification;
-    internal static void ForgetForVerification() { known.Clear(); ReadsForVerification = 0; }
+    internal static void ForgetForVerification() { KeptPictures.Clear(); ReadsForVerification = 0; }
 #endif
 
     /// For a row (32) or a tile (128, 256); null: the file shows its type's icon. Runs on the lists' own threads.
     internal static BitmapSource For(Entry entry, int size, CancellationToken cancel)
     {
-        if (entry.IsDir || entry.IsUp || !GameFiles.MayHavePicture(entry.Name) || entry.Size == 0) return null;
+        if (entry.IsDir || entry.IsUp || entry.Size == 0) return null;
         try
         {
-            string key = $"{entry.Path}|{entry.Modified.Ticks}|{entry.Size}";
-            var game = known.Get(key);
+            if (!GameFiles.MayHavePicture(entry.Path)) return null;
+            var origin = GameSource.Of(entry.Path, entry.Attributes);
+            if (!origin.ListsRead() && !origin.Keeps()) return null;
+            var question = KeptPictures.Ask(entry.Path, entry.Modified, entry.Size, origin);
+            var game = KeptPictures.Get(question);
             if (game == null)
             {
-                if (!System.IO.Path.IsPathFullyQualified(entry.Path) || PaneView.ArchiveOf(System.IO.Path.GetDirectoryName(entry.Path)) != null) return null; // inside an archive; a disc image itself is one too
-                if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes)) return null; // CORE-51: nothing is downloaded for a list
+                if (!origin.ListsRead()) return null; // CORE-51: nothing is downloaded for a list
 #if DEBUG
                 Interlocked.Increment(ref ReadsForVerification);
 #endif
-                var read = GameFiles.Read(entry.Path, cancel, forPicture: true);
-                known.Add(key, game = new(Small(Bitmap(read?.Icon)), Small(Bitmap(read?.Banner))));
+                var tracks = new SheetTracks();
+                game = Images(Decoded(GameFiles.Read(entry.Path, cancel, forPicture: true, tracks)), tracks);
+                if (!tracks.Refused && !KeptPictures.Keep(question, game)) return null; // cleared meanwhile: asked again
             }
             var picture = size > 32 ? Fit(game.Banner ?? game.Icon, size) : game.Row;
-            if (picture != null) own.AddOrUpdate(picture, known);
+            if (picture != null) own.AddOrUpdate(picture, game);
             return picture;
         }
         // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
@@ -91,12 +117,14 @@ internal static class GamePictures
 /// What a game file shows of itself; both null: nothing.
 internal sealed record GameImages(BitmapSource Icon, BitmapSource Banner)
 {
+    /// Of a sheet: the files beside it that were asked for. The answer holds as long as they are the same.
+    internal IReadOnlyList<TrackStamp> Tracks { get; init; } = [];
     static long Of(BitmapSource b) => b == null ? 0 : (long)b.PixelWidth * b.PixelHeight * 4;
     /// For a list's row: the same object each time, so that a row shown again is not set again.
     /// A GameCube disc has only a banner.
     internal BitmapSource Row { get; } = GamePictures.Fit(Icon ?? Banner, 48);
     /// With the key and the objects around it, so that files without a picture count too.
-    internal long Bytes => 1024 + Of(Icon) + Of(Banner) + (ReferenceEquals(Row, Icon) ? 0 : Of(Row));
+    internal long Bytes => 1024 + Of(Icon) + Of(Banner) + (ReferenceEquals(Row, Icon) ? 0 : Of(Row)) + Tracks.Count * 128;
 }
 
 /// Bounded by bytes, as Thumbnails is: over the budget the least recently used go until a quarter of it is free.
@@ -118,7 +146,8 @@ internal sealed class PictureCache(long most)
     {
         lock (known)
         {
-            if (!known.TryAdd(key, (images, ++clock))) return;
+            if (known.TryGetValue(key, out var before)) Bytes -= before.Images.Bytes;
+            known[key] = (images, ++clock);
             Bytes += images.Bytes;
             if (Bytes <= most) return;
             foreach (var old in known.OrderBy(k => k.Value.Used).ToList())
@@ -128,5 +157,9 @@ internal sealed class PictureCache(long most)
             }
         }
     }
-    internal void Clear() { lock (known) { known.Clear(); Bytes = 0; } }
+    internal void Remove(Func<string, bool> which)
+    {
+        lock (known)
+            foreach (string key in known.Keys.Where(which).ToList()) { Bytes -= known[key].Images.Bytes; known.Remove(key); }
+    }
 }
