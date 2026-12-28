@@ -119,7 +119,7 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> ListAsync(Request ask, AllowedProgram allowed)
     {
-        if (allowed?.Rights.All == true) return await ListNowAsync(ask);
+        if (agent || allowed?.Rights.All == true) return await ListNowAsync(ask);
         return await AskedAsync(ask, allowed, "list\n" + ask.Program, "see the list of all downloads", AllWhy, ["Shows it the names, folders, sources and progress of all downloads, this once"], [], null, () => ListNowAsync(ask));
     }
 
@@ -253,6 +253,7 @@ internal sealed partial class DownloadProgramsCommand
     {
         if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
+        if (agent && ask.Kind == "details") return await OnListNowAsync(ask);
         var beyond = await ReachedAsync(ask, allowed);
         if (allowed != null && (allowed.Rights.All || beyond.Count == 0)) return await OnListNowAsync(ask);
         string heading = ask.Kind == "details" ? "see all about downloads" : ask.Delete ? "delete downloads and their files" : ask.Kind + " downloads";
@@ -429,7 +430,7 @@ internal sealed partial class DownloadProgramsCommand
         try { review = await ControlDChanges.Review(stopped[0].Blocked.Endpoint, stopped[0].Blocked.Domain, CancellationToken.None); }
         catch (ControlDException ex) { throw new Refusal(Refused, "refused", "control_d", ex.Message); }
         if (review.Current is { Do: 2 or 3 }) throw new Refusal(Refused, "refused", "control_d", "This rule spoofs or redirects; Pathweft changes only Block and Allow rules.");
-        var (outcome, timedOut) = await McpReview.Show(cancel => ControlDChangeWindow.Ask(null, review, "allow", null, "Asked by a program that calls itself " + ask.Program, cancel), CancellationToken.None);
+        var (outcome, timedOut) = await McpReview.Show(cancel => ControlDChangeWindow.Ask(null, review, "allow", null, "Asked by a program that calls itself " + ask.Program, cancel), stop);
         if (outcome == null) throw new Refusal(Refused, "declined", null, timedOut ? "No answer within 10 minutes; nothing was changed." : "The owner closed the review; nothing was changed.");
         if (outcome is not { State: "Confirmed", After: { Do: 1, Status: 1 } })
             throw outcome.State == "Not confirmed" ? new Refusal(Uncertain, "uncertain", null, outcome.Detail) : new Refusal(Refused, "refused", "control_d", outcome.Detail);

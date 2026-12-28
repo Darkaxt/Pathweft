@@ -5,6 +5,8 @@
 - **Full parity for other programs.** A program that downloads through Pathweft can now also use torrents, magnet links, metalinks and container files, choose the files inside them, send downloads through TorBox, set every option, move downloads in the queue, read all of Details, work with the whole list, and read and change the Downloads settings. Programs that already use Pathweft go on as before.
 - **You decide how far each one goes:** Settings, Downloads, Allowed programs has three switches for each program, all off at first: use your TorBox account, upload (torrents send to others while they run), and all downloads and settings. What a program wants beyond them opens the review window, which names it.
 - Answering a CAPTCHA and changing the list of allowed programs stay with you.
+- **Agents can do the same** through one new tool (download_request). They read freely; every change waits for your Apply.
+- **A download you or another program uses too** is not stopped or changed for one program without asking you, and its files are not deleted.
 - **A magnet link can wait until you choose its files.** Settings had this switch before, but it did nothing.
 - **Changing the options or files of a running download** no longer costs it its place, and several downloads moved to the top or bottom together keep their order.
 - **Link lists (metalink):** the files you tick are the ones that come, "add paused" also holds torrents inside the list, and name and checksum survive a restart.

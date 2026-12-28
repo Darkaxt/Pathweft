@@ -62,6 +62,7 @@ internal static partial class DownloadsVerification
             await Task.Delay(2500); // the service takes changed settings within 2 s
             await ListRowsAsync(client, me, outDir, fixturePort, check);
             await ListAddressesAsync(client, web, me, outDir, check);
+            await ListAgentAsync(client, web, me, outDir, check);
             await ListCaptchaAsync(client, web, me, outDir, check);
             await ListBrowserLinksAsync(client, web, me, check);
             await ListBlockedAsync(client, web, me, outDir, check);
@@ -187,6 +188,39 @@ internal static partial class DownloadsVerification
             && new[] { sent, status, cancel }.All(a => a.Exit == 0 && Urls(a.Say["submission"]?["files"]).SequenceEqual([open])) && details.List("downloads").Count == 1 && again.Exit == 0 && Urls(again.Say["links"]).SequenceEqual([open]),
             $"Contract 8 no full answer holds the query of an address or a magnet's tracker: {string.Join(" ", all.Select(a => Limit(a.Text, 500)))}");
         check(works && before.Exit == 0 && Urls(before.Say["files"]).SequenceEqual([signed]), $"Contract 1, Contract 8 the download itself keeps its whole address, and so does an answer from before full requests: {works} {Limit(before.Text, 300)}");
+    }
+
+    /// PROG-28: an agent has the same requests; it reads freely and changes nothing without the owner.
+    static async Task ListAgentAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, string outDir, Action<bool, string> check)
+    {
+        static async Task<Said> Ask(JsonObject request) => new(0, ((JsonNode)await McpTools.Query("download_request", JsonSerializer.SerializeToElement(new { request }), CancellationToken.None)).AsObject());
+        int was = me.Reviews;
+        me.Close();
+        var found = await Ask(new() { ["request"] = "find", ["links"] = new JsonArray(web.At("/files/agent.bin")) });
+        JsonObject Submit() => new()
+        {
+            ["request"] = "submit", ["key"] = "agent-1", ["folder"] = outDir, ["session"] = found.Of("session"), ["start"] = "paused",
+            ["take"] = new JsonArray(new JsonObject { ["source"] = (string)found.List("links")[0]["source"] }), ["options"] = new JsonObject { ["download_limit_kb"] = 50 },
+        };
+        var closed = await Ask(Submit());
+        bool offered = me.Shown.FoldersForVerification.Length > 0;
+        me.Apply();
+        var added = await Ask(Submit());
+        string id = (string)added.Say["submission"]?["id"], gid = null;
+        me.Close();
+        int asked = me.Reviews;
+        await WaitUntilAsync(async () => (gid = (string)(await Ask(new() { ["request"] = "status", ["submission"] = id })).Say["submission"]?["files"]?[0]?["download"]) is { Length: 16 }, TimeSpan.FromSeconds(20));
+        var all = await Ask(new() { ["request"] = "list" });
+        var one = await Ask(new() { ["request"] = "details", ["downloads"] = new JsonArray(gid) });
+        check(asked == was + 2 && me.Reviews == asked && closed.Of("state") == "declined" && !offered && added.Of("state") == "ok" && all.List("downloads").Any(d => (string)d["id"] == gid) && one.List("downloads")[0]["options"]?["download_limit_kb"]?.ToString() == "50",
+            $"PROG-28 an agent chooses files and options and reads list and Details; adding is asked for, without the offer to allow it: {closed.Text} {added.Text} {Limit(one.Text, 600)}");
+        var resume = await Ask(new() { ["request"] = "resume", ["submission"] = id });
+        bool still = (await client.TellStatusAsync(gid))?.Status == "paused";
+        string refused = null;
+        try { await Ask(new() { ["request"] = "list", ["program"] = new JsonObject { ["name"] = "Lister" } }); } catch (ArgumentException ex) { refused = ex.Message; }
+        me.Apply();
+        var cancel = await Ask(new() { ["request"] = "cancel", ["submission"] = id });
+        check(resume.Of("state") == "declined" && still && refused?.Contains("program", StringComparison.Ordinal) == true && cancel.Of("state") == "ok" && me.Reviews == asked + 2, $"PROG-28, DL-08 every change of an agent is the owner's, and it cannot speak as a program: {resume.Text} {refused} {cancel.Text}");
     }
 
     static string Limit(string text, int most) => text.Length <= most ? text : text[..most] + "…";

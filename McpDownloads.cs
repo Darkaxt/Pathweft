@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -9,7 +10,7 @@ namespace FileExplorer;
 internal static partial class McpTools
 {
     internal static DownloadsClient McpDownloadsClient = DownloadsClient.Shared;
-    static readonly string[] DownloadTools = ["downloads_list", "download_status", "find_download_links", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits"];
+    static readonly string[] DownloadTools = ["downloads_list", "download_status", "find_download_links", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits", "download_request"];
     static readonly Dictionary<string, string[]> DownloadAllowed = new()
     {
         ["downloads_list"] = [], ["download_status"] = ["id"],
@@ -17,7 +18,8 @@ internal static partial class McpTools
         ["download_add"] = ["url", "urls", "torrent", "folder"],
         ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all"],
         ["download_remove"] = ["id", "delete_files"],
-        ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"]
+        ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"],
+        ["download_request"] = ["request"]
     };
 
     static Task<object> QueryDownload(string tool, JsonElement value, CancellationToken cancel)
@@ -36,6 +38,7 @@ internal static partial class McpTools
             "download_pause" => DownloadPause(arguments, cancel),
             "download_resume" => DownloadResume(arguments, cancel),
             "download_remove" => DownloadRemove(arguments, cancel),
+            "download_request" => DownloadRequest(value, cancel),
             _ => DownloadsSetLimits(arguments, cancel)
         };
     }
@@ -53,10 +56,11 @@ internal static partial class McpTools
             "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
             "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit). Nothing changes until Apply.",
+            "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
             _ => null
         };
         if (desc == null) return null;
-        bool isWrite = name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits";
+        bool isWrite = name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits" or "download_request";
         return new
         {
             name,
@@ -74,15 +78,28 @@ internal static partial class McpTools
                     "text" => new { type = "string", maxLength = 65536, description = "Links, or any text with links in it" },
                     "password" => new { type = "string", maxLength = 256, description = "Password of a protected share" },
                     "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
+                    "request" => new { type = "object", description = "The request, for example {\"request\":\"find\",\"file\":\"D:\\\\Staging\\\\pack.torrent\"}" },
                     "all" or "delete_files" => new { type = "boolean" },
                     "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },
                     _ => new { type = "string" }
                 })),
-                required = name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
+                required = name == "download_request" ? new[] { "request" } : name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
                 additionalProperties = false
             },
-            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = name == "find_download_links" }
+            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = name is "find_download_links" or "download_request" }
         };
+    }
+
+    /// PROG-28: the same command as for programs, without a key: every change is the owner's to allow.
+    static async Task<object> DownloadRequest(JsonElement value, CancellationToken cancel)
+    {
+        if (!value.TryGetProperty("request", out var given) || given.ValueKind != JsonValueKind.Object) throw new ArgumentException("request must be an object.");
+        var request = JsonNode.Parse(given.GetRawText())!.AsObject();
+        foreach (string filled in new[] { "protocol", "full", "program" })
+            if (request.ContainsKey(filled)) throw new ArgumentException($"request.{filled} is filled in by Pathweft.");
+        (request["protocol"], request["full"], request["program"]) = (1, true, new JsonObject { ["name"] = "An agent" });
+        var (_, answer) = await new DownloadProgramsCommand(McpDownloadsClient, default, agent: true, stop: cancel).AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(request));
+        return JsonNode.Parse(answer);
     }
 
     static object DownloadsOff() => new

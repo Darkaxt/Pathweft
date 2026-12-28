@@ -10,7 +10,7 @@ namespace FileExplorer;
 
 // Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md): another program hands links to Pathweft's downloads and follows them.
 // One JSON request on the input, one JSON answer on the output. Nothing is repeated here after an unknown outcome (PROG-06).
-internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (string Name, string Path) caller)
+internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (string Name, string Path) caller, bool agent = false, CancellationToken stop = default)
 {
     const int Ok = 0, Refused = 1, BadRequest = 2, Unavailable = 4, Uncertain = 5, MaxLinks = 256, MaxBytes = 1024 * 1024;
     static readonly string[] Schemes = ["http", "https", "ftp"];
@@ -234,7 +234,8 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if (await KnownAsync(order) is { } before) return Told(before, repeated: true);
 
         var folders = folder == null ? [] : AllowedPrograms.Around(folder);
-        var allow = folders.Length == 0 ? null : new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", folders, AllowedPrograms.Lasting(folders), ask.Full ? allowed?.Rights ?? default(ProgramRights) : null);
+        // PROG-09: no agent tool changes the list of allowed programs.
+        var allow = folders.Length == 0 || agent ? null : new DownloadChangeWindow.Permission($"Allow {order.Name} to download without asking", folders, AllowedPrograms.Lasting(folders), ask.Full ? allowed?.Rights ?? default(ProgramRights) : null);
 
         ProgramAnswer taken = null; string newKey = null; Exception failed = null;
         await ReviewAsync(ask, count == 1 ? $"{order.Name}: add download?" : $"{order.Name}: add {count} downloads?", rows, why, allow, async cancel =>
@@ -299,9 +300,9 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     /// PROG-08: shows the review; closed or unanswered it ends the request.
     async Task ReviewAsync(Request ask, string heading, List<string> rows, string why, DownloadChangeWindow.Permission allow, Func<CancellationToken, Task<DownloadChangeWindow.Outcome>> apply)
     {
-        rows.Insert(0, caller.Path == null ? "Started by a program that could not be read" : $"Started by {caller.Name} ({caller.Path})");
+        rows.Insert(0, agent ? "Asked through Pathweft's tools for agents (MCP)" : caller.Path == null ? "Started by a program that could not be read" : $"Started by {caller.Name} ({caller.Path})");
         rows.Insert(1, "Why Pathweft asks: " + why);
-        var (outcome, timedOut) = await McpReview.Show(token => DownloadChangeWindow.Ask("Downloads for a program — Pathweft", heading, [.. rows], apply, token, "Asked by a program that calls itself " + ask.Program, allow), CancellationToken.None);
+        var (outcome, timedOut) = await McpReview.Show(token => DownloadChangeWindow.Ask("Downloads for a program — Pathweft", heading, [.. rows], apply, token, "Asked by a program that calls itself " + ask.Program, allow), stop);
         if (outcome == null) throw new Refusal(Refused, "declined", null, timedOut ? "No answer within 10 minutes; nothing was changed." : "The owner closed the review; nothing was changed.");
     }
 
