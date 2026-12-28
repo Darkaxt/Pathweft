@@ -31,7 +31,26 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         ["change"] = ["downloads", "all", "take", "options", "queue", "start"],
         ["submit"] = ["text", "file", "session", "take", "torrents", "password", "start", "subfolders", "options", "torbox", "choose_files"],
     };
+    /// What answers each request: the only way in, so PROG-26 compares this with the page and with Members.
+    static readonly Dictionary<string, Func<DownloadProgramsCommand, Request, AllowedProgram, Task<JsonObject>>> Handlers = new()
+    {
+        ["capabilities"] = (c, ask, allowed) => c.CapabilitiesAsync(ask, allowed),
+        ["find"] = (c, ask, allowed) => ask.Full ? c.FullFindAsync(ask, allowed) : c.FindAsync(ask),
+        ["submit"] = (c, ask, allowed) => ask.Full ? c.FullSubmitAsync(ask, allowed) : c.SubmitAsync(ask, allowed),
+        ["status"] = (c, ask, allowed) => c.StatusAsync(ask, allowed),
+        ["pause"] = AnyChangeAsync, ["resume"] = AnyChangeAsync, ["cancel"] = AnyChangeAsync, ["change"] = AnyChangeAsync,
+        ["details"] = (c, ask, allowed) => ask.OnList ? c.OnListAsync(ask, allowed) : c.DetailsAsync(ask, allowed),
+        ["list"] = (c, ask, allowed) => c.ListAsync(ask, allowed),
+        ["clear_finished"] = (c, ask, allowed) => c.ClearFinishedAsync(ask, allowed),
+        ["drop_links"] = (c, ask, allowed) => c.DropLinksAsync(ask, allowed),
+        ["cancel_captcha"] = (c, ask, allowed) => c.CancelCaptchaAsync(ask, allowed),
+        ["allow_domain"] = (c, ask, _) => c.AllowDomainAsync(ask),
+        ["settings"] = (c, ask, allowed) => c.SettingsAsync(ask, allowed),
+    };
     readonly AllowedPrograms programs = new(client);
+
+    static Task<JsonObject> AnyChangeAsync(DownloadProgramsCommand c, Request ask, AllowedProgram allowed) =>
+        ask.OnList ? c.OnListAsync(ask, allowed) : ask.Full ? c.FullChangeAsync(ask, allowed) : c.ChangeAsync(ask, allowed);
 
     sealed class BadRequestException(string message) : Exception(message);
     /// An answer that is not "ok".
@@ -74,43 +93,31 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
 
     internal async Task<(int Exit, string Answer)> AnswerAsync(byte[] request)
     {
+        Request ask = null;
         try
         {
             if (request.Length > MaxBytes) throw new BadRequestException("The request is larger than 1 MB.");
             var bytes = request.AsMemory(request.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0);
-            Request ask;
             try { using var doc = JsonDocument.Parse(bytes); ask = Request.Read(doc.RootElement); }
             catch (JsonException ex) { throw new BadRequestException(ex.Message); }
             if (!client.Enabled && ask.Kind != "settings") throw new Refusal(Unavailable, "unavailable", null, "Downloads is off in Pathweft (Settings, Downloads).");
             var allowed = programs.ByKey(ask.ProgramKey);
             if (ask.ProgramKey != null && allowed == null && ask.Kind != "capabilities")
                 throw new Refusal(Refused, "refused", "not_allowed", "This program is not, or no longer, on Pathweft's list of allowed programs. Without its key it can ask again.");
-            var answer = ask.Kind switch
-            {
-                "capabilities" => await CapabilitiesAsync(ask, allowed),
-                "find" => ask.Full ? await FullFindAsync(ask, allowed) : await FindAsync(ask),
-                "submit" => ask.Full ? await FullSubmitAsync(ask, allowed) : await SubmitAsync(ask, allowed),
-                "status" => await StatusAsync(ask, allowed),
-                "list" => await ListAsync(ask, allowed),
-                "clear_finished" => await ClearFinishedAsync(ask, allowed),
-                "drop_links" => await DropLinksAsync(ask, allowed),
-                "cancel_captcha" => await CancelCaptchaAsync(ask, allowed),
-                "allow_domain" => await AllowDomainAsync(ask),
-                "settings" => await SettingsAsync(ask, allowed),
-                _ when ask.OnList => await OnListAsync(ask, allowed),
-                "details" => await DetailsAsync(ask, allowed),
-                _ => ask.Full ? await FullChangeAsync(ask, allowed) : await ChangeAsync(ask, allowed),
-            };
-            return (Ok, new JsonObject { ["protocol"] = 1, ["state"] = "ok" }.AddAll(answer).ToJsonString());
+            if (!Handlers.TryGetValue(ask.Kind, out var handle)) throw new BadRequestException("Nothing answers this request: " + ask.Kind + ".");
+            var answer = await handle(this, ask, allowed);
+            return (Ok, Leaving(new JsonObject { ["protocol"] = 1, ["state"] = "ok" }.AddAll(answer)));
         }
-        catch (Refusal no) { return (no.Exit, no.Answer.ToJsonString()); }
+        catch (Refusal no) { return (no.Exit, Leaving(no.Answer)); }
         catch (BadRequestException ex) { return Not(BadRequest, "bad_request", ex.Message); }
         catch (JsonException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was not understood. Send the same request again with the same key; nothing is added twice."); }
         catch (DownloadUncertainOutcomeException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was lost. Send the same request again with the same key; nothing is added twice."); }
         catch (IOException ex) { return Not(Unavailable, "unavailable", ex.Message); }
         catch (InvalidOperationException ex) { return Not(Unavailable, "unavailable", ex.Message); }
 
-        static (int, string) Not(int exit, string state, string message) => (exit, new Refusal(exit, state, null, message).Answer.ToJsonString());
+        (int, string) Not(int exit, string state, string message) => (exit, Leaving(new Refusal(exit, state, null, message).Answer));
+        // Contract 8 for every full answer; the older ones stay as they were.
+        string Leaving(JsonObject told) => (ask?.Full == true ? Safe(told) : told).ToJsonString();
     }
 
     async Task<JsonObject> CapabilitiesAsync(Request ask, AllowedProgram allowed)

@@ -61,6 +61,7 @@ internal static partial class DownloadsVerification
             client.UpdateSettings(s => { (s.MaxConcurrent, s.ConcurrentBelowKbps) = (5, 0); s.TorBox.Enabled = false; });
             await Task.Delay(2500); // the service takes changed settings within 2 s
             await ListRowsAsync(client, me, outDir, fixturePort, check);
+            await ListAddressesAsync(client, web, me, outDir, check);
             await ListCaptchaAsync(client, web, me, outDir, check);
             await ListBrowserLinksAsync(client, web, me, check);
             await ListBlockedAsync(client, web, me, outDir, check);
@@ -107,6 +108,14 @@ internal static partial class DownloadsVerification
             $"PROG-20 Details has every tab; missing: {string.Join(",", missing)}; servers {web?["servers"]?.ToJsonString()}; {Limit(both.Text, 1500)}");
         check(!list.Text.Contains(Secret, StringComparison.Ordinal) && !both.Text.Contains(Secret, StringComparison.Ordinal), "Contract 8 neither shows a token of an address, a cookie or a tracker's key");
 
+        Said holed;
+        DownloadProgramsCommand.LostPartForVerification = pack + ".options";
+        try { holed = await me.Ask("details", new() { ["downloads"] = new JsonArray(slow, pack) }); }
+        finally { DownloadProgramsCommand.LostPartForVerification = null; }
+        bool Complete(string gid) => (bool?)holed.List("downloads").FirstOrDefault(d => (string)d["id"] == gid)?["complete"] == true;
+        check(holed.Exit == 0 && (bool?)holed.Say["complete"] == false && string.Join(",", holed.List("missing").Select(m => (string)m)) == pack + ".options" && Complete(slow) && !Complete(pack),
+            $"Contract 7 a tab that could not be read makes the whole answer incomplete, by its row: {holed.Say["complete"]} {holed.Say["missing"]?.ToJsonString()}");
+
         // --- what the page does with rows, for one, for several and for all ---
         me.Rights(r => r with { All = false });
         var hands = await me.Ask("pause", new() { ["downloads"] = new JsonArray(slow) }, "never");
@@ -151,6 +160,35 @@ internal static partial class DownloadsVerification
         check(delete.Fine && me.Reviews == was + 1 && me.Rows.Contains("Deletes what was downloaded", StringComparison.Ordinal) && await Now(slow) == null && !File.Exists(Path.Combine(outDir, "list-slow.bin")), $"PROG-21, Contract 6 deleting files of the owner's download is asked for: {me.Rows} {delete.Text}");
     }
 
+    /// Contract 8: what opens an address stays in the service, whichever full answer the address is in.
+    static async Task ListAddressesAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, string outDir, Action<bool, string> check)
+    {
+        const string Mark = "made-up-mark-7731";
+        string open = web.At("/files/list-signed.bin"), signed = open + "?sig=" + Mark, gone = web.At("/gone/list-gone.bin"), hash = "magnet:?xt=urn:btih:" + MagnetHash;
+        var find = await me.Ask("find", new() { ["links"] = new JsonArray(signed, hash + "&dn=Fixture+film&tr=" + Uri.EscapeDataString($"http://127.0.0.1/{Mark}/announce")) });
+        var refused = await me.Ask("submit", new() { ["key"] = "signed-1", ["folder"] = outDir, ["links"] = new JsonArray(signed, gone + "?sig=" + Mark) });
+        var sent = await me.Ask("submit", new() { ["key"] = "signed-2", ["folder"] = outDir, ["links"] = new JsonArray(signed), ["start"] = "paused" });
+        string id = (string)sent.Say["submission"]?["id"], gid = null;
+        Said status = null;
+        bool works = await WaitUntilAsync(async () =>
+        {
+            status = await me.Ask("status", new() { ["submission"] = id });
+            gid = (string)status.Say["submission"]?["files"]?[0]?["download"];
+            return gid != null && (await client.GetStatusDetailAsync(gid))?.FirstUri?.Contains(Mark, StringComparison.Ordinal) == true;
+        }, TimeSpan.FromSeconds(20));
+        var details = await me.Ask("details", new() { ["submission"] = id });
+        var again = await me.Ask("find", new() { ["again"] = gid ?? "none" });
+        var cancel = await me.Ask("cancel", new() { ["submission"] = id });
+        var before = await me.Ask("find", new() { ["full"] = false, ["links"] = new JsonArray(signed) });
+        string[] Urls(JsonNode list) => [.. (list as JsonArray ?? []).Select(l => (string)l["url"])];
+        string[] found = Urls(find.Say["links"]);
+        Said[] all = [find, refused, sent, status, details, again, cancel];
+        check(all.All(a => !a.Text.Contains(Mark, StringComparison.Ordinal)) && found.Length == 2 && found.Contains(open) && found.Any(u => u.StartsWith(hash, StringComparison.OrdinalIgnoreCase)) && refused.Of("reason") == "links_gone" && Urls(refused.Say["links"]).SequenceEqual([gone])
+            && new[] { sent, status, cancel }.All(a => a.Exit == 0 && Urls(a.Say["submission"]?["files"]).SequenceEqual([open])) && details.List("downloads").Count == 1 && again.Exit == 0 && Urls(again.Say["links"]).SequenceEqual([open]),
+            $"Contract 8 no full answer holds the query of an address or a magnet's tracker: {string.Join(" ", all.Select(a => Limit(a.Text, 500)))}");
+        check(works && before.Exit == 0 && Urls(before.Say["files"]).SequenceEqual([signed]), $"Contract 1, Contract 8 the download itself keeps its whole address, and so does an answer from before full requests: {works} {Limit(before.Text, 300)}");
+    }
+
     static string Limit(string text, int most) => text.Length <= most ? text : text[..most] + "…";
 
     static async Task ListCaptchaAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, string outDir, Action<bool, string> check)
@@ -161,7 +199,7 @@ internal static partial class DownloadsVerification
             // Made up for the checks.
             host({
               id: "listfixture", name: "List fixture", version: 1, domains: ["{{AskingHost}}"],
-              async list(url) { return { package: null, files: [{ page: url.href, name: "list-asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
+              async list(url) { return { package: null, files: [{ page: url.href, name: url.path.endsWith("old") ? "list-old.bin" : "list-asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
               async direct(url) { await pw.captcha({ kind: "image", page: url.href, image: "https://{{AskingHost}}/picture.png" }); throw pw.error("not for these checks"); },
             });
             """);
@@ -186,8 +224,23 @@ internal static partial class DownloadsVerification
             bool ended = await WaitUntilAsync(async () => (await client.ListAllAsync())?.FirstOrDefault(i => i.Name == "list-asked.bin")?.Status == "error", TimeSpan.FromSeconds(15));
             check(waits && list.List("captchas").Any(c => (string)c["captcha"] == captcha && (string)c["file"] == "list-asked.bin") && old.Of("reason") == "captcha_gone" && same && shut.Of("state") == "declined" && left && cancel.Fine && ended && !list.Text.Contains(AskedPicture, StringComparison.Ordinal),
                 $"PROG-24 a waiting CAPTCHA is listed without its picture, one that is gone cancels no other, and the right one is cancelled: {list.Say["captchas"]?.ToJsonString()} {old.Text} {cancel.Text}");
+            await OlderSubmissionAsync();
         }
         finally { File.Delete(script); }
+
+        async Task OlderSubmissionAsync()
+        {
+            var made = await me.Ask("submit", new() { ["full"] = false, ["key"] = "old-way", ["folder"] = outDir, ["links"] = new JsonArray($"https://{AskingHost}/f/old") });
+            string sub = (string)made.Say["submission"]?["id"];
+            Said now = null;
+            await WaitUntilAsync(async () => (now = await me.Ask("status", new() { ["submission"] = sub })).List("captchas").Count > 0, TimeSpan.FromSeconds(20));
+            var byKey = await me.Ask("status", new() { ["key"] = "old-way" });
+            var plain = await me.Ask("status", new() { ["full"] = false, ["submission"] = sub });
+            check(made.Exit == 0 && now.Whole && new[] { now, byKey }.All(s => s.List("downloads").Count == 1 && s.Row("list-old.bin") != null && s.List("captchas").Count == 1 && (string)s.List("captchas")[0]["file"] == "list-old.bin")
+                && plain.Exit == 0 && new[] { "downloads", "captchas", "complete", "missing" }.All(n => !plain.Say.ContainsKey(n)) && plain.Say["submission"]?["files"]?[0] is JsonObject file && !file.ContainsKey("download"),
+                $"PROG-20, PROG-24 a submission made without full has its downloads and CAPTCHAs in a full status, by id and by key, and its own answer is as before: {Limit(now.Text, 900)} {Limit(plain.Text, 500)}");
+            foreach (var c in now.List("captchas")) await client.CancelCaptchaAsync((string)c["captcha"]);
+        }
     }
 
     static async Task ListBrowserLinksAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, Action<bool, string> check)
@@ -278,6 +331,17 @@ internal static partial class DownloadsVerification
         var set = await me.Ask("settings", Two());
         check(never.Of("state") == "needs_owner" && shut.Of("state") == "declined" && untouched && rows.Contains("connections_per_server: 5 → 7", StringComparison.Ordinal) && rows.Contains("max-tries: ", StringComparison.Ordinal) && set.Fine && client.ReadSettings() is { ConnectionsPerServer: 7 } s1 && s1.Engine.GetValueOrDefault("max-tries") == "9",
             $"PROG-22 a change is shown as old → new and made only with the owner's word: {rows} {set.Say["changed"]?.ToJsonString()} {set.Say["errors"]?.ToJsonString()}");
+        // --- settings that are there already, with the list of programs: decided as a plain read is ---
+        JsonObject Listed(JsonObject o) { o["programs"] = true; return o; }
+        was = me.Reviews;
+        var (readNever, sameNever) = (await me.Ask("settings", Listed([]), "never"), await me.Ask("settings", Listed(Two()), "never"));
+        me.Close();
+        var (readShut, sameShut) = (await me.Ask("settings", Listed([])), await me.Ask("settings", Listed(Two())));
+        me.Apply();
+        var (readShown, sameShown) = (await me.Ask("settings", Listed([])), await me.Ask("settings", Listed(Two())));
+        check(readNever.Of("state") == "needs_owner" && sameNever.Text == readNever.Text && readShut.Of("state") == "declined" && sameShut.Text == readShut.Text && me.Reviews == was + 4 && readShown.Whole && sameShown.Whole
+            && readShown.List("programs").Count > 0 && sameShown.Say["programs"]?.ToJsonString() == readShown.Say["programs"]?.ToJsonString() && sameShown.Say["changed"] is JsonArray { Count: 0 },
+            $"PROG-22, PROG-23 settings that change nothing show the allowed programs only as a plain read does: {sameNever.Text} {sameShut.Text} {sameShown.Say["programs"]?.ToJsonString()}");
         was = me.Reviews;
         var same = await me.Ask("settings", Two());
         me.Rights(r => r with { All = true });

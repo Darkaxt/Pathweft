@@ -17,12 +17,46 @@ internal sealed partial class DownloadProgramsCommand
     static string Public(string text) => text == null ? null : AnyAddress().Replace(text, m =>
     {
         string address = m.Value;
-        if (address.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase)) return "a magnet link";
+        return address.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase) ? "a magnet link" : Bare(address);
+    });
+
+    /// Of an address with `://`.
+    static string Bare(string address)
+    {
         if (address.IndexOfAny(['?', '#']) is var end and >= 0) address = address[..end];
         int host = address.IndexOf("://", StringComparison.Ordinal) + 3, slash = address.IndexOf('/', host);
         int at = address.LastIndexOf('@', (slash < 0 ? address.Length : slash) - 1);
         return at >= host ? address[..host] + address[(at + 1)..] : address;
-    });
+    }
+
+    /// Contract 8 for a member that is an address: as Public, and a magnet by its hash and name, as the link of Details.
+    static string PublicUrl(string url)
+    {
+        if (url.StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase))
+            return "magnet:?" + string.Join('&', url["magnet:?".Length..].Split('#')[0].Split('&').Where(p => p.StartsWith("xt=", StringComparison.OrdinalIgnoreCase) || p.StartsWith("dn=", StringComparison.OrdinalIgnoreCase)));
+        return url.Contains("://", StringComparison.Ordinal) ? Bare(url) : url;
+    }
+
+    /// Members whose text may quote an address.
+    static readonly string[] Telling = ["name", "package", "detail", "note", "error", "message"];
+
+    /// What leaves in a full answer. The addresses that are worked with stay in the service, and `source` names a link.
+    static JsonObject Safe(JsonObject answer)
+    {
+        Clean(answer);
+        return answer;
+
+        static void Clean(JsonNode node)
+        {
+            if (node is JsonArray list) foreach (var one in list) Clean(one);
+            if (node is not JsonObject o) return;
+            foreach (var (name, value) in o.ToArray())
+            {
+                if (value is not JsonValue v) Clean(value);
+                else if (v.TryGetValue(out string text) && (name == "url" ? PublicUrl(text) : Telling.Contains(name) ? Public(text) : text) is var safe && safe != text) o[name] = safe;
+            }
+        }
+    }
 
     [GeneratedRegex(@"\b[a-z][a-z0-9+.-]*://[^\s""<>]+|\bmagnet:\?\S+", RegexOptions.IgnoreCase)]
     private static partial Regex AnyAddress();
@@ -72,8 +106,11 @@ internal sealed partial class DownloadProgramsCommand
     /// PROG-20, PROG-24, PROG-25: the rows of the page behind a submission, and the CAPTCHAs they wait for.
     async Task<JsonObject> WithRowsAsync(JsonObject told)
     {
-        var ids = told["submission"]!["files"]!.AsArray().Select(f => (string)f["download"]).OfType<string>().ToHashSet();
         var gaps = new Gaps();
+        // Asked for by its id: the request may have named it by its key, and the files of an older submission do not name their downloads.
+        string submission = (string)told["submission"]!["id"];
+        var behind = await gaps.TryAsync("submission_downloads", async () => Taken(await client.ProgramDownloadsAsync(submission, [])).Downloads);
+        var ids = (behind ?? []).Select(d => d.Id).ToHashSet();
         var (items, state) = await ReadRowsAsync(gaps);
         told["downloads"] = new JsonArray([.. items.Where(i => ids.Contains(i.Gid)).Select(i => Row(i, state))]);
         if (await gaps.TryAsync("captchas", () => client.CaptchasAsync()) is { } asks) told["captchas"] = Captchas(asks.Where(a => ids.Contains(a.Job)));
@@ -128,14 +165,24 @@ internal sealed partial class DownloadProgramsCommand
         var gaps = new Gaps();
         var (items, state) = await ReadRowsAsync(gaps);
         var all = new JsonArray();
-        foreach (var i in items.Where(i => ids.Contains(i.Gid))) all.Add(await DetailAsync(i, state));
+        foreach (var i in items.Where(i => ids.Contains(i.Gid)))
+        {
+            var (row, missing) = await DetailAsync(i, state);
+            all.Add(row);
+            gaps.Names.AddRange(missing.Select(part => i.Gid + "." + part));
+        }
         return gaps.Into(new JsonObject { ["downloads"] = all });
     }
 
     static readonly string[] DetailParts = ["link", "connections", "pieces", "speeds", "mirror_states", "file_list", "peers", "trackers", "servers", "options"];
 
-    /// All tabs of Details. Peers, trackers and servers exist only while it runs.
-    async Task<JsonObject> DetailAsync(DownloadItem i, DownloadsState state)
+#if DEBUG
+    /// A part of a row, as `missing` names it, that is not read.
+    internal static string LostPartForVerification;
+#endif
+
+    /// All tabs of Details, and what of them could not be read. Peers, trackers and servers exist only while it runs.
+    async Task<(JsonObject Row, List<string> Missing)> DetailAsync(DownloadItem i, DownloadsState state)
     {
         var o = Row(i, state);
         var gaps = new Gaps();
@@ -143,6 +190,9 @@ internal sealed partial class DownloadProgramsCommand
         // A reading that failed is not "none" (Contract 7).
         async Task<T> Read<T>(string part, Func<Task<T>> read)
         {
+#if DEBUG
+            if (LostPartForVerification == i.Gid + "." + part) read = () => Task.FromException<T>(new IOException("Not read, for the checks."));
+#endif
             int before = client.FailedReads;
             var got = await gaps.TryAsync(part, read);
             if (got != null && client.FailedReads > before) gaps.Names.Add(part);
@@ -178,7 +228,7 @@ internal sealed partial class DownloadProgramsCommand
         else if (runs)
             o["servers"] = new JsonArray([.. (await Read("servers", () => client.GetServersAsync(i.Gid)) ?? []).Select(s => new JsonObject { ["file"] = s.FileIndex, ["host"] = Uri.TryCreate(s.CurrentUri is { Length: > 0 } at ? at : s.Uri, UriKind.Absolute, out var u) ? u.Host : null, ["speed"] = s.DownloadSpeed })]);
         if (await Read("options", () => job ? client.JobOptionsAsync(i.Gid) : client.GetOptionsAsync(i.Gid)) is { } options) o["options"] = OptionsNow(options, i.IsTorrent);
-        return gaps.Into(o);
+        return (gaps.Into(o), gaps.Names);
     }
 
     /// By the names `change` takes. What may open something is only said to be set.

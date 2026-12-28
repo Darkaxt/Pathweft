@@ -13,18 +13,28 @@ internal sealed partial class DownloadProgramsCommand
     /// What one member of a request takes: some values, or numbers of a range, or anything.
     internal sealed record Takes(string[] Values = null, long? Min = null, long? Max = null);
 
-    internal static Dictionary<string, string[]> MembersForVerification => Members;
+    /// Takes a handler out of the real dispatch; the action puts it back.
+    internal static Action WithoutHandlerForVerification(string kind)
+    {
+        Handlers.Remove(kind, out var had);
+        return () => Handlers[kind] = had;
+    }
+
+    /// Requests that are only read, or only answered.
+    internal static string[] UnevenForVerification() =>
+        [.. Members.Keys.Except(Handlers.Keys).Select(k => "read but not answered: " + k), .. Handlers.Keys.Except(Members.Keys).Select(k => "answered but not read: " + k)];
+
     internal static string[] DetailPartsForVerification => DetailParts;
 
-    /// Everything the command dispatches, from the tables it reads requests with and the engine's own catalogue.
+    /// Everything the command dispatches: the requests of its handlers, with the members it reads for them and the engine's own catalogue.
     internal static Dictionary<string, Takes> FunctionsForVerification(EngineOption[] engine)
     {
         var all = new Dictionary<string, Takes>(StringComparer.Ordinal);
-        foreach (string kind in Members.Keys)
+        foreach (string kind in Handlers.Keys)
         {
             all[kind] = new();
             if (kind == "details") foreach (string part in DetailParts) all["details=" + part] = new();
-            foreach (string member in Members[kind].Concat(FullMembers.GetValueOrDefault(kind, [])))
+            foreach (string member in Members.GetValueOrDefault(kind, []).Concat(FullMembers.GetValueOrDefault(kind, [])))
                 switch (member)
                 {
                     case "options": foreach (string o in OptionNames.Except(kind == "change" ? OnceOptions : [])) all[$"{kind}.options.{o}"] = o == "piece_order" ? new(engine.First(e => e.Name == "bt-piece-selection-strategy").Values) : new(); break;
@@ -148,7 +158,7 @@ internal static partial class DownloadsVerification
 
             var command = DownloadProgramsCommand.FunctionsForVerification(engine);
             var page = Page();
-            var drift = Drift(page, command);
+            List<string> drift = [.. Drift(page, command), .. DownloadProgramsCommand.UnevenForVerification()];
             check(drift.Count == 0 && page.Count > 150 && command.Count > 150, $"PROG-26 the window and the command have the same functions, options and choices ({page.Count} controls, {command.Count} members): {string.Join("; ", drift.Take(40))}");
 
             // The check of the check: what one side lacks is named.
@@ -173,18 +183,18 @@ internal static partial class DownloadsVerification
             order.RemoveAt(order.Count - 1);
             string choice = string.Join("; ", Drift(Page(), command));
             order.Add(last);
-            var members = DownloadProgramsCommand.MembersForVerification;
-            members.Remove("clear_finished", out string[] had);
-            string request, refused;
+            var putBack = DownloadProgramsCommand.WithoutHandlerForVerification("clear_finished");
+            string request, refused, uneven;
             try
             {
                 request = string.Join("; ", Drift(Page(), DownloadProgramsCommand.FunctionsForVerification(engine)));
+                uneven = string.Join("; ", DownloadProgramsCommand.UnevenForVerification());
                 var asked = await new DownloadProgramsCommand(client, ("functions.exe", @"C:\Made up\functions.exe")).AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(new JsonObject { ["protocol"] = 1, ["request"] = "clear_finished", ["program"] = new JsonObject { ["name"] = "Functions", ["key"] = key }, ["review"] = "never" }));
                 refused = (string)JsonNode.Parse(asked.Answer)!["state"];
             }
-            finally { members["clear_finished"] = had; }
-            check(gone == "not registered: MenuItem \"Something new\"; only a program has change.queue=top" && choice == "only a program has change.options.piece_order=" + ((ComboBoxItem)last).Tag && request == "only the window has clear_finished" && refused == "bad_request"
-                && Drift(Page(), DownloadProgramsCommand.FunctionsForVerification(engine)).Count == 0, $"PROG-26 so is a menu entry taken out or added, a choice taken out and a request taken out: {gone} / {choice} / {request}, {refused}");
+            finally { putBack(); }
+            check(gone == "not registered: MenuItem \"Something new\"; only a program has change.queue=top" && choice == "only a program has change.options.piece_order=" + ((ComboBoxItem)last).Tag && request == "only the window has clear_finished" && uneven == "read but not answered: clear_finished" && refused == "bad_request"
+                && Drift(Page(), DownloadProgramsCommand.FunctionsForVerification(engine)).Count == 0 && DownloadProgramsCommand.UnevenForVerification().Length == 0, $"PROG-26 so is a menu entry taken out or added, a choice taken out and the handler of a request taken out: {gone} / {choice} / {request}, {uneven}, {refused}");
         }
         finally
         {
