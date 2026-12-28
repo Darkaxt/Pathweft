@@ -21,7 +21,7 @@ internal static partial class McpTools
     static readonly Dictionary<string,string[]> Allowed=new()
     {
         ["get_maintenance"]=["category","target","offset","limit"],["get_maintenance_changes"]=["offset","limit"],
-        ["list_folder"]=["path","offset","limit"],["get_file_details"]=["path"],["get_folder_size"]=["path","paths"],
+        ["list_folder"]=["path","offset","limit"],["get_file_details"]=["path","game"],["get_folder_size"]=["path","paths"],
         ["search_files"]=["query","match_path","match_case","whole_word","regex","sort","descending","visible_only","locations","archives","offset","limit"],
         ["get_index_status"]=[],["get_content_status"]=[],["get_content_state"]=["folder","offset","limit"],
         ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged,
@@ -88,7 +88,10 @@ internal static partial class McpTools
             case "get_maintenance":return await Maintenance(arguments.Text("category",true,40),arguments.Text("target",max:200),offset,limit,cancel);
             case "get_maintenance_changes":return Changes(offset,limit);
             case "list_folder":return await ListFolder(FullPath(arguments.Text("path",true)),offset,limit,cancel);
-            case "get_file_details":return Details(FullPath(arguments.Text("path",true)));
+            case "get_file_details":{
+                string file=FullPath(arguments.Text("path",true));
+                return arguments.Flag("game")?Details(file,GameDetails(file,cancel)):Details(file);
+            }
             case "get_folder_size":
             {
                 // MCP-08: paths asks the index for many folders at once.
@@ -268,6 +271,12 @@ internal static partial class McpTools
             name=x.Name,type=x is DirectoryInfo?"folder":"file",size_bytes=x is FileInfo file?file.Length:(long?)null,modified=Time(x.LastWriteTimeUtc),attributes=x.Attributes.ToString(),link_target=x.LinkTarget
         }),offset,limit,"Folder entries, folders first; contents are not read.");
     }
+    static object Details(string path,object game)
+    {
+        var all=System.Text.Json.JsonSerializer.SerializeToNode(Details(path)).AsObject();
+        all["game"]=System.Text.Json.JsonSerializer.SerializeToNode(game);
+        return all;
+    }
     static object Details(string path)
     {
         FileSystemInfo item=File.Exists(path)?new FileInfo(path):Directory.Exists(path)?new DirectoryInfo(path):throw new ArgumentException("File or folder not found: "+path);
@@ -353,7 +362,7 @@ internal static partial class McpTools
             "get_maintenance"=>"Rows of a Maintenance category as Pathweft's Maintenance tab shows them: Startup, Services, Windows tweaks, Windows apps, Security check, or Cleanup (each target's size and file count, from the Pathweft index where possible; target selects one). Read-only; nothing is applied, cleaned or uninstalled.",
             "get_maintenance_changes"=>"Pathweft's Maintenance change journal: the items whose original settings it saved and can restore.",
             "list_folder"=>"Entries of one folder (name, file/folder, size, modified, attributes, link target), folders first. Metadata only.",
-            "get_file_details"=>"Size, created/modified/accessed times, attributes, link target and, for executables, version, product, company and description.",
+            "get_file_details"=>"Size, created/modified/accessed times, attributes, link target and, for executables, version, product, company and description. With game true also what a console game file says of itself (console, title, rows as on the preview's card), or the reason why not.",
             "get_folder_size"=>"A folder's total size from the Pathweft index or Pathweft's current cached size; never starts a scan, unknown when neither has it. Give path for one folder or paths for up to 1,024 at once.",
             "search_files"=>"Search all indexed files and folders with the Pathweft index service, in Everything-style syntax (wildcards, quotes, AND by space, | OR, ! NOT, < > groups, path:, nopath:, parent:, file:, folder:, ext:, size:, dm:, dc:, case:, ww:, wfn:, regex:). Unsupported functions are refused with a message. Paged: each answer has total, returned, has_more and next_offset (default limit 100, at most 500). updating and updating_stores tell a real no-match from a store still loading or scanning. visible_only keeps only what the signed-in user can open. Each row's exists is true when the path is on disk for the signed-in user, false when it is gone (the index is behind), null when its drive or share did not answer. locations (content: queries) returns where up to that many matching chunks start in each file (line, column and byte offset for text; page, sheet or similar for documents), never the text. archives: hide (default) searches files only, include also what is inside zip, 7z and rar archives on the drives and folders switched on in Pathweft's Settings, only just that; a crc32: or blake2sp: term implies include. Such a row has archive (its path, the stored name, index, checksum, flags such as encrypted or duplicate) and its path runs through the archive.",
             "get_index_status"=>"The Pathweft index service's own status: version, protocol, memory, and per store (drive or folder) its kind, state (loading, scanning, reloading, ready, offline, error, waiting-for-user), items, folders, last error and owner. Use it to tell an empty result from an offline or still-loading store.",
@@ -408,6 +417,7 @@ internal static partial class McpTools
             "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
             "paths"=>new{type="array",minItems=1,maxItems=1024,items=new{type="string",maxLength=32767},description="Absolute local or UNC folder paths"},
+            "game" when name=="get_file_details"=>new{type="boolean",description="true: also read the console game in the file, at most 16 MB of it (default false: no content is read). Files that are only online, or on a private drive, are not read"},
             "archives"=>new{type="string",@enum=new[]{"hide","include","only"},description="What is inside archives (default hide)"},
             "locations"=>new{type="integer",minimum=0,maximum=10,description="Match locations per content hit (default 0)"},
             "query"=>new{type="string",maxLength=8192,description="Everything-style search syntax as accepted by the Pathweft index (docs/index-service/PROTOCOL.md)"},

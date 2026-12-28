@@ -49,6 +49,7 @@ public static class Settings
     public static double ImageBrightness;    // −100 (black) … 0 … +100 (white)
     public static double AccentStrength = 1.0; // how opaque the accent tints are, 1 = as designed
     public static bool InternalEditor = true; // Enter on a code/text file opens the F4 editor, not its app
+    public static string SwitchKeyFile = "";  // GAME-09a: the user's own Switch key file, for the pictures and titles in those games; none by default
     public static bool Verify;               // xxHash3 after native copying; copied moves always verify before source removal
     public static string WindowsUpdateSource = "wu"; // #48 WU-02: "wu" Windows Update, "mu" Microsoft Update, "offline" Offline scan (WU-08)
     public static bool WindowsUpdateManual;          // #48 WU-09: manual download and install from folder (off)
@@ -135,6 +136,10 @@ public static class Settings
     {
         if (File.Exists(FilePath)) Apply(StartupStorage.ReadSettingsLines(FilePath));
     }
+
+    /// One value as it was last saved, by whichever Pathweft; null when there is none.
+    internal static string Saved(string key) => !File.Exists(FilePath) ? null
+        : StartupStorage.ReadSettingsLines(FilePath).LastOrDefault(l => l.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..];
 
     /// Settings → Reset to defaults: these keys back to how Pathweft comes. Not saved here.
     public static void Reset(IEnumerable<string> keys)
@@ -229,6 +234,7 @@ public static class Settings
                 case "hashlower": HashLowercase = v == "1"; break;
                 case "hashcache" when int.TryParse(v, out var hc): HashCacheMB = Math.Clamp(hc, 1, 4096); break;
                 case "hashlimit" when int.TryParse(v, out var hl): HashLimitMB = Math.Clamp(hl, 1, 1 << 20); break;
+                case "switchkeys": SwitchKeyFile = v; break;
                 case "copydetails": CopyDetails = v; break;
                 case "compress": Compress = v; break;
                 case "imageresize": ImageResize = v; break;
@@ -346,6 +352,7 @@ public static class Settings
             $"hashlower={(HashLowercase ? 1 : 0)}",
             $"hashcache={HashCacheMB}",
             $"hashlimit={HashLimitMB}",
+            $"switchkeys={SwitchKeyFile}",
             $"copydetails={CopyDetails}",
             $"compress={Compress}",
             $"imageresize={ImageResize}",

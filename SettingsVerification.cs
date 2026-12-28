@@ -48,7 +48,7 @@ public partial class MainWindow
                 "ItemTipsBox", "TipDelayText", "TipDelaySlider", "TemplatesOpen", "TemplatesBrowse", "TemplatesFolderText",
                 "TemplatesHideExtBox", "TemplatesHideDigitsBox", "TemplatesVariablesBox", "HashLimitText", "HashLimitSlider",
                 "HashCacheText", "HashCacheSlider", "HashCacheClear", "HashCacheUsed", "MenuOwn", "MenuWin",
-                "EditorBox", "PreviewModulesPanel", "ArchiveWorkingCopiesButton",
+                "EditorBox", "PreviewModulesPanel", "SwitchKeysChoose", "SwitchKeysRemove", "SwitchKeysText", "GamePicturesClear", "GamePicturesUsed", "ArchiveWorkingCopiesButton",
                 "TransfersCard", "ResetTransfers", "VerifyBox", "SafeOverwriteBox", "ParallelBox", "DeleteSoundBox",
                 "DefaultBox", "FolderIntegrationStatus", "RestoreFolderHandlers", "FolderRouteRows", "AddFolderRoute", "ApplyFolderRoutes",
                 "ReloadFolderRoutes", "OpenFolderRoutesJson", "FolderRoutesStatus", "WinEBox", "WinEStatus", "TrayBox", "StartupBox",

@@ -127,7 +127,8 @@ public partial class MainWindow
             NativeMenuForVerification?.Invoke(sel.Select(x => x.Path).ToArray(), at);
 #endif
             // the folder's menu gets Pathweft' View submenu; Paste on a folder, or a shortcut to one, is Windows' own here
-            if (ShellMenu.Show(this, p.Dir, sel.Select(x => x.Path).ToList(), sel.Count == 0 ? p.ViewChoices() : null, at: at) == "rename") Rename();
+            (string, Action)[] games = GamePicturesFolder(p, sel) is { } cloud ? [("Get &game pictures…", () => GetGamePictures(cloud))] : null; // GAME-12e
+            if (ShellMenu.Show(this, p.Dir, sel.Select(x => x.Path).ToList(), sel.Count == 0 ? p.ViewChoices() : null, top: games, at: at) == "rename") Rename();
             p.Refresh();
             return;
         }
@@ -178,6 +179,7 @@ public partial class MainWindow
             m.Items.Add(Item("Open in new tab", "", "Middle click", () => { p.NewTab(); p.Navigate(first.Path); }));
             m.Items.Add(Item("Open in other pane", "", "", () => Other.Navigate(first.Path),!Settings.SinglePane));
             m.Items.Add(Item("Find duplicates in folder…", "", "", () => FindDuplicates(first.Path)));
+            if (GamePicturesFolder(p, sel) is { } cloud) m.Items.Add(GamePicturesItem(cloud));
         }
         else if (sel.Count(x => x.FolderTarget != null) > 1) // several folders: compared with each other
             m.Items.Add(Item("Find duplicates in these folders…", "", "", () => FindDuplicates(sel.Where(x => x.FolderTarget != null).Select(x => x.FolderTarget).ToArray())));
@@ -399,6 +401,7 @@ public partial class MainWindow
         m.Items.Add(Item("Rename all…", "", "", () => RenameAllIn(p), local && p.Items.Any()));
         var pictures = local ? p.Items.Where(ResizableImage).ToList() : new List<Entry>();
         if (pictures.Count > 0) m.Items.Add(Item("Resize images…", "", "", () => ResizeImages(pictures)));
+        if (GamePicturesFolder(p, []) is { } cloud) m.Items.Add(GamePicturesItem(cloud));
         if (local) m.Items.Add(Item("What's using this?", "", "", () => WhatsUsing(new[] { p.Dir })));
         // OPUS-02: linked relative navigation between the panes
         if (PanesLinked)

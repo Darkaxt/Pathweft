@@ -90,7 +90,11 @@ structured errors, and paths must be absolute local or UNC.
 - get_maintenance_changes: Pathweft's Maintenance change journal (id, kind,
   phase, what it saved, whether it can be restored). It records no times.
 - list_folder(path), get_file_details(path): metadata only (sizes, times,
-  attributes, link targets, executable version details); contents are never read.
+  attributes, link targets, executable version details); contents are never read,
+  with one exception that must be asked for: `game` true with get_file_details
+  reads at most 16 MB of that file and adds `game`: console, title, encrypted and
+  rows (name, value) as on the preview's card, or `reason` (not_a_game,
+  online_only, private_drive, unreadable). Title keys are left out.
 - get_folder_size(path) or get_folder_size(paths): the Pathweft index's folder
   size, otherwise Pathweft's cached size if still current, otherwise unknown. It
   never starts a scan. Since 1.1.89, `paths` takes 1 to 1,024 folders and asks

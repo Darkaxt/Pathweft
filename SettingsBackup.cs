@@ -33,7 +33,7 @@ internal static class SettingsBackup
 
     /// Of this PC or this moment, so neither saved nor changed: what is registered with Windows, remembered state and what was already told.
     static readonly HashSet<string> OwnSettings = new(StringComparer.OrdinalIgnoreCase)
-        { "wine", "startmenu", "adminatstart", "lastseen", "recent", "destinations", "window", "maximized", "split", "previewwidth", "pipwidth", "pipheight", "terminal.height", "downloads.detailsheight" };
+        { "wine", "startmenu", "adminatstart", "lastseen", "recent", "destinations", "window", "maximized", "split", "previewwidth", "pipwidth", "pipheight", "terminal.height", "downloads.detailsheight", "switchkeys" };
     static readonly HashSet<string> OwnThermals = new(StringComparer.OrdinalIgnoreCase)
         { "stabilityack", "stabilitynotified", "drivesnotified", Thermals.ThermalsSettings.WarrantyStartKey, Thermals.ThermalsSettings.WarrantyEndKey };
     static HashSet<string> OwnOf(string file) => file switch { "settings.txt" => OwnSettings, "thermals.txt" => OwnThermals, _ => null };

@@ -161,6 +161,7 @@ public partial class SettingsWindow : Window
         HashCacheSlider.Value = Settings.HashCacheMB;
         HashCacheText.Text = Megabytes(Settings.HashCacheMB);
         RefreshHashCache();
+        RefreshGameFiles();
     }
 
     static string Megabytes(int mb) => mb >= 1024 && mb % 1024 == 0 ? $"{mb / 1024} GB" : mb >= 1024 ? $"{mb / 1024.0:0.#} GB" : $"{mb} MB";
@@ -226,7 +227,7 @@ public partial class SettingsWindow : Window
         "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables",
         "hashlimit", "hashcache",
     };
-    internal static readonly string[] PreviewsKeys = { "internaleditor", "preview.modules.disabled" };
+    internal static readonly string[] PreviewsKeys = { "internaleditor", "preview.modules.disabled", "switchkeys" };
     internal static readonly string[] TransfersKeys = { "verify", "safeoverwrite", "parallel", "deletesound" };
     internal static readonly string[] PackagesKeys = { "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort" };
     internal static readonly string[] AllResettableKeys = AppearanceKeys.Concat(LayoutKeys).Concat(BrowsingKeys).Concat(PreviewsKeys).Concat(TransfersKeys).Concat(PackagesKeys).ToArray();
@@ -267,7 +268,9 @@ public partial class SettingsWindow : Window
     {
         if (PromptDialog.Choose(this, question, detail, "Reset", "Cancel") != 0) return;
         bool onePane = Settings.SinglePane;
+        string switchKeys = Settings.SwitchKeyFile;
         Settings.Reset(keys);
+        if (Settings.SwitchKeyFile != switchKeys) SwitchKeysChanged();
         // one pane or two goes through the main window, which keeps the split and moves the keyboard
         if (Settings.SinglePane != onePane) { var want = Settings.SinglePane; Settings.SinglePane = onePane; main.SetSinglePane(want); }
         Settings.Save();

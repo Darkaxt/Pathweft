@@ -348,6 +348,18 @@
             <CheckBox x:Name="EditorBox" Content="Open code and text files in the Pathweft editor" Click="Editor_Click" ToolTip="Enter or double-click opens code and text files in the built-in editor. F4 always opens it."/>
             <TextBlock Text="Preview modules" FontWeight="SemiBold" Margin="0,14,0,4"/>
             <StackPanel x:Name="PreviewModulesPanel" Margin="0,4,0,8"/>
+            <TextBlock Text="Game files" FontWeight="SemiBold" Margin="0,14,0,4"/>
+            <DockPanel Margin="0,2,0,0">
+              <Button x:Name="SwitchKeysRemove" DockPanel.Dock="Right" Content="Remove" Style="{StaticResource Tab}" Click="SwitchKeysRemove_Click" ToolTip="Forget the key file; the file itself stays"/>
+              <Button x:Name="SwitchKeysChoose" DockPanel.Dock="Right" Content="Choose…" Style="{StaticResource Tab}" Click="SwitchKeysChoose_Click"/>
+              <TextBlock Text="Switch key file" Width="110" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SwitchKeysText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Palette.8A97AA}"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Your console's own keys (prod.keys). With them Switch games show their icon, title and publisher. Pathweft only reads the file you choose."/>
+            <DockPanel Margin="0,4,0,8">
+              <Button x:Name="GamePicturesClear" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource Tab}" Click="GamePicturesClear_Click" ToolTip="Forget every kept game picture"/>
+              <TextBlock x:Name="GamePicturesUsed" VerticalAlignment="Center" Foreground="{DynamicResource Palette.8A97AA}"/>
+            </DockPanel>
             <Button x:Name="ArchiveWorkingCopiesButton" Content="Archive working copies…" Style="{StaticResource Ghost}" Click="ArchiveWorkingCopies_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4" ToolTip="Release extracted files after their editor, player or clipboard consumer has finished."/>
           </StackPanel>
         </Border>
