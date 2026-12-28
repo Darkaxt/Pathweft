@@ -214,6 +214,14 @@ internal static class DownloadSignIns
         });
     }
 
+    /// Puts back what is saved for this host now.
+    internal static Action Former(string host, DownloadsClient client = null)
+    {
+        string normalized = NormalizeHost(host), secret = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(normalized));
+        var site = List(client).FirstOrDefault(s => string.Equals(s.Host, normalized, StringComparison.OrdinalIgnoreCase));
+        return () => { if (site != null && secret != null) Save(site.Host, site.User, secret, client); else Remove(normalized, client); };
+    }
+
     internal static void Remove(string host, DownloadsClient client = null)
     {
         string normalized = NormalizeHost(host);

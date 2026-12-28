@@ -139,12 +139,19 @@ internal sealed partial class DownloadProgramsCommand
                 try { return await ReviewAddAsync(ask, allowed, order, Around(look.Folders), rows, count, why, AddAsync); }
                 catch (Refusal no) when (no.Reason == "folder_changed" && !no.Gives && again < 3) { }
 
-                Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
+                async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
-                    if (site != null)
-                        try { DownloadSignIns.Save(site, ask.SignIn.Value.User, ask.SignIn.Value.Password, client); }
-                        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("Credential Manager refused the sign-in: " + ex.Message); }
-                    return client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel);
+                    // The download needs it from its first request on; an add that was refused leaves what was saved before.
+                    var back = site == null ? null : SaveSignIn(site, ask.SignIn.Value);
+                    bool keep = false;
+                    try
+                    {
+                        var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, cancel);
+                        keep = added.Refused == null;
+                        return added;
+                    }
+                    catch (DownloadUncertainOutcomeException) { keep = true; throw; }
+                    finally { if (!keep) back?.Invoke(); }
                 }
             }
         }
@@ -154,6 +161,18 @@ internal sealed partial class DownloadProgramsCommand
             // A session of the program's own stays: after a review that was closed it may choose again.
             if (id != null && ask.Session == null) _ = client.ForgetResolveAsync(id);
         }
+    }
+
+    /// Saves a sign-in; the result puts back what was there before.
+    Action SaveSignIn(string site, (string User, string Password) sign)
+    {
+        try
+        {
+            var back = DownloadSignIns.Former(site, client);
+            DownloadSignIns.Save(site, sign.User, sign.Password, client);
+            return back;
+        }
+        catch (System.ComponentModel.Win32Exception ex) { throw new IOException("Credential Manager refused the sign-in: " + ex.Message); }
     }
 
     /// The one site a sign-in is for, as in the Add box.
@@ -265,7 +284,7 @@ internal sealed partial class DownloadProgramsCommand
         var said = new JsonObject
         {
             ["session"] = ask.Take == null ? null : new JsonArray([.. ask.Take.Select(t => new JsonArray(t.Source, new JsonArray([.. (t.Files ?? []).Select(n => (JsonNode)n)])))]),
-            ["links"] = ask.Links.Length == 0 ? null : Array(ask.Links), ["text"] = ask.Typed, ["file"] = ask.File?.ToLowerInvariant(),
+            ["links"] = ask.Links.Length == 0 ? null : Array(ask.Links), ["text"] = ask.Typed, ["partial"] = ask.Take == null && ask.Partial, ["file"] = ask.File?.ToLowerInvariant(),
             ["folder"] = ask.Folder?.ToLowerInvariant(), ["torbox"] = ask.Plan.TorBox, ["choose_files"] = ask.Plan.Choose, ["torrents"] = ask.Plan.Torrents, ["start"] = ask.Plan.Start, ["subfolders"] = ask.Plan.Subfolders, ["password"] = ask.Password, ["sign_in"] = ask.SignIn is { } sign ? new JsonArray(sign.User, sign.Password) : null,
             ["options"] = ask.Plan.Options == null ? null : new JsonObject(ask.Plan.Options.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => KeyValuePair.Create(o.Key, (JsonNode)o.Value))),
         };

@@ -316,9 +316,14 @@ internal sealed partial class DownloadProgramsCommand
             case "pause": await Each(CanPause, "Only a download that is running or waiting can be paused.", async i => { if (await client.PauseAsync(i.Gid) == null) throw Silent(); }); break;
             case "resume": await Each(CanResume, "Only a paused or failed download can be resumed.", async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid)); break;
             case "cancel":
+                // Contract 6: what another submission or the owner uses too keeps its files, with the third right as well.
+                HashSet<string> shared = ask.Delete ? [.. await client.ProgramSharedAsync()] : [];
                 await Each(_ => true, null, async i =>
                 {
-                    var gone = await client.RemoveAndDeleteAsync(i.Gid, ask.Delete);
+                    bool delete = ask.Delete && !shared.Contains(i.Gid);
+                    if (ask.Delete && !delete)
+                        foreach (string path in i.Files.Select(DownloadsClient.FullOrNull).OfType<string>().SelectMany(f => new[] { f, f + ".aria2" }).Where(System.IO.File.Exists)) kept.Add(new JsonObject { ["path"] = path, ["reason"] = UsedToo });
+                    var gone = await client.RemoveAndDeleteAsync(i.Gid, delete);
                     foreach (string path in gone.Deleted) deleted.Add(path);
                     foreach (var (path, reason) in (gone.Kept ?? []).Concat(gone.Failed)) kept.Add(new JsonObject { ["path"] = path, ["reason"] = reason });
                     if (!string.IsNullOrEmpty(gone.Error)) Fail(i.Gid, gone.Error);
@@ -374,12 +379,13 @@ internal sealed partial class DownloadProgramsCommand
     async Task<JsonObject> ClearFinishedAsync(Request ask, AllowedProgram allowed)
     {
         if (allowed?.Rights.All == true) return await ClearAsync();
-        var ended = (await WholeListAsync()).Where(i => i.Status is "complete" or "removed" or "error" && !i.Returning && !DownloadsClient.IsJob(i.Gid)).Select(i => $"{Public(i.Name)}  ({i.Gid})").ToList();
-        return await AskedAsync(ask, allowed, "clear\n" + ask.Program, "take finished downloads off the list", AllWhy, [$"{ended.Count} that finished or failed leave the list; their files stay", .. ended.Take(MaxShownFiles)], [], null, ClearAsync);
+        var ended = (await WholeListAsync()).Where(DownloadsClient.HasEnded).ToList();
+        return await AskedAsync(ask, allowed, "clear\n" + ask.Program, "take finished downloads off the list", AllWhy, [$"{ended.Count} that finished or failed leave the list; their files stay", .. ended.Take(MaxShownFiles).Select(i => $"{Public(i.Name)}  ({i.Gid})")], [], null, () => ClearAsync([.. ended.Select(i => i.Gid)]));
 
-        async Task<JsonObject> ClearAsync()
+        // One that finished while the owner was asked was not in the question.
+        async Task<JsonObject> ClearAsync(HashSet<string> only = null)
         {
-            var (cleared, errors) = await client.ClearFinishedAsync();
+            var (cleared, errors) = await client.ClearFinishedAsync(only);
             return new JsonObject { ["cleared"] = cleared, ["errors"] = new JsonArray([.. errors.Select(e => new JsonObject { ["message"] = Public(e) })]) };
         }
     }

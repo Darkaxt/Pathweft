@@ -276,21 +276,10 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
     {
         var a = Taken(await client.ProgramStatusAsync(ask.Submission));
         Own(a, allowed);
-        if (a.Program.Length > 0) return Told(AsBefore(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files))));
+        var beyond = await BeyondAsync(ask, a);
+        return a.Program.Length > 0 && (allowed.Rights.All || beyond.Count == 0) ? await NowAsync() : await AskedOfAsync(ask, allowed, a, beyond, NowAsync);
 
-        const string why = "This submission was made without a key.";
-        using var open = OnlyReview(ask, ask.Submission, why);
-        var rows = new List<string> { "Folder: " + (string)a.Submission["folder"] };
-        rows.AddRange(a.Submission["files"]!.AsArray().Where(f => ask.Files.Length == 0 || ask.Files.Contains((int)f["number"])).Select(f => $"{(string)f["name"] ?? (string)f["url"]}: {(string)f["state"]}"));
-        string verb = char.ToUpperInvariant(ask.Kind[0]) + ask.Kind[1..];
-        ProgramAnswer done = null; Exception failed = null;
-        await ReviewAsync(ask, $"{ask.Program}: {ask.Kind} its downloads?", rows, why, null, async cancel =>
-        {
-            try { done = await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files, cancel); return done.Refused != null ? new("Not applied", done.Message, null) : new("Accepted", verb + " was accepted.", null); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException) { failed = ex; return new(ex is DownloadUncertainOutcomeException ? "Unknown" : "Not applied", ex.Message, null); }
-        });
-        if (failed != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
-        return Told(AsBefore(Taken(done)));
+        async Task<JsonObject> NowAsync() => Told(AsBefore(Taken(await client.ProgramChangeAsync(ask.Submission, ask.Kind, ask.Files))));
     }
 
     /// Contract 1: a request of 1.1.290 gets its states and members, also about a submission that was made with more.

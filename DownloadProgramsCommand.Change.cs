@@ -19,13 +19,19 @@ internal sealed partial class DownloadProgramsCommand
         bool keyed = a.Program.Length > 0;
         if (keyed && (allowed.Rights.All || beyond.Count == 0)) return await ChangeNowAsync(ask);
 
+        return await AskedOfAsync(ask, allowed, a, beyond, () => ChangeNowAsync(ask));
+    }
+
+    /// Asks for a change of a submission, in whichever form it was requested.
+    Task<JsonObject> AskedOfAsync(Request ask, AllowedProgram allowed, ProgramAnswer a, List<string> beyond, Func<Task<JsonObject>> act)
+    {
         string why = string.Join(" ", new[]
         {
-            keyed ? null : "This submission was made without a key.",
+            a.Program.Length > 0 ? null : "This submission was made without a key.",
             ask.Delete ? "It deletes files, and that is asked each time." : beyond.Count > 0 ? "It reaches more than this program's own downloads." : null,
         }.OfType<string>());
         string heading = ask.Delete ? "delete its downloads and their files" : ask.Kind + " its downloads";
-        return await AskedAsync(ask, allowed, ask.Submission, heading, why, [.. ChangeRows(ask, a)], beyond, async () => await BeyondAsync(ask, Taken(await client.ProgramStatusAsync(ask.Submission))), () => ChangeNowAsync(ask));
+        return AskedAsync(ask, allowed, ask.Submission, heading, why, [.. ChangeRows(ask, a)], beyond, async () => await BeyondAsync(ask, Taken(await client.ProgramStatusAsync(ask.Submission))), act);
     }
 
     /// Asks the owner, naming what is touched, and does it on Apply. `again` works out once more what it reaches; null when that can't change.
@@ -60,7 +66,7 @@ internal sealed partial class DownloadProgramsCommand
         if ((string)a.Submission["folder"] is { Length: > 0 } folder) yield return "Folder: " + folder;
         if (ask.Queue != null) yield return "Place in the queue: " + ask.Queue;
         if (ask.StartNow) yield return "Starts at once";
-        if (ask.Plan.Options != null) yield return "Changes its options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' ')));
+        if (ask.Plan?.Options != null) yield return "Changes its options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' ')));
         var files = FilesOf(a);
         foreach (var t in ask.Take ?? [])
             yield return $"Fetches {t.Files.Length} {(t.Files.Length == 1 ? "file" : "files")} of {Shown(files.FirstOrDefault(f => (string)f["source"] == t.Source) ?? new JsonObject { ["name"] = t.Source })}";
@@ -80,12 +86,15 @@ internal sealed partial class DownloadProgramsCommand
         var files = FilesOf(a);
         int[] numbers = [.. Reached(ask, files).Where(n => ask.Delete || !Ended(files[n - 1]))];
         if (ask.Delete) rows.Add("Deletes what was downloaded of these files; they don't go to the Recycle Bin");
-        if (numbers.Length == 0) return rows;
+        // Without the files, cancel only lets go of this submission's part: whoever else uses the download keeps it.
+        if (numbers.Length == 0 || ask.Kind == "cancel" && !ask.Delete) return rows;
         var reached = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers));
-        foreach (var d in reached.Downloads.Where(d => d.Shared).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number - 1]));
+        // As the list decides it: several submissions of one program are its own.
+        var own = reached.Own.ToHashSet();
+        foreach (var d in reached.Downloads.Where(d => !own.Contains(d.Id)).DistinctBy(d => d.Id)) rows.Add("Also used by you or by another program: " + Shown(files[d.Number - 1]));
         if (ask.Queue == null && !ask.StartNow) return rows;
         var ids = reached.Downloads.Where(d => ask.Files.Length == 0 || ask.Files.Contains(d.Number)).Select(d => d.Id).ToHashSet();
-        await PassedAsync(ask, await WholeListAsync(), ids, reached.Own.ToHashSet(), rows);
+        await PassedAsync(ask, await WholeListAsync(), ids, own, rows);
         return rows;
     }
 
@@ -136,8 +145,13 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task ChangeDownloadsAsync(Request ask, int[] numbers, Failures failures)
     {
-        var downloads = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads.ToLookup(d => d.Id, d => d.Number);
-        failures.Add(numbers.Except(downloads.SelectMany(d => d)), "It has no download in the list");
+        var found = Taken(await client.ProgramDownloadsAsync(ask.Submission, numbers)).Downloads;
+        failures.Add(numbers.Except(found.Select(d => d.Number)), "It has no download in the list");
+        // PROG-07: a download takes options and a place as a whole.
+        foreach (var d in found.Where(d => d.With.Length > 0))
+            failures.Add([d.Number], $"It shares its download with {(d.With.Length == 1 ? "file" : "files")} {string.Join(", ", d.With)}, which would change too. Name {(d.With.Length == 1 ? "it" : "them")} as well, or choose the files with \"take\".");
+        var downloads = found.Where(d => d.With.Length == 0).ToLookup(d => d.Id, d => d.Number);
+        if (downloads.Count == 0) return;
         if (ask.Plan.Options != null)
             foreach (var d in downloads)
                 await TryAsync(d, async () => { if (!await ChangeOneAsync(ask, d.Key)) throw new IOException(client.LastError ?? "The options could not be changed"); });
@@ -192,6 +206,8 @@ internal sealed partial class DownloadProgramsCommand
         static bool IsCookie(string line) => line.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase);
     }
 
+    const string UsedToo = "you or another submission use this download too";
+
     /// "Remove and delete files" of the page: only what is proven to be the download's own goes; what another uses too stays.
     async Task<JsonObject> DeleteFilesAsync(Request ask)
     {
@@ -210,7 +226,7 @@ internal sealed partial class DownloadProgramsCommand
             if (d.First() is { Shared: var shared, Whole: var whole } && (shared || !whole))
             {
                 only.AddRange(of);
-                foreach (int n in of) Keep(At(n), shared ? "you or another program use this download too" : "other files of the same download stay");
+                foreach (int n in of) Keep(At(n), shared ? UsedToo : "other files of the same download stay");
                 continue;
             }
             try

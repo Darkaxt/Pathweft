@@ -54,13 +54,12 @@ impl Book {
         all.into_iter().filter(|(_, own)| *own).map(|(id, _)| id).collect()
     }
 
-    /// The downloads that the owner and a program use, or several programs. One that sent no key is told by its submission.
+    /// The downloads that the owner and a submission have, or several submissions, also of one program: their files stay.
     fn shared(&self) -> Vec<&str> {
         let mut all: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
         for (s, i) in self.there() {
-            let who = if s.program.is_empty() { s.id.as_str() } else { s.program.as_str() };
-            let (first, several) = all.entry(&i.id).or_insert((who, false));
-            *several |= i.shared || *first != who;
+            let (first, several) = all.entry(&i.id).or_insert((&s.id, false));
+            *several |= i.shared || *first != s.id;
         }
         all.into_iter().filter(|(_, (_, several))| *several).map(|(id, _)| id).collect()
     }
@@ -108,7 +107,7 @@ impl Links {
         Ok(self.programs.book().downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
     }
 
-    /// PROG-21: which of the whole list are this program's own, and which somebody else uses beside one program.
+    /// PROG-21: which of the whole list are this program's own, and which more than one submission or the owner has.
     pub async fn program_own(&self, program: &str) -> Result<Value, String> {
         self.look_at(None, true).await?;
         let _lists = self.store();
@@ -173,7 +172,7 @@ mod tests {
 
     #[test]
     fn what_another_uses_is_named_and_not_the_programs_own() {
-        let mut b = book(&[("p1", &["a", "b", "b", "c"]), ("p2", &["c"]), ("p1", &["d"])]);
+        let mut b = book(&[("p1", &["a", "b", "b", "c"]), ("p2", &["c"]), ("p1", &["d"]), ("p1", &["d"])]);
         let id = b.submissions[0].id.clone();
         let told = |b: &Book, files: &[usize]| b.downloads(&id, files).unwrap();
         let v = told(&b, &[1, 2, 4]);
@@ -182,12 +181,12 @@ mod tests {
         assert_eq!(rows, [("a", true, false), ("b", false, false), ("c", true, true)]);
         assert_eq!(v["own"], json!(["a", "b", "d"]));
         // Two submissions of one program are no two users.
-        assert_eq!((b.own(|s| s.program == "p1"), b.own(|s| s.program == "p2"), b.shared()), (vec!["a", "b", "d"], vec![], vec!["c"]));
+        assert_eq!((b.own(|s| s.program == "p1"), b.own(|s| s.program == "p2"), b.shared()), (vec!["a", "b", "d"], vec![], vec!["c", "d"]));
         // The owner adds the file of a too.
         assert!(b.share("a") && !b.share("a"));
         let v = told(&b, &[1]);
         assert_eq!((v["downloads"][0]["shared"] == true, &v["own"]), (true, &json!(["b", "d"])));
-        assert_eq!(b.shared(), ["a", "c"]);
+        assert_eq!(b.shared(), ["a", "c", "d"]);
         b.submissions[1].items[0].state = State::Cancelled;
         assert_eq!(told(&b, &[4])["downloads"][0]["shared"], json!(false));
     }

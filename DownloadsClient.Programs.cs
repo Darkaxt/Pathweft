@@ -14,8 +14,8 @@ internal sealed record ProgramTake(string Source, int[] Files);
 internal sealed record ProgramPlan(bool Torrents, string Start, bool Subfolders, Dictionary<string, string> Options, bool TorBox = false, bool Choose = false);
 
 /// A file of a submission and the download behind it. Whole: all that the submission has of that download was asked for. Shared: another program
-/// or the owner has it too.
-internal sealed record ProgramDownload(int Number, string Id, bool Whole, bool Shared);
+/// or the owner has it too. With: the unfinished files of the same download that were not asked for.
+internal sealed record ProgramDownload(int Number, string Id, bool Whole, bool Shared, int[] With);
 
 /// What the service says about a submission: its record, or why it refused.
 internal sealed record ProgramAnswer(JsonObject Submission, string Refused, string Message, JsonNode Errors, bool Repeated = false)
@@ -29,7 +29,9 @@ internal sealed record ProgramAnswer(JsonObject Submission, string Refused, stri
     /// The sources that would go through TorBox.
     internal string[] TorBox => Texts("torbox");
     internal string[] Own => Texts("own");
-    internal ProgramDownload[] Downloads => [.. (More?["downloads"]?.AsArray() ?? []).Select(d => new ProgramDownload((int)d["number"], (string)d["id"], (bool)d["whole"], (bool)d["shared"]))];
+    internal ProgramDownload[] Downloads => [.. (More?["downloads"]?.AsArray() ?? []).Select(d => new ProgramDownload((int)d["number"], (string)d["id"], (bool)d["whole"], (bool)d["shared"], [.. (d["with"]?.AsArray() ?? []).Select(n => (int)n)]))];
+    /// Those of the whole list that more than one has a hand in.
+    internal string[] Shared => Texts("shared");
 }
 
 // docs/DOWNLOADS-PROGRAMS.md: the service's calls for submissions of other programs.
@@ -85,6 +87,10 @@ internal sealed partial class DownloadsClient
     /// Contract 6: which downloads of the list are this program's alone.
     internal async Task<string[]> ProgramOwnAsync(string program, CancellationToken cancel = default) =>
         Submission(await CallLinksAsync("pathweft.programDownloads", new { program }, false, cancel)).Own;
+
+    /// Contract 6: which downloads of the list the owner and a submission have, or several submissions; their files stay.
+    internal async Task<string[]> ProgramSharedAsync(CancellationToken cancel = default) =>
+        Submission(await CallLinksAsync("pathweft.programDownloads", new { program = "" }, false, cancel)).Shared;
 
     /// These were taken off the list for the program; kept: what they had written stays.
     internal async Task<ProgramAnswer> ProgramDeletedAsync(string submission, int[] files, bool kept, CancellationToken cancel = default) =>

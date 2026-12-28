@@ -80,8 +80,10 @@ internal sealed partial class DownloadsClient
         return errors;
     }
 
-    /// DL-25: takes what has ended off the list; the files stay. A list that is only half read clears nothing.
-    internal async Task<(int Cleared, List<string> Errors)> ClearFinishedAsync(CancellationToken cancel = default)
+    internal static bool HasEnded(DownloadItem i) => i.Status is "complete" or "removed" or "error" && !i.Returning && !IsJob(i.Gid);
+
+    /// DL-25: takes what has ended off the list, or `only` these of it; the files stay. A list that is only half read clears nothing.
+    internal async Task<(int Cleared, List<string> Errors)> ClearFinishedAsync(ICollection<string> only = null, CancellationToken cancel = default)
     {
         var list = await ListAllPagedAsync(cancel);
         if (list is not { Complete: true })
@@ -91,7 +93,7 @@ internal sealed partial class DownloadsClient
         }
         int cleared = 0;
         var errors = new List<string>();
-        foreach (var item in list.Items.Where(i => i.Status is "complete" or "removed" or "error" && !i.Returning && !IsJob(i.Gid)))
+        foreach (var item in list.Items.Where(i => HasEnded(i) && only?.Contains(i.Gid) != false))
         {
             try
             {

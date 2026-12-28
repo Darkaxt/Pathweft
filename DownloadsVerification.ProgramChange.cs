@@ -133,11 +133,38 @@ internal static partial class DownloadsVerification
                 $"PROG-19 deleting is asked each time; closed, the row and its files stay, and with the owner's word they go: {gone.Say.ToJsonString()}");
             var plain = await Ask("cancel", new() { ["submission"] = one });
             check(plain.Exit == 0 && plain.Say["deleted"] == null && File.Exists(Path.Combine(outDir, "change-one.bin")) && reviews == 4, "PROG-07 cancel alone keeps what was downloaded: " + plain.Say.ToJsonString());
-            // The same file in a second submission: one download, and its data stays.
+            // The same file in a second submission: one download. For the same program it is still its own.
             string twin = Id((await Ask("submit", new() { ["key"] = "twin", ["folder"] = outDir, ["links"] = new JsonArray($"http://127.0.0.1:{fixturePort}/atonce/change-two.bin"), ["options"] = new JsonObject { ["name"] = "change-two.bin" } })).Say);
             Close();
-            var held = await Ask("pause", new() { ["submission"] = two, ["review"] = "never" });
-            check((await Mine()).Count(i => i.Name.StartsWith("change-two", StringComparison.Ordinal)) != 1 || Of(held.Say, "state") == "needs_owner", $"Contract 6 a download that two submissions use is not paused for one of them without the owner: {twin} {held.Say.ToJsonString()}");
+            string pair = (await Mine()).Single(i => i.Name.StartsWith("change-two", StringComparison.Ordinal)).Gid, pairFile = Path.Combine(outDir, "change-two.bin");
+            async Task<string> Behind(string submission, string by = null)
+            {
+                var more = new JsonObject { ["submission"] = submission };
+                if (by != null) more["program"] = new JsonObject { ["name"] = "Other", ["key"] = by };
+                return (await Ask("status", more)).Say["submission"]?["files"]?[0]?["download"]?.ToString();
+            }
+            var mineToo = await Ask("pause", new() { ["submission"] = two, ["review"] = "never" });
+            var onAgain = await Ask("resume", new() { ["submission"] = two, ["review"] = "never" });
+            check(await Behind(two) == pair && await Behind(twin) == pair && mineToo.Exit == 0 && Clean(mineToo.Say) && onAgain.Exit == 0, $"Contract 6 two submissions of one program have one download, and it is the program's own: {mineToo.Say.ToJsonString()}");
+
+            // Another program has it too: every form of a request asks, and what one lets go of runs on for the other.
+            var (_, otherKey) = list.Allow(null, "Other", @"C:\Made up\other.exe", outDir);
+            string mate = Id((await Ask("submit", new() { ["program"] = new JsonObject { ["name"] = "Other", ["key"] = otherKey }, ["key"] = "mate", ["folder"] = outDir, ["links"] = new JsonArray($"http://127.0.0.1:{fixturePort}/atonce/change-two.bin"), ["options"] = new JsonObject { ["name"] = "change-two.bin" } })).Say);
+            var queue = await client.ListAllAsync();
+            if (queue.First(i => i.Gid == pair).Status != "active") await client.StartNowAsync([.. queue.Where(i => i.Gid == pair)], queue);
+            bool goes = await Is("change-two.bin", "active") && await WaitUntilAsync(() => Task.FromResult(File.Exists(pairFile)), TimeSpan.FromSeconds(15));
+            var bySubmission = await Ask("pause", new() { ["submission"] = two, ["review"] = "never" });
+            var byOld = await Ask("pause", new() { ["full"] = false, ["submission"] = two, ["review"] = "never" });
+            var byList = await Ask("pause", new() { ["downloads"] = new JsonArray(pair), ["review"] = "never" });
+            check(goes && await Behind(mate, otherKey) == pair && new[] { bySubmission, byOld, byList }.All(x => Of(x.Say, "state") == "needs_owner") && await Is("change-two.bin", "active"),
+                $"Contract 6 a download another program uses is stopped by no form of a request without the owner: {bySubmission.Say.ToJsonString()} {byOld.Say.ToJsonString()} {byList.Say.ToJsonString()}");
+            var letGo = await Ask("cancel", new() { ["submission"] = twin, ["review"] = "never" });
+            check(letGo.Exit == 0 && State(letGo.Say) == "cancelled" && await Is("change-two.bin", "active"), $"PROG-07 cancel lets go of this submission's part, and the download runs on: {letGo.Say.ToJsonString()}");
+            Apply();
+            var stay = await Ask("cancel", new() { ["downloads"] = new JsonArray(pair), ["delete_files"] = true });
+            check(stay.Exit == 0 && stay.Say["deleted"]!.AsArray().Count == 0 && stay.Say["kept"]!.AsArray().Any(k => string.Equals((string)k["path"], pairFile, StringComparison.OrdinalIgnoreCase)) && File.Exists(pairFile),
+                $"Contract 6 files that several submissions use stay with the owner's word too, and the answer says so: {stay.Say.ToJsonString()}");
+            Close();
 
             // --- PROG-18: a sign-in for the site ---
             int was = reviews;
@@ -148,6 +175,22 @@ internal static partial class DownloadsVerification
             var signed = await Ask("submit", Signed("ask"));
             check(Of(unsigned.Say, "state") == "needs_owner" && none && signed.Exit == 0 && reviews == was + 1 && Rows().Contains("Saves a sign-in for 127.0.0.1", StringComparison.Ordinal) && !Rows().Contains(SignInFixture.Password, StringComparison.Ordinal)
                 && DownloadSignIns.List(client).Any(s => s.Host == "127.0.0.1" && s.User == SignInFixture.User) && !signed.Say.ToJsonString().Contains(SignInFixture.Password, StringComparison.Ordinal), "PROG-18 a sign-in is saved only with the owner's word, and its password is shown nowhere: " + signed.Say.ToJsonString());
+            // The folder changes while the owner is asked, and the second question is closed: nothing was added, and the sign-in of before stands.
+            DownloadSignIns.Save("127.0.0.1", "before", "kept", client);
+            client.UpdateSettings(s => { s.Dir = outDir; s.Folders.Enabled = false; });
+            await Task.Delay(2500); // the service takes changed settings within 2 s
+            int seen = 0;
+            DownloadChangeWindow.ShownForVerification = async w =>
+            {
+                if (seen++ > 0) return;
+                client.UpdateSettings(s => s.Dir = elsewhere);
+                await Task.Delay(2500);
+                await w.ApplyForVerification();
+            };
+            var moved = Signed("ask"); moved["key"] = "sign-moved"; moved.Remove("folder");
+            var unmoved = await Ask("submit", moved);
+            check(seen == 2 && Of(unmoved.Say, "state") == "declined" && DownloadSignIns.List(client).Any(s => s.Host == "127.0.0.1" && s.User == "before") && RemoteCredentials.Read(DownloadsSecrets.SiteTarget("127.0.0.1")) == "kept",
+                $"PROG-18 a refused add leaves the sign-in that was saved before: {seen} {unmoved.Say.ToJsonString()}");
             DownloadSignIns.Remove("127.0.0.1", client);
 
             // --- PROG-16: the folder of the settings ---
