@@ -517,6 +517,8 @@ impl RealWeb {
                     r.header("Content-Type", "application/x-www-form-urlencoded").body(text)
                 }
                 Body::Json(v) => r.header("Content-Type", "application/json").body(v.to_string()),
+                // reqwest tells no length for nothing at all, and a site may refuse that (411): Mega's changes of a folder are asked so.
+                Body::Raw(kind, bytes) if bytes.is_empty() => r.header("Content-Type", kind.as_str()).header("Content-Length", "0"),
                 Body::Raw(kind, bytes) => r.header("Content-Type", kind.as_str()).body(bytes.clone()),
             };
         }
@@ -717,8 +719,11 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((mut s, _)) = listener.accept().await {
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-                let _ = s.read(&mut [0u8; 4096]).await;
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await;
+                let mut asked = [0u8; 4096];
+                let n = s.read(&mut asked).await.unwrap_or(0);
+                let asked = String::from_utf8_lossy(&asked[..n]).to_ascii_lowercase();
+                let status = if asked.starts_with("post") && !asked.contains("content-length: 0") { "411 Length Required" } else { "200 OK" };
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").as_bytes()).await;
             }
         });
         let web = RealWeb::new(Clients::new(HashMap::from([("there.example".to_string(), format!("http://127.0.0.1:{port}"))])).unwrap(), None);
@@ -727,6 +732,8 @@ mod tests {
         assert_eq!(web.unresolved().as_deref(), Some("files.blocked-fixture.invalid"));
         assert!(!refused.contains("fixture"), "{refused}");
         assert!(page.send(Req::get("https://there.example/")).await.is_ok());
+        // Sending nothing has a length too.
+        assert_eq!(page.send(Req::post("https://there.example/", Body::Raw("text/plain".into(), Vec::new()))).await.unwrap().status, 200);
         assert_eq!(web.unresolved(), None);
         // a server that is off is not a name without an address
         assert!(web.send(Req::get("http://127.0.0.1:1/")).await.is_err() && web.unresolved().is_none());

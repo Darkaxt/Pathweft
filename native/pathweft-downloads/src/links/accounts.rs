@@ -5,6 +5,7 @@ use crate::mega::account::{SignInError, Standing};
 use crate::mega::signed::{Account, Kept};
 use crate::resolver::hosts::mega::Api;
 use crate::resolver::web::RealWeb;
+use crate::settings::Settings;
 use crate::testing::OVERRIDES;
 use serde_json::{Value, json};
 
@@ -53,6 +54,16 @@ impl Links {
         Some(SignedIn { account: &self.accounts.mega, user })
     }
 
+    /// The sign-ins as they are saved now. A changed settings file is taken every 2 s only, and a check right after Save, or a file added
+    /// then, must not ask with the former user or with none.
+    fn read_sign_ins(&self) {
+        if let Ok((saved, _)) = Settings::load(&self.dir.join("settings.json"))
+            && let Ok(mut now) = self.settings.write()
+        {
+            now.sites = saved.sites;
+        }
+    }
+
     /// Never through Byparr, which would see the session.
     pub(super) fn account_web(&self) -> RealWeb {
         RealWeb::new(self.clients(), None).public()
@@ -69,6 +80,7 @@ impl Links {
     /// `code`: of the second factor. Only this asks for one; a download never does.
     pub async fn check_account(&self, site: &str, code: Option<&str>) -> Result<Value, String> {
         (site == MEGA).then_some(()).ok_or("This site has no account that can be checked")?;
+        self.read_sign_ins();
         let signed = self.signed_in("mega").ok_or("There is no sign-in for Mega")?;
         let answer = signed.account.check(&Api(&self.account_web()), &signed.user, code).await;
         Ok(told(answer))
@@ -76,6 +88,7 @@ impl Links {
 
     pub async fn forget_account(&self, site: &str) -> Result<(), String> {
         (site == MEGA).then_some(()).ok_or("This site has no account that can be checked")?;
+        self.read_sign_ins();
         self.accounts.mega.forget(&Api(&self.account_web())).await
     }
 }
