@@ -219,6 +219,7 @@ public partial class MainWindow : Window
         uint shellNotifyId = SHChangeNotifyRegister(hwnd, 0x1000 | 0x8000 /* SHCNRF_ShellLevel | SHCNRF_NewDelivery */,
             SHCNE_ATTRIBUTES | SHCNE_UPDATEDIR | SHCNE_UPDATEITEM, WM_SHELLNOTIFY, 1, ref entry);
         Marshal.FreeCoTaskMem(desktop); // the registration keeps its own copy of the PIDL
+        FollowGamePictures();
         if (shellNotifyId != 0) Closed += (_, _) => SHChangeNotifyDeregister(shellNotifyId);
     }
 

@@ -75,7 +75,7 @@ internal static class GamePictures
     internal static GameImages Images((BitmapSource Icon, BitmapSource Banner) pictures, SheetTracks tracks) => new(Small(pictures.Icon), Small(pictures.Banner)) { Tracks = [.. tracks.Asked] };
 #if DEBUG
     internal static int ReadsForVerification;
-    internal static void ForgetForVerification() { KeptPictures.Clear(); ReadsForVerification = 0; }
+    internal static void ForgetForVerification() { KeptPictures.Clear(quiet: true); ReadsForVerification = 0; }
 #endif
 
     /// For a row (32) or a tile (128, 256); null: the file shows its type's icon. Runs on the lists' own threads.
@@ -100,7 +100,7 @@ internal static class GamePictures
                 if (!tracks.Refused && !KeptPictures.Keep(question, game)) return null; // cleared meanwhile: asked again
             }
             var picture = size > 32 ? Fit(game.Banner ?? game.Icon, size) : game.Row;
-            if (picture != null) own.AddOrUpdate(picture, game);
+            if (picture != null) own.AddOrUpdate(picture, question);
             return picture;
         }
         // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
@@ -109,9 +109,11 @@ internal static class GamePictures
     /// No tile shows more than 256 pixels.
     static BitmapSource Small(BitmapSource picture) => picture != null && Math.Max(picture.PixelWidth, picture.PixelHeight) > 256 ? Fit(picture, 256) : picture;
 
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> own = [];
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, KeptPictures.Question> own = [];
     /// A picture out of a game file, not the icon of a type.
     internal static bool Own(ImageSource image) => image != null && own.TryGetValue(image, out _);
+    /// Cleared since it was given out: its row shows the type's icon again, unless the file is read anew.
+    internal static bool Forgotten(ImageSource image) => image != null && own.TryGetValue(image, out var asked) && KeptPictures.Number(asked.Switch) != asked.Number;
 }
 
 /// What a game file shows of itself; both null: nothing.

@@ -67,18 +67,23 @@ internal sealed record TrackStamp(string Name, long Size, long Ticks)
 /// The files a sheet leads to. Each is asked about by itself: a sheet does not download the disc beside it (CORE-51).
 internal sealed class SheetTracks(Func<FileInfo, bool> may = null)
 {
+    /// Every file the sheet names.
     internal List<TrackStamp> Asked { get; } = [];
     /// One may not be read: what was found then is no lasting answer.
     internal bool Refused { get; private set; }
-    /// The path of a track that may be opened, or null.
-    internal string Open(string sheet, string name)
+    /// The file a sheet names, as it is now. A name with a path in it is not followed.
+    internal FileInfo Note(string sheet, string name)
     {
-        // a name with a path in it is not followed
-        if (name == null || name != Path.GetFileName(name)) return null;
+        if (string.IsNullOrEmpty(name) || name != Path.GetFileName(name)) return null;
         var file = new FileInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sheet)), name));
         var stamp = TrackStamp.Of(file);
         if (!Asked.Contains(stamp)) Asked.Add(stamp);
-        if (!file.Exists) return null;
+        return file;
+    }
+    /// The path of a track that may be opened, or null.
+    internal string Open(string sheet, string name)
+    {
+        if (Note(sheet, name) is not { Exists: true } file) return null;
         if (may?.Invoke(file) ?? GameSource.Of(file.FullName, file.Attributes) != GameOrigin.Online) return file.FullName;
         Refused = true;
         return null;

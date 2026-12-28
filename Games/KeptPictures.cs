@@ -68,8 +68,8 @@ internal static class KeptPictures
     }
     internal static void Tell(string path) => Arrived?.Invoke(path);
 
-    /// Both kinds unless one is named.
-    internal static void Clear(bool? switches = null)
+    /// Both kinds unless one is named. quiet: the lists are not told (checks).
+    internal static void Clear(bool? switches = null, bool quiet = false)
     {
         foreach (bool kind in switches is { } one ? [one] : new[] { false, true })
         {
@@ -80,7 +80,7 @@ internal static class KeptPictures
                 foreach (var file in Files(kind ? "s*" : "g*")) Delete(file);
                 onDisk = -1;
             }
-            Cleared?.Invoke(kind);
+            if (!quiet) Cleared?.Invoke(kind);
         }
     }
 

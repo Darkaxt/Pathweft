@@ -51,6 +51,7 @@ internal static class GameFiles
         if (Sheets.Contains(Path.GetExtension(path)))
         {
             sheet = SheetLines(path);
+            foreach (string name in TrackNames(sheet ?? [], Path.GetExtension(path))) tracks.Note(path, name);
             // of the discs that come with a sheet only the Dreamcast's have a picture
             if (sheet == null || forPicture && !HighDensity(sheet, Path.GetExtension(path))) return null;
             file = tracks.Open(path, TrackName(sheet, Path.GetExtension(path)));
@@ -128,6 +129,9 @@ internal static class GameFiles
         int quote = line.IndexOf('"');
         return (first, parts[2] == "4", quote >= 0 ? Quoted(line[quote..]) : parts[4]);
     }
+    static IEnumerable<string> TrackNames(string[] lines, string extension) => (extension.Equals(".cue", StringComparison.OrdinalIgnoreCase)
+        ? lines.Select(l => l.Trim()).Where(l => l.StartsWith("FILE ", StringComparison.OrdinalIgnoreCase)).Select(l => Quoted(l[5..].Trim()))
+        : lines.Select(l => GdiTrack(l) is var (_, _, name) ? name : null)).Where(n => n != null).Distinct(StringComparer.OrdinalIgnoreCase).Take(99);
     internal static string TrackName(IReadOnlyList<string> lines, string extension)
     {
         if (extension.Equals(".cue", StringComparison.OrdinalIgnoreCase))

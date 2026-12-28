@@ -460,6 +460,7 @@
           <Button x:Name="PanesCommand" Style="{StaticResource CompactCommand}" Click="Panes_Click" ToolTip="One pane or two (Ctrl+P)" AutomationProperties.Name="One or two panes"><Image Width="16" Height="16" Source="{DynamicResource CommandIcon.Panes}"/></Button>
           <Button x:Name="PreviewCommand" Style="{StaticResource CompactCommand}" Click="Preview_Click" ToolTip="Show the selected file beside the panes (Alt+P)" AutomationProperties.Name="Preview pane"><Image Width="16" Height="16" Source="{DynamicResource CommandIcon.Preview}"/></Button>
         </WrapPanel>
+        <StackPanel x:Name="GamePicturesLines" DockPanel.Dock="Right" Orientation="Horizontal"/>
         <TextBlock x:Name="Status" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420" HorizontalAlignment="Right" Margin="12,0,0,0"/>
       </DockPanel>
     </Grid>
