@@ -14,12 +14,13 @@ internal sealed partial class DownloadProgramsCommand
 
     async Task<JsonObject> SettingsAsync(Request ask, AllowedProgram allowed)
     {
-        if (!ask.Changes)
-            return !ask.Programs || allowed?.Rights.All == true ? await SettingsNowAsync(ask)
-                : await AskedAsync(ask, allowed, "settings\n" + ask.Program, "see which programs may download", "The list of allowed programs is yours.", ["Shows it their names, folders and rights, this once; no keys"], [], null, () => SettingsNowAsync(ask));
+        // Also for changes that change nothing: the list of programs is the owner's to show either way.
+        Task<JsonObject> ReadAsync() => !ask.Programs || allowed?.Rights.All == true ? SettingsNowAsync(ask)
+            : AskedAsync(ask, allowed, "settings\n" + ask.Program, "see which programs may download", "The list of allowed programs is yours.", ["Shows it their names, folders and rights, this once; no keys"], [], null, () => SettingsNowAsync(ask));
+        if (!ask.Changes) return await ReadAsync();
 
         var plan = await PlanSettingsAsync(ask);
-        if (plan.Rows.Count == 0) return (await SettingsNowAsync(ask)).Also("changed", new JsonArray());
+        if (plan.Rows.Count == 0) return (await ReadAsync()).Also("changed", new JsonArray());
         bool account = ask.Do.Any(d => d is "check_torbox" or "torbox_sites"), others = plan.Changes || ask.Do.Any(d => d is "start" or "restart" or "update_hosts");
         // The programs' list is read only (PROG-23), but it is shown to one with the third right only.
         bool all = allowed?.Rights.All == true;
