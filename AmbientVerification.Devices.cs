@@ -350,7 +350,7 @@ public partial class MainWindow
         check(!AmbientShown(Card("l4").Effect) && !AmbientShown(Card("l2").Effect) && !AmbientShown(Card("l2").Identify) && !AmbientShown(Card("l1").Keep) && !AmbientShown(Card("l1").Keyboard), "AMB-36 a light is offered nothing it cannot do");
         string[] facts = [.. Card("l1").Facts.Children.OfType<TextBox>().Select(b => b.Text)];
         check(facts.SequenceEqual(["A maker", "Model of l1", "2.1", "HID: made up", "2", "1"]) && Card("l3").Sign.ToolTip as string == "Keyboard" && Card("l4").Sign.ToolTip as string == "Light strip", "AMB-44 its details come from the program's hardware: " + string.Join("; ", facts));
-        string Signed(string kind, AmbientOldLight old = null) => AmbientDevicesTab.Sign(AmbientLevels.Parse(new JsonObject { ["devices"] = new JsonArray(new JsonObject { ["id"] = "x", ["name"] = "X 1", ["kind"] = kind }) }).Lights[0], null, old).Kind;
+        string Signed(string kind, AmbientOldLight old = null) => AmbientDevicesTab.Sign(AmbientLevels.Parse(new JsonObject { ["devices"] = new JsonArray(new JsonObject { ["id"] = "x", ["name"] = "X 1", ["kind"] = kind }) }).Lights[0] with { Leds = old == null ? null : new(old.Matrix, old.LedNames.Length, old.Kind) }, null).Kind;
         var keys = (await AmbientClient.Shared.HardwareAsync()).Lights[1];
         string[] signs = [Signed("keyboard"), Signed("mouse"), Signed("strip"), Signed("lamp"), Signed("", keys with { Kind = "strip" }), Signed(null, keys), Signed(null, keys with { LedNames = new string[104] })];
         check(keys.Matrix && signs.SequenceEqual(["Keyboard", "Mouse", "Light strip", "Lamp", "Light strip", "Mouse", "Keyboard"]), "AMB-44 the sign is what the program tells, else what the LEDs say: " + string.Join(", ", signs));

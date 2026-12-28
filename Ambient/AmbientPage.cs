@@ -446,7 +446,7 @@ internal sealed partial class AmbientPage : Border
             {
                 if (!rows.TryGetValue(light.Id, out var row)) lights.Children.Add((row = NewRow(light.Id, light.Name)).Root);
                 else if (row.Name.Text != light.Name) Named(row, light.Name);
-                var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id), null);
+                var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id));
                 (row.Sign.Text, row.Sign.ToolTip, row.Sign.Visibility) = (glyph, kind, Visibility.Visible);
                 row.Root.Visibility = light.Online ? Visibility.Visible : Visibility.Collapsed;
                 SetLevel(light.Id, light.Level);

@@ -18,11 +18,16 @@ internal static class AmbientJson
     internal static long Whole(this JsonNode node, string key, long otherwise) => node.Number(key) is { } d && Math.Abs(d) < 9e15 ? (long)d : otherwise;
 }
 
+/// What an older OpenRGB program's hardware record says of a light's LEDs, for its sign.
+internal readonly record struct AmbientLightLeds(bool Matrix, int Count, string Kind = null);
+
 /// Night: the light's own level at night, or null when it follows the screen.
 internal sealed record AmbientLight(string Id, string Name, bool Online, double Level, double? Night)
 {
     /// "keyboard", "mouse", "strip" or "lamp"; null: the program does not tell.
     internal string Kind { get; init; }
+    /// From the hardware record of an older OpenRGB program, when the snapshot did not tell Kind.
+    internal AmbientLightLeds? Leds { get; init; }
 }
 
 internal sealed record AmbientLevels(double All, double Fullscreen, double? NightNow, AmbientLight[] Lights)

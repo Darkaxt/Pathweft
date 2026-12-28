@@ -242,7 +242,7 @@ internal sealed partial class AmbientSettings
                 if (value is { } v) levels[id] = v; else levels.Remove(id);
             }
             var line = new DockPanel { Margin = new(0, 2, 0, 0) };
-            var (glyph, kind) = AmbientDevicesTab.Sign(light, State?.Device(id), null);
+            var (glyph, kind) = AmbientDevicesTab.Sign(light, State?.Device(id));
             var sign = new TextBlock { Text = glyph, ToolTip = kind, FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Width = 22, VerticalAlignment = VerticalAlignment.Center };
             var common = new TextBlock { VerticalAlignment = VerticalAlignment.Center, ToolTip = "The level in fullscreen programs counts" };
             common.SetResourceReference(TextBlock.ForegroundProperty, "Muted");

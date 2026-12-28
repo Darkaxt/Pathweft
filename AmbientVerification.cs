@@ -51,6 +51,7 @@ public partial class MainWindow
             await Part(() => VerifyAmbientOldDraft(check));
             await Part(() => VerifyAmbientOldModes(check));
             await Part(() => VerifyAmbientOldDevices(check));
+            await Part(() => VerifyAmbientSigns(check));
             await Part(() => { VerifyAmbientEffectDialog(check); return Task.CompletedTask; });
             await Part(() => VerifyAmbientLooks(check));
             await Part(() => VerifyAmbientLists(check));

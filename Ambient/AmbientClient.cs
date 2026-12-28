@@ -2,6 +2,7 @@
 // Pathweft's own engine (docs/AMBILIGHT.md, native/pathweft-lights) speaks the same and is asked first when it runs.
 // OpenRGB publishes a pipe and a token in office-control.json beside its folder; one JSON object a line, answered with
 // {"id","ok","result"} or {"id","ok":false,"error"}.
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -28,7 +29,14 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
     static readonly SemaphoreSlim saving = new(1, 1); // of all clients: each reads the settings, changes them and writes them back
+    static readonly ConcurrentDictionary<AmbientEndpoint, LightSignCache> signCache = new();
     long next;
+
+    sealed class LightSignCache
+    {
+        internal readonly SemaphoreSlim Gate = new(1, 1);
+        internal readonly ConcurrentDictionary<string, AmbientLightLeds?> Known = new();
+    }
 
     /// Whether the last request found the light program.
     internal bool Running { get; private set; }
@@ -120,7 +128,51 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         var look = new JsonObject { ["command"] = "snapshot" };
         if (effects) look["effects"] = true;
         var (root, at) = await LookAsync(look).ConfigureAwait(false);
-        return root == null ? null : AmbientState.Parse(root) with { At = at };
+        return root == null ? null : await WithSignsAsync(AmbientState.Parse(root) with { At = at }).ConfigureAwait(false);
+    }
+
+    /// Older OpenRGB programs do not tell a light's kind in the snapshot; ask their hardware once per program and unseen light.
+    internal static async Task<AmbientState> WithSignsAsync(AmbientState state)
+    {
+        if (state == null || state.Own || state.At == null) return state;
+        if (signCache.Count > 16 && !signCache.ContainsKey(state.At)) signCache.Clear();
+        var cache = signCache.GetOrAdd(state.At, _ => new());
+        static bool Needs(AmbientState s, LightSignCache c) => s.Levels.Lights.Any(l => l.Online && l.Kind is not { Length: > 0 } && !c.Known.ContainsKey(l.Id));
+        if (Needs(state, cache))
+        {
+            await cache.Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (Needs(state, cache))
+                {
+                    string[] missing = [.. state.Levels.Lights.Where(l => l.Online && l.Kind is not { Length: > 0 } && !cache.Known.ContainsKey(l.Id)).Select(l => l.Id)];
+                    AmbientHardware hardware = null;
+                    try { hardware = await For(state.At).HardwareAsync().ConfigureAwait(false); }
+                    catch (InvalidOperationException) { }
+                    if (hardware != null)
+                        foreach (var old in hardware.Lights.Concat(hardware.Others))
+                            if (old.Id is { Length: > 0 }) cache.Known[old.Id] = new AmbientLightLeds(old.Matrix, old.LedNames.Length, old.Kind);
+                    foreach (string id in missing) cache.Known.TryAdd(id, null);
+                }
+            }
+            finally { cache.Gate.Release(); }
+        }
+        var levels = ApplySigns(state.Levels, state.At);
+        return ReferenceEquals(levels, state.Levels) ? state : state with { Levels = levels };
+    }
+
+    internal static AmbientLevels ApplySigns(AmbientLevels levels, AmbientEndpoint at)
+    {
+        if (levels == null || at == null || !signCache.TryGetValue(at, out var cache) || cache.Known.IsEmpty) return levels;
+        bool changed = false;
+        var lights = new AmbientLight[levels.Lights.Length];
+        for (int i = 0; i < levels.Lights.Length; i++)
+        {
+            var light = levels.Lights[i];
+            if (light.Leds == null && cache.Known.TryGetValue(light.Id, out var leds) && leds != null) { light = light with { Leds = leds }; changed = true; }
+            lights[i] = light;
+        }
+        return changed ? levels with { Lights = lights } : levels;
     }
 
     /// The answer, and the light program that gave it.
@@ -136,7 +188,8 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     {
         var request = new JsonObject { ["command"] = "intensity", ["target"] = device == null ? "master" : "device", ["value"] = level };
         if (device != null) request["device"] = device;
-        return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientLevels.Parse(root) : null;
+        var (root, at) = await LookAsync(request).ConfigureAwait(false);
+        return root == null ? null : ApplySigns(AmbientLevels.Parse(root), at);
     }
 
     /// level null: the light follows the screen at night.

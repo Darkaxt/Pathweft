@@ -82,7 +82,7 @@ internal sealed partial class QuickControlsController
         all.Add(Tile("ambient.lights", "\uEA80", "Ambient lights", state.Levels.All > 0 || state.LightsSay != "On" ? state.LightsSay : "Level 0", state.Lit,
             c => state.Lit ? c.PauseAsync("lighting", "forever") : LightAsync(c, state), PauseChoices("lighting", state.Screen.Lights, state.Lit, c => LightAsync(c, state)).Append(new("end", AmbientEnd.End, false, _ => TurnAmbientAsync(false))).ToArray()) with
         {
-            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l => Level(l.Id, l.Name, l.Level, AmbientDevicesTab.Sign(l, state.Device(l.Id), null)))],
+            Levels = [Level(null, "All lights", state.Levels.All), .. state.Levels.Lights.Where(l => l.Online).Select(l => Level(l.Id, l.Name, l.Level, AmbientDevicesTab.Sign(l, state.Device(l.Id))))],
         });
 
         var screen = state.Screen;

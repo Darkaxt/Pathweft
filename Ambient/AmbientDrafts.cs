@@ -156,7 +156,7 @@ internal sealed class AmbientDrafts
     /// The light map and the output settings in one request. insist: also over what was changed elsewhere.
     internal Task SaveLightsAsync(bool insist = false) => SaveAsync(insist, () => LightsChanged, () => LightsHeld, () => { Map.Insist(); Output.Insist(); }, async (client, root, at) =>
     {
-        var state = AmbientState.Parse(root) with { At = at };
+        var state = await AmbientClient.WithSignsAsync(AmbientState.Parse(root) with { At = at });
         bool map = Map.Changed;
         var (settings, layout) = (Output.Send(), map ? Map.Send() : root.At("layout")?.DeepClone() as JsonArray ?? []);
         // Pathweft's own effects let go of a light before it follows the screen
