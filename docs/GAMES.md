@@ -32,12 +32,12 @@ What rom-properties 2.9 has: titles for nearly every console below, icons for 3D
 
 ## Missing pictures (S279)
 
-Pictures the files hold and Pathweft does not show yet, found by a review on 2026-12-26 and checked in the code:
+Pictures the files hold and Pathweft does not show yet, found by a review on 2026-12-26 and checked in the code. What the references offer, each requirement in detail, where it applies and the plan are in [GAMES-PICTURES.md](GAMES-PICTURES.md):
 
 | ID | Requirement |
 | --- | --- |
 | GAME-09 | Switch `.nsp`, `.xci`, `.nsz` and `.xcz` show the game's own icon, title, publisher and version once the user has named his own key file in Settings. Off until then. Pathweft ships no keys and never looks for any; the file is only read, its content is never kept, logged or exported. This replaces the ruling "no keys are asked for". The control part is not compressed in `.nsz` and `.xcz`. |
-| GAME-10 | GameCube `.rvz` shows its banner; no keys are needed. |
+| GAME-10 | GameCube `.rvz` and `.wia` show their banner; no keys are needed. |
 | GAME-11 | PSP discs show the wide picture (`PIC1.PNG`) and Wii U `.wua` the wide start picture (`bootTvTex.tga`) in large tiles and the preview; lists keep the icon. |
 | GAME-12 | A picture that was read once is kept on disk with the file's version, so that a file on a cloud drive shows it in lists and tiles from then on. Nothing is read for a whole cloud folder unasked (CORE-51); a folder's command "Get game pictures" asks for it, says how much is read at most and can be cancelled. |
 | GAME-13 | A DS game in an archive shows its icon also when it lies beyond the first 16 MB, up to a fixed limit. |
