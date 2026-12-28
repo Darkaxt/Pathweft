@@ -267,7 +267,7 @@ impl Links {
     }
 
     /// The owner paused everything: no choice that is still open starts its download.
-    pub(in crate::links) fn hold_choices(&self) {
+    pub fn hold_choices(&self) {
         let news = self.programs.book().hold(None);
         if news {
             let _ = self.programs.save();
