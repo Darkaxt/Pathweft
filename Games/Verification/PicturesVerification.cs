@@ -56,7 +56,7 @@ public partial class MainWindow
     }
     static byte[] SamplePsp(params (string Name, byte[] Data)[] pictures) => DiscsChecks.BuildMinimalIso("PSP", [], "PSP_GAME",
         [("PARAM.SFO;1", DiscsChecks.BuildTestSfo([("DISC_ID", "ULUS90001"), ("DISC_VERSION", "1.00"), ("TITLE", "Lunar Example")])), .. pictures]);
-    const string SwitchKeyText = "header_key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\r\nkey_area_key_application_04 = 202122232425262728292a2b2c2d2e2f\r\n";
+    const string SwitchKeyText = "header_key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\r\nkey_area_key_application_04 = 202122232425262728292a2b2c2d2e2f\r\ntitlekek_04 = 303132333435363738393a3b3c3d3e3f\r\n";
     static byte[] SampleSwitch(string title)
     {
         byte[] header = [.. Enumerable.Range(0, 32).Select(i => (byte)i)], area = [.. Enumerable.Range(32, 16).Select(i => (byte)i)];

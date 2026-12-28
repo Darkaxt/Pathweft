@@ -232,10 +232,10 @@ public partial class MainWindow
             check(await GameUntil(() => GamePictures.Own(Row().SmallIcon)), "GAME-09b: the folder on screen then shows the game's own icon");
             check(await GameUntil(() => settings.GamePicturesUsed.Text.StartsWith("1 ") || KeptPictures.OnDisk().Count == 1), "GAME-12: its picture is kept");
             check(!File.ReadAllText(Path.Combine(DataFolder.Cache, "game-pictures", Path.GetFileName(Directory.GetFiles(KeptPictures.Folder).Single()))).Contains("header_key", StringComparison.OrdinalIgnoreCase), "GAME-09a: no key is kept with it");
+            settings.ShowPage(SettingsWindow.SettingsPage.Previews); settings.GamePicturesClear.BringIntoView(); await Task.Delay(300); settings.UpdateLayout();
+            LaptopPicture(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "game-settings");
             settings.UseSwitchKeys("");
             check(await GameUntil(() => !GamePictures.Own(Row().SmallIcon) && KeptPictures.OnDisk().Count == 0 && settings.SwitchKeysText.Text == "None chosen"), "GAME-09a: removed, the icon goes and nothing is kept");
-            settings.UpdateLayout();
-            LaptopPicture(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "game-settings");
         }
         finally { settings.UseSwitchKeys(before); await settings.GameFilesForVerification; settings.Close(); GameFiles.OpenedForVerification = null; await S1Verification.Navigate(Left, root); }
     }
