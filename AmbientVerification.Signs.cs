@@ -129,6 +129,70 @@ public partial class MainWindow
             check(first != null && second != null && broken.HardwareLooks == 0,
                 $"Issue 723 a program without hardware never fails state: first={first != null} second={second != null}");
         }
+
+        // 3. A failed hardware request is retried after the wait, not within it, and never fails state.
+        var savedWait = AmbientClient.SignRetryWait;
+        try
+        {
+            AmbientClient.SignRetryWait = TimeSpan.FromMilliseconds(120);
+            using var flaky = new FakeLightProgram();
+            flaky.MakeOld();
+            flaky.Change(s =>
+            {
+                var devices = (JsonArray)s["intensity"]["devices"];
+                devices[2]["name"] = "Desk unit";
+                devices[2].AsObject().Remove("kind");
+            });
+            flaky.RefuseHardware = "Hardware busy";
+            var client = AmbientClient.For(flaky.Endpoint);
+            var first = await client.StateAsync();
+            int looksAfterFail = flaky.HardwareLooks;
+            string signDuringWait = first == null ? null : AmbientDevicesTab.Sign(first.Levels.Lights.First(l => l.Id == "l3"), null).Kind;
+            var within = await client.StateAsync();
+            int looksWithinWait = flaky.HardwareLooks;
+            await Task.Delay(180);
+            var after = await client.StateAsync();
+            int looksAfterWait = flaky.HardwareLooks;
+            string signAfterWait = after == null ? null : AmbientDevicesTab.Sign(after.Levels.Lights.First(l => l.Id == "l3"), null).Kind;
+            check(first != null && within != null && after != null && looksAfterFail == 1 && looksWithinWait == 1 && looksAfterWait == 2 && signDuringWait == "Lamp" && signAfterWait == "Mouse",
+                $"Issue 723 failed hardware request retries after wait: looks={looksAfterFail},{looksWithinWait},{looksAfterWait} signs={signDuringWait}->{signAfterWait}");
+        }
+        finally { AmbientClient.SignRetryWait = savedWait; }
+
+        // 4. After a failed first request, opening Devices tab repairs the Lights page sign without waiting.
+        using (var repair = new FakeLightProgram())
+        {
+            repair.MakeOld();
+            repair.Change(s =>
+            {
+                var devices = (JsonArray)s["intensity"]["devices"];
+                devices[2]["name"] = "Desk unit";
+                devices[2].AsObject().Remove("kind");
+            });
+            repair.RefuseHardware = "Hardware busy";
+            AmbientClient.UseForVerification(() => repair.Endpoint);
+            AmbientDrafts.RenewForVerification();
+            var page = new AmbientPage(() => AmbientClient.Shared, null, null);
+            var host = new Window { Content = page, Width = 800, Height = 640 };
+            HiddenTrialPresentation.Prepare(host);
+            host.Show();
+            try
+            {
+                await page.RefreshAsync();
+                await AmbientDrawn();
+                string beforeDevices = page.RowForVerification("l3")?.Sign.ToolTip as string;
+                page.Select(AmbientTab.Devices);
+                await page.DevicesForVerification.LookForVerification();
+                await AmbientSettled(page);
+                page.Select(AmbientTab.Lights);
+                await page.RefreshAsync();
+                await AmbientDrawn();
+                string afterDevices = page.RowForVerification("l3")?.Sign.ToolTip as string;
+                check(beforeDevices == "Lamp" && afterDevices == "Mouse" && repair.HardwareLooks == 2,
+                    $"Issue 723 Devices tab hardware read repairs Lights page sign without waiting: before={beforeDevices} after={afterDevices} looks={repair.HardwareLooks}");
+            }
+            finally { host.Close(); }
+        }
     }
 }
 #endif

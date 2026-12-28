@@ -119,7 +119,12 @@ internal sealed partial class FakeLightProgram : IDisposable
         lock (gate)
         {
             string command = request.Text("command");
-            if (command == "snapshot") { Snapshots++; return Good(Snapshot(request)); }
+            if (command == "snapshot")
+            {
+                Snapshots++;
+                if (request.Yes("hardware") && RefuseHardware is { } whyHw) { HardwareLooks++; RefuseHardware = null; return Bad(whyHw); }
+                return Good(Snapshot(request));
+            }
             if (command == "keep_test")
             {
                 bool runs = State.Text("test_mode") != "none" && request.Whole("test", 0) == Test;

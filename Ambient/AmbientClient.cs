@@ -26,7 +26,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     const int MaxAnswer = 8 * 1024 * 1024;
     internal const string NotAnswering = "The light program does not answer.", NotRunning = "The light program is not running.", IsStarting = "The light program is starting.";
     internal static AmbientClient Shared { get; private set; } = new(FindRunning);
-    internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
+    internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10), SignRetryWait = TimeSpan.FromSeconds(60);
 
     static readonly SemaphoreSlim saving = new(1, 1); // of all clients: each reads the settings, changes them and writes them back
     static readonly ConcurrentDictionary<AmbientEndpoint, LightSignCache> signCache = new();
@@ -36,6 +36,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     {
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal readonly ConcurrentDictionary<string, AmbientLightLeds?> Known = new();
+        internal long RetryAfter;
     }
 
     /// Whether the last request found the light program.
@@ -131,13 +132,25 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         return root == null ? null : await WithSignsAsync(AmbientState.Parse(root) with { At = at }).ConfigureAwait(false);
     }
 
+    /// Updates the remembered LED facts for one program from a hardware answer it just gave.
+    internal static void RememberSigns(AmbientEndpoint at, AmbientHardware hardware)
+    {
+        if (at == null || hardware == null) return;
+        if (signCache.Count > 16 && !signCache.ContainsKey(at)) signCache.Clear();
+        var cache = signCache.GetOrAdd(at, _ => new());
+        foreach (var old in hardware.Lights.Concat(hardware.Others))
+            if (old.Id is { Length: > 0 }) cache.Known[old.Id] = new AmbientLightLeds(old.Matrix, old.LedNames.Length, old.Kind);
+        Volatile.Write(ref cache.RetryAfter, 0);
+    }
+
     /// Older OpenRGB programs do not tell a light's kind in the snapshot; ask their hardware once per program and unseen light.
     internal static async Task<AmbientState> WithSignsAsync(AmbientState state)
     {
         if (state == null || state.Own || state.At == null) return state;
         if (signCache.Count > 16 && !signCache.ContainsKey(state.At)) signCache.Clear();
         var cache = signCache.GetOrAdd(state.At, _ => new());
-        static bool Needs(AmbientState s, LightSignCache c) => s.Levels.Lights.Any(l => l.Online && l.Kind is not { Length: > 0 } && !c.Known.ContainsKey(l.Id));
+        static bool Needs(AmbientState s, LightSignCache c) => Environment.TickCount64 >= Volatile.Read(ref c.RetryAfter)
+            && s.Levels.Lights.Any(l => l.Online && l.Kind is not { Length: > 0 } && !c.Known.ContainsKey(l.Id));
         if (Needs(state, cache))
         {
             await cache.Gate.WaitAsync().ConfigureAwait(false);
@@ -146,13 +159,15 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
                 if (Needs(state, cache))
                 {
                     string[] missing = [.. state.Levels.Lights.Where(l => l.Online && l.Kind is not { Length: > 0 } && !cache.Known.ContainsKey(l.Id)).Select(l => l.Id)];
-                    AmbientHardware hardware = null;
-                    try { hardware = await For(state.At).HardwareAsync().ConfigureAwait(false); }
-                    catch (InvalidOperationException) { }
-                    if (hardware != null)
-                        foreach (var old in hardware.Lights.Concat(hardware.Others))
-                            if (old.Id is { Length: > 0 }) cache.Known[old.Id] = new AmbientLightLeds(old.Matrix, old.LedNames.Length, old.Kind);
-                    foreach (string id in missing) cache.Known.TryAdd(id, null);
+                    try
+                    {
+                        _ = await For(state.At).HardwareAsync().ConfigureAwait(false);
+                        foreach (string id in missing) cache.Known.TryAdd(id, null);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        Volatile.Write(ref cache.RetryAfter, Environment.TickCount64 + (long)SignRetryWait.TotalMilliseconds);
+                    }
                 }
             }
             finally { cache.Gate.Release(); }

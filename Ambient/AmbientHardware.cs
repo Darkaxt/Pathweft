@@ -186,7 +186,13 @@ internal static class AmbientHardwareRequests
 {
     /// Null: the program tells nothing of its hardware.
     internal static async Task<AmbientHardware> HardwareAsync(this AmbientClient client)
-        => await client.AskAsync(new() { ["command"] = "snapshot", ["hardware"] = true }).ConfigureAwait(false) is { } root ? AmbientHardware.Parse(root) : throw new InvalidOperationException(AmbientClient.NotAnswering);
+    {
+        var (root, at) = await client.LookAsync(new() { ["command"] = "snapshot", ["hardware"] = true }).ConfigureAwait(false);
+        if (root == null) throw new InvalidOperationException(AmbientClient.NotAnswering);
+        var hardware = AmbientHardware.Parse(root);
+        if (hardware != null) AmbientClient.RememberSigns(at, hardware);
+        return hardware;
+    }
 
     /// Looks for the lights again, with either program.
     internal static Task RescanAsync(this AmbientClient client) => SendAsync(client, new() { ["command"] = "hardware", ["action"] = "rescan" });
