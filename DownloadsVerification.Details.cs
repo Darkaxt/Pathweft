@@ -186,6 +186,22 @@ internal static partial class DownloadsVerification
             await client.RemoveAndDeleteAsync(tGid, deleteFiles: false);
         }
 
+        // --- DET-7: the address a running download comes from, without its sign-in ---
+        string from = await client.AddUriAsync($"http://made:up@127.0.0.1:{fixturePort}/atonce/servers.bin", new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "servers.bin" });
+        await WaitUntilAsync(async () => (await client.TellStatusAsync(from)) is { Status: "active", DownloadSpeed: > 0 }, TimeSpan.FromSeconds(15));
+        await panel.RefreshDownloadsAsync();
+        panel.DownloadsListForVerification.SelectedItem = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == from);
+        panel.OpenDetailsForVerification();
+        panel.SelectDetailsTabForVerification(5); // Servers tab
+        await WaitUntilAsync(async () =>
+        {
+            await panel.RefreshDownloadDetailsAsync();
+            return panel.DetailsServersForVerification is [{ SpeedText.Length: > 0 }];
+        }, TimeSpan.FromSeconds(8));
+        check(panel.DetailsServersForVerification is [{ SpeedText.Length: > 0 } server] && server.Address.Contains($"127.0.0.1:{fixturePort}", StringComparison.Ordinal) && !server.Address.Contains("made", StringComparison.Ordinal),
+            "DET-7 Servers lists the address a download comes from, with its speed: " + string.Join("; ", panel.DetailsServersForVerification.Select(r => r.Address + " " + r.SpeedText)));
+        await client.RemoveAndDeleteAsync(from, deleteFiles: true);
+
         // --- DL-25: queue order and Force start with max_concurrent = 1 ---
         var prevSettings = client.ReadSettings();
         await client.ChangeGlobalOptionAsync(new Dictionary<string, string> { ["max-concurrent-downloads"] = "1" });

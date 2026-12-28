@@ -120,6 +120,8 @@ pub struct RequestGroup {
     /// exposed through the shared status snapshot and is updated by the
     /// protocol schedulers while their real connections are active.
     pub(crate) connection_state: Arc<ConnectionState>,
+    /// The addresses its running requests use (Pathweft PROG-20).
+    pub(super) server_uses: Arc<super::ServerUses>,
 
     /// Changes when the group's URI sources are edited at runtime.
     pub(crate) uri_generation: Arc<AtomicU64>,
@@ -301,6 +303,7 @@ impl RequestGroup {
             bt_bitfield: std::sync::RwLock::new(None),
             bt_peer_snapshots: Arc::new(std::sync::RwLock::new(Vec::new())),
             connection_state: Arc::new(ConnectionState::new()),
+            server_uses: Arc::default(),
             uri_generation: Arc::new(AtomicU64::new(0)),
             uri_notify: Arc::new(Notify::new()),
             download_context: std::sync::RwLock::new(None),

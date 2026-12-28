@@ -43,6 +43,8 @@ impl SequentialDownloader {
     ) -> GapDownloadResult {
         let connection_guard = ActiveConnectionGuard::new(std::sync::Arc::clone(&self.group));
         connection_guard.set(1);
+        let server_uses = self.group.recover().server_uses();
+        let _server_use = server_uses.begin(uri, uri, None);
         let gaps = Self::find_all_gaps(completed_ranges, total_length);
         tracing::info!(
             "Starting sequential download with gaps: uri={}, total={}, gaps={:?}",

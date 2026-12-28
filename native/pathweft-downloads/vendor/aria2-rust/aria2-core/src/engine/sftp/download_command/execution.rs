@@ -79,6 +79,14 @@ impl SftpDownloadCommand {
         self.check_cancelled()?;
         let connection_guard = ActiveConnectionGuard::new(Arc::clone(&self.group));
         connection_guard.set(1);
+        let server_uses = self.group.recover().server_uses();
+        let address = format!(
+            "sftp://{}:{}/{}",
+            self.host,
+            self.port,
+            self.remote_path.trim_start_matches('/')
+        );
+        let _server_use = server_uses.begin(&address, &address, None);
         // -----------------------------------------------------------------
         // Phase 0: Initialization
         // -----------------------------------------------------------------

@@ -9,6 +9,7 @@ mod halt_reason;
 mod options;
 mod progress;
 pub mod result_code;
+mod server_use;
 mod status;
 mod status_snapshot;
 
@@ -56,5 +57,7 @@ pub use options::{
 };
 pub use progress::AtomicProgress;
 pub use result_code::DownloadResultCode;
+pub use server_use::StreamServer;
+pub(crate) use server_use::ServerUses;
 pub use status::DownloadStatus;
 pub use status_snapshot::{BtStatusSnapshot, DownloadStatusSnapshot};

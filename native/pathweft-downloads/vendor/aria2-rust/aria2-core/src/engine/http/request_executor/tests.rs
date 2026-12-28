@@ -193,6 +193,7 @@ fn live_connection_counts_separate_h1_connections_from_h2_sessions_and_streams()
         next_task_id: 1,
         write_budget: WriteBudget::new(WRITE_QUEUE_BUDGET_BYTES),
         refresh_by_authority: std::collections::HashMap::new(),
+        servers: Arc::default(),
     };
 
     assert_eq!(
@@ -266,6 +267,7 @@ async fn completion_event_reclaims_only_its_task() {
         total_limit: 1,
         write_budget: WriteBudget::new(WRITE_QUEUE_BUDGET_BYTES),
         refresh_by_authority: std::collections::HashMap::new(),
+        servers: Arc::default(),
         tasks: vec![
             RunningTask {
                 id: 1,
@@ -338,6 +340,7 @@ async fn selecting_next_result_does_not_drop_a_received_completion() {
         total_limit: 1,
         write_budget: WriteBudget::new(WRITE_QUEUE_BUDGET_BYTES),
         refresh_by_authority: std::collections::HashMap::new(),
+        servers: Arc::default(),
         tasks: vec![RunningTask {
             id: 1,
             segment_index: 0,

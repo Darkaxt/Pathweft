@@ -117,6 +117,9 @@ impl App {
             // data/control files even if persisted per-task options disabled
             // continuation or came from an older session without that option.
             restored_options.insert("continue".to_string(), "true".to_string());
+            // Pathweft PROG-15: whether it waits is the state the entry was saved in. The option is how it was added; one that was
+            // added paused and started since would wait again after every start.
+            restored_options.remove("pause");
             for (name, value) in &proxy {
                 match value {
                     Some(value) => restored_options.insert((*name).to_string(), value.clone()),

@@ -140,6 +140,8 @@ internal static partial class DownloadsVerification
             DownloadChangeWindow.ShownForVerification = null;
             await client.ChangeGlobalOptionAsync(new() { ["metalink-language"] = "" });
             foreach (var p in list.List()) list.Remove(p.Id);
+            // One that stays would hold the only place of the parts after this one.
+            foreach (var i in (await client.ListAllAsync() ?? []).Where(i => i.Dir?.TrimEnd('\\').StartsWith(staging, StringComparison.OrdinalIgnoreCase) == true)) await client.RemoveAndDeleteAsync(i.Gid, true);
         }
     }
 }

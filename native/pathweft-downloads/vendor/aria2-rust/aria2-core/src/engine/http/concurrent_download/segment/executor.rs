@@ -41,6 +41,7 @@ pub(super) fn create(
     executor.set_shared_auth_factory(std::sync::Arc::clone(&dl.auth_factory));
     executor.set_origin_sensitive_headers_allowed(dl.origin_sensitive_headers_allowed);
     executor.set_encrypted(dl.encrypted);
+    executor.set_server_uses(dl.group.recover().server_uses());
     if let Some(refresh_url) = refresh_url {
         executor.set_refresh_urls(std::collections::HashMap::from([(
             authority_key.to_owned(),

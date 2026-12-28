@@ -9,6 +9,7 @@
 - **Changing the options or files of a running download** no longer costs it its place, and several downloads moved to the top or bottom together keep their order.
 - **Link lists (metalink):** the files you tick are the ones that come, "add paused" also holds torrents inside the list, and name and checksum survive a restart.
 - **Details** offers all seven orders for the pieces of a torrent and no longer changes one it did not know. The speed graph has the last five minutes also when Details was closed.
+- **Details, Servers** lists the addresses a download comes from; it was always empty. A download that was added paused and started later no longer waits again after a restart.
 - Links that a web page has sent stay until you have answered. A download that waits for a name you allowed in Control D goes on also when Pathweft is closed. Adding the same file twice under one name gives one download.
 - The record of short freezes no longer misses some of them.
 

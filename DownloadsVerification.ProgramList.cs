@@ -104,7 +104,7 @@ internal static partial class DownloadsVerification
         string[] parts = [.. DownloadProgramsCommand.DetailPartsForVerification], missing = [.. parts.Where(p => web?.ContainsKey(p) != true && files?.ContainsKey(p) != true)];
         check(both.Whole && missing.Length == 0 && (bool?)web?["complete"] == true && (bool?)files?["complete"] == true && web["link"] == null && ((string)web["link_note"])?.Length > 0 && web["servers"] is JsonArray { Count: > 0 } && files["file_list"] is JsonArray { Count: 2 }
             && ((string)files["link"])?.StartsWith("magnet:?xt=urn:btih:", StringComparison.Ordinal) == true && files["trackers"] is JsonArray { Count: 1 } && (bool?)web["options"]?["cookies_set"] == true,
-            $"PROG-20 Details has every tab; missing: {string.Join(",", missing)} {Limit(both.Text, 1500)}");
+            $"PROG-20 Details has every tab; missing: {string.Join(",", missing)}; servers {web?["servers"]?.ToJsonString()}; {Limit(both.Text, 1500)}");
         check(!list.Text.Contains(Secret, StringComparison.Ordinal) && !both.Text.Contains(Secret, StringComparison.Ordinal), "Contract 8 neither shows a token of an address, a cookie or a tracker's key");
 
         // --- what the page does with rows, for one, for several and for all ---

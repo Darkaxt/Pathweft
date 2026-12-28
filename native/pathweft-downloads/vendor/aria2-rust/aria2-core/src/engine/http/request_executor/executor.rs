@@ -10,6 +10,7 @@ use crate::engine::http::segment_downloader::{
 };
 use crate::http::auth::AuthConfigFactory;
 use crate::http::{AuthResolveOptions, HttpRequestPolicy};
+use crate::request::request_group::ServerUses;
 
 use super::admission::{ExecutorState, RunningTask};
 use super::{HttpConnectionCounts, HttpSegmentRequest, HttpSegmentRequestResult};
@@ -37,6 +38,8 @@ pub struct HttpSegmentRequestExecutor {
     /// Original stable URL for each authority, used only to refresh an
     /// authorization failure from a redirect target.
     pub(super) refresh_by_authority: HashMap<String, String>,
+    /// Where each running request notes its address (Pathweft PROG-20).
+    pub(super) servers: Arc<ServerUses>,
 }
 
 impl HttpSegmentRequestExecutor {
@@ -71,6 +74,10 @@ impl HttpSegmentRequestExecutor {
 
     pub(crate) fn set_encrypted(&mut self, encrypted: bool) {
         self.encrypted = encrypted;
+    }
+
+    pub(crate) fn set_server_uses(&mut self, servers: Arc<ServerUses>) {
+        self.servers = servers;
     }
 
     pub(crate) fn set_shared_auth_factory(
@@ -131,6 +138,7 @@ impl HttpSegmentRequestExecutor {
             next_task_id: 1,
             write_budget: WriteBudget::new(WRITE_QUEUE_BUDGET_BYTES),
             refresh_by_authority: HashMap::new(),
+            servers: Arc::default(),
         }
     }
 
@@ -184,10 +192,17 @@ impl HttpSegmentRequestExecutor {
             .refresh_by_authority
             .get(&request.authority_key)
             .cloned();
+        let progress = Arc::clone(&request.progress);
+        let server_use = self.servers.begin(
+            refresh_url.as_deref().unwrap_or(&request.url),
+            &request.url,
+            Some(Box::new(move || progress.recent_throughput_bps())),
+        );
         let task_id = self.next_task_id;
         self.next_task_id = self.next_task_id.wrapping_add(1).max(1);
 
         let handle = tokio::spawn(async move {
+            let _server_use = server_use;
             let mut used_client_index = client_index;
             let make_downloader = |client: &reqwest::Client| {
                 HttpSegmentDownloader::new_with_policy(client, request_policy.clone())

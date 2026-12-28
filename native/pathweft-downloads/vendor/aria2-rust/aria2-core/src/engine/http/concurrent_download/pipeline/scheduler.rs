@@ -115,6 +115,7 @@ pub(super) fn create(
     executor.set_shared_auth_factory(Arc::clone(&dl.auth_factory));
     executor.set_origin_sensitive_headers_allowed(dl.origin_sensitive_headers_allowed);
     executor.set_encrypted(dl.encrypted);
+    executor.set_server_uses(dl.group.recover().server_uses());
     let refresh_by_authority: HashMap<String, String> = uri_authorities
         .iter()
         .zip(refresh_urls.iter())

@@ -66,6 +66,24 @@ impl CoreRpcBackend {
         if !matches!(group.status(), DownloadStatus::Active) {
             return Err(Self::execution(format!("No active download for GID#{gid}")));
         }
+        // Pathweft PROG-20: what the running requests registered; nothing fills the statistics of the file entries.
+        let in_use: Vec<ServerInfo> = group
+            .stream_servers()
+            .into_iter()
+            .map(|server| {
+                ServerInfo::new(server.uri)
+                    .with_current_uri(server.current_uri)
+                    .with_download_speed(server.download_speed)
+            })
+            .collect();
+        if !in_use.is_empty() {
+            return Ok(BackendResult::response(BackendResponse::Servers(vec![
+                ServerInfoIndex {
+                    index: 1,
+                    servers: in_use,
+                },
+            ])));
+        }
         let servers = group
             .get_download_context()
             .map(|context| {

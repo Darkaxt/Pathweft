@@ -115,10 +115,11 @@ internal static partial class DownloadsVerification
             }
         }
         var there = command.SelectMany(c => c.Value.Values == null ? [c.Key] : c.Value.Values.Select(v => $"{c.Key}={v}")).ToHashSet(StringComparer.Ordinal);
-        bool Own(string id) => OnlyPrograms.ContainsKey(id) || Addresses.Contains(id[(id.IndexOf('.') + 1)..]);
+        // A reason holds for every value of its function.
+        bool Own(string id) => OnlyPrograms.ContainsKey(id) || OnlyPrograms.ContainsKey(id.Split('=')[0]) || Addresses.Contains(id[(id.IndexOf('.') + 1)..]);
         wrong.AddRange(used.Where(id => !id.Contains(':') && !there.Contains(id) && !OnlyPrograms.ContainsKey(id)).Select(id => "only the window has " + id));
         wrong.AddRange(there.Where(id => !used.Contains(id) && !Own(id)).Select(id => "only a program has " + id));
-        wrong.AddRange(OnlyPrograms.Keys.Where(id => !there.Contains(id)).Concat(NoProgram.Keys.Where(id => !used.Contains(id))).Select(id => "a reason without its function: " + id));
+        wrong.AddRange(OnlyPrograms.Keys.Where(id => !there.Any(t => t == id || t.StartsWith(id + "=", StringComparison.Ordinal))).Concat(NoProgram.Keys.Where(id => !used.Contains(id))).Select(id => "a reason without its function: " + id));
         return wrong;
     }
 
