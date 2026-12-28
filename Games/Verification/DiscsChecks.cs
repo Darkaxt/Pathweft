@@ -411,7 +411,7 @@ internal static class DiscsChecks
         check(fmt.Read(new MemBytes(nonGameIso), "windows.iso") is null, "Plain non-game ISO -> null");
     }
 
-    static bool HasRow(GameInfo info, string name, string value) =>
+    internal static bool HasRow(GameInfo info, string name, string value) =>
         info.Rows.Any(r => r.Name == name && r.Value == value);
 
     static byte[] CompressZlib(byte[] data)
@@ -485,7 +485,7 @@ internal static class DiscsChecks
         return wua;
     }
 
-    static byte[] BuildMinimalIso(string volId, (string name, byte[] data)[] rootFiles, string subDirName, (string name, byte[] data)[] subFiles)
+    internal static byte[] BuildMinimalIso(string volId, (string name, byte[] data)[] rootFiles, string subDirName, (string name, byte[] data)[] subFiles)
     {
         var iso = new byte[32 * 2048];
         int pvd = 16 * 2048;
@@ -518,7 +518,7 @@ internal static class DiscsChecks
         return iso;
     }
 
-    static int WriteIsoEntry(byte[] iso, int pos, string name, uint lba, uint size, bool isDir)
+    internal static int WriteIsoEntry(byte[] iso, int pos, string name, uint lba, uint size, bool isDir)
     {
         byte[] nb = Encoding.ASCII.GetBytes(name);
         int len = 33 + nb.Length;
@@ -532,7 +532,7 @@ internal static class DiscsChecks
         return len;
     }
 
-    static byte[] BuildTestSfo((string key, string val)[] entries)
+    internal static byte[] BuildTestSfo((string key, string val)[] entries)
     {
         using var keys = new MemoryStream();
         using var vals = new MemoryStream();

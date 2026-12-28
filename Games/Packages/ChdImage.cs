@@ -31,7 +31,7 @@ internal sealed class ChdImage : SparseDisc
     internal string Compression { get; }
 
     ChdImage(GameBytes raw, uint[] codecs, int hunkBytes, int unitBytes, bool isCd,
-        int dataOffsetInSector, long startSector, long sectorCount, byte[] map, long mapOffset, uint hunkCount,
+        int dataOffsetInSector, long startSector, long sectorCount, long discFirstSector, byte[] map, long mapOffset, uint hunkCount,
         string holds, string compression)
         : base(sectorCount * 2048L, 2048)
     {
@@ -45,6 +45,7 @@ internal sealed class ChdImage : SparseDisc
         this.map = map;
         this.mapOffset = mapOffset;
         this.hunkCount = hunkCount;
+        FirstSector = discFirstSector;
         Holds = holds;
         Compression = compression;
         for (int i = 0; i < CacheSlots; i++) cache[i] = (uint.MaxValue, null);
@@ -82,7 +83,7 @@ internal sealed class ChdImage : SparseDisc
         var meta = ReadMetadata(file, metaOffset, unitBytes, logicalBytes);
         string compStr = FormatCodecs(codecs);
         return new ChdImage(file, codecs, hunkBytes, unitBytes, meta.IsCd, meta.DataOffset,
-            meta.StartSector, meta.SectorCount, map, mapOffset, hunkCount, meta.Holds, compStr);
+            meta.StartSector, meta.SectorCount, meta.DiscFirstSector, map, mapOffset, hunkCount, meta.Holds, compStr);
     }
 
     protected override int ReadBlock(uint blockIdx, int offsetInBlock, Span<byte> dst)
@@ -276,7 +277,7 @@ internal sealed class ChdImage : SparseDisc
     // The values of enum in MAME's chd.cpp: 0-3 a codec, 4 none, 5 self, 6 parent, then those only the packed map has.
     const int RleSmall = 7, RleLarge = 8;
 
-    readonly record struct MetaInfo(bool IsCd, int DataOffset, long StartSector, long SectorCount, string Holds);
+    readonly record struct MetaInfo(bool IsCd, int DataOffset, long StartSector, long SectorCount, long DiscFirstSector, string Holds);
 
     static MetaInfo ReadMetadata(GameBytes file, long metaOffset, int unitBytes, long logicalBytes)
     {
@@ -284,6 +285,7 @@ internal sealed class ChdImage : SparseDisc
         bool isCd = unitBytes == 2448;
         int dataOff = 16;
         long startSec = 0;
+        long discFirstSec = -1;
         string holds = isCd ? "CD" : (unitBytes == 2048 ? "DVD" : "Hard disk");
 
         long pos = metaOffset;
@@ -318,6 +320,7 @@ internal sealed class ChdImage : SparseDisc
                         if (!foundDataTrack && isData && (!isGd || onDisc >= HighDensity))
                         {
                             startSec = curLba + pregap;
+                            discFirstSec = onDisc + pregap;
                             dataOff = tOff;
                             foundDataTrack = true;
                         }
@@ -331,7 +334,7 @@ internal sealed class ChdImage : SparseDisc
         }
 
         long sectors = Math.Max(0, totalUnits - startSec);
-        return new MetaInfo(isCd, dataOff, startSec, sectors, holds);
+        return new MetaInfo(isCd, dataOff, startSec, sectors, discFirstSec, holds);
     }
 
     const int HighDensity = 45000;

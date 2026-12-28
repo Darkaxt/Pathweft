@@ -1,4 +1,4 @@
-// GAME-04, GAME-07 (docs/GAMES.md): Nintendo Wii U disc (.wud, .wux) and archive (.wua / ZArchive) reader.
+// GAME-04, GAME-07, GAME-11 (docs/GAMES.md, docs/GAMES-PICTURES.md): Nintendo Wii U disc (.wud, .wux) and archive (.wua / ZArchive) reader.
 // Ported from rom-properties v2.9 (Console/WiiU.cpp, Console/wiiu_structs.h) and Exzap/ZArchive (zarchivecommon.h).
 using System.IO;
 using System.Text;
@@ -116,6 +116,7 @@ internal sealed class WiiUFormat : IGameFormat
         int metaDir = FindChild(tree, names, nodeCount, chosenDir, "meta", isFile: false);
         int xmlNode = FindChild(tree, names, nodeCount, metaDir, "meta.xml", isFile: true);
         int iconNode = FindChild(tree, names, nodeCount, metaDir, "iconTex.tga", isFile: true);
+        int bannerNode = FindChild(tree, names, nodeCount, metaDir, "bootTvTex.tga", isFile: true);
 
         string title = null, titleId = null, version = null, publisher = null, region = null;
         if (chosenName is not null)
@@ -134,14 +135,19 @@ internal sealed class WiiUFormat : IGameFormat
             if (xmlBytes is not null) ParseMetaXml(xmlBytes, ref title, ref titleId, ref version, ref publisher, ref region);
         }
 
-        GamePicture icon = null;
-        if (iconNode >= 0)
+        GamePicture icon = iconNode < 0 ? null : GameBytes.Optional(() =>
         {
-            byte[] tgaBytes = ReadZFile(za, tree, iconNode, 2 * 1024 * 1024);
-            if (tgaBytes is not null) icon = DecodeTga(tgaBytes);
-        }
+            byte[] tgaBytes = ReadZFile(za, tree, iconNode, 1 << 20);
+            return tgaBytes is not null ? DecodeTga(tgaBytes, 512, 512) : null;
+        });
 
-        var info = new GameInfo("Nintendo Wii U", title) { Icon = icon };
+        GamePicture banner = bannerNode < 0 ? null : GameBytes.Optional(() =>
+        {
+            byte[] tgaBytes = ReadZFile(za, tree, bannerNode, 9 << 20);
+            return tgaBytes is not null ? DecodeTga(tgaBytes, 1920, 1088) : null;
+        });
+
+        var info = new GameInfo("Nintendo Wii U", title) { Icon = icon, Banner = banner };
         info.With("Title ID", titleId)
             .With("Publisher", publisher)
             .With("Region", region)
@@ -251,7 +257,7 @@ internal sealed class WiiUFormat : IGameFormat
         _ => code,
     };
 
-    static GamePicture DecodeTga(byte[] data)
+    static GamePicture DecodeTga(byte[] data, int maxWidth, int maxHeight)
     {
         if (data.Length < 18) return null;
         byte idLen = data[0], colorMapType = data[1], imageType = data[2];
@@ -260,11 +266,11 @@ internal sealed class WiiUFormat : IGameFormat
         int h = GameText.U16(data, 14);
         byte bpp = data[16];
         byte desc = data[17];
-        if (w <= 0 || h <= 0 || w > 512 || h > 512 || (bpp != 24 && bpp != 32)) return null;
+        if (w <= 0 || h <= 0 || w > maxWidth || h > maxHeight || (bpp != 24 && bpp != 32)) return null;
 
         int bytesPerPx = bpp / 8;
         int pixelStart = 18 + idLen;
-        if (pixelStart + w * h * bytesPerPx > data.Length) return null;
+        if (pixelStart + (long)w * h * bytesPerPx > data.Length) return null;
 
         bool topDown = (desc & 0x20) != 0;
         var bgra = new byte[w * h * 4];
