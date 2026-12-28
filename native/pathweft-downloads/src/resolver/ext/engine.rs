@@ -3,7 +3,6 @@
 //! compute-time, wall-time and request limits.
 
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, HostFile, Listing, Refusal};
-use crate::resolver::text;
 use crate::resolver::web::{Body, Req, Resp, Web};
 use regex::Regex;
 use async_trait::async_trait;
@@ -286,7 +285,7 @@ pub fn parse_forms_json(html: &str) -> Json {
 /// Contract helper: `pw.size(text)`. Reuses `resolver::text::parse_size`.
 #[cfg(test)]
 pub fn parse_size(s: &str) -> Option<u64> {
-    text::parse_size(s)
+    crate::resolver::text::parse_size(s)
 }
 
 /// Inspect a script's `host({...})` metadata synchronously without network access.

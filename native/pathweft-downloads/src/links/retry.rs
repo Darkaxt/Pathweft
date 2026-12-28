@@ -5,7 +5,7 @@
 use super::engine::{done, replacement_status, typed_header};
 use super::mirrors::{Mirror, Mirrors, address_failed, declared, exact, folder_and_name, site_name};
 use super::replacement::{Next, SIZE};
-use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, keys, now};
+use super::{Handed, Links, Source, Store, Work, key_of, keys, now};
 use crate::modules::byparr::{self, detect_retryable_http_status, http_status};
 use crate::resolver::text::signed_in;
 use crate::resolver::web::unresolved_name;
@@ -349,6 +349,7 @@ impl Links {
 #[cfg(test)]
 mod tests {
     use super::super::replacement::job_for;
+    use super::super::{Job, Step};
     use super::*;
     use std::path::Path;
 

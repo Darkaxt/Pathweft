@@ -45,7 +45,7 @@ use mirrors::Mirrors;
 pub use programs::{Go, Order, Routes, Take};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
-pub use shared::{Again, texts};
+pub use shared::texts;
 
 pub(crate) struct PendingCaptcha {
     pub id: String,

@@ -211,7 +211,7 @@ impl Links {
     }
 
     /// Whether it still stands as it did when its name was allowed.
-    async fn stands(&self, id: &str) -> Option<bool> {
+    async fn still_stopped(&self, id: &str) -> Option<bool> {
         if id.starts_with("job-") {
             return Some(self.store().jobs.iter().any(|j| j.id == id && (j.paused || j.step == Step::Failed || j.step == Step::Waiting && j.after > now())));
         }
@@ -246,8 +246,8 @@ impl Links {
                     continue;
                 }
             }
-            let over = over || match self.stands(&a.id).await {
-                Some(stands) => !stands,
+            let over = over || match self.still_stopped(&a.id).await {
+                Some(still) => !still,
                 None => continue, // the engine did not answer
             };
             if !over && let Err(e) = self.resume(&a.id).await {
@@ -362,7 +362,7 @@ mod tests {
         // Written down for the service that starts next.
         let kept: Store = serde_json::from_slice(&std::fs::read(l.data_dir().join("links.json")).unwrap()).unwrap();
         assert_eq!(kept.names, l.store().names);
-        assert_eq!(l.stands("job-1").await, Some(true));
+        assert_eq!(l.still_stopped("job-1").await, Some(true));
         // Its time is over: it stays paused, and a person decides.
         l.store().names.allowed[0].at = now() - PATIENCE - 1;
         l.follow_names().await;
