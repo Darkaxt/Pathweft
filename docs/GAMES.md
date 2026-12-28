@@ -44,6 +44,7 @@ Pictures the files hold and Pathweft does not show yet, found by a review on 202
 | GAME-14 | Dreamcast discs show the picture they hold (`0GDTEX.PVR`), where there is one. |
 | GAME-15 | Xbox discs and programs (`.iso`, `.xiso`, `.xbe`) and game.com cartridges (`.tgc`, `.bin`) show their card with their own picture. |
 | GAME-16 | An agent can ask `get_file_details` for the card's rows of a game file; without asking, no content is read, as before. |
+| GAME-17 | Xbox 360 game packages, which mostly have no extension, show their card with the title's own picture when they are chosen, and in lists inside the console's own folders. |
 
 Without a picture in the file: PlayStation, PS2, Saturn and Mega CD discs, and the cartridges other than DS, 3DS and game.com. Not planned: Wii (its banner is an animation, not a picture) and encrypted `.cci` files.
 

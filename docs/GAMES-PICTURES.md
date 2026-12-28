@@ -1,6 +1,6 @@
 # Pictures out of game files (S279): what the references offer, where it applies, the plan
 
-Owner (2026-12-26): "can you launch a Gemini thread to review that most ROMs that support it gets their banner extracted?" and, for Switch files, the link https://github.com/proconsule/nspindexer. The requirements GAME-09 to GAME-16 are in [GAMES.md](GAMES.md); this document holds the lists they are checked against. Status is in issue 440.
+Owner (2026-12-26): "can you launch a Gemini thread to review that most ROMs that support it gets their banner extracted?" and, for Switch files, the link https://github.com/proconsule/nspindexer. The requirements GAME-09 to GAME-17 are in [GAMES.md](GAMES.md); this document holds the lists they are checked against. Status is in issue 440.
 
 ## References
 
@@ -8,7 +8,7 @@ Owner (2026-12-26): "can you launch a Gemini thread to review that most ROMs tha
 | --- | --- | --- |
 | Switch | nspindexer at 9108bf5f (PHP); the format pages NCA, NACP and Ticket of switchbrew.org | GAME-09 |
 | GameCube `.rvz`, `.wia` | Dolphin's description `docs/WiaAndRvz.md` | GAME-10 |
-| PSP, Wii U, DS, Dreamcast, Xbox, game.com | rom-properties 2.9, as for the readers already here | GAME-11, GAME-13 to GAME-15 |
+| PSP, Wii U, DS, Dreamcast, Xbox, game.com | rom-properties 2.9, as for the readers already here | GAME-11, GAME-13 to GAME-15, GAME-17 |
 
 ## What nspindexer reads from a file
 
@@ -60,7 +60,8 @@ All its readers that give an internal picture (`IMGBF_INT_*` in `src/libromdata`
 | GameCom | Neither the console nor its picture is here: GAME-15 |
 | ISO | No picture of its own: it passes on the icon a disc for Windows names. That is no game's file |
 | WiiWAD, WiiWIBN | The picture lies in a part encrypted with the console's common key, which Pathweft neither ships nor asks for |
-| Xbox 360 (STFS, XDBF) | Saved data and downloads without an extension of their own, and a part of a program encrypted with console keys: no game image with a readable picture |
+| Xbox360_STFS | Game packages hold a readable picture in their own description: GAME-17. The same container with a saved game, a profile, a theme or a film in it is no game file |
+| Xbox360_XDBF | A part of a program (`default.xex`) that is encrypted with console keys |
 | iQuePlayer, WiiUAncast | A ticket and a system file, not a game |
 | DreamcastSave, GameCubeSave, GameCubeBNR, NintendoDS_BNR, PlayStationSave, WiiSave, NintendoBadge | Saved games and loose picture files, not games |
 | AndroidAPK, J2ME, PalmOS, EXE, RpTextureWrapper | Programs and pictures; Windows' or Pathweft's other viewers show them |
@@ -77,7 +78,7 @@ All its readers that give an internal picture (`IMGBF_INT_*` in `src/libromdata`
 | GAME-09f | A part whose key is missing or wrong leaves its rows out, and the card says which kind is missing. The header's magic decides whether a key fits. |
 | GAME-10 | GameCube `.rvz` and `.wia` show the banner and the region the disc itself states, for every compression the formats have (none, PURGE, bzip2, LZMA, LZMA2, Zstandard) and every chunk size they allow up to 16 MB. The region, the file table and the banner can lie in three chunks: the banner shows when what these chunks take in the file fits in the 16 MB of GAME-07; otherwise the card has everything else. Working memory: one unpacked chunk, one packed one and one still in RVZ's own packing, 64 MB together at most, given back with the card. Padding the format makes up from a seed is read as zeros: no banner lies in it. Wii discs in them stay as they are (GAMES.md, Not planned). |
 | GAME-11 | PSP: `PSP_GAME/PIC0.PNG` (the banner) and `PIC1.PNG` (the wallpaper); on a film disc `UMD_VIDEO/PIC0.PNG` and `ICON0.PNG`, with the console and the disc's own title. The wide picture is PIC0, else PIC1. In every container the reader opens: `.iso`, `.cso`, `.zso`, `.jso`, `.dax`, `.bin`, `.img` and `.chd`, in lists and tiles too. Wii U: `bootTvTex.tga` of `.wua`. Large tiles and the preview show the wide picture, lists the icon. |
-| GAME-12a | **Kept.** A picture read once, by a list, a tile, the preview or the command below, is kept on disk with path, size and time of the file (of a sheet: of its track too) and the version of the readers, small as the tiles need it (256 pixels), at most 256 MB, the least used go first. That a file has no picture is kept too, so that it is not fetched again. |
+| GAME-12a | **Kept.** A picture read once, by a list, a tile, the preview or the command below, is kept on disk with path, size and time of the file (for a sheet also the names, sizes and times of the tracks that were read, so that later the names and attributes in the folder tell whether the answer still holds, without opening the sheet or a track) and the version of the readers, small as the tiles need it (256 pixels), at most 256 MB, the least used go first. That a file has no picture is kept too, so that it is not fetched again. |
 | GAME-12b | **Which files.** One rule, `GameSource.Of(original path, attributes)`, asked before anything is read, looked up or written, by the lists, the preview, the command and the MCP tool: see "Which files" below. |
 | GAME-12c | **One state.** Memory, disk, reads under way and the panes follow one rule: see "One state" below. |
 | GAME-12d | **"Get game pictures"** for a cloud folder: see "The command" below. |
@@ -85,6 +86,7 @@ All its readers that give an internal picture (`IMGBF_INT_*` in `src/libromdata`
 | GAME-14 | Dreamcast: the disc's own picture `0GDTEX.PVR` (at most 4 MB) where the disc has one, for `.gdi`, `.cue` and `.cdi`, a lone data track (`.bin`, `.iso`), `.chd` and the one game of an archive. Colours ARGB1555, RGB565 and ARGB4444; layouts square twiddled, rectangle, VQ and small VQ, each with and without smaller copies, at most 1024 x 1024. Files on the disc are found by the track's true first sector: 45000 for the second area of a GD-ROM, what a `.cdi` states, and for a lone track the one at which the root folder's own entry names its place. A picture in a later data track of a `.gdi` is found through the sheet. A disc without the picture stays as today. |
 | GAME-15 | Xbox: `.xbe`, and discs as `.iso` and `.xiso` (whole, or the game's part alone) with `default.xbe`: title, title ID, region, version and publisher code, and the title picture (section `$$XTIMAGE`: XPR0 in the formats rom-properties reads, or PNG). game.com: `.tgc`, and `.bin` by content: title, game ID and the 64 x 64 icon, packed or not. |
 | GAME-16 | `get_file_details` takes `game` (true or false, false when left out). Left out, request, reading and answer are as today: no content is opened. With it, the answer gains `game`: `console`, `title`, `encrypted`, `rows` (name and value, as on the card, without the title key), or `reason` when there is none (`not_a_game`, `online_only`, `private_drive`, `unreadable`). At most 16 MB is read of the file and the track of its sheet together. No picture is given or kept. |
+| GAME-17 | Xbox 360 game packages (STFS: `LIVE`, `PIRS`, `CON `) whose stated content is a game, a demo or an add-on: Xbox 360 title, installed game, game on demand, Xbox original, demo, game title, arcade, XNA and community game, add-on. Card: title, publisher, type, title ID, media ID, version, disc; picture: the title's thumbnail, else the package's own (PNG, at most 16 KB each). Only the package's description is read, at most 64 KB; no program in it. **The files mostly have no extension.** Chosen by the user: the preview looks at the first four bytes of a file without an extension. In lists, tiles, the command and archives: only a file without an extension whose folder is named by one of these content types in eight hexadecimal digits, as the console lays them out (`000D0000`); no other file without an extension is opened there. |
 | Fallback | Icon and wide picture have limits of their own: icon 512 x 512 and 1 MB, wide picture 1920 x 1088 and 9 MB, both within the 16 MB. A wide picture that is missing, too large, damaged or over the budget gives way to the icon, and that to the type's icon; the card's text stays in every case. The choice is made after decoding, in one function that lists, tiles, the preview and the card above a tree share. |
 
 Limits for all: at most 16 MB read of one file, a sheet's tracks counted with it (GAME-07); a title area of at most 64 KB once unpacked; file tables of at most 1 MB, a disc's of at most 4 MB.
@@ -99,9 +101,11 @@ Limits for all: at most 16 MB read of one file, a sheet's tracks counted with it
 | On an SFTP, FTP or other server | `RemoteAddress.IsRemote` | type's icon, as today | yes, from the downloaded copy, up to today's size limit | no | no | no: not a file on disk |
 | On a mounted vault | the volume's file system name "VaultDrive" (VAULT-02) | nothing read (VAULT-05) | yes | no | no | `private_drive` |
 | On Tresorit's drive | `CloudVolumes.OnTresorit` | as today | yes | no | no | `private_drive` |
-| Only read with administrator rights | `AdministratorCopies.Needed` | type's icon, as today | yes, from the approved session's copy | no | no | `unreadable` |
 | Online only | `CloudVolumes.OnlineOnly`: a placeholder, or any file on Google Drive's drive | a kept picture; nothing is read | yes: the user chose this file | yes | yes | `online_only` |
 | Other: local, USB, mapped drive or share | | as today | yes | yes | no: the list reads it itself | yes |
+
+- The rule uses the path, the attributes the listing already has and the drive's name; it never opens a file. Whether a file needs administrator rights is not part of it, as finding out opens the file (`AdministratorCopies.Needed`): only the preview of a chosen file asks that, as today, shows the card from the approved session's copy and keeps nothing. To lists, the command and MCP such a file is one that cannot be read (`unreadable`), noticed at the read they were allowed.
+- **A sheet and each of its tracks are asked about apart**, and a track is opened only when its own row allows it. A local sheet beside an online track, or a sheet on Google Drive: choosing the sheet does not download the disc beside it (as today for placeholders, now for Google Drive too); the preview goes on to the sheet's text, lists show the sheet's kept picture or the type's icon, MCP answers `online_only`. Choosing the track itself shows its card.
 
 - The vault's file system name is asked per drive and remembered as long as the drive's volume serial stays the same. A drive whose name cannot be asked is treated as private: nothing is kept.
 - The viewer gets the original's answer together with the path to read. A picture is kept only when both paths are the same.
@@ -126,9 +130,9 @@ Today a folder's first 5,000 rows and 3,000 tiles are served, and scrolling asks
 
 "Get game pictures", in the menu of one selected folder and of a folder's empty space, when the folder's files are of the kind "Online only".
 
-1. It lists the files directly in the folder whose kind is "Online only", whose type can have a picture and which have no kept answer of this version. A sheet brings its track. Names, sizes and attributes only; nothing is opened.
-2. It asks: "Get the pictures of 38 games? Pathweft reads at most 16 MB of each. The cloud drive may download whole files for it: up to 41.2 GB." The last figure is always the sum of the full sizes, tracks included. With nothing to do it says so.
-3. It works through exactly this list, one file at a time. A file whose size or time changed since, or that is gone or no longer of this kind, is left out and counted.
+1. It makes two lists from names, sizes and attributes alone; nothing is opened. **What may be downloaded:** the files directly in the folder whose type can have a picture, whose kind is "Online only" and which have no kept answer of this version; and, when the folder has a sheet without a kept answer, local or online, every online file there of a track's type (`.bin`, `.iso`, `.img`, `.raw`), as a sheet's tracks are not known before it is read. **What is worked on:** the files of the first list whose own type can have a picture, and every sheet without a kept answer, the local ones too.
+2. It asks: "Get the pictures of 38 games? Pathweft reads at most 16 MB of each. The cloud drive may download whole files for it: up to 41.2 GB." The number of games is that of the second list; the figure is always the sum of the full sizes of the first, each file once. With sheets it can be more than is needed, never less. With nothing to do it says so.
+3. It works through exactly the second list, one at a time, the sheets first. A track a sheet names is opened only when it is in the first list or is a local file; one that is neither is left out and counted. A track that belongs to a sheet is not read a second time by itself, and one that is only in the first list and that no sheet names is not opened at all. A file whose size or time changed since, or that is gone or no longer of this kind, is left out and counted.
 4. Progress, the count and Cancel are in the window's activity line. Cancel stops before the next read and ends the current one; what was stored stays. A read the drive does not give back holds up neither the window nor Cancel. After ten files in a row that cannot be read it stops and says why.
 5. A folder has one such run at a time. Closing Pathweft ends it.
 
@@ -140,15 +144,24 @@ The card above an archive's tree, which the user asked for by choosing the archi
 
 | | At most |
 | --- | --- |
-| Read from the archive file, counted at the stream 7-Zip reads from | 64 MB; 16 MB when the archive is online only |
+| Read from the archive for the game | 16 MB, local or online, from the first byte read for the game: opening it again, its directory, whether it is solid, earlier files and the game itself |
 | Unpacked on the way, a solid archive's earlier files included | 64 MB before the game (as today), then 128 MB of the game |
 | Held | the first 16 MB as today, and for DS the banner's part (at most 64 KB) |
 
-- A member stored without packing in a ZIP is read in place, as a part of the archive file, under the plain 16 MB. Every format then finds a picture anywhere in it.
-- Else the member is unpacked in order. A DS header names the banner's place; when that lies beyond 16 MB and within 128 MB the unpacking goes on to it, dropping what is between.
-- At any ceiling, and when the preview moves on, the unpacking stops at once. The card is made of what is there: the same as today at least.
+**One stream.** The tree's listing (`Archive.Read`) is made first, as today, and is not part of this. For the game the archive file is then opened once, as one stream that counts every byte and ends at 16 MB, and nothing else is opened: today's `Archive.IsSolid` and `Archive.CopyEntry`, which each open the path again, are not used here.
+
+| Kind | On that stream |
+| --- | --- |
+| ZIP | its directory is read; a member stored without packing is then read in place, as a part of the file, and every format finds a picture anywhere in it. A packed one goes through 7-Zip |
+| ZIP, 7z, RAR, TAR and the others | 7-Zip gets the stream instead of the path; whether the archive is solid is asked of the same reader. The member is found by its path and size, not by its number |
+| `.tgz`, `.tar.gz` | the unpacker reads from the stream |
+| An archive in several volumes | 7-Zip then has the first volume only. A game that lies in it whole shows its card; for any other the tree stands alone, without a second extraction |
+
+- A packed member is unpacked in order. A DS header names the banner's place; when that lies beyond 16 MB and within 128 MB the unpacking goes on to it, dropping what is between, as long as the 16 MB last.
+- This is GAME-07's limit, which this path passed until now. A game behind more than 16 MB of packed earlier files, and one that needs a second volume, lose the card they had and show the tree alone.
+- At any ceiling, and when the preview moves on, the unpacking stops at once. The card is made of what is there; without a readable header there is none.
 - Other formats show the picture when it lies in the first 16 MB.
-- GAME-07's "never more than 16 MB of one file unasked" stays true: lists never open archives, and this one was asked for.
+- Lists never open archives.
 
 ## Everywhere it applies
 
@@ -177,7 +190,7 @@ Each by a check with made-up files, before the pages that depend on it.
 2. The wide pictures fit the limits and decode. Probe: a made-up `.wua` with a 1280 x 720 picture of 24 bits (2.8 MB) that crosses the archive's blocks, and a square icon: colours at the four corners and the middle, the shape in tile and card, the icon in the list; then the same with a damaged wide picture, which gives the icon.
 3. What a cloud drive downloads for a part of a file is **not** assumed: the question always names the full sizes. Probe: a simulated drive that hands over the whole file at the first read, with a count of its bytes.
 4. The banner's three chunks. Probe: made-up `.rvz` and `.wia` with file table and banner in different chunks of 16 MB, once well packed (fits: banner shown), once hardly packable (12 MB each: stops, the card keeps title, code and region); the bytes read are counted, and one file without compression goes the same way.
-5. A DS banner far inside an archive. Probe: 7z and ZIP with the banner at 32 MB, once packed well (shown), once behind data that hardly packs (stops at the ceiling, card without icon), once stored in a ZIP (read in place); bytes read at the archive's stream are counted.
+5. A DS banner far inside an archive. Probe: 7z, packed ZIP and `.tar.gz`, each with the banner at 32 MB, once behind data that packs well (shown), once behind 32 MB that hardly pack (stops at 16 MB read, card with title and code but without icon); once stored in a ZIP (read in place). The bytes are counted at the one stream, and that no second one is opened is counted too. A RAR in two volumes that the preview lists: the game in the first volume (card), and across both (tree alone, no other file opened for the game).
 
 ## Plan
 
@@ -188,7 +201,7 @@ Order: what bounds reading and keeping comes first, then the readers, then the p
 | A. RVZ and WIA | `Games/Discs/RvzReader.cs`, decoders beside it, `DiscImages.cs`, `GameCubeWii.cs`, `DiscsChecks.cs` | `RvzReader.TryOpen(GameBytes, head)` as the other disc readers |
 | B. Bounds and state | `Games/GameFormat.cs`, `GameFiles.cs`, `GameSource.cs`, `KeptPictures.cs`, `GamePictures.cs`, `GameInArchive.cs`, their checks | `GameBytes.Optional(read)`: a picture that ends at the budget costs only itself; `GameSource.Of`; `KeptPictures` with `Get`, `Keep`, `Clear(kind)`, `Changed`; the counted archive reader; one choice of picture after decoding |
 | C. Wide pictures, Dreamcast | `PlayStation.cs`, `WiiU.cs`, `DreamcastFormat.cs`, `PvrPicture.cs`, `IsoFiles.cs` (first sector), `CdiReader.cs`, `ChdImage.cs` | `GameInfo.Banner`; uses `Optional` from B |
-| D. Xbox, game.com | `Games/Discs/Xbox*.cs`, `Games/Handhelds/GameCom.cs`, their checks | two readers more; uses `Optional` from B |
+| D. Xbox, Xbox 360 packages, game.com | `Games/Discs/Xbox*.cs`, `Games/Handhelds/GameCom.cs`, their checks | three readers more; uses `Optional` from B |
 | E. Switch | `Games/Packages/Switch*.cs`, `PackagesChecks.cs` | `SwitchKeys.Parse(text)` and the reader taking keys as an argument, so that it needs no settings |
 | F. Pages | Settings, folder menus, preview, panes (`PaneView`, rows in view, `Changed`), `get_file_details`, backup, Help | after the approach audit; by the manager |
 
@@ -201,7 +214,9 @@ Checks per requirement: every format through `Read` with a made-up file with and
 - one kept picture at place 6,000 of a listing, scrolled to in rows and in tiles: shown, with no read of an online file;
 - a member chosen in an archive, a server's file and an administrator's copy show the card and leave nothing kept after closing;
 - `get_file_details` without `game` on the same file opens no content (opens are counted), with it gives the documented fields; a sheet counts its track;
-- a mixed folder (online, local, private, changed after the question) through the command: only the confirmed ones are read; Cancel in the middle keeps what was stored;
+- a mixed folder (online, local, private, changed after the question; an online sheet, a local sheet with an online track, a sheet that names a file outside the list) through the command: before the answer no file is opened (opens are counted), the figure is the sum of the list, after it only the confirmed ones are read; Cancel in the middle keeps what was stored;
+- a local `.gdi` beside its two online `.raw` tracks through the command: both are in the figure, the sheet gains its picture in row and tile, a third `.raw` no sheet names is not opened, and after the folder is opened again the picture is there with no file opened;
+- an Xbox 360 game package and a saved game, both without an extension: chosen, the first shows its card and the second does not; in a list only the one in a folder named by its content type is opened;
 - both menus' routes to the command.
 
 ## Review Focus
