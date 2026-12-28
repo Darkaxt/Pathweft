@@ -71,6 +71,7 @@ public partial class MainWindow
 
             // hidden and ordered like the others
             QuickControlsConfig.SaveLayout(["ambient.awake", "pathweft.alerts"], ["ambient.screen"]);
+            await panel.RefreshAsync(); // may be one that ran already and had read the order before
             await panel.RefreshAsync();
             check(panel.VisibleTiles[0].Id == "ambient.awake" && Tile("ambient.screen") == null, "AMB-30 the tiles can be ordered and hidden");
 
