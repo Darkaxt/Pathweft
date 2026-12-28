@@ -1,4 +1,4 @@
-// AMB-26 (docs/AMBILIGHT.md): the picture the engine sees with the lights' areas over it, and the mouse and keys that move them.
+// AMB-26 (docs/AMBILIGHT.md), AMB-39, AMB-40 (docs/AMBILIGHT-PARITY.md): the picture the engine sees with the lights' areas over it, and the mouse and keys that move them.
 // The gestures are those of MapCanvas in https://github.com/Darkaxt/OpenRGB-Ambient at 2fb7f47; the look is Pathweft's.
 using System.Globalization;
 using System.Windows;
@@ -9,7 +9,7 @@ using System.Windows.Media;
 
 namespace FileExplorer.Ambient;
 
-internal enum MapShown { Picked, Groups, All }
+internal enum MapShown { Picked, Groups, All, Nothing }
 
 internal sealed class AmbientMapCanvas : FrameworkElement
 {
@@ -29,7 +29,18 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     Point from;      // where the drag began, in the picture
     Point panFrom;
     MapSide sides;
-    bool dragging, panning;
+    bool dragging, panning, middling;
+    Point pressed; // on the screen
+    bool moved, fresh; // fresh: this press has picked what it is on
+    bool withColours = true;
+    double reach;
+    Point? middle, middleBefore;
+    (int Light, int Led)? over;
+    int pickedCount;
+    readonly List<(string Text, Rect At)> drawnLabels = [];
+#if DEBUG
+    internal IReadOnlyList<(string Text, Rect At)> LabelsForVerification => drawnLabels;
+#endif
 
     internal AmbientMapCanvas(AmbientMap map)
     {
@@ -43,10 +54,24 @@ internal sealed class AmbientMapCanvas : FrameworkElement
 
     /// Told when a turned light would not fit into the picture.
     internal event Action TurnRefused;
+    /// The middle of the turning effect was put somewhere else.
+    internal event Action<Point> MiddleSet;
 
     internal MapShown Shown { get => shown; set { shown = value; InvalidateVisual(); } }
     internal bool ShowGrid { get => grid; set { grid = value; InvalidateVisual(); } }
+    /// The lights' own colours over the picture.
+    internal bool Colours { get => withColours; set { withColours = value; InvalidateVisual(); } }
+    /// How far the blur reaches around what is picked, as a share of the picture's height.
+    internal double Reach { get => reach; set { if (reach != value) { reach = value; InvalidateVisual(); } } }
+    /// Null: the effect that is chosen has no middle.
+    internal Point? Middle { get => middle; set { if (!middling && middle != value) { middle = value; InvalidateVisual(); } } }
     internal double Zoom => zoom;
+    /// How many lines of the grid stand in the picture, one way.
+    internal int GridLines { get; private set; }
+    /// What the pointer is over.
+    internal string Over => over is { } o ? Called(o.Light, o.Led) : null;
+
+    internal bool HasPicture => picture != null;
 
     internal void SetPicture(ImageSource next)
     {
@@ -86,16 +111,29 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         }
     }
 
+    static Point On(Rect picture, Point p) => new(picture.X + p.X * picture.Width, picture.Y + p.Y * picture.Height);
+
     static Rect On(Rect picture, MapArea a) =>
         new(picture.X + a.Left * picture.Width, picture.Y + a.Top * picture.Height, a.Width * picture.Width, a.Height * picture.Height);
 
     static Point In(Rect picture, Point p) => new((p.X - picture.X) / picture.Width, (p.Y - picture.Y) / picture.Height);
+
+    string Called(int light, int led)
+    {
+        if (light >= map.Lights.Count || led >= map.Lights[light].Areas.Length) return null;
+        var of = map.Lights[light];
+        int group = map.GroupOf(light, led);
+        string groupName = group >= 0 && of.Groups[group].Name is { Length: > 0 } g && (of.Groups.Length > 1 || g != of.Name) ? ", " + g : "";
+        return of.Name + groupName + $", LED {led + 1}" + (led < of.Leds.Length && of.Leds[led] is { Length: > 0 } name ? ": " + name : "")
+            + (Online(light) ? "" : " (not connected)");
+    }
 
     bool Online(int light) => light >= online.Length || online[light];
 
     bool IsShown(int light, int led) => shown switch
     {
         MapShown.All => true,
+        MapShown.Nothing => false,
         MapShown.Picked => map.Picked.Any(p => p.Light == light),
         _ => map.IsPicked(light, led),
     };
@@ -147,7 +185,10 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         if (picture != null) dc.DrawImage(picture, place);
         dc.DrawRectangle(picture == null ? Look("Palette.08FFFFFF", Colors.DimGray) : null, edge, place);
         dc.PushClip(new RectangleGeometry(place));
+        GridLines = 0;
         if (grid) DrawGrid(dc, place);
+        pickedCount = map.Areas().Length;
+        drawnLabels.Clear();
         var accent = Look("Accent", Colors.SteelBlue);
         // what is picked lies over the others
         foreach (bool picked in new[] { false, true })
@@ -155,21 +196,69 @@ internal sealed class AmbientMapCanvas : FrameworkElement
                 for (int led = 0; led < map.Lights[light].Areas.Length; led++)
                     if (map.IsPicked(light, led) == picked && IsShown(light, led)) DrawLed(dc, place, light, led, picked, accent);
         dc.Pop();
-        if (map.Box is { } box) DrawBox(dc, On(place, box), accent);
+        if (pickedCount <= 24)
+            for (int light = 0; light < map.Lights.Count; light++)
+                for (int led = 0; led < map.Lights[light].Areas.Length; led++)
+                    if (map.IsPicked(light, led) && IsShown(light, led)) DrawNumber(dc, led, On(place, map.Lights[light].Areas[led]));
+        if (shown != MapShown.Nothing && map.Box is { } box) DrawBox(dc, place, On(place, box), accent);
+        if (middle is { } centre) DrawMiddle(dc, On(place, centre), accent);
+        if (over is { } o && Called(o.Light, o.Led) is { } name) DrawOver(dc, On(place, map.Lights[o.Light].Areas[o.Led]), name);
         if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(accent, 1), new Rect(0.5, 0.5, Math.Max(0, ActualWidth - 1), Math.Max(0, ActualHeight - 1)));
     }
 
-    /// Every tenth of the picture; the areas snap to hundredths.
-    static void DrawGrid(DrawingContext dc, Rect place)
+    FormattedText Words(string text, double size, Brush brush, Typeface face = null)
+        => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face ?? Font, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+
+    /// White with a dark edge, to be read on every picture.
+    void Label(DrawingContext dc, string text, Point at)
     {
-        var dark = new Pen(new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), 1);
-        var light = new Pen(new SolidColorBrush(Color.FromArgb(0x60, 255, 255, 255)), 1);
-        for (int i = 1; i < 10; i++)
+        var words = Words(text, 11, Brushes.White);
+        at = new(Math.Clamp(at.X, 2, Math.Max(2, ActualWidth - words.Width - 2)), Math.Clamp(at.Y, 2, Math.Max(2, ActualHeight - words.Height - 2)));
+        dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 3) { LineJoin = PenLineJoin.Round }, words.BuildGeometry(at));
+        dc.DrawText(words, at);
+    }
+
+    void DrawOver(DrawingContext dc, Rect box, string name)
+    {
+        var words = Words(name, 12, Look("Palette.E8EEF6", Colors.White));
+        double width = words.Width + 16, height = words.Height + 8;
+        // over the LED, or under it where there is no room
+        double y = box.Top - height - 6 >= 2 ? box.Top - height - 6 : box.Bottom + 6;
+        var card = new Rect(Math.Clamp(box.X + box.Width / 2 - width / 2, 2, Math.Max(2, ActualWidth - width - 2)), Math.Clamp(y, 2, Math.Max(2, ActualHeight - height - 2)), width, height);
+        dc.DrawRoundedRectangle(Look("Palette.1C2029", Color.FromRgb(0x23, 0x29, 0x36)), new Pen(Look("Palette.2EFFFFFF", Colors.Gray), 1), card, 5, 5);
+        dc.DrawText(words, new(card.X + 8, card.Y + 4));
+    }
+
+    /// A cross in a ring: the point the turning effect goes around.
+    static void DrawMiddle(DrawingContext dc, Point at, Brush accent)
+    {
+        foreach (var pen in new[] { new Pen(new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)), 4), new Pen(Brushes.White, 1.5) })
         {
-            double x = Math.Round(place.X + place.Width * i / 10) + 0.5, y = Math.Round(place.Y + place.Height * i / 10) + 0.5;
-            // a dark and a light line beside each other are seen on every picture
-            dc.DrawLine(dark, new(x, place.Top), new(x, place.Bottom)); dc.DrawLine(light, new(x + 1, place.Top), new(x + 1, place.Bottom));
-            dc.DrawLine(dark, new(place.Left, y), new(place.Right, y)); dc.DrawLine(light, new(place.Left, y + 1), new(place.Right, y + 1));
+            dc.DrawLine(pen, at - new Vector(13, 0), at + new Vector(13, 0));
+            dc.DrawLine(pen, at - new Vector(0, 13), at + new Vector(0, 13));
+            dc.DrawEllipse(null, pen, at, 7, 7);
+        }
+        dc.DrawEllipse(accent, null, at, 3, 3);
+    }
+
+    /// Every line that Snap uses. The closer they are, the fainter, so that the picture is still seen; every tenth stays as it is.
+    void DrawGrid(DrawingContext dc, Rect place)
+    {
+        double each = map.Grid;
+        double apart = each * Math.Min(place.Width, place.Height);
+        byte faint = (byte)Math.Clamp(apart / 12 * 0x60, 0x18, 0x60);
+        static Pen Line(byte strength, byte shade) { var pen = new Pen(new SolidColorBrush(Color.FromArgb(strength, shade, shade, shade)), 1); pen.Freeze(); return pen; }
+        Pen dim = Line(faint, 0), pale = Line(faint, 255), dark = Line(0x60, 0), light = Line(0x60, 255);
+        for (int i = 1; i * each < 0.9999; i++)
+        {
+            double x = Math.Round(place.X + place.Width * i * each) + 0.5, y = Math.Round(place.Y + place.Height * i * each) + 0.5;
+            // a dark and a light line beside each other are seen on every picture; closer than that they take turns
+            var (first, second) = i % 10 == 0 ? (dark, light) : (dim, pale);
+            if (apart < 4) (first, second) = (i % 2 == 0 ? first : second, null);
+            GridLines++;
+            dc.DrawLine(first, new(x, place.Top), new(x, place.Bottom)); dc.DrawLine(first, new(place.Left, y), new(place.Right, y));
+            if (second == null) continue;
+            dc.DrawLine(second, new(x + 1, place.Top), new(x + 1, place.Bottom)); dc.DrawLine(second, new(place.Left, y + 1), new(place.Right, y + 1));
         }
     }
 
@@ -188,7 +277,8 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         }
         int group = map.GroupOf(light, led);
         bool on = of.Enabled && (group < 0 || of.Groups[group].Enabled);
-        if (on && light < colours.Length && led < colours[light].Length)
+        // the colours belong to the place the light has until the map is saved
+        if (withColours && on && !map.IsMoved(light, led) && light < colours.Length && led < colours[light].Length)
         {
             dc.PushOpacity(picked ? 0.8 : 0.55);
             dc.DrawRectangle(new SolidColorBrush(colours[light][led]), null, box);
@@ -199,15 +289,49 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         if (!picked) return;
         if (light < used.Length && led < used[light].Length && used[light][led] != of.Areas[led] && !map.Changed)
             dc.DrawRectangle(null, new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash }, On(place, used[light][led]));
-        if (map.Led < 0 && map.Areas().Length > 10 || box.Width < 18 || box.Height < 14) return;
-        var number = new FormattedText((led + 1).ToString(CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Font, 11, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        var at = new Point(box.X + (box.Width - number.Width) / 2, box.Y + (box.Height - number.Height) / 2);
-        dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 3) { LineJoin = PenLineJoin.Round }, number.BuildGeometry(at));
-        dc.DrawText(number, at);
     }
 
-    void DrawBox(DrawingContext dc, Rect box, Brush accent)
+    void DrawNumber(DrawingContext dc, int led, Rect box)
     {
+        string text = (led + 1).ToString(CultureInfo.CurrentCulture);
+        var number = Words(text, 11, Brushes.White);
+        if (box.Width >= Math.Max(18, number.Width + 4) && box.Height >= Math.Max(14, number.Height + 2))
+        {
+            var at = new Point(box.X + (box.Width - number.Width) / 2, box.Y + (box.Height - number.Height) / 2);
+            drawnLabels.Add((text, new(at, new Size(number.Width, number.Height))));
+            Label(dc, text, at);
+            return;
+        }
+        double gap = 3, maxX = Math.Max(2, ActualWidth - number.Width - 2), maxY = Math.Max(2, ActualHeight - number.Height - 2);
+        Point[] candidates =
+        [
+            new(box.X + (box.Width - number.Width) / 2, box.Top - number.Height - gap),
+            new(box.X + (box.Width - number.Width) / 2, box.Bottom + gap),
+            new(box.Right + gap, box.Y + (box.Height - number.Height) / 2),
+            new(box.Left - number.Width - gap, box.Y + (box.Height - number.Height) / 2),
+        ];
+        foreach (var c in candidates)
+        {
+            var at = new Point(Math.Clamp(c.X, 2, maxX), Math.Clamp(c.Y, 2, maxY));
+            var rect = new Rect(at, new Size(number.Width, number.Height));
+            if (drawnLabels.Any(l => l.At.IntersectsWith(rect))) continue;
+            drawnLabels.Add((text, rect));
+            Label(dc, text, at);
+            return;
+        }
+    }
+
+    void DrawBox(DrawingContext dc, Rect place, Rect box, Brush accent)
+    {
+        if (reach > 0)
+        {
+            var around = Rect.Intersect(Rect.Inflate(box, reach * place.Height, reach * place.Height), place);
+            if (!around.IsEmpty)
+            {
+                dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)), 2.5), around);
+                dc.DrawRectangle(null, new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash }, around);
+            }
+        }
         dc.DrawRectangle(null, new Pen(accent, 1.5), box);
         var ring = new Pen(Look("Palette.E8EEF6", Colors.White), 1);
         foreach (double x in new[] { box.Left, box.Left + box.Width / 2, box.Right })
@@ -215,6 +339,14 @@ internal sealed class AmbientMapCanvas : FrameworkElement
                 if (x != box.Left + box.Width / 2 || y != box.Top + box.Height / 2) dc.DrawEllipse(accent, ring, new(x, y), 4, 4);
         DrawOrder(dc);
         var turn = TurnGrip(box);
+        // the light's own upper side: a thick line at it, and the word beside the handle that stands on it
+        var way = Ways[Direction()];
+        var top = new Point(box.X + box.Width / 2 + way.X * box.Width / 2, box.Y + box.Height / 2 + way.Y * box.Height / 2);
+        var along = new Vector(-way.Y, way.X) * Math.Min(18, Math.Abs(way.X) > 0 ? box.Height / 3 : box.Width / 3);
+        dc.DrawLine(new Pen(accent, 4), top - along, top + along);
+        dc.DrawLine(new Pen(accent, 1), top, turn);
+        double wide = Words("Top", 11, Brushes.White).Width;
+        Label(dc, "Top", new(turn.X + TurnSize + 5 + wide <= ActualWidth ? turn.X + TurnSize + 5 : turn.X - TurnSize - 5 - wide, turn.Y - 8));
         dc.DrawEllipse(Look("CardBackground", Color.FromRgb(0x23, 0x29, 0x36)), new Pen(accent, 1.5), turn, TurnSize, TurnSize);
         var arrow = new FormattedText("\uE7AD", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Symbols, 12, Look("Palette.E8EEF6", Colors.White), VisualTreeHelper.GetDpi(this).PixelsPerDip);
         dc.DrawText(arrow, new(turn.X - arrow.Width / 2, turn.Y - arrow.Height / 2));
@@ -223,12 +355,22 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     /// From the first LED towards the last: which end of a strip is which.
     void DrawOrder(DrawingContext dc)
     {
-        if (!map.IsOneRow || map.Areas() is not { Length: > 1 and <= 40 } areas) return;
+        if (!map.IsOneRow || map.Numbers is not { } numbers || map.Areas() is not { Length: > 1 } areas) return;
         var place = Picture;
         Point Middle(MapArea a) { var r = On(place, a); return new(r.X + r.Width / 2, r.Y + r.Height / 2); }
         Point first = Middle(areas[0]), last = Middle(areas[^1]);
         var way = last - first;
-        if (way.Length < 16) return;
+        dc.DrawEllipse(Brushes.White, new Pen(Brushes.Black, 1), first, 3.5, 3.5);
+        dc.DrawEllipse(null, new Pen(Brushes.Black, 4), last, 4, 4);
+        dc.DrawEllipse(null, new Pen(Brushes.White, 2), last, 4, 4);
+        // without a number on each LED the ends have theirs
+        if (pickedCount > 24)
+        {
+            Label(dc, (numbers.First + 1).ToString(CultureInfo.CurrentCulture), first + new Vector(5, -18));
+            Label(dc, (numbers.Last + 1).ToString(CultureInfo.CurrentCulture), last + new Vector(5, 4));
+        }
+        // rows and columns, as on a keyboard, have no one way: each row begins anew
+        if (way.Length < 16 || Enumerable.Range(1, areas.Length - 1).Any(i => Middle(areas[i]) - Middle(areas[i - 1]) is { Length: > 0.01 } on && on * way <= 0)) return;
         way.Normalize();
         var tip = first + way * 30;
         var across = new Vector(-way.Y, way.X);
@@ -238,7 +380,6 @@ internal sealed class AmbientMapCanvas : FrameworkElement
             dc.DrawLine(pen, tip, tip - way * 7 + across * 4);
             dc.DrawLine(pen, tip, tip - way * 7 - across * 4);
         }
-        dc.DrawEllipse(Brushes.White, null, first, 3.5, 3.5);
     }
 
     // ---- mouse and keys
@@ -247,6 +388,9 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     {
         Focus();
         var place = Picture;
+        (pressed, moved, fresh) = (p, false, false);
+        if (middle is { } centre && (p - On(place, centre)).Length <= 12) { (middling, middleBefore) = (true, middle); return; }
+        if (shown == MapShown.Nothing) return; // what is not seen is not moved
         var box = map.Box is { } b ? On(place, b) : Rect.Empty;
         if (!box.IsEmpty && (p - TurnGrip(box)).Length <= TurnSize + 2) { TurnPicked(); return; }
         bool more = (keys & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
@@ -256,8 +400,12 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         {
             // a light that is away does not get in the way of another at the same place
             if (map.At(at.X, at.Y, (light, led) => IsShown(light, led) && Online(light)) is not { } hit) return;
-            map.Pick(hit.Light, map.GroupOf(hit.Light, hit.Led), more);
+            int group = map.GroupOf(hit.Light, hit.Led);
+            // one LED is picked: another one of its group takes its place
+            if (!more && map.Led >= 0 && map.Picked.Contains((hit.Light, map.RowOf(hit.Light, hit.Led)))) map.PickLed(hit.Light, hit.Led);
+            else map.Pick(hit.Light, group, more);
             if (more) return;
+            fresh = true;
         }
         from = at;
         dragging = true;
@@ -267,22 +415,56 @@ internal sealed class AmbientMapCanvas : FrameworkElement
     internal void MoveTo(Point p)
     {
         if (panning) { pan = p - panFrom; InvalidateVisual(); return; }
-        if (!dragging) { Cursor = CursorAt(p); return; }
         var at = In(Picture, p);
+        if (middling) { middle = new(Math.Clamp(at.X, 0, 1), Math.Clamp(at.Y, 0, 1)); InvalidateVisual(); return; }
+        if (!dragging)
+        {
+            Cursor = CursorAt(p);
+            PointAt(map.At(at.X, at.Y, IsShown));
+            return;
+        }
+        // a click that trembles moves nothing
+        if (!moved && (p - pressed).Length < 3) return;
+        moved = true;
+        PointAt(null);
         map.Drag(sides, at.X - from.X, at.Y - from.Y);
+    }
+
+    void PointAt((int, int)? next)
+    {
+        if (next == over) return;
+        over = next;
+        InvalidateVisual();
     }
 
     internal void Release(bool cancel = false)
     {
         panning = false;
+        if (middling)
+        {
+            middling = false;
+            if (cancel) { middle = middleBefore; InvalidateVisual(); }
+            else if (middle is { } put && put != middleBefore) MiddleSet?.Invoke(put);
+        }
         if (!dragging) return;
         dragging = false;
         map.EndDrag(cancel);
+        if (!cancel && !moved && !fresh) PickInside();
+    }
+
+    /// AMB-39: a click into what is picked goes on to the group under it, then to the LED, and from the LED back to its group.
+    void PickInside()
+    {
+        if (map.At(from.X, from.Y, map.IsPicked) is not { } hit) return;
+        int group = map.GroupOf(hit.Light, hit.Led);
+        if (map.Led < 0 && map.One is { Group: >= 0 }) map.PickLed(hit.Light, hit.Led);
+        else map.Pick(hit.Light, group);
     }
 
     Cursor CursorAt(Point p)
     {
-        if (map.Box is not { } b) return Cursors.Arrow;
+        if (middle is { } centre && (p - On(Picture, centre)).Length <= 12) return Cursors.Cross;
+        if (shown == MapShown.Nothing || map.Box is not { } b) return Cursors.Arrow;
         var box = On(Picture, b);
         if ((p - TurnGrip(box)).Length <= TurnSize + 2) return Cursors.Hand;
         return SidesAt(box, p) switch
@@ -304,12 +486,14 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         else if (e.ChangedButton == MouseButton.Left)
         {
             Press(e.GetPosition(this), Keyboard.Modifiers);
-            if (dragging) CaptureMouse();
+            if (dragging || middling) CaptureMouse();
             e.Handled = true;
         }
     }
 
     protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); MoveTo(e.GetPosition(this)); }
+
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); PointAt(null); }
 
     protected override void OnMouseUp(MouseButtonEventArgs e)
     {
@@ -337,7 +521,7 @@ internal sealed class AmbientMapCanvas : FrameworkElement
         bool ctrl = keys.HasFlag(ModifierKeys.Control), shift = keys.HasFlag(ModifierKeys.Shift);
         if (key == Key.Escape)
         {
-            if (!dragging) return false; // Esc leaves the page
+            if (!dragging && !middling) return false; // Esc leaves the page
             Release(cancel: true);
             ReleaseMouseCapture();
             return true;

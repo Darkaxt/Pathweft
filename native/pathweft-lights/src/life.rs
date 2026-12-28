@@ -11,6 +11,7 @@ use crate::{
     eyes::Eyes,
     gamma::{Displays, Gamma},
     import,
+    inherit::{self, Others},
     lights::Family,
     log::Log,
     outside::Outside,
@@ -19,7 +20,7 @@ use crate::{
     screen::{Now, Screen},
     store::Store,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     any::Any,
     fs::{self, File},
@@ -71,6 +72,8 @@ pub struct World {
     pub lights: Vec<Family>,
     /// For the lights on it.
     pub network: Arc<dyn network::Network>,
+    /// Programs whose settings count at the first start.
+    pub others: Others,
     /// What listens to Windows, until the end.
     pub listening: Vec<Box<dyn Any>>,
 }
@@ -225,10 +228,11 @@ fn go(
     log: &Arc<Log>,
     make: &mut impl FnMut(&Arc<Signals>, &Arc<Log>) -> io::Result<World>,
 ) -> io::Result<bool> {
-    let World { eyes, camera, displays, power, zone, outside, mut lights, network, listening: _listening } = make(signals, log)?;
+    let World { eyes, camera, displays, power, zone, outside, mut lights, network, others, listening: _listening } = make(signals, log)?;
     let _over = Over(signals); // dropped before `_listening`
     let mut gamma = Gamma::new(displays, folder.join("displays.json"));
-    let store = import::settle(folder).and_then(|()| Store::open(folder.join("lights.json"))).inspect_err(|_| gamma.put_back())?;
+    let mut store = import::settle(folder).and_then(|()| Store::open(folder.join("lights.json"))).inspect_err(|_| gamma.put_back())?;
+    inherit::take(&others, &mut store, log);
     let now = Now { ms: clock::now(), at: Instant::now() };
     let screen = Screen::new(&store, gamma, zone, now)?;
     let awake = Awake::new(&store, power)?;
@@ -240,7 +244,15 @@ fn go(
     let (show, claim) = (Box::new(move || page.set()), Box::new(move || keyboard.set()));
     let parts = control::Parts { signals: signals.clone(), log: log.clone(), store, screen, awake, outside, families: lights, network, folder: folder.to_owned(), error, show, claim };
     let (mut house, desk) = House::new(parts, &mut engine)?;
-    let handler: Handler = Arc::new(move |_, request| if request.is_null() { Ok(Value::Null) } else { desk.ask(request) });
+    let handler: Handler = Arc::new(move |client, mut request| {
+        if request.is_null() {
+            request = json!({"command": "client_gone"}); // the house knows whether a test was this one's
+        }
+        if request.is_object() {
+            request["client"] = json!(client);
+        }
+        desk.ask(request)
+    });
     let pipe = Pipe::open(folder, handler)?;
 
     let (told, asked) = (end.0 as usize, signals.clone());

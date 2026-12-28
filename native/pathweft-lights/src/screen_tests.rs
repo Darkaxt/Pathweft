@@ -141,7 +141,7 @@ fn programs_pause_it_when_that_is_wanted() {
     b.pass(10.0);
     assert_eq!(b.shows(), NIGHT, "the desktop is no program");
     b.change("IsPauseWhenFullScreenEnabled", json!(false)).unwrap();
-    b.change("WhitelistedApplications", json!([{"ExecutableFilePath": r"c:\films\player.exe"}])).unwrap();
+    b.change("WhitelistedApplications", json!([{"ExecutableFilePath": "C:/films/player.exe"}])).unwrap();
     b.screen.front_changed(film);
     b.pass(10.0);
     assert_eq!(b.shows(), NIGHT, "the list is not switched on");
@@ -254,4 +254,21 @@ fn a_crash_leaves_no_warm_screen_behind_when_it_is_off() {
     assert!(!b.fake.is_plain());
     let screen = open(&b.scratch, &b.store, &b.fake, b.now);
     assert!(b.fake.is_plain() && !screen.managed());
+}
+
+#[test]
+fn a_shortcut_that_is_not_known_is_told_and_spoils_nothing_else() {
+    let mut b = Bench::at("screen-odd-key", 22.0);
+    b.change("ToggleHotKey", json!("Ctrl+Alt+F5")).unwrap();
+    let mut all = b.store.get(PART).unwrap().clone();
+    all["settings"]["FocusWindowHotKey"] = json!({"Key": 9999, "Modifiers": 2});
+    b.store.set(PART, all).unwrap();
+    b.screen = open(&Scratch::new("screen-odd-key-2"), &b.store, &b.fake, b.now);
+    let told = |b: &Bench| b.screen.snapshot(b.now, &b.store)["hotkey_error"].as_str().unwrap().to_owned();
+    assert!(told(&b).contains("show the page") && !told(&b).contains("warm screen"));
+    assert_eq!(b.screen.shortcuts().len(), 1);
+    b.change("IsPauseWhenFullScreenEnabled", json!(true)).unwrap();
+    assert!(b.change("FocusWindowHotKey", json!("Ctrl+Home")).is_err(), "a new one has to be right");
+    b.change("FocusWindowHotKey", json!("Ctrl+Alt+F6")).unwrap();
+    assert_eq!((told(&b).as_str(), b.screen.shortcuts().len()), ("", 2));
 }

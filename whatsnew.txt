@@ -1,6 +1,21 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.293 | 2026-12-28 | Ambient lights: everything the old light panel had
+- **Save and Discard for the lights:** what you change in the light map, under Devices and in the settings is a draft until you save it. Levels, pauses and Keep awake still work at once.
+- **Lights, state:** the page says what the lights do and why, what they follow, how often they are updated and how far the display dims them. Start again, Open the log and Details are beside it.
+- **End the lights** and start them again on the page, in Quick controls or from Pathweft's icon by the clock, whose menu now has the lights.
+- **Values can be typed** beside each slider, in the full old ranges, and there are ready-made sets: Balanced, Cinema, Gaming, Calm and Standard.
+- **Light map:** pick one LED in the picture or from a list, name any light, set the blur beside the picture, choose the grid, place every group at once, and undo Discard.
+- **Devices:** each light shows its groups, maker, firmware and connection. Identify finds it, Look again searches anew. A light can show its own effect, or a colour for each LED, and goes dark with the others on rest. With the OpenRGB light program, its other lights and their driver options are here too.
+- **Profiles** keep which lights follow the screen and which effect the others show.
+- **Day and night:** sunrise and sunset at the ring, buttons for warmer, cooler, brighter and dimmer, what your displays can do, and shortcuts with F13 to F24.
+- **Keep awake until a date and a time**, in Settings, on the Lights tab and in the quick controls.
+- **Quick controls:** each level has a sign that turns it to 0 and back, the mouse wheel works, and a pin keeps the panel open.
+- **Automations** have steps for the lights, the warm screen and Keep awake. Scripts reach nearly everything about the lights by name with Pathweft.exe --lights: effects with their options, profiles, levels in programs, shortcuts, lights on the network. Agents can ask for a change, which waits for your Apply.
+- **Settings backup** has a group for the lights. A light that has to be paired on another PC keeps its place and gets a Pair button.
+- **Animations** opens a page of moving pictures in the browser that the lights follow. It loads nothing from the internet.
+
 ## 1.1.292 | 2026-12-28 | Programs can do everything the Downloads page can
 - **Full parity for other programs.** A program that downloads through Pathweft can now also use torrents, magnet links, metalinks and container files, choose the files inside them, send downloads through TorBox, set every option, move downloads in the queue, read all of Details, work with the whole list, and read and change the Downloads settings. Programs that already use Pathweft go on as before.
 - **You decide how far each one goes:** Settings, Downloads, Allowed programs has three switches for each program, all off at first: use your TorBox account, upload (torrents send to others while they run), and all downloads and settings. What a program wants beyond them opens the review window, which names it.

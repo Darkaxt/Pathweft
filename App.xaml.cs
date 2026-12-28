@@ -38,6 +38,8 @@ static partial class Program
         {Environment.ExitCode=PerformanceMcp.Run().GetAwaiter().GetResult();return;}
         if(CommandLine.Handles(args))
         {Environment.ExitCode=CommandLine.Run(args);return;}
+        if(Ambient.AmbientExport.Handles(args))
+        {Environment.ExitCode=Ambient.AmbientExport.Run(args);return;}
         if(DownloadProgramsCommand.Handles(args))
         {Environment.ExitCode=DownloadProgramsCommand.Run();return;}
         if(args.Length==4&&args[0]=="--performance-io-worker")
@@ -179,6 +181,8 @@ public partial class App : Application
         // MCP-11: the MCP server's review windows run on an App of their own (McpReview.Ui), whose dispatcher still raises
         // Startup; that App hosts only the review windows, never the main window, indexing or the Control D collector.
         if (e.Args.Contains("--performance-mcp") || McpReview.IsReviewThread) { base.OnStartup(e); return; }
+
+        if (Ambient.AmbientExport.Works(e.Args)) { base.OnStartup(e); Ambient.AmbientExport.Begin(this); return; } // AMB-61
 
         // Window-less Win+E catcher (see Agent.cs); never opens the main window.
         if (e.Args.Contains("--agent"))

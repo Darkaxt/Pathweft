@@ -72,7 +72,7 @@ internal sealed class AmbientEngine : IDisposable
     /// The helper follows the setting. An engine that an earlier helper left running is ended too when the lights are off now.
     internal static void Use(bool on)
     {
-        if (Settings.Profile == null) turns.Use(on);
+        if (Settings.Profile == null) turns.Use(on && !AmbientEnd.Is); // AMB-53: ended ones wait for their start or the next sign-in
     }
 
     /// The helper ends; the engine goes on, and the next helper looks after it.
@@ -125,13 +125,28 @@ internal sealed class AmbientEngine : IDisposable
     }
 
     /// AMB-31: the OpenRGB light program's settings become the engine's. That program must have ended: the lamps are asked which is which.
-    internal static async Task ImportAsync(string from)
+    /// Only what was agreed to: when the effects have changed since, nothing is stored and it is said.
+    internal static async Task ImportAsync(AmbientReview agreed) => await ImportAsync("--import", agreed.Old.Folder, [Own.Folder, agreed.Seal, .. agreed.Same.Ids]).ConfigureAwait(false);
+
+    /// What an import would leave out. Nothing is changed, and that program may still run.
+    internal static async Task<AmbientReview> ImportCheckAsync(AmbientOld old, AmbientSame same)
+    {
+        string said = await ImportAsync("--import-check", old.Folder, same.Ids).ConfigureAwait(false);
+        return new(old, same, JsonNode.Parse(said).Text("seal") ?? "", ImportLeft(said, same));
+    }
+
+    static async Task<string> ImportAsync(string how, string from, string[] rest)
     {
         string said;
-        try { said = (await RunAsync(TimeSpan.FromMinutes(1), "--import", from, Own.Folder).ConfigureAwait(false)).Said; }
+        try { said = (await RunAsync(TimeSpan.FromMinutes(1), [how, from, .. rest]).ConfigureAwait(false)).Said; }
         catch (Exception error) when (error is IOException or Win32Exception or OperationCanceledException) { throw new InvalidOperationException("Ambilight's settings could not be taken over.", error); }
         if (ImportError(said) is { } why) throw new InvalidOperationException(why);
+        return said;
     }
+
+    internal static string ImportLeft(string said, AmbientSame same)
+        => JsonNode.Parse(said).At("left") is JsonArray { Count: > 0 } left ? string.Join(", ", left.Select(l =>
+            (l.Text("effect") is { Length: > 0 } effect ? "the effect " + effect : "the effect") + " of " + same.Name(l.Text("light")) + (l.Yes("other") ? " (the light it was chosen for is not there)" : ""))) : null;
 
     /// Null: it is done.
     internal static string ImportError(string said)

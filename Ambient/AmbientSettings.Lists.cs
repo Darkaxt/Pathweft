@@ -1,6 +1,6 @@
-// AMB-23, AMB-29 (docs/AMBILIGHT.md): what Pathweft's own engine adds to Settings, Lights: how colours are taken and smoothed in
-// detail, levels for programs, programs the warm screen leaves out, shortcuts, keep awake's intervals and network lights. With the
-// OpenRGB light program these stay hidden.
+// AMB-23, AMB-29 (docs/AMBILIGHT.md), AMB-36, AMB-38 (docs/AMBILIGHT-PARITY.md): the longer parts of Settings, Lights: how colours are
+// taken and smoothed in detail, levels for programs, programs the warm screen leaves out, shortcuts, keep awake's intervals and network
+// lights. The last two are only for Pathweft's own engine: the OpenRGB light program has no commands for them.
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -15,11 +15,12 @@ namespace FileExplorer.Ambient;
 
 internal sealed partial class AmbientSettings
 {
-    const string Leaving = "IsApplicationWhitelistEnabled", Left = "WhitelistedApplications", PathKey = "ExecutableFilePath";
+    const string Leaving = "IsApplicationWhitelistEnabled", PathKey = "ExecutableFilePath";
+    internal const string Left = "WhitelistedApplications";
 
-    static readonly Choice[] Smoothing = [new("time", "Over a set time"), new("ema", "By a share of each picture")];
+    internal static readonly Choice[] Smoothing = [new("time", "Over a set time"), new("ema", "By a share of each picture")];
 
-    static readonly (string Key, string Label)[] Shortcuts =
+    internal static readonly (string Key, string Label)[] Shortcuts =
     [
         ("ToggleHotKey", "Warm screen on or off"), ("FocusWindowHotKey", "Show the Lights page"), ("IncreaseTemperatureOffsetHotKey", "Cooler"), ("DecreaseTemperatureOffsetHotKey", "Warmer"),
         ("IncreaseBrightnessOffsetHotKey", "Brighter"), ("DecreaseBrightnessOffsetHotKey", "Dimmer"), ("ResetConfigurationOffsetHotKey", "Back to the schedule"),
@@ -28,7 +29,7 @@ internal sealed partial class AmbientSettings
     /// The old panel's ready-made values, over the standard ones.
     static readonly (string Name, (string Key, JsonNode Value)[] Values)[] ReadyMade =
     [
-        ("Cinema", [.. Lively(80, 0.2), ("blur", 2)]), ("Gaming", [.. Lively(40, 0.7), ("fps", 30)]), ("Calm", [.. Lively(255, 0.1), ("blur", 4), ("brightness", 0.6)]), ("Standard", []),
+        ("Balanced", Lively(60, 0.35)), ("Cinema", [.. Lively(80, 0.2), ("blur", 2)]), ("Gaming", [.. Lively(40, 0.7), ("fps", 30)]), ("Calm", [.. Lively(255, 0.1), ("blur", 4), ("brightness", 0.6)]), ("Standard", []),
     ];
 
     static (string, JsonNode)[] Lively(double cut, double share)
@@ -50,10 +51,26 @@ internal sealed partial class AmbientSettings
     internal Func<string, string> AskTextForVerification;
     internal Func<string> AskProgramForVerification;
     internal Panel FoundForVerification => foundRows;
-    internal static JsonObject ReadyMadeForVerification(string name) => ReadyMadeValues(name);
 #endif
 
-    void Only(FrameworkElement part, Func<AmbientState, bool> when) => bindings.Add(("", s => part.Visibility = s.Own && when(s) ? Visibility.Visible : Visibility.Collapsed));
+    static void Shown(FrameworkElement part, bool visible)
+    {
+        part.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        part.Tag = visible ? null : SettingsWindow.NotHere;
+    }
+
+    void Only(FrameworkElement part, Func<AmbientState, bool> when, string key = "")
+    {
+        Shown(part, false);
+        bindings.Add((key, s => Shown(part, when(s))));
+    }
+
+    /// AMB-36: what only Pathweft's own engine has. The settings search leaves it out while the other program answers.
+    void OwnOnly(FrameworkElement part)
+    {
+        part.Tag = Thermals.ThermalsSettings.Read().Ambient ? null : SettingsWindow.NotHere;
+        bindings.Add(("", s => Shown(part, s.Own)));
+    }
 
     /// A list is built anew only when it would show something else.
     void Rebuild(string name, string shows, Action build)
@@ -90,38 +107,54 @@ internal sealed partial class AmbientSettings
 
     void BuildSampling()
     {
-        Range(output, "depth", "Depth of the band", 1, 50, 1, Percent, s => Out(s, "depth", 10), (c, v) => c.SaveOutputAsync("depth", v), s => s.Own && s.Settings.Text("strategy") == "fixed");
-        bool Adaptive(AmbientState s) => s.Own && s.Settings.Text("strategy") == "adaptive";
-        Range(output, "adaptive_min", "Thinnest band", 1, 50, 1, Percent, s => Out(s, "adaptive_min", 3), (c, v) => c.SaveOutputAsync(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive);
-        Range(output, "adaptive_max", "Deepest band", 1, 50, 1, Percent, s => Out(s, "adaptive_max", 20), (c, v) => c.SaveOutputAsync(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive);
-        Range(output, "blur", "Blur the picture", 0, 10, 0.5, v => $"{v:0.#}%", s => Out(s, "blur", 0), (c, v) => c.SaveOutputAsync("blur", v), s => s.Own);
-        Range(output, "min_luminance", "Never darker than", 0, 100, 1, Percent, s => Out(s, "min_luminance", 0) / 2.55, (c, v) => c.SaveOutputAsync("min_luminance", Math.Round(v * 2.55)), s => s.Own);
+        Range(output, "depth", "Depth of the band", 0.1, 50, 0.1, Tenth, s => Out(s, "depth", 10), v => Out("depth", v), s => s.Settings.Text("strategy") == "fixed", hint: "In percent of the shorter side of the screen");
+        bool Adaptive(AmbientState s) => s.Settings.Text("strategy") == "adaptive";
+        Range(output, "adaptive_min", "Thinnest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_min", 3), v => Out(o => { o["adaptive_min"] = v; if (o.Number("adaptive_max", 20) < v) o["adaptive_max"] = v; }), Adaptive);
+        Range(output, "adaptive_max", "Deepest band", 0.1, 50, 0.1, Tenth, s => Out(s, "adaptive_max", 20), v => Out(o => { o["adaptive_max"] = v; if (o.Number("adaptive_min", 3) > v) o["adaptive_min"] = v; }), Adaptive);
+        Range(output, "blur", "Blur the picture", 0, 10, 0.1, Tenth, s => Out(s, "blur", 0), v => Out("blur", v));
+        Range(output, "min_luminance", "Never darker than (of 255)", 0, 255, 1, v => $"{v:0}", s => Out(s, "min_luminance", 0), v => Out("min_luminance", v));
     }
 
     void BuildSmoothing()
     {
-        var way = Pick(output, "smoothing_mode", "How changes are smoothed", Smoothing, s => s.Settings.Text("smoothing_mode"), id => Send("smoothing_mode", c => c.SaveOutputAsync("smoothing_mode", id)));
-        Only(way, _ => true);
-        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, (c, v) => c.SaveOutputAsync("ema_alpha", Math.Round(v) / 100), s => s.Own && Shares(s));
-        Range(output, "scene_cut", "Change at once from a step of", 5, 255, 5, v => v >= 255 ? "Never" : $"{v:0}", s => Out(s, "scene_cut", 255), (c, v) => c.SaveOutputAsync("scene_cut", v), s => s.Own);
+        Pick(output, "smoothing_mode", "How changes are smoothed", Smoothing, s => s.Settings.Text("smoothing_mode"), id => Out("smoothing_mode", id));
+        Range(output, "ema_alpha", "Share of the new picture", 5, 100, 1, Percent, s => Out(s, "ema_alpha", 0.35) * 100, v => Out("ema_alpha", Math.Round(v) / 100), Shares, hint: "Less is smoother");
+        Range(output, "scene_cut", "Change at once from a step of", 0, 255, 1, v => v >= 255 ? "Never" : $"{v:0}", s => Out(s, "scene_cut", 255), v => Out("scene_cut", v));
     }
+
+    static readonly string[] StandbyKeys = ["standby", "standby_brightness", "effect_center_x", "effect_center_y"];
 
     static bool Shares(AmbientState s) => s.Settings.Text("smoothing_mode") == "ema";
 
     void BuildStandby()
     {
         static bool Moves(AmbientState s) => s.Settings.Text("standby") is not ("hold" or "off" or null);
-        Range(output, "standby_brightness", "Its brightness", 0, 100, 1, Percent, s => Out(s, "standby_brightness", 0.15) * 100, (c, v) => c.SaveOutputAsync("standby_brightness", Math.Round(v) / 100), s => s.Own && Moves(s));
-        bool Turns(AmbientState s) => s.Own && s.Settings.Text("standby") == "rotate";
-        Range(output, "effect_center_x", "Its middle, from the left", 0, 100, 1, Percent, s => Out(s, "effect_center_x", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_x", Math.Round(v) / 100), Turns);
-        Range(output, "effect_center_y", "Its middle, from the top", 0, 100, 1, Percent, s => Out(s, "effect_center_y", 0.5) * 100, (c, v) => c.SaveOutputAsync("effect_center_y", Math.Round(v) / 100), Turns);
-        var show = Act("standby_preview", "Show it on the lights", "Show the standby effect on the lights", () => { bool on = State is { Testing: "standby" }; Send("standby_preview", c => c.PreviewStandbyAsync(!on)); });
+        Range(output, "standby_brightness", "Its brightness", 0, 100, 1, Percent, s => Out(s, "standby_brightness", 0.15) * 100, v => Out("standby_brightness", Math.Round(v) / 100), Moves);
+        // AMB-58: the place can be set whichever effect is chosen
+        Range(output, "effect_center_x", "Middle of the turning colours, from the left", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_x", 0.5) * 100, v => Out("effect_center_x", Math.Round(v, 1) / 100));
+        Range(output, "effect_center_y", "Middle of the turning colours, from the top", 0, 100, 0.1, Tenth, s => Out(s, "effect_center_y", 0.5) * 100, v => Out("effect_center_y", Math.Round(v, 1) / 100));
+        var show = Act("standby_preview", "Show it on the lights", "Show the standby effect on the lights", () =>
+        {
+            if (State is { Testing: "standby" }) { Send("standby_preview", c => c.StopTestAsync()); return; }
+            EndTest();
+            var mine = test = new();
+            Send("standby_preview", mine.ShowStandbyAsync);
+        });
         show.HorizontalAlignment = HorizontalAlignment.Left;
         show.Margin = new(0, 2, 0, 6);
         output.Children.Add(show);
-        Only(show, Moves);
-        bindings.Add(("", s => show.Content = s.Testing == "standby" ? "Stop showing it" : "Show it on the lights"));
+        ToolTipService.SetShowOnDisabled(show, true);
+        bindings.Add(("", s =>
+        {
+            show.Content = s.Testing == "standby" ? "Stop showing it" : "Show it on the lights";
+            bool saved = StandbyKeys.All(k => JsonNode.DeepEquals(s.Settings.At(k), read.Settings.At(k)));
+            show.IsEnabled = saved || s.Testing == "standby";
+            show.ToolTip = saved ? null : "The lights show it as it is saved. Save the changes first";
+        }));
     }
+
+    AmbientTest test; // these rows' own
+    void EndTest() { test?.Dispose(); test = null; }
 
     void BuildReadyMade()
     {
@@ -132,25 +165,27 @@ internal sealed partial class AmbientSettings
         foreach (var (name, _) in ReadyMade)
         {
             var item = new MenuItem { Header = name };
-            item.Click += (_, _) => Send("ready", c => c.SaveOutputAsync(o => { foreach (var (key, value) in ReadyMadeValues(name).ToArray()) o[key] = value?.DeepClone(); }));
+            item.Click += (_, _) => Out(o => { foreach (var (key, value) in ReadyMadeValues(name).ToArray()) o[key] = value?.DeepClone(); });
             menu.Items.Add(item);
         }
         open.ContextMenu = menu;
         open.Click += (_, _) => menu.IsOpen = true;
         output.Children.Add(open);
-        Only(open, _ => true);
     }
 
-    static JsonObject ReadyMadeValues(string name)
+    internal static IEnumerable<string> ReadyMadeNames => ReadyMade.Select(r => r.Name);
+
+    internal static JsonObject ReadyMadeValues(string name)
     {
         var all = Standard();
         foreach (var (key, value) in ReadyMade.First(r => r.Name == name).Values) all[key] = value.DeepClone();
+        if (name == "Standard") all["fullscreen_intensity"] = 50; // the others leave it
         return all;
     }
 
     // ---- levels in programs
 
-    static JsonObject Profiles(JsonObject settings) => settings["fullscreen_profiles"] as JsonObject ?? (JsonObject)(settings["fullscreen_profiles"] = new JsonObject());
+    internal static JsonObject Profiles(JsonObject settings) => settings["fullscreen_profiles"] as JsonObject ?? (JsonObject)(settings["fullscreen_profiles"] = new JsonObject());
 
     /// How the engine knows a program: its file's name in small letters.
     internal static string ProgramKey(string text)
@@ -167,9 +202,11 @@ internal sealed partial class AmbientSettings
         controls["program"] = program;
         program.SelectionChanged += (_, _) => { if (!filling && program.SelectedItem is string now) { programNow = now; ShowState(); } };
         var choose = Row("Program", program);
+        choose.ToolTip = "Known by its file's name, also after an update. When it leaves fullscreen on the main display, the usual levels are back";
         programs.Children.Add(choose);
         programs.Children.Add(programRows);
-        var remove = Act("program_remove", "Remove", "Remove the program's levels", () => { string gone = programNow; Send("program", c => c.SaveOutputAsync(o => Profiles(o).Remove(gone))); });
+        Line(programs, "program_rest", _ => programNow == null ? null : "The level of all lights and that of each light count beside these.");
+        var remove = Act("program_remove", "Remove", "Remove the program's levels", () => { string gone = programNow; Out(o => Profiles(o).Remove(gone)); });
         programs.Children.Add(new WrapPanel
         {
             Margin = new(0, 2, 0, 4),
@@ -177,11 +214,10 @@ internal sealed partial class AmbientSettings
         });
         lists.Add(s =>
         {
-            programs.Visibility = s.Own ? Visibility.Visible : Visibility.Collapsed;
-            if (!s.Own) return;
             string[] names = [.. (s.Settings.At("fullscreen_profiles") as JsonObject ?? []).Select(p => p.Key).Order(StringComparer.OrdinalIgnoreCase)];
             if (!names.Contains(programNow)) programNow = names.FirstOrDefault();
-            choose.Visibility = remove.Visibility = programNow == null ? Visibility.Collapsed : Visibility.Visible;
+            Shown(choose, programNow != null);
+            Shown(remove, programNow != null);
             if (!program.IsDropDownOpen)
             {
                 if (program.ItemsSource is not string[] shown || !shown.SequenceEqual(names)) program.ItemsSource = names;
@@ -205,9 +241,19 @@ internal sealed partial class AmbientSettings
                 var levels = all[name] as JsonObject ?? (JsonObject)(all[name] = new JsonObject());
                 if (value is { } v) levels[id] = v; else levels.Remove(id);
             }
-            Check(programRows, own, light.Name, s => Level(s) != null, (c, on) => { double start = State.Levels.Fullscreen; return c.SaveOutputAsync(o => Put(o, on ? start : null)); });
+            var line = new DockPanel { Margin = new(0, 2, 0, 0) };
+            var (glyph, kind) = AmbientDevicesTab.Sign(light, State?.Device(id), null);
+            var sign = new TextBlock { Text = glyph, ToolTip = kind, FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Width = 22, VerticalAlignment = VerticalAlignment.Center };
+            var common = new TextBlock { VerticalAlignment = VerticalAlignment.Center, ToolTip = "The level in fullscreen programs counts" };
+            common.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            controls["program:common:" + id] = common;
+            DockPanel.SetDock(sign, Dock.Left); DockPanel.SetDock(common, Dock.Right);
+            line.Children.Add(sign); line.Children.Add(common);
+            programRows.Children.Add(line);
+            Check(line, own, light.Name, s => Level(s) != null, on => { double start = State.Levels.Fullscreen; Out(o => Put(o, on ? start : null)); });
             AutomationProperties.SetName(controls[own], $"{light.Name}: a level of its own in {name}");
-            Range(programRows, level, "Level", 0, 100, 1, Percent, s => Level(s) ?? s.Levels.Fullscreen, (c, v) => c.SaveOutputAsync(o => Put(o, v)), s => Level(s) != null);
+            bindings.Add((own, s => { common.Text = Percent(s.Levels.Fullscreen); Shown(common, Level(s) == null); }));
+            Range(programRows, level, "Level", 0, 100, 1, Percent, s => Level(s) ?? s.Levels.Fullscreen, v => Out(o => Put(o, v)), s => Level(s) != null);
             AutomationProperties.SetName(controls[level], $"{light.Name}: level in {name}");
         }
     }
@@ -217,28 +263,27 @@ internal sealed partial class AmbientSettings
         if (text == null) return;
         if (ProgramKey(text) is not { } name) { Problem("A program is named by its file, like player.exe."); return; }
         programNow = name;
-        Send("program", c => c.SaveOutputAsync(o => { var all = Profiles(o); if (!all.ContainsKey(name)) all[name] = new JsonObject(); }));
+        Out(o => { var all = Profiles(o); if (!all.ContainsKey(name)) all[name] = new JsonObject(); });
     }
 
     // ---- programs the warm screen leaves out
 
     void BuildLeftOut()
     {
-        var box = Check(screenOptions, Leaving, "Pause for chosen programs", s => s.Screen.Settings.Yes(Leaving), (c, on) => c.SaveScreenAsync(j => j[Leaving] = on));
-        Only(box, _ => true);
+        Check(screenOptions, Leaving, "Pause for chosen programs", s => s.Screen.Settings.Yes(Leaving), on => Warm(j => j[Leaving] = on));
         left.Children.Add(leftRows);
-        left.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 6), Children = { Act("left_add", "Add a program\u2026", "Add a program the warm screen pauses for", () => LeaveOut(AskProgram())) } });
+        left.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 6), Children = { Act("left_add", "Add a program\u2026", "Add a program the warm screen pauses for", () => { if (AskProgram() is { } path) LeaveOut(false, path); }),
+            Act("left_type", "Edit as text\u2026", "Type, paste or change the paths of the programs the warm screen pauses for", () => { if (AskLines("One path in each line, like C:\\Films\\player.exe", string.Join("\n", LeftOut(State))) is { } paths) LeaveOut(true, paths.Split('\n')); }) } });
         screenOptions.Children.Add(left);
-        Only(left, s => s.Screen.Settings.Yes(Leaving));
         lists.Add(s =>
         {
-            string[] paths = [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
+            string[] paths = LeftOut(s);
             Rebuild("left", string.Join("|", paths), () =>
             {
                 leftRows.Children.Clear();
                 foreach (string path in paths)
                 {
-                    var line = Line(Path.GetFileName(path), Act("left:" + path, "Remove", "No longer pause for " + Path.GetFileName(path), () => Send("left", c => c.SaveScreenAsync(j => j[Left] = Paths(j, path, null)))));
+                    var line = Line(Path.GetFileName(path), Act("left:" + path, "Remove", "No longer pause for " + Path.GetFileName(path), () => Warm(j => j[Left] = Paths(j, path, null))));
                     line.ToolTip = path;
                     leftRows.Children.Add(line);
                 }
@@ -246,27 +291,41 @@ internal sealed partial class AmbientSettings
         });
     }
 
-    static JsonArray Paths(JsonObject settings, string without, string with)
+    internal static JsonArray Paths(JsonObject settings, string without, string with)
     {
         var all = new JsonArray([.. (settings[Left] as JsonArray ?? []).Where(p => !string.Equals(p.Text(PathKey), without, StringComparison.OrdinalIgnoreCase)).Select(p => p.DeepClone())]);
         if (with != null) all.Add((JsonNode)new JsonObject { [PathKey] = with });
         return all;
     }
 
-    void LeaveOut(string path)
+    internal const int MostLeft = 200;
+
+    internal static string[] LeftOut(AmbientState s) => [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
+
+    /// whole: these are all of them from now on; else they come to those there are.
+    void LeaveOut(bool whole, params string[] paths)
     {
-        if (path != null) Send("left", c => c.SaveScreenAsync(j => j[Left] = Paths(j, path, path)));
+        string[] typed = [.. paths.Select(p => p.Trim().Trim('"')).Where(p => p != "")];
+        if (typed.FirstOrDefault(p => !Path.IsPathFullyQualified(p) || ProgramKey(p) == null) is { } wrong) { Problem($"\u201C{wrong}\u201D is not the whole path of a program, like C:\\Films\\player.exe. Nothing was changed."); return; }
+        // as Windows writes it, or it would never be the path of a program that runs
+        string[] all = [.. typed.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if ((whole ? all : LeftOut(State).Union(all, StringComparer.OrdinalIgnoreCase)).Count() > MostLeft) { Problem($"There can be {MostLeft} programs at most. Nothing was changed."); return; }
+        Warm(j =>
+        {
+            if (whole) j[Left] = new JsonArray([.. (j[Left] as JsonArray ?? []).Where(p => all.Contains(p.Text(PathKey), StringComparer.OrdinalIgnoreCase)).Select(p => p.DeepClone())]);
+            foreach (string path in all.Where(p => !whole || !((JsonArray)j[Left]).Any(o => string.Equals(o.Text(PathKey), p, StringComparison.OrdinalIgnoreCase)))) j[Left] = Paths(j, path, path);
+        });
     }
 
     /// What LightBulb has beside its main settings.
     void BuildScreenDetails()
     {
-        Range(screenOptions, "lead", "Part of the change by daylight", 0, 100, 5, Percent, s => s.Screen.Settings.Number("ConfigurationTransitionOffset", 0) * 100,
-            (c, v) => c.SaveScreenAsync(j => j["ConfigurationTransitionOffset"] = Math.Round(v) / 100), s => s.Own);
+        Range(screenOptions, "lead", "Part of the change by daylight", 0, 100, 1, Percent, s => s.Screen.Settings.Number("ConfigurationTransitionOffset", 0) * 100,
+            v => Warm(j => j["ConfigurationTransitionOffset"] = Math.Round(v) / 100));
         Range(screenOptions, "gentle", "Longest smooth change", 0, 60, 1, v => $"{v:0} s", s => TimeSpan.TryParse(s.Screen.Settings.Text("ConfigurationSmoothingMaxDuration"), CultureInfo.InvariantCulture, out var t) ? t.TotalSeconds : 5,
-            (c, v) => c.SaveScreenAsync(j => j["ConfigurationSmoothingMaxDuration"] = TimeSpan.FromSeconds(Math.Round(v)).ToString("hh\\:mm\\:ss")), s => s.Own && s.Screen.Settings.Yes("IsConfigurationSmoothingEnabled"));
+            v => Warm(j => j["ConfigurationSmoothingMaxDuration"] = TimeSpan.FromSeconds(Math.Round(v)).ToString("hh\\:mm\\:ss")), s => s.Screen.Settings.Yes("IsConfigurationSmoothingEnabled"));
         foreach (var (key, label) in new[] { ("IsDefaultToDayConfigurationEnabled", "Day colours while paused"), ("IsGammaPollingEnabled", "Set again when another program changes the screen's colours") })
-            Only(Check(screenOptions, key, label, s => s.Screen.Settings.Yes(key), (c, on) => c.SaveScreenAsync(j => j[key] = on)), _ => true);
+            Check(screenOptions, key, label, s => s.Screen.Settings.Yes(key), on => Warm(j => j[key] = on));
     }
 
     // ---- shortcuts
@@ -276,26 +335,37 @@ internal sealed partial class AmbientSettings
         shortcuts.Children.Add(Heading("Shortcuts for the warm screen"));
         foreach (var (key, label) in Shortcuts)
         {
-            var box = new TextBox { Width = 160, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace clears it" }.Styled();
-            Bind(key, box, "Shortcut: " + label, s => box.Text = AmbientShortcut.Text(s.Screen.Settings.At(key)));
+            var box = new TextBox { Width = 160, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Press the shortcut: a letter, digit, arrow, Space or function key, with or without Ctrl, Alt, Shift and Win. A key alone no longer reaches other programs. Backspace clears it" }.Styled();
+            object usual = box.ToolTip;
+            Bind(key, box, "Shortcut: " + label, s =>
+            {
+                bool odd = AmbientShortcut.IsUnread(s.Screen.Settings.At(key));
+                box.Text = odd ? "Not usable" : AmbientShortcut.Text(s.Screen.Settings.At(key));
+                box.ToolTip = odd ? "The stored shortcut has a key that is not known here. It is kept until you press another one, or Backspace to clear it" : usual;
+            });
             box.PreviewKeyDown += (_, e) =>
             {
                 e.Handled = true;
                 var pressed = e.Key == Key.System ? e.SystemKey : e.Key;
-                if (pressed is Key.Tab) { e.Handled = false; return; }
+                if (pressed is Key.Tab or Key.Escape) { e.Handled = false; return; }
+                if (pressed is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return; // more is to come
                 string text = pressed == Key.Back ? "" : AmbientShortcut.Text(Keyboard.Modifiers, KeyInterop.VirtualKeyFromKey(pressed));
-                if (text != null && text != box.Text) SetShortcut(key, text);
+                if (text == null) Problem("This key cannot be a shortcut. Choose a letter, digit, arrow, Space or function key.");
+                else if (text != box.Text) SetShortcut(key, text);
             };
             shortcuts.Children.Add(Row(label, box));
         }
-        Only(shortcuts, s => s.Screen.Managed);
+        var taken = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 4) };
+        controls["shortcut_error"] = taken;
+        shortcuts.Children.Add(taken);
+        bindings.Add(("", s => { taken.Text = AmbientShortcut.Refused(s.Screen.ShortcutError, Shortcuts); Shown(taken, taken.Text.Length > 0); }));
     }
 
     internal void SetShortcut(string key, string text)
     {
         var taken = Shortcuts.FirstOrDefault(o => text.Length > 0 && o.Key != key && AmbientShortcut.Text(State?.Screen.Settings.At(o.Key)) == text);
         if (taken.Key != null) Problem($"{text} is \u201C{taken.Label}\u201D already.");
-        else Send(key, c => c.SaveScreenAsync(j => j[key] = text.Length == 0 ? null : text));
+        else Warm(j => j[key] = AmbientShortcut.Write(text, State is { Own: false }));
     }
 
     // ---- keep awake's intervals
@@ -306,7 +376,7 @@ internal sealed partial class AmbientSettings
         spans.Children.Add(spanRows);
         spans.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 4), Children = { Act("span_add", "Add a time\u2026", "Add a time to keep awake for", () => AddInterval(Ask("Minutes, or hours:minutes", "90"))) } });
         awake.Children.Add(spans);
-        Only(spans, _ => true);
+        OwnOnly(spans);
         lists.Add(s => Rebuild("span", string.Join("|", s.Awake.Intervals.Select(i => i.Label + i.Seconds)), () =>
         {
             spanRows.Children.Clear();
@@ -364,14 +434,20 @@ internal sealed partial class AmbientSettings
         network.Children.Add(new WrapPanel { Margin = new(0, 2, 0, 4), Children = { find, add } });
         network.Children.Add(foundRows);
         page.Children.Add(network);
-        Only(network, _ => true);
+        OwnOnly(network);
         lists.Add(s =>
         {
             var mine = (s.Devices ?? []).Where(d => d.Network != null).ToArray();
             string Name(AmbientDevice d) => s.Levels.Lights.FirstOrDefault(l => l.Id == d.Id)?.Name ?? AmbientFound.KindName(d.Network.Kind);
-            Rebuild("light", string.Join("|", mine.Select(d => d.Id + Name(d) + d.Network.Address)), () =>
+            Rebuild("light", string.Join("|", mine.Select(d => d.Id + Name(d) + d.Network.Address).Concat(s.Unpaired.Select(l => "pair" + l.Id + l.Light.Address))), () =>
             {
                 networkRows.Children.Clear();
+                foreach (var (id, light) in s.Unpaired) // AMB-64: after a restore on another PC
+                {
+                    string name = s.Levels.Lights.FirstOrDefault(l => l.Id == id)?.Name ?? AmbientFound.KindName(light.Kind);
+                    networkRows.Children.Add(Line($"{name} \u00B7 {light.Address} \u00B7 has to be paired on this PC", Act("light:pair:" + id, "Pair\u2026", "Pair " + name, () => PairLight(id)),
+                        Act("light:" + id, "Remove", "Remove " + name, () => Send("light", c => c.RemoveLightAsync(id)))));
+                }
                 foreach (var light in mine)
                     networkRows.Children.Add(Line($"{Name(light)} \u00B7 {(light.Network.Address.Length > 0 ? light.Network.Address : "not found yet")}", Act("light:" + light.Id, "Remove", "Remove " + Name(light), () => Send("light", c => c.RemoveLightAsync(light.Id)))));
             });
@@ -392,7 +468,8 @@ internal sealed partial class AmbientSettings
         if (fresh.Length == 0) { foundRows.Children.Add(Says(found.Length == 0 ? "No light answered." : "Every light that answered is added already.")); return; }
         foreach (var light in fresh)
         {
-            var add = Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
+            var add = light.Again is { } id ? Act("found:" + light.Address, "Pair\u2026", "Pair " + light.Say, () => PairLight(id, at))
+                : Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
             add.IsEnabled = light.Usable;
             if (!light.Usable) add.Content = "Not supported";
             foundRows.Children.Add(Line($"{light.Say} \u00B7 {light.Address}", add));
@@ -406,6 +483,84 @@ internal sealed partial class AmbientSettings
         // a strip does not tell how many sections it has
         if (kind == "nanoleaf" && (Ask("How many sections the strip has. Hold its power button until it flashes, then press Add.", "", "Add") is not { } text || !int.TryParse(text, out sections))) return;
         Send("light", async c => { await c.AddLightAsync(kind, address.Trim(), sections); foundRows.Children.Clear(); }, at);
+    }
+
+    /// It keeps its place in the light map and its levels.
+    void PairLight(string id, AmbientEndpoint at = null)
+    {
+        if (Sure("Pair the light with this PC?", "Hold its power button until it flashes, then press Pair.", "Pair"))
+            Send("light", async c => { await c.PairLightAsync(id); foundRows.Children.Clear(); }, at);
+    }
+
+    bool Sure(string question, string detail, string yes)
+    {
+#if DEBUG
+        if (AskTextForVerification != null) return Asking(() => AskTextForVerification(question)) != null;
+#endif
+        return Asking(() => PromptDialog.Choose(Window.GetWindow(this), question, detail, yes, "Cancel") == 0 ? yes : null) != null;
+    }
+
+    // ---- AMB-56: where the light program that answers keeps its files
+
+    readonly StackPanel files = new();
+    readonly TextBlock folder = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
+    (AmbientEndpoint At, bool Own) folderOf;
+
+    /// Pathweft's own, whichever light program runs.
+    internal static readonly (string Key, string Label, string Hint)[] Switches =
+    [
+        (Thermals.ThermalsSettings.LightsLevelsKey, "Quick controls open with the levels of the lights", "Back leads to the tiles, Esc closes them"),
+        (Thermals.ThermalsSettings.LightsTrayKey, "A double click on Pathweft's icon opens the Lights page", null),
+        (Thermals.ThermalsSettings.LightsWindowKey, "The lights end with Pathweft's window", "Closing the window ends them, also when Pathweft stays in the notification area; opening it starts them"),
+    ];
+
+    void BuildFiles()
+    {
+        files.Children.Add(Heading("Notification area and window"));
+        foreach (var (key, label, hint) in Switches) Own(key, label, hint);
+        files.Children.Add(Heading("Files of the light program"));
+        var line = Line("", Act("folder", "Open", "Open the folder of the settings", () => OpenFolder(null)), Act("folder_log", "Open the logs", "Open the folder of the logs", () => OpenFolder("logs")));
+        line.Children.RemoveAt(line.Children.Count - 1);
+        line.Children.Add(folder);
+        controls["folder_path"] = folder;
+        files.Children.Add(line);
+        page.Children.Add(files);
+        bindings.Add(("", s => _ = ShowFolderAsync(s)));
+    }
+
+    /// A setting of Pathweft's own, whichever light program runs.
+    void Own(string key, string label, string hint)
+    {
+        var box = new CheckBox { Content = label, ToolTip = hint, Margin = new(0, 4, 0, 6) };
+        Bind(key, box, label, _ =>
+        {
+            var now = Thermals.ThermalsSettings.Read();
+            box.IsChecked = key == Thermals.ThermalsSettings.LightsLevelsKey ? now.LightsLevels : key == Thermals.ThermalsSettings.LightsTrayKey ? now.LightsTray : now.LightsWindow;
+        });
+        box.Click += (_, _) =>
+        {
+            try { AmbientPlace.Keep(key, box.IsChecked == true); problem = null; ShowState(); }
+            catch (InvalidOperationException error) { Problem(error.Message); } // and the box shows what is stored
+        };
+        files.Children.Add(box);
+    }
+
+    async Task ShowFolderAsync(AmbientState state)
+    {
+        var now = (state.At, state.Own);
+        if (folderOf == now && folder.Text != "") return;
+        folderOf = now;
+        string path = await AmbientPlace.FolderAsync(state);
+        if (folderOf != now) return;
+        folder.Text = path ?? "Not known";
+        folder.ToolTip = path;
+    }
+
+    void OpenFolder(string part)
+    {
+        if (folder.ToolTip is not string path) return;
+        problem = AmbientPlace.Open(part == null ? path : Path.Combine(path, part), part == null ? "The folder is not there." : "There is no log yet.");
+        ShowState();
     }
 
     // ---- questions
@@ -423,6 +578,14 @@ internal sealed partial class AmbientSettings
         if (AskTextForVerification != null) return Asking(() => AskTextForVerification(label));
 #endif
         return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Lights", label, start, ok, true));
+    }
+
+    string AskLines(string label, string now)
+    {
+#if DEBUG
+        if (AskTextForVerification != null) return AskTextForVerification(label + "\n" + now);
+#endif
+        return Asking(() => PromptDialog.Ask(Window.GetWindow(this), "Warm screen", label, now, "Apply", false, multiline: true));
     }
 
     string AskProgram()

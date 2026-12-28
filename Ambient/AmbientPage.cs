@@ -19,7 +19,8 @@ internal sealed partial class AmbientPage : Border
     internal sealed class LevelRow
     {
         internal Grid Root;
-        internal TextBlock Name, Value;
+        internal TextBlock Name, Sign;
+        internal TextBox Value;
         internal Button Mute;
         internal Slider Slider;
         internal int Remembered = 100;
@@ -35,14 +36,19 @@ internal sealed partial class AmbientPage : Border
     readonly Func<AmbientClient> client;
     readonly Dictionary<string, LevelRow> rows = [];
     readonly Dictionary<string, (int Level, AmbientEndpoint At)> pending = []; // each for the light program that was shown when it was chosen
-    readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    static readonly TimeSpan Usual = TimeSpan.FromSeconds(1), Quick = TimeSpan.FromMilliseconds(100);
+    readonly DispatcherTimer poll = new() { Interval = Usual };
     readonly StackPanel lights = new(), switches = new();
-    readonly WrapPanel body = new();
+    readonly Grid body = new() { HorizontalAlignment = HorizontalAlignment.Left };
     readonly DockPanel head = new() { MinHeight = 34 };
+    readonly AmbientDrafts drafts = AmbientDrafts.Shared;
+    readonly AmbientDraftBar bar = new(screen: false, asks: false);
     readonly TextBlock message = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0), Visibility = Visibility.Collapsed };
     readonly SwitchRow lightsSwitch, screenSwitch, awakeSwitch;
-    string sending, refused, unreachable;
-    bool filling, reading;
+    readonly Button start = new() { Content = AmbientEnd.Start, HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, Padding = new(10, 3, 10, 3), Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+    string sending, refused, unreachable, missing; // missing: why no light program answers
+    bool filling, reading, readAgain;
+    Task read = Task.CompletedTask;
     int busy, changes; // changes: a state asked for before a change must not be shown after it
 
     internal AmbientState State { get; private set; }
@@ -54,12 +60,14 @@ internal sealed partial class AmbientPage : Border
 #if DEBUG
     internal LevelRow RowForVerification(string id) => rows.GetValueOrDefault(id ?? AllLights);
     internal SwitchRow[] SwitchesForVerification => [lightsSwitch, screenSwitch, awakeSwitch];
+    internal AmbientDraftBar BarForVerification => bar;
     internal string MessageForVerification => message.Visibility == Visibility.Visible ? message.Text : null;
+    internal Button StartForVerification => start;
     internal bool ControlsShownForVerification => body.Visibility == Visibility.Visible;
     internal bool QuietForVerification => busy == 0 && sending == null && pending.Count == 0;
 #endif
 
-    internal AmbientPage(Func<AmbientClient> client, Action openSettings)
+    internal AmbientPage(Func<AmbientClient> client, Action openSettings, Action openHelp)
     {
         this.client = client;
         SetResourceReference(StyleProperty, "StatCard");
@@ -71,11 +79,12 @@ internal sealed partial class AmbientPage : Border
         settings.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(settings, "Open the Lights settings");
         settings.Click += (_, _) => openSettings();
-        DockPanel.SetDock(settings, Dock.Right);
-        head.Children.Add(settings);
-        drafts = new() { Focusable = false, VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(drafts, Dock.Right);
-        head.Children.Add(drafts);
+        var help = IconButton("\uE897", "Help about the lights", "What the lights follow, and how the pages work");
+        help.Click += (_, _) => openHelp();
+        help.Margin = new(6, 0, 0, 0);
+        foreach (var button in new[] { help, settings }) { DockPanel.SetDock(button, Dock.Right); head.Children.Add(button); }
+        DockPanel.SetDock(bar, Dock.Right);
+        head.Children.Add(bar);
         title = Words("Lights", 18);
         title.FontWeight = FontWeights.SemiBold;
         head.Children.Add(title);
@@ -85,23 +94,34 @@ internal sealed partial class AmbientPage : Border
         screenSwitch = NewSwitch("Warm screen", ScreenMenu);
         awakeSwitch = NewSwitch("Keep awake", AwakeMenu);
         var levels = Card("Brightness", all.Root, lights);
-        var states = Card("On and off", switches);
+        var states = new StackPanel { Children = { BuildState(), Card("On and off", switches) } };
+        ((Border)states.Children[1]).Margin = new(0, 12, 0, 0);
+        body.ColumnDefinitions.Add(new() { Width = new GridLength(1.4, GridUnitType.Star) }); body.ColumnDefinitions.Add(new());
+        body.RowDefinitions.Add(new() { Height = GridLength.Auto }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
         body.Children.Add(levels); body.Children.Add(states);
         message.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        start.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(start, AmbientEnd.Start);
+        start.Tag = "on"; // there is nothing else to do then
+        start.Click += (_, _) => _ = TurnAsync(true);
+        var scroll = new ScrollViewer { Content = new StackPanel { Children = { body, message, start } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         // two cards side by side where there is room, one under the other in a narrow window
         scroll.SizeChanged += (_, e) =>
         {
             double room = Math.Max(0, e.NewSize.Width - 14);
             bool two = room >= 760;
-            levels.Width = states.Width = Math.Min(640, two ? (room - 12) / 2 : room);
+            body.Width = Math.Min(1400, room);
+            Grid.SetColumn(states, two ? 1 : 0); Grid.SetRow(states, two ? 0 : 1);
+            Grid.SetColumnSpan(levels, two ? 1 : 2); Grid.SetColumnSpan(states, two ? 1 : 2);
             levels.Margin = two ? new(0, 0, 12, 0) : new(0, 0, 0, 12);
         };
-        DockPanel.SetDock(head, Dock.Top);
-        Child = new DockPanel { Children = { head, host } };
+        DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(bar.Reason, Dock.Top);
+        Child = new DockPanel { Children = { head, bar.Reason, host } };
         BuildTabs(scroll);
+        Loaded += (_, _) => { drafts.Edited -= Drafted; drafts.Edited += Drafted; };
+        Unloaded += (_, _) => drafts.Edited -= Drafted;
 
-        poll.Tick += (_, _) => { if (Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
+        poll.Tick += (_, _) => { if (!reading && Window.GetWindow(this)?.WindowState != WindowState.Minimized) _ = RefreshAsync(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { poll.Start(); _ = RefreshAsync(); }
@@ -156,27 +176,47 @@ internal sealed partial class AmbientPage : Border
     {
         var row = new LevelRow
         {
-            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12), Value = Words("", 12), Mute = IconButton("\uEA80", "", null),
+            Root = new Grid { Margin = new(-6, 4, 0, 4) }, Name = Words(name, 12),
+            Value = new TextBox { Width = 54, Margin = new(6, 0, 0, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true),
+            Mute = IconButton("\uEA80", "", null),
             Slider = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center },
         };
-        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), new GridLength(40) }) row.Root.ColumnDefinitions.Add(new() { Width = width });
+        foreach (var width in new[] { new GridLength(36), new GridLength(1, GridUnitType.Star), GridLength.Auto }) row.Root.ColumnDefinitions.Add(new() { Width = width });
         row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto }); row.Root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         row.Name.Margin = new(6, 0, 0, 2);
+        row.Sign = Icon("", 13);
+        row.Sign.Margin = new(6, 0, 0, 2);
+        row.Sign.Visibility = Visibility.Collapsed;
+        var named = new DockPanel { Children = { row.Sign, row.Name } };
         row.Slider.Margin = new(4, 0, 4, 0);
-        row.Value.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(row.Name, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
+        Grid.SetRowSpan(row.Mute, 2); Grid.SetColumn(named, 1); Grid.SetColumn(row.Slider, 1); Grid.SetRow(row.Slider, 1);
         Grid.SetColumn(row.Value, 2); Grid.SetRow(row.Value, 1);
-        foreach (var part in new UIElement[] { row.Mute, row.Name, row.Slider, row.Value }) row.Root.Children.Add(part);
+        foreach (var part in new UIElement[] { row.Mute, named, row.Slider, row.Value }) row.Root.Children.Add(part);
         row.Slider.ValueChanged += (_, e) =>
         {
             int level = (int)Math.Round(e.NewValue);
-            row.Value.Text = level.ToString();
-            ((TextBlock)row.Mute.Content).Opacity = level == 0 ? 0.35 : 1;
-            row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}" : "Turn to 0";
+            if (!row.Value.IsKeyboardFocused || !filling) row.Value.Text = level + "%";
+            ((TextBlock)row.Mute.Content).Text = level == 0 ? "\uE711" : "\uEA80"; // a cross while it is dark
+            row.Mute.ToolTip = level == 0 ? $"Back to {row.Remembered}%" : "Turn to 0";
             if (level > 0) row.Remembered = level;
             if (filling) return;
             pending[id] = (level, State?.At);
             _ = SendLevelsAsync();
+        };
+        void Typed()
+        {
+            if (filling) return;
+            string text = row.Value.Text.Trim();
+            int current = (int)Math.Round(row.Slider.Value);
+            if (text != current + "%" && AmbientSettings.Amount(text) is { } typed)
+                row.Slider.Value = Math.Clamp(Math.Round(typed), 0, 100);
+            row.Value.Text = (int)Math.Round(row.Slider.Value) + "%";
+        }
+        row.Value.LostKeyboardFocus += (_, _) => Typed();
+        row.Value.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { Typed(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { row.Value.Text = (int)Math.Round(row.Slider.Value) + "%"; e.Handled = true; }
         };
         row.Slider.PreviewMouseWheel += (_, e) => { row.Slider.Value += e.Delta > 0 ? 2 : -2; e.Handled = true; };
         row.Mute.Click += (_, _) => row.Slider.Value = row.Slider.Value > 0 ? 0 : row.Remembered;
@@ -190,6 +230,7 @@ internal sealed partial class AmbientPage : Border
         row.Name.Text = name;
         row.Name.ToolTip = name;
         AutomationProperties.SetName(row.Slider, name + " level");
+        AutomationProperties.SetName(row.Value, name + " level: value");
         AutomationProperties.SetName(row.Mute, name + ": to 0 or back");
     }
 
@@ -229,13 +270,14 @@ internal sealed partial class AmbientPage : Border
         1 => "For 1 minute", < 60 => $"For {minutes} minutes", 60 => "For 1 hour", < 1440 => $"For {minutes / 60} hours", _ => "For a day",
     };
 
-    void AddPause(ItemsControl menu, string what, bool off, string on)
+    /// AMB-48: while it is off, another time can be chosen without turning it on in between.
+    void AddPause(ItemsControl menu, string what, AmbientPause pause)
     {
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (off) { menu.Items.Add(Item(on, () => Run(c => c.PauseAsync(what, "enable")))); return; }
-        menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever"))));
-        menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise"))));
+        if (pause.Active) { menu.Items.Add(Item("Turn on", () => Run(c => c.PauseAsync(what, "enable")))); menu.Items.Add(new Separator()); }
+        menu.Items.Add(Item("Turn off until turned on again", () => Run(c => c.PauseAsync(what, "forever")), pause is { Active: true, Until: null, Sunrise: false }));
+        menu.Items.Add(Item("Turn off until sunrise", () => Run(c => c.PauseAsync(what, "sunrise")), pause.Sunrise));
         var spans = Item("Turn off for a time", null);
         foreach (int minutes in PauseMinutes) spans.Items.Add(Item(Span(minutes), () => Run(c => c.PauseAsync(what, "duration", minutes))));
         menu.Items.Add(spans);
@@ -248,7 +290,9 @@ internal sealed partial class AmbientPage : Border
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
         if (!State.Settings.Yes("enabled", true)) menu.Items.Add(Item("Turn on", () => Run(c => c.SaveOutputAsync("enabled", true))));
-        else AddPause(menu, "lighting", State.Screen.Lights.Active, "Turn on");
+        else AddPause(menu, "lighting", State.Screen.Lights);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item(AmbientEnd.End, () => _ = TurnAsync(false)));
         return menu;
     }
 
@@ -258,8 +302,8 @@ internal sealed partial class AmbientPage : Border
         if (State?.Screen is not { } screen) return menu;
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(c => c.ManageScreenAsync(true)))); return menu; }
-        AddPause(menu, "screen", screen.Pause.Active, "Turn on");
+        if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(AmbientControls.WarmAsync))); return menu; }
+        AddPause(menu, "screen", screen.Pause);
         menu.Items.Add(new Separator());
         foreach (var (text, name, delta) in ScreenSteps)
         {
@@ -270,6 +314,14 @@ internal sealed partial class AmbientPage : Border
         var back = Item("Back to the schedule", () => Run(c => c.ScreenAsync("offset_reset")));
         back.IsEnabled = screen.Adjusted;
         menu.Items.Add(back);
+        return menu;
+    }
+
+    /// The pauses alone, for the Day and night tab, where the steps are buttons.
+    ContextMenu ScreenPauses()
+    {
+        var menu = new ContextMenu();
+        if (State?.Screen is { Managed: true } screen) AddPause(menu, "screen", screen.Pause);
         return menu;
     }
 
@@ -287,6 +339,7 @@ internal sealed partial class AmbientPage : Border
                 spans.Items.Add(Item(span.Label, () => Run(c => c.AwakeAsync("interval", span.Seconds)), awake.Mode == "interval" && awake.Seconds == span.Seconds));
             menu.Items.Add(spans);
         }
+        menu.Items.Add(Item("Until a time or a date\u2026", () => AskAwake(at), awake.Mode == "expiration"));
         menu.Items.Add(Item("Always", () => Run(c => c.AwakeAsync("indefinite")), awake.Mode == "indefinite"));
         menu.Items.Add(Item("Off (Windows' power plan decides)", () => Run(c => c.AwakeAsync("off")), awake.Mode == "off"));
         menu.Items.Add(new Separator());
@@ -307,6 +360,17 @@ internal sealed partial class AmbientPage : Border
         try { await change(To(at)); refused = null; }
         catch (InvalidOperationException error) { refused = error.Message; }
         finally { busy--; changes++; }
+        await RefreshAsync();
+    }
+
+    /// AMB-53: the end of the lights, and the beginning after it.
+    async Task TurnAsync(bool begin)
+    {
+        busy++; changes++;
+        start.IsEnabled = false;
+        try { await (begin ? AmbientEnd.StartAsync() : AmbientEnd.EndAsync()); refused = null; }
+        catch (InvalidOperationException error) { refused = error.Message; }
+        finally { busy--; changes++; start.IsEnabled = true; }
         await RefreshAsync();
     }
 
@@ -331,26 +395,48 @@ internal sealed partial class AmbientPage : Border
         await RefreshAsync();
     }
 
-    internal async Task RefreshAsync()
+    /// An answer that is on its way may be older than what was just changed: then it is asked for once more, and this ends after that.
+    internal Task RefreshAsync()
     {
-        if (reading) return;
+        if (reading) { readAgain = true; return read; }
         reading = true;
-        int asked = changes;
+        return read = ReadAsync();
+    }
+
+    async Task ReadAsync()
+    {
+        try { do { readAgain = false; await ReadOnceAsync(); } while (readAgain); }
+        finally { reading = false; }
+    }
+
+    async Task ReadOnceAsync()
+    {
+        int asked = changes, saved = drafts.Saves;
         try
         {
             var state = await client().StateAsync();
             if (asked != changes || busy > 0 || sending != null) return;
-            State = state; unreachable = null;
+            State = state; unreachable = missing = null;
+            if (state == null) { drafts.Lost(); missing = AmbientPlace.Missing(); }
+            else if (saved == drafts.Saves && !drafts.Saving) drafts.Load(state);
         }
-        catch (InvalidOperationException error) { unreachable = error.Message; }
-        finally { reading = false; }
+        catch (InvalidOperationException error) { unreachable = error.Message; drafts.Lost(); }
         ShowState();
         if (unreachable == null) Seen?.Invoke(State);
+    }
+
+    /// The switches and cards show the draft too.
+    void Drafted()
+    {
+        ShowCards();
+        DevicesTab?.Show(State);
     }
 
     void ShowState()
     {
         body.Visibility = State == null ? Visibility.Collapsed : Visibility.Visible;
+        start.Visibility = State == null && AmbientEnd.Is ? Visibility.Visible : Visibility.Collapsed;
+        poll.Interval = State?.Screen.Preview == true && tab == AmbientTab.Day ? Quick : Usual; // AMB-57: the numbers run with the day
         if (State != null)
         {
             SetLevel(AllLights, State.Levels.All);
@@ -360,18 +446,23 @@ internal sealed partial class AmbientPage : Border
             {
                 if (!rows.TryGetValue(light.Id, out var row)) lights.Children.Add((row = NewRow(light.Id, light.Name)).Root);
                 else if (row.Name.Text != light.Name) Named(row, light.Name);
+                var (glyph, kind) = AmbientDevicesTab.Sign(light, State.Device(light.Id), null);
+                (row.Sign.Text, row.Sign.ToolTip, row.Sign.Visibility) = (glyph, kind, Visibility.Visible);
                 row.Root.Visibility = light.Online ? Visibility.Visible : Visibility.Collapsed;
                 SetLevel(light.Id, light.Level);
             }
             lightsSwitch.State.Text = State.LightsSay;
             screenSwitch.State.Text = State.Screen.Say;
-            awakeSwitch.State.Text = State.Awake.Say;
+            awakeSwitch.State.Text = State.AwakeSay;
+            awakeSwitch.State.ToolTip = State.AwakeSay;
+            ShowDoing();
         }
         // the light program has gone: the first tab says so; a draft of the map stays where it is
-        else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && MapTab is { Changed: true })) Select(AmbientTab.Lights);
+        else if (IsVisible && tab != AmbientTab.Lights && !(tab == AmbientTab.Map && drafts.LightsChanged)) Select(AmbientTab.Lights);
         ShowCards();
         DevicesTab?.Show(State);
-        string text = refused ?? unreachable ?? (State == null ? "The light program is not running." : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
+        DayTab?.Show(State);
+        string text = refused ?? unreachable ?? (State == null ? missing ?? AmbientClient.NotRunning : new[] { State.Screen.Error, State.Awake.Error }.FirstOrDefault(e => !string.IsNullOrEmpty(e)));
         message.Text = text ?? "";
         message.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -381,7 +472,7 @@ internal sealed partial class AmbientPage : Border
         var row = rows[id];
         if (pending.ContainsKey(id) || sending == id || row.Slider.IsMouseCaptureWithin) return;
         filling = true;
-        try { row.Slider.Value = level; row.Value.Text = Math.Round(level).ToString(); }
+        try { row.Slider.Value = level; if (!row.Value.IsKeyboardFocused) row.Value.Text = Math.Round(level) + "%"; }
         finally { filling = false; }
     }
 }

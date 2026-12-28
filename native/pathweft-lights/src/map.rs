@@ -33,11 +33,19 @@ pub fn join(map: &mut Vec<Value>, new: &str, plan: &Plan) -> bool {
 }
 
 /// The entry as a new light would have it, with the names and groups it has now.
+/// `Value::Null` when no matching plan is known (AMB-40).
 pub fn standard(now: &Value, plan: Option<&Plan>) -> Value {
+    let Some(plan) = plan.filter(|p| p.leds.len() == count(now)) else { return Value::Null };
+    standard_from(now, &plan.json(id(now)))
+}
+
+/// Same as `standard`, from a stored baseline plan JSON.
+pub fn standard_from(now: &Value, baseline: &Value) -> Value {
+    if count(baseline) != count(now) {
+        return Value::Null;
+    }
     let mut entry = now.clone();
-    let Some(plan) = plan.filter(|p| p.leds.len() == count(now)) else { return entry };
-    let new = plan.json(id(now));
-    entry["regions"] = new["regions"].clone();
+    entry["regions"] = baseline["regions"].clone();
     entry["enabled"] = json!(true);
     if let Some(all) = entry.as_object_mut() {
         all.remove("rotation_quarters");
@@ -45,7 +53,7 @@ pub fn standard(now: &Value, plan: Option<&Plan>) -> Value {
     for group in entry["groups"].as_array_mut().into_iter().flatten() {
         group["enabled"] = json!(true);
         let same = |g: &&Value| ["id", "first", "count"].iter().all(|key| g[*key] == group[*key]);
-        if let Some(plain) = new["groups"].as_array().and_then(|all| all.iter().find(same)) {
+        if let Some(plain) = baseline["groups"].as_array().and_then(|all| all.iter().find(same)) {
             group["name"] = plain["name"].clone();
         }
     }
@@ -109,7 +117,7 @@ mod tests {
         assert!(!places[0].is_on(3) && places[0].is_on(0) && !places[1].enabled);
         assert_eq!(standard(&wanted[0], Some(&Plan::govee("H6609", 20))), now[0]);
         assert_eq!(standard(&wanted[1], Some(&Plan::mouse(8))), now[1]);
-        assert_eq!(standard(&wanted[1], None), wanted[1]);
+        assert_eq!(standard(&wanted[1], None), Value::Null);
     }
 
     #[test]

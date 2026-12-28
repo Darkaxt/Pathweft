@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using FileExplorer.Ambient;
 
 namespace FileExplorer.Thermals;
 
@@ -33,6 +34,7 @@ internal sealed partial class QuickControlsWindow : Window
             try { await Task.WhenAny(shared.RefreshAsync(), Task.Delay(400)); }
             finally { opening = false; }
         }
+        shared.OpenWithLevels();
         shared.Render(); // the tiles as last read, on the page left, not a choice or edit view left open
         shared.Chrome.Show(at ?? (host?.Readout is { Visible: true } f ? new System.Drawing.Rectangle(f.Location, f.Size) : System.Drawing.Rectangle.Empty));
     }
@@ -55,7 +57,7 @@ internal sealed partial class QuickControlsWindow : Window
     readonly DockPanel header;
     readonly TextBlock titleText;
     readonly Button backButton;
-    readonly Button editButton;
+    readonly Button editButton, pinButton, pageButton;
     readonly ContentControl bodyHost;
     readonly StackPanel pageDots;
     readonly Border sliderSection;
@@ -90,6 +92,8 @@ internal sealed partial class QuickControlsWindow : Window
     internal object BodyForVerification => bodyHost.Content;
     internal bool BusyForVerification => busy;
     internal bool LevelsSentForVerification => levelsSending.IsCompleted;
+    internal void OpenWithLevelsForVerification() { OpenWithLevels(); Render(); }
+    internal AmbientWhen WhenForVerification => when;
     internal Slider BrightnessSliderForVerification => brightnessSlider;
     internal bool BrightnessVisibleForVerification => brightnessSection.Visibility == Visibility.Visible;
 #endif
@@ -110,10 +114,14 @@ internal sealed partial class QuickControlsWindow : Window
         // The header shows only inside a tile's choices and while editing.
         header = new DockPanel { Margin = new Thickness(12, 12, 16, 0), Visibility = Visibility.Collapsed };
         backButton = IconButton("\uE72B", "Back to quick controls");
-        backButton.Click += (_, _) => { activeChevronTileId = null; editMode = false; Render(); };
+        backButton.Click += (_, _) => { activeChevronTileId = null; editMode = direct = false; Render(); };
         DockPanel.SetDock(backButton, Dock.Left);
         header.Children.Add(backButton);
-        titleText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 1) };
+        pageButton = IconButton("\uE8A7", "Open the page in Pathweft", "Open the page in Pathweft");
+        pageButton.Click += (_, _) => { if (currentTiles.FirstOrDefault(t => t.Id == activeChevronTileId)?.Page is { } page) { if (!pinned) Hide(); ThermalsHost.Route(page); } };
+        DockPanel.SetDock(pageButton, Dock.Right);
+        header.Children.Add(pageButton);
+        titleText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 1) };
         titleText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         header.Children.Add(titleText);
         DockPanel.SetDock(header, Dock.Top);
@@ -129,6 +137,10 @@ internal sealed partial class QuickControlsWindow : Window
         editButton.Click += (_, _) => { editMode = !editMode; activeChevronTileId = null; Render(); };
         DockPanel.SetDock(editButton, Dock.Right);
         footer.Children.Add(editButton);
+        pinButton = IconButton("\uE718", "Keep quick controls open", "Keep open");
+        pinButton.Click += (_, _) => Pin();
+        DockPanel.SetDock(pinButton, Dock.Right);
+        footer.Children.Add(pinButton);
         footerText = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         footerText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         footer.Children.Add(footerText);
@@ -203,17 +215,17 @@ internal sealed partial class QuickControlsWindow : Window
         liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         liveTimer.Tick += (_, _) => { if (IsVisible && !busy) _ = RefreshAsync(); };
 
-        Deactivated += (_, _) => { if (IsVisible) Hide(); };
+        Deactivated += (_, _) => { if (IsVisible && !pinned) Hide(); };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) { liveTimer.Start(); _ = RefreshAsync(); }
-            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = false; said = null; }
+            else { liveTimer.Stop(); HiddenAt = Environment.TickCount64; activeChevronTileId = null; editMode = direct = false; said = null; }
         };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
             {
-                if (activeChevronTileId != null) { activeChevronTileId = null; Render(); }
+                if (activeChevronTileId != null && !direct) { activeChevronTileId = null; Render(); }
                 else if (editMode) { editMode = false; Render(); }
                 else Hide();
             }
@@ -268,15 +280,16 @@ internal sealed partial class QuickControlsWindow : Window
         if (live && activeChevronTileId != null)
         {
             var open = currentTiles.FirstOrDefault(t => t.Id == activeChevronTileId);
-            if (open is { HasChevron: true, Unavailable: false } && Equals(open.Source, openSource)) return;
-            levelsWaiting.Clear(); // they were for what is no longer there
+            if (open is { HasChevron: true, Unavailable: false } && Equals(open.Source, openSource)) { if (Shape(open) == shownChoices || !ChoicesAtRest) return; }
+            else levelsWaiting.Clear(); // they were for what is no longer there
         }
 
         header.Visibility = editMode || activeChevronTileId != null ? Visibility.Visible : Visibility.Collapsed;
 
         if (editMode)
         {
-            titleText.Text = "Edit quick controls";
+            titleText.Text = "Edit quick controls"; titleText.ToolTip = null;
+            pageButton.Visibility = Visibility.Collapsed;
             pageDots.Visibility = Visibility.Collapsed;
             sliderSection.Visibility = Visibility.Collapsed;
             bodyHost.Content = BuildEditView(snap);
@@ -290,12 +303,15 @@ internal sealed partial class QuickControlsWindow : Window
             {
                 openSource = tile.Source;
                 titleText.Text = tile.Says == null ? tile.Label : $"{tile.Label}: {tile.Says}";
+                titleText.ToolTip = titleText.Text;
+                shownChoices = Shape(tile);
+                pageButton.Visibility = tile.Page == null ? Visibility.Collapsed : Visibility.Visible;
                 pageDots.Visibility = Visibility.Collapsed;
                 sliderSection.Visibility = Visibility.Collapsed;
                 bodyHost.Content = BuildChoicesView(tile);
                 return;
             }
-            activeChevronTileId = null;
+            activeChevronTileId = null; direct = false;
             header.Visibility = Visibility.Collapsed;
         }
 
@@ -363,7 +379,7 @@ internal sealed partial class QuickControlsWindow : Window
     }
 
     /// As Windows' quick settings: the button with its icon (and, beside a line, the arrow to its choices), filled with the accent's
-    /// light shade while on; the name under it, and a second line only when it says more than on or off.
+    /// light shade while on; the name under it, and a second line with its state: the colour alone tells nothing to who does not see it.
     FrameworkElement BuildTile(QuickControlTile tile)
     {
         var icon = Icon(tile.Glyph, 17);
@@ -411,7 +427,7 @@ internal sealed partial class QuickControlsWindow : Window
             foreach (var t in new[] { icon, arrow }) t?.SetResourceReference(TextBlock.ForegroundProperty, on ? "Flyout.OnText" : "Palette.E8EEF6");
             line?.SetResourceReference(Border.BackgroundProperty, "Flyout.Line");
             label.Text = now.Label;
-            state.Text = now.Unavailable ? "Unavailable" : now.Subtitle is "On" or "Off" ? "" : now.Subtitle;
+            state.Text = now.Unavailable ? "Unavailable" : now.Subtitle;
             cell.ToolTip = now.Unavailable ? now.UnavailableReason : string.IsNullOrEmpty(now.Subtitle) ? now.Label : now.Label + ": " + now.Subtitle;
             main.IsEnabled = !now.Unavailable;
             if (chev != null) chev.IsEnabled = !now.Unavailable;
@@ -425,7 +441,8 @@ internal sealed partial class QuickControlsWindow : Window
     FrameworkElement BuildChoicesView(QuickControlTile tile)
     {
         var list = new StackPanel();
-        foreach (var level in tile.Levels ?? []) list.Children.Add(LevelRow(level));
+        when = null;
+        AddLevels(list, tile.Levels ?? []);
         foreach (var choice in tile.Choices ?? [])
         {
             var mark = Icon("\uE73E", 12);
@@ -442,6 +459,7 @@ internal sealed partial class QuickControlsWindow : Window
             row.SetResourceReference(StyleProperty, "Ghost");
             if (choice.Selected) row.SetResourceReference(BackgroundProperty, "Flyout.Tile");
             AutomationProperties.SetName(row, choice.Label);
+            row.IsEnabled = !choice.Fixed;
             var apply = choice.ApplyAsync;
             row.Click += (_, _) => _ = RunTileActionAsync(apply);
             list.Children.Add(row);

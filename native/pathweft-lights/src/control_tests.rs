@@ -105,6 +105,10 @@ struct Bench {
 }
 
 fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Option<Value>) -> io::Result<Bench> {
+    open_with_log(scratch, world, strip, saved, Arc::new(Log::none()))
+}
+
+fn open_with_log(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Option<Value>, log: Arc<Log>) -> io::Result<Bench> {
     let mut store = scratch.store();
     if let Some(saved) = saved {
         store.set(PART, saved)?;
@@ -116,7 +120,6 @@ fn open(scratch: &Scratch, world: &Shared, strip: &Arc<AtomicBool>, saved: Optio
     let screen = Screen::new(&store, gamma, Box::new(Ahead(1.0)), now)?;
     let awake = Awake::new(&store, Box::new(power.clone()))?;
     let camera: Box<dyn Camera> = Box::new(FakeCamera(world.clone()));
-    let log = Arc::new(Log::none());
     let parts = engine::Parts { signals: signals.clone(), eyes: Box::new(FakeEyes(world.clone())), camera, gate: Gate::default(), log: log.clone() };
     let mut engine = Engine::new(parts, Settings::default(), Vec::new(), now.at);
     let on = Arc::new(AtomicBool::new(true));
@@ -309,15 +312,32 @@ fn a_program_that_fills_the_display_keeps_the_pc_awake() {
 }
 
 #[test]
+fn a_dark_display_does_not_let_the_pc_sleep_but_a_locked_pc_does() {
+    let mut b = Bench::joined("control-awake-dark");
+    b.ask(json!({"command": "awake", "action": "mode", "mode": "indefinite"})).unwrap();
+    let is_active = |b: &mut Bench| b.see()["status"]["awake"]["active"] == true;
+    b.until("awake", is_active);
+    b.signals.display_off.store(true, SeqCst);
+    b.until("the lights rest", |b| b.engine.rest().is_some());
+    (0..5).for_each(|_| b.step());
+    assert!(is_active(&mut b), "the PC goes on without its display");
+    b.signals.locked.store(true, SeqCst);
+    b.until("nobody is there", |b| !is_active(b));
+    b.signals.locked.store(false, SeqCst);
+    b.until("somebody is back", is_active);
+    b.ask(json!({"command": "awake", "action": "display", "enabled": true})).unwrap();
+    b.until("a display that is off is not kept on", |b| !is_active(b));
+}
+
+#[test]
 fn tests_end_with_the_page_that_began_them() {
     let mut b = Bench::joined("control-tests");
-    b.house.asked = Some(Instant::now());
-    b.ask(json!({"command": "calibrate"})).unwrap();
+    let first = b.ask(json!({"command": "calibrate", "numbered": true})).unwrap()["test"].clone();
     b.step();
     assert_eq!(b.see()["test_mode"], "calibration");
-    // a page that asks keeps it going; Pathweft's own effect, which asks for the grid all the time, does not
-    for (request, then) in [(json!({"command": "snapshot"}), "calibration"), (json!({"command": "grid", "columns": 1, "rows": 1}), "none")] {
-        b.house.asked = Instant::now().checked_sub(FORGOTTEN);
+    // only its own page keeps it going, not another one that asks for something
+    for (request, then) in [(json!({"command": "keep_test", "test": first}), "calibration"), (json!({"command": "snapshot"}), "none")] {
+        b.house.keeper = Keeper::Page(Instant::now().checked_sub(FORGOTTEN).unwrap());
         b.desk.0.send(Ask { request, join: None, reply: sync_channel(1).0 }).unwrap();
         b.step();
         assert_eq!(b.see()["test_mode"], then);
@@ -335,7 +355,7 @@ fn pictures_are_sent_once_and_the_grid_as_asked() {
     let mut b = Bench::joined("control-preview");
     let ask = |known: &Value| json!({"command": "snapshot", "preview": true, "preview_blur": 2, "preview_generation": known});
     let first = b.ask(ask(&json!(""))).unwrap();
-    assert_eq!((&first["preview_png"], &first["preview_blur"]), (&json!(base64(b"picture")), &json!(2.0)));
+    assert!(first["preview_png"].as_str().unwrap().starts_with(&base64(b"\x89PNG\r\n\x1a\n")[..10]) && first["preview_blur"] == 2.0);
     let second = b.ask(ask(&first["preview_generation"])).unwrap();
     assert_eq!((&second["preview_png"], &second["preview_generation"]), (&json!(""), &first["preview_generation"]));
     assert!(b.ask(json!({"command": "snapshot", "preview_blur": 11})).is_err());
@@ -372,3 +392,7 @@ fn settings_that_make_no_sense_start_nothing() {
 
 #[path = "control/pages_tests.rs"]
 mod pages;
+#[path = "control/parity_tests.rs"]
+mod parity;
+#[path = "control/audit_tests.rs"]
+mod audit;

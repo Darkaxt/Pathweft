@@ -71,6 +71,11 @@ internal static partial class AutomationsVerification
             CommandedRpm: 2000, LightBand: null, GearTable: [], Config: coolerConfig, Laptop: null,
             LearnedAt: null, Raw: default, TopRpm: 4000, GearLimit: 3);
         AutomationDevices.SetForVerification(laptop, cooler);
+        using (var lights = new Ambient.FakeLightProgram()) // only its state: nobody is asked
+        {
+            lights.Change(s => { s["lights"] = new System.Text.Json.Nodes.JsonArray(); s["effect_profiles"] = new System.Text.Json.Nodes.JsonArray("Evening"); });
+            AutomationDevices.SetForVerification(Ambient.AmbientControls.All(Ambient.AmbientState.Parse(lights.Read(s => s))));
+        }
         AutomationSteps.CoolerResultForVerification = _ => new CoolerAnswer("applied", null, coolerConfig);
 
         var run = new AutomationRun(
@@ -82,7 +87,7 @@ internal static partial class AutomationsVerification
         File.WriteAllText(lightFile, "[{\"Type\":\"Always\",\"Speed\":\"None\",\"Colors\":[{\"R\":1,\"G\":2,\"B\":3}],\"Keys\":[1,2],\"ColorMode\":\"ColorList\"}]");
         try
         {
-            int expectedKinds = 29 + LaptopClient.Switches.Length;
+            int expectedKinds = 36 + LaptopClient.Switches.Length;
             check(AutomationSteps.Kinds.Length == expectedKinds, $"Expected {expectedKinds} step kinds, got {AutomationSteps.Kinds.Length}.");
             check(AutomationSteps.Of("laptop.mode") != null && AutomationSteps.Of("unknown.step") == null, "Of() lookup works.");
             check(AutomationSteps.Of("laptop.switch.graphics")?.Disturbs == true, "Graphics switch is marked Disturbs.");
@@ -113,6 +118,13 @@ internal static partial class AutomationsVerification
                 ("sound.play", new() { ["file"] = @"C:\Sounds\chime.wav" }, @"sound.play C:\Sounds\chime.wav", new() { ["file"] = @"C:\Sounds\missing.wav" }),
                 ("network.wifi", new() { ["state"] = "off" }, "network.wifi off", new() { ["state"] = "toggle" }),
                 ("network.airplane", new() { ["state"] = "on" }, "network.airplane on", new() { ["state"] = "toggle" }),
+                ("lights.turn", new() { ["do"] = "off" }, "lights lights off", new() { ["do"] = "maybe" }),
+                ("lights.level", new() { ["light"] = "level.l1", ["level"] = "40" }, "lights level.l1 40", new() { ["light"] = "level.l1", ["level"] = "140" }),
+                ("lights.ready", new() { ["name"] = "Cinema" }, "lights ready_made Cinema", new() { ["name"] = "Theatre" }),
+                ("lights.profile", new() { ["name"] = "Evening" }, "lights profile Evening", new() { ["name"] = "Morning" }),
+                ("lights.screen", new() { ["do"] = "sunrise" }, "lights warm_screen sunrise", new() { ["do"] = "sunset" }),
+                ("lights.awake", new() { ["do"] = "always" }, "lights awake always", new() { ["do"] = "never" }),
+                ("lights.set", new() { ["name"] = "output.fps", ["value"] = "30" }, "lights output.fps 30", new() { ["name"] = "output.fps", ["value"] = "300" }),
                 ("cooler.mode", new() { ["target"] = "gear:performance" }, "cooler.mode gear:performance", new() { ["target"] = "gear:extreme" }),
                 ("program.run", new() { ["file"] = @"C:\Tools\demo.exe", ["arguments"] = "--flag", ["hidden"] = "1", ["wait"] = "0" }, @"program.run C:\Tools\demo.exe hidden=1 wait=0", new() { ["file"] = @"C:\Tools\missing.exe" }),
                 ("program.close", new() { ["program"] = "demo" }, "program.close demo", new() { ["program"] = "notrunning" }),
@@ -232,6 +244,7 @@ internal static partial class AutomationsVerification
             AutomationSteps.LaptopResultForVerification = null;
             AutomationSteps.CoolerResultForVerification = null;
             AutomationDevices.SetForVerification(null, null);
+            AutomationDevices.SetForVerification(null);
             DisplayActions.CallsForVerification = null;
             DisplayActions.TouchpadForVerification = null;
             AutomationDisplay.RatesForVerification = null;

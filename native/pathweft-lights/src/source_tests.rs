@@ -98,6 +98,7 @@ fn the_wallpaper_is_found_behind_the_desktop() {
         bounds: Rect(-2560, 0, 3840, 1600),
         inside: inside.into_iter().map(|(p, r)| (p.to_owned(), r)).collect(),
         icons,
+        ..Host::default()
     };
     let aside = Rect(-2560, 0, 0, 1600);
     let hosts = [

@@ -293,7 +293,13 @@ public partial class MainWindow
             };
             // TRAY-01: a click opens Quick controls (Pathweft itself when thermals doesn't run), a double click Pathweft.
             tray.MouseClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left && !TrayLink.ToggleQuickControls()) ShowFromTray(); };
-            tray.MouseDoubleClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray(); };
+            tray.MouseDoubleClick += (_, e) =>
+            {
+                if (e.Button != System.Windows.Forms.MouseButtons.Left) return;
+                ShowFromTray();
+                if (Thermals.ThermalsSettings.Read().LightsTray) ShowLightsPage(); // AMB-54
+            };
+            Ambient.AmbientTray.Attach(tray, "Pathweft");
             var shown = TrayLink.AnnounceWindowIcon();
             tray.Disposed += (_, _) => shown.Dispose();
         }
@@ -314,6 +320,7 @@ public partial class MainWindow
             menu.Items.Add("Quick controls", null, (_, _) => TrayLink.ToggleQuickControls());
             menu.Items.Add("Thermals", null, (_, _) => { ShowFromTray(); OpenThermals("page"); });
         }
+        Ambient.AmbientTray.AddTo(menu, () => { ShowFromTray(); ShowLightsPage(); }); // AMB-54
         Automations.AutomationText.AddTo(menu); // AUTO-07
         menu.Items.Add("Settings", null, (_, _) => { ShowFromTray(); OpenSettings(); });
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
@@ -338,7 +345,8 @@ public partial class MainWindow
         Closed += done; Close(); Closed -= done;
         // CORE-43: Quit ends the process. A hidden window of its own (Transfers, an editor) would otherwise keep
         // it running with no window and no notification-area icon.
-        if (closed) foreach (var other in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) other.Close();
+        if (!closed) { quitting = false; return; } // AMB-52: asked about unsaved changes, and not given up
+        foreach (var other in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) other.Close();
     }
 }
 

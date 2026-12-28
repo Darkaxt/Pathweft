@@ -296,6 +296,8 @@ public partial class MainWindow
             bool quiet = keep.Outcome == "saved" && mark == 0;
             await t.Change(s => s["wmi"]["GetSmartFanMode"] = 255);
             bool entered = await UntilTrue(() => Task.FromResult(t.Log[mark..].Contains(written)), 5000);
+            string last = $"LENOVO_OTHER_METHOD.SetFeatureValue IDs={0x02030000} value=85"; // of the seven of a preset
+            entered &= await UntilTrue(() => Task.FromResult(t.Log[mark..].Contains(last)), 5000);
             check(quiet && entered, "LN-03 Keep my preset applied writes the preset when Fn+Q enters Custom, and nothing before");
             mark = t.Log.Length;
             await Task.Delay(1000);

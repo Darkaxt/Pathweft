@@ -35,6 +35,7 @@ impl Reason {
 pub struct Gate {
     path: Option<PathBuf>,
     held: bool,
+    saver: bool,
     /// The time of the last input when the screensaver came. Times only ever are the same or not: they start again from zero.
     entry: Option<u32>,
     last: Option<u32>,
@@ -61,12 +62,24 @@ impl Gate {
         self.error.as_deref()
     }
 
+    pub fn status(&self) -> Value {
+        json!({
+            "held": self.held,
+            "awaiting_input": self.held && !self.saver,
+            "input_query_ok": self.last.is_some(),
+            "entry_input_tick": self.entry,
+            "last_input_tick": self.last,
+            "error": self.error.as_deref().unwrap_or(""),
+        })
+    }
+
     pub fn is_new(&self, input: Option<u32>) -> bool {
         input != self.last
     }
 
     /// `usable`: the ordinary desktop is there, unlocked and on a lit display. True: the lights have just been let back.
     pub fn see(&mut self, saver: bool, usable: bool, input: Option<u32>) -> bool {
+        self.saver = saver;
         self.last = input;
         let next = match (self.held, self.entry, input) {
             (false, ..) if saver => (true, input),

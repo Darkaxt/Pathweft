@@ -76,6 +76,19 @@ public partial class MainWindow
         map.Reset();
         check(Near(map.Box, 0, 0.02, 1, 0.08), "AMB-26 a light goes back to where the program had it");
 
+        map.Arrange();
+        double[] tops = [.. map.Lights.SelectMany(l => l.Groups.Select(g => l.Areas[g.First].Top))];
+        check(tops.Zip(tops.Skip(1)).All(p => p.First < p.Second) && map.Lights.All(l => l.Areas.All(a => a.Left >= 0.049 && a.Right <= 0.951 && a.Bottom <= 1.0001)), "AMB-40 Arrange all lays every group as a strip, one under the other");
+        map.Grid = 0.05; map.Snap = true; map.Pick(0, 1); map.Place(new(0.503, 0.402, 0.603, 0.502));
+        map.BeginDrag(); map.Drag(MapSide.None, 0.031, 0.037); map.EndDrag(); map.Snap = false;
+        check(map.Box is { } wide && Near(wide.Left, 0.55) && Near(wide.Top, 0.45), $"AMB-40 the steps of Snap are those of the grid: {map.Box}");
+        bool shifted = map.IsMoved(0, 4);
+        var draft = map.Box;
+        map.Discard(keep: true);
+        bool dropped = !map.Changed && !map.IsMoved(0, 4);
+        map.Undo();
+        check(shifted && dropped && map.Changed && map.Box == draft, "AMB-40 a draft that was dropped comes back with Undo, and a moved LED is known as such");
+
         VerifyAmbientMapDraft(root, check);
     }
 
@@ -87,8 +100,10 @@ public partial class MainWindow
         bool both = map.Picked.SetEquals([(0, 0), (0, 1)]);
         map.Pick(0, -1, more: true);
         bool whole = map.Picked.SetEquals([(0, -1)]);
-        map.PickRange(3, 1);
-        bool range = map.Picked.SetEquals([(1, -1), (2, -1), (3, -1)]);
+        map.PickRange((3, -1), (1, -1));
+        bool range = map.Picked.SetEquals([(1, 0), (1, 1), (2, -1), (3, -1)]) || map.Picked.SetEquals([(1, -1), (2, -1), (3, -1)]);
+        map.PickRange((0, 1), (2, 0));
+        range &= map.Picked.SetEquals([(0, 1), (1, -1), (2, 0)]);
         map.PickLed(0, 5);
         check(both && whole && range && map.Led == 5 && map.Areas().Length == 1 && map.IsPicked(0, 5) && !map.IsPicked(0, 4), "AMB-26 groups, a whole light, a range of lights and one LED are selected");
 
@@ -102,9 +117,17 @@ public partial class MainWindow
         var other = root.DeepClone();
         other["revision"] = 99; other["settings"]["fps"] = 30;
         bool same = map.Load(other) && map.Changed;
+        other = other.DeepClone(); // each answer is another one
         other["layout"][2]["enabled"] = false;
-        bool conflict = !map.Load(other) && map.Changed && map.Lights[2].Enabled;
-        check(same && conflict && map.Load(other, discard: true) && !map.Changed && !map.Lights[2].Enabled && !map.CanUndo, "AMB-26 a draft stays when other settings change, is not replaced when the map changed elsewhere, and is dropped by Discard");
+        bool joined = map.Load(other) && map.Changed && !map.Lights[2].Enabled && !map.Lights[1].Enabled;
+        other = other.DeepClone();
+        other["layout"][0]["regions"][0][1] = 0.05;
+        bool conflict = !map.Load(other) && map.Changed && !Near(map.Lights[0].Areas[0].Top, 0.05) && map.Elsewhere.SequenceEqual([map.Lights[0].Name]);
+        check(same && joined && conflict && map.Load(other, discard: true) && !map.Changed && !map.Lights[2].Enabled && !map.CanUndo, "AMB-26 AMB-52 a draft stays when other settings change, takes in another light that was changed elsewhere, is not replaced when the same one was, and is dropped by Discard");
+        var broken = other.DeepClone(); broken["layout"][0]["regions"][0][3] = 0.01; // it ends above its beginning
+        bool refused = false;
+        try { map.Load(broken); } catch (FormatException) { refused = true; }
+        check(refused && Near(map.Lights[0].Areas[0].Top, 0.05), "AMB-26 a map with an area that cannot be drawn is refused, and the one shown stays");
         // a save under way
         map.Pick(0); map.Nudge(0, 0.01);
         var sent = map.Send();
@@ -168,6 +191,22 @@ public partial class MainWindow
         map.Pick(2); canvas.HandleKey(Key.R, ModifierKeys.None);
         check(refused == 1, "AMB-26 a turn that does not fit is told");
 
+        // one LED, by clicks alone; a hand that trembles moves nothing
+        map.Pick(0, 1); map.Place(new(0.4, 0.4, 0.6, 0.6));
+        var before = map.Box;
+        void Tap(double x, double y) { var p = At(x, y); canvas.Press(p, ModifierKeys.None); canvas.MoveTo(new(p.X + 1, p.Y + 1)); canvas.Release(); }
+        Tap(0.43, 0.5); int one = map.Led;
+        Tap(0.48, 0.5); int beside = map.Led;
+        Tap(0.48, 0.5); bool group = map.Led < 0 && map.Picked.SetEquals([(0, 1)]);
+        check(one == 4 && beside == 5 && group && map.Box == before, $"AMB-39 a click into a group picks its LED, another one beside it, and the next click the group again: {one}, {beside}, {group}");
+        canvas.MoveTo(At(0.43, 0.5));
+        check(canvas.Over is { Length: > 0 }, "AMB-40 the LED under the pointer is named: " + canvas.Over);
+        Point? put = null;
+        canvas.MiddleSet += p => put = p;
+        canvas.Middle = new(0.5, 0.75); canvas.Press(At(0.5, 0.75), ModifierKeys.None); canvas.MoveTo(At(0.25, 0.875)); canvas.Release();
+        check(put is { } set && Near(set.X, 0.25) && Near(set.Y, 0.875) && map.Box == before, "AMB-40 the middle of the turning effect is dragged in the picture, and the lights stay");
+        canvas.Middle = null;
+
         var spot = At(0.25, 0.75);
         canvas.ZoomBy(2, spot);
         bool zoomed = Near(canvas.Zoom, 2) && (At(0.25, 0.75) - spot).Length < 0.01;
@@ -180,6 +219,8 @@ public partial class MainWindow
     {
         var fake = new FakeLightProgram();
         fake.MakeOwn();
+        AmbientDrafts.RenewForVerification();
+        AmbientDraftBar.AskForVerification = _ => true;
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await LookForLightsForVerification();
         if (Mode != SpecialMode.None) await ToggleMode(Mode);
@@ -190,39 +231,53 @@ public partial class MainWindow
             page.Select(AmbientTab.Map);
             var tab = page.MapForVerification;
             var map = tab.MapForVerification;
+            var bar = page.BarForVerification;
             JsonNode Stored(int light) => fake.Read(s => s["layout"][light]);
             string Line() => page.CardsForVerification[(int)AmbientTab.Map].Line.Text;
-            check(await AmbientUntil(() => map.Lights.Count == 5 && tab.GenerationForVerification == FakeLightProgram.Generation) && !tab.SaveForVerification.IsVisible && tab.MessageForVerification == null, "AMB-26 the tab shows the map and the picture, without Save while nothing is changed");
-            check(tab.ListForVerification.Children.Count == 13, $"AMB-26 every light is listed with its groups: {tab.ListForVerification.Children.Count}");
+            check(await AmbientUntil(() => map.Lights.Count == 5 && tab.GenerationForVerification == FakeLightProgram.Generation) && !bar.IsVisible && tab.MessageForVerification == null, "AMB-26 the tab shows the map and the picture, without Save while nothing is changed");
+            check(tab.ListForVerification.Children.Count == 14, $"AMB-26 every light is listed with its groups: {tab.ListForVerification.Children.Count}");
 
             map.Pick(0); map.Nudge(0, 0.005);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-            bool draft = tab.SaveForVerification.IsVisible && tab.DiscardForVerification.IsVisible && Line() == "Unsaved changes" && Near((double)Stored(0)["regions"][0][1], 0.02);
+            bool draft = bar.SaveForVerification.IsVisible && bar.DiscardForVerification.IsVisible && !bar.InsistForVerification.IsVisible && Line() == "Unsaved changes" && Near((double)Stored(0)["regions"][0][1], 0.02);
             fake.Change(s => { s["settings"]["fps"] = 30; s["revision"] = s.Whole("revision", 0) + 1; });
-            AmbientClick(tab.SaveForVerification);
+            bar.Press();
             bool saved = await AmbientUntil(() => !map.Changed);
             check(draft && saved && Near((double)Stored(0)["regions"][0][1], 0.025) && fake.Read(s => s["settings"]) is { } o && o.Number("fps") == 30 && o.At("a_later_setting") != null,
                 "AMB-26 a change is a draft until Save, which leaves a setting changed meanwhile alone");
 
+            void Elsewhere(Action<JsonObject> what) => fake.Change(s => { what(s); s["revision"] = s.Whole("revision", 0) + 1; });
             map.Nudge(0, 0.005);
-            fake.Change(s => { s["layout"][2]["enabled"] = false; s["revision"] = s.Whole("revision", 0) + 1; });
-            bool told = await AmbientUntil(() => tab.MessageForVerification?.Contains("changed elsewhere") == true);
-            bool blocked = !tab.SaveForVerification.IsEnabled && map.Changed;
-            AmbientClick(tab.DiscardForVerification);
-            check(told && blocked && await AmbientUntil(() => !map.Changed && !map.Lights[2].Enabled && tab.MessageForVerification == null), "AMB-26 a map changed elsewhere is said and not overwritten; Discard shows it");
+            double mine = map.Lights[0].Areas[0].Top;
+            Elsewhere(s => s["layout"][2]["enabled"] = false);
+            bool joins = await AmbientUntil(() => !map.Lights[2].Enabled) && map.Changed && bar.ReasonForVerification == null && bar.SaveForVerification.IsEnabled;
+            Elsewhere(s => s["layout"][0]["regions"][0][1] = 0.021);
+            bool told = await AmbientUntil(() => bar.ReasonForVerification?.StartsWith("Changed elsewhere too: " + map.Lights[0].Name, StringComparison.Ordinal) == true);
+            bool blocked = !bar.SaveForVerification.IsVisible && bar.InsistForVerification.IsVisible && map.Changed && !bar.Press();
+            AmbientClick(bar.InsistForVerification);
+            check(joins && told && blocked && await AmbientUntil(() => !map.Changed) && Near((double)Stored(0)["regions"][0][1], mine) && !Stored(2).Yes("enabled", true), $"AMB-26 AMB-52 another light changed elsewhere joins the draft; the same one is said, and is overwritten only when that is wanted: {joins}, {told}, {blocked}");
+            map.Nudge(0, 0.005);
+            Elsewhere(s => s["layout"][0]["regions"][0][1] = 0.022);
+            told = await AmbientUntil(() => bar.InsistForVerification.IsVisible);
+            AmbientClick(bar.DiscardForVerification);
+            check(told && await AmbientUntil(() => !map.Changed && Near(map.Lights[0].Areas[0].Top, 0.022) && !bar.IsVisible && bar.ReasonForVerification == null), "AMB-26 and Discard shows what is there");
 
-            fake.AnswerDelay = 300;
-            map.Nudge(0, 0.005);
-            AmbientClick(tab.SaveForVerification);
-            await Task.Delay(100);
+            using var held = new ManualResetEventSlim();
+            bool under = false;
+            map.Pick(0); map.Nudge(0, 0.005);
+            fake.Take();
+            fake.Meanwhile = _ => { under = true; held.Wait(5000); }; // the program has the save and has not answered; nothing may read the fake until then
+            bar.Press();
+            await AmbientUntil(() => under);
+            bool waits = !bar.SaveForVerification.IsEnabled && !bar.DiscardForVerification.IsEnabled;
             map.Nudge(0, 0.005);
             double during = map.Lights[0].Areas[0].Top;
+            held.Set();
             await AmbientUntil(() => Near((double)Stored(0)["regions"][0][1], during - 0.005));
-            await AmbientUntil(() => tab.SaveForVerification.IsEnabled);
-            fake.AnswerDelay = 0;
+            await AmbientUntil(() => bar.SaveForVerification.IsEnabled);
             await tab.ReadForVerification(); await tab.ReadForVerification();
-            check(map.Changed && Near(map.Lights[0].Areas[0].Top, during) && Near((double)Stored(0)["regions"][0][1], during - 0.005) && tab.MessageForVerification == null, "AMB-26 a change made while a save is under way is not lost");
-            AmbientClick(tab.SaveForVerification);
+            check(waits && map.Changed && Near(map.Lights[0].Areas[0].Top, during) && Near((double)Stored(0)["regions"][0][1], during - 0.005) && bar.ReasonForVerification == null, "AMB-26 a change made while a save is under way is not lost");
+            bar.Press();
             check(await AmbientUntil(() => !map.Changed) && Near((double)Stored(0)["regions"][0][1], during), "AMB-26 and is saved with the next one");
 
             // The program ends between the look and the write: nothing may look saved, and nothing goes to another program.
@@ -242,18 +297,25 @@ public partial class MainWindow
             // Review focus: two windows edit the same map.
             var second = new AmbientMapTab(() => AmbientClient.Shared);
             await second.ReadForVerification();
-            second.MapForVerification.Nudge(0, 0.01);
-            map.Nudge(0, 0.005); AmbientClick(tab.SaveForVerification);
-            await AmbientUntil(() => !map.Changed);
+            bool shares = second.MapForVerification == map;
+            map.Nudge(0, 0.01);
+            Elsewhere(s => s["layout"][0]["regions"][0][1] = 0.05); // the page has not looked since
             var after = Stored(0);
-            AmbientClick(second.SaveForVerification);
-            check(await AmbientUntil(() => second.MessageForVerification?.Contains("changed elsewhere") == true) && second.MapForVerification.Changed && JsonNode.DeepEquals(after, Stored(0)), "AMB-26 of two windows the second does not overwrite the first, and keeps its draft");
+            fake.Take();
+            bar.Press();
+            bool refused = await AmbientUntil(() => bar.ReasonForVerification?.StartsWith("Changed elsewhere too: ", StringComparison.Ordinal) == true && !AmbientDrafts.Shared.Saving);
+            check(shares && refused && map.Changed && fake.Take().Length == 0 && JsonNode.DeepEquals(after, Stored(0)), "AMB-26 two windows have the same draft, and what another program changed a moment before is not overwritten: " + bar.ReasonForVerification);
+            AmbientClick(bar.DiscardForVerification);
+            check(!map.Changed && Near(map.Lights[0].Areas[0].Top, 0.05), "AMB-26 Discard shows at once what the other one made of it, so the next change is no conflict: " + map.Lights[0].Areas[0].Top);
 
             map.Pick(0, 1);
             AmbientLeave(tab.NumbersForVerification[0], "10");
             bool typed = map.Box is { } box && Near(box.Left, 0.1) && Near(box.Width, 0.5);
             AmbientLeave(tab.NumbersForVerification[0], "200");
             check(typed && tab.MessageForVerification?.Contains("inside the picture") == true && tab.NumbersForVerification[0].Text == "10", "AMB-26 a place can be typed in percent; one outside the picture is put back and said");
+            string fine = 12.345.ToString();
+            AmbientLeave(tab.NumbersForVerification[0], fine);
+            check(map.Box is { } exact && Near(exact.Left, 0.12345) && tab.NumbersForVerification[0].Text == fine, "AMB-58 a place has three places after the point: " + tab.NumbersForVerification[0].Text);
             AmbientLeave(tab.NumbersForVerification[0], "20");
 
             page.Select(AmbientTab.Lights);
@@ -265,22 +327,22 @@ public partial class MainWindow
             // Review focus: the light program ends and comes back during a draft.
             fake.Dispose();
             bool gone = await AmbientUntil(() => page.State == null && tab.MessageForVerification == "The light program is not running.");
-            check(gone && page.Tab == AmbientTab.Map && map.Changed, "AMB-26 a draft outlives the light program");
+            check(gone && page.Tab == AmbientTab.Map && map.Changed && bar.IsVisible && !bar.SaveForVerification.IsEnabled && bar.ReasonForVerification?.Contains("does not answer") == true, $"AMB-26 AMB-62 a draft outlives the light program: {gone}, {page.Tab}, {tab.MessageForVerification}, {bar.IsVisible}, {bar.ReasonForVerification}");
             var begunOn = map.Base.DeepClone();
             fake = new FakeLightProgram(); fake.MakeOwn();
             fake.Change(s => s["layout"] = begunOn.DeepClone()); // the same map, as after a restart
-            bool another = await AmbientUntil(() => page.State != null && tab.MessageForVerification?.StartsWith("Another light program", StringComparison.Ordinal) == true);
+            bool another = await AmbientUntil(() => page.State != null && bar.ReasonForVerification?.StartsWith("Another light program", StringComparison.Ordinal) == true);
             await tab.ReadForVerification();
             fake.Take();
-            AmbientClick(tab.SaveForVerification);
-            bool turnedDown = await AmbientUntil(() => tab.MessageForVerification == AmbientClient.NotAnswering);
+            bool turnedDown = !bar.Press() && !bar.InsistForVerification.IsVisible;
             await tab.ReadForVerification();
             check(another && turnedDown && map.Changed && Near(map.Box.Value.Left, 0.2) && fake.Take().Length == 0 && JsonNode.DeepEquals(begunOn, fake.Read(s => s["layout"])),
-                "AMB-07 AMB-26 a draft is never saved to the program that comes after the one it was made for, also when both have the same map: " + tab.MessageForVerification);
-            AmbientClick(tab.DiscardForVerification);
-            bool cleared = await AmbientUntil(() => !map.Changed && tab.MessageForVerification == null);
-            map.Nudge(0, 0.005);
-            AmbientClick(tab.SaveForVerification);
+                "AMB-07 AMB-26 a draft is never saved to the program that comes after the one it was made for, also when both have the same map: " + bar.ReasonForVerification);
+            AmbientClick(bar.DiscardForVerification);
+            await tab.ReadForVerification();
+            bool cleared = await AmbientUntil(() => !map.Changed && bar.ReasonForVerification == null);
+            map.Pick(0); map.Nudge(0, 0.005);
+            bar.Press();
             check(cleared && await AmbientUntil(() => !map.Changed) && fake.Take().Length == 1, "AMB-26 after Discard the map is that of the program that runs now, and is saved to it");
         }
         finally
@@ -288,6 +350,8 @@ public partial class MainWindow
             page.Select(AmbientTab.Lights);
             if (Mode == SpecialMode.Lights) await ToggleMode(SpecialMode.Lights);
             fake.Dispose();
+            AmbientDraftBar.AskForVerification = null;
+            AmbientDrafts.RenewForVerification();
         }
     }
 }

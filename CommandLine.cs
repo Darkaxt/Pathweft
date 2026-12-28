@@ -1,10 +1,11 @@
-// MOVE-04 (docs/TOOLKIT.md): the laptop's controls and the automations from a command line, for the signed-in user, through the paths of the
+// MOVE-04 (docs/TOOLKIT.md), AMB-63 (docs/AMBILIGHT-PARITY.md): the laptop's controls, the ambient lights and the automations from a command line, for the signed-in user, through the paths of the
 // pages. Off until its switch in Settings, Automation is on. After Lenovo Legion Toolkit's command line
 // (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b, LenovoLegionToolkit.CLI).
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using FileExplorer.Ambient;
 using FileExplorer.Automations;
 using FileExplorer.Thermals;
 
@@ -12,13 +13,14 @@ namespace FileExplorer;
 
 internal static class CommandLine
 {
-    /// Done; the laptop or a step refused; no such command, name or value; the switch is off; the hardware service does not answer.
+    /// Done; the laptop or a step refused; no such command, name or value; the switch is off; the hardware service or the light program does not answer.
     internal const int Done = 0, Refused = 1, Unknown = 2, SwitchedOff = 3, Unavailable = 4;
 
     internal const string Usage =
         "Pathweft.exe --laptop list | get <name> | set <name> <value>\n" +
+        "Pathweft.exe --lights list | get <name> | set <name> <value>\n" +
         "Pathweft.exe --automation list | run <name>\n" +
-        "Exit codes: 0 done, 1 refused or failed, 2 unknown command, name or value, 3 switched off in Settings, 4 no answer from the hardware service";
+        "Exit codes: 0 done, 1 refused or failed, 2 unknown command, name or value, 3 switched off in Settings, 4 no answer from the hardware service or the light program";
 
     /// The toolkit's commands and names beside Pathweft's, for the page.
     internal static readonly (string Theirs, string Ours)[] Toolkit =
@@ -32,7 +34,7 @@ internal static class CommandLine
         ("hdr, resolution, microphone, speaker", "an automation with that step"),
     ];
 
-    internal static bool Handles(string[] args) => args.Length > 0 && args[0] is "--laptop" or "--automation";
+    internal static bool Handles(string[] args) => args.Length > 0 && args[0] is "--laptop" or "--lights" or "--automation";
 
     internal static int Run(string[] args)
     {
@@ -55,6 +57,9 @@ internal static class CommandLine
                 ["--laptop", "list"] => await LaptopAsync(null, null, output, error, cancel),
                 ["--laptop", "get", var name] => await LaptopAsync(name, null, output, error, cancel),
                 ["--laptop", "set", var name, var value] => await LaptopAsync(name, value, output, error, cancel),
+                ["--lights", "list"] => await LightsAsync(null, null, output, error),
+                ["--lights", "get", var name] => await LightsAsync(name, null, output, error),
+                ["--lights", "set", var name, var value] => await LightsAsync(name, value, output, error),
                 ["--automation", "list"] => ListAutomations(output),
                 ["--automation", "run", var name] => await RunAutomationAsync(name, output, error, cancel),
                 _ => Say(error, Usage, Unknown),
@@ -144,6 +149,30 @@ internal static class CommandLine
         answer == null ? (LaptopClient.Pipe.LastError ?? "The hardware service did not answer.", null)
         : answer.NeedsRestart ? (null, "It applies after Windows restarts.")
         : answer.Done ? (null, null) : (answer.Message ?? "The laptop refused the change.", null);
+
+    // --- the ambient lights, the warm screen and keep awake ---
+
+    static async Task<int> LightsAsync(string name, string value, TextWriter output, TextWriter error)
+    {
+        AmbientControl[] all;
+        try { all = await AmbientControls.ReadAsync(); }
+        catch (InvalidOperationException ex) { return Say(error, ex.Message, Unavailable); }
+        if (name == null)
+        {
+            foreach (var c in all) output.WriteLine($"{c.Name}\t{c.Value}\t{c.Takes}\t{c.Label}");
+            return Done;
+        }
+        if (all.Length == 1 && !name.Equals(AmbientControls.Running, StringComparison.OrdinalIgnoreCase)) return Say(error, AmbientEnd.Is ? AmbientEnd.Said : AmbientClient.NotRunning, Unavailable);
+        try
+        {
+            var one = AmbientControls.Find(all, name);
+            if (value == null) return Say(output, one.Value, Done);
+            var set = await AmbientControls.SetAsync(one, value);
+            if (set.Wrong) return Say(error, set.Say, Refused);
+            return Say(output, set.Now is { } now && now.Value != AmbientControl.Nothing ? now.Value : set.Say, Done); // as it is now, not as it was asked for
+        }
+        catch (ArgumentException ex) { return Say(error, ex.Message, Unknown); }
+    }
 
     // --- automations ---
 

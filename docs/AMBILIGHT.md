@@ -54,7 +54,9 @@ Outcome: everything Ambilight does today is done by Pathweft, looks like Pathwef
 | AMB-35 | The engine is the only reader of the screen while it runs: it also gives the colours for Pathweft's own Screen colours effect (LN-14, LN-16), which `Thermals/LightScreen.cs` reads itself only while the engine is off. |
 | AMB-34 | Log: starts, sources, rests, devices and errors with times, limited in size, without pictures, window titles, addresses or keys. |
 
-Not carried over, because nothing in the outcome needs it: OpenRGB's SDK server on port 6742, its generic device window and drivers for other devices, and its monthly upstream merge.
+AMB-36 to AMB-64, everything else the old panel can do, are in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md) (owner, 2026-12-26: "I want full feature parity before moving"). Where the two differ, that document counts.
+
+Not carried over: OpenRGB's SDK server on port 6742, drivers for devices that are not among the lights of AMB-19, and its monthly upstream merge.
 
 ## Interfaces between the parts
 
@@ -90,7 +92,6 @@ One stage is active at a time. Each closes with its own build and checks. Handed
 - Ruling: the shader file is taken over unchanged but for one word in a comment - equal colours are then a property, not a hope.
 - Ruling: the quick controls tiles come second, before the engine is finished - they work with the present program and are of use at once - they are checked again with the engine in S272.
 - Ruling: real lights are used in one planned session (S273), not during development - the owner asked for an end to repeated light tests and wallpaper restarts.
-- Ruling: a light's hardware effects are offered only where the present program offers them - the others cannot be read back.
 
 ## Review Focus
 
@@ -165,9 +166,8 @@ One stage is active at a time. Each closes with its own build and checks. Handed
 | Ruling | A light is opened for its own effects only when Effect is pressed, and a network light that is left alone is not called disconnected - asking it means taking it over - whether it is there shows when Effect is pressed |
 | Ruling | The number of sections of a Nanoleaf strip is typed in - the strip does not tell it - a wrong number shows in the map |
 | Ruling | The engine's switch is offered where a USB light it knows is plugged in, and hidden while the OpenRGB light program answers - both would drive the same lights - on a PC with only network lights it is not offered, because that would need a search of the network without being asked |
-| Ruling | The new sections of Settings are shown only for the own engine; Settings search can still find a hidden one while the OpenRGB light program runs - the search leads to the page - ends with S275 |
 | Ruling | The helper hears the shortcut for the page, not the window - it works while Pathweft is closed too - none |
-| Ruling | Ready-made values and four details of the warm screen (daylight's share of the change, longest smooth change, day colours while paused, setting the colours again) are carried over; the old panel's page for sound effects is not - it is a web page - none |
+| Ruling | Ready-made values and four details of the warm screen (daylight's share of the change, longest smooth change, day colours while paused, setting the colours again) are carried over; the old panel's page for sound effects follows with AMB-41 - they were in the old panel - none |
 | S274 source readiness | 2026-12-25: tabs (`Ambient/AmbientPage.Tabs.cs`), light map (`AmbientMap*.cs`), day (`AmbientDayTab.cs`, `AmbientSundial.cs`), devices and effects (`AmbientDevicesTab.cs`, `AmbientEffects.cs`, `Thermals/LightEffectDialog.cs`; engine `devices/effect.rs`, `control/hardware.rs`), one writer (`AmbientOwner.cs`, `ScreenColours.cs`, `LightScreen.cs`), network lights (`control/network.rs`), Settings (`AmbientSettings.Lists.cs`, `AmbientShortcut.cs`, `AmbientSwitch.cs`), the page's shortcut (`AmbientEngine.cs`, `MainWindow.Routing.cs`) and Help are in source, with tests in `control/pages_tests.rs` and `AmbientVerification.*.cs`. The deferrals of AMB-23, AMB-29 and AMB-10's switch are in it |
 | Ruling | On the light map a card with nothing in it is not shown: no list without lights, no numbers and commands without a selection - no empty places in Pathweft - none |
 | Ruling | The source of S275 (import, noticing OpenRGB, change-over and back) comes before the live session of S273 - the session is held once, and can then use the imported map and try the change-over itself - a fault found with the real lights is corrected after S275's source instead of before it |

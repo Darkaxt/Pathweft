@@ -102,9 +102,9 @@ internal static partial class McpTools
         }
     }
 
-    static object AutomationView(AutomationItem i, AutomationOutcome last) => new
+    internal static object AutomationView(AutomationItem i, AutomationOutcome last) => new
     {
-        id = i.Id, name = i.Name, on = i.ByHand ? (bool?)null : i.Enabled, when = AutomationText.OfEvents(i), steps = i.Steps.Select(AutomationText.OfStep).ToArray(),
+        id = i.Id, name = i.Name, on = i.ByHand ? (bool?)null : i.Enabled, when = AutomationText.OfEvents(i), steps = i.Steps.Select(AutomationText.Told).ToArray(),
         last_run = last == null ? null : new { started = last.Started, ended = last.Ended, by = last.By, interrupted = last.Interrupted, failed = last.Failed }
     };
 }

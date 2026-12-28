@@ -1,6 +1,8 @@
 # Pathweft specification
 
-Version 1.253 - 2026-12-28. Owner: Darkaxt.
+Version 1.254 - 2026-12-28. Owner: Darkaxt.
+
+Spec 1.254 adds AMB-36 to AMB-64 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
 
 Spec 1.253 adds PROG-13 to PROG-27 in [DOWNLOADS-PARITY.md](DOWNLOADS-PARITY.md) and PROG-28 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): programs can do everything the Downloads page can.
 

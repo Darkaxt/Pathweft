@@ -1,6 +1,9 @@
 //! QMK keyboards with the SRGBmods module (https://github.com/SRGBmods/QMK_Community_Module, protocol 1.0.6),
 //! after RGBController_KeychronSignal of Darkaxt/OpenRGB at 3b7f97cd449. Lighting is direct and temporary.
-use super::{wrong_count, Hid, Light, Rgb};
+use super::{
+    effect::{Choice, Effect, STORED},
+    wrong_count, Hid, Info, Light, Rgb,
+};
 use std::{io, time::Duration};
 
 pub const VENDOR: u16 = 0x3434;
@@ -19,15 +22,27 @@ const PER_REPORT: usize = 9;
 
 pub struct QmkSignal {
     hid: Box<dyn Hid>,
+    info: Info,
 }
 
 impl QmkSignal {
     /// `None`: the keyboard has other firmware, or another number of lights.
     pub fn open(hid: Box<dyn Hid>) -> io::Result<Option<Self>> {
-        let mut light = Self { hid };
-        let known = matches!(light.ask(PROTOCOL)?, Some(a) if a[1..4] == [1, 0, 6])
-            && matches!(light.ask(COUNT)?, Some(a) if a[1] as usize == LEDS);
-        Ok(known.then_some(light))
+        let hid_info = hid.info();
+        let mut light = Self { hid, info: Info::default() };
+        let Some(proto) = light.ask(PROTOCOL)? else { return Ok(None) };
+        let known = proto[1..4] == [1, 0, 6] && matches!(light.ask(COUNT)?, Some(a) if a[1] as usize == LEDS);
+        if !known {
+            return Ok(None);
+        }
+        light.info = Info {
+            maker: if hid_info.maker.is_empty() { "Keychron".into() } else { hid_info.maker },
+            model: if hid_info.model.is_empty() { "Q6 HE ISO".into() } else { hid_info.model },
+            firmware: format!("{}.{}.{}", proto[1], proto[2], proto[3]),
+            serial: hid_info.serial,
+            connection: if hid_info.connection.is_empty() { "USB".into() } else { hid_info.connection },
+        };
+        Ok(Some(light))
     }
 
     /// VIA repeats an answer, also after the next question: old ones are read away and never asked for again.
@@ -66,6 +81,10 @@ impl Light for QmkSignal {
         super::plan::Plan::q6()
     }
 
+    fn info(&self) -> Info {
+        self.info.clone()
+    }
+
     fn start(&mut self) -> io::Result<()> {
         self.command(&[DIRECT_ON])
     }
@@ -88,6 +107,14 @@ impl Light for QmkSignal {
 
     fn release(&mut self) -> io::Result<()> {
         self.command(&[DIRECT_OFF])
+    }
+
+    fn effects(&mut self) -> io::Result<Vec<Effect>> {
+        Ok(vec![Effect::new(STORED, "As stored in the keyboard")])
+    }
+
+    fn play(&mut self, choice: &Choice) -> io::Result<()> {
+        if choice.id == STORED { self.release() } else { Err(io::ErrorKind::Unsupported.into()) }
     }
 }
 
@@ -123,7 +150,7 @@ mod tests {
         let fake = Fake::default();
         let mut colours = [Rgb::default(); LEDS];
         colours[108] = Rgb(7, 8, 9);
-        QmkSignal { hid: Box::new(fake.clone()) }.show(&colours).unwrap();
+        QmkSignal { hid: Box::new(fake.clone()), info: Info::default() }.show(&colours).unwrap();
         let sent = fake.drain();
         assert_eq!(sent.len(), 13);
         assert_eq!(sent[12][..7], [0, COLOURS, 108, 1, 7, 8, 9]);

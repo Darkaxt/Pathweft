@@ -1,10 +1,11 @@
 //! AMB-14, AMB-20, AMB-21: every light has a thread of its own. It opens the light, tries again while it is silent or gone,
 //! shows the newest colours, keeps it awake and lets go of it at the end. A light that hangs holds up nobody.
-//! AMB-28: for a light that does not follow the screen it shows an effect of the light itself, and nothing else.
+//! AMB-28, AMB-44 to AMB-46: for a light that does not follow the screen it shows an effect of the light itself (or per-LED
+//! colours), goes dark with the rest without writing to flash, and flashes white for identify.
 use crate::devices::{
-    effect::{Choice, Effect},
+    effect::{Choice, Effect, LEDS, STORED},
     plan::Plan,
-    Light, Rgb, KEEPALIVE,
+    Info, Light, Rgb, KEEPALIVE,
 };
 use std::{
     io,
@@ -39,17 +40,34 @@ pub struct State {
     pub fault: Option<String>,
 }
 
+/// Temporary override for a light that does not follow the screen (AMB-44, AMB-46).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Override {
+    #[default]
+    None,
+    Dark,
+    Identify,
+    /// What a test shows.
+    Colours(Arc<[Rgb]>),
+}
+
 #[derive(Default)]
 struct Wish {
     colours: Option<Arc<[Rgb]>>,
-    /// Counts reasons to look again at once: a device came or went, the PC woke up.
+    /// Counts reasons to look again at once: a device came or went, the PC woke up, rescan.
     look: u64,
+    /// Counts completed open attempts, so a rescan knows when this runner has answered or given up.
+    attempts: u64,
     /// The driven light has to be taken over again: the PC woke up.
     renew: bool,
+    /// A page asked what effects a followed light has.
+    want_effects: bool,
+    override_: Override,
     stop: bool,
     state: State,
     /// Kept while the light is away.
     plan: Option<Arc<Plan>>,
+    info: Info,
     own: Own,
 }
 
@@ -101,10 +119,14 @@ impl Runner {
         Ok(Self { shared, thread: Some(thread) })
     }
 
-    /// Opens the light without taking it over. It is taken over only for an effect that needs it.
-    pub fn own(name: &str, opener: Opener, times: Times, held: Option<Choice>) -> io::Result<Self> {
+    /// Opens the light without taking it over. It is taken over only for an effect or override that needs it.
+    pub fn own(name: &str, opener: Opener, times: Times, held: Option<Choice>, override_: Override) -> io::Result<Self> {
         let shared = Arc::new(Shared { wish: Mutex::default(), changed: Condvar::new() });
-        shared.lock().own = Own { busy: held.is_some(), play: held, ..Own::default() };
+        {
+            let mut wish = shared.lock();
+            wish.own = Own { busy: held.is_some(), play: held, ..Own::default() };
+            wish.override_ = override_;
+        }
         let theirs = shared.clone();
         let thread = std::thread::Builder::new().name(name.to_owned()).spawn(move || drive(&theirs, opener, &times, serve_own))?;
         Ok(Self { shared, thread: Some(thread) })
@@ -114,8 +136,39 @@ impl Runner {
         self.tell(|w| (w.own.play, w.own.busy, w.own.fault) = (Some(choice), true, None));
     }
 
+    /// Forgets what was to be shown. What the light is showing now stays until it is given something else.
+    pub fn retire(&self) {
+        self.tell(|w| (w.own.play, w.own.busy, w.own.fault) = (None, false, None));
+    }
+
+    /// Takes back what a light that is away was never given. False: it was given it, or may be given it any moment.
+    pub fn take_back(&self) -> bool {
+        let mut wish = self.shared.lock();
+        let so = !wish.state.online && wish.own.busy;
+        if so {
+            (wish.own.play, wish.own.busy) = (None, false);
+        }
+        so
+    }
+
+    pub fn set_override(&self, override_: Override) {
+        self.tell(|w| w.override_ = override_);
+    }
+
+    pub fn want_effects(&self) {
+        self.tell(|w| w.want_effects = true);
+    }
+
     pub fn own_effects(&self) -> Own {
         self.shared.lock().own.clone()
+    }
+
+    pub fn info(&self) -> Info {
+        self.shared.lock().info.clone()
+    }
+
+    pub fn attempts(&self) -> u64 {
+        self.shared.lock().attempts
     }
 
     fn tell(&self, change: impl FnOnce(&mut Wish)) {
@@ -194,7 +247,9 @@ fn drive(shared: &Shared, mut opener: Opener, times: &Times, serve: Serve) {
         let mut fault = None;
         // a light that is not for this driver stays so until a device comes or goes
         let mut wait = times.again.get(tries.min(times.again.len().saturating_sub(1))).copied();
-        match opener() {
+        let opened = opener();
+        shared.lock().attempts += 1;
+        match opened {
             Ok(Some(mut light)) => match serve(shared, light.as_mut(), times, look) {
                 Ok(()) => return,
                 Err(e) => {
@@ -224,27 +279,53 @@ fn drive(shared: &Shared, mut opener: Opener, times: &Times, serve: Serve) {
     }
 }
 
+fn all_effects(light: &mut dyn Light) -> io::Result<Arc<Vec<Effect>>> {
+    let mut effects = light.effects()?;
+    let leds = light.led_count();
+    if leds > 0 && !effects.iter().any(|e| e.id == LEDS) {
+        effects.push(Effect::per_led(leds));
+    }
+    Ok(Arc::new(effects))
+}
+
 /// `Ok`: asked to stop, and the light has been let go of.
 /// `seen`: the count of reasons to look that the opener already knew.
 fn serve(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u64) -> io::Result<()> {
     light.start()?;
     {
-        let (state, plan) = (State { online: true, leds: light.led_count(), fault: None }, Arc::new(light.plan()));
+        let (state, plan, info) = (State { online: true, leds: light.led_count(), fault: None }, Arc::new(light.plan()), light.info());
         let mut wish = shared.lock();
-        (wish.state, wish.plan) = (state, Some(plan));
+        (wish.state, wish.plan, wish.info) = (state, Some(plan), info);
     }
     let mut shown: Option<Arc<[Rgb]>> = None;
     let mut last = Instant::now();
     loop {
-        let (colours, look, renew, stop) = {
+        let (colours, look, renew, ask_effects, stop) = {
             let until = Instant::now() + times.listen;
-            let mut wish = shared.wait(until, |w| w.stop || w.renew || w.look != seen || w.colours.is_some() && w.colours != shown);
-            (wish.colours.clone(), wish.look, std::mem::take(&mut wish.renew), wish.stop)
+            let mut wish = shared.wait(until, |w| {
+                w.stop || w.renew || w.look != seen || (w.want_effects && w.own.effects.is_none()) || w.colours.is_some() && w.colours != shown
+            });
+            let ask = wish.want_effects && wish.own.effects.is_none();
+            (wish.colours.clone(), wish.look, std::mem::take(&mut wish.renew), ask, wish.stop)
         };
         if stop {
             // the light may be gone already; there is nothing more to do for it then
             let _ = light.release();
             return Ok(());
+        }
+        if ask_effects {
+            match all_effects(light) {
+                Ok(effects) => {
+                    let mut wish = shared.lock();
+                    wish.own.effects = Some(effects);
+                    wish.want_effects = false;
+                }
+                Err(e) => {
+                    let mut wish = shared.lock();
+                    wish.own.fault = Some(e.to_string());
+                    wish.want_effects = false;
+                }
+            }
         }
         if look != seen {
             seen = look;
@@ -279,24 +360,49 @@ fn serve(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u64) -
     }
 }
 
-/// As `serve`, for the light's own effects.
+fn override_colours(override_: &Override, count: usize) -> Vec<Rgb> {
+    match override_ {
+        Override::Colours(all) if all.len() == count => all.to_vec(),
+        Override::Dark | Override::Colours(_) => vec![Rgb::default(); count],
+        Override::Identify => vec![Rgb(255, 255, 255); count],
+        Override::None => Vec::new(),
+    }
+}
+
+/// As `serve`, for the light's own effects, per-LED colours, dark-together and identify.
 fn serve_own(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u64) -> io::Result<()> {
-    let effects = Arc::new(light.effects()?);
+    let effects = all_effects(light)?;
     {
         let mut wish = shared.lock();
         wish.state = State { online: true, leds: light.led_count(), fault: None };
         wish.plan = Some(Arc::new(light.plan()));
+        wish.info = light.info();
         wish.own.effects = Some(effects.clone());
     }
     let mut shown: Option<Choice> = None;
+    let mut active_override = Override::None;
+    let mut direct = false;
+    let mut direct_colours: Option<Vec<Rgb>> = None;
+    let mut last = Instant::now();
     loop {
-        let (play, look, renew, stop) = {
+        let (play, override_, look, renew, stop) = {
             let until = Instant::now() + times.listen;
-            let mut wish = shared.wait(until, |w| w.stop || w.renew || w.look != seen || w.own.busy);
-            (wish.own.play.clone().filter(|p| wish.own.busy || shown.as_ref() != Some(p)), wish.look, std::mem::take(&mut wish.renew), wish.stop)
+            let mut wish = shared.wait(until, |w| {
+                w.stop
+                    || w.renew
+                    || w.look != seen
+                    || w.override_ != active_override
+                    || (w.override_ == Override::None && (w.own.busy || w.own.play.is_some() && shown.is_none()))
+            });
+            let play = if wish.override_ == Override::None {
+                wish.own.play.clone().filter(|p| wish.own.busy || shown.as_ref() != Some(p))
+            } else {
+                None
+            };
+            (play, wish.override_.clone(), wish.look, std::mem::take(&mut wish.renew), wish.stop)
         };
         if stop {
-            if light.holds() {
+            if direct || light.holds() {
                 let _ = light.release();
             }
             return Ok(());
@@ -305,34 +411,101 @@ fn serve_own(shared: &Shared, light: &mut dyn Light, times: &Times, mut seen: u6
             seen = look;
             light.devices_changed()?;
         }
-        if renew && light.holds() {
-            light.start()?;
-            shown = None;
-            continue;
-        }
-        let Some(choice) = play else {
-            if light.holds() {
-                light.listen()?;
-            }
-            continue;
-        };
-        let fitted = choice.clone().fitted(&effects);
-        let possible = fitted.is_ok();
-        let done = fitted.and_then(|c| light.play(&c));
-        let mut wish = shared.lock();
-        // another one may have been chosen meanwhile
-        if wish.own.play.as_ref() == Some(&choice) {
-            wish.own.busy = false;
-            wish.own.fault = done.as_ref().err().map(io::Error::to_string);
-            // what the light keeps by itself is sent once and never again: some store it in their memory
-            if !light.holds() || !possible {
-                wish.own.play = None;
+        if renew {
+            if direct {
+                light.start()?;
+                if let Some(c) = &direct_colours {
+                    light.show(c)?;
+                }
+                last = Instant::now();
+            } else if light.holds() {
+                light.start()?;
+                shown = None;
+                continue;
             }
         }
-        drop(wish);
-        shown = Some(choice);
-        if possible {
-            done?;
+        if override_ != active_override {
+            active_override = override_;
+            match &active_override {
+                Override::Dark | Override::Identify | Override::Colours(_) => {
+                    let c = override_colours(&active_override, light.led_count());
+                    if !direct {
+                        light.start()?;
+                        direct = true;
+                    }
+                    light.show(&c)?;
+                    direct_colours = Some(c);
+                    last = Instant::now();
+                }
+                Override::None => {
+                    let keep_direct = shared.lock().own.play.as_ref().is_some_and(|c| c.id == LEDS);
+                    if keep_direct {
+                        shown = None;
+                    } else if light.holds() && shared.lock().own.play.is_some() {
+                        direct = false;
+                        direct_colours = None;
+                        shown = None;
+                    } else if direct {
+                        light.release()?;
+                        direct = false;
+                        direct_colours = None;
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(choice) = play {
+            let fitted = choice.clone().fitted(&effects);
+            let possible = fitted.is_ok();
+            let done = fitted.and_then(|c| {
+                if c.id == LEDS {
+                    if !direct {
+                        light.start()?;
+                        direct = true;
+                    }
+                    light.show(&c.leds)?;
+                    direct_colours = Some(c.leds.clone());
+                    last = Instant::now();
+                    Ok(())
+                } else {
+                    if direct {
+                        direct = false;
+                        direct_colours = None;
+                        if !light.holds() && c.id == STORED {
+                            return light.release();
+                        }
+                    }
+                    light.play(&c)
+                }
+            });
+            let mut wish = shared.lock();
+            // another one may have been chosen meanwhile
+            if wish.own.play.as_ref() == Some(&choice) {
+                wish.own.busy = false;
+                wish.own.fault = done.as_ref().err().map(io::Error::to_string);
+                // what the light keeps by itself is sent once and never again: some store it in their memory
+                if (!light.holds() && choice.id != LEDS) || !possible {
+                    wish.own.play = None;
+                }
+            }
+            drop(wish);
+            shown = Some(choice);
+            if possible {
+                done?;
+            }
+            continue;
+        }
+        if direct {
+            if let Some(c) = &direct_colours {
+                if last.elapsed() >= times.keepalive {
+                    light.keep_alive(c)?;
+                    last = Instant::now();
+                    continue;
+                }
+            }
+            light.listen()?;
+        } else if light.holds() {
+            light.listen()?;
         }
     }
 }

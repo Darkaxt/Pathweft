@@ -246,10 +246,10 @@ public static class Agent
         // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them.
         if(keys&&!EnsureKeyboardHook(startMenu)){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
         // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
-        if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
+        if(thermals.Readout||thermals.Alerts||thermals.Rtss||thermals.Hwinfo||thermals.CoolerAccent||thermals.Ambient){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
         var accentWatcher = new Thermals.ThermalsSettingsWatcher(() =>
         {
-            if (Thermals.ThermalsHost.Current == null && Thermals.ThermalsSettings.Read().CoolerAccent)
+            if (Thermals.ThermalsHost.Current == null && Thermals.ThermalsSettings.Read() is { CoolerAccent: true } or { Ambient: true })
             {
                 if (!startMenu) Appearance.Initialize();
                 Thermals.ThermalsHost.Start();
@@ -262,6 +262,7 @@ public static class Agent
             Thermals.GameBalance.Use(latest.GameBalance);
             Automations.BrightnessSync.Use(latest.SyncBrightness);
         });
+        var lightsWatcher = new Thermals.ThermalsSettingsWatcher(() => Ambient.AmbientEngine.Use(Thermals.ThermalsSettings.Read().Ambient), Ambient.AmbientEnd.FileName); // AMB-53
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
         Overlay.OsdHost.Start(); // OSD-01: idle until enabled or shown by automation
@@ -286,6 +287,7 @@ public static class Agent
             Macros.MacroPlayer.Stop();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            lightsWatcher.Dispose();
             planWatcher.Dispose();
             Tuning.ModePlansHost.Use(false);
             Tuning.GraphicsTuneHost.Stop(); // a trial goes back

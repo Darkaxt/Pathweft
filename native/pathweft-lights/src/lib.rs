@@ -15,6 +15,7 @@ pub mod events;
 pub mod eyes;
 pub mod gamma;
 pub mod import;
+pub mod inherit;
 pub mod keys;
 pub mod levels;
 pub mod life;

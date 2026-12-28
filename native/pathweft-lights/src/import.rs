@@ -3,7 +3,10 @@
 use crate::{
     awake,
     config::{read_map, refused, Settings},
-    control::{defaults, network::Network},
+    control::{
+        defaults,
+        network::{Network, Nowhere},
+    },
     devices::{govee, nanoleaf::MAGRGB},
     keys::{self, Key, Keys},
     screen,
@@ -18,6 +21,9 @@ use std::{
 /// Its names for the USB lights, and ours.
 const USB: [(&str, &str); 4] = [("Corsair", "corsair"), ("Keychron", "qmk"), ("Legion", "lenovo"), ("Logitech", "logitech")];
 const STRIP: &str = "Secretlab";
+
+#[path = "import_effects.rs"]
+mod effects;
 
 /// `None`: there is no such file.
 fn read(folder: &Path, name: &str) -> io::Result<Option<Value>> {
@@ -157,8 +163,24 @@ fn store(to: &Path, all: &Value, new: &Keys) -> io::Result<()> {
     }
 }
 
-/// Returns how many lights were taken over. Nothing may run that uses `to`.
-pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<usize> {
+/// Returns how many lights were taken over, as `lights`, and as `left` the effects that were not. Nothing may run that uses `to`.
+/// `same`: the old names of the lights that are still those their effects were chosen for. `seal`: what `check` has said. When the
+/// effects, or what would become of one, are no longer the same, nothing is taken over.
+pub fn take_over(from: &Path, to: &Path, seal: &str, same: &[String], network: &dyn Network) -> io::Result<Value> {
+    let (all, keys, said) = read_all(from, same, network)?;
+    if said["seal"] != seal {
+        return Err(refused("the effects of the lights were changed meanwhile, so nothing was taken over"));
+    }
+    store(to, &all, &keys)?;
+    Ok(said)
+}
+
+/// What `take_over` would return. Nothing is written and no lamp is asked: the old program may still run.
+pub fn check(from: &Path, same: &[String]) -> io::Result<Value> {
+    read_all(from, same, &Nowhere).map(|(_, _, said)| said)
+}
+
+fn read_all(from: &Path, same: &[String], network: &dyn Network) -> io::Result<(Value, Keys, Value)> {
     let mut old = read(from, "office-ambience.json")?.filter(Value::is_object).ok_or_else(|| refused("Ambilight's settings are not there"))?;
     let mut layout = old["layout"].take().as_array().cloned().unwrap_or_default();
     let devices = read(from, "OpenRGB.json")?.unwrap_or_default();
@@ -179,19 +201,22 @@ pub fn take_over(from: &Path, to: &Path, network: &dyn Network) -> io::Result<us
     for levels in settings.get_mut("fullscreen_profiles").and_then(Value::as_object_mut).into_iter().flat_map(Map::values_mut) {
         *levels = renamed(levels, &names);
     }
+    let own = read(from, "office-hardware.json")?.map(|old| effects::taken_over(&old, &names, same, &mut layout)).unwrap_or_default();
     let (settings, layout) = (Value::Object(settings), Value::Array(layout));
     Settings::read(&settings)?;
     let count = read_map(&layout)?.len();
 
     let mut all = json!({"lights": {"settings": settings, "layout": layout, "network": network}});
+    if !own.effects.is_empty() {
+        all["lights"]["effects"] = json!(own.effects);
+    }
     if let Some(old) = read(from, "office-screen.json")? {
         all["screen"] = screen::taken_over(&old)?;
     }
     if let Some(old) = read(from, "office-awake.json")? {
         all["awake"] = awake::taken_over(&old)?;
     }
-    store(to, &all, &keys)?;
-    Ok(count)
+    Ok((all, keys, json!({"lights": count, "left": own.left, "seal": own.seal})))
 }
 
 #[cfg(test)]

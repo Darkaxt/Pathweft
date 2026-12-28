@@ -14,6 +14,29 @@ namespace FileExplorer.Ambient;
 /// The light program that runs now: its process, its settings folder, and the task that starts it at sign-in.
 internal sealed record AmbientOld(int Pid, string Folder, AmbientTask Task);
 
+/// Ids: the lights, by the old program's names, that are still those their effects were chosen for. Only that program can tell.
+internal sealed record AmbientSame(string[] Ids, IReadOnlyDictionary<string, string> Names)
+{
+    /// What the user knows the light by. One that is not there and not in the light map has only a number.
+    internal string Name(string id) => Names.GetValueOrDefault(id) is { Length: > 0 } name ? name : id?.StartsWith("native-", StringComparison.Ordinal) == true ? "a light that is not there" : id;
+
+    /// root: the old program's snapshot with its hardware.
+    internal static AmbientSame Parse(JsonNode root)
+    {
+        var all = (root.At("hardware").At("devices") as JsonArray ?? []).Where(d => d.Text("id") != null).ToArray();
+        return new([.. all.Where(d => d.Text("identity") is { Length: > 0 } now && d.At("selection").Text("identity") == now).Select(d => d.Text("id"))],
+            all.GroupBy(d => d.Text("id")).ToDictionary(g => g.Key, g => g.First().Text("name")));
+    }
+}
+
+/// What was looked at before a change-over: which program, which of its lights, and a mark for all their effects and what becomes of
+/// each. Without: those that are not taken over, in words, or null.
+internal sealed record AmbientReview(AmbientOld Old, AmbientSame Same, string Seal, string Without)
+{
+    /// The same program with the same effects and the same losses, whatever the words are.
+    internal bool Is(AmbientReview other) => other != null && Old == other.Old && Seal == other.Seal;
+}
+
 /// What a change-over does to the PC; the checks have their own.
 internal class AmbientMoveSteps
 {
@@ -100,7 +123,21 @@ internal class AmbientMoveSteps
         }
     }
 
-    internal virtual Task ImportAsync(string from) => AmbientEngine.ImportAsync(from);
+    /// AMB-53: the process of the OpenRGB light program that runs, and the engine's end and beginning.
+    internal virtual int? Program() => Settings.Profile != null ? null : AmbientClient.FindOpenRgb()?.At.Pid;
+    internal virtual bool Elsewhere => AmbientEngine.IsElsewhere();
+    internal virtual Task EndEngineAsync() => Task.Run(AmbientEngine.End);
+    internal virtual Task EngineStartedAsync() => AmbientEngine.StartedAsync();
+
+    /// The old program still runs and says which lights are there.
+    internal virtual async Task<AmbientSame> SameAsync(AmbientOld old)
+    {
+        if (AmbientClient.FindOpenRgb() is not { } found || found.At.Pid != old.Pid) throw new InvalidOperationException(AmbientClient.NotAnswering);
+        return AmbientSame.Parse(await AmbientClient.For(found.At).AskAsync(new() { ["command"] = "snapshot", ["hardware"] = true }).ConfigureAwait(false));
+    }
+
+    internal virtual Task<AmbientReview> ImportCheckAsync(AmbientOld old, AmbientSame same) => AmbientEngine.ImportCheckAsync(old, same);
+    internal virtual Task ImportAsync(AmbientReview agreed) => AmbientEngine.ImportAsync(agreed);
 
     /// Whether the engine has settings already.
     internal virtual bool HasSettings => File.Exists(Path.Combine(AmbientEngine.Folder, "lights.json"));
@@ -129,7 +166,7 @@ internal static class AmbientMove
         catch (Exception error) when (Expected(error)) { return null; }
     });
 
-    static bool Expected(Exception error) => error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
+    internal static bool Expected(Exception error) => error is InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException or Win32Exception or COMException;
 
     /// The task of the program that was there before, as long as there is one to go back to.
     internal static Task<AmbientTask> BeforeAsync() => Task.Run(() => ReadNote() is { } task && steps.HasTask(task) ? task : null);
@@ -149,9 +186,17 @@ internal static class AmbientMove
 
     static Task<string> TryAsync(Action step) => TryAsync(() => { step(); return Task.CompletedTask; });
 
-    /// import: with the old program's map, levels, times and network lights. What goes wrong is thrown in words. The way back is written
-    /// down before anything is changed, and struck out only when everything is as it was, the old program seen running included.
-    internal static Task OverAsync(AmbientOld old, bool import) => Task.Run(async () =>
+    /// What would and would not be taken over. Nothing is changed.
+    internal static Task<AmbientReview> CheckAsync(AmbientOld old) => Task.Run(async () =>
+    {
+        try { return await steps.ImportCheckAsync(old, await steps.SameAsync(old).ConfigureAwait(false)).ConfigureAwait(false); }
+        catch (Exception error) when (Expected(error) && error is not InvalidOperationException) { throw new InvalidOperationException(error.Message, error); }
+    });
+
+    /// agreed: with the old program's map, levels, times and network lights, and the effects as they were looked at; null: without them.
+    /// What goes wrong is thrown in words. The way back is written down before anything is changed, and struck out only when everything is
+    /// as it was, the old program seen running included.
+    internal static Task OverAsync(AmbientOld old, AmbientReview agreed) => Task.Run(async () =>
     {
         bool engine = false, begun = false;
         try
@@ -162,7 +207,7 @@ internal static class AmbientMove
             begun = true;
             steps.Enable(old.Task, false);
             await steps.EndAsync(old.Pid).ConfigureAwait(false);
-            if (import) await steps.ImportAsync(old.Folder).ConfigureAwait(false);
+            if (agreed != null) await steps.ImportAsync(agreed).ConfigureAwait(false);
             engine = true;
             await steps.UseAsync(true).ConfigureAwait(false);
         }

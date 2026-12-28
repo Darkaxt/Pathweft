@@ -242,6 +242,7 @@ public partial class SettingsWindow : Window
         "performance.days", "crcfolders", "crcarchives", "hashlower", // chosen from a Details column header, like the other remembered view state
         "copydetails", // Copy…'s last choices
         "compress", // Compress…'s last choices, remembered as 7-Zip's Add to archive does
+        "ambient.map", // the light map's remembered view: what is shown, colours, grid and its steps (AMB-40)
         "terminal.height", // the terminal panel's remembered height, like the preview width
         "downloads.detailsheight", // the downloads list's details pane, likewise (DL-23)
         "previewloop", // the media preview's Loop button, remembered like the preview width

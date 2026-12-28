@@ -1,7 +1,7 @@
 //! Corsair K95 RGB Platinum, after OpenRGB's CorsairPeripheralController and its keepalive (fork Darkaxt/OpenRGB at 3b7f97cd449).
 use super::{
     effect::{Choice, Effect},
-    wrong_count, Hid, Light, Rgb,
+    wrong_count, Hid, Info, Light, Rgb,
 };
 use std::{io, time::Duration};
 
@@ -43,6 +43,8 @@ const PLACES: [u8; LEDS] = [
 const SKIPPED_ANSI: [u8; 12] = [0x31, 0x3F, 0x41, 0x42, 0x51, 0x53, 0x55, 0x6F, 0x7E, 0x7F, 0x80, 0x81];
 const SKIPPED_ISO: [u8; 12] = [0x3F, 0x41, 0x42, 0x50, 0x53, 0x55, 0x6F, 0x78, 0x7E, 0x7F, 0x80, 0x81];
 
+/// Of the speed and of the brightness of its own effects.
+pub const STEPS: u8 = 3;
 const ACROSS: &[&str] = &["left", "right"];
 const ALL_WAYS: &[&str] = &["left", "right", "up", "down"];
 const SPIRAL: u8 = 2;
@@ -63,6 +65,7 @@ const EFFECTS: [(u8, &str, &str, usize, &[&str]); 9] = [
 pub struct K95 {
     hid: Box<dyn Hid>,
     iso: bool,
+    info: Info,
 }
 
 impl K95 {
@@ -84,7 +87,17 @@ impl K95 {
         if answer[0x14 + from] != KEYBOARD {
             return Ok(None);
         }
-        Ok(Some(Self { hid, iso: answer[0x17 + from] == ISO }))
+        let (minor, major) = (answer[0x08 + from], answer[0x09 + from]);
+        let firmware = if major != 0 || minor != 0 { format!("{major:x}.{minor:02x}") } else { String::new() };
+        let hid_info = hid.info();
+        let info = Info {
+            maker: if hid_info.maker.is_empty() { "Corsair".into() } else { hid_info.maker },
+            model: if hid_info.model.is_empty() { "K95 RGB Platinum".into() } else { hid_info.model },
+            firmware,
+            serial: hid_info.serial,
+            connection: if hid_info.connection.is_empty() { "USB".into() } else { hid_info.connection },
+        };
+        Ok(Some(Self { hid, iso: answer[0x17 + from] == ISO, info }))
     }
 
     fn command(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -118,6 +131,10 @@ impl Light for K95 {
 
     fn plan(&self) -> super::plan::Plan {
         super::plan::Plan::k95()
+    }
+
+    fn info(&self) -> Info {
+        self.info.clone()
     }
 
     fn start(&mut self) -> io::Result<()> {
@@ -162,8 +179,8 @@ impl Light for K95 {
 
     fn effects(&mut self) -> io::Result<Vec<Effect>> {
         let one = |&(_, id, name, colours, directions): &(u8, &str, &str, usize, &'static [&'static str])| Effect {
-            speed: true,
-            brightness: 3,
+            speeds: STEPS,
+            brightness: STEPS,
             colours,
             random: colours > 0,
             directions,
@@ -235,7 +252,7 @@ mod tests {
     fn colours_go_to_their_places_in_three_planes() {
         assert_eq!(PLACES.iter().collect::<std::collections::HashSet<_>>().len(), LEDS);
         let fake = Fake::default();
-        let mut light = K95 { hid: Box::new(fake.clone()), iso: true };
+        let mut light = K95 { hid: Box::new(fake.clone()), iso: true, info: Info::default() };
         let mut colours = [Rgb::default(); LEDS];
         colours[138] = Rgb(1, 2, 3); // place 157, the 38th of the third part
         light.show(&colours).unwrap();
@@ -254,7 +271,7 @@ mod tests {
     #[test]
     fn its_own_effect_is_stored_and_then_shown() {
         let fake = Fake::default();
-        let mut light = K95 { hid: Box::new(fake.clone()), iso: true };
+        let mut light = K95 { hid: Box::new(fake.clone()), iso: true, info: Info::default() };
         let all = light.effects().unwrap();
         let play = |light: &mut K95, choice: serde_json::Value| {
             light.play(&Choice::read(&choice).unwrap().fitted(&all).unwrap()).unwrap();
@@ -275,7 +292,7 @@ mod tests {
     #[test]
     fn software_mode_names_120_lit_keys_without_the_skipped_ones() {
         let fake = Fake::default();
-        K95 { hid: Box::new(fake.clone()), iso: true }.start().unwrap();
+        K95 { hid: Box::new(fake.clone()), iso: true, info: Info::default() }.start().unwrap();
         let sent = fake.drain();
         assert_eq!(sent.len(), 7);
         let keys: Vec<u8> = sent[3..].iter().flat_map(|r| r[5..65].chunks(2).map(|k| k[0])).collect();

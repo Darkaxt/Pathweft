@@ -24,12 +24,14 @@ pub fn ramp_brightness(ramp: &Ramp) -> Option<f64> {
 pub struct Display {
     pub name: String,
     pub factor: f64,
+    /// The factor has been read from this display; it is not just the one to begin with.
+    pub valid: bool,
     pub error: Option<String>,
 }
 
 impl Default for Display {
     fn default() -> Self {
-        Self { name: String::new(), factor: 1.0, error: None }
+        Self { name: String::new(), factor: 1.0, valid: false, error: None }
     }
 }
 
@@ -40,7 +42,7 @@ impl Display {
         }
         let seen = ramp.and_then(|r| ramp_brightness(&r).ok_or_else(|| "the gamma table is a colour profile's".to_owned()));
         match seen {
-            Ok(factor) => (self.factor, self.error) = (factor, None),
+            Ok(factor) => (self.factor, self.valid, self.error) = (factor, true, None),
             Err(e) => self.error = Some(e),
         }
     }
@@ -96,9 +98,9 @@ mod tests {
         let mut d = Display::default();
         d.see("one", Ok(ramp([0.5; 3])));
         d.see("one", Err("refused".into()));
-        assert!((d.factor - 0.5).abs() < 1e-3 && d.error.is_some());
+        assert!((d.factor - 0.5).abs() < 1e-3 && d.error.is_some() && d.valid, "the last one still counts");
         d.see("two", Err("refused".into()));
-        assert_eq!(d.factor, 1.0);
+        assert_eq!((d.factor, d.valid), (1.0, false), "nothing has been read yet");
         d.see("two", Ok(ramp([0.25; 3])));
         assert!((d.factor - 0.25).abs() < 1e-3 && d.error.is_none());
     }

@@ -19,10 +19,11 @@ internal sealed record AmbientEndpoint(string Pipe, string Token, int Pid)
 }
 
 /// bound: made for one light program. When that one is gone, a request is refused in words instead of finding nobody.
-internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false)
+/// instead: AMB-61, answers in place of a light program; nothing is sent.
+internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = false, Func<JsonObject, JsonNode> instead = null)
 {
     const int MaxAnswer = 8 * 1024 * 1024;
-    internal const string NotAnswering = "The light program does not answer.";
+    internal const string NotAnswering = "The light program does not answer.", NotRunning = "The light program is not running.", IsStarting = "The light program is starting.";
     internal static AmbientClient Shared { get; private set; } = new(FindRunning);
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2), ReplyTimeout = TimeSpan.FromSeconds(10);
 
@@ -32,6 +33,10 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// Whether the last request found the light program.
     internal bool Running { get; private set; }
 
+    /// AMB-61: the picture run asks one light program, and shows what is not there now without asking any.
+    internal static void Use(Func<AmbientEndpoint> endpoint) => Shared = new(endpoint);
+    internal static void Pretend(AmbientEndpoint at, Func<JsonObject, JsonNode> instead) => Shared = new(() => at, bound: true, instead);
+
 #if DEBUG
     internal static void UseForVerification(Func<AmbientEndpoint> endpoint) => Shared = new(endpoint ?? FindRunning);
 #endif
@@ -39,18 +44,24 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// The answer's result, or null when the light program is not running. A refusal, or an answer that did not come, throws
     /// InvalidOperationException with words for the user.
     /// only: this light program and no other that may have taken its place meanwhile.
-    internal async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null)
+    internal Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only = null) => AskAsync(request, only, null);
+
+    /// keep: is given the connection when the request was accepted, and closes it.
+    internal Task<JsonNode> AskAsync(JsonObject request, Action<IDisposable> keep) => AskAsync(request, null, keep);
+
+    async Task<JsonNode> AskAsync(JsonObject request, AmbientEndpoint only, Action<IDisposable> keep)
     {
         var at = only ?? await Task.Run(find).ConfigureAwait(false);
         Running = at != null;
         if (at == null) return null;
+        if (instead != null) return instead(request);
         long id = Interlocked.Increment(ref next);
         request["id"] = id;
         request["token"] = at.Token;
-        bool sent = false;
+        bool sent = false, held = false;
+        var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         try
         {
-            using var pipe = new NamedPipeClientStream(".", at.Pipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync((int)ConnectTimeout.TotalMilliseconds).ConfigureAwait(false);
             if (!AdministratorSession.ServerPid(pipe, out uint owner) || owner != at.Pid)
             {
@@ -65,6 +76,7 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
             var answer = JsonNode.Parse(await ReadLineAsync(pipe, wait.Token).ConfigureAwait(false));
             if (answer.Whole("id", -1) != id) throw new IOException("another answer");
             if (!answer.Yes("ok")) throw new InvalidOperationException(answer.Text("error") is { Length: > 0 } why ? Sentence(why) : "The light program refused this.");
+            if (keep != null) { held = true; keep(pipe); }
             return answer.At("result") ?? new JsonObject();
         }
         catch (Exception error) when (error is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or JsonException)
@@ -72,7 +84,11 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
             throw new InvalidOperationException(error is UnauthorizedAccessException ? "Windows does not let Pathweft talk to the light program."
                 : sent ? "The light program did not answer. It is not known whether the change was made." : NotAnswering, error);
         }
-        finally { request.Remove("token"); }
+        finally
+        {
+            if (!held) pipe.Dispose();
+            request.Remove("token");
+        }
     }
 
     static async Task<string> ReadLineAsync(Stream pipe, CancellationToken cancel)
@@ -95,9 +111,15 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// For what was chosen while looking at this light program's state.
     internal static AmbientClient For(AmbientEndpoint at) => at == null ? Shared : new(() => at, bound: true);
 
-    internal async Task<AmbientState> StateAsync()
+    /// The light program there is now, or null.
+    internal Task<AmbientEndpoint> WhoAsync() => Task.Run(find);
+
+    /// effects: AMB-63, also what each light can show by itself, where Pathweft's engine has learnt it.
+    internal async Task<AmbientState> StateAsync(bool effects = false)
     {
-        var (root, at) = await LookAsync(new() { ["command"] = "snapshot" }).ConfigureAwait(false);
+        var look = new JsonObject { ["command"] = "snapshot" };
+        if (effects) look["effects"] = true;
+        var (root, at) = await LookAsync(look).ConfigureAwait(false);
         return root == null ? null : AmbientState.Parse(root) with { At = at };
     }
 
@@ -116,8 +138,6 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         if (device != null) request["device"] = device;
         return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientLevels.Parse(root) : null;
     }
-
-    internal Task FullscreenLevelAsync(int level) => AskAsync(new() { ["command"] = "intensity", ["target"] = "fullscreen", ["value"] = level });
 
     /// level null: the light follows the screen at night.
     internal Task NightLevelAsync(string device, int? level)
@@ -185,21 +205,35 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal Task LetGoAsync(string device) => AskAsync(new() { ["command"] = "hardware", ["action"] = "let_go", ["device"] = device });
 
     /// What a light can show by itself. Asked again and again, it stays open for that; an effect is shown at once.
-    internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null)
+    internal async Task<AmbientEffects> EffectsAsync(string device, JsonObject effect = null, string identity = null)
     {
         var request = new JsonObject { ["command"] = "hardware", ["device"] = device };
         if (effect != null) request["effect"] = effect;
+        if (effect != null && identity != null) request["identity"] = identity;
         return await AskAsync(request).ConfigureAwait(false) is { } root ? AmbientEffects.Parse(root) : throw new InvalidOperationException(NotAnswering);
     }
 
     internal async Task<AmbientFound[]> FindLightsAsync()
         => await AskAsync(new() { ["command"] = "network", ["action"] = "find" }).ConfigureAwait(false) is { } root ? AmbientFound.Parse(root) : throw new InvalidOperationException(NotAnswering);
 
-    internal Task AddLightAsync(string kind, string address, int sections)
+    /// again: the light of the settings that is paired anew, and keeps its place in the light map.
+    internal Task AddLightAsync(string kind, string address, int sections, string again = null)
     {
         var request = new JsonObject { ["command"] = "network", ["action"] = "add", ["kind"] = kind, ["address"] = address };
         if (sections > 0) request["sections"] = sections;
+        if (again != null) request["device"] = again;
         return AskAsync(request);
+    }
+
+    /// A light of the settings that waits to be paired on this PC, at the address it has by now.
+    internal async Task PairLightAsync(string id)
+    {
+        var state = await StateAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(NotAnswering);
+        var light = state.Unpaired.FirstOrDefault(l => l.Id == id).Light ?? throw new InvalidOperationException("This light does not have to be paired any more.");
+        AmbientFound there = null;
+        try { there = (await FindLightsAsync().ConfigureAwait(false)).FirstOrDefault(f => f.Again == id); }
+        catch (InvalidOperationException) { } // it is asked at the address it had; the engine refuses another light there
+        await AddLightAsync(light.Kind, there?.Address ?? light.Address, light.Sections, id).ConfigureAwait(false);
     }
 
     internal Task RemoveLightAsync(string id) => AskAsync(new() { ["command"] = "network", ["action"] = "remove", ["device"] = id });
@@ -209,12 +243,34 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         ["command"] = "awake", ["action"] = "intervals", ["intervals"] = new JsonArray([.. all.Select(i => (JsonNode)new JsonObject { ["label"] = i.Label, ["seconds"] = i.Seconds })]),
     });
 
-    /// The standby effect on the lights; it ends by itself when no page asks any more.
-    internal Task PreviewStandbyAsync(bool on) => AskAsync(new() { ["command"] = on ? "preview_standby" : "stop_test" });
+    /// AMB-28: device null: all lights, for two seconds. AMB-22: not those that Pathweft's own effects have.
+    internal async Task IdentifyAsync(string device)
+    {
+        await AmbientTest.IdentifyAsync(this, device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device }).ConfigureAwait(false);
+    }
 
-    /// AMB-28: device null: all lights, for two seconds.
-    internal Task IdentifyAsync(string device)
-        => AskAsync(device == null ? new() { ["command"] = "identify_all" } : new() { ["command"] = "identify", ["device"] = device });
+    /// AMB-22: a test reaches every light of the map, if only to darken it. The request names those that Pathweft's own effects have.
+    internal async Task PrepareTestAsync(JsonObject request)
+    {
+        if (await StateAsync().ConfigureAwait(false) is not { Own: true } state) return;
+        if (request.Text("command") is "calibrate" or "preview_standby") request["numbered"] = true; // kept by its number, not by the connection
+        string one = request.Text("device");
+        if (one != null && (await AmbientOwner.TakenAsync(state, [one]).ConfigureAwait(false)).Length > 0) throw new InvalidOperationException("Pathweft's own effect has this light.");
+        string[] taken;
+        try { taken = await AmbientOwner.TakenAsync(state, state.Devices.Select(d => d.Id)).ConfigureAwait(false); }
+        catch (InvalidOperationException) { taken = [.. state.Devices.Where(d => d.Vendor != 0 && d.Id != one && !state.Follows(d.Id)).Select(d => d.Id)]; } // not known, so none that it may have
+        request["except"] = new JsonArray([.. taken.Select(id => (JsonNode)id)]);
+    }
+
+    /// Whichever test it is, also another view's.
+    internal Task StopTestAsync()
+    {
+        AmbientTest.EndPresent();
+        return AskAsync(new() { ["command"] = "stop_test" });
+    }
+
+    /// AMB-37: the capture and the lights are looked for anew.
+    internal Task RecoverAsync() => AskAsync(new() { ["command"] = "recover" });
 
     Task SaveAsync(Func<AmbientState, JsonObject> make, bool needed = false) => SaveWithAsync(state => Task.FromResult(make(state)), needed);
 
@@ -265,20 +321,23 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// The record of this process: in the program's folder, a folder beside it (its state folder), or OpenRGB's own settings folder.
     internal static AmbientEndpoint FindRecord(string programFolder, int pid) => FindRecord(programFolder, pid, out _);
 
+    /// Where that record can be.
+    internal static IEnumerable<string> RecordFiles(string programFolder)
+    {
+        const string name = "office-control.json";
+        yield return Path.Combine(programFolder, name);
+        if (Settings.Profile == null) yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenRGB", name);
+        if (Path.GetDirectoryName(programFolder) is not { } beside) yield break;
+        foreach (string folder in Directory.EnumerateDirectories(beside).Take(200)) yield return Path.Combine(folder, name);
+    }
+
     static AmbientEndpoint FindRecord(string programFolder, int pid, out string settings)
     {
         settings = null;
-        IEnumerable<string> Places()
-        {
-            yield return programFolder;
-            if (Settings.Profile == null) yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenRGB");
-            if (Path.GetDirectoryName(programFolder) is not { } beside) yield break;
-            foreach (string folder in Directory.EnumerateDirectories(beside).Take(200)) yield return folder;
-        }
         try
         {
-            foreach (string folder in Places())
-                if (ReadRecord(Path.Combine(folder, "office-control.json"), "OpenRGBOffice-") is { } record && record.Pid == pid) { settings = folder; return record; }
+            foreach (string file in RecordFiles(programFolder))
+                if (ReadRecord(file, "OpenRGBOffice-") is { } record && record.Pid == pid) { settings = Path.GetDirectoryName(file); return record; }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return null;

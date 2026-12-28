@@ -87,13 +87,14 @@ impl Bench {
 }
 
 #[test]
-fn an_effect_can_be_chosen_only_while_the_light_does_not_follow_the_screen() {
+fn an_effect_can_be_chosen_while_following_or_when_switched_off() {
     let mut b = Bench::with("pages-held", true);
-    assert!(b.ask(json!({"command": "hardware", "device": "mouse"})).is_err(), "it follows the screen");
+    // AMB-45: hardware query works while following, through the existing runner
+    b.until("effects queried through followed runner", |b| b.look()["effects"].is_array());
+    assert_eq!(b.heard("mouse start"), 1, "never opened a second time");
     assert!(b.ask(json!({"command": "hardware", "device": "ring"})).is_err());
     b.follow(false);
     b.until("it is let go of", |b| b.heard("mouse release") == 1);
-    assert_eq!(b.look()["effects"], Value::Null);
     assert!(b.choose("breathing").is_err(), "not open yet");
     b.until("it is opened", |b| b.look()["online"] == true);
     let seen = b.look();
@@ -118,7 +119,7 @@ fn an_effect_can_be_chosen_only_while_the_light_does_not_follow_the_screen() {
     b.until("it is back", |b| b.heard("mouse breathing") == 2);
     let saved = b.scratch.store().get(PART).unwrap()["effects"]["mouse"].clone();
     let mut again = Held::new(playing("mouse", true, &b.told), Some(&saved));
-    again.keep_own(Instant::now(), &Log::none());
+    again.keep_own(Instant::now(), Override::None, &mut b.scratch.store(), &Log::none());
     for _ in 0..1000 {
         if b.heard("mouse breathing") == 3 {
             break;
@@ -171,6 +172,15 @@ fn a_light_pathweft_drives_too_is_waited_for() {
     b.follow(false);
     b.until("it is let go of", |b| b.house.lights[2].leaving.is_none() && b.house.lights[2].runner.is_none());
     assert_eq!(grid(&mut b), false);
+    // it can be found all the same: asked for again, white, and given back
+    let (starts, claims) = (b.heard("mouse start"), b.claims.load(SeqCst));
+    b.ask(json!({"command": "identify", "device": "mouse", "except": []})).unwrap();
+    (0..3).for_each(|_| b.step());
+    assert!(b.claims.load(SeqCst) > claims && grid(&mut b) == true && b.heard("mouse start") == starts);
+    b.ask(json!({"command": "keyboard_free"})).unwrap();
+    b.until("it is white", |b| b.heard("mouse 255,255,255") == 1);
+    b.ask(json!({"command": "stop_test"})).unwrap();
+    b.until("it is given back", |b| b.ask(json!({"command": "grid", "columns": 1, "rows": 1})).unwrap()["keyboard"] == false);
 }
 
 /// Lets go only when it may.
@@ -297,6 +307,7 @@ fn network_lights_are_found_added_and_removed() {
     b.until("the strip joins", |b| b.see()["layout"][2]["id"] == "nanoleaf-1");
     let seen = b.see();
     let own = seen["lights"].as_array().unwrap().iter().find(|l| l["id"] == "nanoleaf-1").unwrap();
+    assert_eq!(own["about"], "Nanoleaf light by its network control");
     assert_eq!(own["network"], json!({"kind": "nanoleaf", "address": "192.0.2.8", "model": MAGRGB, "sections": 48}));
     let stored = std::fs::read_to_string(b.scratch.0.join("lights.json")).unwrap();
     assert!(!seen.to_string().contains("secretkey") && !stored.contains("secretkey"));
@@ -321,4 +332,42 @@ fn network_lights_are_found_added_and_removed() {
     assert_eq!(families[0].id, "govee-1");
     // nobody can hand in a light from outside
     assert!(b.from_outside(json!({"command": "join", "light": {}})).is_err());
+}
+
+/// AMB-64: a backup from another PC has no keys in it.
+#[test]
+fn a_strip_of_the_settings_is_paired_in_its_place() {
+    let mut b = Bench::joined("pages-paired-again");
+    let restored = |b: &mut Bench, device: &str| {
+        let mut saved = b.house.store.get(PART).cloned().unwrap_or(json!({}));
+        saved["network"] = json!([{"id": "nanoleaf-1", "kind": "nanoleaf", "address": STRIP.to_string(), "device": device, "model": MAGRGB, "sections": 30}]);
+        saved["effects"] = json!({"nanoleaf-1": {"choice": {"id": "Northern Lights", "speed": 2, "brightness": 50, "colours": [], "leds": [], "direction": "", "random": false}, "v": 2, "sent": "no"}});
+        b.house.store.set(PART, saved).unwrap();
+        b.house.network = Arc::new(Home(Told::default()));
+    };
+    let add = |device: Value| json!({"command": "network", "action": "add", "kind": "nanoleaf", "address": STRIP.to_string(), "sections": 48, "device": device});
+    restored(&mut b, "wall");
+    assert_eq!(b.see()["unpaired"], json!([{"id": "nanoleaf-1", "kind": "nanoleaf", "address": "192.0.2.8", "model": MAGRGB, "sections": 30}]));
+    let found = b.from_outside(json!({"command": "network", "action": "find"})).unwrap()["found"][2].clone();
+    assert_eq!((&found["added"], &found["again"], &found["sections"]), (&json!(false), &json!("nanoleaf-1"), &json!(30)));
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("power button"));
+    assert_eq!(b.see()["unpaired"].as_array().unwrap().len(), 1, "it still waits");
+    assert_eq!(b.from_outside(add(json!("nanoleaf-1"))).unwrap(), json!({"id": "nanoleaf-1"}));
+    let own = &b.house.lights.iter().find(|l| l.family.id == "nanoleaf-1").unwrap().chosen;
+    assert_eq!((&own.json()["id"], own.pending), (&json!("Northern Lights"), true), "what waited to be sent still does, without a new start");
+    b.until("it is there again", |b| b.see()["lights"].as_array().unwrap().iter().any(|l| l["id"] == "nanoleaf-1" && l["online"] == true));
+    assert_eq!(b.see()["unpaired"], json!([]));
+    let stored = b.house.store.get(PART).unwrap()["network"].clone();
+    assert_eq!((stored.as_array().unwrap().len(), &stored[0]["sections"], &stored[0]["device"]), (1, &json!(30), &json!("wall")));
+    assert!(keys::load(&b.scratch.0.join("keys.bin")).unwrap().contains_key("nanoleaf-1"));
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("does not have to"));
+
+    // another strip has the address now: it is not taken for the one that waits, and gets an id of its own
+    let mut b = Bench::joined("pages-paired-other");
+    restored(&mut b, "door");
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).is_err());
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("another light"));
+    assert!(!b.scratch.0.join("keys.bin").exists(), "and no key is kept");
+    assert_eq!(b.from_outside(add(Value::Null)).unwrap(), json!({"id": "nanoleaf-2"}));
+    assert_eq!(b.see()["unpaired"][0]["id"], "nanoleaf-1");
 }

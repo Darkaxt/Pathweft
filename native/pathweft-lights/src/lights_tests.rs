@@ -176,7 +176,7 @@ fn a_strip_that_moved_is_found_by_its_id_and_one_that_is_off_is_absent() {
 }
 
 #[test]
-fn only_plugged_in_lights_that_will_follow_are_listed() {
+fn only_plugged_in_lights_that_will_be_written_to_are_listed() {
     let scratch = crate::store::Scratch::new("lights-present");
     let families = |bus: Arc<Desk>| usb_families(&(bus as Arc<dyn Bus>));
     assert_eq!(present(&families(desk(&[])), &scratch.0), (false, String::new()));
@@ -187,5 +187,12 @@ fn only_plugged_in_lights_that_will_follow_are_listed() {
     scratch.store().set("lights", map).unwrap();
     let some = present(&families(plugged.clone()), &scratch.0);
     assert!(some.0 && some.1.lines().count() == 3 && !some.1.contains(&corsair::VENDOR.to_string()), "{some:?}");
+    // left alone, but with an effect of its own; the shared keyboard counts only when it follows
+    let one = |id: &str| json!({"choice": {"id": id}, "hold": false, "v": 2});
+    let map = json!({"layout": [{"id": "corsair", "enabled": false}, {"id": "qmk", "enabled": false}, {"id": "lenovo", "enabled": false}],
+        "effects": {"corsair": one("wave"), "qmk": one("stored"), "lenovo": one("wave")}});
+    scratch.store().set("lights", map).unwrap();
+    let own = present(&families(plugged.clone()), &scratch.0);
+    assert_eq!(own.1, format!("{} keyboard\n{} mouse\n", corsair::VENDOR, logitech::VENDOR));
     assert_eq!(plugged.opened.load(Ordering::Relaxed), 0, "none is opened");
 }

@@ -364,5 +364,8 @@ internal static class AutomationText
     internal static string OfSteps(AutomationItem item) => string.Join(", then ", item.Steps.Select(s => OfStep(s) + CommandLine(s)));
     internal static string CommandLine(AutomationPart step) => step.Kind == "program.run" ? $" ({step["file"]} {step["arguments"]})".Replace(" )", ")") : "";
 
+    /// For agents: without a value that is private (AMB-63), and as before without a program's command line.
+    internal static string Told(AutomationPart step) => step.Kind == "lights.set" && Ambient.AmbientControl.IsPrivate(step["name"]) ? $"{AutomationLights.LabelOf(step["name"])}: a value that is not told to agents" : OfStep(step);
+
     internal static string OfStep(AutomationPart step) => AutomationSteps.Of(step.Kind)?.Text(step) ?? $"Unknown step ({step.Kind})";
 }

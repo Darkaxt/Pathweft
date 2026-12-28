@@ -16,7 +16,7 @@ static class StorageLocation
     internal sealed record Result(bool Success, string Message);
     internal static string Blocker(MainWindow window) => Settings.Profile != null || Settings.Portable != null
         ? "Portable and test copies keep their data beside the application."
-        : window.UpdateInstallationBlocker ?? (ArchiveContent.Retained().Any() ? "Close and release archive working copies before moving their location." : null);
+        : window.UpdateInstallationBlocker ?? window.LightsBlocker ?? (ArchiveContent.Retained().Any() ? "Close and release archive working copies before moving their location." : null);
 
     static void WriteResult(string folder,Result result)=>Settings.WriteAllLines(Path.Combine(folder,"storage-result.json"),[JsonSerializer.Serialize(result)]);
 

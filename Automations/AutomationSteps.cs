@@ -28,7 +28,7 @@ internal static class AutomationSteps
 
     internal static AutomationStepKind Of(string id) => Kinds.FirstOrDefault(k => k.Id == id);
 
-    static AutomationStepKind[] BuildKinds() => [.. LaptopKinds(), .. SwitchKinds(), .. DisplayKinds(), .. SoundAndNetworkKinds(), .. OtherKinds()];
+    static AutomationStepKind[] BuildKinds() => [.. LaptopKinds(), .. SwitchKinds(), .. DisplayKinds(), .. SoundAndNetworkKinds(), .. AutomationLights.Kinds(), .. OtherKinds()];
 
     static AutomationStepKind[] LaptopKinds() =>
     [

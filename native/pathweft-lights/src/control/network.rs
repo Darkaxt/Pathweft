@@ -4,9 +4,11 @@ use super::{Answer, Ask, Desk, Held, House, PART};
 use crate::{
     config::refused,
     devices::{
+        effect::Effect,
         govee::{self, Found},
         nanoleaf::{Api, API_PORT, MAGRGB},
     },
+    engine::Engine,
     keys::{self, Key, Keys},
     lights::{network_family, Family},
     net::{self, Http, Strip},
@@ -58,6 +60,8 @@ impl Network for Real {
 pub(super) struct Join {
     light: Value,
     key: Option<Key>,
+    /// The light of the settings this has to be.
+    again: Option<String>,
 }
 
 /// Returns what is wrong with one of them; the others are used.
@@ -83,17 +87,28 @@ fn same(a: &Value, kind: &str, address: &str, device: &str, model: &str) -> bool
     a["kind"] == kind && (a["address"] == address || !device.is_empty() && a["device"] == device || by_model)
 }
 
-fn find(network: &dyn Network, known: &[Value]) -> io::Result<Value> {
+/// Whether a light that was met is this one of the settings, whose key is not on this PC. Its own name counts before its address.
+fn is_again(waits: &Value, light: &Value) -> bool {
+    let text = |of: &Value, key: &str| of[key].as_str().unwrap_or_default().to_owned();
+    let (one, other) = (text(waits, "device"), text(light, "device"));
+    let same = if one.is_empty() || other.is_empty() { waits["address"] == light["address"] } else { one == other };
+    waits["kind"] == light["kind"] && same
+}
+
+/// `waits`: the lights of the settings that have to be paired on this PC.
+fn find(network: &dyn Network, known: &[Value], waits: &[Value]) -> io::Result<Value> {
     let (govee, strips) = std::thread::scope(|s| {
         let other = s.spawn(|| network.strips(None));
         (network.govee(None), other.join().unwrap_or_else(|_| Err(io::ErrorKind::Other.into())))
     });
     let entry = |kind: &str, address: IpAddr, device: &str, model: &str, usable: bool| {
         let address = address.to_string();
-        json!({
-            "kind": kind, "address": address, "device": device, "model": model, "usable": usable,
-            "added": known.iter().any(|k| same(k, kind, &address, device, model)),
-        })
+        let mut light = json!({"kind": kind, "address": address, "device": device, "model": model, "usable": usable});
+        match waits.iter().find(|w| is_again(w, &light)) {
+            Some(again) => (light["again"], light["sections"], light["added"]) = (again["id"].clone(), again["sections"].clone(), json!(false)),
+            None => light["added"] = json!(known.iter().any(|k| same(k, kind, &address, device, model))),
+        }
+        light
     };
     // one way of asking may be closed by another program; only both together mean that nothing can be said
     if let (Err(e), Err(_)) = (&govee, &strips) {
@@ -115,7 +130,7 @@ fn meet(network: &dyn Network, kind: &str, address: IpAddr, sections: Option<u64
             if govee::leds(&found.model).is_none() {
                 return Err(refused(format!("the order of the lights of a {} is not known", found.model)));
             }
-            Ok(Join { light: json!({"kind": kind, "address": address.to_string(), "device": found.id, "model": found.model}), key: None })
+            Ok(Join { light: json!({"kind": kind, "address": address.to_string(), "device": found.id, "model": found.model}), key: None, again: None })
         }
         ("nanoleaf", _) => {
             let sections = sections.filter(|n| SECTIONS.contains(n)).ok_or_else(|| refused("a strip has 1 to 255 sections"))?;
@@ -129,32 +144,50 @@ fn meet(network: &dyn Network, kind: &str, address: IpAddr, sections: Option<u64
             }
             let device = network.strips(Some(address)).unwrap_or_default().into_iter().find(|s| s.address == address).map(|s| s.id);
             let light = json!({"kind": kind, "address": address.to_string(), "device": device.unwrap_or_default(), "model": model, "sections": sections});
-            Ok(Join { light, key: Some(key) })
+            Ok(Join { light, key: Some(key), again: None })
         }
         _ => Err(refused("a network light of this kind is not known")),
     }
 }
 
 impl House {
-    fn saved_network(&self) -> Vec<Value> {
+    pub(super) fn saved_network(&self) -> Vec<Value> {
         self.store.get(PART).and_then(|l| l["network"].as_array()).cloned().unwrap_or_default()
     }
 
-    /// `find`, `add` (kind, address, sections) and `remove` (device; `id` is the number of the request). The first two wait for the network on the asker's thread.
+    /// AMB-64: those of the settings that this PC cannot reach, as after a backup from another PC, which has no keys in it.
+    fn waiting(&self) -> Vec<Value> {
+        let mut all = self.saved_network();
+        all.retain(|k| !self.lights.iter().any(|l| l.family.id == k["id"]));
+        all
+    }
+
+    /// The same for a page.
+    pub(super) fn unpaired(&self) -> Vec<Value> {
+        let one = |k: &Value| json!({"id": k["id"], "kind": k["kind"], "address": k["address"], "model": k["model"], "sections": k["sections"]});
+        self.waiting().iter().map(one).collect()
+    }
+
+    /// `find`, `add` (kind, address, sections; `device`: the light of the settings that is paired again) and `remove` (device; `id` is
+    /// the number of the request). The first two wait for the network on the asker's thread.
     pub(super) fn network(&mut self, request: &Value) -> io::Result<Answer> {
-        let (network, known) = (self.network.clone(), self.saved_network());
+        let (network, known, waits) = (self.network.clone(), self.saved_network(), self.waiting());
         match request["action"].as_str().unwrap_or_default() {
-            "find" => Ok(Answer::Work(Box::new(move || find(network.as_ref(), &known)))),
+            "find" => Ok(Answer::Work(Box::new(move || find(network.as_ref(), &known, &waits)))),
             "add" => {
                 let kind = request["kind"].as_str().unwrap_or_default().to_owned();
                 let address: IpAddr =
                     request["address"].as_str().and_then(|a| a.trim().parse().ok()).ok_or_else(|| refused("an address is four numbers, as 192.168.1.20"))?;
                 let sections = request["sections"].as_u64();
-                if known.iter().any(|k| same(k, &kind, &address.to_string(), "", "")) {
+                let again = request["device"].as_str().map(str::to_owned);
+                if again.as_ref().is_some_and(|id| !waits.iter().any(|w| w["id"] == **id)) {
+                    return Err(refused("this light does not have to be paired"));
+                }
+                if known.iter().any(|k| !waits.contains(k) && same(k, &kind, &address.to_string(), "", "")) {
                     return Err(refused("this light is there already"));
                 }
                 let desk: Desk = self.desk.clone();
-                Ok(Answer::Work(Box::new(move || desk.join(meet(network.as_ref(), &kind, address, sections)?))))
+                Ok(Answer::Work(Box::new(move || desk.join(Join { again, ..meet(network.as_ref(), &kind, address, sections)? }))))
             }
             "remove" => {
                 let id = request["device"].as_str().filter(|id| known.iter().any(|k| k["id"] == **id)).ok_or_else(|| refused("this light is not known"))?;
@@ -164,17 +197,32 @@ impl House {
         }
     }
 
-    pub(super) fn join(&mut self, Join { mut light, key }: Join) -> io::Result<Value> {
+    /// One that waits to be paired keeps its id, and with it its place in the light map, its levels and its effect.
+    pub(super) fn join(&mut self, Join { mut light, key, again }: Join) -> io::Result<Value> {
         let (mut all, text) = (self.saved_network(), |of: &Value, key: &str| of[key].as_str().unwrap_or_default().to_owned());
         let kind = text(&light, "kind");
-        if all.iter().any(|k| same(k, &kind, &text(&light, "address"), &text(&light, "device"), &text(&light, "model"))) {
+        let waits = self.waiting();
+        let place = all.iter().position(|k| waits.contains(k) && is_again(k, &light));
+        if again.is_some_and(|id| place.is_none_or(|at| all[at]["id"] != id)) {
+            return Err(refused("another light answers at this address than the one that was added"));
+        }
+        if all.iter().any(|k| !waits.contains(k) && same(k, &kind, &text(&light, "address"), &text(&light, "device"), &text(&light, "model"))) {
             return Err(refused("this light is there already"));
         }
-        if all.len() >= MOST {
+        if place.is_none() && all.len() >= MOST {
             return Err(refused("there is no room for another network light"));
         }
-        let taken = |id: &str| self.lights.iter().any(|l| l.family.id == id) || self.gone.iter().any(|(gone, _)| gone == id);
-        let id = (1..).map(|n| format!("{kind}-{n}")).find(|id| !taken(id)).unwrap_or_default();
+        let taken = |id: &str| all.iter().any(|k| k["id"] == id) || self.lights.iter().any(|l| l.family.id == id) || self.gone.iter().any(|(gone, _)| gone == id);
+        let id = match place {
+            Some(at) => text(&all[at], "id"),
+            None => (1..).map(|n| format!("{kind}-{n}")).find(|id| !taken(id)).unwrap_or_default(),
+        };
+        if let Some(before) = place.map(|at| &all[at]) {
+            light["sections"] = before["sections"].clone(); // the light map is made for these
+            if text(&light, "device").is_empty() {
+                light["device"] = before["device"].clone();
+            }
+        }
         light["id"] = json!(id);
         let path = self.folder.join("keys.bin");
         let mut keys = keys::load(&path)?;
@@ -186,14 +234,22 @@ impl House {
         if paired {
             keys::save(&path, &keys)?;
         }
-        all.push(light);
+        match place {
+            Some(at) => all[at] = light,
+            None => all.push(light),
+        }
         if let Err(e) = self.store_network(all) {
             if keys.remove(&id).is_some() {
                 let _ = keys::save(&path, &keys);
             }
             return Err(e);
         }
-        self.lights.push(Held::new(family, None));
+        // what was chosen for it before, as at a start
+        let saved = self.store.get(PART).filter(|_| place.is_some()).and_then(|s| s["effects"].get(&id));
+        self.lights.push(Held::new(family, saved));
+        if self.waiting().is_empty() {
+            self.error = None; // it said that one has to be paired
+        }
         Ok(json!({"id": id}))
     }
 
@@ -227,7 +283,11 @@ impl House {
         if let Some(all) = saved.get_mut("effects").and_then(Value::as_object_mut) {
             all.remove(id);
         }
+        if let Some(all) = saved.get_mut("plans").and_then(Value::as_object_mut) {
+            all.remove(id);
+        }
         self.store.set(PART, saved)?;
+        self.saved_plans.remove(id);
         self.settings = settings;
         self.map.retain(|e| e["id"] != id);
         self.revision += 1;
@@ -247,22 +307,40 @@ impl House {
         Ok(json!({"accepted": true}))
     }
 
-    /// What a page shows of the lights beyond the light map.
-    pub(super) fn lights_json(&self) -> Vec<Value> {
+    /// What a page shows of the lights beyond the light map. `effects`: AMB-63, also what each can show by itself, where it was open once.
+    pub(super) fn lights_json(&self, engine: &Engine, effects: bool) -> Vec<Value> {
         let network = self.saved_network();
         let one = |light: &Held| {
             let id = &light.family.id;
+            let follows = crate::map::find(&self.map, id).map(|e| e["enabled"] != false);
             let own = network.iter().find(|n| n["id"] == **id);
+            let online = light.is_online();
+            let leds = light.open_leds().unwrap_or_else(|| crate::map::find(&self.map, id).map_or(0, crate::map::count));
             json!({
                 "id": id,
+                "identity": light.identity(),
                 "vendor": light.family.usb.map(|u| u.0),
                 "kind": light.family.usb.map_or("network", |u| u.1),
                 "shared": light.family.shared,
                 "effects": light.family.effects,
+                "kinds": light.effects.as_ref().filter(|_| effects).map(|all| all.iter().map(Effect::json).collect::<Vec<_>>()),
                 "effect": light.chosen.json(),
-                "held": light.is_held(crate::map::find(&self.map, id).map(|e| e["enabled"] != false)),
-                "online": if light.runner.is_some() { light.state.online } else { light.there },
-                "error": light.state.fault.clone().or_else(|| light.chosen.fault()),
+                "held": light.is_held(follows),
+                "online": online,
+                "dark": engine.is_dark_for(id),
+                "leds": leds,
+                "info": light.info.json(),
+                "about": match (light.family.usb, own.and_then(|n| n["kind"].as_str())) {
+                    (Some((crate::devices::logitech::VENDOR, _)), _) => "Logitech HID++ 2.0",
+                    (Some((crate::devices::corsair::VENDOR, _)), _) => "Corsair RGB peripheral",
+                    (Some(_), _) if light.family.shared => "The laptop's own light controller",
+                    (Some(_), _) => "Keyboard with a direct light mode in its firmware",
+                    (None, Some("govee")) => "Govee light by its LAN control",
+                    (None, Some("nanoleaf")) => "Nanoleaf light by its network control",
+                    _ => "",
+                },
+                "can_identify": online,
+                "error": light.state.fault.clone().or_else(|| light.chosen.fault().filter(|_| follows == Some(false))),
                 "network": own.map(|n| json!({"kind": n["kind"], "address": n["address"], "model": n["model"], "sections": n["sections"]})),
             })
         };

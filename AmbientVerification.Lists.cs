@@ -27,11 +27,14 @@ public partial class MainWindow
             await Page.RefreshAsync();
             await Window.Dispatcher.InvokeAsync(Window.UpdateLayout, DispatcherPriority.ApplicationIdle);
         }
-        internal async Task Click(string key) { AmbientClick(Get<Button>(key)); await Settled(); }
-        internal async Task Tick(string key) { AmbientTick(Get<CheckBox>(key)); await Settled(); }
-        internal async Task Slide(string key, double to) { Get<Slider>(key).Value = to; await Settled(); }
-        internal async Task Choose(string key, string id) { var box = Get<ComboBox>(key); box.SelectedItem = box.Items.OfType<AmbientSettings.Choice>().First(c => c.Id == id); await Settled(); }
-        internal async Task FromMenu(string key, string item) { AmbientItem(Get<Button>(key).ContextMenu, item).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await Settled(); }
+        /// With Save, when what was done is a draft.
+        internal async Task Kept() { await AmbientSaved(Page); await Settled(); }
+        internal async Task Click(string key) { AmbientClick(Get<Button>(key)); await Kept(); }
+        internal async Task Tick(string key) { AmbientTick(Get<CheckBox>(key)); await Kept(); }
+        internal async Task Slide(string key, double to) { Get<Slider>(key).Value = to; await Kept(); }
+        internal void Pick(string key, string id) { var box = Get<ComboBox>(key); box.SelectedItem = box.Items.OfType<AmbientSettings.Choice>().First(c => c.Id == id); }
+        internal async Task Choose(string key, string id) { Pick(key, id); await Kept(); }
+        internal async Task FromMenu(string key, string item) { AmbientItem(Get<Button>(key).ContextMenu, item).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await Kept(); }
         internal JsonNode Out => Fake.Read(s => s["settings"]);
         internal JsonNode Warm => Fake.Read(s => s["screen"]["settings"]);
         internal bool Says(string words) => Page.NotesForVerification.Any(n => n.Contains(words, StringComparison.OrdinalIgnoreCase));
@@ -39,6 +42,7 @@ public partial class MainWindow
 
     async Task VerifyAmbientLists(Action<bool, string> check)
     {
+        AmbientDrafts.RenewForVerification();
         SettingsWindow.ResetLightsCacheForVerification();
         using var fake = new FakeLightProgram();
         AmbientClient.UseForVerification(() => fake.Endpoint);
@@ -53,10 +57,29 @@ public partial class MainWindow
             await AmbientUntil(() => rows.Page is { IsVisible: true, State: not null });
             await rows.Settled();
             string[] added = ["ready", "blur", "min_luminance", "smoothing_mode", "scene_cut", "program_add", "left_add", "ToggleHotKey", "span_add", "lead", "gentle", "IsGammaPollingEnabled", "find", "add_light"];
-            var early = added.Where(rows.Shown).ToArray();
-            check(early.Length == 0 && rows.Shown("smoothing"), "AMB-29 with the OpenRGB light program nothing is offered that it does not have: " + string.Join(", ", early));
+            string[] ownOnly = ["span_add", "find", "add_light"];
+            var early = added.Where(k => rows.Shown(k) == ownOnly.Contains(k)).ToArray();
+            check(early.Length == 0 && rows.Shown("smoothing"), "AMB-36 with the OpenRGB light program everything is offered but the lights on the network and the times to choose from, which it does not have: " + string.Join(", ", early));
+            async Task<bool> Found(string words)
+            {
+                settings.SettingsSearchBox.Text = words;
+                await Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle); await Task.Delay(300);
+                return settings.SearchResultsForVerification.Any(h => h.Page == SettingsWindow.SettingsPage.Lights);
+            }
+            check(await Found("Shortcuts for the warm screen") && !await Found("Lights on the network") && !await Found("Times to choose from"), "AMB-36 Settings search finds what is there and nothing that is not");
+            settings.SettingsSearchBox.Text = "";
+            string stored = rows.Warm.At("ToggleHotKey").ToJsonString();
+            rows.Page.SetShortcut("ToggleHotKey", "Win+Shift+F2"); await rows.Kept();
+            bool meta = rows.Warm.Text("ToggleHotKey") == "Meta+Shift+F2" && rows.Get<TextBox>("ToggleHotKey").Text == "Shift+Win+F2" || rows.Get<TextBox>("ToggleHotKey").Text == "Win+Shift+F2";
+            rows.Page.SetShortcut("ToggleHotKey", ""); await rows.Kept();
+            check(meta && rows.Warm.Text("ToggleHotKey") == "", "AMB-36 a shortcut is written as the OpenRGB light program reads it");
+            fake.Change(s => { s["screen"]["settings"]["ToggleHotKey"] = JsonNode.Parse(stored); s["screen"]["hotkey_error"] = "ToggleHotKey is used by another program"; });
+            await rows.Settled();
+            check(rows.Page.ControlForVerification<TextBlock>("shortcut_error") is { IsVisible: true, Text: var why } && why.Contains("used by another program") && !why.Contains("ToggleHotKey"), "AMB-42 a shortcut that Windows does not give is named in words");
+            fake.Change(s => s["screen"]["hotkey_error"] = "");
             fake.MakeOwn();
             await rows.Settled(); await rows.Settled();
+            check(!AmbientDrafts.Shared.Changed, "AMB-52 what the light program has is no draft");
             var missing = added.Where(k => !rows.Shown(k)).ToArray();
             check(missing.Length == 0, "AMB-29 Pathweft's own engine has them all: missing " + string.Join(", ", missing));
             check(rows.Says("set Desk mouse too"), "AMB-22 a light that both sides set is named: " + string.Join("; ", rows.Page.NotesForVerification));
@@ -69,6 +92,7 @@ public partial class MainWindow
             await VerifyAmbientWarmDetails(rows, check);
             await VerifyAmbientSpans(rows, check);
             await VerifyAmbientNetwork(rows, check);
+            await VerifyAmbientOwnSettings(rows, check);
 
             foreach (string words in new[] { "Shortcuts for the warm screen", "Lights on the network", "Levels in fullscreen programs", "Times to choose from", "Ready-made values" })
             {
@@ -78,7 +102,32 @@ public partial class MainWindow
             }
             settings.SettingsSearchBox.Text = "";
         }
-        finally { AmbientOwner.LampsForVerification = null; settings.Close(); }
+        finally { AmbientOwner.LampsForVerification = null; settings.Close(); AmbientDrafts.RenewForVerification(); }
+    }
+
+    /// AMB-51, AMB-53, AMB-54, AMB-56: what Pathweft itself keeps, and where the light program keeps its files.
+    static async Task VerifyAmbientOwnSettings(AmbientRows rows, Action<bool, string> check)
+    {
+        static bool[] Kept() { var now = ThermalsSettings.Read(); return [now.LightsLevels, now.LightsTray, now.LightsWindow]; }
+        string[] keys = [ThermalsSettings.LightsLevelsKey, ThermalsSettings.LightsTrayKey, ThermalsSettings.LightsWindowKey];
+        try
+        {
+            bool off = Kept().All(k => !k) && keys.All(k => rows.Get<CheckBox>(k) is { IsVisible: true, IsChecked: false });
+            rows.Fake.Take();
+            var on = new List<string>();
+            foreach (string key in keys) { await rows.Tick(key); on.Add(string.Concat(Kept().Select(k => k ? "1" : "0"))); }
+            check(off && on.SequenceEqual(["100", "110", "111"]) && rows.Fake.Take().Length == 0, "AMB-54 the three choices for the notification area and the window are off at first, each by itself, and are Pathweft's own: " + string.Join(" ", on));
+        }
+        finally { foreach (string key in keys) ThermalsSettings.Set(key, false); }
+        var opened = new List<string>();
+        AmbientPlace.OpenForVerification = opened.Add;
+        try
+        {
+            await AmbientUntil(() => rows.Get<TextBlock>("folder_path").Text == AmbientEngine.Folder);
+            await rows.Click("folder"); await rows.Click("folder_log");
+            check(rows.Get<TextBlock>("folder_path").Text == AmbientEngine.Folder && opened.SequenceEqual([AmbientEngine.Folder, System.IO.Path.Combine(AmbientEngine.Folder, "logs")]), "AMB-56 the folder of the settings and that of the logs are named and opened");
+        }
+        finally { AmbientPlace.OpenForVerification = null; }
     }
 
     static async Task VerifyAmbientSampling(AmbientRows rows, Action<bool, string> check)
@@ -90,28 +139,38 @@ public partial class MainWindow
         bool pushed = rows.Out.Number("adaptive_min") == 25 && rows.Out.Number("adaptive_max") == 25;
         await rows.Slide("adaptive_max", 10);
         check(none && band && pushed && rows.Out.Number("adaptive_min") == 10 && rows.Out.Number("adaptive_max") == 10, "AMB-29 a band has its depth only where it is used, and its two ends never cross");
+        await rows.Slide("depth", 22); await rows.Choose("strategy", "fixed");
+        AmbientLeave(rows.Get<TextBox>("depth.value"), "0.3"); await rows.Kept();
+        bool typed = rows.Out.Number("depth") == 0.3;
+        AmbientLeave(rows.Get<TextBox>("depth.value"), "900"); await rows.Kept();
+        check(typed && rows.Out.Number("depth") == 50, "AMB-38 a value can be typed, down to a tenth, and stays in its range");
+        await rows.Choose("strategy", "adaptive");
         await rows.Slide("blur", 2.5); await rows.Slide("min_luminance", 20); await rows.Slide("scene_cut", 100);
-        check(rows.Out.Number("blur") == 2.5 && rows.Out.Number("min_luminance") == 51 && rows.Out.Number("scene_cut") == 100, "AMB-29 blur, the darkest level and the step for a sudden change are written");
+        check(rows.Out.Number("blur") == 2.5 && rows.Out.Number("min_luminance") == 20 && rows.Out.Number("scene_cut") == 100, "AMB-29 blur, the darkest level and the step for a sudden change are written");
         bool time = rows.Shown("smoothing") && !rows.Shown("ema_alpha");
         await rows.Choose("smoothing_mode", "ema"); await rows.Slide("ema_alpha", 40);
         check(time && !rows.Shown("smoothing") && rows.Out.Number("ema_alpha") == 0.4 && rows.Out.Text("smoothing_mode") == "ema", "AMB-29 each way of smoothing has its own value");
 
-        bool hidden = !rows.Shown("standby_brightness") && !rows.Shown("standby_preview");
-        await rows.Choose("standby", "rotate"); await rows.Slide("standby_brightness", 30); await rows.Slide("effect_center_x", 25); await rows.Slide("effect_center_y", 75);
+        bool hidden = !rows.Shown("standby_brightness") && rows.Shown("effect_center_x") && rows.Get<Button>("standby_preview") is { IsVisible: true, IsEnabled: true };
+        rows.Pick("standby", "rotate"); await rows.Settled();
+        hidden &= !rows.Get<Button>("standby_preview").IsEnabled;
+        await rows.Kept(); await rows.Slide("standby_brightness", 30); await rows.Slide("effect_center_x", 25); await rows.Slide("effect_center_y", 75);
         bool written = rows.Out.Number("standby_brightness") == 0.3 && rows.Out.Number("effect_center_x") == 0.25 && rows.Out.Number("effect_center_y") == 0.75;
         await rows.Click("standby_preview");
         bool shows = rows.Fake.Read(s => s).Text("test_mode") == "standby" && rows.Get<Button>("standby_preview").Content as string == "Stop showing it";
         await rows.Click("standby_preview");
-        check(hidden && written && shows && rows.Fake.Read(s => s).Text("test_mode") == "none", "AMB-29 an effect that moves has its values, and can be shown on the lights and stopped");
+        check(hidden && written && shows && rows.Fake.Read(s => s).Text("test_mode") == "none", "AMB-29 AMB-58 an effect that moves has its brightness, its middle can always be set, and it can be shown on the lights once it is saved, and stopped");
 
         var before = (JsonObject)rows.Out;
-        await rows.FromMenu("ready", "Cinema");
-        var (now, wanted) = ((JsonObject)rows.Out, AmbientSettings.ReadyMadeForVerification("Cinema"));
+        AmbientItem(rows.Get<Button>("ready").ContextMenu, "Cinema").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await rows.Settled();
+        check(JsonNode.DeepEquals(before, rows.Out) && rows.Get<Slider>("blur").Value == 2, "AMB-52 ready-made values are a draft too");
+        await rows.Kept();
+        var (now, wanted) = ((JsonObject)rows.Out, AmbientSettings.ReadyMadeValues("Cinema"));
         bool same = wanted.All(p => p.Value.ToJsonString() == now[p.Key]?.ToJsonString());
         bool rest = before.Where(p => !wanted.ContainsKey(p.Key)).All(p => JsonNode.DeepEquals(p.Value, now[p.Key]));
         check(same && rest && now.Text("strategy") == "adaptive" && now.Number("blur") == 2 && now.At("fullscreen_profiles").At("player.exe") != null, "AMB-29 ready-made values replace colours and smoothing, and nothing else");
         await rows.FromMenu("ready", "Standard");
-        check(rows.Out.Text("strategy") == "mapped" && rows.Out.Number("blur") == 0, "AMB-29 the standard values lead back");
+        check(rows.Out.Text("strategy") == "mapped" && rows.Out.Number("blur") == 0 && rows.Out.Number("fullscreen_intensity") == 50 && rows.Fake.Read(s => s["intensity"]).Number("fullscreen") == 50, "AMB-29 the standard values lead back");
     }
 
     static async Task VerifyAmbientPrograms(AmbientRows rows, Action<bool, string> check)
@@ -119,9 +178,10 @@ public partial class MainWindow
         JsonNode Levels(string program) => rows.Out.At("fullscreen_profiles").At(program);
         bool read = rows.Get<ComboBox>("program").SelectedItem as string == "player.exe" && rows.Get<CheckBox>("program:use:l1").IsChecked == true && rows.Get<Slider>("program:level:l1").Value == 40 && !rows.Shown("program:level:l3");
         await rows.Slide("program:level:l1", 55); await rows.Tick("program:use:l3");
-        bool changed = Levels("player.exe").Number("l1") == 55 && Levels("player.exe").Number("l3") == 60 && rows.Shown("program:level:l3");
+        double common = rows.Fake.Read(s => s["intensity"]).Number("fullscreen") ?? -1; // a level of its own begins with it
+        bool changed = Levels("player.exe").Number("l1") == 55 && Levels("player.exe").Number("l3") == common && rows.Shown("program:level:l3");
         await rows.Tick("program:use:l1");
-        check(read && changed && Levels("player.exe").At("l1") == null, "AMB-29 a program has a level for each light, or the common one");
+        check(read && changed && Levels("player.exe").At("l1") == null, "AMB-29 a program has a level for each light, or the common one: " + $"{read} {changed} {Levels("player.exe")?.ToJsonString()}, common {common}");
         rows.Page.AskTextForVerification = _ => "\"C:\\Games\\Big Game.EXE\"";
         await rows.Click("program_add");
         bool more = Levels("big game.exe") is JsonObject { Count: 0 } && rows.Get<ComboBox>("program").SelectedItem as string == "big game.exe";
@@ -143,22 +203,46 @@ public partial class MainWindow
         rows.Page.AskProgramForVerification = () => "c:/games/OTHER.exe"; await rows.Click("left_add");
         bool once = Left() == 2;
         await rows.Click("left:C:/Films/player.exe");
-        bool removed = Left() == 1 && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "c:/games/OTHER.exe";
+        bool removed = Left() == 1 && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "c:\\games\\OTHER.exe";
         await rows.Tick("IsApplicationWhitelistEnabled");
-        check(once && removed && !rows.Shown("left_add"), "AMB-29 programs the warm screen pauses for are listed once, removed, and hidden while the switch is off");
+        check(once && removed && rows.Shown("left_add") && !rows.Warm.Yes("IsApplicationWhitelistEnabled"), "AMB-29 AMB-57 programs the warm screen pauses for are listed once and removed, and can be set while the switch is off");
+        string offered = null;
+        rows.Page.AskTextForVerification = said => { offered = said; return "\"D:/A/one.exe\"\nD:\\A\\two.exe\n\nd:\\a\\ONE.exe"; }; await rows.Click("left_type");
+        bool pasted = Left() == 2 && offered.EndsWith("\nc:\\games\\OTHER.exe", StringComparison.Ordinal) && rows.Warm.At("WhitelistedApplications")[0].Text("ExecutableFilePath") == "D:\\A\\one.exe";
+        rows.Page.AskTextForVerification = _ => "D:\\A\\three.exe\nfour.exe"; await rows.Click("left_type");
+        check(pasted && Left() == 2 && rows.Says("four.exe\u201D is not the whole path"), "AMB-57 the paths can be changed as text, several at once, and are kept as Windows writes them; with a wrong one among them nothing is changed, and it is named: " + offered);
+        rows.Page.AskTextForVerification = null;
         await rows.Slide("lead", 50); await rows.Slide("gentle", 10); await rows.Tick("IsGammaPollingEnabled"); await rows.Tick("IsDefaultToDayConfigurationEnabled");
         check(rows.Warm.Number("ConfigurationTransitionOffset") == 0.5 && rows.Warm.Text("ConfigurationSmoothingMaxDuration") == "00:00:10" && rows.Warm.Yes("IsGammaPollingEnabled") && rows.Warm.Yes("IsDefaultToDayConfigurationEnabled"), "AMB-29 the details of the warm screen are written");
 
+        rows.Fake.Change(s => { s["screen"]["settings"]["DecreaseBrightnessOffsetHotKey"] = new JsonObject { ["Key"] = "Pause", ["Modifiers"] = 2 }; s["screen"]["imported"] = true; });
+        await rows.Settled();
+        var odd = rows.Get<TextBox>("DecreaseBrightnessOffsetHotKey");
+        bool kept = odd.Text == "Not usable" && odd.ToolTip is string tip && tip.Contains("kept until") && rows.Shown("imported");
+        rows.Page.SetShortcut("DecreaseBrightnessOffsetHotKey", ""); await rows.Kept();
+        check(kept && odd.Text == "" && rows.Warm.At("DecreaseBrightnessOffsetHotKey") == null, "AMB-51 a stored shortcut with an unknown key is said and can be cleared, and so is where the settings came from");
+        check(AmbientShortcut.Text(new JsonObject { ["Key"] = "KeyB", ["Modifiers"] = "Control, Shift" }) == "Ctrl+Shift+B" && AmbientShortcut.Text(new JsonObject { ["Key"] = "F13" }) == "F13" && AmbientShortcut.Text(new JsonObject { ["Key"] = "ArrowUp", ["Modifiers"] = 1 }) == "Alt+Up"
+            && !AmbientShortcut.IsUnread(new JsonObject { ["Key"] = 0 }) && !AmbientShortcut.IsUnread(null) && AmbientShortcut.IsUnread(new JsonObject { ["Key"] = 5 }), "AMB-51 LightBulb's shortcuts are read with names as with numbers");
+
+        async Task Steps(string key, bool more) { AmbientSteps.ArrowsForVerification(rows.Get<TextBox>(key))[more ? 0 : 1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await rows.Kept(); }
+        rows.Get<TextBox>("ManualSunriseTime").CaretIndex = 5; await Steps("ManualSunriseTime", true);
+        bool minute = rows.Warm.Text("ManualSunriseTime") == "07:21:00";
+        rows.Get<TextBox>("ManualSunriseTime").CaretIndex = 0; await Steps("ManualSunriseTime", false);
+        await Steps("Latitude", true);
+        check(minute && rows.Warm.Text("ManualSunriseTime") == "06:21:00" && rows.Warm.At("Location").Number("Latitude") == 0.01, "AMB-55 the times and the place have arrows too: " + rows.Warm.Text("ManualSunriseTime"));
+
         string Key(string key) => rows.Get<TextBox>(key).Text;
         bool older = Key("ToggleHotKey") == "Ctrl+Alt+A" && Key("FocusWindowHotKey") == "";
-        rows.Page.SetShortcut("FocusWindowHotKey", "Ctrl+Alt+L"); await rows.Settled();
+        rows.Page.SetShortcut("FocusWindowHotKey", "Ctrl+Alt+L"); await rows.Kept();
         bool set = Key("FocusWindowHotKey") == "Ctrl+Alt+L" && rows.Warm.Text("FocusWindowHotKey") == "Ctrl+Alt+L";
         rows.Page.SetShortcut("IncreaseTemperatureOffsetHotKey", "Ctrl+Alt+L");
         bool taken = rows.Says("Show the Lights page"); await rows.Settled();
-        rows.Page.SetShortcut("ToggleHotKey", ""); await rows.Settled();
+        rows.Page.SetShortcut("ToggleHotKey", ""); await rows.Kept();
         check(older && set && taken && rows.Warm.Text("IncreaseTemperatureOffsetHotKey") == null && Key("ToggleHotKey") == "" && rows.Warm.At("ToggleHotKey") == null, "AMB-29 shortcuts are shown in words, set, cleared, and not given twice");
-        check(AmbientShortcut.Text(ModifierKeys.Control | ModifierKeys.Shift, 'K') == "Ctrl+Shift+K" && AmbientShortcut.Text(ModifierKeys.Windows, 0x70) == "Win+F1" && AmbientShortcut.Text(ModifierKeys.None, 0x70) == null
-            && AmbientShortcut.Text(ModifierKeys.Shift, 'K') == null && AmbientShortcut.Text(ModifierKeys.Control, 0x11) == null, "AMB-29 a key alone, or with Shift only, is no shortcut");
+        check(AmbientShortcut.Text(ModifierKeys.Control | ModifierKeys.Shift, 'K') == "Ctrl+Shift+K" && AmbientShortcut.Text(ModifierKeys.Windows, 0x70) == "Win+F1" && AmbientShortcut.Text(ModifierKeys.None, 0x70) == "F1"
+            && AmbientShortcut.Text(ModifierKeys.Shift, 'K') == "Shift+K" && AmbientShortcut.Text(ModifierKeys.Control, 0x11) == null, "AMB-29 AMB-42 any key is a shortcut, alone or with others; Ctrl, Alt, Shift and Win by themselves are none");
+        check(AmbientShortcut.Text(ModifierKeys.None, 0x7C) == "F13" && AmbientShortcut.Text(ModifierKeys.None, 0x87) == "F24" && AmbientShortcut.Text(ModifierKeys.Shift, 0x70) == "Shift+F1" && AmbientShortcut.Text(ModifierKeys.Shift, 0x25) == "Shift+Left"
+            && AmbientShortcut.Text(ModifierKeys.None, 0x25) == "Left", "AMB-42 F13 to F24 and the arrow keys are shortcuts, alone and with Shift");
     }
 
     static async Task VerifyAmbientSpans(AmbientRows rows, Action<bool, string> check)
@@ -199,6 +283,21 @@ public partial class MainWindow
         check(strip && wrong && rows.Says("No light answers at this address"), "AMB-23 a light is added by its address, a strip with its number of sections; what is wrong is said");
         rows.Fake.Take(); await rows.Click("light:l2"); await rows.Settled();
         check(rows.Fake.Take().Single() == """{"command":"network","action":"remove","device":"l2"}""" && rows.Get<Button>("light:l2") == null && rows.Shown("light:l1"), "AMB-23 and it is removed again");
+
+        // AMB-64: from the settings of another PC, whose keys are not here
+        rows.Fake.Change(s => s["unpaired"] = new JsonArray(new JsonObject { ["id"] = "nanoleaf-9", ["kind"] = "nanoleaf", ["address"] = "192.0.2.9", ["model"] = "NL00", ["sections"] = 30 }));
+        rows.Fake.Found = [new JsonObject { ["kind"] = "nanoleaf", ["address"] = "192.0.2.19", ["model"] = "NL00", ["usable"] = true, ["added"] = false, ["again"] = "nanoleaf-9", ["sections"] = 30 }];
+        await rows.Settled();
+        bool waits = rows.Shown("light:pair:nanoleaf-9") && rows.Shown("light:nanoleaf-9");
+        await Find(); // it has another address by now
+        rows.Fake.Take();
+        rows.Page.AskTextForVerification = _ => null; await rows.Click("found:192.0.2.19");
+        bool kept = rows.Fake.Take().Length == 0;
+        string moved = null;
+        rows.Page.AskTextForVerification = q => { moved = q; return ""; }; await rows.Click("light:pair:nanoleaf-9"); await rows.Settled();
+        string[] paired = rows.Fake.Take();
+        check(waits && kept && moved.StartsWith("Pair the light") && paired is [var looked, var one] && looked.Contains("find") && one == """{"command":"network","action":"add","kind":"nanoleaf","address":"192.0.2.19","sections":30,"device":"nanoleaf-9"}""" && rows.Get<Button>("light:pair:nanoleaf-9") == null,
+            "AMB-64 a light whose key is not on this PC is paired in its place, at the address it has by now, with its sections, once that was agreed to: " + $"{waits} {kept} {moved} {string.Join(" ", paired)}");
     }
 
     async Task VerifyAmbientSwitch(Action<bool, string> check)
@@ -243,6 +342,7 @@ public partial class MainWindow
             check(begun && part.SaidForVerification == null && states.SequenceEqual([false, false]), "AMB-22 the own effects of the lights that will follow let go before the engine is switched on, the others stay");
             AmbientTick(part.BoxForVerification);
             check(await AmbientUntil(() => !ThermalsSettings.Read().Ambient && part.BoxForVerification.IsEnabled) && states.Count == 2, "AMB-10 and it is switched off again");
+            await settings.LightsOfferForVerification;
             using var fake = new FakeLightProgram();
             await part.OfferAsync(AmbientState.Parse(fake.Read(s => s)));
             check(!part.Offered, "AMB-32 it is not offered while the OpenRGB light program drives the lights");

@@ -33,7 +33,6 @@ internal sealed class FlyoutChrome
         window.ShowInTaskbar = false;
         window.Topmost = true;
         window.ShowActivated = true;
-        window.Background = Brushes.Transparent;
         Dress();
         window.SourceInitialized += (_, _) =>
         {
@@ -53,7 +52,11 @@ internal sealed class FlyoutChrome
     {
         Skin = StartMenuSkin.For(StartMenuOptions.Read());
         // The panels are the bare glass: a style's own text colours belong on the images it draws over the Start menu's.
-        var text = Skin.Dark ? Colors.White : Colors.Black;
+        // AMB-54: with high contrast, or Windows' transparency off, nothing shines through
+        bool contrast = SystemParameters.HighContrast, plain = contrast || !Transparency();
+        var text = contrast ? SystemColors.WindowTextColor : Skin.Dark ? Colors.White : Colors.Black;
+        var ground = contrast ? SystemColors.WindowColor : Skin.Tint;
+        window.Background = plain ? Solid(Color.FromRgb(ground.R, ground.G, ground.B)) : Brushes.Transparent;
         SolidColorBrush Over(byte alpha) => Solid(Color.FromArgb(alpha, text.R, text.G, text.B));
         var r = window.Resources;
         StartMenuWindow.ThemeResources(r, Skin, text);
@@ -63,15 +66,15 @@ internal sealed class FlyoutChrome
             ("Palette.A8B4C4", 0xC4), ("Muted", 0xC4), ("CardBorder", 0x24), ("Palette.252B36", 0x12),
             ("Flyout.Tile", 0x12), ("Flyout.Edge", 0x16), ("Flyout.Line", 0x1C),
         }) r[key] = Over(alpha);
-        var on = AccentShade(Skin.Dark);
+        var on = contrast ? SystemColors.HighlightColor : AccentShade(Skin.Dark);
         r["Accent"] = r["Flyout.On"] = Solid(on);
-        r["Flyout.OnText"] = Solid(on.R * 299 + on.G * 587 + on.B * 114 > 140_000 ? Colors.Black : Colors.White);
+        r["Flyout.OnText"] = Solid(contrast ? SystemColors.HighlightTextColor : on.R * 299 + on.G * 587 + on.B * 114 > 140_000 ? Colors.Black : Colors.White);
         r["Flyout.Band"] = Solid(Color.FromArgb(Skin.Dark ? (byte)0x1E : (byte)0x0C, 0, 0, 0));
         // Readings and graphs lie on a darker (lighter in light mode) inset, where the status colours keep their hue; one that would
         // still be hard to read moves towards the text colour until it isn't.
         var inset = Skin.Dark ? Color.FromArgb(0x80, 0, 0, 0) : Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF);
         r["Flyout.Inset"] = Solid(inset);
-        Surface = Mix(Skin.Tint, Color.FromRgb(inset.R, inset.G, inset.B), inset.A / 255.0);
+        Surface = Mix(ground, Color.FromRgb(inset.R, inset.G, inset.B), inset.A / 255.0);
         foreach (string key in StatusColours)
             if (Application.Current.TryFindResource(key) is SolidColorBrush { Color: var c }) r[key] = Solid(Legible(c, Surface, text));
         window.Foreground = Solid(text);
@@ -99,6 +102,18 @@ internal sealed class FlyoutChrome
     {
         for (double f = 0; f < 1; f += 0.05) if (Contrast(Mix(c, text, f), over) >= 4.5) return Mix(c, text, f);
         return text;
+    }
+
+#if DEBUG
+    internal static bool? TransparencyForVerification;
+#endif
+    static bool Transparency()
+    {
+#if DEBUG
+        if (TransparencyForVerification is { } told) return told;
+#endif
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("EnableTransparency") is not 0;
     }
 
     static SolidColorBrush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }

@@ -11,6 +11,13 @@ internal readonly record struct MapArea(double Left, double Top, double Right, d
     internal double Height => Bottom - Top;
     internal bool Holds(double x, double y) => x >= Left && x <= Right && y >= Top && y <= Bottom;
 
+    /// Nothing can be drawn or looked at in an area that ends before it begins.
+    internal static MapArea Read(JsonNode r)
+    {
+        var area = new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3]);
+        return area.Width >= 0 && area.Height >= 0 ? area : throw new FormatException("An area ends before it begins.");
+    }
+
     internal static MapArea Around(IEnumerable<MapArea> all)
     {
         double left = 1, top = 1, right = 0, bottom = 0;
@@ -26,7 +33,7 @@ internal sealed record MapLight(string Id, string Name, bool Enabled, string[] L
 {
     internal static MapLight Read(JsonObject of)
     {
-        var areas = (of["regions"] as JsonArray ?? []).Select(r => new MapArea((double)r[0], (double)r[1], (double)r[2], (double)r[3])).ToArray();
+        var areas = (of["regions"] as JsonArray ?? []).Select(MapArea.Read).ToArray();
         var turns = of["rotation_quarters"] is JsonArray { } t && t.Count == areas.Length ? t.Select(q => (int)q).ToArray() : new int[areas.Length];
         var names = of["led_names"] is JsonArray { } n ? n.Select(x => (string)x).ToArray() : [];
         var groups = (of["groups"] as JsonArray ?? []).Select(g => new MapGroup(g["id"]?.ToString() ?? "", (string)g["name"] ?? "", (int)g["first"], (int)g["count"], g.Yes("enabled", true)));
@@ -53,13 +60,16 @@ internal enum MapEdge { Top, Right, Bottom, Left, Columns }
 
 internal sealed class AmbientMap
 {
-    internal const double Grid = 0.01, Smallest = 0.001;
+    internal const double Smallest = 0.00001; // 0.001 percent, as the engine
+    /// The lines of the grid and the steps of Snap, as a share of the picture.
+    internal double Grid { get; set; } = 0.01;
     /// The proportions of the picture: a quarter turn keeps an area's shape on the screen, not in the numbers.
     internal double Aspect { get; set; } = 16.0 / 9;
     internal bool Snap { get; set; }
 
     readonly List<MapLight[]> undo = [], redo = [];
     MapLight[] saved = [], standard = [], now = [];
+    JsonNode standardBase;
     /// A light, and one of its groups or -1 for all of it.
     readonly HashSet<(int Light, int Group)> picked = [];
     (MapLight[] Before, MapArea[] Areas, MapArea Box)? drag;
@@ -78,24 +88,82 @@ internal sealed class AmbientMap
     internal bool CanRedo => redo.Count > 0;
     internal event Action Edited;
 
-    /// The map as the engine has it. False: it was changed elsewhere since this draft was begun; the draft stays.
+    /// The lights of the draft that were changed elsewhere too, or are gone there. Nothing is saved while there are any.
+    internal string[] Elsewhere { get; private set; } = [];
+    JsonNode latest;
+
+    /// The map as the engine has it. A light that is not changed here follows it. False: one was changed on both sides; the draft stays.
     internal bool Load(JsonNode snapshot, bool discard = false)
     {
         var layout = snapshot.At("layout") ?? new JsonArray();
+        var defaults = snapshot.At("default_layout");
         // other settings change the revision too; only another map matters here
-        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base)) return true;
+        if (!discard && Base != null && JsonNode.DeepEquals(layout, Base))
+        {
+            if (Elsewhere.Length > 0) { (Elsewhere, latest) = ([], null); Edited?.Invoke(); } // it was changed back there
+            if (!JsonNode.DeepEquals(defaults, standardBase))
+            {
+                standard = Read(defaults);
+                standardBase = defaults?.DeepClone();
+                Edited?.Invoke();
+            }
+            return true;
+        }
         // a save whose answer was lost did arrive
         if (!discard && sent is { } given && JsonNode.DeepEquals(layout, given.Layout)) { Accept(snapshot); return true; }
-        if (Changed && !discard) return false;
+        if (Changed && !discard) return Follow(layout, defaults);
         saved = now = Read(layout);
-        standard = Read(snapshot.At("default_layout"));
+        standard = Read(defaults);
+        standardBase = defaults?.DeepClone();
         Base = layout.DeepClone();
-        undo.Clear(); redo.Clear(); drag = null; sent = null;
+        undo.Clear(); redo.Clear(); drag = null; sent = null; Elsewhere = [];
         picked.RemoveWhere(p => p.Light >= now.Length || p.Group >= now[p.Light].Groups.Length);
+        foreach (var p in picked.Where(p => p.Group >= 0 && now[p.Light].Groups.Length < 2).ToArray()) { picked.Remove(p); picked.Add((p.Light, -1)); }
         if (picked.Count == 0 && now.Length > 0) picked.Add((0, -1));
         Led = -1;
         Edited?.Invoke();
         return true;
+    }
+
+    /// Under a draft: what was changed elsewhere comes in light by light, also into the steps back.
+    bool Follow(JsonNode layout, JsonNode defaults)
+    {
+        if (drag != null) return Elsewhere.Length == 0; // when it is let go
+        latest = layout.DeepClone();
+        var theirs = Read(layout);
+        bool Mine(MapLight light) => Array.IndexOf(saved, light) < 0;
+        MapLight There(string id) => theirs.FirstOrDefault(t => t.Id == id);
+        Elsewhere = [.. now.Where(Mine).Where(m => There(m.Id) is not { } t || !JsonNode.DeepEquals(t.Source, saved.FirstOrDefault(s => s.Id == m.Id)?.Source)).Select(m => m.Name)];
+        if (Elsewhere.Length > 0) { Edited?.Invoke(); return false; }
+        Rebase(theirs, layout, defaults);
+        return true;
+    }
+
+    /// "Save all the same": the lights changed here stay as they are here; one that is gone there goes.
+    internal void Insist()
+    {
+        if (latest == null || Elsewhere.Length == 0) return;
+        Rebase(Read(latest), latest, null);
+    }
+
+    void Rebase(MapLight[] theirs, JsonNode layout, JsonNode defaults)
+    {
+        var before = saved;
+        MapLight[] Over(MapLight[] mine) => [.. theirs.Select(t => mine.FirstOrDefault(m => m.Id == t.Id) is { } m && Array.IndexOf(before, m) < 0 && m.Areas.Length == t.Areas.Length ? m with { Source = t.Source } : t)];
+        var marked = picked.Select(p => (now[p.Light].Id, p.Group)).ToArray();
+        for (int i = 0; i < undo.Count; i++) undo[i] = Over(undo[i]);
+        for (int i = 0; i < redo.Count; i++) redo[i] = Over(redo[i]);
+        now = Over(now);
+        saved = theirs;
+        if (now.SequenceEqual(saved)) now = saved;
+        if (defaults != null) (standard, standardBase) = (Read(defaults), defaults.DeepClone());
+        Base = layout.DeepClone();
+        (sent, Elsewhere) = (null, []);
+        picked.Clear();
+        foreach (var (id, group) in marked)
+            if (Array.FindIndex(now, l => l.Id == id) is >= 0 and var at) picked.Add((at, group < now[at].Groups.Length ? group : -1));
+        if (picked.Count == 0 && now.Length > 0) { picked.Add((0, -1)); Led = -1; }
+        Edited?.Invoke();
     }
 
     static MapLight[] Read(JsonNode layout) => [.. (layout as JsonArray ?? []).OfType<JsonObject>().Select(MapLight.Read)];
@@ -121,19 +189,53 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    /// Back to the map as it was last read or saved.
-    internal void Discard()
+    /// Back to the map as it was last read or saved. keep: Undo brings the draft back.
+    internal void Discard(bool keep = false)
     {
+        // after a change on both sides, "as it is" is what the other one made of it
+        if (Elsewhere.Length > 0 && latest is { } theirs) { Load(new JsonObject { ["layout"] = theirs.DeepClone(), ["default_layout"] = standardBase?.DeepClone() }, discard: true); return; }
+        if (drag is { } from) now = from.Before;
+        if (keep && Changed) undo.Add(now); else undo.Clear();
         now = saved;
-        undo.Clear(); redo.Clear(); drag = null; sent = null;
+        redo.Clear(); drag = null; sent = null; Elsewhere = [];
         Edited?.Invoke();
+    }
+
+    /// Another light program answers: the way back leads nowhere any more.
+    internal void Forget() { undo.Clear(); redo.Clear(); Base = null; }
+
+    // ---- AMB-44: what the Devices tab asks. group: a group's id, null for the whole light.
+
+    int IndexOf(string light) => Array.FindIndex(now, l => l.Id == light);
+    int GroupOf(int light, string group) => group == null ? -1 : Array.FindIndex(now[light].Groups, g => g.Id == group);
+
+    /// Null: it is not in the map.
+    internal bool? Enabled(string light, string group = null)
+        => IndexOf(light) is not (>= 0 and var at) ? null : group == null ? now[at].Enabled : GroupOf(at, group) is >= 0 and var part ? now[at].Groups[part].Enabled : null;
+
+    internal void Enable(string light, string group, bool on)
+    {
+        if (IndexOf(light) is >= 0 and var at && (group == null || GroupOf(at, group) >= 0)) Enable(at, GroupOf(at, group), on);
+    }
+
+    /// This light is changed here and not saved yet.
+    internal bool Holds(string light) => IndexOf(light) is >= 0 and var at && Array.IndexOf(saved, now[at]) < 0;
+
+    internal bool Pick(string light, string group)
+    {
+        if (IndexOf(light) is not (>= 0 and var at)) return false;
+        Pick(at, Math.Max(-1, GroupOf(at, group)));
+        return true;
     }
 
     // ---- what is picked
 
+    int RowGroup(int light, int group) => now[light].Groups.Length < 2 ? -1 : group;
+
     internal void Pick(int light, int group = -1, bool more = false)
     {
         if (light < 0 || light >= now.Length || group >= now[light].Groups.Length) return;
+        group = RowGroup(light, group);
         Led = -1;
         if (!more) picked.Clear();
         if (!picked.Remove((light, group))) picked.Add((light, group));
@@ -143,24 +245,45 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    /// Shift: everything between two rows of the list.
-    internal void PickRange(int from, int to)
+    /// Shift: everything between two rows of the list, which has a row for each light and one for each of its groups.
+    internal void PickRange((int Light, int Group) from, (int Light, int Group) to)
     {
+        if (now.Length == 0) return;
+        if (from.CompareTo(to) > 0) (from, to) = (to, from);
         picked.Clear(); Led = -1;
-        for (int i = Math.Max(0, Math.Min(from, to)); i <= Math.Max(from, to) && i < now.Length; i++) picked.Add((i, -1));
+        for (int light = Math.Max(0, from.Light); light <= to.Light && light < now.Length; light++)
+        {
+            int last = now[light].Groups.Length - 1, begin = light == from.Light ? from.Group : -1, end = light == to.Light ? to.Group : last;
+            // the row of a light stands for all of it, unless the range ends among its groups
+            if (last < 1 || (begin < 0 && (end < 0 || end >= last))) picked.Add((light, -1));
+            else for (int group = Math.Max(0, begin); group <= Math.Min(end, last); group++) picked.Add((light, group));
+        }
+        if (picked.Count == 0) picked.Add((Math.Clamp(to.Light, 0, now.Length - 1), -1));
         Edited?.Invoke();
     }
+
+    /// The one light that is picked, and its one group or -1; null: several.
+    internal (int Light, int Group)? One => picked.Count == 1 && picked.First() is var p ? (p.Light, p.Group < 0 && now[p.Light].Groups.Length == 1 ? 0 : p.Group) : null;
+
+    /// The first and the last LED of the one light that is picked.
+    internal (int First, int Last)? Numbers => One is not { } one ? null : Targets().Select(t => t.Led).ToArray() is { Length: > 0 } leds ? (leds[0], leds[^1]) : null;
+
+    internal bool IsRenamed(int light, int group) => standard.FirstOrDefault(s => s.Id == now[light].Id) is { } usual && group < usual.Groups.Length && usual.Groups[group].Name != now[light].Groups[group].Name;
+
+    /// Its place was changed since the map was read or saved: the light still shows the colours of the old place.
+    internal bool IsMoved(int light, int led) => !ReferenceEquals(now[light], saved[light]) && now[light].Areas[led] != saved[light].Areas[led];
 
     internal void PickLed(int light, int led)
     {
         if (light < 0 || light >= now.Length || led < 0 || led >= now[light].Areas.Length) return;
         picked.Clear();
-        picked.Add((light, GroupOf(light, led)));
+        picked.Add((light, RowGroup(light, GroupOf(light, led))));
         Led = led;
         Edited?.Invoke();
     }
 
     internal int GroupOf(int light, int led) => Array.FindIndex(now[light].Groups, g => led >= g.First && led < g.First + g.Count);
+    internal int RowOf(int light, int led) => RowGroup(light, GroupOf(light, led));
 
     internal bool IsPicked(int light, int led) => Led >= 0
         ? led == Led && picked.Any(p => p.Light == light)
@@ -194,7 +317,10 @@ internal sealed class AmbientMap
     void Set(MapLight[] next, bool step = true)
     {
         if (step) { undo.Add(now); redo.Clear(); }
-        now = next;
+        // a switch that was set back is no change
+        for (int i = 0; i < next.Length && i < saved.Length; i++)
+            if (!ReferenceEquals(next[i], saved[i]) && next[i].Groups.SequenceEqual(saved[i].Groups) && next[i] with { Groups = saved[i].Groups } == saved[i]) next[i] = saved[i];
+        now = next.SequenceEqual(saved) ? saved : next;
         Edited?.Invoke();
     }
 
@@ -226,7 +352,7 @@ internal sealed class AmbientMap
         Edited?.Invoke();
     }
 
-    static double Near(double value) => Math.Round(value / Grid) * Grid;
+    double Near(double value) => Math.Round(value / Grid) * Grid;
 
     static MapArea[] Moved(MapArea[] areas, MapArea box, double dx, double dy)
     {
@@ -289,6 +415,29 @@ internal sealed class AmbientMap
         })]));
     }
 
+    /// Every group as a strip across the picture, one under the other. LEDs in rows and columns keep their order in it.
+    internal void Arrange()
+    {
+        int groups = now.Sum(l => l.Groups.Length), row = 0;
+        if (drag != null || groups == 0) return;
+        double height = Math.Min(0.08, 1.0 / groups);
+        Set(now.Select(light =>
+        {
+            var all = (MapArea[])light.Areas.Clone();
+            foreach (var group in light.Groups)
+            {
+                double top = (double)row++ / groups;
+                if (group.Count < 1) continue;
+                var part = all[group.First..(group.First + group.Count)];
+                Fitted(part, MapArea.Around(part), new(0.05, top, 0.95, top + height)).CopyTo(all, group.First);
+            }
+            return light with { Areas = all };
+        }).ToArray());
+    }
+
+    /// The program knows a usual place for one of the picked lights.
+    internal bool CanReset => picked.Any(p => standard.Any(s => s.Id == now[p.Light].Id && s.Areas.Length == now[p.Light].Areas.Length));
+
     /// The picked lights as they come from the program.
     internal void Reset()
     {
@@ -307,9 +456,12 @@ internal sealed class AmbientMap
         Set(next);
     }
 
+    /// Another whole map as a draft, one step back.
+    internal void Put(JsonNode layout) { if (drag == null) Set(Read(layout)); }
+
     internal void Rename(int light, int group, string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 120 || name == now[light].Groups[group].Name) return;
+        if (group < 0 || string.IsNullOrWhiteSpace(name) || name.Length > 120 || name == now[light].Groups[group].Name) return;
         var next = (MapLight[])now.Clone();
         next[light] = now[light] with { Groups = [.. now[light].Groups.Select((g, i) => i == group ? g with { Name = name.Trim() } : g)] };
         Set(next);

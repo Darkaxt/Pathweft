@@ -1,13 +1,18 @@
 use super::*;
 use crate::{
-    capture::Preview,
+    capture::{Preview, Previews},
     config::read_map,
     levels::Ramp,
+    sample::Picture,
     source::{Desk, Host, Window},
 };
 use std::{
     io,
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{
+        atomic::AtomicBool,
+        mpsc::{Receiver, Sender},
+        Mutex,
+    },
 };
 
 pub(crate) const MAIN: Rect = Rect(0, 0, 3840, 1600);
@@ -62,12 +67,18 @@ pub(crate) struct FakeShot {
     look: Mutex<Look>,
     retired: AtomicBool,
     sets: Mutex<usize>,
+    previews: Previews,
+    /// The next preview says that it has begun, and waits until it may go on.
+    pub(crate) hold: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl FakeShot {
     pub(crate) fn give(&self, colour: Rgb, lights: usize) {
         let mut look = self.look.lock().unwrap();
+        let now = Instant::now();
         look.frames += 1;
+        look.first = look.first.or(Some(now));
+        look.last = Some(now);
         look.colours = vec![colour; lights].into();
     }
 }
@@ -80,9 +91,18 @@ impl Shot for FakeShot {
         *self.sets.lock().unwrap() += 1;
         Ok(())
     }
-    fn preview(&self, _: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
+    fn preview(&self, blur: Option<f64>) -> io::Result<Option<Arc<Preview>>> {
         let number = self.look().frames;
-        Ok((number > 0).then(|| Arc::new(Preview { number, png: b"picture".to_vec() })))
+        self.previews.get(blur, |_| {
+            if let Some((begun, go_on)) = self.hold.lock().unwrap().take() {
+                begun.send(()).unwrap();
+                let _ = go_on.recv_timeout(Duration::from_secs(20));
+            }
+            Ok((number > 0).then(|| (number, Some(Picture { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }))))
+        })
+    }
+    fn preview_stats(&self) -> (u64, f64) {
+        self.previews.stats()
     }
     fn grid(&self, columns: u32, rows: u32) -> io::Result<Option<Vec<u8>>> {
         let first = self.look().colours.first().copied();
@@ -172,7 +192,7 @@ pub(crate) fn app(handle: isize, program: &str) -> Window {
 }
 
 pub(crate) fn moving_wallpaper() -> Vec<Host> {
-    vec![Host { handle: 7, bounds: MAIN, inside: vec![("wallpaper64.exe".into(), MAIN)], icons: false }]
+    vec![Host { handle: 7, bounds: MAIN, inside: vec![("wallpaper64.exe".into(), MAIN)], icons: false, ..Host::default() }]
 }
 
 impl Bench {
@@ -525,13 +545,13 @@ fn the_display_and_the_night_dim_the_lights() {
 #[test]
 fn white_shows_which_light_it_is_for_two_seconds() {
     let mut b = Bench::running(json!({}));
-    b.engine.test(Test::Identify(Some("b".into())), b.now);
+    b.engine.test(Test::Identify { which: Some("b".into()) }, b.now);
     b.beats(1);
     assert_eq!((b.a.colour(), b.b.colour()), (BLACK, Rgb(255, 255, 255)));
     b.beats(31);
     assert_eq!((b.a.colour(), b.b.colour()), (C, C));
     // not while it has to be dark
-    b.engine.test(Test::Identify(None), b.now);
+    b.engine.test(Test::Identify { which: None }, b.now);
     b.signals.locked.store(true, SeqCst);
     b.beats(1);
     assert_eq!(b.a.colour(), BLACK);

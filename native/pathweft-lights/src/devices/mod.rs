@@ -18,6 +18,33 @@ pub mod spectrum;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+/// AMB-37, AMB-44: what a light says about itself. Empty when not known.
+/// Serial numbers go to the page only, never into the log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Info {
+    pub maker: String,
+    pub model: String,
+    pub firmware: String,
+    pub serial: String,
+    pub connection: String,
+}
+
+impl Info {
+    pub fn is_empty(&self) -> bool {
+        self.maker.is_empty() && self.model.is_empty() && self.firmware.is_empty() && self.serial.is_empty() && self.connection.is_empty()
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "maker": self.maker,
+            "model": self.model,
+            "firmware": self.firmware,
+            "serial": self.serial,
+            "connection": self.connection,
+        })
+    }
+}
+
 /// One opened HID interface. Reports carry their report number in the first byte.
 pub trait Hid: Send {
     fn write(&mut self, report: &[u8]) -> io::Result<()>;
@@ -25,6 +52,9 @@ pub trait Hid: Send {
     fn read(&mut self, into: &mut [u8], wait: Duration) -> io::Result<usize>;
     fn send_feature(&mut self, report: &[u8]) -> io::Result<()>;
     fn get_feature(&mut self, into: &mut [u8]) -> io::Result<usize>;
+    fn info(&self) -> Info {
+        Info::default()
+    }
 }
 
 /// A UDP socket connected to one network light.
@@ -39,6 +69,10 @@ pub trait Light: Send {
     /// Its names and places for the light map.
     fn plan(&self) -> Plan {
         Plan::strip("Light", self.led_count())
+    }
+    /// Maker, model, firmware, serial number and connection, when known.
+    fn info(&self) -> Info {
+        Info::default()
     }
     /// Takes the light over from its own effect.
     fn start(&mut self) -> io::Result<()>;

@@ -213,7 +213,7 @@ internal sealed class AutomationEditor : Window
             foreach (var o in options)
             {
                 string v = read[o.Id]();
-                if (string.IsNullOrEmpty(v)) { if (Optional.Contains(o.Id)) continue; return $"{title}: fill in {o.Name}."; }
+                if (string.IsNullOrWhiteSpace(v)) { if (Optional.Contains(o.Id) || o.Blank?.Invoke(Value()) == true) continue; return $"{title}: fill in {o.Name}."; }
                 if (o.Input == AutomationInput.Number && (!int.TryParse(v, out int n) || n < o.Min || n > o.Max)) return $"{title}: {o.Name} is a number from {o.Min} to {o.Max}.";
                 if (o.Input == AutomationInput.Time && !TimeOnly.TryParseExact(v, ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return $"{title}: write {o.Name} as 09:30.";
             }
@@ -264,7 +264,7 @@ internal sealed class AutomationEditor : Window
         {
             var box = Field(title + ": " + o.Name, now);
             box.Width = width;
-            read[o.Id] = () => box.Text.Trim();
+            read[o.Id] = () => o.Blank != null ? box.Text : box.Text.Trim();
             return box;
         }
 

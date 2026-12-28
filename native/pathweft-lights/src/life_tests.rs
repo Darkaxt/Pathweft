@@ -12,6 +12,7 @@ use crate::{
     pipe::{tests::Client, RECORD},
     store::Scratch,
 };
+use serde_json::Value;
 use std::{
     fs,
     path::PathBuf,
@@ -112,6 +113,7 @@ fn child() {
             outside: Box::new(Rival(rival.clone())),
             lights,
             network: Arc::new(network::Nowhere),
+            others: Others::default(),
             listening: vec![Box::new(Slow(folder.join("slow")))],
         })
     });
@@ -177,6 +179,47 @@ fn one_copy_runs_a_crash_is_put_right_and_the_end_leaves_nothing() {
     let blue = display.blue().unwrap();
     assert!(blue.iter().zip(straight()[2]).all(|(a, b)| a.abs_diff(b) <= 5), "the display is as it was");
     assert!(!folder.join(RECORD).exists() && !folder.join("displays.json").exists());
+}
+
+#[test]
+fn a_test_ends_with_the_connection_that_began_it() {
+    let scratch = Scratch::new("life-tester");
+    let folder = &scratch.0;
+    let child = start(folder);
+    let known = until("the record", || serde_json::from_slice::<Value>(&fs::read(folder.join(RECORD)).ok()?).ok());
+    let ask = |client: &mut Client, mut request: Value| {
+        request["id"] = json!(1);
+        client.ask(request).unwrap()
+    };
+    let mut page = Client::new(&known);
+    let mut mode = || ask(&mut page, json!({"command": "snapshot"}))["result"]["test_mode"].as_str().unwrap().to_owned();
+    // long enough for the engine to hear of a client that has gone
+    let mut stays = |test: &str| (0..30).for_each(|_| {
+        assert_eq!(mode(), test);
+        std::thread::sleep(Duration::from_millis(10));
+    });
+
+    let (mut first, mut second) = (Client::new(&known), Client::new(&known));
+    let test = ask(&mut first, json!({"command": "calibrate"}))["result"]["test"].clone();
+    assert!(test.is_u64());
+    assert_eq!(ask(&mut second, json!({"command": "identify", "device": "nobody"}))["ok"], false);
+    assert_eq!(ask(&mut second, json!({"command": "keep_test", "test": test}))["result"]["accepted"], false);
+    drop(second);
+    stays("calibration"); // one that was refused does not own it
+    drop(first);
+    let mut page = Client::new(&known);
+    let mut ends = || until("its end", || (ask(&mut page, json!({"command": "snapshot"}))["result"]["test_mode"] == "none").then_some(()));
+    ends();
+
+    let (mut first, mut second) = (Client::new(&known), Client::new(&known));
+    ask(&mut first, json!({"command": "calibrate"}));
+    assert_eq!(ask(&mut second, json!({"command": "preview_standby"}))["ok"], true);
+    drop(first);
+    stays("standby"); // the newer one's
+    drop(second);
+    ends();
+    signal(&names(folder).end).unwrap().set();
+    assert!(said(child).contains("child: Ok(Orderly)"));
 }
 
 #[test]

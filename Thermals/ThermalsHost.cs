@@ -15,7 +15,7 @@ namespace FileExplorer.Thermals;
 /// helper (Agent.cs). It reads the hardware service once a second (it never opens a sensor itself) and THRM's pipe for
 /// the cooler (read only). Ported from taskbar-thermals OverlayForm.cs (MIT); its 10 min / 1 h / 24 h panel became
 /// the flyout with the shared time windows (ThermalsFlyout). Everything follows thermals.txt at once.
-internal sealed class ThermalsHost : IDisposable
+internal sealed partial class ThermalsHost : IDisposable
 {
     internal static ThermalsHost Current { get; private set; }
     internal static void Start() { if (Current == null) { Current = new ThermalsHost(); Current.Begin(); } }
@@ -129,7 +129,7 @@ internal sealed class ThermalsHost : IDisposable
     }
 
     /// TRAY-01: thermals without the readout and without the window's icon still needs one place to click.
-    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.Hwinfo || s.CoolerAccent);
+    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.Hwinfo || s.CoolerAccent || s.Ambient);
 
     void ShowTray()
     {
@@ -138,6 +138,8 @@ internal sealed class ThermalsHost : IDisposable
         {
             tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
             tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
+            tray.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left && settings.LightsTray) Route(MainWindow.LightsRequest); }; // AMB-54
+            Ambient.AmbientTray.Attach(tray, "Pathweft thermals");
             tray.Visible = LaunchesForVerificationOff;
         }
         else if (!want && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
@@ -339,6 +341,7 @@ internal sealed class ThermalsHost : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         Item("Details", ToggleFlyout);
         Item("Quick controls", () => QuickControlsWindow.Toggle(this)); // QUICK-01
+        Ambient.AmbientTray.AddTo(menu, () => Route(MainWindow.LightsRequest)); // AMB-54
         Item("Task Manager", OpenTaskManager);
         Item("Spike log", ShowSpikeLog).Enabled = File.Exists(SpikeLogPath);
         Item("Settings", () => Route(SettingsRequest));

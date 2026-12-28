@@ -25,6 +25,7 @@ internal static class SettingsBackup
         new("sidebar", "Quick access, saved searches, workspaces, collections and folder profiles", ["quickaccess.txt", "saved-searches.json", "workspaces.json", "collections.json", "aliases.json", "folder-profiles.json"]),
         new("start", "Start menu", ["startmenu.txt"]),
         new("thermals", "Thermals, laptop, on-screen display and quick controls", ["thermals.txt", "osd.json", "specialkeys.json", "lenovo-updates.json"]),
+        new("lights", "Ambient lights, warm screen and keep awake, without the keys of network lights", ["lights/lights.json"]), // AMB-64: their engine's own file
         new("automation", "Actions and automations", ["actions.json", "automations.json"]),
         new("notices", "Notices", ["notices.json"]),
         new("connections", "Remote connections, without their passwords", ["connections.json"]),
@@ -99,13 +100,18 @@ internal static class SettingsBackup
         Directory.CreateDirectory(earlier);
         // All of them are kept before the first one changes.
         foreach (string name in files.Keys)
-            if (File.Exists(Path.Combine(folder, name))) File.Copy(Path.Combine(folder, name), Path.Combine(earlier, name));
+            if (File.Exists(Path.Combine(folder, name)))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(earlier, name)));
+                File.Copy(Path.Combine(folder, name), Path.Combine(earlier, name));
+            }
         var written = new List<string>();
         try
         {
             foreach (var (name, text) in files)
             {
                 string path = Path.Combine(folder, name), partial = path + ".restore";
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
                 File.WriteAllText(partial, OwnOf(name) is { } own ? Merge(File.Exists(path) ? File.ReadAllLines(path) : [], text, own) : text);
                 File.Move(partial, path, overwrite: true);
                 written.Add(name);
@@ -153,6 +159,7 @@ internal static class SettingsBackup
 
     internal static void Start(MainWindow window, Dictionary<string, string> files)
     {
+        if (window.LightsBlocker is { } lights) throw new IOException(lights);
         if (window.UpdateInstallationBlocker is { } blocker) throw new IOException(blocker.Replace(" before installing the update", " first"));
         using var self = Process.GetCurrentProcess();
         string path = Path.Combine(Settings.Dir, "settings-restore-" + Guid.NewGuid().ToString("N") + ".json");

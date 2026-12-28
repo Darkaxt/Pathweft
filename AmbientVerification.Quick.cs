@@ -71,6 +71,7 @@ public partial class MainWindow
 
             // hidden and ordered like the others
             QuickControlsConfig.SaveLayout(["ambient.awake", "pathweft.alerts"], ["ambient.screen"]);
+            await panel.RefreshAsync(); // may be one that ran already and had read the order before
             await panel.RefreshAsync();
             check(panel.VisibleTiles[0].Id == "ambient.awake" && Tile("ambient.screen") == null, "AMB-30 the tiles can be ordered and hidden");
 
@@ -120,12 +121,24 @@ public partial class MainWindow
         await Laid();
         check(panel.VisibleTiles.GroupBy(t => t.Glyph).Where(g => g.Any(t => t.Id.StartsWith("ambient.", StringComparison.Ordinal))).All(g => g.Count() == 1), "AMB-30 no other tile has the same icon");
         Picture("quick-ambient");
+        check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "On"), "AMB-48 a tile says that it is on, not by its colour alone");
 
         // the lights: a slider for all and one for each connected light, the newest value only, then the times
         await Open("Ambient lights");
         var sliders = ((StackPanel)((ScrollViewer)panel.BodyForVerification).Content).Children.OfType<DockPanel>().Select(row => row.Children.OfType<Slider>().Single()).ToArray();
         check(sliders.Select(AutomationProperties.GetName).SequenceEqual(["All lights level", "Desk lamp level", "Keyboard level"]) && sliders[0].Value == 80, "AMB-30 a slider for all lights and for each connected one: " + string.Join(", ", sliders.Select(AutomationProperties.GetName)));
         Picture("quick-ambient-lights");
+        check(All<TextBlock>().Any(t => t.IsVisible && t.Text == "80%") && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Ambient lights: ", StringComparison.Ordinal)), "AMB-48 the levels are in percent, and the heading says how the lights are");
+        Click(Named("Keyboard: to 0 or back"));
+        bool none = sliders[2].Value == 0;
+        await AmbientUntil(() => panel.LevelsSentForVerification);
+        Click(Named("Keyboard: to 0 or back"));
+        await AmbientUntil(() => panel.LevelsSentForVerification);
+        check(none && sliders[2].Value == 70 && fake.Read(s => s["intensity"]["devices"][2]["value"]).ToJsonString() == "70", $"AMB-48 the sign turns a level to 0 and back: {sliders[2].Value}");
+        Click(Named("Keep quick controls open"));
+        bool pinned = Named("Unpin quick controls") != null;
+        Click(Named("Unpin quick controls"));
+        check(pinned && Named("Keep quick controls open") != null && Named("Open the page in Pathweft") is { IsVisible: true }, "AMB-48 the panel can be kept open, and leads to the Lights page");
         fake.Take(); fake.AnswerDelay = 60;
         for (int level = 79; level >= 20; level--) sliders[0].Value = level;
         sliders[2].Value = 33;
@@ -162,20 +175,21 @@ public partial class MainWindow
 
         // keep awake
         await Open("Keep awake");
-        check(Named("Keep the screen on too") == null && tile("ambient.awake").Choices.Single(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
+        check(Named("End the lights") == null && Named("Keep the screen on too") is { IsEnabled: false } && tile("ambient.awake").Choices.First(c => c.Selected).Id == "automatic", "AMB-30 automatic is marked and decides about the screen itself");
         string span = await Pick("For 2 hours"), kept = await Pick("Keep the screen on too");
         check(span == """{"command":"awake","action":"mode","mode":"interval","seconds":7200}""" && kept == """{"command":"awake","action":"display","enabled":true}""" && tile("ambient.awake").Subtitle.StartsWith("Until ", StringComparison.Ordinal), $"AMB-30 awake for a time with the screen on: {span} {kept}");
         await Laid(); ((ScrollViewer)panel.BodyForVerification).ScrollToEnd(); await Laid();
         Picture("quick-ambient-awake");
         var box = All<TextBox>().Single();
         box.Text = "soon"; fake.Take(); Click(Named("Until: set")); await Laid();
-        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("Type a time", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
-        All<TextBox>().Single().Text = DateTime.Now.AddMinutes(-5).ToString("t");
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.StartsWith("\u201Csoon\u201D is not a time.", StringComparison.Ordinal)), "AMB-30 words that are no time send nothing and say so");
+        void Day(DateTime at) => AmbientClick(panel.WhenForVerification.DaysForVerification(at)[at.Day - 1]);
+        Day(DateTime.Today); All<TextBox>().Single().Text = DateTime.Today.ToString("t"); Click(Named("Until: set")); await Laid();
+        check(fake.Take().Length == 0 && All<TextBlock>().Any(t => t.IsVisible && t.Text.EndsWith("is over. Choose a later time or another day.", StringComparison.Ordinal)), "AMB-43 a time that has passed today is refused in words");
+        var later = DateTime.Today.AddDays(3).AddHours(9.5);
+        Day(later); All<TextBox>().Single().Text = later.ToString("t");
         await Pick("Until: set");
-        long until = fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>();
-        check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(until) - DateTimeOffset.Now is { TotalHours: > 22 and < 25 }, "AMB-30 a time that has passed today is tomorrow's");
-        var noon = new DateTime(2026, 1, 1, 12, 0, 0);
-        check(QuickControlTime.Next("18:30", noon) == noon.AddHours(6.5) && QuickControlTime.Next("06:00", noon) == noon.AddHours(18) && QuickControlTime.Next("", noon) == null, "AMB-30 times typed on a clock");
+        check(tile("ambient.awake") is { Time.Selected: true } && DateTimeOffset.FromUnixTimeMilliseconds(fake.Read(s => s["status"]["awake"]["until_ms"]).GetValue<long>()).LocalDateTime == later, "AMB-43 and a day from the calendar with a time is taken");
         await Pick("Automatic, by maximised programs");
         await Back();
 
@@ -187,11 +201,11 @@ public partial class MainWindow
         AmbientClient.UseForVerification(() => next.Endpoint);
         await stale.SetAsync(41);
         check(next.Take().Length == 0 && fake.Read(s => s["intensity"]["master"]).ToJsonString() == "41", "AMB-30 a level goes to the light program it was shown for");
-        await Laid();
-        check(panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().First(s => AutomationProperties.GetName(s) == "All lights level").Value == 80, "AMB-30 and the open choices become those of the program that runs now");
+        // a look that had begun before still answers for the program before
+        Task<bool> Becomes(Func<bool> so) => UntilTrue(async () => { await Laid(); return so(); }, 5000);
+        check(await Becomes(() => panel.ActiveChevronTileId == "ambient.lights" && !All<Slider>().Contains(slider) && All<Slider>().FirstOrDefault(s => AutomationProperties.GetName(s) == "All lights level")?.Value == 80), "AMB-30 and the open choices become those of the program that runs now");
         AmbientClient.UseForVerification(() => null);
-        await Laid();
-        check(panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid, "AMB-30 when no light program is left, its open choices close");
+        check(await Becomes(() => panel.ActiveChevronTileId == null && panel.BodyForVerification is UniformGrid), "AMB-30 when no light program is left, its open choices close");
         AmbientClient.UseForVerification(() => fake.Endpoint);
         await Laid();
     }

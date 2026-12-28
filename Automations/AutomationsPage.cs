@@ -70,7 +70,7 @@ internal sealed class AutomationsPage : ContentControl
         Line("Lenovo Legion Toolkit", "Pathweft.exe", heading: true);
         foreach (var (theirs, ours) in CommandLine.Toolkit) Line(theirs, ours, heading: false);
         AutomationProperties.SetName(table, "Commands");
-        var allowed = new CheckBox { Content = "Command line", IsChecked = Settings.CommandLine, Margin = new(0, 14, 0, 4), ToolTip = "Scripts can read and set the laptop's controls and run your automations: Pathweft.exe --laptop list, Pathweft.exe --automation run <name>" };
+        var allowed = new CheckBox { Content = "Command line", IsChecked = Settings.CommandLine, Margin = new(0, 14, 0, 4), ToolTip = "Scripts can read and set the laptop's controls and the ambient lights and run your automations: Pathweft.exe --laptop list, Pathweft.exe --lights list, Pathweft.exe --automation run <name>" };
         AutomationProperties.SetName(allowed, "Command line");
         table.Visibility = Settings.CommandLine ? Visibility.Visible : Visibility.Collapsed;
         allowed.Click += (_, _) => { Settings.CommandLine = allowed.IsChecked == true; Settings.Save(); table.Visibility = Settings.CommandLine ? Visibility.Visible : Visibility.Collapsed; };

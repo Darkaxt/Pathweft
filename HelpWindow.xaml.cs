@@ -89,7 +89,9 @@ public partial class HelpWindow : Window
                 var w = new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, Foreground = MainWindow.Hex("#C9D3E0") };
                 w.SetResourceReference(TextBlock.ForegroundProperty,"Palette.B4BFCE");
                 Grid.SetColumn(w, 1);
-                row.Children.Add(k); row.Children.Add(w);
+                row.Children.Add(k);
+                if (HelpRowsLights.Pages.TryGetValue(key, out var page) && Owner is MainWindow main) row.Children.Add(Leading(w, page.Label, () => main.OpenFromOutside(page.Request)));
+                else row.Children.Add(w);
                 Sections.Children.Add(row);
             }
         }
@@ -99,6 +101,19 @@ public partial class HelpWindow : Window
         FitHelpRows();
         Sections.Dispatcher.InvokeAsync(HighlightReadingSection,System.Windows.Threading.DispatcherPriority.Loaded);
     }
+    /// AMB-56: a topic with the way to the page it speaks of.
+    static StackPanel Leading(TextBlock words, string label, Action open)
+    {
+        var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(-6, 4, 0, 6) };
+        button.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+        button.Click += (_, _) => open();
+        var both = new StackPanel { Children = { words, button } };
+        Grid.SetColumn(both, 1);
+        return both;
+    }
+    /// The topics with this word.
+    internal void Look(string word) => Find.Text = word;
     void HighlightReadingSection()
     {
         if(sectionTopics.Count==0)return;

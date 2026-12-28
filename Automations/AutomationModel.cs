@@ -28,7 +28,11 @@ internal sealed record AutomationItem(string Id, string Name, bool Enabled, bool
 internal enum AutomationInput { Choice, Number, Time, Days, Text, Program, Programs, SoundFile, LightFile, Device, Networks, Automation }
 
 /// Choices is asked when the editor opens (the laptop's modes, the display's rates); Unit stands behind a number.
-internal sealed record AutomationOption(string Id, string Name, AutomationInput Input, Func<(string Id, string Name)[]> Choices = null, string Fallback = null, int Min = 0, int Max = 0, string Unit = null);
+internal sealed record AutomationOption(string Id, string Name, AutomationInput Input, Func<(string Id, string Name)[]> Choices = null, string Fallback = null, int Min = 0, int Max = 0, string Unit = null)
+{
+    /// Where what is typed counts as it is, with its spaces: whether nothing but spaces, or nothing at all, is a value too beside the other choices.
+    internal Func<AutomationPart, bool> Blank { get; init; }
+}
 
 /// Available: whether this PC has it; what is not available is not offered. Text describes a filled-in part in one line.
 internal sealed record AutomationEventKind(string Id, string Group, string Name, AutomationOption[] Options, Func<bool> Available, Func<AutomationPart, string> Text);

@@ -6,7 +6,7 @@ use crate::{
     capture::Shot,
     clock,
     config::{read_map, refused, Settings},
-    devices::plan::Plan,
+    devices::{effect::{Choice, Effect}, plan::Plan, Info},
     engine::{Adjust, Engine},
     events::Signals,
     lights::Family,
@@ -14,13 +14,13 @@ use crate::{
     map,
     output::Test,
     outside::Outside,
-    rest::Reason,
-    runner::{Runner, State},
+    runner::{Override, Runner, State},
     screen::{Now, Screen, OTHER},
     shortcuts,
     store::Store,
 };
 use serde_json::{json, Map, Value};
+use trial::{tested, Keeper, Spared};
 use std::{
     io,
     path::PathBuf,
@@ -34,6 +34,9 @@ use std::{
 
 mod hardware;
 pub mod network;
+mod profiles;
+mod state;
+mod trial;
 
 const PART: &str = "lights";
 /// AMB-32: the light program that drives the same lights. While it runs, this one touches nothing.
@@ -43,7 +46,7 @@ const MOVING: Duration = Duration::from_millis(50);
 const CALM: Duration = Duration::from_secs(1);
 /// How often to look for a program that changes the lights or the screen too.
 const OTHERS: Duration = Duration::from_secs(3);
-/// A test ends when no page has asked for anything for so long: the page is gone.
+/// A test ends when the page that began it has not kept it for so long: the page is gone. Nor are effects looked at any more.
 const FORGOTTEN: Duration = Duration::from_secs(5);
 /// A page waits 10 s for an answer.
 const PATIENCE: Duration = Duration::from_secs(9);
@@ -106,6 +109,9 @@ impl Answer {
                     Ok(None) => {}
                     Err(e) => all["preview_error"] = json!(e.to_string()),
                 }
+                let (encodes, encode_ms) = shot.preview_stats();
+                all["preview_encodes"] = json!(encodes);
+                all["preview_encode_ms"] = json!(encode_ms);
                 Ok(all)
             }
             Self::Work(work) => work(),
@@ -142,6 +148,16 @@ impl Desk {
     }
 }
 
+/// Whether an effect other than the stored one was chosen for the light. `saved`: as it is in the settings.
+pub(crate) fn has_own_effect(saved: &Value, family: &Family) -> bool {
+    hardware::Chosen::read(saved, family).has_effect()
+}
+
+/// A choice for a light that has not been sent, as it is stored.
+pub(crate) fn chosen(choice: &Choice) -> Value {
+    hardware::Chosen::record(choice, hardware::Sent::No)
+}
+
 struct Held {
     family: Family,
     /// `None`: switched off in the light map.
@@ -150,6 +166,10 @@ struct Held {
     leaving: Option<Arc<Runner>>,
     state: State,
     plan: Option<Arc<Plan>>,
+    /// Cached device info (never logged).
+    info: Info,
+    /// Cached effect list from when this light was open.
+    effects: Option<Arc<Vec<Effect>>>,
     /// For a light that is switched off.
     there: bool,
     /// It is to follow the screen.
@@ -162,8 +182,20 @@ struct Held {
 impl Held {
     /// `chosen`: its own effect, as it is stored.
     fn new(family: Family, chosen: Option<&Value>) -> Self {
-        let chosen = chosen.map(hardware::Chosen::read).unwrap_or_default();
-        Self { family, runner: None, leaving: None, state: State::default(), plan: None, there: false, wanted: false, free: false, chosen }
+        let chosen = chosen.map(|of| hardware::Chosen::read(of, &family)).unwrap_or_default();
+        Self {
+            family,
+            runner: None,
+            leaving: None,
+            state: State::default(),
+            plan: None,
+            info: Info::default(),
+            effects: None,
+            there: false,
+            wanted: false,
+            free: false,
+            chosen,
+        }
     }
 }
 
@@ -208,10 +240,15 @@ pub struct House {
     settings: Map<String, Value>,
     /// The saved map, and after it the lights that joined since.
     map: Vec<Value>,
+    /// Last known baseline plan per light id, for `default_layout` before a light opens in this run.
+    saved_plans: Map<String, Value>,
+    rescan: Option<profiles::Rescan>,
     revision: u64,
     asks: Receiver<Ask>,
-    /// When somebody asked for something last.
-    asked: Option<Instant>,
+    spared: Spared,
+    /// The number of the last calibration or standby test.
+    test: u64,
+    keeper: Keeper,
     others: Option<Instant>,
     /// The other light program has been started.
     gives_way: bool,
@@ -219,6 +256,8 @@ pub struct House {
     /// Tells one picture's preview from another's.
     shot: Option<Weak<dyn Shot>>,
     shots: u64,
+    health: Instant,
+    checkpoint: state::Checkpoint,
     error: Option<String>,
 }
 
@@ -229,8 +268,10 @@ impl House {
         let saved = store.get(PART).cloned().unwrap_or(json!({}));
         let own = saved.get("settings").and_then(Value::as_object).cloned().unwrap_or_default();
         let map = saved.get("layout").map_or(Ok(Vec::new()), |l| l.as_array().cloned().ok_or_else(|| refused("the light map is not readable")))?;
+        let saved_plans = saved.get("plans").and_then(Value::as_object).cloned().unwrap_or_default();
         let (ask, asks) = channel();
         let desk = Desk(ask, signals.clone());
+        let checkpoint = state::Checkpoint::new(&folder);
         let held = |family: Family| {
             let chosen = saved["effects"].get(&family.id);
             Held::new(family, chosen)
@@ -253,14 +294,21 @@ impl House {
             woke: 0,
             settings: with_defaults(&own),
             map,
+            saved_plans,
+            rescan: None,
             revision: 1,
             asks,
-            asked: None,
+            spared: Spared::default(),
+            // a page of an earlier start does not have the number of a test of this one
+            test: clock::now() as u64,
+            keeper: Keeper::Connection(0),
             others: None,
             gives_way: false,
             keys_changed: true,
             shot: None,
             shots: 0,
+            health: Instant::now(),
+            checkpoint,
             error,
         };
         house.apply(engine)?;
@@ -286,10 +334,6 @@ impl House {
             return None;
         }
         while let Ok(ask) = self.asks.try_recv() {
-            // Pathweft's own effect asks for the grid all the time, also when no page is open
-            if ask.request["command"] != "grid" {
-                self.asked = Some(now.at);
-            }
             let answer = match ask.join {
                 Some(join) => self.join(join).map(Answer::Ready),
                 None => self.answer(&ask.request, engine, now),
@@ -298,13 +342,18 @@ impl House {
             let _ = ask.reply.send(answer);
             self.signals.ring(); // the next beat shows it
         }
-        let forgotten = self.asked.is_none_or(|at| now.at.saturating_duration_since(at) >= FORGOTTEN);
-        if forgotten && matches!(engine.current_test(), Test::Calibration | Test::Standby) {
+        if matches!(self.keeper, Keeper::Page(at) if now.at.saturating_duration_since(at) >= FORGOTTEN) {
             engine.test(Test::None, now.at);
+            self.keeper = Keeper::Connection(0);
         }
         self.keep_lights(engine);
         self.screen.tick(now, &mut self.store);
+        let awake_before = self.awake.status();
         self.awake.tick(self.context(engine), now.ms, &mut self.store);
+        let awake_after = self.awake.status();
+        if awake_after != awake_before {
+            self.log.write("awake_transition", awake_after);
+        }
         engine.adjust = Adjust {
             paused: self.screen.lights_paused(now),
             brightness: engine.display().and_then(|d| self.screen.brightness(d)),
@@ -312,6 +361,16 @@ impl House {
         };
         if std::mem::take(&mut self.keys_changed) {
             self.signals.want_shortcuts(self.screen.shortcuts());
+        }
+        let health_due = now.at.saturating_duration_since(self.health) >= state::HEALTH;
+        if health_due || self.checkpoint.is_due(now.at) {
+            let status = self.status(engine, now);
+            let preview_encodes = engine.shot().map_or(0, |s| s.preview_stats().0);
+            self.checkpoint.maybe_write(&status, self.revision, preview_encodes, now.at, false, &self.log);
+            if health_due {
+                self.health = now.at;
+                self.log.write("health", status);
+            }
         }
         Some(if self.screen.is_moving() { MOVING } else { CALM })
     }
@@ -328,7 +387,11 @@ impl House {
             self.screen.displays_changed();
         }
         if signals.take_clock() {
+            let before = self.screen.error().map(str::to_owned);
             self.screen.clock_changed(&mut self.store);
+            if let Some(msg) = self.screen.error().filter(|m| before.as_deref() != Some(*m)) {
+                self.log.write("screen_event_error", json!({"source": "clock", "message": msg}));
+            }
         }
         if signals.take_devices() {
             for light in &mut self.lights {
@@ -343,8 +406,12 @@ impl House {
             self.screen.shortcut_error = (!names.is_empty()).then(|| format!("Another program has the shortcut for: {}", names.join(", ")));
         }
         for which in signals.take_pressed() {
+            let before = self.screen.error().map(str::to_owned);
             if self.screen.shortcut(which, now, &mut self.store) {
                 (self.show)();
+            }
+            if let Some(msg) = self.screen.error().filter(|m| before.as_deref() != Some(*m)) {
+                self.log.write("screen_event_error", json!({"source": "shortcut", "which": which, "message": msg}));
             }
         }
         if self.others.is_none_or(|at| now.at >= at) {
@@ -357,10 +424,8 @@ impl House {
     }
 
     fn context(&self, engine: &Engine) -> Context {
-        use Reason::*;
-        let away = matches!(engine.rest(), Some(Locked | Suspended | DisplayOff | Screensaver | SecureDesktop));
         let seen = engine.seen();
-        Context { app: seen.app, allowed: !away && !seen.saver, display_on: !self.signals.display_off.load(SeqCst) }
+        Context { app: seen.app, allowed: !engine.is_deserted() && !seen.saver, display_on: !self.signals.display_off.load(SeqCst) }
     }
 
     /// Lights come, go, join the map, and are taken or let go of as the map says.
@@ -372,6 +437,7 @@ impl House {
         let woke = self.woke != engine.woke();
         self.woke = engine.woke();
         let (mut joined, now) = (std::mem::take(&mut self.changed), Instant::now());
+        self.poll_rescan(now);
         for light in &mut self.lights {
             let id = &light.family.id.clone();
             if light.leaving.as_ref().is_some_and(|r| r.has_ended()) {
@@ -380,18 +446,30 @@ impl House {
             let entry = map::find(&self.map, id);
             let wanted = entry.is_none_or(|e| e["enabled"] != false);
             if !wanted {
-                (light.wanted, light.free) = (false, false);
                 if let Some(runner) = light.runner.take() {
                     engine.remove(id);
                     runner.stop();
                     light.there = light.state.online;
                     (light.leaving, light.state) = (Some(runner), State::default());
+                    (light.wanted, light.free) = (false, false);
                     self.log.write("light", json!({"id": id, "released": true}));
                 }
                 if let Some(own) = light.chosen.runner.as_ref().filter(|_| woke) {
                     own.renew();
                 }
-                light.keep_own(now, &self.log);
+                let mut override_ = tested(engine, &self.map, light, &self.spared);
+                if light.family.shared {
+                    light.wanted = override_ != Override::None && light.there;
+                    if !light.wanted {
+                        (light.free, override_) = (false, Override::None);
+                    } else if !light.free {
+                        (self.claim)();
+                        override_ = Override::None;
+                    }
+                } else if override_ == Override::None && light.chosen.has_effect() && engine.is_dark_for(id) {
+                    override_ = Override::Dark;
+                }
+                light.keep_own(now, override_, &mut self.store, &self.log);
                 continue;
             }
             if light.runner.is_none() && light.may_start(&*self.claim) {
@@ -410,6 +488,13 @@ impl House {
                 self.log.write("light", json!({"id": id, "online": state.online, "leds": state.leds, "error": state.fault}));
                 light.plan = runner.plan();
                 light.state = state;
+            }
+            let info = runner.info();
+            if !info.is_empty() {
+                light.info = info;
+            }
+            if let Some(effects) = runner.own_effects().effects {
+                light.effects = Some(effects);
             }
             if let (true, None, Some(plan)) = (light.state.online, entry, &light.plan) {
                 if map::join(&mut self.map, id, plan) {
@@ -457,6 +542,10 @@ impl House {
         all["devices"] = json!(self.map.len());
         all["leds"] = json!(self.map.iter().map(map::count).sum::<usize>());
         all["online_devices"] = json!(self.map.iter().filter(|e| self.is_online(e)).count());
+        let (detecting, detection_percent, detection_status) = self.rescan_status();
+        all["detecting"] = json!(detecting);
+        all["detection_percent"] = json!(detection_percent);
+        all["detection_status"] = json!(detection_status);
         all["controller_error"] = json!(self.fault().unwrap_or_default());
         all
     }
@@ -484,6 +573,49 @@ impl House {
         })
     }
 
+    fn derived_plan(&self, id: &str, leds: usize) -> Option<Plan> {
+        match id {
+            "corsair" if leds == crate::devices::corsair::LEDS => Some(Plan::k95()),
+            "qmk" if leds == crate::devices::qmk_signal::LEDS => Some(Plan::q6()),
+            "logitech" if leds > 0 => Some(Plan::mouse(leds)),
+            _ => {
+                let net = self.saved_network();
+                let own = net.iter().find(|n| n["id"] == id)?;
+                match own["kind"].as_str()? {
+                    "govee" => Some(Plan::govee(own["model"].as_str().unwrap_or_default(), leds)),
+                    "nanoleaf" if leds > 0 => Some(Plan::strip("Nanoleaf strip", leds)),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn default_entry(&self, entry: &Value) -> Value {
+        let id = entry["id"].as_str().unwrap_or_default();
+        if let Some(plan) = self.light(id).and_then(|l| l.plan.as_deref()) {
+            return map::standard(entry, Some(plan));
+        }
+        if let Some(stored) = self.saved_plans.get(id) {
+            return map::standard_from(entry, stored);
+        }
+        if let Some(derived) = self.derived_plan(id, map::count(entry)) {
+            return map::standard(entry, Some(&derived));
+        }
+        Value::Null
+    }
+
+    pub(super) fn save_plans_into(&self, saved: &mut Value) {
+        let mut plans = self.saved_plans.clone();
+        for light in &self.lights {
+            if let Some(plan) = &light.plan {
+                plans.insert(light.family.id.clone(), plan.json(&light.family.id));
+            }
+        }
+        if !plans.is_empty() {
+            saved["plans"] = Value::Object(plans);
+        }
+    }
+
     fn snapshot(&mut self, request: &Value, engine: &Engine, now: Now) -> io::Result<Answer> {
         let blur = match &request["preview_blur"] {
             Value::Null => None,
@@ -499,15 +631,17 @@ impl House {
             effective.push(own.iter().map(|r| [r.0, r.1, r.2, r.3]).collect::<Vec<_>>());
             rest = others;
         }
-        let plan = |entry: &Value| self.light(entry["id"].as_str().unwrap_or_default()).and_then(|l| l.plan.as_deref());
+        let (preview_encodes, preview_encode_ms) = engine.shot().map_or((0, 0.0), |s| s.preview_stats());
         let all = json!({
             "revision": self.revision,
             "online": self.map.iter().map(|e| self.is_online(e)).collect::<Vec<_>>(),
             "settings": self.settings,
             "intensity": self.intensity(engine),
             "layout": self.map,
-            "lights": self.lights_json(),
-            "default_layout": self.map.iter().map(|e| map::standard(e, plan(e))).collect::<Vec<_>>(),
+            "lights": self.lights_json(engine, request["effects"] == true),
+            "unpaired": self.unpaired(),
+            "effect_profiles": self.profile_names(),
+            "default_layout": self.map.iter().map(|e| self.default_entry(e)).collect::<Vec<_>>(),
             "status": self.status(engine, now),
             "screen": self.screen.snapshot(now, &self.store),
             "colors": (0..self.map.len()).map(colours).collect::<Vec<_>>(),
@@ -515,10 +649,12 @@ impl House {
             "preview_png": "",
             "preview_generation": "",
             "preview_blur": blur.unwrap_or(-1.0),
+            "preview_encodes": preview_encodes,
+            "preview_encode_ms": preview_encode_ms,
             "preview_error": "",
             "test_mode": match engine.current_test() {
                 Test::None => "none",
-                Test::Identify(_) => "identify",
+                Test::Identify { .. } => "identify",
                 Test::Calibration => "calibration",
                 Test::Standby => "standby",
             },
@@ -552,6 +688,7 @@ impl House {
         if let Some(map) = &map {
             saved["layout"] = json!(map);
         }
+        self.save_plans_into(&mut saved);
         self.store.set(PART, saved)?;
         self.settings = settings;
         if let Some(map) = map {
@@ -625,16 +762,14 @@ impl House {
     fn answer(&mut self, request: &Value, engine: &mut Engine, now: Now) -> io::Result<Answer> {
         let name = request["command"].as_str().unwrap_or_default();
         let accepted = || json!({"accepted": true});
-        let test = |engine: &mut Engine, test: Test| {
-            engine.test(test, now.at);
-            Ok(Answer::Ready(accepted()))
+        // nothing changes by it
+        let looks = match name {
+            "snapshot" | "grid" | "keep_test" | "client_gone" => true,
+            "hardware" => request["effect"].is_null() && request["action"].is_null() || request["action"] == "profile_load" && request["check"] == true,
+            "network" => request["action"] == "find",
+            _ => false,
         };
-        // asked for again and again, and nothing changes by it
-        let looks = matches!(name, "snapshot" | "grid") || name == "hardware" && request["effect"].is_null();
-        if !looks {
-            self.log.write("control_action", json!({"command": name, "action": request["action"], "target": request["target"]}));
-        }
-        match name {
+        let done = match name {
             "snapshot" => self.snapshot(request, engine, now),
             "grid" if request["columns"].is_null() => Ok(Answer::Ready(json!({"keyboard": self.has_shared()}))),
             "grid" => {
@@ -650,16 +785,27 @@ impl House {
                 self.keys_changed = true;
                 answer.map(Answer::Ready)
             }
-            "awake" => self.awake.command(request, now.ms, &mut self.store).map(Answer::Ready),
+            "awake" => {
+                let before = self.awake.status();
+                let answer = self.awake.command(request, now.ms, &mut self.store).map(Answer::Ready);
+                let after = self.awake.status();
+                if after != before {
+                    self.log.write("awake_transition", after);
+                }
+                answer
+            }
             "intensity" => self.set_intensity(request, engine).map(Answer::Ready),
             "recover" => {
                 self.signals.start_again();
-                let mut missing = false;
-                for light in &self.lights {
-                    if let Some(runner) = &light.runner {
-                        missing |= !light.state.online;
-                        runner.renew();
-                    }
+                for runner in self.lights.iter().filter_map(|l| l.runner.as_ref()) {
+                    runner.renew();
+                }
+                let renewed: Vec<&str> = self.lights.iter().filter(|l| l.runner.is_some()).map(|l| l.family.id.as_str()).collect();
+                self.log.write("stream_reassert", json!({"reason": "recover", "devices": renewed}));
+                let missing = self.map.iter().any(|entry| !self.is_online(entry)) || self.lights.iter().any(|l| l.runner.is_some() && !l.state.online);
+                if missing {
+                    self.log.write("recover_rescan", json!({}));
+                    self.rescan(now.at)?;
                 }
                 Ok(Answer::Ready(json!({"accepted": true, "rescan": missing})))
             }
@@ -669,26 +815,78 @@ impl House {
                 Ok(Answer::Ready(json!({"paused": self.screen.lights_paused(now)})))
             }
             "hardware" if request["action"] == "let_go" => self.let_go(&request["device"]),
-            "hardware" => self.hardware(request, now.at),
+            "hardware" if request["action"] == "rescan" => self.rescan(now.at),
+            "hardware" if matches!(request["action"].as_str(), Some("profile_save" | "profile_load" | "profile_remove")) => {
+                self.profile(request, engine)
+            }
+            "hardware" => self.hardware(request, engine, now.at),
             "keyboard_free" => {
-                self.lights.iter_mut().filter(|l| l.family.shared && l.wanted).for_each(|l| l.free = true);
+                let mut came = false;
+                for light in self.lights.iter_mut().filter(|l| l.family.shared && l.wanted && !l.free) {
+                    (light.free, came) = (true, true);
+                }
+                // it is shown for as long as the others were
+                if let (true, one @ Test::Identify { .. }) = (came, engine.current_test().clone()) {
+                    engine.test(one, now.at);
+                }
                 Ok(Answer::Ready(accepted()))
             }
             "network" => self.network(request),
-            "stop_test" => test(engine, Test::None),
-            "preview_standby" => test(engine, Test::Standby),
-            "calibrate" => test(engine, Test::Calibration),
-            "identify_all" => test(engine, Test::Identify(None)),
+            "stop_test" if !request["test"].is_null() && !self.is_test(&request["test"], engine) => Ok(Answer::Ready(accepted())),
+            "stop_test" => {
+                engine.test(Test::None, now.at);
+                Ok(Answer::Ready(accepted()))
+            }
+            "client_gone" => {
+                if self.keeper == Keeper::Connection(request["client"].as_u64().unwrap_or(0)) {
+                    engine.test(Test::None, now.at);
+                }
+                Ok(Answer::Ready(accepted()))
+            }
+            "preview_standby" => self.begin_test(Test::Standby, request, engine, now),
+            "calibrate" => self.begin_test(Test::Calibration, request, engine, now),
+            "keep_test" => {
+                // one without a page stays with its connection
+                let present = matches!(self.keeper, Keeper::Page(_)) && self.is_test(&request["test"], engine);
+                if present {
+                    self.keeper = Keeper::Page(now.at);
+                }
+                Ok(Answer::Ready(json!({"accepted": present})))
+            }
+            "identify_all" => self.begin_test(Test::Identify { which: None }, request, engine, now),
             "identify" => {
                 let id = self.known_light(&request["device"])?;
-                test(engine, Test::Identify(Some(id)))
+                self.begin_test(Test::Identify { which: Some(id) }, request, engine, now)
             }
             "save" => {
                 self.save(request, engine)?;
                 self.snapshot(&json!({}), engine, now)
             }
             _ => Err(refused("this command is not known")),
+        };
+        if !looks {
+            let mut data = json!({"command": name, "action": request["action"], "target": request["target"]});
+            if !request["device"].is_null() {
+                data["device"] = request["device"].clone();
+            }
+            if !request["value"].is_null() || (name == "intensity" && request["target"] == "night") {
+                data["value"] = request["value"].clone();
+            }
+            if matches!(name, "intensity" | "save") && done.is_ok() {
+                data["revision"] = json!(self.revision);
+            } else if !request["revision"].is_null() {
+                data["revision"] = request["revision"].clone();
+            }
+            if name == "save" && !request["settings"]["fps"].is_null() {
+                data["fps"] = request["settings"]["fps"].clone();
+            }
+            // what was refused is not taken for something that was done
+            if let Err(error) = &done {
+                data["error"] = json!(error.to_string());
+            }
+            self.log.write("control_action", data);
         }
+        done
     }
 
     /// Whether it ends because the other light program runs.
@@ -712,6 +910,10 @@ impl House {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.log.write("lights_released", json!({"hanging": all.iter().filter(|r| !r.has_ended()).count()}));
+        let now = Now { ms: clock::now(), at: Instant::now() };
+        let status = self.status(engine, now);
+        let preview_encodes = engine.shot().map_or(0, |s| s.preview_stats().0);
+        self.checkpoint.maybe_write(&status, self.revision, preview_encodes, now.at, true, &self.log);
     }
 }
 

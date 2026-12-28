@@ -19,15 +19,28 @@ internal sealed partial class FakeLightProgram : IDisposable
     /// Every request but the snapshots, without its token and number.
     internal readonly ConcurrentQueue<string> Requests = new();
     internal int Snapshots, Strangers;
+    /// Who is connected now; a test of the OpenRGB light program ends when the one who asked for it hangs up.
+    internal int Connected;
     /// Refuses the next change with this text.
     internal string Refuse;
+    /// It says yes and changes nothing.
+    internal bool Forgets;
     /// Takes the next change and never answers it.
     internal bool Silent;
     /// Runs between a snapshot and the change after it: another panel's change.
     internal Action<JsonObject> Meanwhile;
     internal int AnswerDelay;
+    /// The number of the last test the own engine began, how often it was kept, and which connection the OpenRGB program's test hangs on.
+    internal int Test, Kept;
+    NamedPipeServerStream tester;
 
     internal AmbientEndpoint Endpoint => stop.IsCancellationRequested ? null : new(pipe, token, Environment.ProcessId);
+    /// The record by which another process finds this one, in a folder of the checks.
+    internal void Tell(string folder)
+    {
+        System.IO.Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "office-control.json"), new JsonObject { ["endpoint"] = pipe, ["token"] = token, ["pid"] = Environment.ProcessId, ["protocol"] = 1 }.ToJsonString());
+    }
     internal string[] Take() { var all = Requests.ToArray(); Requests.Clear(); return all; }
     internal void Change(Action<JsonObject> change) { lock (gate) change(State); }
     internal JsonNode Read(Func<JsonObject, JsonNode> read) { lock (gate) return read(State)?.DeepClone(); }
@@ -37,13 +50,13 @@ internal sealed partial class FakeLightProgram : IDisposable
         State = (JsonObject)JsonNode.Parse("""
             {"revision":7,"online":["l1"],
              "settings":{"monitor":"primary","enabled":true,"fps":15,"smoothing_ms":140,"strategy":"mapped","black_bar_detect":true,"saturation":1.2,"brightness":1,
-               "follow_display_brightness":true,"standby":"hold","fullscreen_profiles":{"C:/Films/player.exe":40},"a_later_setting":{"x":[1,2.5]}},
+               "follow_display_brightness":true,"standby":"hold","fullscreen_intensity":60,"fullscreen_profiles":{"C:/Films/player.exe":40},"a_later_setting":{"x":[1,2.5]}},
              "layout":[{"id":"l1","x":0.125,"y":0.5}],
              "intensity":{"revision":3,"master":80,"fullscreen":60,"night_weight":0,"devices":[]},
              "status":{"awake":{"mode":"automatic","keep_screen_on":false,"until_ms":0,"interval_seconds":0,"active":false,"error":"",
                "intervals":[{"label":"30 minutes","seconds":1800},{"label":"2 hours","seconds":7200}]}},
              "screen":{"managed":true,"screen_disabled":false,"lighting_disabled":false,"screen_pause":{"kind":"none","until":0},"lighting_pause":{"kind":"none","until":0},
-               "automatic_pause":"","temperature":5200,"brightness":0.95,"temperature_offset":0,"brightness_offset":0,"preview":false,"error":"","revision":11,"sunrise":"07:20","sunset":"16:30",
+               "automatic_pause":"","temperature":5200,"brightness":0.95,"temperature_offset":0,"brightness_offset":0,"preview":false,"error":"","cycle_seconds":43200,"cycle_state":"day","revision":11,"sunrise":"07:20","sunset":"16:30",
                "settings":{"DayConfiguration":{"Temperature":6600,"Brightness":1},"NightConfiguration":{"Temperature":3900,"Brightness":0.85},"ConfigurationTransitionDuration":"00:40:00",
                  "ConfigurationTransitionOffset":0,"ConfigurationSmoothingMaxDuration":"00:00:05","IsManualSunriseSunsetEnabled":true,"ManualSunriseTime":"07:20:00","ManualSunsetTime":"16:30:00",
                  "Location":null,"IsDefaultToDayConfigurationEnabled":false,"IsConfigurationSmoothingEnabled":true,"IsPauseWhenFullScreenEnabled":false,"IsGammaPollingEnabled":false,
@@ -72,6 +85,7 @@ internal sealed partial class FakeLightProgram : IDisposable
 
     async Task ServeAsync(NamedPipeServerStream server)
     {
+        Interlocked.Increment(ref Connected);
         using (server)
             try
             {
@@ -81,7 +95,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                     var request = (JsonObject)JsonNode.Parse(line);
                     if (request.Text("token") != token) { Interlocked.Increment(ref Strangers); return; }
                     if (AnswerDelay > 0) await Task.Delay(AnswerDelay, stop.Token);
-                    if (Answer(request) is not { } answer) { await Task.Delay(Timeout.Infinite, stop.Token); return; }
+                    if (Answer(request, server) is not { } answer) { await Task.Delay(Timeout.Infinite, stop.Token); return; }
                     var bytes = Encoding.UTF8.GetBytes(answer.ToJsonString() + "\n");
                     // in two parts, as a long answer arrives
                     await server.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), stop.Token);
@@ -90,9 +104,14 @@ internal sealed partial class FakeLightProgram : IDisposable
                 }
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally
+            {
+                lock (gate) if (tester == server) (tester, State["test_mode"]) = (null, "none");
+                Interlocked.Decrement(ref Connected);
+            }
     }
 
-    JsonObject Answer(JsonObject request)
+    JsonObject Answer(JsonObject request, NamedPipeServerStream from)
     {
         long id = request.Whole("id", 0);
         JsonObject Good(JsonNode result) => new() { ["id"] = id, ["ok"] = true, ["result"] = result?.DeepClone() ?? new JsonObject() };
@@ -101,18 +120,30 @@ internal sealed partial class FakeLightProgram : IDisposable
         {
             string command = request.Text("command");
             if (command == "snapshot") { Snapshots++; return Good(Snapshot(request)); }
+            if (command == "keep_test")
+            {
+                bool runs = State.Text("test_mode") != "none" && request.Whole("test", 0) == Test;
+                if (runs) Kept++;
+                return Good(new JsonObject { ["accepted"] = runs });
+            }
             if (Meanwhile is { } other) { Meanwhile = null; other(State); }
             request.Remove("id"); request.Remove("token");
             Requests.Enqueue(request.ToJsonString());
             if (Refuse is { } why) { Refuse = null; return Bad(why); }
             if (Silent) { Silent = false; return null; }
-            if (AnswerOwn(command, request, Good, Bad) is { } own) return own;
+            if (Forgets) return Good(null);
+            if (AnswerOwn(command, request, from, Good, Bad) is { } own) return own;
             var screen = (JsonObject)State["screen"];
             var awake = (JsonObject)State["status"]["awake"];
             switch (command, request.Text("action") ?? request.Text("target"))
             {
+                case ("identify" or "identify_all" or "recover", _): return Good(null);
+                case ("calibrate" or "preview_standby" or "stop_test", _):
+                    State["test_mode"] = command switch { "calibrate" => "calibration", "stop_test" => "none", _ => "standby" };
+                    tester = command == "stop_test" ? null : from;
+                    return Good(null);
                 case ("intensity", "master"): State["intensity"]["master"] = request["value"].DeepClone(); return Good(State["intensity"]);
-                case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); return Good(State["intensity"]);
+                case ("intensity", "fullscreen"): State["intensity"]["fullscreen"] = request["value"].DeepClone(); State["settings"]["fullscreen_intensity"] = request["value"].DeepClone(); return Good(State["intensity"]);
                 case ("intensity", var what):
                     var light = (JsonObject)((JsonArray)State["intensity"]["devices"]).First(d => d.Text("id") == request.Text("device"));
                     light[what == "night" ? "night" : "value"] = request["value"]?.DeepClone();
@@ -120,6 +151,7 @@ internal sealed partial class FakeLightProgram : IDisposable
                 case ("save", _):
                     if (request.Whole("revision", 0) != State.Whole("revision", 0)) return Bad("Settings changed in another panel. Reload before saving");
                     State["settings"] = request["settings"].DeepClone(); State["layout"] = request["layout"].DeepClone(); State["revision"] = State.Whole("revision", 0) + 1;
+                    if (State["settings"].At("fullscreen_intensity") is { } full) State["intensity"]["fullscreen"] = full.DeepClone();
                     return Good(State);
                 case ("screen", "save"):
                     if (request.Whole("revision", 0) != screen.Whole("revision", 0)) return Bad("Settings changed in another panel. Reload before saving");
