@@ -52,6 +52,8 @@ internal static class GamePictures
     internal static (BitmapSource Icon, BitmapSource Banner) Decoded(GameInfo game) =>
         game == null ? default : (Within(game.Icon, 512, 512, 1 << 20), Within(game.Banner, 1920, 1088, 9 << 20));
     internal static BitmapSource Wide((BitmapSource Icon, BitmapSource Banner) pictures) => pictures.Banner ?? pictures.Icon;
+    /// For a reader that has a second picture for the same place: whether the first one will be shown. Its frame alone does not tell.
+    internal static bool Shows(GamePicture icon, GamePicture banner) => Within(icon, 512, 512, 1 << 20) != null || Within(banner, 1920, 1088, 9 << 20) != null;
     static BitmapSource Within(GamePicture picture, int width, int height, int bytes)
     {
         if (picture?.Bgra == null || picture.Bgra.Length > bytes) return null;
@@ -84,10 +86,10 @@ internal static class GamePictures
         if (entry.IsDir || entry.IsUp || entry.Size == 0) return null;
         try
         {
-            if (!GameFiles.MayHavePicture(entry.Path)) return null;
-            var origin = GameSource.Of(entry.Path, entry.Attributes);
+            if (!GameFiles.MayHavePicture(entry.Path) || GameSource.Known(entry) is not { } now) return null;
+            var origin = GameSource.Of(entry.Path, now.Attributes);
             if (!origin.ListsRead() && !origin.Keeps()) return null;
-            var question = KeptPictures.Ask(entry.Path, entry.Modified, entry.Size, origin);
+            var question = KeptPictures.Ask(entry.Path, now.Modified, now.Size, origin);
             var game = KeptPictures.Get(question);
             if (game == null)
             {
@@ -100,7 +102,7 @@ internal static class GamePictures
                 if (!tracks.Refused && !KeptPictures.Keep(question, game)) return null; // cleared meanwhile: asked again
             }
             var picture = size > 32 ? Fit(game.Banner ?? game.Icon, size) : game.Row;
-            if (picture != null) own.AddOrUpdate(picture, question);
+            if (picture != null) own.AddOrUpdate(picture, new(question, entry.Modified, entry.Size, game.Tracks));
             return picture;
         }
         // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
@@ -109,11 +111,23 @@ internal static class GamePictures
     /// No tile shows more than 256 pixels.
     static BitmapSource Small(BitmapSource picture) => picture != null && Math.Max(picture.PixelWidth, picture.PixelHeight) > 256 ? Fit(picture, 256) : picture;
 
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, KeptPictures.Question> own = [];
+    /// What a picture was given out for: the file as its row had it then, and the tracks of a sheet.
+    sealed record Given(KeptPictures.Question Question, DateTime Modified, long Size, IReadOnlyList<TrackStamp> Tracks);
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, Given> own = [];
     /// A picture out of a game file, not the icon of a type.
     internal static bool Own(ImageSource image) => image != null && own.TryGetValue(image, out _);
     /// Cleared since it was given out: its row shows the type's icon again, unless the file is read anew.
-    internal static bool Forgotten(ImageSource image) => image != null && own.TryGetValue(image, out var asked) && KeptPictures.Number(asked.Switch) != asked.Number;
+    internal static bool Forgotten(ImageSource image) => image != null && own.TryGetValue(image, out var given) && KeptPictures.Number(given.Question.Switch) != given.Question.Number;
+    /// Still this row's: neither cleared, nor was the file or a track of the sheet rewritten. Asks the folder for the tracks: not on the window's thread.
+    internal static bool Current(ImageSource image, Entry entry) => image != null && own.TryGetValue(image, out var given) && !Forgotten(image)
+        && given.Modified == entry.Modified && given.Size == entry.Size && TrackStamp.AllHold(given.Tracks, entry.Path);
+    /// A game no list may open: Windows is not asked to make a thumbnail of it either, as the programs it has for that open the file.
+    internal static bool LeaveClosed(Entry entry)
+    {
+        if (entry.IsDir || entry.IsUp || !GameFiles.SurelyGame(entry.Path)) return false;
+        try { return GameSource.Known(entry) is { } now && GameSource.Of(entry.Path, now.Attributes) is GameOrigin.Online or GameOrigin.Vault; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return true; }
+    }
 }
 
 /// What a game file shows of itself; both null: nothing.

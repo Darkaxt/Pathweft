@@ -8,6 +8,8 @@ internal sealed class GamePicturesRun
 {
     internal sealed record Item(string Path, long Size, DateTime Modified, GameOrigin Origin);
     const int MostFailures = 10;
+    /// Every file of the folder as it was when the question was asked: nothing else, and none changed since, is read.
+    IReadOnlyDictionary<string, Item> planned;
     static readonly HashSet<string> TrackTypes = new(StringComparer.OrdinalIgnoreCase) { ".bin", ".iso", ".img", ".raw" };
 
     internal string Folder { get; private init; }
@@ -23,13 +25,16 @@ internal sealed class GamePicturesRun
     /// Why it ended early, or null.
     internal string Stopped { get; private set; }
 
-    internal static GamePicturesRun Plan(string folder)
+    internal static GamePicturesRun Plan(string folder, CancellationToken cancel)
     {
-        var files = new DirectoryInfo(folder).EnumerateFiles().Where(f => f.Length > 0).Select(Now).ToList();
+        var all = new List<Item>();
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles()) { cancel.ThrowIfCancellationRequested(); all.Add(Now(file)); }
+        var files = all.Where(f => f.Size > 0).ToList();
         var unknown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ofSheets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files.Where(f => f.Origin is GameOrigin.Online or GameOrigin.Local && GameFiles.MayHavePicture(f.Path)))
         {
+            cancel.ThrowIfCancellationRequested();
             if (Kept(file) is not { } kept) unknown.Add(file.Path);
             else foreach (var track in kept.Tracks) ofSheets.Add(Path.Combine(folder, track.Name));
         }
@@ -40,7 +45,7 @@ internal sealed class GamePicturesRun
         var tracks = sheets.Count == 0 ? [] : online.Where(f => TrackTypes.Contains(Path.GetExtension(f.Path)));
         return new()
         {
-            Folder = folder,
+            Folder = folder, planned = all.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase),
             Allowed = games.Concat(tracks).DistinctBy(f => f.Path).ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase),
             Work = [.. sheets, .. games.Where(f => !GameFiles.IsSheet(f.Path))],
         };
@@ -87,9 +92,10 @@ internal sealed class GamePicturesRun
 
     (GameImages Images, bool LeftOut, IEnumerable<string> Tracks) Read(Item item, CancellationToken cancel)
     {
-        if (!Same(item)) return (null, true, []);
+        cancel.ThrowIfCancellationRequested();
+        if (!Approved(new(item.Path))) return (null, true, []);
         var question = KeptPictures.Ask(item.Path, item.Modified, item.Size, item.Origin);
-        var tracks = new SheetTracks(file => Now(file) is var now && (now.Origin == GameOrigin.Local || Allowed.TryGetValue(now.Path, out var allowed) && allowed == now));
+        var tracks = new SheetTracks(Approved);
         var images = GamePictures.Images(GamePictures.Decoded(GameFiles.Read(item.Path, cancel, forPicture: true, tracks)), tracks);
         var names = tracks.Asked.Select(t => Path.Combine(Folder, t.Name)).ToList();
         if (tracks.Refused) return (null, true, names);
@@ -97,5 +103,7 @@ internal sealed class GamePicturesRun
         if (KeptPictures.Keep(question, images) && images.Row != null) KeptPictures.Tell(item.Path);
         return (images, false, names);
     }
-    static bool Same(Item item) => new FileInfo(item.Path) is { Exists: true } file && Now(file) == item;
+    /// As it was planned, and here, or one of those that may be downloaded.
+    bool Approved(FileInfo file) => file.Exists && planned.TryGetValue(file.FullName, out var then) && Now(file) is var now
+        && now.Size == then.Size && now.Modified == then.Modified && (now.Origin == GameOrigin.Local || now.Origin == GameOrigin.Online && Allowed.ContainsKey(now.Path));
 }

@@ -68,7 +68,7 @@ public partial class SettingsWindow
             new() { Page = SettingsPage.StartMenu, Group = "General", Title = "Start menu", Card = StartMenuCard, OnOpen = () => { ShowStartMenuPage(); startMenuBuilt = true; } },
             new() { Page = SettingsPage.Notices, Group = "General", Title = "Notices", Card = NoticesCard, OnOpen = () => NoticesHost.Content ??= new Notices.NoticesPage() },
             new() { Page = SettingsPage.Browsing, Group = "Files", Title = "Browsing", Card = BrowsingCard },
-            new() { Page = SettingsPage.Previews, Group = "Files", Title = "Previews", Card = PreviewsCard },
+            new() { Page = SettingsPage.Previews, Group = "Files", Title = "Previews", Card = PreviewsCard, OnOpen = () => { if (IsLoaded) RefreshGameFiles(); } },
             new() { Page = SettingsPage.Transfers, Group = "Files", Title = "Transfers", Card = TransfersCard },
             new() { Page = SettingsPage.Index, Group = "Files", Title = "File index", Card = IndexCard, OnOpen = () => { if (IsLoaded) _ = RefreshIndex(); } },
             new() { Page = SettingsPage.History, Group = "Files", Title = "Tags and history", Card = HistoryCard },

@@ -20,12 +20,14 @@ public static class Thumbnails
 
     static long Bytes(BitmapSource b) => (long)b.PixelWidth * b.PixelHeight * 4;
 
+    /// The thumbnail Windows has already, else the type's icon: nothing opens the file.
+    internal static BitmapSource GetClosed(string path, int size, long stamp) => Get(path, size, false, stamp, onlyMade: true) ?? Get(path, size, iconOnly: true);
     /// Returns a frozen image (safe to hand to the UI thread) or null. Call from an STA thread.
-    public static BitmapSource Get(string path, int size, bool iconOnly = false, long stamp = 0)
+    public static BitmapSource Get(string path, int size, bool iconOnly = false, long stamp = 0, bool onlyMade = false)
     {
         var key = $"{path}|{size}|{iconOnly}|{stamp}";
         if (cache.TryGetValue(key, out var hit)) { cache[key] = (hit.Image, DateTime.UtcNow.Ticks); return hit.Image; }
-        var image = Fetch(path, size, iconOnly);
+        var image = Fetch(path, size, iconOnly, onlyMade);
         if (image == null) return null;
         if (cache.TryAdd(key, (image, DateTime.UtcNow.Ticks)) && Interlocked.Add(ref bytes, Bytes(image)) > MaxBytes) Trim();
         return image;
@@ -42,13 +44,20 @@ public static class Thumbnails
             }
     }
 
-    static BitmapSource Fetch(string path, int size, bool iconOnly)
+#if DEBUG
+    /// Each picture Windows may make by opening the file.
+    internal static Action<string> MadeForVerification;
+#endif
+    static BitmapSource Fetch(string path, int size, bool iconOnly, bool onlyMade)
     {
+#if DEBUG
+        if (!iconOnly && !onlyMade) MadeForVerification?.Invoke(path);
+#endif
         if (SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var obj) != 0) return null;
         var factory = (IShellItemImageFactory)obj;
         try
         {
-            if (factory.GetImage(new SIZE { cx = size, cy = size }, iconOnly ? SIIGBF_ICONONLY : SIIGBF_RESIZETOFIT, out var hbmp) != 0) return null;
+            if (factory.GetImage(new SIZE { cx = size, cy = size }, iconOnly ? SIIGBF_ICONONLY : onlyMade ? SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY : SIIGBF_RESIZETOFIT, out var hbmp) != 0) return null;
             try { return ToBitmapSource(hbmp); }
             finally { DeleteObject(hbmp); }
         }
@@ -203,7 +212,7 @@ public static class Thumbnails
     });
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-    const int SIIGBF_RESIZETOFIT = 0, SIIGBF_ICONONLY = 0x4;
+    const int SIIGBF_RESIZETOFIT = 0, SIIGBF_ICONONLY = 0x4, SIIGBF_THUMBNAILONLY = 0x8, SIIGBF_INCACHEONLY = 0x10;
 
     [StructLayout(LayoutKind.Sequential)] struct SIZE { public int cx, cy; }
     [StructLayout(LayoutKind.Sequential)]

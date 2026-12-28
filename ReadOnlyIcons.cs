@@ -16,8 +16,9 @@ internal static class ReadOnlyIcons
         if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes) || PaneView.OnNetwork(entry.Path)) return AttributeReason(entry.IsDir, entry.Attributes);
         try
         {
-            string reason = AttributeReason(entry.IsDir, File.GetAttributes(entry.Path));
-            if (reason.Length > 0) return reason;
+            var now = File.GetAttributes(entry.Path);
+            string reason = AttributeReason(entry.IsDir, now);
+            if (reason.Length > 0 || HashCache.IsPlaceholder(now)) return reason; // a hit of the index comes without its attributes
             return !entry.IsDir && Archive.IsArchiveName(entry.Path) ? Archive.ChangeReason(entry.Path) is { Length: > 0 } why ? "Archive contents are read-only: " + why : "" : "";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; } // unknown access is not a read-only claim

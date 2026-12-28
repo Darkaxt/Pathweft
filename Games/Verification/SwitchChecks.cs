@@ -67,7 +67,7 @@ internal static class SwitchChecks
         SwitchFormat.Keys = () => keys;
 
         byte[] metaNca = BuildMetaNca(hk, ak, null, 5, 0x0100AABBCCDDEE00UL, 65536, 0x80, 0);
-        byte[] ctrlNca = BuildControlNca(hk, ak, null, 5, 3, BuildNacp(false, ("Orbit Game", "Orbit Pub"), ("Orbit UK", "Orbit Pub")), ("icon_AmericanEnglish.dat", TinyJpeg));
+        byte[] ctrlNca = BuildControlNca(hk, ak, null, 5, 3, BuildNacp(false, ("Orbit Game", "Orbit Pub"), ("Orbit UK", "Orbit Pub")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100AABBCCDDEE00UL);
         byte[] nsp = BuildPfs0(("meta.cnmt.nca", metaNca), ("ctrl.nca", ctrlNca));
 
         var fmt = new SwitchFormat();
@@ -85,6 +85,20 @@ internal static class SwitchChecks
         check(xInfo is not null && !xInfo.Encrypted && xInfo.Title == "Orbit Game" &&
               Row(xInfo, "Cartridge size") == "8 GiB" && xInfo.Icon is not null,
             "Switch XCI: secure partition HFS0 decrypted");
+
+        // the art of another game in the same package
+        byte[] other = BuildControlNca(hk, ak, null, 5, 3, BuildNacp(false, ("Other Game", "Orbit Pub")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100112233440000UL);
+        var alone = fmt.Read(Mem(BuildPfs0(("meta.cnmt.nca", metaNca), ("other.nca", other))), "alone.nsp");
+        check(alone is { Title: null, Icon: null, Encrypted: false } && Row(alone, "Title ID") == "0100AABBCCDDEE00" && Row(alone, "Keys") is null, "Switch: a game without title and picture of its own does not take another game's");
+        byte[] addOn = BuildMetaNca(hk, ak, null, 5, 0x0100AABBCCDDF001UL, 0, 0x82, 0x0100AABBCCDDEE00UL);
+        check(fmt.Read(Mem(BuildPfs0(("add.cnmt.nca", addOn), ("other.nca", other))), "add.nsp") is { Title: null, Icon: null }, "Switch: nor does an add-on");
+        check(fmt.Read(Mem(BuildPfs0(("add.cnmt.nca", addOn), ("other.nca", other), ("ctrl.nca", ctrlNca))), "add.nsp") is { Title: "Orbit Game", Icon: not null }, "Switch: an add-on shows the game it belongs to");
+
+        // what follows the sixteen plain titles is no language
+        byte[] nacp = BuildNacp(false, ("Plain Game", "Orbit Pub"));
+        "Ghost Name"u8.CopyTo(nacp.AsSpan(0x3000)); "Ghost Maker"u8.CopyTo(nacp.AsSpan(0x3200)); nacp[0x3215] = 0;
+        var plain = fmt.Read(Mem(BuildPfs0(("ctrl.nca", BuildControlNca(hk, ak, null, 5, 3, nacp, ("icon_AmericanEnglish.dat", TinyJpeg))))), "plain.nsp");
+        check(plain?.Title == "Plain Game" && !plain.Rows.Any(r => r.Value.Contains("Ghost") || r.Value.Contains("Chinese") || r.Value.Contains("Portuguese")), "Switch: what follows sixteen plain titles is not taken for more languages");
     }
 
     static void CheckWrongAndMissingKeys(Action<bool, string> check)
@@ -123,7 +137,7 @@ internal static class SwitchChecks
 
         // Ticket-encrypted game
         byte[] tik = BuildTicket(rightsId, titleKeyEnc);
-        byte[] ctrlNca = BuildControlNca(hk, titleKeyPlain, rightsId, 5, 3, BuildNacp(false, ("Ticket Game", "Tik Pub")), ("icon_AmericanEnglish.dat", TinyJpeg));
+        byte[] ctrlNca = BuildControlNca(hk, titleKeyPlain, rightsId, 5, 3, BuildNacp(false, ("Ticket Game", "Tik Pub")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100556677889900UL);
         byte[] metaNca = BuildMetaNca(hk, ak, null, 5, 0x0100556677889900UL, 0, 0x80, 0);
         byte[] nsp = BuildPfs0(($"{Convert.ToHexString(rightsId).ToLowerInvariant()}.tik", tik), ("meta.cnmt.nca", metaNca), ("ctrl.nca", ctrlNca));
         var tInfo = fmt.Read(Mem(nsp), "tik.nsp");
@@ -214,14 +228,14 @@ internal static class SwitchChecks
         SwitchFormat.Keys = () => SwitchKeys.Parse($"header_key = {Convert.ToHexString(hk)}\nkey_area_key_application_04 = {Convert.ToHexString(ak)}");
 
         byte[] metaNca = BuildMetaNca(hk, ak, null, 5, 0x0100998877665500UL, 0, 0x80, 0);
-        byte[] ctrlNca = BuildControlNca(hk, ak, null, 5, 3, BuildNacp(false, ("Budget Game", "Pub")), ("icon_AmericanEnglish.dat", TinyJpeg));
+        byte[] ctrlNca = BuildControlNca(hk, ak, null, 5, 3, BuildNacp(false, ("Budget Game", "Pub")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100998877665500UL);
         byte[] nsp = BuildPfs0(("meta.cnmt.nca", metaNca), ("ctrl.nca", ctrlNca));
 
         // Wrap in a GameBytes that throws InvalidDataException when reading the control NCA's data (simulating 16 MB budget).
         var limited = new BudgetCutBytes(nsp, nsp.Length - ctrlNca.Length + 0xC00);
         var info = new SwitchFormat().Read(limited, "budget.nsp");
-        check(info is not null && Row(info, "Title ID") == "0100998877665500" && info.Icon is null,
-            "Switch: control part beyond budget keeps meta rows without throwing");
+        check(info is not null && Row(info, "Title ID") == "0100998877665500" && info.Icon is null && !info.Encrypted && Row(info, "Keys") == SwitchFormat.Unreadable,
+            "Switch: control part beyond budget keeps meta rows without throwing, and says that content could not be read");
     }
 
     sealed class BudgetCutBytes(byte[] data, long cutAt) : GameBytes

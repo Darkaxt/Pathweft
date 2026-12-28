@@ -692,12 +692,7 @@ internal static class DiscsChecks
             BytesRead += n;
             return n;
         }
-        public override int Read(Span<byte> buffer)
-        {
-            int n = base.Read(buffer);
-            BytesRead += n;
-            return n;
-        }
+        // a read into a span comes here too, through the one above
     }
 }
 #endif

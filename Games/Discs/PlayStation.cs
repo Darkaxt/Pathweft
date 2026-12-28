@@ -58,8 +58,9 @@ internal sealed class PlayStationFormat : IGameFormat
 
         string folder = isFilm ? "UMD_VIDEO" : "PSP_GAME";
         GamePicture icon = GameBytes.Optional(() => ReadPng(iso, $"{folder}/ICON0.PNG", MaxIconBytes));
-        GamePicture banner = GameBytes.Optional(() => ReadPng(iso, $"{folder}/PIC0.PNG", MaxBannerBytes))
-            ?? (isFilm ? null : GameBytes.Optional(() => ReadPng(iso, "PSP_GAME/PIC1.PNG", MaxBannerBytes)));
+        GamePicture banner = GameBytes.Optional(() => ReadPng(iso, $"{folder}/PIC0.PNG", MaxBannerBytes));
+        if (!GamePictures.Shows(null, banner))
+            banner = isFilm ? null : GameBytes.Optional(() => ReadPng(iso, "PSP_GAME/PIC1.PNG", MaxBannerBytes));
 
         var info = new GameInfo("PlayStation Portable", title ?? iso.VolumeId) { Icon = icon, Banner = banner };
         if (isFilm) info.With("Type", "Film");

@@ -22,9 +22,7 @@ internal static class DiscPicturesChecks
     {
         var fmt = new PlayStationFormat();
         byte[] sfo = DiscsChecks.BuildTestSfo([("DISC_ID", "ULUS90001"), ("DISC_VERSION", "1.00"), ("TITLE", "Made-Up PSP")]);
-        byte[] iconPng = [.. PngHeader, 0x01, 0x02];
-        byte[] pic0Png = [.. PngHeader, 0x10, 0x20, 0x30];
-        byte[] pic1Png = [.. PngHeader, 0x40, 0x50, 0x60, 0x70];
+        byte[] iconPng = XboxChecks.Png(144, 80), pic0Png = XboxChecks.Png(310, 180), pic1Png = XboxChecks.Png(480, 272);
         byte[] badPng = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
 
         // 1. Icon + PIC0, no PIC1
@@ -44,6 +42,10 @@ internal static class DiscPicturesChecks
         GameInfo g3 = fmt.Read(new MemBytes(iso3), "p3.iso");
         check(g3 is not null && g3.Icon is not null && g3.Banner is not null && g3.Banner.Bgra.SequenceEqual(pic1Png),
             "PSP damaged PIC0 falls back to PIC1");
+
+        // signed as a PNG, but its pixels are not there
+        g3 = fmt.Read(new MemBytes(DiscsChecks.BuildMinimalIso("PSP_4", [], "PSP_GAME", [("PARAM.SFO;1", sfo), ("PIC0.PNG;1", pic0Png[..60]), ("PIC1.PNG;1", pic1Png)])), "p4.iso");
+        check(g3?.Banner != null && g3.Banner.Bgra.SequenceEqual(pic1Png), "PSP: a PIC0 that only begins like a picture falls back to PIC1 as well");
 
         // 4. Film disc (UMD_VIDEO/PARAM.SFO, no PSP_GAME)
         byte[] filmSfo = DiscsChecks.BuildTestSfo([("DISC_ID", "ULUS90002"), ("TITLE", "Made-Up Film")]);

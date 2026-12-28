@@ -15,20 +15,19 @@ public partial class MainWindow
     void FollowGamePictures()
     {
         void Arrived(string path) => Dispatcher.BeginInvoke(() => { Left.GamePictureArrived(path); Right.GamePictureArrived(path); });
-        void Cleared(bool switches) => Dispatcher.BeginInvoke(() =>
-        {
-            Left.GamePicturesCleared(); Right.GamePicturesCleared();
-            if (switches) PreviewSession.RefreshSwitch();
-        });
-        KeptPictures.Arrived += Arrived; KeptPictures.Cleared += Cleared;
+        // a card on screen stays: read again for it, an online file would be downloaded and its picture kept anew
+        void Cleared(bool switches) => Dispatcher.BeginInvoke(() => { Left.GamePicturesCleared(); Right.GamePicturesCleared(); });
+        void OtherKeys() => Dispatcher.BeginInvoke(PreviewSession.RefreshSwitch);
+        KeptPictures.Arrived += Arrived; KeptPictures.Cleared += Cleared; SwitchKeyFile.Changed += OtherKeys;
         Closed += (_, _) =>
         {
-            KeptPictures.Arrived -= Arrived; KeptPictures.Cleared -= Cleared;
+            KeptPictures.Arrived -= Arrived; KeptPictures.Cleared -= Cleared; SwitchKeyFile.Changed -= OtherKeys;
             foreach (var run in gamePictureRuns.Values) run.Cancel();
         };
     }
 
     /// The folder whose games the command would read: the one selected, or the pane's own when nothing is. Null: nothing in it is online only.
+    /// A folder that does not answer in time has the command: its plan looks at every file, and says so when there is nothing to do.
     string GamePicturesFolder(PaneView p, List<Entry> selected)
     {
         if (selected.Count > 1) return null;
@@ -36,7 +35,7 @@ public partial class MainWindow
             return !p.InSearch && !PaneView.IsVirtual(p.Dir) && p.Items.Any(e => !e.IsDir && CloudVolumes.OnlineOnly(e.Path, e.Attributes)) ? p.Dir : null;
         string folder = selected[0].FolderTarget;
         if (folder == null || PaneView.IsVirtual(folder) || RemoteAddress.IsRemote(folder)) return null;
-        return CloudVolumes.OnGoogleDrive(folder) || BrowsedPath.Ask(() => new DirectoryInfo(folder).EnumerateFiles().Take(500).Any(f => CloudVolumes.OnlineOnly(f.FullName, f.Attributes)), false) ? folder : null;
+        return CloudVolumes.OnGoogleDrive(folder) || BrowsedPath.Ask(() => new DirectoryInfo(folder).EnumerateFiles().Any(f => HashCache.IsPlaceholder(f.Attributes)), true) ? folder : null;
     }
     MenuItem GamePicturesItem(string folder) => Item("Get game pictures…", "\uE7FC", "", () => GetGamePictures(folder), !gamePictureRuns.ContainsKey(folder));
 
@@ -65,16 +64,21 @@ public partial class MainWindow
         string outcome = null;
         try
         {
-            var plan = Task.Run(() => GamePicturesRun.Plan(folder));
-            if (await Task.WhenAny(plan, Task.Delay(Timeout.Infinite, cancel.Token)) != plan) return;
+            var plan = Task.Run(() => GamePicturesRun.Plan(folder, cancel.Token));
+            if (await Task.WhenAny(plan, Task.Delay(Timeout.Infinite, cancel.Token)) != plan)
+            {
+                _ = plan.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                return;
+            }
             var run = await plan;
             if (run.Work.Count == 0) { outcome = "Every game here has its picture already, or no file here can have one"; return; }
             string games = run.Work.Count == 1 ? "1 game" : $"{run.Work.Count:N0} games";
-            if (!Ask($"Get the pictures of {games}?", $"Pathweft reads at most 16 MB of each. The cloud drive may download whole files for it: up to {Fmt(run.Bytes)}.")) return;
+            if (!Ask($"Get the pictures of {games}?", $"Pathweft reads at most 16 MB of each. The cloud drive may download whole files for it: up to {Fmt(run.Bytes)} ({run.Bytes:N0} bytes).")) return;
             await run.Run(() => text.Text = $"Game pictures: {run.Done:N0} of {run.Work.Count:N0}", cancel.Token);
             outcome = (cancel.IsCancellationRequested ? "Cancelled. " : run.Stopped != null ? $"Stopped, as {run.Stopped} " : "")
                 + $"Game pictures: {run.Found:N0} found in {games}" + (run.LeftOut > 0 ? $", {run.LeftOut:N0} left out (changed or not readable)" : "");
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { outcome = "Game pictures: " + ex.Message; }
         finally
         {

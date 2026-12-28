@@ -17,6 +17,7 @@ internal sealed class SwitchFormat : IGameFormat
 
     /// Null, or an answer of null: without keys.
     internal static Func<SwitchKeys> Keys = SwitchKeyFile.Read;
+    internal const string Unreadable = "The content could not be read";
 
     public string[] Extensions { get; } = [".nsp", ".nsz", ".xci", ".xcz"];
 
@@ -103,6 +104,7 @@ internal sealed class SwitchFormat : IGameFormat
             .With("Title ID", titleId)
             .With("Version number", versionNum)
             .With("Key generation", keyGen);
+        info.With("Keys", file.StartOnly ? null : SwitchKeyFile.WhyNone());
         if (entries is not null) info.With("Files", entries.Count.ToString());
         info.With("Cartridge size", cartSize);
         return info;
@@ -180,11 +182,12 @@ internal sealed class SwitchFormat : IGameFormat
             break;
         }
         // its own title and icon: an update and the parts of one game differ in the last three digits only
-        ulong game = meta is null ? 0 : ulong.Parse(meta.Type == "Update" && meta.BelongsTo is not null ? meta.BelongsTo : meta.TitleId, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-        int own = controls.FindIndex(c => (c.Header.ProgramId ^ game) >> 12 == 0);
-        if (controls.Count > 0)
+        string gameId = meta?.Type is "Update" or "DLC" ? meta.BelongsTo ?? meta.TitleId : meta?.TitleId ?? fallbackTitleId;
+        // another game's title and picture would be wrong: the first ones are only taken when the package names no game
+        int own = gameId is null ? 0 : controls.FindIndex(c => (c.Header.ProgramId ^ ulong.Parse(gameId, NumberStyles.HexNumber, CultureInfo.InvariantCulture)) >> 12 == 0);
+        if (controls.Count > 0 && own >= 0)
         {
-            var (bytes, header) = controls[Math.Max(own, 0)];
+            var (bytes, header) = controls[own];
             control = Open(bytes, header, SwitchContent.ReadControl);
         }
 
@@ -195,10 +198,12 @@ internal sealed class SwitchFormat : IGameFormat
             return key is null ? null : GameBytes.Optional(() => read(bytes, header, key));
         }
 
+        bool nothingRead = sawNca && meta is null && control is null, noControl = controls.Count > 0 && own >= 0 && control is null;
         string keysRow = wrongHeaderKey ? "The key file does not fit"
             : missingKey is not null ? $"Missing {missingKey}"
+            : (nothingRead || noControl) && !file.StartOnly ? Unreadable // of a packed game only the start is here: no fault of the keys
             : null;
-        bool encrypted = keysRow is not null || (sawNca && meta is null && control is null);
+        bool encrypted = wrongHeaderKey || missingKey is not null || nothingRead;
 
         string titleId = meta?.TitleId ?? fallbackTitleId;
         string versionNum = meta is not null ? $"v{meta.Version}" : fallbackVer;

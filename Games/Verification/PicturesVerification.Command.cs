@@ -50,7 +50,7 @@ public partial class MainWindow
             GameFiles.OpenedForVerification = opened.Enqueue;
             GamePicturesAnswerForVerification = (q, d) => { (question, detail, quietBefore) = (q, d, opened.IsEmpty); return false; };
             GetGamePictures(folder); await GamePicturesForVerification;
-            check(question == "Get the pictures of 3 games?" && detail.Contains(Fmt(sum)) && quietBefore && opened.IsEmpty, $"GAME-12d: the question names the games and all that may be downloaded, and nothing is opened before or after a No ({question} {detail} {string.Join(", ", Opened())})");
+            check(question == "Get the pictures of 3 games?" && detail.Contains($"{Fmt(sum)} ({sum:N0} bytes)") && quietBefore && opened.IsEmpty, $"GAME-12d: the question names the games and all that may be downloaded, and nothing is opened before or after a No ({question} {detail} {string.Join(", ", Opened())})");
             GamePicturesAnswerForVerification = (_, _) =>
             {
                 File.SetAttributes(changed, FileAttributes.Normal); File.WriteAllBytes(changed, [.. game, 0]); File.SetAttributes(changed, FileAttributes.Offline);
@@ -96,17 +96,17 @@ public partial class MainWindow
             using var cancel = new CancellationTokenSource();
             int opens = 0;
             GameFiles.OpenedForVerification = _ => { if (Interlocked.Increment(ref opens) == 3) cancel.Cancel(); };
-            var run = GamePicturesRun.Plan(folder);
+            var run = GamePicturesRun.Plan(folder, CancellationToken.None);
             await run.Run(() => { }, cancel.Token);
             await Task.Delay(300);
             int kept = files.Count(f => GameRow(f) != null);
             check(run.Work.Count == 12 && run.Found == 2 && kept == 2, $"GAME-12d: cancelled in the middle, what was read before stays ({kept} of {run.Work.Count})");
             GameFiles.OpenedForVerification = null;
-            check(GamePicturesRun.Plan(folder).Work.Count == 10, "GAME-12d: started again, only the rest is asked for");
+            check(GamePicturesRun.Plan(folder, CancellationToken.None).Work.Count == 10, "GAME-12d: started again, only the rest is asked for");
             var locks = files.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
             try
             {
-                run = GamePicturesRun.Plan(folder);
+                run = GamePicturesRun.Plan(folder, CancellationToken.None);
                 await run.Run(() => { }, CancellationToken.None);
                 check(run.Stopped != null && run.LeftOut == 10 && run.Found == 0, "GAME-12d: after ten files in a row that cannot be read it stops and says why (" + run.Stopped + ")");
             }
@@ -193,15 +193,28 @@ public partial class MainWindow
             check(Read(archive) is { Title: "Far Example", Icon: not null }, $"GAME-13: a DS game whose picture lies 32 MB in shows it out of {Path.GetFileName(archive)}");
         check(Read(Zip("stored.zip", noisy, CompressionLevel.NoCompression)) is { Title: "Far Example", Icon: not null }, "GAME-13: out of a ZIP that stores it, the picture is read in place");
         foreach (string archive in new[] { Zip("noise.zip", noisy, CompressionLevel.Fastest), Tar("noise.tgz", noisy) })
-            check(Read(archive) is { Title: "FAR GAME", Icon: null }, $"GAME-13: where 16 MB of {Path.GetFileName(archive)} do not reach the picture, the card stands without it");
+            check(Read(archive) is { Title: "FAR GAME", Icon: null } && GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: where 16 MB of {Path.GetFileName(archive)} do not reach the picture, the card stands without it ({GameInArchive.UsedForVerification:N0} read)");
+        string packed = Path.Combine(folder, "noise.7z"); Archive.Create(packed, new() { ["noise.nds"] = noisy });
+        Read(packed); check(GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: no more than 16 MB of a 7z are read either ({GameInArchive.UsedForVerification:N0})");
+        // a GD-ROM whose tracks are all named .raw: the third is the game, also beside longer music
+        string discs = Path.Combine(folder, "raw.zip");
+        using (var zip = ZipFile.Open(discs, ZipArchiveMode.Create))
+            foreach (var (name, data) in new[] { ("disc.gdi", Encoding.ASCII.GetBytes("3\r\n1 0 4 2048 track01.raw 0\r\n2 600 0 2352 track02.raw 0\r\n3 45000 4 2048 track03.raw 0\r\n")), ("track01.raw", new byte[4096]), ("track02.raw", new byte[2352 * 900]), ("track03.raw", SampleDreamcast("COMET RAW")) })
+                using (var to = zip.CreateEntry(name, CompressionLevel.Fastest).Open()) to.Write(data);
+        check(GameInArchive.Find(Archive.Read(discs))?.Path == "track03.raw" && Read(discs) is { Title: "COMET RAW", Icon: not null }, "GAME-13: a packed GD-ROM shows its third track's picture, however the tracks are named");
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
         string first = Path.Combine(folder, Archive.Create(Path.Combine(folder, "volumes.rar"), new() { ["early.3dsx"] = early, ["rest.dat"] = rest }, options: new() { VolumeSize = 400_000 }).Order().First());
         check(Directory.GetFiles(folder, "volumes*").Length > 1 && Read(first)?.Title == "Orbit Example", "GAME-13: a game in the first volume of a RAR shows");
         string late = Path.Combine(folder, Archive.Create(Path.Combine(folder, "late.rar"), new() { ["a.dat"] = rest, ["late.3dsx"] = early }, options: new() { VolumeSize = 400_000 }).Order().First());
-        Read(late); // whatever it finds: no exception and no hang
-        check(true, "GAME-13: one that needs a later volume ends without an error");
+        check(Read(late) == null, "GAME-13: one that lies in a later volume shows none");
+        string half = Path.Combine(folder, "half.dat"), split = Path.Combine(folder, "split.3dsx"); File.WriteAllBytes(half, random[..340_000]); File.WriteAllBytes(split, [.. SampleGame3ds("Split Example"), .. random[..200_000]]);
+        string both = Path.Combine(folder, Archive.Create(Path.Combine(folder, "split.rar"), new() { ["a.dat"] = half, ["split.3dsx"] = split }, options: new() { VolumeSize = 400_000 }).Order().First());
+        string[] others = [.. Directory.GetFiles(folder, "split*.rar").Where(f => f != both)];
+        var held = others.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
+        try { check(others.Length > 0 && Read(both) == null, $"GAME-13: nor does one that begins in this volume and ends in another ({others.Length} more)"); }
+        finally { foreach (var one in held) one.Dispose(); }
         File.Delete(ds); File.Delete(noisy);
     });
 
@@ -230,8 +243,8 @@ public partial class MainWindow
             settings.UseSwitchKeys(keys);
             check(await GameUntil(() => settings.SwitchKeysText.Text.Contains("were found")) && settings.SwitchKeysRemove.IsEnabled, "GAME-09a: a key file with Windows line ends, comments and capitals is taken");
             check(await GameUntil(() => GamePictures.Own(Row().SmallIcon)), "GAME-09b: the folder on screen then shows the game's own icon");
-            check(await GameUntil(() => settings.GamePicturesUsed.Text.StartsWith("1 ") || KeptPictures.OnDisk().Count == 1), "GAME-12: its picture is kept");
-            check(!File.ReadAllText(Path.Combine(DataFolder.Cache, "game-pictures", Path.GetFileName(Directory.GetFiles(KeptPictures.Folder).Single()))).Contains("header_key", StringComparison.OrdinalIgnoreCase), "GAME-09a: no key is kept with it");
+            check(await GameUntil(() => settings.GamePicturesUsed.Text.StartsWith("1 ") && settings.GamePicturesClear.IsEnabled), "GAME-12: its picture is kept, and Settings, open meanwhile, counts it and lets it be cleared");
+            check(!File.ReadAllText(Path.Combine(DataFolder.Cache, "game-pictures", Path.GetFileName(KeptPictures.FilesForVerification.Single()))).Contains("header_key", StringComparison.OrdinalIgnoreCase), "GAME-09a: no key is kept with it");
             settings.ShowPage(SettingsWindow.SettingsPage.Previews); settings.GamePicturesClear.BringIntoView(); await Task.Delay(300); settings.UpdateLayout();
             LaptopPicture(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "game-settings");
             settings.UseSwitchKeys("");

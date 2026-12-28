@@ -4,7 +4,7 @@ using System.IO;
 
 namespace FileExplorer.Games;
 
-internal static class GameInArchive
+internal static partial class GameInArchive
 {
     /// What may have to be unpacked before the game's first byte comes out.
     internal const long MostBefore = 64L << 20;
@@ -12,7 +12,8 @@ internal static class GameInArchive
     /// Null when the archive holds no game, several, or one behind a password.
     internal static Archive.Raw Find(IReadOnlyList<Archive.Raw> entries)
     {
-        var files = entries.Where(e => !e.IsDir && GameFiles.IsGameName(e.Path)).ToList();
+        bool dreamcast = entries.Any(e => !e.IsDir && e.Path.EndsWith(".gdi", StringComparison.OrdinalIgnoreCase));
+        var files = entries.Where(e => !e.IsDir && (GameFiles.IsGameName(e.Path) || dreamcast && Raw(e.Path))).ToList();
         if (files.Count == 0) return null;
         // a disc in several tracks: the sheet names them; without unpacking it, the first data track is the first file of a CD and the largest of a GD-ROM
         var sheets = files.Where(e => Path.GetExtension(e.Path).ToLowerInvariant() is ".cue" or ".gdi").ToList();
@@ -25,9 +26,10 @@ internal static class GameInArchive
         Archive.Raw game;
         if (sheets.Count == 1)
         {
-            bool dreamcast = sheets[0].Path.EndsWith(".gdi", StringComparison.OrdinalIgnoreCase);
             var tracks = files.Where(e => e != sheets[0] && Track(e.Path)).ToList();
-            game = dreamcast ? tracks.MaxBy(e => e.Size) : tracks.MinBy(e => e.Path, ExplorerOrder.Instance);
+            // a GD-ROM's game starts in its third track, also when that is named .raw as the music is; with other names the largest that is no .raw
+            game = dreamcast ? tracks.FirstOrDefault(e => Third().IsMatch(Path.GetFileName(e.Path))) ?? tracks.Where(e => !Raw(e.Path)).MaxBy(e => e.Size) ?? tracks.MaxBy(e => e.Size)
+                : tracks.MinBy(e => e.Path, ExplorerOrder.Instance);
         }
         else game = files.Count == 1 ? files[0] : null;
         return game == null || game.Encrypted || game.Size <= 0 ? null : game;
@@ -39,15 +41,21 @@ internal static class GameInArchive
 
     static bool WholeBlocks(Archive.Raw entry) => Path.GetExtension(entry.Path).ToLowerInvariant() is not (".md" or ".bin" or ".iso" or ".img") || entry.Size % 512 == 0 || entry.Size % 2352 == 0;
     static bool Patch(string path) => Path.GetExtension(path).ToLowerInvariant() is ".ips" or ".bps" or ".ups" or ".xdelta" or ".vcdiff" or ".ppf";
+    static bool Raw(string path) => path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase);
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<!\d)0*3\D*$")] private static partial System.Text.RegularExpressions.Regex Third();
     static bool Track(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cue" or ".bin" or ".raw" or ".iso" or ".img";
 
+#if DEBUG
+    /// What the last game that had to be unpacked took of its archive.
+    internal static long UsedForVerification;
+#endif
     /// Everything read of the archive for the game counts, its directory and earlier files too: at most 16 MB (GAME-07). What is there
     /// by then makes the card.
     internal static GameInfo Read(string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, CancellationToken cancel)
     {
         using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0);
         var counted = new GameStream(file, cancel);
-        string name = Path.GetFileName(entry.Path);
+        string name = Raw(entry.Path) ? "disc.gdi" : Path.GetFileName(entry.Path); // only a sheet makes a .raw a disc's track: it is read as the sheet would be
         if (entry.Method == "Store" && GameBytes.Optional(() => GameInZip.Stored(counted, entry)) is { } whole) return GameFiles.Read(whole, name);
         using var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
         using var from = new Counted(counted, cancel);
@@ -55,13 +63,19 @@ internal static class GameInArchive
         try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry)); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
-        return start.Count == 0 ? null : GameFiles.Read(start.Read(), name);
+#if DEBUG
+        UsedForVerification = counted.Used;
+#endif
+        // it ended although nobody stopped it: the rest is in another volume, or damaged
+        if (!start.Enough && counted.Left > 0) return null;
+        return start.Count == 0 ? null : GameFiles.Read(start.Read().Marked(), name);
     }
 
     /// The first bytes of a longer file, and for DS the banner further in: what else there is is not here, and readers leave out what they would find in it.
     internal sealed class Beginning(byte[] bytes, int count, long length, byte[] far = null, long farAt = 0, int farCount = 0) : GameBytes
     {
         internal override long Length => length;
+        internal Beginning Marked() { StartOnly = count < length; return this; }
         internal override int Read(long at, Span<byte> into)
         {
             var (from, first, have) = far != null && at >= farAt ? (far, farAt, farCount) : (bytes, 0L, count);
@@ -105,6 +119,7 @@ internal static class GameInArchive
         byte[] far;
         long farAt, at;
         bool asked = !ds;
+        internal bool Enough => at >= Math.Min(size, End);
         internal int Count => (int)Math.Min(at, bytes.Length);
         long End => far == null ? bytes.Length : farAt + far.Length;
         internal Beginning Read() => new(bytes, Count, size, far, farAt, far == null ? 0 : (int)Math.Clamp(at - farAt, 0, far.Length));

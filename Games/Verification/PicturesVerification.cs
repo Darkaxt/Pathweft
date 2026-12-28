@@ -61,7 +61,7 @@ public partial class MainWindow
     {
         byte[] header = [.. Enumerable.Range(0, 32).Select(i => (byte)i)], area = [.. Enumerable.Range(32, 16).Select(i => (byte)i)];
         return SwitchChecks.BuildPfs0(("meta.cnmt.nca", SwitchChecks.BuildMetaNca(header, area, null, 5, 0x0100AABBCCDDEE00UL, 65536, 0x80, 0)),
-            ("ctrl.nca", SwitchChecks.BuildControlNca(header, area, null, 5, 3, SwitchChecks.BuildNacp(false, (title, "Example Works")), ("icon_AmericanEnglish.dat", GamePng(256, 256, Colors.Red)))));
+            ("ctrl.nca", SwitchChecks.BuildControlNca(header, area, null, 5, 3, SwitchChecks.BuildNacp(false, (title, "Example Works")), ("icon_AmericanEnglish.dat", GamePng(256, 256, Colors.Red)), 0x0100AABBCCDDEE00UL)));
     }
 
     /// One row and one tile per format, as a list asks for them.
@@ -108,7 +108,11 @@ public partial class MainWindow
             check(GameRow(elsewhere) == null && opened.Count == 0, "GAME-17: a file without extension is opened for a list only in a folder named by its content type");
             foreach (string name in new[] { "plain.bin", "plain.img", "plain.iso" }) check(GameRow(Put(name, new byte[70_000])) == null, $"GAME-07: {name}, which is no game, keeps the icon of its type");
             opened.Clear();
-            check(GameRow(Put("music.cue", "FILE \"track01.bin\" BINARY\r\n  TRACK 01 MODE1/2048\r\n"u8.ToArray())) == null && opened.Count == 1, $"GAME-08: of a disc whose console has no pictures only the sheet is read ({opened.Count} opened)");
+            check(GameRow(Put("music.cue", "FILE \"track01.bin\" BINARY\r\n  TRACK 01 MODE1/2048\r\n"u8.ToArray())) == null && opened.Count == 2, $"GAME-08: a sheet whose track is no game with a picture keeps the icon of its type ({opened.Count} opened)");
+            check(GameRow(Put("bare.cue", "FILE \"track03.bin\" BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n"u8.ToArray())) != null, "GAME-08: a Dreamcast track shows its picture through a sheet that does not say what disc it is");
+            check(GameRow(Put("cut.iso", SamplePsp(("ICON0.PNG;1", icon), ("PIC0.PNG;1", wide[..60]), ("PIC1.PNG;1", GamePng(480, 272, Colors.Lime)))), 256) is { } second && GameColor(second).G > 200, "GAME-11: a PIC0 that cannot be shown gives its place to PIC1");
+            byte[] unread = XboxChecks.Png(64, 64); unread.AsSpan(unread.AsSpan().IndexOf("IDAT"u8) + 4, 8).Fill(0xFF);
+            check(GameRow(Put(@"000D0000\5A5A0008", XboxChecks.Package("LIVE", 0xD0000, 2, unread, GamePng(64, 64, Colors.Red))), 256) is { } own && GameColor(own).R > 200, "GAME-17: a title's picture that cannot be shown gives its place to the package's own");
         }
         finally { SwitchFormat.Keys = keys; GameFiles.OpenedForVerification = null; }
     });
@@ -131,8 +135,8 @@ public partial class MainWindow
                 check(Reads(() => shown = GameRow(orbit)) == 1 && shown != null && KeptPictures.OnDisk().Count == 1, "GAME-12a: a picture read once is kept on disk");
                 KeptPictures.ForgetMemoryForVerification();
                 check(Reads(() => shown = GameRow(orbit)) == 0 && shown != null && GameColor(shown, 0.1).R > 200, "GAME-12a: after a restart it shows without reading the file");
-                check(!Directory.GetFiles(KeptPictures.Folder).Any(f => Path.GetFileName(f).Contains("orbit", StringComparison.OrdinalIgnoreCase)), "GAME-12a: the kept files' names tell nothing of the game files");
-                string kept = Directory.GetFiles(KeptPictures.Folder).Single();
+                check(!KeptPictures.FilesForVerification.Any(f => Path.GetFileName(f).Contains("orbit", StringComparison.OrdinalIgnoreCase)), "GAME-12a: the kept files' names tell nothing of the game files");
+                string kept = KeptPictures.FilesForVerification.Single();
                 File.WriteAllBytes(kept, [.. File.ReadAllBytes(kept)[..50]]); KeptPictures.ForgetMemoryForVerification();
                 check(Reads(() => shown = GameRow(orbit)) == 1 && shown != null, "GAME-12a: a damaged kept picture is read anew");
 
@@ -152,6 +156,20 @@ public partial class MainWindow
                 check(!GamePictures.Forgotten(shown) && KeptPictures.OnDisk().Count == 1, "GAME-12c: another key file forgets the Switch pictures alone");
                 KeptPictures.Clear(quiet: true);
                 check(GamePictures.Forgotten(shown) && KeptPictures.OnDisk().Count == 0, "GAME-12c: Clear forgets the picture also where it is still on screen");
+
+                // a kept file that cannot be deleted, and an answer looked up across Clear
+                var asked = KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local);
+                GameRow(orbit); check(KeptPictures.Get(asked) == null, "GAME-12c: a question from before Clear finds nothing of after it");
+                asked = KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local);
+                using (new FileStream(KeptPictures.FilesForVerification.Single(), FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    KeptPictures.Clear(quiet: true);
+                    check(KeptPictures.Get(asked) == null && KeptPictures.OnDisk().Count == 0 && KeptPictures.FilesForVerification.Length == 1, "GAME-12c: a kept file in use while Clear is pressed is not found any more");
+                    KeptPictures.ForgetMemoryForVerification();
+                    check(KeptPictures.OnDisk().Count == 0 && Reads(() => shown = GameRow(orbit)) == 1 && shown != null, "GAME-12c: nor after a restart");
+                }
+                KeptPictures.Clear(quiet: true);
+                check(KeptPictures.FilesForVerification.Length == 0, "GAME-12c: the next Clear removes it");
 
                 // where the file is
                 var opened = new List<string>(); GameFiles.OpenedForVerification = opened.Add;
@@ -240,6 +258,16 @@ public partial class MainWindow
             Left.SetSort("Name", false); Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
             Left.List.ScrollIntoView(Row(online));
             check(await GameUntil(() => GamePictures.Own(Row(online).Thumb)) && opened.Count == 1, "GAME-12e: and so does its tile");
+            // filtered to a row nobody served yet
+            static bool Fresh(ImageSource image) => GamePictures.Own(image) && !GamePictures.Forgotten(image);
+            foreach (var view in new[] { PaneView.ViewMode.IconsL, PaneView.ViewMode.Details })
+            {
+                Left.SetView(view); KeptPictures.Clear(); await Task.Delay(100); await Left.IconsCompletionForVerification; await Left.ThumbsCompletionForVerification;
+                bool before = Fresh(Row(last).SmallIcon) || Fresh(Row(last).Thumb);
+                Left.StartLiveFilter(); Left.FilterBox.Text = "z-last";
+                check(!before && await GameUntil(() => Fresh(view == PaneView.ViewMode.Details ? Row(last).SmallIcon : Row(last).Thumb)), $"GAME-12e: a game far down the list gets its picture when a filter leaves it alone in view ({view})");
+                Left.StopLiveFilter();
+            }
         }
         finally
         {

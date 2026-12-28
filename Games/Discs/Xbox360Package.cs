@@ -45,7 +45,8 @@ internal static class Xbox360Package
 
         // from the second version of the description on, more names take the end of each picture's place
         int most = GameText.U32Big(d, 0x348) < 2 ? 0x4000 : 0x3D00;
-        var picture = GameBytes.Optional(() => Picture(file, TitlePictureAt, most)) ?? GameBytes.Optional(() => Picture(file, OwnPictureAt, most));
+        var picture = GameBytes.Optional(() => Picture(file, TitlePictureAt, most));
+        if (!GamePictures.Shows(picture?.Icon, picture?.Banner)) picture = GameBytes.Optional(() => Picture(file, OwnPictureAt, most));
         return new GameInfo("Xbox 360", title) { Icon = picture?.Icon, Banner = picture?.Banner }
             .With("Type", type)
             .With("Belongs to", type == Types[AddOn] && game != title ? game : null)

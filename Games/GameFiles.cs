@@ -34,6 +34,8 @@ internal static class GameFiles
     internal static bool IsGameName(string path) => byExtension.Value.ContainsKey(Path.GetExtension(path)) || InContentFolder(path);
     internal static bool SharedType(string path) => Path.GetExtension(path) is "" or null || Shared.Contains(Path.GetExtension(path));
     internal static bool IsSheet(string path) => Sheets.Contains(Path.GetExtension(path));
+    /// Types that are games and nothing else, or that a list may show a picture of.
+    internal static bool SurelyGame(string path) => MayHavePicture(path) || IsGameName(path) && !SharedType(path);
     internal static bool IsSwitch(string path) => SwitchTypes.Contains(Path.GetExtension(path));
     /// Without the key file no list opens a Switch file (GAME-09b).
     internal static bool MayHavePicture(string path) => Pictured.Contains(Path.GetExtension(path)) || IsSwitch(path) && SwitchFormat.Keys?.Invoke()?.HeaderKey != null || InContentFolder(path);
@@ -50,14 +52,13 @@ internal static class GameFiles
         string[] sheet = null;
         if (Sheets.Contains(Path.GetExtension(path)))
         {
-            sheet = SheetLines(path);
+            sheet = SheetLines(path, cancel);
             foreach (string name in TrackNames(sheet ?? [], Path.GetExtension(path))) tracks.Note(path, name);
-            // of the discs that come with a sheet only the Dreamcast's have a picture
-            if (sheet == null || forPicture && !HighDensity(sheet, Path.GetExtension(path))) return null;
+            if (sheet == null) return null;
             file = tracks.Open(path, TrackName(sheet, Path.GetExtension(path)));
             if (file == null) return null;
         }
-        using var stream = Open(file);
+        using var stream = Open(file, cancel);
         var bytes = new GameStream(stream, cancel, spent: sheet == null ? 0 : new FileInfo(path).Length);
         var later = new List<FileStream>();
         try
@@ -69,7 +70,7 @@ internal static class GameFiles
                 {
                     if (later.Count >= 4 || LaterTrack(sheet, Path.GetExtension(path), sector) is not var (first, name)) return null;
                     if (tracks.Open(path, name) is not { } other || other.Equals(file, StringComparison.OrdinalIgnoreCase)) return null;
-                    later.Add(Open(other));
+                    later.Add(Open(other, cancel));
                     return new GameStream(later[^1], cancel, bytes) { FirstSector = first };
                 };
             }
@@ -77,8 +78,10 @@ internal static class GameFiles
         }
         finally { foreach (var one in later) one.Dispose(); }
     }
-    static FileStream Open(string file)
+    /// Each question before this may have waited for a drive: a file is not opened, and so not downloaded, after the user cancelled.
+    static FileStream Open(string file, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
 #if DEBUG
         OpenedForVerification?.Invoke(file);
 #endif
@@ -115,14 +118,17 @@ internal static class GameFiles
     const int LongestSheet = 256 * 1024;
     /// A Dreamcast game starts at this sector of its GD-ROM.
     const long HighDensityStart = 45000;
-    static string[] SheetLines(string sheet)
+    static string[] SheetLines(string sheet, CancellationToken cancel)
     {
         var info = new FileInfo(sheet);
         if (!info.Exists || info.Length > LongestSheet) return null;
+        cancel.ThrowIfCancellationRequested();
 #if DEBUG
         OpenedForVerification?.Invoke(sheet);
 #endif
-        return File.ReadAllLines(sheet);
+        var lines = File.ReadAllLines(sheet);
+        cancel.ThrowIfCancellationRequested();
+        return lines;
     }
     static bool HighDensity(string[] lines, string extension) => extension.Equals(".gdi", StringComparison.OrdinalIgnoreCase)
         || lines.Any(l => l.TrimStart().StartsWith("REM HIGH-DENSITY", StringComparison.OrdinalIgnoreCase));

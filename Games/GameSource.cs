@@ -8,7 +8,7 @@ namespace FileExplorer.Games;
 internal enum GameOrigin
 {
     InArchive, Server,
-    /// A mounted vault: not even a list reads there.
+    /// A mounted vault, and a file of which nobody says where it is: not even a list reads there.
     Vault,
     /// Tresorit's drive, and a drive that does not say what it is.
     Private,
@@ -33,8 +33,21 @@ internal static class GameSource
         if (!Path.IsPathFullyQualified(original) || PaneView.ArchiveOf(Path.GetDirectoryName(original)) != null) return GameOrigin.InArchive;
         string system = FileSystem(original);
         if (system == "VaultDrive") return GameOrigin.Vault;
-        if (system == null || CloudVolumes.OnTresorit(original)) return GameOrigin.Private;
+        // no file is without attributes: the caller did not know them
+        if (attributes == 0)
+            try { attributes = File.GetAttributes(original); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return GameOrigin.Vault; } // nobody says that it is here
+        // a placeholder is one wherever it lies; on such a drive nothing may be kept either
+        if (system == null || CloudVolumes.OnTresorit(original)) return HashCache.IsPlaceholder(attributes) ? GameOrigin.Vault : GameOrigin.Private;
         return CloudVolumes.OnlineOnly(original, attributes) ? GameOrigin.Online : GameOrigin.Local;
+    }
+
+    /// The file as its row knows it, or, for a hit of the index, which tells no attributes, as it is now. Null: gone.
+    internal static (FileAttributes Attributes, DateTime Modified, long Size)? Known(Entry entry)
+    {
+        if (entry.Attributes != 0) return (entry.Attributes, entry.Modified, entry.Size);
+        var now = new FileInfo(entry.Path);
+        return now.Exists ? (now.Attributes, now.LastWriteTime, now.Length) : null;
     }
 
     internal static bool ListsRead(this GameOrigin origin) => origin is GameOrigin.Local or GameOrigin.Private;

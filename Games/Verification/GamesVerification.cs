@@ -19,7 +19,8 @@ public partial class MainWindow
         c => Task.Run(() => HandheldsChecks.Run(c)), c => Task.Run(() => ConsolesChecks.Run(c)), c => Task.Run(() => DiscsChecks.Run(c)), c => Task.Run(() => PackagesChecks.Run(c)),
         c => Task.Run(() => DiscPicturesChecks.Run(c)), c => Task.Run(() => SwitchChecks.Run(c)), c => Task.Run(() => XboxChecks.Run(c)),
         c => { CheckGameNames(c); return Task.CompletedTask; }, c => CheckGameHostile(c), c => CheckGameCards(root, c), c => CheckGameArchives(root, c), c => CheckGameLists(root, c),
-        c => CheckGameFormatRows(root, c), c => CheckKeptPictures(root, c), c => CheckFarRows(root, c), c => CheckGamePicturesCommand(root, c), c => CheckGameDetails(root, c), c => CheckPicturesInArchives(root, c), c => CheckSwitchKeysChosen(root, c));
+        c => CheckGameFormatRows(root, c), c => CheckKeptPictures(root, c), c => CheckFarRows(root, c), c => CheckGamePicturesCommand(root, c), c => CheckGameDetails(root, c), c => CheckPicturesInArchives(root, c), c => CheckSwitchKeysChosen(root, c),
+        c => CheckClosedGames(root, c), c => CheckRewrittenGames(root, c), c => CheckSwitchCards(root, c));
 
     static void Put16(byte[] to, int at, int value) => BinaryPrimitives.WriteUInt16LittleEndian(to.AsSpan(at), (ushort)value);
     static void Put32(byte[] to, int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(to.AsSpan(at), value);

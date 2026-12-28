@@ -1039,10 +1039,11 @@ public partial class PaneView : UserControl
         foreach (var f in fresh)
             if (!rows.TryGetValue(f.Name, out var e) || e.IsDir != f.IsDir) return false;
         bool resize = false, rethumb = false, reversion = false;
-        var reicon = new List<Entry>();
+        List<Entry> reicon = [], rewritten = [];
         foreach (var f in fresh)
         {
             var e = rows[f.Name];
+            if (!e.IsDir && (e.Modified != f.Modified || e.Size != f.Size || e.Attributes != f.Attributes)) rewritten.Add(e);
             if (e.Attributes != f.Attributes)
             {
                 e.Attributes = f.Attributes; e.RestrictionChecked = false;
@@ -1069,7 +1070,9 @@ public partial class PaneView : UserControl
         // Recorded changes need a pass even when no row's cached size changed: a row whose walk
         // the change interrupted still shows its last total and waits for this one (CORE-28).
         if (resize || changedSizes.Count > 0) StartSizing();
-        if (rethumb) StartThumbs();
+        var games = GameRowsOf(rewritten);
+        reicon.AddRange(games);
+        if (rethumb || games.Count > 0) StartThumbs();
         if (reversion) StartVersions();
         if (reicon.Count > 0) StartIcons(reicon);
         OrderSoon();
@@ -1786,6 +1789,7 @@ public partial class PaneView : UserControl
         if (view == null) return;
         var filter = liveFiltering ? LiveFilter.Parse(liveFilterText) : null;
         view.Filter = filter == null ? null : o => o is Entry { IsUp: true } || o is Entry e && filter.Matches(e);
+        ServeViewSoon();
     }
 
     void Header_Click(object s, RoutedEventArgs e)

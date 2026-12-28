@@ -11,6 +11,9 @@ internal static class SwitchKeyFile
     static SwitchKeys keys;
     static string problem;
 
+    /// Another file, or another content: what cards and lists show of Switch games may be different now. Raised on any thread.
+    internal static event Action Changed;
+
     internal static bool Chosen => !string.IsNullOrEmpty(Settings.SwitchKeyFile);
 
     /// Null when none is chosen or it cannot be read. Read again after it changed.
@@ -31,9 +34,17 @@ internal static class SwitchKeyFile
             now = keys;
         }
         // what was kept came from the keys before
-        if (changed) KeptPictures.Clear(switches: true);
+        if (changed) Renew();
         return now;
     }
+    static void Renew() { KeptPictures.Clear(switches: true); Changed?.Invoke(); }
+    /// The setting names another file, or none.
+    internal static void Chose() { Forget(); Renew(); }
+
+    /// Which file, and which version of it, an answer was found with: also an answer kept from an earlier run holds for this one alone.
+    internal static string Version { get { Read(); lock (gate) return $"{readAt.Path}|{readAt.Size}|{readAt.Ticks}"; } }
+    /// Why there are no keys, for the card.
+    internal static string WhyNone() => !Chosen ? "No key file is chosen (Settings, Previews)" : $"The key file chosen in Settings cannot be used. {Problem()}";
 
     static (SwitchKeys, string) Load(FileInfo file)
     {

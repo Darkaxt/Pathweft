@@ -18,8 +18,8 @@ internal sealed class GameViewer(Entry entry) : IViewer
     {
         // GAME-12: kept for the lists only when this is the file itself, not a copy out of an archive, a server or the administrator's session
         KeptPictures.Question question = null;
-        if (path == entry.Path && GameFiles.MayHavePicture(path) && GameSource.Of(path, entry.Attributes) is var origin && origin.Keeps())
-            question = KeptPictures.Ask(path, entry.Modified, entry.Size, origin);
+        if (path == entry.Path && GameFiles.MayHavePicture(path) && GameSource.Known(entry) is { } now && GameSource.Of(path, now.Attributes) is var origin && origin.Keeps())
+            question = KeptPictures.Ask(path, now.Modified, now.Size, origin);
         var tracks = new SheetTracks();
         game = GameFiles.Read(path, CancellationToken.None, tracks: tracks);
         var pictures = GamePictures.Decoded(game);
@@ -84,15 +84,27 @@ internal sealed class GameViewer(Entry entry) : IViewer
         panel.Children.Add(place); panel.Children.Add(tree);
         context.Token.ThrowIfCancellationRequested();
         context.ViewerContent = panel;
-        try
+        // GAME-09: another key file lets the card of a Switch game say something else
+        if (GameFiles.IsSwitch(entry.Path))
         {
-            var (game, picture) = await PreviewThread.Run(() =>
-            {
-                var found = GameInArchive.Read(archive, entries, entry, context.Token);
-                return (found, GamePictures.Wide(GamePictures.Decoded(found)));
-            }, context.Token);
-            if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
+            void Again() => place.Dispatcher.BeginInvoke(() => { if (context.IsCurrent) context.Track(Show()); });
+            SwitchKeyFile.Changed += Again;
+            context.Token.Register(() => SwitchKeyFile.Changed -= Again);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the tree is still the answer
+        await Show();
+
+        async Task Show()
+        {
+            try
+            {
+                var (game, picture) = await PreviewThread.Run(() =>
+                {
+                    var found = GameInArchive.Read(archive, entries, entry, context.Token);
+                    return (found, GamePictures.Wide(GamePictures.Decoded(found)));
+                }, context.Token);
+                if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // the tree is still the answer
+        }
     }
 }

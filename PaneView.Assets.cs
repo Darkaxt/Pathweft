@@ -51,35 +51,43 @@ public partial class PaneView
         return ended.Task;
     }
 
+    static ImageSource TypeIcon(Entry e)
+    {
+        var ext = System.IO.Path.GetExtension(e.Name);
+        bool shared = !e.IsDir && !OwnIcon.Contains(ext);
+        // a file's own icon is cached by its timestamp, so a rewritten one isn't served the old answer
+        ImageSource img = shared && IconByExt.TryGetValue(ext, out var cached) ? cached : Thumbnails.Get(e.Path, 32, iconOnly: true, stamp: shared ? 0 : e.Modified.Ticks);
+        if (shared && img != null) IconByExt.TryAdd(ext, img);
+        return img;
+    }
+
     static void FetchIcons(List<Entry> todo, ICollection<Entry> stale, CancellationToken token, UiBatch ui)
     {
+        // what comes after the row changed, or the folder was left, is dropped: whoever cancelled asks again
+        void Show(Action set) => ui.Add(() => { if (!token.IsCancellationRequested) set(); });
         foreach (var e in todo)
         {
             if (token.IsCancellationRequested) return;
             if (!e.RestrictionChecked)
             {
                 string reason = ReadOnlyIcons.Reason(e);
-                ui.Add(() => { if (!token.IsCancellationRequested) { e.ReadOnlyReason = reason; e.RestrictionChecked = true; } });
+                Show(() => { e.ReadOnlyReason = reason; e.RestrictionChecked = true; });
             }
-            if (e.SmallIcon != null && !GamePictures.Forgotten(e.SmallIcon) && stale?.Contains(e) != true) continue; // kept from the last time this folder was shown
-            var ext = System.IO.Path.GetExtension(e.Name);
-            bool shared = !e.IsDir && !OwnIcon.Contains(ext);
-            // a file's own icon is cached by its timestamp, so a rewritten one isn't served the old answer
-            ImageSource img = shared && IconByExt.TryGetValue(ext, out var cached) ? cached : Thumbnails.Get(e.Path, 32, iconOnly: true, stamp: shared ? 0 : e.Modified.Ticks);
-            if (img == null)
-            {
-                if (GamePictures.Forgotten(e.SmallIcon)) ui.Add(() => e.SmallIcon = null);
-                continue;
-            }
-            if (shared) IconByExt.TryAdd(ext, img);
-            ui.Add(() => e.SmallIcon = img);
+            // kept from the last time this folder was shown; whether a game's own picture still holds is asked below
+            if (e.SmallIcon != null && (GamePictures.Own(e.SmallIcon) ? !GamePictures.Forgotten(e.SmallIcon) : stale?.Contains(e) != true)) continue;
+            var img = TypeIcon(e);
+            if (img != null || GamePictures.Forgotten(e.SmallIcon)) Show(() => e.SmallIcon = img);
         }
         ui.Flush();
         // GAME-08: then the games' own icons, over the icon of their type
         foreach (var e in todo)
         {
             if (token.IsCancellationRequested) return;
-            if (GamePictures.For(e, 32, token) is { } own && !ReferenceEquals(own, e.SmallIcon)) ui.Add(() => { if (!GamePictures.Forgotten(own)) e.SmallIcon = own; });
+            var before = e.SmallIcon;
+            ImageSource own = GamePictures.For(e, 32, token);
+            if (own == null ? !GamePictures.Own(before) : ReferenceEquals(own, before)) continue;
+            var img = own ?? TypeIcon(e); // rewritten without a picture, or a track of its sheet was
+            Show(() => { if (!GamePictures.Forgotten(img)) e.SmallIcon = img; });
         }
         ui.Flush();
         FetchOverlays(todo, token, ui); // after all the icons: badges are per file, so slower
@@ -170,13 +178,15 @@ public partial class PaneView
         foreach (var e in todo)
         {
             if (token.IsCancellationRequested) return;
-            // the one we have is big enough; a game's picture may have come since
-            bool enough = e.Thumb != null && e.ThumbSize >= size && !GamePictures.Forgotten(e.Thumb);
-            if (enough && GamePictures.Own(e.Thumb)) continue;
-            var img = GamePictures.For(e, size, token) ?? (enough ? null : Thumbnails.Get(e.Path, size, stamp: e.Modified.Ticks)); // GAME-08
-            if (img != null) ui.Add(() => { if (!GamePictures.Forgotten(img)) { e.ThumbSize = size; e.Thumb = img; } });
-            else if (GamePictures.Forgotten(e.Thumb)) ui.Add(() => { e.Thumb = null; e.ThumbSize = 0; });
+            // the one we have is big enough; a game's picture may have come since, or no longer hold
+            bool own = GamePictures.Own(e.Thumb), enough = e.Thumb != null && e.ThumbSize >= size && (!own || GamePictures.Current(e.Thumb, e));
+            if (enough && own) continue;
+            var img = GamePictures.For(e, size, token); // GAME-08
+            if (img == null && !enough) img = GamePictures.LeaveClosed(e) ? Thumbnails.GetClosed(e.Path, size, e.Modified.Ticks) : Thumbnails.Get(e.Path, size, stamp: e.Modified.Ticks);
+            if (img != null) Show(() => { if (!GamePictures.Forgotten(img)) { e.ThumbSize = size; e.Thumb = img; } });
+            else if (own && !enough) Show(() => { e.Thumb = null; e.ThumbSize = 0; });
         }
+        void Show(Action set) => ui.Add(() => { if (!token.IsCancellationRequested) set(); });
     }
 
     // GAME-12e: a second worker for the rows scrolled to beyond the first ones; it does not stop the first.
@@ -187,7 +197,7 @@ public partial class PaneView
 #endif
     void ServeViewSoon()
     {
-        if (indexedSearch || List.Items.Count <= (HasThumbs ? FirstThumbs : FirstIcons)) return; // an index search asks for the rows in view alone
+        if (indexedSearch) return; // it asks for the rows in view alone
         if (inViewTimer == null)
         {
             inViewTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
@@ -209,9 +219,9 @@ public partial class PaneView
         var done = OnShellThread(16, ui =>
         {
             FetchThumbs(thumbless, size, token, ui);
-            if (!token.IsCancellationRequested) ui.Add(() => thumbsNow.UnionWith(thumbless));
+            ui.Add(() => { if (!token.IsCancellationRequested) thumbsNow.UnionWith(thumbless); });
             FetchIcons(iconless, null, token, ui);
-            if (!token.IsCancellationRequested) ui.Add(() => iconsNow.UnionWith(iconless));
+            ui.Add(() => { if (!token.IsCancellationRequested) iconsNow.UnionWith(iconless); });
         });
 #if DEBUG
         InViewForVerification = done;
@@ -231,6 +241,7 @@ public partial class PaneView
         var rows = items.Where(e => e.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).ToList();
         if (rows.Count == 0) return;
         int size = HasThumbs ? ThumbSize : 0;
+        var token = (icons ??= new()).Token;
         Task.Run(() =>
         {
             foreach (var e in rows)
@@ -240,12 +251,16 @@ public partial class PaneView
                 if (small == null) continue;
                 Dispatcher.BeginInvoke(() =>
                 {
+                    if (token.IsCancellationRequested) return; // the list's own worker, started since, finds it kept
                     if (!GamePictures.Forgotten(small)) e.SmallIcon = small;
                     if (large != null && !GamePictures.Forgotten(large)) { e.ThumbSize = size; e.Thumb = large; }
                 }, DispatcherPriority.Background);
             }
         });
     }
+    /// Files of this list were rewritten: the rows whose picture may be another one now, a sheet's with those of its tracks.
+    List<Entry> GameRowsOf(List<Entry> rewritten) => rewritten.Count == 0 ? rewritten
+        : [.. rewritten.Where(e => GameFiles.IsGameName(e.Path)), .. items.Where(e => !e.IsDir && GameFiles.IsSheet(e.Path))];
     /// All of a kind were forgotten. Lists that are not on screen need no telling: a picture knows that it is forgotten, and is
     /// replaced when its row is shown again.
     internal void GamePicturesCleared() { StartIcons(); StartThumbs(); }

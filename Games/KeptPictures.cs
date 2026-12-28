@@ -16,35 +16,61 @@ internal static class KeptPictures
     /// Everything below, on disk too: an answer is written only while the number it was asked with is still the same.
     static readonly object gate = new();
     static readonly PictureCache memory = new(64L << 20);
-    static int games = 1, switches = 1;
+    /// One kind's answers since it was cleared last. Name begins the names of its files, and a file on disk says which one is valid:
+    /// with another state everything before is gone at once, also a file that could not be deleted.
+    sealed class State(int number, string name) { internal readonly int Number = number; internal readonly string Name = name; internal bool OnDisk; }
+    static State games, switches;
     static long onDisk = -1;
 
     /// A file has a new picture. Raised on any thread.
     internal static event Action<string> Arrived;
     /// All of one kind are forgotten (true: Switch). Raised on any thread.
     internal static event Action<bool> Cleared;
+    /// What is on disk became more or less. Raised on any thread.
+    internal static event Action Changed;
 
     internal static string Folder => Path.Combine(DataFolder.Cache, "game-pictures");
-    internal static int Number(bool ofSwitch) => ofSwitch ? Volatile.Read(ref switches) : Volatile.Read(ref games);
+    internal static int Number(bool ofSwitch) => Now(ofSwitch).Number;
+    static State Now(bool ofSwitch)
+    {
+        if (Volatile.Read(ref ofSwitch ? ref switches : ref games) is { } known) return known;
+        lock (gate) return (ofSwitch ? ref switches : ref games) ??= Saved(ofSwitch, 1);
+    }
+    static string StateFile(bool ofSwitch) => Path.Combine(Folder, ofSwitch ? "switch.state" : "games.state");
+    static State Fresh(bool ofSwitch, int number) => new(number, (ofSwitch ? "s" : "g") + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant());
+    static State Saved(bool ofSwitch, int number)
+    {
+        try
+        {
+            string name = File.ReadAllText(StateFile(ofSwitch));
+            if (name.Length == 9 && name[0] == (ofSwitch ? 's' : 'g') && name[1..].All(char.IsAsciiHexDigitLower)) return new(number, name) { OnDisk = true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return Fresh(ofSwitch, number);
+    }
 
     /// A file as it is now, and the state its answer will belong to.
-    internal sealed record Question(string Path, string Key, bool Switch, int Number, bool OnDisk);
+    /// File: where its answer is on disk; null: nowhere.
+    internal sealed record Question(string Path, string Key, bool Switch, int Number, string File);
     internal static Question Ask(string path, DateTime modified, long size, GameOrigin origin)
     {
         bool ofSwitch = GameFiles.IsSwitch(path);
-        return new(path, $"{path.ToUpperInvariant()}|{modified.Ticks}|{size}", ofSwitch, Number(ofSwitch), origin.Keeps());
+        string key = $"{path.ToUpperInvariant()}|{modified.Ticks}|{size}", kept = ofSwitch ? $"{key}|{SwitchKeyFile.Version}" : key;
+        var state = Now(ofSwitch); // after the key file was asked: a new one forgets what was before
+        return new(path, key, ofSwitch, state.Number, origin.Keeps() ? FileOf(state, kept) : null);
     }
 
     /// Null: not known.
     internal static GameImages Get(Question question)
     {
+        if (Number(question.Switch) != question.Number) return null;
         if (memory.Get(question.Key) is { } known)
         {
             if (TrackStamp.AllHold(known.Tracks, question.Path)) return known;
             memory.Remove(key => key == question.Key);
         }
-        if (!question.OnDisk) return null;
-        var kept = Load(FileOf(question));
+        if (question.File == null) return null;
+        var kept = Load(question.File);
         if (kept == null || !TrackStamp.AllHold(kept.Tracks, question.Path)) return null;
         lock (gate)
         {
@@ -57,13 +83,14 @@ internal static class KeptPictures
     /// False: it was cleared meanwhile, and the answer may not be shown either.
     internal static bool Keep(Question question, GameImages images)
     {
-        byte[] data = question.OnDisk ? Pack(images) : null;
+        byte[] data = question.File != null ? Pack(images) : null;
         lock (gate)
         {
             if (Number(question.Switch) != question.Number) return false;
             memory.Add(question.Key, images);
-            if (data != null) Store(FileOf(question), data);
+            if (data != null) Store(question, data);
         }
+        if (data != null) Changed?.Invoke();
         return true;
     }
     internal static void Tell(string path) => Arrived?.Invoke(path);
@@ -73,32 +100,42 @@ internal static class KeptPictures
     {
         foreach (bool kind in switches is { } one ? [one] : new[] { false, true })
         {
+            string valid;
             lock (gate)
             {
-                if (kind) KeptPictures.switches++; else games++;
+                var next = Fresh(kind, Number(kind) + 1);
+                valid = next.Name;
                 memory.Remove(key => GameFiles.IsSwitch(key[..key.IndexOf('|')]) == kind);
-                foreach (var file in Files(kind ? "s*" : "g*")) Delete(file);
-                onDisk = -1;
+                Delete(new(StateFile(kind)));
+                // still there (in use): it must not name the old answers after a restart
+                if (File.Exists(StateFile(kind))) Remember(kind, next);
+                Volatile.Write(ref kind ? ref KeptPictures.switches : ref games, next);
             }
+            // from here on nobody finds the old files; removing them may take its time
+            foreach (var file in Files().Where(f => f.Name[0] == valid[0] && !f.Name.StartsWith(valid, StringComparison.Ordinal))) Delete(file);
+            lock (gate) onDisk = -1;
             if (!quiet) Cleared?.Invoke(kind);
         }
+        Changed?.Invoke();
     }
 
     internal static (int Count, long Bytes) OnDisk()
     {
-        var files = Files("*").ToList();
+        string g = Now(false).Name, s = Now(true).Name;
+        var files = Files().Where(f => f.Extension == "" && (f.Name.StartsWith(g, StringComparison.Ordinal) || f.Name.StartsWith(s, StringComparison.Ordinal))).ToList();
         return (files.Count, files.Sum(Taken));
     }
 
-    static string FileOf(Question q)
+    static string FileOf(State state, string key)
     {
         // the name tells nothing of the file it belongs to
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{Readers}|{q.Key}"));
-        return Path.Combine(Folder, (q.Switch ? "s" : "g") + Convert.ToHexString(hash, 0, 20).ToLowerInvariant());
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{Readers}|{key}"));
+        return Path.Combine(Folder, state.Name + "-" + Convert.ToHexString(hash, 0, 20).ToLowerInvariant());
     }
-    static IEnumerable<FileInfo> Files(string pattern)
+    /// All answers, also those of an earlier state.
+    static IEnumerable<FileInfo> Files()
     {
-        try { var folder = new DirectoryInfo(Folder); return folder.Exists ? folder.GetFiles(pattern) : []; }
+        try { var folder = new DirectoryInfo(Folder); return folder.Exists ? folder.GetFiles().Where(f => f.Extension != ".state") : []; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
     static long Taken(FileInfo file) => (file.Length + Cluster - 1) / Cluster * Cluster;
@@ -107,19 +144,27 @@ internal static class KeptPictures
         try { file.Delete(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    /// A full or damaged store never stops a list: the picture is then read again another time.
-    static void Store(string path, byte[] data)
+    static bool Remember(bool ofSwitch, State state)
     {
-        string fresh = path + ".new";
+        try { File.WriteAllText(StateFile(ofSwitch), state.Name); return state.OnDisk = true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// A full or damaged store never stops a list: the picture is then read again another time.
+    static void Store(Question question, byte[] data)
+    {
+        string path = question.File, fresh = path + ".new";
         try
         {
             Directory.CreateDirectory(Folder);
-            if (onDisk < 0) onDisk = OnDisk().Bytes;
+            var state = Now(question.Switch);
+            if (!state.OnDisk && !Remember(question.Switch, state)) return;
+            if (onDisk < 0) onDisk = Files().Sum(Taken);
             File.WriteAllBytes(fresh, data);
             File.Move(fresh, path, overwrite: true);
             onDisk += (data.Length + Cluster - 1) / Cluster * Cluster;
             if (onDisk <= MostOnDisk) return;
-            var files = Files("*").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            var files = Files().OrderByDescending(f => f.LastWriteTimeUtc).ToList();
             long left = files.Sum(Taken);
             for (int i = files.Count - 1; i >= 0 && left > MostOnDisk / 4 * 3; i--) { left -= Taken(files[i]); Delete(files[i]); }
             onDisk = left;
@@ -177,7 +222,12 @@ internal static class KeptPictures
     }
 
 #if DEBUG
-    /// As after a restart.
-    internal static void ForgetMemoryForVerification() => memory.Remove(_ => true);
+    /// As after a restart; pictures handed out before stay valid.
+    internal static void ForgetMemoryForVerification()
+    {
+        lock (gate) { memory.Remove(_ => true); games = Saved(false, Number(false)); switches = Saved(true, Number(true)); }
+        SwitchKeyFile.Forget();
+    }
+    internal static string[] FilesForVerification => [.. Files().Select(f => f.FullName)];
 #endif
 }

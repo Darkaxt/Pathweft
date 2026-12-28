@@ -37,6 +37,8 @@ internal abstract class GameBytes
     internal const int MostAtOnce = 4 << 20;
     /// The disc in this file, once DiscImages has opened it: the readers asked one after another share it.
     internal GameBytes Disc;
+    /// Only the start of a game that is longer: what is missing says nothing about the game.
+    internal bool StartOnly;
     /// The disc's sector this file starts with, when a sheet states it; -1: not known. Places inside the disc count from the disc's start.
     internal long FirstSector = -1;
     /// The data track that holds a sector of the disc, other than this one, when a sheet names it; its FirstSector is set. Reads count with this file's.

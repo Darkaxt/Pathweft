@@ -340,7 +340,7 @@ internal static class SwitchContent
         byte[] titleBuf;
         if (format == 0)
         {
-            titleBuf = nacp;
+            titleBuf = nacp[..(16 * 0x300)]; // what follows is no title: only the packed form has more languages
         }
         else if (format == 1)
         {
