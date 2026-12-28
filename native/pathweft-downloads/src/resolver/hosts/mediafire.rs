@@ -115,6 +115,7 @@ impl Host for Mediafire {
         if more_files {
             out.notes.push(format!("Only the first {} files of this folder are listed.", out.files.len()));
         }
+        let mut more_folders = false;
         for chunk in 1..=10 {
             let r = web.send(Req::get(format!("{API}/folder/get_content.php?folder_key={key}&content_type=folders&chunk={chunk}&response_format=json"))).await?.json()?;
             let fc = &r["response"]["folder_content"];
@@ -126,6 +127,12 @@ impl Host for Mediafire {
             if fc["more_chunks"].as_str() != Some("yes") {
                 break;
             }
+            if chunk == 10 {
+                more_folders = true;
+            }
+        }
+        if more_folders {
+            out.notes.push(format!("Only the first {} folders of this folder are listed.", out.folders.len()));
         }
         Ok(out)
     }
