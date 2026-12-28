@@ -20,7 +20,7 @@ fn plain(address: &str) -> Source {
     Source::Direct { url: address.into(), referer: None, cookie: None }
 }
 
-fn job(mirrors: &[&str]) -> Job {
+pub(super) fn job(mirrors: &[&str]) -> Job {
     let h: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/f.zip" }, "key": "k", "size": 100_000 })).unwrap();
     let mut j = replacement::job_for("job-1".into(), h, 0, Path::new("out"), "f.zip", Map::new(), replacement::Next::Restart);
     j.mirrors.add(Mirror::new(plain("https://a.example/f.zip"), None), mirrors.iter().map(|m| Mirror::new(plain(m), None)).collect());
@@ -232,7 +232,7 @@ async fn a_job_becomes_another_ones_mirror_in_one_saved_step() {
     let key = path_key(Path::new("out"), "f.zip");
     let mine = || vec![Mirror::new(plain("https://b.example/f.zip"), None)];
     list_cannot_be_written(&dir, true);
-    links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.unwrap();
+    links.join(&[], &key, Some((100_000, None)), mine(), Some((&mut named, "f.zip"))).await.unwrap();
     {
         let s = links.store();
         assert!(s.jobs.len() == 2 && !s.jobs[0].mirrors.several() && s.jobs[1].after > now() && s.renamed.is_empty());
@@ -242,7 +242,7 @@ async fn a_job_becomes_another_ones_mirror_in_one_saved_step() {
     // The programs' list cannot be saved now: what is written down with the change brings it there at the next start.
     std::fs::remove_file(dir.join("programs.json")).unwrap();
     std::fs::create_dir(dir.join("programs.json")).unwrap();
-    assert_eq!(links.join(&[], &key, (100_000, None), mine(), Some((&mut named, "f.zip"))).await.as_deref(), Some("job-1"));
+    assert_eq!(links.join(&[], &key, Some((100_000, None)), mine(), Some((&mut named, "f.zip"))).await.as_deref(), Some("job-1"));
     let saved: Store = serde_json::from_slice(&std::fs::read(dir.join("links.json")).unwrap()).unwrap();
     assert!(saved.jobs.len() == 1 && saved.jobs[0].mirrors.several());
     assert_eq!(saved.renamed, [("job-2".to_string(), "job-1".to_string())]);
@@ -435,6 +435,41 @@ async fn a_row_that_is_still_a_job_is_shown_and_counted_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A row that could start said "525" for an hour after the site had said it, and 0 % of a file that was half here.
+#[tokio::test]
+async fn a_row_without_a_place_says_so_and_shows_what_is_already_here() {
+    let active: Vec<Value> = (0..16).map(|i| json!({ "gid": format!("{i:016x}"), "status": "active", "downloadSpeed": "1" })).collect();
+    let (links, dir, _) = engine(move |method| match method {
+        "aria2.tellActive" => json!(active),
+        "aria2.getGlobalStat" => json!({ "downloadSpeed": "16" }),
+        _ => json!([]),
+    })
+    .await;
+    links.store().jobs.push(Job { note: "a.example has a fault at the moment (525)".into(), size: 100, had: 40, ..job(&[]) });
+    let sub = links.programs.with_file("job-1");
+    links.settings.write().unwrap().max_concurrent = 3;
+    let row = || async { links.view(vec![], vec![]).await.unwrap()["jobs"][0].clone() };
+    let first = row().await;
+    assert!(first["note"] == "for its turn, 3 at once" && first["done"] == 40, "{first}");
+    let told = links.program_status(&sub).await.unwrap()["submission"]["files"][0].clone();
+    assert!(told["note"] == first["note"] && told["done"] == 40, "{told}");
+    links.settings.write().unwrap().concurrent_below_kbps = 5000;
+    assert_eq!(row().await["note"], "for its turn");
+    links.admit_tick().await;
+    assert_eq!(row().await["note"], "for its turn, 16 at once is the most");
+    // One that waits for the site, is on its way or is paused keeps its own words.
+    let own = "a.example has a fault at the moment (525)";
+    links.store().jobs[0].after = now() + 300;
+    assert_eq!(row().await["note"], own);
+    links.store().jobs[0].after = 0;
+    links.in_flight.lock().unwrap().insert("job-1".into(), watch::channel(false).0);
+    assert_eq!(row().await["note"], own);
+    links.in_flight.lock().unwrap().clear();
+    links.store().jobs[0].paused = true;
+    assert_eq!(row().await["note"], own);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn force_start_keeps_its_word_when_the_rule_changes_under_it() {
     let (links, dir, asked) = engine_with(|links, method, _| {
@@ -594,5 +629,139 @@ async fn a_sign_in_typed_into_a_link_is_written_nowhere() {
     assert!(kept.contains("www.mediafire.com/file/1") && !kept.contains("typed"), "{kept}");
     assert!(asked.lock().unwrap().iter().any(|m| m == "aria2.addUri"), "the plain link is the engine's alone");
     assert_eq!(text::without_sign_in("ftp://me:typed@a.example/x"), "ftp://a.example/x");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// DL-38 (#607): a typed name is one name like the others.
+/// #612: a download that waited once already has a size in the list, and the site declares another one before it fails again.
+#[tokio::test]
+async fn a_later_try_keeps_the_size_the_site_declared() {
+    for (total, mirrors, by_hand, size) in [("8", &[][..], false, 8), ("8", &[][..], true, 8), ("0", &[][..], false, 10), ("8", &["https://b.example/f.zip"][..], false, 10)] {
+        let (links, dir, _) = engine_with(move |links, method, _| {
+            let row = json!({ "gid": A, "status": "error", "errorCode": "29", "errorMessage": "Recoverable error: Server returned error: 503", "completedLength": "3", "totalLength": total, "files": [{ "path": links.data_dir().join("f.zip"), "uris": [{ "uri": "https://a.example/f.zip" }] }] });
+            Ok(match method {
+                "aria2.tellStopped" => json!([row]),
+                "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                "aria2.tellStatus" => row,
+                "aria2.getOption" => json!({ "out": "f.zip", "pathweft-size": "10" }),
+                "aria2.getGlobalStat" => json!({ "numStopped": "1", "numStoppedTotal": "1" }),
+                "aria2.getGlobalOption" => json!({}),
+                _ => json!("OK"),
+            })
+        })
+        .await;
+        links.handed(&job(mirrors), A, false, false);
+        links.store().downloads.get_mut(A).unwrap().size = 10;
+        if by_hand {
+            links.add_again(A).await.unwrap();
+        } else {
+            links.freshen().await;
+        }
+        let s = links.store();
+        let j = &s.jobs[0];
+        assert_eq!((s.jobs.len(), j.known_size(&plain("https://a.example/f.zip")), j.had), (1, Some((size, None)), 3), "{total} {by_hand}");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #612: a plain link no list has a record of, tried again by the user, by itself, or by Byparr and the site sign-ins.
+#[tokio::test]
+async fn every_next_try_of_a_plain_link_has_the_size_the_site_declared() {
+    let one: &'static [&'static str] = &["https://a.example/f.zip"];
+    let two: &'static [&'static str] = &["https://a.example/f.zip", "https://b.example/f.zip"];
+    let video: &'static [&'static str] = &["https://a.example/f.M3U8?x=1"];
+    for (total, found, from, size) in [
+        ("8", Some("10"), one, Some("8")),
+        ("8", Some("0"), one, Some("8")),
+        ("8", None, one, Some("8")),
+        ("0", Some("10"), one, Some("10")),
+        ("0", Some("0"), one, Some("0")),
+        ("0", None, one, None),
+        ("8", Some("10"), two, Some("10")),
+        ("8", None, video, None),
+    ] {
+        let found = found.map(|f| json!({ "out": "f.zip", "pathweft-size": f })).unwrap_or(json!({ "out": "f.zip" }));
+        let options = found.as_object().unwrap().clone();
+        for way in 0..3 {
+            let (sent, found) = (Arc::<Mutex<Vec<Value>>>::default(), found.clone());
+            let kept = Arc::clone(&sent);
+            let (links, dir, _) = engine_with(move |links, method, params| {
+                let uris: Vec<Value> = from.iter().map(|u| json!({ "uri": u })).collect();
+                let row = json!({ "gid": A, "status": "error", "errorCode": "29", "errorMessage": "Recoverable error: Server returned error: 503", "completedLength": "3", "totalLength": total, "files": [{ "path": links.data_dir().join("f.zip"), "uris": uris }] });
+                Ok(match method {
+                    "aria2.addUri" => {
+                        kept.lock().unwrap().push(params[2].clone());
+                        params[2]["gid"].clone()
+                    }
+                    "aria2.tellStopped" => json!([row]),
+                    "aria2.tellActive" | "aria2.tellWaiting" => json!([]),
+                    "aria2.tellStatus" => row,
+                    "aria2.getOption" => found.clone(),
+                    "aria2.getGlobalStat" => json!({ "numStopped": "1", "numStoppedTotal": "1" }),
+                    "aria2.getGlobalOption" => json!({}),
+                    _ => json!("OK"),
+                })
+            })
+            .await;
+            let said = format!("{total} {from:?} {way}");
+            match way {
+                0 => drop(links.add_again(A).await.unwrap()),
+                1 => drop(links.replace_if_failed(A, &[from[0].into()], &options).await.unwrap()),
+                _ => links.freshen().await,
+            }
+            if way < 2 {
+                assert_eq!(sent.lock().unwrap()[0].get("pathweft-size").and_then(Value::as_str), size, "{said}");
+            } else {
+                let s = links.store();
+                assert_eq!(s.jobs[0].options.get("pathweft-size").and_then(Value::as_str), size, "{said}");
+                assert_eq!(s.jobs[0].known_size(&plain(from[0])), size.map(|n| (n.parse().unwrap(), None)), "{said}");
+                drop(s);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// #612: it failed before it was handed over, while the user had paused it.
+#[tokio::test]
+async fn a_job_that_failed_before_its_hand_over_has_the_size_the_site_declared() {
+    for (mirrors, size) in [(&[][..], 8), (&["https://b.example/f.zip"][..], 10)] {
+        let (links, dir, _) = engine(|method| if method == "aria2.getOption" { json!({ "pathweft-size": "10" }) } else { json!({}) }).await;
+        let row = json!({ "gid": A, "status": "error", "completedLength": "3", "totalLength": "8", "files": [{ "path": dir.join("f.zip"), "uris": [{ "uri": "https://a.example/f.zip" }] }] });
+        let j = Job { step: Step::Adding, gid: A.into(), paused: true, size: 10, ..job(mirrors) };
+        let Work::File { source } = &j.work else { panic!() };
+        links.store().jobs.push(j.clone());
+        assert!(links.job_again(&j, source, A, &row, false).await);
+        let s = links.store();
+        let j = &s.jobs[0];
+        assert_eq!((j.size, j.options["pathweft-size"].as_str(), j.paused), (size, Some(size.to_string().as_str()), true));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_typed_name_does_not_go_on_with_another_file() {
+    let added = Arc::<Mutex<Vec<String>>>::default();
+    let kept = Arc::clone(&added);
+    let (links, dir, _) = engine_with(move |_, method, params| {
+        if method == "aria2.addUri" {
+            kept.lock().unwrap().push(params.to_string());
+            return Ok(json!(A));
+        }
+        Ok(json!([]))
+    })
+    .await;
+    std::fs::write(dir.join("film.zip"), b"abc").unwrap();
+    for size in [9, 3] {
+        let mut found = crate::resolver::Found::default();
+        (found.kind, found.url, found.name) = (crate::resolver::Kind::Direct, "https://a.example/other.zip".into(), Some("other.zip".into()));
+        (found.size, found.state) = (Some(size), crate::resolver::State::Online);
+        let options = Map::from_iter([("out".to_string(), json!("film.zip"))]);
+        links.add(vec![(0, Some(found))], super::Plan { dir: Some(dir.clone()), options, start: "now".into(), ..Default::default() }).await;
+    }
+    let added = added.lock().unwrap();
+    assert!(added.len() == 2 && added[0].contains(r#""out":"film (2).zip""#) && added[1].contains(r#""out":"film.zip""#), "{added:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

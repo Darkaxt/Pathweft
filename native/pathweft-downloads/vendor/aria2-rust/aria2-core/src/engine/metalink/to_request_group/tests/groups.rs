@@ -491,3 +491,38 @@ fn torrent_graph_detects_torrent_metaurl_after_other_metaurl() {
         ["https://example.test/payload.torrent"]
     );
 }
+
+/// Pathweft PROG-17: without its torrents a list has only the files with a plain address, still under the numbers `select-file` has.
+#[cfg(all(feature = "metalink", feature = "bittorrent"))]
+#[test]
+fn a_list_without_its_torrents_keeps_the_numbers() {
+    let list = br#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+<file name="only.bin"><size>1</size><metaurl mediatype="torrent" name="only.bin">http://h.example/t.torrent</metaurl></file>
+<file name="both.bin"><size>2</size><metaurl mediatype="torrent" name="both.bin">http://h.example/t.torrent</metaurl><url>http://h.example/both.bin</url></file>
+</metalink>"#;
+    let options = DownloadOptions {
+        pathweft_mark: Some("sub-1:0".into()),
+        pathweft_no_torrents: true,
+        ..DownloadOptions::default()
+    };
+    let converter = MetalinkToRequestGroup::new();
+    let shown: Vec<_> = converter
+        .selectable_files(list, &options)
+        .unwrap()
+        .into_iter()
+        .map(|(number, file)| (number, file.name))
+        .collect();
+    assert_eq!(shown, [(2, "both.bin".to_string())]);
+
+    let mut gids = (1..).map(crate::request::request_group::GroupId::new);
+    let made = converter
+        .create_groups_from_bytes(list, &options, &mut gids)
+        .unwrap();
+    assert!(made.torrent_graphs.is_empty());
+    let marks: Vec<_> = made
+        .resource_groups
+        .iter()
+        .map(|group| group.read().unwrap().options().pathweft_mark.clone())
+        .collect();
+    assert_eq!(marks, [Some("sub-1:0/2".to_string())]);
+}

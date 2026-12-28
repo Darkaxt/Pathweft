@@ -33,7 +33,9 @@ internal sealed partial class DownloadsClient
     internal async Task<bool> AnswerCaptchaAsync(string id, string answer) =>
         (await CallOptionsRpcAsync("pathweft.captchaAnswer", new { id, answer }, CancellationToken.None)).GetProperty("accepted").GetBoolean();
 
-    internal async Task CancelCaptchaAsync(string id) => await CallOptionsRpcAsync("pathweft.captchaCancel", new { id }, CancellationToken.None);
+    /// False: it was answered or replaced meanwhile, and nothing has changed.
+    internal async Task<bool> CancelCaptchaAsync(string id) =>
+        (await CallOptionsRpcAsync("pathweft.captchaCancel", new { id }, CancellationToken.None)).TryGetProperty("cancelled", out var done) && done.ValueKind == JsonValueKind.True;
 
     internal async Task<DownloadHost[]> HostsAsync(CancellationToken cancel = default) =>
         [.. (await CallOptionsRpcAsync("pathweft.hosts", null, cancel)).EnumerateArray().Select(h =>

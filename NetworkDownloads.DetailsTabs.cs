@@ -46,11 +46,6 @@ internal sealed partial class PerformancePanel
     TextBlock optStatus;
     string detailsOptionsGid;
 
-    static readonly HashSet<string> LiveDownloadOptions = new(StringComparer.Ordinal)
-    {
-        "max-download-limit", "max-upload-limit", "bt-max-peers"
-    };
-
     void BuildDetailsFilesTab()
     {
         detailsFilesRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -71,7 +66,7 @@ internal sealed partial class PerformancePanel
         detailsFilesRoot.Children.Add(detailsFilesList);
 
         var footer = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-        detailsFilesApply.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        detailsFilesApply.Does("change.take").SetResourceReference(StyleProperty, "AuxiliaryAction");
         detailsFilesApply.Tag = "on";
         detailsFilesApply.Click += async (_, _) => await RunDownloadsCommandAsync(ApplyDetailsFilesAsync);
         DockPanel.SetDock(detailsFilesApply, Dock.Right);
@@ -150,21 +145,15 @@ internal sealed partial class PerformancePanel
         detailsFilesMessage.Text = chosen == 0 && detailsFileRows.Count > 0 ? "Choose at least one file." : "";
     }
 
-    // DL-24: Apply select-file (pausing and resuming active downloads; starting a magnet waiting for Choose files).
+    // DL-24: which files are fetched from now on; a magnet that waited for the choice starts.
     internal async Task ApplyDetailsFilesAsync()
     {
         if (string.IsNullOrEmpty(detailsFilesGid)) return;
-        var indices = detailsFileRows.Where(r => r.Selected).Select(r => r.Index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        int[] indices = [.. detailsFileRows.Where(r => r.Selected).Select(r => r.Index)];
         if (indices.Length == 0) { detailsFilesMessage.Text = "Choose at least one file."; return; }
         string gid = detailsFilesGid;
-        var opts = new Dictionary<string, string> { ["select-file"] = string.Join(",", indices) };
-        bool ok = await DownloadsClientInstance.ChangeOptionWithRestartAsync(gid, opts, needsRestart: true);
-        if (!ok) { ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not update selected files."); return; }
-        if (detailsFilesChooseMode)
-        {
-            await DownloadsClientInstance.UnpauseAsync(gid);
-            DownloadProgressWatcher.NotifyChanged();
-        }
+        try { await DownloadsClientInstance.ChooseFilesAsync(gid, indices, detailsFilesChooseMode); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { ShowDownloadsMessage(ex.Message); return; }
         detailsFilesDirty = false;
         detailsFilesChooseMode = false;
         UpdateFilesApplyState();
@@ -175,7 +164,7 @@ internal sealed partial class PerformancePanel
     {
         var stack = new StackPanel { Margin = new Thickness(0, 0, 8, 4) };
 
-        void AddField(Panel host, string key, string label, bool multiline = false, string tip = null)
+        void AddField(Panel host, string key, string does, string label, bool multiline = false, string tip = null)
         {
             var g = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
@@ -187,7 +176,7 @@ internal sealed partial class PerformancePanel
             lbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             g.Children.Add(lbl);
 
-            var box = new TextBox { VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center, ToolTip = tip };
+            var box = new TextBox { VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center, ToolTip = tip }.Does(does);
             box.SetResourceReference(StyleProperty, "AuxiliaryText");
             AutomationProperties.SetName(box, label);
             if (multiline) { box.AcceptsReturn = true; box.TextWrapping = TextWrapping.Wrap; box.MinHeight = 48; box.MaxHeight = 84; box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; }
@@ -205,17 +194,17 @@ internal sealed partial class PerformancePanel
             host.Children.Add(g);
         }
 
-        AddField(stack, "max-download-limit", "Download limit (KB/s)", tip: "0 = unlimited");
-        AddField(stack, "max-upload-limit", "Upload limit (KB/s)", tip: "0 = unlimited");
-        AddField(stack, "max-connection-per-server", "Connections", tip: "1–16 connections per server");
-        AddField(stack, "referer", "Referer");
-        AddField(stack, "user-agent", "User agent");
-        AddField(stack, "header", "Headers", multiline: true, tip: "One header per line (Name: value)");
+        AddField(stack, "max-download-limit", "change.options.download_limit_kb", "Download limit (KB/s)", tip: "0 = unlimited");
+        AddField(stack, "max-upload-limit", "change.options.upload_limit_kb", "Upload limit (KB/s)", tip: "0 = unlimited");
+        AddField(stack, "max-connection-per-server", "change.options.connections", "Connections", tip: "1–16 connections per server");
+        AddField(stack, "referer", "change.options.referer", "Referer");
+        AddField(stack, "user-agent", "change.options.user_agent", "User agent");
+        AddField(stack, "header", "change.options.headers change.options.cookies", "Headers", multiline: true, tip: "One header per line (Name: value)");
 
         optTorrentSection = new StackPanel { Visibility = Visibility.Collapsed };
-        AddField(optTorrentSection, "seed-ratio", "Seeding ratio", tip: "0.0 for no ratio limit");
-        AddField(optTorrentSection, "seed-time", "Seeding time (minutes)", tip: "0 to stop seeding immediately");
-        AddField(optTorrentSection, "bt-max-peers", "Max peers");
+        AddField(optTorrentSection, "seed-ratio", "change.options.seed_ratio", "Seeding ratio", tip: "0.0 for no ratio limit");
+        AddField(optTorrentSection, "seed-time", "change.options.seed_minutes", "Seeding time (minutes)", tip: "0 to stop seeding immediately");
+        AddField(optTorrentSection, "bt-max-peers", "change.options.max_peers", "Max peers");
 
         // Piece order combo (bt-piece-selection-strategy)
         var pg = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -226,12 +215,10 @@ internal sealed partial class PerformancePanel
         var plbl = new TextBlock { Text = "Piece order", VerticalAlignment = VerticalAlignment.Center };
         plbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         pg.Children.Add(plbl);
-        optPieceOrder = new ComboBox();
+        optPieceOrder = new ComboBox().Does("change.options.piece_order");
         optPieceOrder.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(optPieceOrder, "Piece order");
-        optPieceOrder.Items.Add(new ComboBoxItem { Content = "As they come", Tag = "default" });
-        optPieceOrder.Items.Add(new ComboBoxItem { Content = "In order (for watching)", Tag = "sequential" });
-        optPieceOrder.Items.Add(new ComboBoxItem { Content = "Rarest first", Tag = "rarest-first" });
+        foreach (var (text, order) in DownloadOptions.PieceOrders) optPieceOrder.Items.Add(new ComboBoxItem { Content = text, Tag = order });
         optPieceOrder.SelectedIndex = 0;
         Grid.SetColumn(optPieceOrder, 1);
         pg.Children.Add(optPieceOrder);
@@ -245,7 +232,7 @@ internal sealed partial class PerformancePanel
 
         var footer = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
         optApplyBtn = new Button { Content = "Apply", Tag = "on" };
-        optApplyBtn.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        optApplyBtn.Does("change").SetResourceReference(StyleProperty, "AuxiliaryAction");
         optApplyBtn.Click += async (_, _) => await RunDownloadsCommandAsync(ApplyDetailsOptionsAsync);
         DockPanel.SetDock(optApplyBtn, Dock.Right);
         footer.Children.Add(optApplyBtn);
@@ -281,7 +268,7 @@ internal sealed partial class PerformancePanel
         }
         string strat = opts.TryGetValue("bt-piece-selection-strategy", out string sv) ? sv : "default";
         optLoaded["bt-piece-selection-strategy"] = strat;
-        optPieceOrder.SelectedIndex = strat.ToLowerInvariant() switch { "sequential" => 1, "rarest-first" => 2, _ => 0 };
+        optPieceOrder.SelectedIndex = Math.Max(0, Array.FindIndex(DownloadOptions.PieceOrders, o => o.Value.Equals(strat, StringComparison.OrdinalIgnoreCase)));
     }
 
     static string RelativeTorrentPath(string fullPath, string baseDir, int index)
@@ -299,7 +286,7 @@ internal sealed partial class PerformancePanel
         return Path.GetFileName(fullPath);
     }
 
-    static string BytesLimitToKbpsText(string raw)
+    internal static string BytesLimitToKbpsText(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw) || raw == "0") return "0";
         if (raw.EndsWith("K", StringComparison.OrdinalIgnoreCase) && long.TryParse(raw[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long k))
@@ -333,10 +320,7 @@ internal sealed partial class PerformancePanel
             string prev = optLoaded.TryGetValue(key, out string p) ? p : "";
             if (!string.Equals(val, prev, StringComparison.Ordinal))
             {
-                if (key is "max-download-limit" or "max-upload-limit" && int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) && kbps >= 0)
-                    changed[key] = kbps == 0 ? "0" : $"{kbps}K";
-                else
-                    changed[key] = val;
+                changed[key] = key is "max-download-limit" or "max-upload-limit" ? DownloadOptions.Limit(val) : val;
                 if (key == "max-connection-per-server")
                     changed["split"] = val;
             }
@@ -362,8 +346,7 @@ internal sealed partial class PerformancePanel
             return;
         }
 
-        bool needsRestart = changed.Keys.Any(k => !LiveDownloadOptions.Contains(k));
-        bool ok = await DownloadsClientInstance.ChangeOptionWithRestartAsync(detailsOptionsGid, changed, needsRestart);
+        bool ok = await DownloadsClientInstance.ChangeOptionsAsync(detailsOptionsGid, changed);
         if (!ok) { ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not apply options."); return; }
         foreach (var (k, v) in changed) optLoaded[k] = k is "max-download-limit" or "max-upload-limit" ? BytesLimitToKbpsText(v) : v; // as the box shows it
         optStatus.Text = "Saved.";

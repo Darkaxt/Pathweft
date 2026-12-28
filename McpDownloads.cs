@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -9,7 +10,7 @@ namespace FileExplorer;
 internal static partial class McpTools
 {
     internal static DownloadsClient McpDownloadsClient = DownloadsClient.Shared;
-    static readonly string[] DownloadTools = ["downloads_list", "download_status", "find_download_links", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits"];
+    static readonly string[] DownloadTools = ["downloads_list", "download_status", "find_download_links", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits", "download_request"];
     static readonly Dictionary<string, string[]> DownloadAllowed = new()
     {
         ["downloads_list"] = [], ["download_status"] = ["id"],
@@ -17,7 +18,8 @@ internal static partial class McpTools
         ["download_add"] = ["url", "urls", "torrent", "folder"],
         ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all"],
         ["download_remove"] = ["id", "delete_files"],
-        ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"]
+        ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"],
+        ["download_request"] = ["request"]
     };
 
     static Task<object> QueryDownload(string tool, JsonElement value, CancellationToken cancel)
@@ -36,6 +38,7 @@ internal static partial class McpTools
             "download_pause" => DownloadPause(arguments, cancel),
             "download_resume" => DownloadResume(arguments, cancel),
             "download_remove" => DownloadRemove(arguments, cancel),
+            "download_request" => DownloadRequest(value, cancel),
             _ => DownloadsSetLimits(arguments, cancel)
         };
     }
@@ -53,10 +56,11 @@ internal static partial class McpTools
             "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
             "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit). Nothing changes until Apply.",
+            "download_request" => "Everything else the Downloads page can do, as one full request of Pathweft.exe --downloads (docs/DOWNLOADS-PROGRAMS.md in Darkaxt/Pathweft, Full requests). request.request is one of: capabilities, find (links, text, file or session; again), submit (key, and links, text, file or session with take: [{source, files}]; folder, start, torrents, torbox, choose_files, options), status, details, list, change (submission or downloads; take, files, options, queue: top/up/down/bottom, start: now), pause, resume, cancel (delete_files), clear_finished, drop_links, cancel_captcha, allow_domain, settings (set, reset, do). protocol, full and program are filled in. Reading is free; every change waits for the owner's Apply. For plain links into the agent folder use download_add.",
             _ => null
         };
         if (desc == null) return null;
-        bool isWrite = name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits";
+        bool isWrite = name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits" or "download_request";
         return new
         {
             name,
@@ -74,15 +78,28 @@ internal static partial class McpTools
                     "text" => new { type = "string", maxLength = 65536, description = "Links, or any text with links in it" },
                     "password" => new { type = "string", maxLength = 256, description = "Password of a protected share" },
                     "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
+                    "request" => new { type = "object", description = "The request, for example {\"request\":\"find\",\"file\":\"D:\\\\Staging\\\\pack.torrent\"}" },
                     "all" or "delete_files" => new { type = "boolean" },
                     "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },
                     _ => new { type = "string" }
                 })),
-                required = name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
+                required = name == "download_request" ? new[] { "request" } : name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
                 additionalProperties = false
             },
-            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = name == "find_download_links" }
+            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = name is "find_download_links" or "download_request" }
         };
+    }
+
+    /// PROG-28: the same command as for programs, without a key: every change is the owner's to allow.
+    static async Task<object> DownloadRequest(JsonElement value, CancellationToken cancel)
+    {
+        if (!value.TryGetProperty("request", out var given) || given.ValueKind != JsonValueKind.Object) throw new ArgumentException("request must be an object.");
+        var request = JsonNode.Parse(given.GetRawText())!.AsObject();
+        foreach (string filled in new[] { "protocol", "full", "program" })
+            if (request.ContainsKey(filled)) throw new ArgumentException($"request.{filled} is filled in by Pathweft.");
+        (request["protocol"], request["full"], request["program"]) = (1, true, new JsonObject { ["name"] = "An agent" });
+        var (_, answer) = await new DownloadProgramsCommand(McpDownloadsClient, default, agent: true, stop: cancel).AnswerAsync(JsonSerializer.SerializeToUtf8Bytes(request));
+        return JsonNode.Parse(answer);
     }
 
     static object DownloadsOff() => new
@@ -362,10 +379,19 @@ internal sealed class DownloadChangeWindow : Window
         internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
     /// PROG-08: what the owner may allow beside this one change, off until he turns it on, and the folder it holds for.
-    internal sealed class Permission(string text, string[] folders, string folder) { internal string Text => text; internal string[] Folders => folders; internal string Folder = folder; internal bool Given; }
+    internal sealed class Permission(string text, string[] folders, string folder, ProgramRights? rights = null)
+    {
+        internal string Text => text;
+        internal string[] Folders => folders;
+        internal string Folder = folder;
+        internal bool Given;
+        /// PROG-23: null where the request knows nothing of rights.
+        internal ProgramRights? Rights = rights;
+    }
     readonly Func<CancellationToken, Task<Outcome>> applyAction;
     readonly CheckBox allow;
     readonly ComboBox allowFolder;
+    readonly StackPanel allowRights = new() { Margin = new Thickness(22, 4, 0, 0), Visibility = Visibility.Collapsed };
     CancellationToken expiry;
     readonly StackPanel result = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
@@ -379,6 +405,13 @@ internal sealed class DownloadChangeWindow : Window
     internal string[] RowsForVerification { get; private set; }
     internal string[] FoldersForVerification => allowFolder == null ? [] : [allowFolder.IsVisible || allowFolder.Visibility == Visibility.Visible ? "shown" : "hidden", (string)allowFolder.SelectedItem, .. allowFolder.Items.Cast<string>()];
     internal void AllowForVerification(string folder = null) { if (allow != null) allow.IsChecked = true; if (folder != null) allowFolder.SelectedItem = folder; }
+    internal string[] RightsForVerification => allowRights.Children.Count == 0 ? [] : [allowRights.Visibility == Visibility.Visible ? "shown" : "hidden", .. allowRights.Children.OfType<CheckBox>().Where(b => b.IsChecked == true).Select(System.Windows.Automation.AutomationProperties.GetName)];
+    internal void PressRightForVerification(int n)
+    {
+        var box = (CheckBox)allowRights.Children[n];
+        box.IsChecked = box.IsChecked != true;
+        box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
     internal Task ExpireAndApplyForVerification() { expiry = new CancellationToken(true); ApplyNow(); return Applying; }
 #endif
@@ -425,10 +458,15 @@ internal sealed class DownloadChangeWindow : Window
             allowFolder.SetResourceReference(StyleProperty, "PreviewClipCombo");
             System.Windows.Automation.AutomationProperties.SetName(allowFolder, "Folder the program may use, with everything in it");
             allowFolder.SelectionChanged += (_, _) => permission.Folder = (string)allowFolder.SelectedItem;
-            allow.Checked += (_, _) => { permission.Given = true; allowFolder.Visibility = Visibility.Visible; };
-            allow.Unchecked += (_, _) => { permission.Given = false; allowFolder.Visibility = Visibility.Collapsed; };
+            allow.Checked += (_, _) => { permission.Given = true; allowFolder.Visibility = allowRights.Visibility = Visibility.Visible; };
+            allow.Unchecked += (_, _) => { permission.Given = false; allowFolder.Visibility = allowRights.Visibility = Visibility.Collapsed; };
             bottom.Children.Add(allow);
             bottom.Children.Add(allowFolder);
+            if (permission.Rights is { } given)
+            {
+                foreach (var one in RightBoxes(given, change => permission.Rights = change(permission.Rights ?? default))) allowRights.Children.Add(one);
+                bottom.Children.Add(allowRights);
+            }
         }
         bottom.Children.Add(result);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
@@ -457,6 +495,21 @@ internal sealed class DownloadChangeWindow : Window
         Closing += (_, e) => { if (!Applying.IsCompleted) e.Cancel = true; };
     }
 
+    /// The three switches of a program (PROG-23), here and in Settings.
+    internal static CheckBox[] RightBoxes(ProgramRights now, Action<Func<ProgramRights, ProgramRights>> set)
+    {
+        var boxes = ProgramRights.Texts.Select(t => new CheckBox { Content = new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 4, 0, 0) }.Does("owner:rights")).ToArray();
+        (boxes[0].IsChecked, boxes[1].IsChecked, boxes[2].IsChecked) = (now.TorBox, now.Upload, now.All);
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            int n = i;
+            System.Windows.Automation.AutomationProperties.SetName(boxes[n], ProgramRights.Texts[n]);
+            boxes[n].Click += (_, _) => Set(n, boxes[n].IsChecked == true);
+        }
+        return boxes;
+        void Set(int n, bool on) => set(r => n switch { 0 => r with { TorBox = on }, 1 => r with { Upload = on }, _ => r with { All = on } });
+    }
+
     void ApplyNow()
     {
         if (!apply.IsEnabled || Result != null) return;
@@ -466,7 +519,7 @@ internal sealed class DownloadChangeWindow : Window
     async Task ApplyAsync()
     {
         apply.IsEnabled = false;
-        if (allow != null) allow.IsEnabled = allowFolder.IsEnabled = false;
+        if (allow != null) allow.IsEnabled = allowFolder.IsEnabled = allowRights.IsEnabled = false;
         try
         {
             // #226: the request expired (no answer in time, or the caller left): nothing is dispatched.

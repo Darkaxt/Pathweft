@@ -317,6 +317,14 @@ impl DownloadResult {
         if let Some(written) = group.written_file() {
             self.attrs.insert("writtenFile".into(), written.into());
         }
+        // Pathweft PROG-15.
+        if let Some(mark) = &group.options().pathweft_mark {
+            self.attrs.insert("pathweftMark".into(), mark.clone());
+        }
+        // Pathweft DL-38.
+        if let Some(size) = group.options().pathweft_size {
+            self.attrs.insert("pathweftSize".into(), size.to_string());
+        }
 
         #[cfg(feature = "bittorrent")]
         {

@@ -4,18 +4,20 @@
 pub mod containers;
 pub mod ext;
 pub mod hosts;
+pub mod opened;
+mod session;
+pub mod source;
 pub mod text;
 pub mod web;
 
 use self::hosts::{Host, Refusal};
+pub use self::session::{KEPT, Session, Sessions};
 use self::web::{Req, Web, is_page, is_private_host};
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
-use aria2_protocol::metalink::parser::MetalinkDocument;
-use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use url::Url;
@@ -29,8 +31,6 @@ const AT_ONCE_PER_HOST: usize = 3;
 /// A longer folder listing is believed as it is instead of asking for every file.
 const CHECKED_IN_LISTING: usize = 30;
 const MAX_TIME: Duration = Duration::from_secs(180);
-const KEPT: Duration = Duration::from_secs(1800);
-const MAX_SESSIONS: usize = 40;
 
 pub fn host_by_id(id: &str) -> Option<Arc<dyn Host>> {
     ext::registry().host_by_id(id)
@@ -87,6 +87,8 @@ pub struct Found {
     pub referer: Option<String>,
     pub cookie: Option<String>,
     pub password: Option<String>,
+    /// HostFile.key
+    pub key: Option<crate::mega::crypt::FileKey>,
     /// TorBox can take it; `cached` when TorBox has it already.
     pub torbox: bool,
     pub cached: bool,
@@ -94,6 +96,8 @@ pub struct Found {
     pub mirror: bool,
     /// The address was looked at and no file was found behind it.
     pub no_file: bool,
+    /// Its host wants to be asked again only then (seconds since 1970).
+    pub again_at: Option<u64>,
     /// Files inside a torrent or metalink (DL-24).
     pub files: Vec<LinkFile>,
     order: Vec<u32>,
@@ -140,8 +144,25 @@ impl Item {
         Found { url: self.url.clone(), package: self.package.clone(), folder: self.folder.clone(), referer: self.referer.clone(), order: self.order.clone(), ..Default::default() }
     }
     fn unknown(&self, detail: impl Into<String>) -> Outcome {
-        let f = Found { name: text::name_of(&self.url), detail: Some(detail.into()), no_file: true, ..self.found() };
-        Outcome { found: vec![f], next: Vec::new() }
+        Outcome::one(Found { name: text::name_of(&self.url), detail: Some(detail.into()), no_file: true, ..self.found() })
+    }
+    /// A host's address without its file: still the host's, so that it is not downloaded as a page. The address keeps what was typed for it when
+    /// the host has it there.
+    fn of_host(&self, host: &dyn Host, url: &Url, password: Option<&str>, detail: impl Into<String>) -> Found {
+        let (kept, given) = (host.keyed_page(url, password), password);
+        let password = password.filter(|_| kept.is_none()).map(str::to_string);
+        Found { kind: Kind::Host(host.id()), name: text::name_of(&self.url), detail: Some(detail.into()), no_file: host.needs_list(url, given), password, url: kept.unwrap_or_else(|| self.url.clone()), ..self.found() }
+    }
+    /// One the check did not come to.
+    fn not_checked(&self, password: Option<&str>) -> Found {
+        match Url::parse(&self.url).ok().and_then(|url| Some((host_for(&url)?, url))) {
+            Some((host, url)) => {
+                let why = host.refused(&url, password).map(|why| why.to_string());
+                let f = self.of_host(host.as_ref(), &url, password, "Not checked");
+                Found { no_file: f.no_file || why.is_some(), detail: why.or(f.detail), ..f }
+            }
+            None => Found { name: text::name_of(&self.url), detail: Some("Not checked".into()), ..self.found() },
+        }
     }
 }
 
@@ -149,6 +170,14 @@ impl Item {
 struct Outcome {
     found: Vec<Found>,
     next: Vec<Item>,
+    /// Files the host left out of its list.
+    more: usize,
+}
+
+impl Outcome {
+    fn one(found: Found) -> Self {
+        Self { found: vec![found], ..Default::default() }
+    }
 }
 
 /// What a resolve starts from.
@@ -163,6 +192,10 @@ pub struct Request {
     pub from_page: bool,
     /// Configured site sign-ins so 401 checks can say "Sign-in saved" (DL-21).
     pub sites: Vec<crate::settings::SiteSignIn>,
+    /// The engine's options: by them it leaves out files of a metalink and numbers the rest (PROG-15).
+    pub engine: HashMap<String, String>,
+    /// What the links' sources are made with (PROG-14).
+    pub secret: Vec<u8>,
 }
 
 /// What TorBox can take right now (DL-14).
@@ -204,22 +237,22 @@ impl Crawl {
         let out = self.open(item).await;
         match (stream, out.found.as_slice()) {
             // Nothing Pathweft can fetch itself: TorBox knows the site.
-            (Some(s), [f]) if out.next.is_empty() && f.kind == Kind::Direct && f.state == State::Unknown && f.detail.as_deref() != Some("Sign-in saved") => Outcome { found: vec![s], next: Vec::new() },
+            (Some(s), [f]) if out.next.is_empty() && f.kind == Kind::Direct && f.state == State::Unknown && f.detail.as_deref() != Some("Sign-in saved") => Outcome::one(s),
             _ => out,
         }
     }
 
     async fn open(&self, item: Item) -> Outcome {
         if item.url.starts_with("magnet:") {
-            return Outcome { found: vec![self.magnet(&item)], next: Vec::new() };
+            return Outcome::one(self.magnet(&item));
         }
         let Ok(url) = Url::parse(&item.url) else { return item.unknown("Not a usable address") };
         if !matches!(url.scheme(), "http" | "https") {
-            return Outcome { found: vec![Found { name: text::name_of(&item.url), ..item.found() }], next: Vec::new() };
+            return Outcome::one(Found { name: text::name_of(&item.url), ..item.found() });
         }
         if item.public && is_private_host(&url) {
             let f = Found { state: State::Offline, name: text::name_of(&item.url), detail: Some("Points at this PC or the local network".into()), ..item.found() };
-            return Outcome { found: vec![f], next: Vec::new() };
+            return Outcome::one(f);
         }
         let web = if item.public { &self.public } else { &self.web };
         if let Some(host) = host_for(&url) {
@@ -228,7 +261,7 @@ impl Crawl {
         }
         if self.torbox.has(&url) {
             let f = Found { kind: Kind::TorBoxOnly, name: text::name_of(&item.url), torbox: true, ..item.found() };
-            return Outcome { found: vec![f], next: Vec::new() };
+            return Outcome::one(f);
         }
         let mut req = Req::get(&item.url);
         if let Some(r) = &item.referer {
@@ -252,12 +285,12 @@ impl Crawl {
         let name = text::name_from_answer(&resp).or_else(|| text::name_of(&item.url));
         if resp.gone() {
             let f = Found { state: State::Offline, name, detail: Some("The file is no longer there".into()), ..item.found() };
-            return Outcome { found: vec![f], next: Vec::new() };
+            return Outcome::one(f);
         }
         if text::is_file_answer(&resp) {
             // The address asked for is kept, not the one it leads to: that one may expire.
             let f = Found { state: State::Online, name, size: text::size_from_answer(&resp), cookie: web.cookie_header(&item.url), ..item.found() };
-            return Outcome { found: vec![f], next: Vec::new() };
+            return Outcome::one(f);
         }
         if resp.status == 401 {
             // DL-21: report 401 as "Sign-in saved" when a site sign-in matches, else "Needs a sign-in".
@@ -266,7 +299,7 @@ impl Crawl {
                 .is_some_and(|h| crate::modules::site_auth::find_site(&self.sites, h).is_some());
             let detail = if saved { "Sign-in saved" } else { "Needs a sign-in" };
             let f = Found { state: State::Unknown, name, detail: Some(detail.into()), ..item.found() };
-            return Outcome { found: vec![f], next: Vec::new() };
+            return Outcome::one(f);
         }
         if !resp.ok() {
             return item.unknown(format!("The site answered HTTP {}", resp.status));
@@ -276,7 +309,7 @@ impl Crawl {
             // A short link that leads to a share.
             let mut next = item.child(at, 0);
             next.explicit = item.explicit;
-            return Outcome { found: Vec::new(), next: vec![next] };
+            return Outcome { next: vec![next], ..Default::default() };
         }
         if !is_page(&resp) {
             return item.unknown("This is not a file");
@@ -297,7 +330,7 @@ impl Crawl {
             .enumerate()
             .map(|(i, l)| Item { public, package: item.package.clone().or_else(|| package.clone()), referer: Some(at.to_string()), ..item.child(l, i) })
             .collect();
-        if next.is_empty() { item.unknown("No files found on this page") } else { Outcome { found: Vec::new(), next } }
+        if next.is_empty() { item.unknown("No files found on this page") } else { Outcome { next, ..Default::default() } }
     }
 
     fn magnet(&self, item: &Item) -> Found {
@@ -318,18 +351,27 @@ impl Crawl {
     async fn share(&self, web: &dyn Web, host: &dyn Host, url: &Url, item: Item) -> Outcome {
         let list = match host.list(web, url, self.password.as_deref()).await {
             Ok(l) => l,
-            Err(Refusal::Gone) => {
-                let f = Found { kind: Kind::Host(host.id()), state: State::Offline, name: text::name_of(&item.url), detail: Some(Refusal::Gone.to_string()), ..item.found() };
-                return Outcome { found: vec![f], next: Vec::new() };
-            }
             Err(e) => {
-                let f = Found { kind: Kind::Host(host.id()), name: text::name_of(&item.url), detail: Some(e.to_string()), torbox: self.torbox.has(url) || self.torbox.has_stream(url), ..item.found() };
-                return Outcome { found: vec![f], next: Vec::new() };
+                let mut f = item.of_host(host, url, self.password.as_deref(), e.to_string());
+                match e {
+                    Refusal::Gone => f.state = State::Offline,
+                    Refusal::Unusable(_) => f.no_file = true,
+                    Refusal::Retry(seconds, _) => f.again_at = Some(now() + u64::from(seconds)),
+                    Refusal::Password | Refusal::Other(_) => {}
+                }
+                f.torbox = f.state != State::Offline && (self.torbox.has(url) || self.torbox.has_stream(url));
+                return Outcome::one(f);
             }
         };
         let package = item.package.clone().or_else(|| list.package.clone());
         let join = |more: &[String]| item.folder.iter().chain(more).cloned().collect::<Vec<_>>();
-        let mut out = Outcome::default();
+        let mut out = Outcome { more: list.more, ..Default::default() };
+        // What is typed for a host that has it in its addresses is there already.
+        let password = self.password.clone().filter(|_| host.keyed_page(url, None).is_none());
+        if list.unread > 0 {
+            let detail = format!("{} files of this folder could not be read", list.unread);
+            out.found.push(Found { name: package.clone(), package: package.clone(), no_file: true, ..item.of_host(host, url, self.password.as_deref(), detail) });
+        }
         for (i, f) in list.files.into_iter().enumerate() {
             let torbox = Url::parse(&f.page).is_ok_and(|u| self.torbox.has(&u));
             out.found.push(Found {
@@ -339,7 +381,8 @@ impl Crawl {
                 state: if f.gone { State::Offline } else { State::Online },
                 package: package.clone(),
                 folder: join(&f.folder),
-                password: self.password.clone(),
+                password: password.clone(),
+                key: f.key,
                 torbox,
                 referer: None,
                 ..item.child(f.page, i).found()
@@ -356,14 +399,14 @@ impl Crawl {
 
     async fn container_link(&self, web: &dyn Web, req: Req, item: Item) -> Outcome {
         let resp = match web.send(req).await {
-            Ok(r) if r.gone() => return Outcome { found: vec![Found { state: State::Offline, name: text::name_of(&item.url), ..item.found() }], next: Vec::new() },
+            Ok(r) if r.gone() => return Outcome::one(Found { state: State::Offline, name: text::name_of(&item.url), ..item.found() }),
             Ok(r) if !r.ok() => return item.unknown(format!("The site answered HTTP {}", r.status)),
             Ok(r) => r,
             Err(e) => return item.unknown(e),
         };
         let name = text::name_of(&item.url).unwrap_or_default();
         match containers::open(self.web.as_ref(), &name, &resp.body).await {
-            Ok(c) => Outcome { found: Vec::new(), next: contents(c, &item) },
+            Ok(c) => Outcome { next: contents(c, &item), ..Default::default() },
             Err(e) => item.unknown(e),
         }
     }
@@ -404,14 +447,14 @@ impl Crawl {
         }
         if files.len() <= CHECKED_IN_LISTING {
             next.extend(files);
-            return Outcome { found: Vec::new(), next };
+            return Outcome { next, ..Default::default() };
         }
         let sizes = text::listing_sizes(page, &base);
         let found = files.into_iter().map(|f| {
             let size = sizes.get(&f.url).copied();
             Found { state: State::Online, name: text::name_of(&f.url), size: size.map(|s| s.0), size_precision: size.and_then(|s| s.1), ..f.found() }
         }).collect();
-        Outcome { found, next }
+        Outcome { found, next, ..Default::default() }
     }
 }
 
@@ -426,139 +469,6 @@ fn contents(c: containers::Contents, item: &Item) -> Vec<Item> {
     next
 }
 
-#[derive(Default)]
-struct Progress {
-    done: bool,
-    checked: usize,
-    total: usize,
-    found: Vec<Found>,
-    notes: Vec<String>,
-}
-
-pub struct Session {
-    progress: Mutex<Progress>,
-    cancel: watch::Sender<bool>,
-    made: Instant,
-}
-
-impl Session {
-    fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
-        self.progress.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn done(&self) -> bool {
-        self.progress().done
-    }
-
-    pub fn take(&self, ids: &[usize]) -> Vec<(usize, Option<Found>)> {
-        let p = self.progress();
-        ids.iter().map(|i| (*i, p.found.get(*i).cloned())).collect()
-    }
-
-    pub fn status(&self) -> Value {
-        let p = self.progress();
-        let mut packages: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
-        for (id, f) in p.found.iter().enumerate() {
-            let link = json!({
-                "id": id,
-                "name": f.name.as_deref().map(text::safe_name),
-                "folder": f.folder.iter().map(|p| text::safe_name(p)).collect::<Vec<_>>().join("\\"),
-                "size": f.size,
-                "state": match f.state { State::Online => "online", State::Offline => "offline", State::Unknown => "unknown" },
-                "host": match &f.kind {
-                    Kind::Host(id) => host_by_id(id).map(|h| Url::parse(&f.url).map_or(h.name(), |u| h.name_at(&u)).to_string()),
-                    Kind::Magnet => Some("Magnet".into()),
-                    Kind::Torrent(_) => Some("Torrent file".into()),
-                    Kind::Metalink(_) => Some("Metalink file".into()),
-                    _ => Url::parse(&f.url).ok().and_then(|u| u.host_str().map(str::to_string)),
-                },
-                "url": f.url,
-                "detail": f.detail,
-                "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
-                "mirror": f.mirror,
-                "nofile": f.no_file,
-                "kind": match &f.kind {
-                    Kind::Direct => "file",
-                    Kind::Torrent(_) => "torrent",
-                    Kind::Magnet => "magnet",
-                    Kind::Metalink(_) => "metalink",
-                    Kind::Host(_) | Kind::TorBoxOnly => "host",
-                },
-                "files": f.files.iter().map(|lf| json!({ "index": lf.index, "path": lf.path, "size": lf.size })).collect::<Vec<_>>(),
-            });
-            let name = f.package.as_deref();
-            match packages.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, l)) => l.push(link),
-                None => packages.push((name, vec![link])),
-            }
-        }
-        json!({
-            "state": if p.done { "done" } else { "running" },
-            "checked": p.checked,
-            "total": p.total,
-            "note": (!p.notes.is_empty()).then(|| p.notes.join(" ")),
-            "packages": packages.into_iter().map(|(n, l)| json!({ "name": n.map(text::safe_name), "links": l })).collect::<Vec<_>>(),
-        })
-    }
-}
-
-/// Every resolve of the last half hour, by id.
-#[derive(Default)]
-pub struct Sessions {
-    all: Mutex<HashMap<String, Arc<Session>>>,
-}
-
-impl Sessions {
-    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
-        self.all.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn get(&self, id: &str) -> Option<Arc<Session>> {
-        self.all().get(id).cloned()
-    }
-
-    pub fn cancel(&self, id: &str) -> bool {
-        self.all().remove(id).map(|s| s.cancel.send(true)).is_some()
-    }
-
-    /// Starts a resolve; `cached` answers which of these magnet hashes TorBox has.
-    pub fn start<S, F, R>(&self, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: S, cached: F) -> Result<String, String>
-    where
-        S: Future<Output = TorBoxScope> + Send + 'static,
-        F: FnOnce(Vec<String>) -> R + Send + 'static,
-        R: Future<Output = HashSet<String>> + Send + 'static,
-    {
-        let id = {
-            let mut all = self.all();
-            all.retain(|_, s| s.made.elapsed() < KEPT);
-            if all.len() >= MAX_SESSIONS {
-                let oldest = all.iter().filter(|(_, s)| s.done()).min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
-                oldest.and_then(|id| all.remove(&id));
-            }
-            if all.len() >= MAX_SESSIONS {
-                return Err("Too many link checks are open".into());
-            }
-            let id = hex::encode(rand::random::<[u8; 8]>());
-            let (cancel, cancelled) = watch::channel(false);
-            let session = Arc::new(Session { progress: Mutex::default(), cancel, made: Instant::now() });
-            all.insert(id.clone(), Arc::clone(&session));
-            tokio::spawn(async move {
-                run(&session, web, public, request, torbox.await, cancelled).await;
-                let hashes: Vec<String> = session.progress().found.iter().filter(|f| f.torbox).filter_map(magnet_hash).collect();
-                if !hashes.is_empty() {
-                    let have = cached(hashes).await;
-                    for f in session.progress().found.iter_mut() {
-                        f.cached = magnet_hash(f).is_some_and(|h| have.contains(&h));
-                    }
-                }
-                session.progress().done = true;
-            });
-            id
-        };
-        Ok(id)
-    }
-}
-
 pub fn magnet_hash(f: &Found) -> Option<String> {
     match &f.kind {
         Kind::Magnet => MagnetLink::parse(&f.url).ok().map(|m| m.info_hash_hex().to_ascii_lowercase()),
@@ -567,34 +477,9 @@ pub fn magnet_hash(f: &Found) -> Option<String> {
     }
 }
 
-fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
-    if let Some(files) = &m.info.files {
-        files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| LinkFile {
-                index: i + 1,
-                path: f.path.join("/"),
-                size: f.length,
-            })
-            .collect()
-    } else if let Some(files) = &m.info.v2_files {
-        files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| LinkFile {
-                index: i + 1,
-                path: f.path.join("/"),
-                size: f.length,
-            })
-            .collect()
-    } else {
-        vec![LinkFile {
-            index: 1,
-            path: m.info.name.clone(),
-            size: m.total_size(),
-        }]
-    }
+pub fn is_metalink(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".metalink") || name.ends_with(".meta4")
 }
 
 async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: TorBoxScope, mut cancelled: watch::Receiver<bool>) {
@@ -607,28 +492,10 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
         let at = root(i);
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".torrent") {
-            let f = match TorrentMeta::parse(bytes) {
-                Ok(m) => {
-                    let files = torrent_files(&m);
-                    Found { size: Some(m.total_size()), name: Some(m.info.name.clone()), state: State::Online, torbox: crawl.torbox.torrents, kind: Kind::Torrent(bytes.clone()), files, ..at.found() }
-                }
-                Err(_) => Found { name: Some(name.clone()), state: State::Offline, detail: Some("This torrent file is damaged".into()), kind: Kind::Torrent(Vec::new()), ..at.found() },
-            };
+            let f = opened::torrent(name, bytes, crawl.torbox.torrents, at.found());
             session.progress().found.push(f);
-        } else if lower.ends_with(".metalink") || lower.ends_with(".meta4") {
-            let (files, size, state) = match MetalinkDocument::parse(bytes, None) {
-                Ok(doc) => {
-                    let list: Vec<LinkFile> = doc.files.iter().enumerate().map(|(idx, f)| LinkFile {
-                        index: idx + 1,
-                        path: f.name.clone(),
-                        size: f.size.unwrap_or(0),
-                    }).collect();
-                    let total: u64 = list.iter().map(|f| f.size).sum();
-                    (list, (total > 0).then_some(total), State::Online)
-                }
-                Err(_) => (Vec::new(), None, State::Unknown),
-            };
-            session.progress().found.push(Found { name: Some(name.clone()), size, state, kind: Kind::Metalink(bytes.clone()), files, ..at.found() });
+        } else if is_metalink(name) {
+            session.progress().found.push(opened::metalink(name, bytes, &request.engine, at.found()));
         } else {
             match containers::open(crawl.web.as_ref(), name, bytes).await {
                 Ok(c) => queue.extend(contents(c, &at)),
@@ -682,7 +549,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 let mut p = session.progress();
                 for i in left {
                     if p.found.len() >= MAX_LINKS { more_links += 1; continue; }
-                    p.found.push(Found { name: text::name_of(&i.url), detail: Some("Not checked".into()), ..i.found() });
+                    p.found.push(i.not_checked(crawl.password.as_deref()));
                 }
                 break;
             }
@@ -694,6 +561,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 // A look that broke off still leaves its link in the list.
                 let out = next.map(|(_, out)| out).unwrap_or_else(|_| item.unknown("Could not be checked"));
                 queue.extend(out.next.into_iter().map(host));
+                more_links += out.more;
                 let mut p = session.progress();
                 p.checked += 1;
                 for f in out.found {
@@ -711,6 +579,10 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     let mut p = session.progress();
     p.notes = notes;
     arrange(&mut p.found);
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The order links were met in, packages for split archives, mirrors marked.
@@ -742,7 +614,11 @@ fn arrange(found: &mut Vec<Found>) {
 pub mod tests {
     use super::web::{Body, Read, Resp, USER_AGENT};
     use super::*;
+    use aria2_core::engine::metalink::to_request_group::MetalinkToRequestGroup;
+    use aria2_core::request::request_group::DownloadOptions;
     use async_trait::async_trait;
+    use serde_json::Value;
+    use std::sync::Mutex;
 
     /// A web of recorded pages: an address (with query) and what it answers.
     pub struct Pages {
@@ -804,7 +680,7 @@ pub mod tests {
     async fn resolve(web: impl Web + 'static, request: Request, torbox: TorBoxScope) -> Value {
         let web: Arc<dyn Web> = Arc::new(web);
         let sessions = Sessions::default();
-        let id = sessions.start(Arc::clone(&web), web, request, async move { torbox }, |h: Vec<String>| async move { h.into_iter().take(1).collect() }).unwrap();
+        let id = sessions.start(Arc::clone(&web), web, request, &HashSet::new(), async move { torbox }, |h: Vec<String>| async move { Some(h.into_iter().take(1).collect()) }).unwrap();
         let s = sessions.get(&id).unwrap();
         while !s.done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -841,7 +717,7 @@ pub mod tests {
         let rows: String = (0..60).map(|i| format!("<a href=\"f{i}.bin\">f{i}.bin</a>  2026-01-01 10:00  {}\n", if i == 0 { "1.5K".into() } else { i.to_string() })).collect();
         let web = Arc::new(Pages::new([("https://a.example/long/", 200, &format!("<title>Index of /long</title><pre>{rows}</pre>"))]));
         let sessions = Sessions::default();
-        let id = sessions.start(web.clone(), web.clone(), text_request("https://a.example/long/"), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        let id = sessions.start(web.clone(), web.clone(), text_request("https://a.example/long/"), &HashSet::new(), async { TorBoxScope::default() }, |_| async { None }).unwrap();
         while !sessions.get(&id).unwrap().done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -972,6 +848,61 @@ pub mod tests {
         let v = resolve(web, text_request("https://pixeldrain.com/u/abc"), scope).await;
         let l = &v["packages"][0]["links"][0];
         assert_eq!((names(&v)[0].as_str(), l["torbox"].as_str()), ("-||f.7z|online|4", Some("no")));
+    }
+
+    /// A site that never answers.
+    struct Silent;
+
+    #[async_trait]
+    impl Web for Silent {
+        async fn send(&self, _: Req) -> Result<Resp, String> {
+            std::future::pending().await
+        }
+        fn cookie(&self, _: &str, _: &str) -> Option<String> { None }
+        fn set_cookie(&self, _: &str, _: &str, _: &str) {}
+        fn cookie_header(&self, _: &str) -> Option<String> { None }
+        fn user_agent(&self, _: &str) -> String { USER_AGENT.into() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_check_did_not_come_to_stays_with_its_site() {
+        let (key, other, folder_key) = ("BwcH".repeat(10) + "Bwc", "CAgI".repeat(10) + "CAg", "BwcH".repeat(5) + "Bw");
+        let told = async |text: String, password: Option<String>| -> Vec<(String, bool, String)> {
+            let v = resolve(Silent, Request { password, ..text_request(&text) }, TorBoxScope::default()).await;
+            assert!(![&key, &other, &folder_key].iter().any(|k| v.to_string().contains(*k)) && v["note"].as_str().unwrap().contains("3 minutes"), "{v}");
+            let of = |l: &Value| (l["host"].as_str().unwrap().into(), l["nofile"].as_bool().unwrap(), l["detail"].as_str().unwrap().into());
+            v["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(of).collect()
+        };
+        let waits = |host: &str, no_file| (host.to_string(), no_file, "Not checked".to_string());
+        // A folder and a file with two keys to choose from are no file yet, one with a single key is.
+        let folder = format!("https://mega.nz/folder/FFFFffff#{folder_key}");
+        let text = format!("{folder} https://mega.nz/file/AAAAbbbb#{key} https://mega.nz/file/CCCCdddd https://pixeldrain.com/u/abc https://a.example/x.bin");
+        assert_eq!(told(text, Some(other.clone())).await, [waits("Mega", true), waits("Mega", true), waits("Mega", false), waits("Pixeldrain", false), waits("a.example", false)]);
+        // One without a key says so, also when its turn never came.
+        let many: String = (0..AT_ONCE).map(|i| format!("https://mega.nz/file/AAAAbb{i:02}#{key} ")).collect();
+        let mut told = told(format!("{many}https://mega.nz/file/CCCCdddd"), None).await;
+        let (_, no_file, why) = told.pop().unwrap();
+        assert!(no_file && why.contains("needs its password") && told.iter().all(|t| *t == waits("Mega", false)), "{why} {told:?}");
+    }
+
+    /// PROG-15: a chosen number is the engine's own, so the file that is shown under it is the one that comes.
+    #[tokio::test]
+    async fn a_link_list_is_numbered_as_the_engine_numbers_it() {
+        let file = |name: &str, language: &str| format!("<file name=\"{name}\"><language>{language}</language><url>https://a.example/{name}</url></file>");
+        let list = format!("<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">{}{}{}</metalink>", file("a.bin", "de"), file("b.bin", "en"), file("c.bin", "en"));
+        for (language, shown) in [("", vec![(1, "a.bin"), (2, "b.bin"), (3, "c.bin")]), ("en", vec![(1, "b.bin"), (2, "c.bin")])] {
+            let engine: HashMap<String, String> = [("metalink-language".to_string(), language.to_string())].into();
+            let request = Request { files: vec![("set.META4".into(), list.clone().into_bytes())], engine: engine.clone(), ..Default::default() };
+            let v = resolve(Silent, request, TorBoxScope::default()).await;
+            let files = v["packages"][0]["links"][0]["files"].as_array().unwrap();
+            assert_eq!(files.iter().map(|f| (f["index"].as_u64().unwrap(), f["path"].as_str().unwrap())).collect::<Vec<_>>(), shown, "{language}");
+            for (number, name) in shown {
+                let options = DownloadOptions { select_file: Some(number.to_string()), ..DownloadOptions::from_option_strings(&engine) };
+                let mut gids = std::iter::repeat_with(aria2_core::request::request_group::GroupId::new_random);
+                let made = MetalinkToRequestGroup::new().create_groups_from_bytes(list.as_bytes(), &options, &mut gids).unwrap().resource_groups;
+                assert_eq!((made.len(), made[0].read().unwrap().output_name().as_deref()), (1, Some(name)));
+            }
+        }
     }
 
     #[tokio::test]

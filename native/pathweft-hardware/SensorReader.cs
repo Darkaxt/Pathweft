@@ -257,8 +257,6 @@ internal sealed class SensorReader : IDisposable
         var card = gpu != null && !asleep.Contains(gpu) ? gpu : null;
         var gpuSensors = selected >= 0 ? lists[selected] : new List<TempSensor>();
         var gpuTemp = card == null ? null : CardTemp(gpuSensors);
-        // THRM MaxPlausibleGpuPowerWatts: a laptop card waking from D3cold can report a power far above what it can draw.
-        float maxGpuPower = card?.Name?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 250 : 2000;
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
         var cpuTemp = temps.FirstOrDefault(s => Named(s, "Core (Tctl/Tdie)"))
             ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
@@ -291,7 +289,7 @@ internal sealed class SensorReader : IDisposable
             // An in-process bridge response is stamped only when this read completes (THRM TempBridge response time).
             TemperatureTime = DateTimeOffset.UtcNow,
             CpuTemp = cpuTemp?.Value, CpuLoad = load,
-            CpuPower = Find(cpu, SensorType.Power, "CPU Package", "Package"),
+            CpuPower = PartSensors.Watts(Find(cpu, SensorType.Power, "CPU Package", "Package"), cpu?.Name),
             CpuClock = cpuClocks.Where(s => s.Name.StartsWith("Core #") && !s.Name.Contains('('))
                 .Select(s => Clean(s.Value)).Max(),
             CpuPClock = pClock, CpuEClock = eClock,
@@ -300,9 +298,8 @@ internal sealed class SensorReader : IDisposable
             GpuTemp = gpuTemp?.Temp, GpuTempKey = gpuTemp?.Key,
             GpuHotspot = Find(card, SensorType.Temperature, "GPU Hot Spot", "GPU Hotspot"),
             GpuLoad = Find(card, SensorType.Load, "GPU Core", "GPU Total"),
-            GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
-                Sensors(card).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue))
-                is float watts && watts <= maxGpuPower ? watts : null,
+            GpuPower = PartSensors.Watts(Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
+                Sensors(card).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue), card?.Name),
             GpuClock = Find(card, SensorType.Clock, "GPU Core"),
             GpuMemClock = Find(card, SensorType.Clock, "GPU Memory"),
             GpuMemTemp = Find(card, SensorType.Temperature, "GPU Memory Junction"),

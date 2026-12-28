@@ -26,21 +26,21 @@ internal sealed partial class DownloadsSettingsView
         hostsList = new ListView { View = view, MaxHeight = 260, SelectionMode = SelectionMode.Single, Background = System.Windows.Media.Brushes.Transparent, Margin = new Thickness(0, 0, 0, 6) };
         VirtualizingPanel.SetIsVirtualizing(hostsList, true);
         ScrollViewer.SetHorizontalScrollBarVisibility(hostsList, ScrollBarVisibility.Disabled);
-        AutomationProperties.SetName(hostsList, "File hosts");
+        AutomationProperties.SetName(hostsList.Does("capabilities"), "File hosts");
         PassWheelOn(hostsList);
         optionsPanel.Children.Add(hostsList);
 
-        hostsDailyBox = new CheckBox { Content = "Update hosts once a day", Margin = new Thickness(0, 2, 0, 4), ToolTip = "Host files from Pathweft's repository on GitHub, each checked against its SHA-256" };
+        hostsDailyBox = new CheckBox { Content = "Update hosts once a day", Margin = new Thickness(0, 2, 0, 4), ToolTip = "Host files from Pathweft's repository on GitHub, each checked against its SHA-256" }.Sets("hosts.dailyUpdate");
         AutomationProperties.SetName(hostsDailyBox, "Update hosts once a day");
         hostsDailyBox.Click += (_, _) => SaveMainSettings();
         optionsPanel.Children.Add(hostsDailyBox);
 
         var buttons = new WrapPanel();
         hostsUpdate = new Button { Content = "Update hosts" };
-        hostsUpdate.SetResourceReference(StyleProperty, "Tab");
+        hostsUpdate.Does("settings.do=update_hosts").SetResourceReference(StyleProperty, "Tab");
         hostsUpdate.Click += async (_, _) => await UpdateHostsAsync();
         var folder = new Button { Content = "Open the hosts folder", Margin = new Thickness(6, 0, 0, 0), ToolTip = "A host file (.js) put there works for the next link" };
-        folder.SetResourceReference(StyleProperty, "Tab");
+        folder.Does("window:hosts_folder").SetResourceReference(StyleProperty, "Tab");
         folder.Click += (_, _) => OpenHostsFolder();
         buttons.Children.Add(hostsUpdate); buttons.Children.Add(folder);
         optionsPanel.Children.Add(buttons);

@@ -3,9 +3,11 @@
 
 use super::engine::{Flight, NOT_THE_FILE, done};
 use super::mirrors::{folder_and_name, site_name};
-use super::replacement::{Next, job_for, not_there};
+use super::replacement::{Next, OUTPUT, job_for, not_there};
 use super::{Handed, Job, Links, Source, Step, Store, Work, key_of, now, path_key};
 use crate::rpc_client::CallError;
+use crate::resolver::text::same_size;
+use aria2_core::filesystem::control_file::ControlFile;
 use aria2_core::request::request_group::GroupId;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -25,7 +27,7 @@ impl Job {
     }
 
     /// The download it becomes. `now` is the job as it is in the list: mirrors may have come to it while it was handed over (DL-38).
-    fn as_download(&self, source: &Source, now: &Self) -> Handed {
+    pub(super) fn as_download(&self, source: &Source, now: &Self) -> Handed {
         // Another mirror has its own fresh link still to come.
         let fresh = self.again && !self.turned;
         let mut mirrors = now.mirrors.clone();
@@ -33,8 +35,10 @@ impl Job {
         let place = mirrors.place();
         let words = [if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { &place }, if !fresh { "" } else if matches!(source, Source::Direct { .. }) { "Tried again" } else { "Fresh link" }];
         let note = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+        let (size, size_precision) = now.known_size(source).unwrap_or((0, None));
+        let empty = size == 0 && now.known_size(source).is_some();
         let key = if self.unnamed { String::new() } else { path_key(&self.dir, &self.name) };
-        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size: now.size, size_precision: now.size_precision, at: super::now(), password: self.password.clone() }
+        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size, size_precision, empty, at: super::now(), password: self.password.clone() }
     }
 }
 
@@ -46,6 +50,25 @@ impl Store {
 }
 
 impl Links {
+    /// DL-38: another file may have got a job's name since it came to the list, or its size was not known then (#598). One that has written
+    /// something itself keeps its name.
+    pub(super) async fn name_now(&self, job: &mut Job, source: &Source) {
+        let Some(size) = job.known_size(source) else { return };
+        if job.unnamed || job.had > 0 || job.options.contains_key(OUTPUT) || !job.dir.join(&job.name).exists() {
+            return;
+        }
+        let there = self.everything().await.unwrap_or_default();
+        let mut taken = self.store().jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
+        loop {
+            let name = self.store().own_name(&there, &mut taken, &job.dir, &job.name, Some(size));
+            let begun = ControlFile::load(&ControlFile::control_path_for(&job.dir.join(&name))).await.ok().flatten().map_or(0, |c| c.total_length());
+            if begun == 0 || same_size((begun, None), size) {
+                job.name = name;
+                return;
+            }
+        }
+    }
+
     /// What the engine has of a download, None when it does not have it. One it does not know may still be on its way for `late`; an answer
     /// that does not come is asked for again.
     pub(super) async fn there(&self, gid: &str, late: Duration) -> Option<Value> {
@@ -131,7 +154,7 @@ impl Links {
     /// It ended before it was handed over: the job goes on at once, with its next address or, `page` false, when the user resumes it. False,
     /// with nothing changed, when that could not be read or written down.
     pub(super) async fn job_again(&self, job: &Job, source: &Source, gid: &str, d: &Value, page: bool) -> bool {
-        let Ok(options) = self.kept_options(gid).await else { return false };
+        let Ok(options) = self.kept_options(gid, d).await else { return false };
         let (dir, name) = folder_and_name(d).unwrap_or_else(|| (job.dir.clone(), job.name.clone()));
         let before = page.then(|| options.clone());
         let failed = {

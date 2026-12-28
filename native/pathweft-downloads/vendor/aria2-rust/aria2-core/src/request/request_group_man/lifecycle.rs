@@ -49,10 +49,10 @@ impl RequestGroupMan {
         })?;
 
         // Match aria2_original's removeDownload() contract: a reserved group
-        // whose dependency is unresolved cannot be removed independently. The
-        // prerequisite graph must first reach a terminal state so the manager
-        // can resolve or fail the dependent payload coherently.
-        if !group_lock.recover().is_dependency_resolved() {
+        // whose dependency is unresolved cannot be removed independently.
+        // Pathweft: with the metadata that only it waits for it can; an address
+        // that does not answer would keep it in the list for as long as it is tried.
+        if !group_lock.recover().is_dependency_resolved() && !self.remove_metadata_of(gid) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be removed now",
                 gid.to_hex_string()
@@ -68,6 +68,27 @@ impl RequestGroupMan {
             info!("Removing reserved download task #{}", gid.value());
         }
         Ok(())
+    }
+
+    /// The metadata half of a Metalink graph goes with its payload: a running
+    /// one is halted, one that waits leaves the queue. False when the payload
+    /// waits for something else.
+    fn remove_metadata_of(&self, payload_gid: GroupId) -> bool {
+        let graph = self.metalink_graph_groups(payload_gid);
+        let [metadata, payload] = graph.as_slice() else {
+            return false;
+        };
+        if payload.recover().gid() != payload_gid {
+            return false;
+        }
+        let metadata_gid = metadata.recover().gid();
+        if self.active.contains_key(&metadata_gid) {
+            metadata.recover().request_halt(HaltReason::UserRequest);
+        } else if self.reserved.remove_by_gid(metadata_gid).is_some() {
+            metadata.recover().mark_removed();
+            self.unregister_group(metadata_gid);
+        }
+        true
     }
 
     /// Request immediate removal of an active group.
@@ -221,16 +242,22 @@ impl RequestGroupMan {
 
     // ── Pause/Unpause ───────────────────────────────────────────────────
 
+    /// Pathweft DL-26: also one that is only stopped to start again; it stays paused then.
+    fn can_pause(group: &RequestGroup) -> bool {
+        match group.status() {
+            DownloadStatus::Active | DownloadStatus::Waiting => true,
+            DownloadStatus::Paused => group.is_restart_requested(),
+            _ => false,
+        }
+    }
+
     pub fn pause_group(&self, gid: GroupId) -> Result<()> {
         let _lifecycle = self.lifecycle_guard();
         let group_lock = self.find_group(gid).ok_or_else(|| {
             crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
         })?;
         let group = group_lock.recover();
-        if !matches!(
-            group.status(),
-            DownloadStatus::Active | DownloadStatus::Waiting
-        ) {
+        if !Self::can_pause(&group) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be paused now",
                 gid.to_hex_string()
@@ -270,10 +297,7 @@ impl RequestGroupMan {
             crate::error::Aria2Error::InvalidArgument(format!("GID {} not found", gid.value()))
         })?;
         let group = group_lock.recover();
-        if !matches!(
-            group.status(),
-            DownloadStatus::Active | DownloadStatus::Waiting
-        ) {
+        if !Self::can_pause(&group) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be paused now",
                 gid.to_hex_string()
@@ -398,35 +422,39 @@ impl RequestGroupMan {
     /// immediate/pending semantics. The lifecycle transition belongs here so
     /// RPC, C API, and future adapters cannot disagree about when a change is
     /// visible or when an active command must be restarted.
+    ///
+    /// Pathweft DL-26: with `pathweft-restart` a running download takes every
+    /// option that a waiting one takes, all of them with its next start, and
+    /// that is at once: it goes back to the head of the queue and keeps its
+    /// place among those that run.
     pub fn change_group_options(
         &self,
         gid_hex: &str,
-        changes: HashMap<String, serde_json::Value>,
+        mut changes: HashMap<String, serde_json::Value>,
     ) -> std::result::Result<(), String> {
+        let _lifecycle = self.lifecycle_guard();
         let group = self
             .group_by_hex(gid_hex)
             .ok_or_else(|| format!("GID {} not found", gid_hex))?;
-        let gid = group.recover().gid();
-        let classified = group.recover().classify_runtime_options(changes)?;
-        let should_restart =
-            !classified.pending.is_empty() && group.recover().status().is_running();
-
-        {
-            let mut group = group.recover_mut();
-            group.apply_runtime_options(classified.immediate)?;
-            if !classified.pending.is_empty() {
-                group.set_pending_options(classified.pending);
-            }
-            group.notify_activity_changed();
+        let mut group = group.recover_mut();
+        let running = group.status().is_running();
+        let restart = changes.remove("pathweft-restart").is_some() && running;
+        let mut classified = group.classify_runtime_options(changes, running && !restart)?;
+        // Others wait already: a newer value must not come before them, or the older one would win at the next start.
+        let stopping = group.status().is_paused() && !group.pending_options().is_empty();
+        if restart || stopping {
+            classified.pending.extend(classified.immediate.drain());
         }
 
+        group.apply_runtime_options(classified.immediate)?;
+        let should_restart = running && !classified.pending.is_empty();
+        group.set_pending_options(classified.pending);
         if should_restart {
-            self.pause_group(gid).map_err(|error| error.to_string())?;
-            self.find_group(gid)
-                .ok_or_else(|| format!("GID {} disappeared during option update", gid.value()))?
-                .recover()
-                .request_restart();
+            // Before the pause: a command that ends at once must find it.
+            group.request_restart();
+            group.pause().map_err(|error| error.to_string())?;
         }
+        group.notify_activity_changed();
         Ok(())
     }
 }

@@ -10,7 +10,9 @@ mod engine_queue_tests;
 #[cfg(test)]
 mod log_tests;
 mod folders;
+mod from_pages;
 mod links;
+mod mega;
 mod modules;
 mod options;
 mod proxy_sync;
@@ -506,6 +508,7 @@ fn or_said<T, E: std::fmt::Display>(outcome: Result<T, E>) -> Option<T> {
 /// Starts the engine. By speed (DL-48) its permits are on from the first moment, so the number never admits anything.
 fn start_engine(cli: CliArgs, by_speed: bool, downloads_dir: &Path) -> Result<(Arc<aria2_core::request::request_group_man::StartPermits>, tokio::task::JoinHandle<i32>), String> {
     links::filter_session(downloads_dir)?;
+    links::lend_keys(downloads_dir);
     let mut app = App::new();
     let permits = app.start_permits();
     if by_speed {

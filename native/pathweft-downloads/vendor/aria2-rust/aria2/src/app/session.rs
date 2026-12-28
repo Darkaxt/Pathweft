@@ -117,6 +117,9 @@ impl App {
             // data/control files even if persisted per-task options disabled
             // continuation or came from an older session without that option.
             restored_options.insert("continue".to_string(), "true".to_string());
+            // Pathweft PROG-15: whether it waits is the state the entry was saved in. The option is how it was added; one that was
+            // added paused and started since would wait again after every start.
+            restored_options.remove("pause");
             for (name, value) in &proxy {
                 match value {
                     Some(value) => restored_options.insert((*name).to_string(), value.clone()),
@@ -170,10 +173,41 @@ impl App {
                         restored_count += 1;
                         info!("Successfully restored task #{}", gid.value());
 
+                        // Pathweft DL-24: a torrent that is paused lists its files after a restart too.
+                        #[cfg(feature = "bittorrent")]
+                        if (entry.paused || entry.status == "paused")
+                            && !entry.options.contains_key("aria2-rust-file-mappings")
+                            && let Some(group) = man.find_group(gid)
+                            && let Some(data) = entry
+                                .options
+                                .get("aria2-rust-bt-metadata-data")
+                                .and_then(|encoded| decode_bt_session_metadata(encoded).ok())
+                        {
+                            let options = group.recover().options().clone();
+                            if let Err(error) =
+                                aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
+                                    group,
+                                    &data,
+                                    &options,
+                                    options.dir.as_deref(),
+                                    &[],
+                                )
+                            {
+                                warn!(gid = %gid.value(), %error, "Could not list the files of a paused torrent");
+                            }
+                        }
+
                         // Store BT bitfield if present
                         if let Some(group_lock) = man.find_group(gid) {
                             let mut group = group_lock.recover_mut();
                             group.set_option_snapshot(option_snapshot.clone());
+                            // Pathweft PROG-15: a metalink's file that had not begun keeps the name the list gives it.
+                            if let Some(name) = entry.options.get("aria2-rust-output-name")
+                                && !entry.options.contains_key("out")
+                                && !entry.options.contains_key("pathweft-output")
+                            {
+                                group.set_output_name(name.clone());
+                            }
                             if entry.bitfield.is_some() {
                                 group.set_bt_bitfield(entry.bitfield.clone());
                                 debug!(

@@ -392,6 +392,36 @@ impl Command for MagnetDownloadCommand {
             return Ok(());
         }
 
+        // Pathweft DL-24: with `pause-metadata` the files are known now and the download waits until some are chosen. It keeps
+        // its id; resumed, it starts as a torrent, because its description is there.
+        if self.group.recover().options().pause_metadata {
+            if let Some(mut swarm) = self.initial_peer_swarm.take() {
+                swarm.shutdown_all().await;
+            }
+            self.shutdown_dht_engine().await;
+            let (gid, options) = {
+                let group = self.group.recover();
+                (group.gid(), group.options().clone())
+            };
+            crate::engine::bittorrent::download::command::prepare_group_metadata(
+                Arc::clone(&self.group),
+                &torrent_bytes,
+                &options,
+                self.output_path.parent().and_then(|p| p.to_str()),
+                &[],
+            )?;
+            {
+                let mut group = self.group.recover_mut();
+                group.set_bt_metadata_data(torrent_bytes);
+                group.pause()?;
+            }
+            self.metadata_complete = true;
+            DownloadEventHooks::shared()
+                .notify_metadata_resolved(MetadataResolvedEvent::new(gid, vec![gid]));
+            info!("Magnet metadata is there; waiting for the choice of files");
+            return Ok(());
+        }
+
         use crate::engine::bittorrent::download::command::BtDownloadCommand;
         let gid = self.group.recover().gid();
         let mut bt_cmd = BtDownloadCommand::new_with_group_and_mappings_with_policy(

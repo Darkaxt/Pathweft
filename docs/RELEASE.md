@@ -20,6 +20,7 @@ Pushing `native/pathweft-downloads/hosts` to main is a deployment by itself: ins
 ## Building and packaging
 
 - The publish's ProductVersion carries the commit. Any later commit, even one that changes only a check, forces a new publish: land every fix first.
+- Run the packaged-checks probe beside the debug build when a stage changes something it counts (Settings cards, MCP tools): found after the publish, a stale count costs the whole build again.
 - The version in the project file must be raised in the stage's commit; packaging refuses otherwise.
 - Never edit or merge pinned source while a gated build of that folder is queued or running. Another worktree is fine.
 - Product code must not use a member that lies inside `#if DEBUG`: the debug build and the scenarios pass and the publish fails.
@@ -33,7 +34,7 @@ Pushing `native/pathweft-downloads/hosts` to main is a deployment by itself: ins
 
 - A correction keeps the requirement texts and IDs byte-identical, so they are read from a fixed commit of the specification; changed facts go into the reconciliation text.
 - A failure found outside the gate is recorded with `build-fail` on the check that passed, then corrected. `--failed-attempt` takes the workflow id, not the attempt number, and attempt numbers rise: read them from `build-status`.
-- After three corrections of a check, or when an attempt was cancelled, close the ticket with evidence and renew it. A renewal needs changed pinned source. Never rename a stage to get around a refusal.
+- After three corrections of a check, or when an attempt was cancelled, close the ticket with evidence and renew it. A renewal needs changed pinned source and keeps the stage's requirement list; scope added since goes into the reconciliation text and the specification. Never rename a stage to get around a refusal.
 - A project with an uncorrected failure gets no other ticket until that one is corrected or closed.
 
 ## Changes that also need another file
@@ -46,7 +47,7 @@ Pushing `native/pathweft-downloads/hosts` to main is a deployment by itself: ins
 | Preview code | the appearance-preview scenario; `existing` does not cover it |
 | Index code | the indexed-sizes, index-service and content-index scenarios |
 | A new Windows build | `maxBuild` in `MaintenanceGuidance.json`; above it every row says "Not assessed" |
-| The installer | `scripts/Invoke-UpdateProgressChecks.ps1` with a new run root; Inno's `{ }` comments end at the first `}` |
+| The installer | `scripts/Invoke-UpdateProgressChecks.ps1` with a new run root and two different builds of the downloads service (`-DownloadsService` this release's, `-PreviousDownloadsService` an earlier one); Inno's `{ }` comments end at the first `}` |
 
 ## Scenarios
 

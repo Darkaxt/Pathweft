@@ -24,7 +24,7 @@ internal sealed class ShellFolderViews : IDisposable
     internal ShellFolderViews(MainWindow window)
     {
         owner=window;
-        library=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"PathweftShell-x64.dll"));
+        library=DesktopLaunch.LoadShellLibrary();
         register=Marshal.GetDelegateForFunctionPointer<Register>(NativeLibrary.GetExport(library,"PathweftRegisterFolder"));
         revoke=Marshal.GetDelegateForFunctionPointer<Revoke>(NativeLibrary.GetExport(library,"PathweftRevokeFolder"));
         WindowsIntegration.Changed+=Refresh;

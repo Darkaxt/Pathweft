@@ -510,6 +510,11 @@ public partial class MainWindow
             (string, float?)[] usbOwn = [("Temperature", 37f)];
             (string, float?)[] limitOnly = [("Thermal Sensor High Limit", 60f)];
             (string, float?)[] warningFirst = [("Warning Temperature", 82f), ("Temperature #1", 41f)];
+            static float? watts(float? w, string part) => Pathweft.Hardware.PartSensors.Watts(w, part);
+            check(new[] { 246.5f, 250f, 250.1f, 255f, 260f }.All(w => watts(w, "Example Laptop GPU") == w) && watts(259.86f, "Example Laptop GPU") == 259.9f
+                && watts(593f, "Example Laptop GPU") == null && watts(600f, "Example GPU") == 600f && watts(2001f, "Example GPU") == null
+                && watts(0f, "Example GPU") == null && watts(-1f, "Example GPU") == null && watts(float.NaN, "Example GPU") == null && watts(null, null) == null,
+                "A laptop card's power up to 500 W is shown, a false reading while it wakes is not; other parts may go higher, and nothing or less is no reading");
             check(Pathweft.Hardware.PartSensors.Module(module) == 47.5f && Pathweft.Hardware.PartSensors.Module(limitOnly) == null
                 && Pathweft.Hardware.PartSensors.Drive(bridged) == null && Pathweft.Hardware.PartSensors.Drive(nvme) == 44f && Pathweft.Hardware.PartSensors.Drive(usbOwn) == 37f
                 && Pathweft.Hardware.PartSensors.Drive(warningFirst) == 41f,

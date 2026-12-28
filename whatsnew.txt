@@ -1,7 +1,7 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
-## 1.1.290 | 2026-12-27 | Ambient lights: everything the old light panel had
+## 1.1.293 | 2026-12-28 | Ambient lights: everything the old light panel had
 - **Lights, state:** the page says what the lights do and why, what they follow, how often they are updated and how far the display dims them. Start again, Open the log and Details are beside it.
 - **Values can be typed** beside each slider, in the full old ranges, and there are ready-made sets: Balanced, Cinema, Gaming, Calm and Standard.
 - **Light map:** pick one LED in the picture or from a list, name any light, set the blur beside the picture, choose the grid, place every group at once, and undo Discard.
@@ -11,6 +11,36 @@
 - **Keep awake until a date and a time**, in Settings, on the Lights tab and in the quick controls.
 - **Quick controls:** each level has a sign that turns it to 0 and back, the mouse wheel works, and a pin keeps the panel open.
 - **Animations** opens a page of moving pictures in the browser that the lights follow. It loads nothing from the internet.
+
+## 1.1.292 | 2026-12-28 | Programs can do everything the Downloads page can
+- **Full parity for other programs.** A program that downloads through Pathweft can now also use torrents, magnet links, metalinks and container files, choose the files inside them, send downloads through TorBox, set every option, move downloads in the queue, read all of Details, work with the whole list, and read and change the Downloads settings. Programs that already use Pathweft go on as before.
+- **You decide how far each one goes:** Settings, Downloads, Allowed programs has three switches for each program, all off at first: use your TorBox account, upload (torrents send to others while they run), and all downloads and settings. What a program wants beyond them opens the review window, which names it.
+- Answering a CAPTCHA and changing the list of allowed programs stay with you.
+- **Agents can do the same** through one new tool (download_request). They read freely; every change waits for your Apply.
+- **A download you or another program uses too** is not stopped or changed for one program without asking you, and its files are not deleted.
+- **A magnet link can wait until you choose its files.** Settings had this switch before, but it did nothing.
+- **Changing the options or files of a running download** no longer costs it its place, and several downloads moved to the top or bottom together keep their order.
+- **Link lists (metalink):** the files you tick are the ones that come, "add paused" also holds torrents inside the list, files of a torrent with several files no longer fail with "No entry in torrent metadata", name and checksum survive a restart, and a torrent of the list can be removed while its description is still being fetched.
+- **Details** offers all seven orders for the pieces of a torrent and no longer changes one it did not know. The speed graph has the last five minutes also when Details was closed.
+- **Details, Servers** lists the addresses a download comes from; it was always empty. A download that was added paused and started later no longer waits again after a restart.
+- Links that a web page has sent stay until you have answered. A download that waits for a name you allowed in Control D goes on also when Pathweft is closed. Adding the same file twice under one name gives one download.
+- The record of short freezes no longer misses some of them.
+
+## 1.1.291 | 2026-12-27 | A failed update puts everything back
+- **An update that fails leaves the version you had, whole**, and Pathweft opens again. After the failed update to 1.1.290 two of its files were missing, so it could not open.
+- **Files in use no longer stop an update.** Each file is set aside before the new one is written, also when a program still uses it.
+- **Downloads during an update:** the downloads service can no longer be started again while the update replaces it. A program that asks for a download just then is told that Pathweft is being updated.
+- When an update fails, the index, network and hardware services it had stopped run again.
+
+## 1.1.290 | 2026-12-27 | Downloads from Mega, archive search with less memory
+- **Links of mega.nz work**, files and folders (up to 500 files at once), without an account and without another program. Paste them in Downloads, Add. The file is decrypted while it arrives, so it needs no second pass and no extra room, and it is checked against the value in its key before it counts as complete. Pause, resume and a restart go on with the same file.
+- **Mega's transfer limit:** the row says so, waits as long as Mega asks for, and goes on by itself. Resume tries at once.
+- **A Mega link without its key:** the Add box asks for it. Type the key, the part after #, into Share password and press Look again.
+- Not there yet for Mega: signing in with a Mega account, getting a new internet address at the limit, the preview picture of a file that was taken down, and what one folder has beyond 500 files.
+- **A failed check:** when a finished Mega file does not match its key, Resume fetches it again under a new name and leaves the first one.
+- **Waiting downloads say why they wait.** One that could start but has no free place says "for its turn", and how many run at once where that holds it up. Before, it showed what the site had answered long ago, such as "has a fault at the moment (525)", and 0 % although a part was already on your disk.
+- **Archive search needs much less memory:** the lists of what is in your archives are read from the disk when a search asks for them. At the first start the index service prepares this in the background; archive searches work meanwhile, only slower. Searches by size, date or checksum take a little longer than before.
+- **Laptop graphics cards that draw more than 250 W** keep their power reading.
 
 ## 1.1.289 | 2026-12-27 | Downloads commands as icons, click to copy
 - **Downloads, the commands are icons now**, in groups, each with its name when you point at it. **At once** stands at the right end of the row.

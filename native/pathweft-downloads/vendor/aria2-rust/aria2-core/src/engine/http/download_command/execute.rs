@@ -29,6 +29,12 @@ impl DownloadCommand {
         // Re-check cancellation before the metadata probe and filesystem work
         // so a remove issued before execution is honoured immediately.
         self.check_cancelled()?;
+        // Pathweft HOST-17: without its key nothing is asked and nothing is written.
+        let cipher = crate::util::pathweft_crypt::of(&self.group)?;
+        let encrypted = cipher.is_some();
+        // The size of such a file came with its address, so the file is asked for at once: no HEAD, and the first part shows whether the
+        // server gives ranges. Without a name the one answer for the whole file names it.
+        let sized = cipher.and_then(|cipher| cipher.size());
 
         if is_hls_playlist_uri(uri) {
             let result = self.execute_hls_playlist(uri).await;
@@ -41,7 +47,7 @@ impl DownloadCommand {
         let needs_metadata_probe =
             options.uses_memory_download() && !options.uses_memory_download_for_uri(uri);
         let should_head = options.dry_run
-            || (options.use_head && known_total_length == 0)
+            || (options.use_head && known_total_length == 0 && sized.is_none())
             || needs_metadata_probe;
         let head_resp = if should_head {
             self.send_head_with_redirects(uri).await
@@ -57,10 +63,11 @@ impl DownloadCommand {
         } else {
             None
         };
-        if !options.use_head
+        if (!options.use_head || sized.is_some())
             && let Some(prepared) = prepared_get.as_ref()
             && !prepared.response.status().is_success()
         {
+            crate::util::pathweft_crypt::note_limit(&prepared.response, encrypted);
             let status = prepared.response.status();
             let status_code = status.as_u16();
             let error = if status_code == 401 || status_code == 407 {
@@ -159,6 +166,16 @@ impl DownloadCommand {
         if total_length == 0 {
             total_length = known_total_length;
         }
+        if let Some(size) = sized {
+            total_length = size;
+        }
+        // Pathweft DL-38: an answer can say that the file is empty. Should that be
+        // wrong, the download only gets a name of its own.
+        let empty = sized == Some(0)
+            || response_for_metadata.is_some_and(|response| {
+                response.status().is_success()
+                    && response.headers().get(reqwest::header::CONTENT_LENGTH).is_some_and(|v| v == "0")
+            });
 
         // `dry_run` is a metadata-only HTTP operation. The HEAD above checks
         // availability and discovers the size, but no range probe, output
@@ -188,7 +205,7 @@ impl DownloadCommand {
             })?;
         }
 
-        let mut supports_range = false;
+        let mut supports_range = sized.is_some() && options.use_head && prepared_get.is_none();
         let mut probed_http_version = None;
         let mut range_auth_factory = prepared_get
             .as_ref()
@@ -201,6 +218,7 @@ impl DownloadCommand {
         // probes ranges; its payload request is the only request.
         let should_probe_range = options.split.unwrap_or(constants::DEFAULT_SPLIT) > 1
             && options.use_head
+            && sized.is_none()
             && metadata_allows_probe
             && (total_length == 0 || total_length > constants::CONCURRENT_MIN_FILE_SIZE as u64)
             && (total_length > 0 || should_head || known_total_length > 0);
@@ -233,7 +251,8 @@ impl DownloadCommand {
             } else {
                 prober.with_auth_options(auth_options, options.netrc_path.clone())
             }
-            .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed);
+            .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
+            .with_encrypted(encrypted);
             let probe_retry_policy =
                 RetryPolicy::new(options.max_retries, options.retry_wait.saturating_mul(1000));
             let probe = {
@@ -275,6 +294,7 @@ impl DownloadCommand {
         }
 
         let original_path = self.output_path.clone();
+        let mut own = self.output_path_resolved;
         if options.remove_control_file {
             let control_path =
                 crate::filesystem::control_file::ControlFile::control_path_for(&original_path);
@@ -290,7 +310,17 @@ impl DownloadCommand {
                 }
             }
         }
+        // Pathweft HOST-13: without HEAD the download's own answer is in hand.
+        let answered = !options.use_head
+            && prepared_get
+                .as_ref()
+                .is_some_and(|prepared| prepared.response.status().is_success());
         if !self.output_path_resolved {
+            // Pathweft DL-38: a download that got anywhere before this was written
+            // down for it had the name it asks for.
+            let own_output = options.pathweft_output.as_deref().map(std::path::PathBuf::from).or_else(|| {
+                (self.group.recover().completed_length() > 0).then(|| original_path.clone())
+            });
             self.output_path = global_registry()
                 .resolve_with_policy(
                     &original_path,
@@ -299,11 +329,19 @@ impl DownloadCommand {
                         auto_file_renaming: options.auto_file_renaming,
                         continue_download: options.continue_download,
                         check_integrity: self.check_integrity,
-                        total_length: (total_length > 0).then_some(total_length),
+                        // A size the service was told stands in where no answer gave one.
+                        total_length: (total_length > 0 || empty)
+                            .then_some(total_length)
+                            .or(options.pathweft_size),
+                        // What the address or its mirror cannot go on with is emptied.
+                        from_start: answered || !options.always_resume,
+                        own_output: own_output.clone(),
                     },
                 )
                 .await?;
+            own = own_output.is_some_and(|before| before == self.output_path);
             self.output_path_resolved = true;
+            self.group.recover_mut().set_own_output(Some(&self.output_path));
         } else {
             // A mirror failover re-enters this attempt with the same command.
             // Reclaim the already-resolved path instead of applying the
@@ -339,6 +377,8 @@ impl DownloadCommand {
         // cannot establish that the partial file belongs to this new mirror.
         let unverified_mirror = !options.always_resume
             && resume_state.existing_length > 0
+            // Pathweft DL-38: a whole file another download left is not emptied.
+            && (!resume_state.is_complete || own)
             && resume_state.control_file.as_ref().is_none_or(|kept| kept.total_length() == 0);
         if of_another_size || unverified_mirror {
             info!(total_length, "The existing file cannot be matched to this address, starting over");
@@ -372,10 +412,6 @@ impl DownloadCommand {
         // answer, so the address has been used. What is there under that name
         // could only go on with a second request: the answer in hand is taken
         // from its beginning instead.
-        let answered = !options.use_head
-            && prepared_get
-                .as_ref()
-                .is_some_and(|prepared| prepared.response.status().is_success());
         let finished = resume_state.is_complete
             && !self.group.recover().is_paused_flag()
             && !options.allow_overwrite;
@@ -421,6 +457,10 @@ impl DownloadCommand {
                 g.set_total_length(self.completed_bytes);
                 g.update_progress(self.completed_bytes);
                 g.set_completed_length(self.completed_bytes);
+            }
+            if encrypted {
+                // The service stopped between the last byte and the check.
+                return self.finalize_attempt(Ok(())).await;
             }
             {
                 let mut g = self.group.recover_mut();
@@ -536,18 +576,24 @@ impl DownloadCommand {
                 )
                 .with_range_clients(Arc::clone(&self.range_clients))
                 .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
-                .with_initial_http_version(&effective_uri, probed_http_version);
+                .with_encrypted(encrypted)
+                // Without a word about it each connection would be opened by asking for one byte.
+                .with_initial_http_version(
+                    &effective_uri,
+                    probed_http_version.or(sized.map(|_| reqwest::Version::HTTP_11)),
+                );
                 if let Some(auth_factory) = range_auth_factory.as_ref() {
                     concurrent_downloader =
                         concurrent_downloader.with_shared_auth_factory(Arc::clone(auth_factory));
                 }
-                match concurrent_downloader.execute_with_retry(
+                let outcome = concurrent_downloader.execute_with_retry(
                     uri,
                     &effective_uri,
                     total_length,
                     &resume_state,
                     max_retries,
-                ).await {
+                ).await;
+                match outcome {
                     Ok(ConcurrentDownloadResult::Complete) => return Ok(()),
                     Ok(ConcurrentDownloadResult::Fallback { completed_ranges }) => {
                         warn!(
@@ -585,6 +631,22 @@ impl DownloadCommand {
                         ).await;
                         drop(sequential_downloader);
                         return result;
+                    }
+                    // Pathweft HOST-17: nobody asked before whether the server gives ranges. It does not, so the file comes whole.
+                    Err(Aria2Error::Recoverable(RecoverableError::CannotResume))
+                        if sized.is_some()
+                            && !resume_state.should_resume
+                            && self.group.recover().completed_length() == 0 =>
+                    {
+                        info!("The server gives no ranges, asking for the whole file");
+                        self.prepare_fresh_download().await?;
+                        resume_state = crate::filesystem::resume_helper::ResumeState {
+                            existing_length: 0,
+                            control_file: None,
+                            start_offset: 0,
+                            should_resume: false,
+                            is_complete: false,
+                        };
                     }
                     Err(e) => return Err(e),
                 }

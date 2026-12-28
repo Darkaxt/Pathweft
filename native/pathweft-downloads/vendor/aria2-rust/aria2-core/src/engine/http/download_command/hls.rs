@@ -75,6 +75,8 @@ impl DownloadCommand {
     pub(super) async fn execute_hls_playlist(&mut self, uri: &str) -> Result<()> {
         self.check_cancelled()?;
 
+        let server_uses = self.group.recover().server_uses();
+        let _server_use = server_uses.begin(uri, uri, None);
         let options = self.group.recover().options_arc();
         let program = resolve_ffmpeg_program();
         let program_label = program.to_string_lossy().into_owned();
@@ -115,6 +117,8 @@ impl DownloadCommand {
                         continue_download: false,
                         check_integrity: self.check_integrity,
                         total_length: None,
+                        own_output: None,
+                        from_start: true,
                     },
                 )
                 .await?;

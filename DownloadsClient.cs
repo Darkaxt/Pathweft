@@ -18,7 +18,9 @@ internal sealed record DownloadItem(
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
     string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null, bool Stopping = false,
     string Unresolved = null, DownloadBlock Blocked = null, string FailureEpisode = null, DownloadSource From = null,
-    long Again = 0, bool Returning = false) // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
+    long Again = 0, bool Returning = false, // DL-46: seconds until it is tried again by itself; Returning: engine error the service is bringing back
+    string Unpack = null, // DL-29: what happened to the archive
+    long Uploaded = 0, bool Seeding = false)
 {
     /// Why it stands still, in the most telling words.
     internal string Problem => Blocked?.Text ?? ErrorMessage;
@@ -119,10 +121,18 @@ internal sealed partial class DownloadsClient
         if (!await IsAliveAsync(cancel)) await StartAsync(cancel);
     }
 
+    // UPDATE-06: setup takes the service's program away while it replaces it (SetupMutex in Pathweft.iss)
+    internal static Func<bool> SetupRunning = () =>
+    {
+        try { if (!Mutex.TryOpenExisting(@"Global\PathweftSetup", out var setup)) return false; setup.Dispose(); return true; }
+        catch (UnauthorizedAccessException) { return true; } // setup runs as administrator
+        catch (IOException) { return false; }
+    };
+
     internal async Task<bool> StartAsync(CancellationToken cancel = default)
     {
         string exe = ExecutablePath();
-        if (!File.Exists(exe)) { LastError = "Downloads service executable not found."; return false; }
+        if (!File.Exists(exe)) { LastError = SetupRunning() ? "Pathweft is being updated; downloads go on when that is done. Try again in a minute." : "Downloads service executable not found."; return false; }
         Directory.CreateDirectory(DownloadsDir);
         if (await IsAliveAsync(cancel)) return true;
         var psi = new ProcessStartInfo(exe)
@@ -265,7 +275,17 @@ internal sealed partial class DownloadsClient
 
     // #218, #224, #236: read calls may recover once per launch on stale rpc.json or transport failure; an
     // answered RPC error or a malformed reply is not recovered. Every failure returns null with LastError set.
+    /// How many readings gave nothing, so that an answer made of several can say that a part is missing.
+    internal int FailedReads { get; private set; }
+
     internal async Task<JsonElement?> CallReadAsync(string method, object[] extraParams = null, CancellationToken cancel = default, bool allowRestart = true)
+    {
+        var res = await ReadOrRecoverAsync(method, extraParams, cancel, allowRestart);
+        if (res == null) FailedReads++;
+        return res;
+    }
+
+    async Task<JsonElement?> ReadOrRecoverAsync(string method, object[] extraParams, CancellationToken cancel, bool allowRestart)
     {
         var (res, transportFailed) = await TryReadOnceAsync(method, extraParams, cancel);
         if (res != null || !transportFailed) return res;
@@ -288,6 +308,8 @@ internal sealed partial class DownloadsClient
 #if DEBUG
     /// Methods the service is taken not to answer in time.
     internal Func<string, bool> SilentForVerification;
+    /// Write methods the service is taken to be stopped before sending.
+    internal Func<string, bool> OfflineForVerification;
 #endif
 
     async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
@@ -322,7 +344,8 @@ internal sealed partial class DownloadsClient
     }
 
     // #224: write calls never retry after dispatch; a lost reply throws DownloadUncertainOutcomeException.
-    internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default)
+    // unsaved: what to say when the engine did it but could not write it down.
+    internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default, string unsaved = null)
     {
         var info = ReadRpcInfo();
         if ((info == null || !IsDownloaddProcess(info.Value.Pid)) && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
@@ -336,10 +359,20 @@ internal sealed partial class DownloadsClient
             LastError = "The downloads service is not running.";
             return null;
         }
+#if DEBUG
+        if (OfflineForVerification?.Invoke(method) == true)
+        {
+            LastError = "The downloads service is not running.";
+            return null;
+        }
+#endif
         JsonElement? result;
         try
         {
             result = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
+#if DEBUG
+            if (SilentForVerification?.Invoke(method) == true) throw new TaskCanceledException();
+#endif
             LastError = null;
             recoveryAttempts = 0;
         }
@@ -354,7 +387,7 @@ internal sealed partial class DownloadsClient
             LastError = "Unknown outcome: " + Reason(ex);
             throw new DownloadUncertainOutcomeException("The downloads service reply was lost or unreadable; the outcome is unknown.", ex);
         }
-        if (CheckpointMethods.Contains(method)) await CheckpointSessionAsync(info.Value.Port, info.Value.Secret);
+        if (CheckpointMethods.Contains(method) && !await CheckpointSessionAsync(info.Value.Port, info.Value.Secret) && unsaved != null) throw new DownloadUncertainOutcomeException(unsaved);
         return result;
     }
 
@@ -367,10 +400,13 @@ internal sealed partial class DownloadsClient
         "aria2.purgeDownloadResult", "aria2.changeOption", "aria2.changePosition"
     };
 
-    static async Task CheckpointSessionAsync(int port, string secret)
+    async Task<bool> CheckpointSessionAsync(int port, string secret)
     {
-        try { await CallRawAsync(port, secret, "aria2.saveSession", Array.Empty<object>()); }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException) { }
+#if DEBUG
+        if (SilentForVerification?.Invoke("aria2.saveSession") == true) return false;
+#endif
+        try { await CallRawAsync(port, secret, "aria2.saveSession", Array.Empty<object>()); return true; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException) { return false; }
     }
 
     // #222: validate JSON-RPC 2.0 envelope (id, result or error) on every call; reject redirects and invalid ports.
@@ -491,7 +527,7 @@ internal sealed partial class DownloadsClient
         var (merged, mergeError) = await OneListAsync(list, known, modules, cancel);
         list = merged;
         if (mergeError != null) { complete = false; error ??= mergeError; }
-        if (complete) Blocks.Mark(list);
+        if (complete) Blocks.Mark(list, known.GoingOn);
         return new DownloadListResult(list, complete, error);
     }
 
@@ -536,22 +572,41 @@ internal sealed partial class DownloadsClient
         return tr?.ValueKind == JsonValueKind.String ? tr.Value.GetString() : null;
     }
 
-    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
+    /// A choice of its files that is still being carried out must not start it again, also after a restart: that is written down first (#639).
+    /// lasting: that it is not saved is an error too; a pause of our own is taken back at once.
+    internal async Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default, bool lasting = true)
     {
-        Blocks.UserChangesPause(gid);
-        return IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
+        if (IsJob(gid)) return await PauseJobAsync(gid, true, cancel);
+        bool held = (await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel)).GetProperty("held").GetInt32() > 0;
+        return await PauseEngineAsync("aria2.pause", [gid], lasting ? "It is paused, but the downloads service could not write that down; after a restart it may go on." : null,
+            held ? "The new choice of files does not start it by itself any more, but it may still run: " : null, cancel);
+    }
+
+    /// partly: what has changed already when the engine then pauses nothing; that is told and is no plain refusal (#643).
+    async Task<JsonElement?> PauseEngineAsync(string method, object[] what, string unsaved, string partly, CancellationToken cancel)
+    {
+        JsonElement? r;
+        try { r = await CallWriteAsync(method, what, cancel, unsaved); }
+        catch (InvalidOperationException ex) when (partly != null) { throw new DownloadUncertainOutcomeException(partly + ex.Message); }
+        if (r == null && partly != null) throw new DownloadUncertainOutcomeException(partly + LastError);
+        return r;
     }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(gid);
         return IsJob(gid) ? PauseJobAsync(gid, false, cancel) : CallWriteAsync("aria2.unpause", [gid], cancel);
     }
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
-        Blocks.UserChangesPause(null);
-        await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
-        return await CallWriteAsync("aria2.pauseAll", null, cancel);
+        var waiting = await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
+        string partly = null;
+        if (waiting is { } w)
+        {
+            if (w.TryGetProperty("error", out var error)) throw new DownloadUncertainOutcomeException(error.GetString() + ".");
+            // Those that wait for an address or for TorBox are paused already, and a choice of files starts nothing any more: that is not nothing.
+            if (w.GetProperty("changed").GetInt32() + w.GetProperty("held").GetInt32() > 0) partly = "Those that wait for an address or for TorBox are paused, and a new choice of files starts nothing by itself any more; what the engine has may still run: ";
+        }
+        return await PauseEngineAsync("aria2.pauseAll", null, "All are paused, but the downloads service could not write that down; after a restart some may go on.", partly, cancel);
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
@@ -613,7 +668,7 @@ internal sealed partial class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true",
+        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray(), Str(el, "stopping") == "true", Uploaded: ParseLong(el, "uploadLength"), Seeding: Str(el, "seeder") == "true",
             From: isTorrent ? DownloadSource.Torrent : DownloadSource.Of(address));
     }
 

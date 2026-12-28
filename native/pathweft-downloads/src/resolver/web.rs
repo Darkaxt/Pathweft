@@ -29,7 +29,7 @@ pub enum Body {
 /// How much of the answer is wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
-    /// Up to MAX_PAGE bytes.
+    /// Up to the request's limit.
     Page,
     /// The headers; the body only when it is a page (text), so a file is never downloaded here.
     PageOrHeaders,
@@ -45,11 +45,13 @@ pub struct Req {
     pub body: Body,
     pub follow: bool,
     pub read: Read,
+    /// The most of the body that is read, in bytes.
+    pub limit: usize,
 }
 
 impl Req {
     pub fn get(url: impl Into<String>) -> Self {
-        Self { method: "GET", url: url.into(), headers: Vec::new(), body: Body::None, follow: true, read: Read::Page }
+        Self { method: "GET", url: url.into(), headers: Vec::new(), body: Body::None, follow: true, read: Read::Page, limit: MAX_PAGE }
     }
     pub fn post(url: impl Into<String>, body: Body) -> Self {
         Self { method: "POST", body, ..Self::get(url) }
@@ -70,6 +72,11 @@ impl Req {
         self.read = Read::PageOrHeaders;
         self
     }
+    /// For an answer that may be longer than a page.
+    pub fn up_to(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
     pub fn file_headers(mut self) -> Self {
         self.read = Read::Headers;
         self
@@ -84,7 +91,7 @@ pub struct Resp {
     /// Names in lower case.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// The body was longer than MAX_PAGE and is cut off.
+    /// The body was longer than the request's limit and is cut off.
     pub cut: bool,
 }
 
@@ -619,10 +626,10 @@ impl Web for RealWeb {
             }
             // A form may answer with the file itself: it is the engine that downloads it.
             let file = out.is_file()
-                && out.header("content-length").and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > MAX_PAGE);
+                && out.header("content-length").and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > req.limit);
             if req.read == Read::Page && !file || req.read == Read::PageOrHeaders && is_page(&out) {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| describe(&e))? {
-                    let room = MAX_PAGE - out.body.len();
+                    let room = req.limit - out.body.len();
                     out.body.extend_from_slice(&chunk[..chunk.len().min(room)]);
                     if chunk.len() > room {
                         out.cut = true;

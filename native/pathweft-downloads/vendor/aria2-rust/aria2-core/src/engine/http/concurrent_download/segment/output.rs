@@ -1,3 +1,4 @@
+use crate::error::Result;
 use crate::filesystem::disk_writer::CachedDiskWriter;
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig};
 use crate::request::request_group::DownloadOptions;
@@ -14,14 +15,15 @@ pub(super) fn prepare(
     dl: &ConcurrentDownloader,
     options: &DownloadOptions,
     total_length: u64,
-) -> PreparedOutput {
+) -> Result<PreparedOutput> {
     let use_mmap = dl.file_allocation == "mmap" && total_length >= dl.mmap_threshold;
     let writer = CachedDiskWriter::new_with_mmap_bytes(
         &dl.output_path,
         Some(total_length),
         options.disk_cache_size_bytes(),
         use_mmap,
-    );
+    )
+    .with_cipher(crate::util::pathweft_crypt::of(&dl.group)?);
     let limiter = options
         .max_download_limit
         .filter(|&rate| rate > 0)
@@ -29,5 +31,5 @@ pub(super) fn prepare(
     if let Some(limiter) = &limiter {
         dl.group.recover().set_rate_limiter(limiter.clone());
     }
-    PreparedOutput { writer, limiter }
+    Ok(PreparedOutput { writer, limiter })
 }

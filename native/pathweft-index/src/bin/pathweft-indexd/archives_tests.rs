@@ -1,5 +1,6 @@
 use super::*;
-use pathweft_index::protocol::{ArchiveMode, Hit, QueryRequest, SortKey};
+use super::entries::{unpack, Item};
+use pathweft_index::protocol::{ArchiveMode, ArchiveSum, Hit, QueryRequest, SortKey};
 use pathweft_index::query::{self, query_with, Access, Outcome, StoreRef};
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 
@@ -62,7 +63,7 @@ impl Access for Who {
 }
 
 fn hits_as(a: &ArchiveStore, sr: &StoreRef, q: &str, mode: ArchiveMode, who: &Who) -> Result<Vec<Hit>, String> {
-    let mem = a.mem();
+    let mem = a.searchable().unwrap();
     let refs = [sr.clone()];
     let Outcome::Done(view) = mem.view(&refs, who, a) else { panic!("access unknown") };
     let req = QueryRequest { query: q.into(), count: 100, sort: SortKey::Path, archives: mode, ..Default::default() };
@@ -521,7 +522,7 @@ fn searching_entries() {
     let h = &mode("x.dll", ArchiveMode::Only).unwrap()[0].archive.clone().unwrap();
     assert_eq!((&h["stored"], &h["flags"], &h["sum"]["value"]), (&json!("../x.dll"), &json!(["encrypted", "unsafe"]), &json!(BLAKE)));
     let h = &mode("readme size:0", ArchiveMode::Only).unwrap()[0];
-    assert_eq!(h.modified, query::local_to_utc(T0));
+    assert_eq!(h.modified, query::Zone::current().utc(T0));
     assert_eq!(h.archive.as_ref().unwrap()["zone"], "local");
     let deep = mode("folder: deep", ArchiveMode::Only).unwrap()[0].archive.clone().unwrap();
     assert!(deep.get("index").is_none() && deep.get("stored").is_none(), "{deep}");
@@ -539,7 +540,7 @@ fn only_readable_archives_answer() {
     let denied = Who { denied: vec![8], known: true };
     let seen = hits_as(&a, &sr, "report", ArchiveMode::Include, &denied).unwrap();
     assert_eq!(seen.into_iter().map(|h| h.path).collect::<Vec<_>>(), [r"Q:\Docs\a.zip\docs\deep\report.pdf"]);
-    let mem = a.mem();
+    let mem = a.searchable().unwrap();
     let refs = [sr.clone()];
     match mem.view(&refs, &Who { denied: vec![], known: false }, &a) {
         Outcome::NeedAccess(u) => {
@@ -561,7 +562,6 @@ fn the_same_answers_after_a_restart() {
     };
     let before = {
         let a = open_dir(&dir, false).unwrap();
-        a.load(|| false).unwrap();
         a.scope_add("Q:").unwrap();
         reconcile(&a, &sr);
         let l = lease(&a, 1);
@@ -575,7 +575,6 @@ fn the_same_answers_after_a_restart() {
     let a = open_dir(&dir, false).unwrap();
     let rows: i64 = lock(&a.conn).query_row("SELECT count(*) FROM rows", [], |r| r.get(0)).unwrap();
     assert_eq!(rows, 1, "the unfinished listing is gone");
-    a.load(|| false).unwrap();
     assert!(ask(&a).is_empty(), "nothing answers before the name index confirms it");
     reconcile(&a, &sr);
     assert_eq!(ask(&a), before);
@@ -589,26 +588,22 @@ fn the_same_answers_after_a_restart() {
 }
 
 #[test]
-fn records_are_reused_and_deep_paths_kept_whole() {
+fn new_listings_replace_old_ones_and_deep_paths_are_kept_whole() {
     let (a, sr) = ready();
     let zip = r"Q:\Docs\a.zip";
     let deep = "d/".repeat(300) + "end.txt";
-    let mut sizes = Vec::new();
     for size in 100..106 {
         sr.store.write().unwrap().set(30, Some(&file(20, "a.zip", size, false, 7)));
         reconcile(&a, &sr);
         let l = lease(&a, 1);
         lock(&a.leases).retain(|i, _| *i == l[zip].0);
-        // Different shapes, so folders and files swap records.
         let mut e: Vec<ArchiveEntry> = (0..size % 3 * 40 + 5).map(|i| plain(&format!("{size}/{}/{i}.txt", i % 7), i)).collect();
         e.push(plain(&deep, 1));
         let n = e.len();
         list(&a, &l[zip], size, e);
         assert_eq!(only(&a, &sr, "file:").len(), n);
         assert_eq!(only(&a, &sr, "path:end.txt"), [format!(r"{zip}\{}", deep.replace('/', "\\"))]);
-        sizes.push(a.mem().next);
     }
-    assert_eq!(sizes[1], sizes[5], "no growth once every shape was seen: {sizes:?}");
 }
 
 /// IDX-22: every indexed drive has its archives listed without being asked.
@@ -642,3 +637,126 @@ fn network_places_are_refused() {
     assert!(!local_root(&token, r"\\server\share"));
     assert!(!local_root(&token, r"\\?\C:\x"));
 }
+
+fn cached(a: &ArchiveStore) -> Vec<String> {
+    let mut v: Vec<(i64, String)> = Vec::new();
+    for i in a.searchable().unwrap().list.as_ref().unwrap() {
+        if lock(&a.cache).holds(i.id) {
+            v.push((i.id, i.path.clone()));
+        }
+    }
+    v.into_iter().map(|x| x.1).collect()
+}
+
+/// IDX-25, IDX-26: nothing is held before a search in archives, and then only
+/// the branch it is limited to, until nobody asked for it for a while.
+#[test]
+fn only_searched_branches_are_held() {
+    let (a, sr) = ready();
+    let l = lease(&a, 1);
+    list(&a, &l[r"Q:\Docs\a.zip"], 100, sample());
+    list(&a, &l[r"Q:\Docs\b.7z"], 50, sample());
+    list(&a, &l[r"Q:\Other\d.zip"], 10, sample());
+    assert!(hits_as_hidden(&a, &sr).is_empty());
+    assert!(a.mem().list.is_none() && lock(&a.cache).len() == 0);
+    assert_eq!(only(&a, &sr, "report").len(), 3);
+    assert!(cached(&a).is_empty(), "a search of everything holds no listing");
+    assert_eq!(only(&a, &sr, r"Q:\Docs\b.7z\docs\ report"), [r"Q:\Docs\b.7z\docs\deep\report.pdf"]);
+    assert_eq!(cached(&a), [r"Q:\Docs\b.7z"]);
+    assert_eq!(only(&a, &sr, r"Q:\Docs\ report").len(), 2);
+    assert_eq!(cached(&a), [r"Q:\Docs\a.zip", r"Q:\Docs\b.7z"]);
+    // A branch that does not fit is searched without holding it.
+    lock(&a.cache).set_limit(500);
+    a.expire(Instant::now() + memory::EXPIRY * 2);
+    assert_eq!(only(&a, &sr, r"Q:\Docs\ report").len(), 2);
+    assert!(cached(&a).is_empty());
+    lock(&a.cache).set_limit(memory::LIMIT);
+    assert_eq!(only(&a, &sr, r"Q:\Docs\ report").len(), 2);
+    assert_eq!(cached(&a).len(), 2);
+    // A new listing is what answers, at once.
+    sr.store.write().unwrap().set(30, Some(&file(20, "a.zip", 101, false, 7)));
+    reconcile(&a, &sr);
+    list(&a, &lease(&a, 1)[r"Q:\Docs\a.zip"], 101, vec![plain("report-2.txt", 1)]);
+    assert_eq!(only(&a, &sr, r"Q:\Docs\a.zip\ report"), [r"Q:\Docs\a.zip\report-2.txt"]);
+    // Unused for less than the time, then for longer.
+    let status = a.status(1).unwrap();
+    assert_eq!(status["cache"]["listings"], 2);
+    assert!(status["memory_bytes"].as_u64() > status["cache"]["bytes"].as_u64());
+    let now = Instant::now();
+    a.expire(now + memory::EXPIRY - Duration::from_secs(5));
+    assert_eq!(lock(&a.cache).len(), 2);
+    a.expire(now + memory::EXPIRY + Duration::from_secs(5));
+    assert!(a.mem().list.is_none() && lock(&a.cache).len() == 0 && lock(&a.cache).bytes == 0);
+    assert_eq!(only(&a, &sr, "report").len(), 3, "and it is found again");
+}
+
+fn hits_as_hidden(a: &ArchiveStore, sr: &StoreRef) -> Vec<Hit> {
+    let req = QueryRequest { query: "report".into(), count: 10, ..Default::default() };
+    let _ = a;
+    match query_with(std::slice::from_ref(sr), &req, &ME, None, None).unwrap() {
+        Outcome::Done(r) => r.hits,
+        Outcome::NeedAccess(_) => panic!("access unknown"),
+    }
+}
+
+/// The images, the packed entries and a cached listing give the same answers.
+#[test]
+fn every_way_to_read_a_listing_answers_alike() {
+    let (a, sr) = ready();
+    let l = lease(&a, 1);
+    list(&a, &l[r"Q:\Docs\a.zip"], 100, sample());
+    let more = ["Caf\u{e9}/MEN\u{dc}.txt", "caf\u{e9}/menu.TXT", "\u{212a}elvin.k", "a.b/c.d/report", "noext", "x.PDF/y", "docs/Report.pdf", "\u{3a3}\u{3a3}.txt", "deep report/2.pdf"];
+    list(&a, &l[r"Q:\Docs\b.7z"], 50, more.iter().map(|s| plain(s, s.len() as u64)).collect());
+    list(&a, &l[r"Q:\Other\d.zip"], 10, vec![plain("report.txt", 2048), ArchiveEntry { folder: true, ..plain("empty/", 0) }]);
+    let terms = [
+        "", "report", "REPORT", "case:Report", "case:report", "*.pdf", "rep*", "r?port*", "ext:pdf", "ext:txt;pdf", "ext:k", "!report", "report|menu", "<menu|report> ext:txt", "wfn:noext", "ww:report",
+        "men\u{fc}", "MEN\u{dc}", "case:MEN\u{dc}", "\u{3c3}", "kelvin", "k", "regex:^r.*t$", "path:docs", "path:deep pdf", "file:", "folder:", "size:>9", "size:2048", "dm:2020..2030", "dc:2020..2030",
+        "crc32:9ae0daf8", "parent:Q:\\Docs\\a.zip", "parent:Q:\\Docs\\a.zip\\docs", "parent:Q:\\Docs", "Q:\\Docs\\ report", "Q:\\Docs\\a.zip\\docs\\ pdf", "!Q:\\Docs\\ report", "Q:\\Other\\ | Q:\\Docs\\a.zip\\docs\\",
+        "path:wfn:\"Q:\\Docs\\a.zip\\docs\\deep\\report.pdf\"", "path:wfn:\"Q:\\Docs\\a.zip\"", "Q:\\Nowhere\\ report", "*", "?", "a*c",
+    ];
+    let blake = format!("blake2sp:{BLAKE}");
+    let not_blake = format!("!{blake}");
+    let ask = || -> Vec<String> { terms.iter().copied().chain([blake.as_str(), not_blake.as_str()]).map(|q| format!("{q}: {}", serde_json::to_string(&hits_as(&a, &sr, q, ArchiveMode::Only, &ME).unwrap()).unwrap())).collect() };
+    let images = ask();
+    assert!(lock(&a.cache).len() > 0);
+    assert_eq!(ask(), images, "with cached listings");
+    // What each term finds, checked against names and paths themselves.
+    let all = only(&a, &sr, "");
+    let name = |p: &str| p.rsplit('\\').next().unwrap().to_lowercase();
+    for (q, want) in [("report", "report"), ("men\u{fc}", "men\u{fc}"), ("k", "k")] {
+        assert_eq!(only(&a, &sr, q), all.iter().filter(|p| name(p).contains(want)).cloned().collect::<Vec<_>>(), "{q}");
+    }
+    assert_eq!(only(&a, &sr, "ext:pdf").len(), 3, "a folder has no extension");
+    lock(&a.conn).execute_batch("UPDATE archives SET image_at = 0;").unwrap();
+    a.expire(Instant::now() + memory::EXPIRY * 2);
+    assert_eq!(ask(), images, "from the packed entries");
+    a.make_images(|| false).unwrap();
+    let made: i64 = lock(&a.conn).query_row("SELECT count(*) FROM archives WHERE image_at > 0", [], |r| r.get(0)).unwrap();
+    assert_eq!(made, 3);
+    a.expire(Instant::now() + memory::EXPIRY * 2);
+    assert_eq!(ask(), images, "from new images");
+}
+
+#[test]
+fn a_damaged_listing_is_asked_for_again() {
+    let (a, sr) = ready();
+    let zip = r"Q:\Docs\a.zip";
+    let l = lease(&a, 1);
+    list(&a, &l[zip], 100, sample());
+    list(&a, &l[r"Q:\Docs\b.7z"], 50, sample());
+    let id = l[zip].0;
+    let image = a.searchable().unwrap().list.as_ref().unwrap().iter().find(|x| x.id == id).unwrap().image;
+    a.images.change(|d| d[image.at as usize + image.len() - 1] ^= 1);
+    assert_eq!(only(&a, &sr, "report").len(), 2, "the packed entries replace a damaged image");
+    lock(&a.conn).execute("UPDATE rows SET data = x'ffff' WHERE archive = ?1", [id]).unwrap();
+    assert_eq!(only(&a, &sr, "report"), [r"Q:\Docs\b.7z\docs\deep\report.pdf"], "the others still answer");
+    assert_eq!(lock(&a.spoiled).len(), 1);
+    a.repair().unwrap();
+    assert_eq!(info(&a, zip)["state"], "pending");
+    lock(&a.leases).clear();
+    list(&a, &lease(&a, 1)[zip], 100, sample());
+    assert_eq!(only(&a, &sr, "report").len(), 2);
+}
+
+#[path = "archives_search_tests.rs"]
+mod search_tests;

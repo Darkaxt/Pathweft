@@ -412,6 +412,14 @@ impl DownloadOptions {
                 .get("no-want-digest-header")
                 .map(|v| v == "true")
                 .unwrap_or(false),
+            pathweft_encrypted: options
+                .get("pathweft-encrypted")
+                .map(|v| v == "true")
+                .unwrap_or(false),
+            pathweft_mark: options.get("pathweft-mark").filter(|v| !v.is_empty()).cloned(),
+            pathweft_no_torrents: options.get("pathweft-no-torrents").is_some_and(|v| v == "true"),
+            pathweft_output: options.get("pathweft-output").filter(|v| !v.is_empty()).cloned(),
+            pathweft_size: options.get("pathweft-size").and_then(|v| v.parse().ok()),
             check_certificate: options
                 .get("check-certificate")
                 .map(|v| v != "false")

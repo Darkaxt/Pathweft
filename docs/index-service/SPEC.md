@@ -188,12 +188,17 @@ process working set and private bytes. `pwindex.exe` provides status, query,
 sizes, folder add/remove, rescan, bench, churn and Everything comparison.
 *Accept:* each command exercised against the running service.
 
-**IDX-10 Compact memory.** Per entry: a fixed 40-byte record plus the UTF-8 name.
-Target: process private bytes at most half of Everything's working set for the
-same NTFS volumes. *Accept:* measured and reported, with the Everything figure.
-Owner revision (2026-11-18): the half target is advisory; any footprint is
-accepted while the service improves on Everything ("as long as it is an
-improvement over Everything, I accept whatever resources it may be using").
+**IDX-10 Memory is a cache, not the store.** Owner, 2026-12-26: "we shouldn't be
+storing everything in memory, it makes sense to keep a cache with commonly
+queried folder branches, but not everything, the rest could perfectly be stored
+in the database and queired when needed (and pin the selected branches in memory
+for until the cache expires)." This replaces the all-in-memory design and the
+acceptance of its footprint of 2026-11-18. How it works is IDX-26. *Accept:* the
+service's private bytes measured idle, during searches and after the cache
+expired, compared with the release before. Working target (set here, not by the
+owner): under a quarter of the earlier figure when idle.
+Until IS24 is done, the volumes' names are still held as a fixed 40-byte record
+plus the UTF-8 name, and this applies to them:
 Owner direction (2026-12-13, "if it can be improved, not doing it, is the
 problem"): memory must not creep while the service follows changes. Slots of
 deleted NTFS records are returned for reuse once nothing hangs below them,
@@ -480,7 +485,18 @@ three formats store a checksum and a time for nearly every file.
   in the listing, checksum, time zone flag and the worker's flags, and the size
   and modified time the archive file had when it was listed (absent if it changed
   while being read), so a client can tell that it was replaced.
-- A local time is converted with this PC's time zone for `dm:` and sorting.
+- A local time is converted with this PC's time zone for `dm:` and sorting, by
+  the rules for its year. Zone, rules and today's date are read once per search
+  and used for all its times and for the limits of its dates.
+- Hits with equal sort values, whatever the sort: files and folders come before
+  archive entries. Entries come in the order in which their archives were first
+  found, and within an archive in the order in which their paths first occur in
+  its listing. A folder also occurs in the path of an entry below it: it comes
+  just before the first such entry unless it is listed earlier itself, and keeps
+  that place when it is listed later. All entries are equal when sorted by
+  creation time, which archives do not have. Descending is the exact
+  reverse. (Before 1.1.290 the same held after each start of the service, but
+  archives listed since then came in the places of others or last.)
 - An entry is returned only if the caller may read the archive (IDX-18);
   otherwise it is dropped, not flagged. Entries never count in folder sizes.
 - *Accept:* unit tests per term and for visibility. Measured on real
@@ -491,14 +507,73 @@ three formats store a checksum and a time for nearly every file.
 - `archives\archives.db` (SQLite) in the service's data folder, protected like the
   content store: scopes, archives with stamp, state and outcome, and the entries
   packed one row per batch. A damaged database is set aside and rebuilt.
-- For searching, the entries are held in memory as one more store, separate from
-  the volumes', so a query with `hide` does not touch them. It is filled in the
-  background at start; until then `archives` is in `updating_stores`.
-- Measured with a million entries of real zip files: 107 bytes per entry on disk;
-  in memory 84 after listing them one by one and 71 after a restart, implied
-  folders included.
+- For searching, listings are read from the database when a query asks for
+  archives and kept by the cache of IDX-26. A query with `hide` reads none, and
+  none is loaded at start (owner, 2026-12-26; before, all entries were in memory).
+- For searching, each listing also has an image: its lowercase names, and apart
+  from them everything else a search reads. Images lie in a file of their own
+  beside the database (`images-N.bin`), which can be made again at any time. The
+  database points to an image only once it is written whole. Images are made
+  after the listing is committed, and in the background for listings without one;
+  the file is written anew when most of it is out of date.
+- Both parts of an image carry a check value bound to the archive and to the time
+  it was listed. It is verified before the part is used, also before the names
+  rule a listing out. A missing, foreign or damaged image is replaced by the
+  packed entries, never by a missing result, and made again.
+- Each row of packed entries has a check value too, bound to the archive, the time
+  it was listed and its place in the listing. They are written together with the
+  image and from the same rows, so rows that pass are those of the image. They are
+  verified whenever a row is read, for the details of a hit or for making an image.
+  The table in which `blake2sp:` looks must hold exactly the checksum the row has.
+  If any of this fails, the hit has no details and the archive is listed again.
+  Listings of a version without check values get them with their image, in the
+  background; until then their rows only have to be readable.
+- Images are made one listing at a time: only one is held unpacked for it.
+- Images hold local times as the archive has them; they are converted when read.
+  A changed time zone applies from the next search on, which waits for those
+  still running, so that each search uses one zone.
+- One search sees one state of the listings: its total, page, details, sums and
+  stamp agree, also while listings change.
+- A search limited to a folder or an archive keeps the listings it reads in the
+  cache; a search of everything keeps none.
+- Measured with a million entries of real zip files: 107 bytes per entry on disk
+  for the packed entries.
 - *Accept:* restart test with the same answers before and after; `archive_status`
   shows entries, bytes on disk and memory; ACL inspected on the installed service.
+
+## Names in the database (IS22 to IS24)
+
+**IDX-26 Branches are cached, everything else is on disk.**
+- The database is the home of every name: files and folders of the volumes and
+  folder roots, and entries of archives. It lies in the service's data folder,
+  protected like the content store.
+- A branch is a folder with what is below it, or an archive's listing. A branch
+  is loaded into memory when a query is limited to it or keeps reading it, and
+  stays pinned until nobody has queried it for a set time. The cache has a total
+  size limit (64 MiB). That is a limit of what is kept between searches, not of
+  the memory of the service: a running search also holds the listings it is
+  reading. Past the limit, the branch unused the longest goes first, but none that a
+  search is using. A branch larger than the limit is read from disk, not loaded,
+  and drops nothing from the cache; its size is known before it is read.
+- Besides the cache, memory holds changes not written yet and small fixed
+  structures. `status` reports each part, the limit and the disk size.
+- Changes are written in batches, together with the journal position they reach,
+  in one transaction. After a restart a volume continues from there and is read
+  whole only when the journal no longer reaches back. After a crash at any moment
+  the store is complete up to some saved position.
+- A damaged store is set aside and built again.
+- Unchanged: results, order and totals for every search of IDX-05 and IDX-24;
+  access checks per caller; an archive answers only at its indexed place; queries
+  never wait on indexing (IDX-04); folder sizes (IDX-06).
+- *Accept:* the same queries on the in-memory and the on-disk store give equal
+  results, totals and order, also while changes are applied; tests of expiry,
+  the limit, a stop in the middle of a write, and damage; search times cold and
+  warm against the release before, for a common word, an extension, a term of two
+  characters and a search in one folder; disk writes per hour under normal use.
+  If a search without a folder becomes clearly slower, the owner decides with the
+  figures before it is built. For archive listings (IDX-25) that is the case for
+  searches no name can narrow, such as sizes and dates: `MEASUREMENTS.md`,
+  "Search images in a file of their own", has the figures.
 
 ## Constraints carried from the brief
 

@@ -294,6 +294,15 @@ pub struct StatusInfo {
     /// Pathweft DL-36: the file a finished download wrote, as "volume-index-length-last write".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written_file: Option<String>,
+    /// Pathweft DL-38: the size in bytes the file was found with, also before a server has told one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_size: Option<String>,
+    /// Pathweft PROG-15: what the service added this download for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_mark: Option<String>,
+    /// Pathweft DL-24: "true" while the download waits for its files to be chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathweft_choose: Option<String>,
 }
 
 impl Default for StatusInfo {
@@ -331,6 +340,9 @@ impl Default for StatusInfo {
             verify_integrity_pending: None,
             stopping: None,
             written_file: None,
+            pathweft_size: None,
+            pathweft_mark: None,
+            pathweft_choose: None,
         }
     }
 }

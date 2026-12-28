@@ -45,7 +45,7 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Tables of S249 | File hosts `filehosts1` to `filehosts5` (122 sites), pictures `imagehosts` and `picturehosts` (22), audio and video `mediahosts` (31), video sites on the KernelVideoSharing script `videosites` (144) |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
-| Encrypted files | Mega: the engine cannot decrypt while it downloads |
+| Encrypted files | None: Mega is resolved, decrypted while it is written (HOST-17) |
 | Gone by JDownloader's own list | Zippyshare, Anonfiles, Bayfiles |
 | No plugin of its own | Catbox and other plain hosts (their links are direct); SharePoint and Nextcloud shares (not taken) |
 

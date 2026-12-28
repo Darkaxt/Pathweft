@@ -85,6 +85,7 @@ serde_json.workspace = true
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "socks"] }
 rustls = { workspace = true, features = ["ring"] }
 sha2.workspace = true
+hmac.workspace = true
 hex.workspace = true
 rand.workspace = true
 url = "2.5"
@@ -103,6 +104,7 @@ include_dir = "0.7"
 
 [dev-dependencies]
 aria2-rpc.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

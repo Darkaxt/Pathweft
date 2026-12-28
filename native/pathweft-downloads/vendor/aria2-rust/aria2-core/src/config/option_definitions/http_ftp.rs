@@ -446,6 +446,47 @@ impl crate::config::OptionRegistry {
             category: OptionCategory::HttpFtp,
             ..Default::default()
         });
+        self.register(OptionDef {
+            name: "pathweft-encrypted".into(),
+            opt_type: OptionType::Boolean,
+            default_value: OptionValue::Bool(false),
+            description: "The file is encrypted; the service holds its key".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
+            name: "pathweft-mark".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "Whose download this is; the service sets it".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
+            name: "pathweft-no-torrents".into(),
+            opt_type: OptionType::Boolean,
+            default_value: OptionValue::Bool(false),
+            description: "Use only the plain addresses of a metalink".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
+            name: "pathweft-output".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "The file the download has claimed; the engine sets it".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
+            name: "pathweft-size".into(),
+            opt_type: OptionType::Integer,
+            default_value: OptionValue::None,
+            min: Some(0),
+            description: "The exact size the file was found with".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
 
         // --- HTTP Authentication ---
         self.register(OptionDef {

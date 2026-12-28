@@ -51,11 +51,11 @@ internal static class PerformanceMcp
                     if(initialized)throw new ArgumentException("Already initialized");
                     string proposed=request.GetProperty("params").GetProperty("protocolVersion").GetString();
                     string selected=proposed is "2025-06-18" or "2024-11-05"?proposed:"2025-06-18";
-                    result=new{protocolVersion=selected,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="Pathweft",version=typeof(PerformanceMcp).Assembly.GetName().Version?.ToString()},instructions="Pathweft data, read-only except the review-gated write tools (set_ tools and download write tools). Performance: saved local observations; Pathweft collects and saves automatically while running, and the optional app activity recorder adds program runs, workloads and per-executable usage; this endpoint does not start collection, and missing or stale observations are not live usage. Also per-app network usage and connection rows recorded by the Pathweft network monitor service, Maintenance rows and Cleanup sizes, file and folder metadata, Pathweft index search, Windows boots, system changes and insights, Control D's DNS decisions and rules, Pathweft's own firewall blocks, and Pathweft's downloads service. Only set_controld_rule, set_firewall_block, set_cooler, set_cooler_curve, download_add, download_pause, download_resume, download_remove and downloads_set_limits change anything, and only after the owner presses Apply in the review window Pathweft shows on his desktop (unanswered windows close after 10 minutes); the Control D token is never exposed. Nothing is cleaned or uninstalled, and file contents are never read, except a torrent or metalink file that download_add was asked to add, and download_remove with delete_files deletes that download's own files after the owner approves; reads only administrators may make (boot diagnostics, Security check, protected folders) use Pathweft's approved administrator session when the installed copy has one, without a prompt."};initialized=true;
+                    result=new{protocolVersion=selected,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="Pathweft",version=typeof(PerformanceMcp).Assembly.GetName().Version?.ToString()},instructions=Instructions()};initialized=true;
                 }
                 else if(method=="ping")result=new{};
                 else if(!ready){response=Error(id,-32002,"Initialize and send notifications/initialized first");await output.WriteLineAsync(response.ToJsonString());continue;}
-                else if(method=="tools/list")result=new{tools=Definitions().Concat(ActivityQuery.Tools.Select(ActivityQuery.Definition)).Concat(McpTools.Tools.Select(McpTools.Definition)).ToArray()};
+                else if(method=="tools/list")result=new{tools=AllTools()};
                 else if(method=="tools/call")
                 {
                     var parameters=request.GetProperty("params");string name=parameters.GetProperty("name").GetString();
@@ -113,6 +113,16 @@ internal static class PerformanceMcp
         var query=new PerformanceQuery(tool,Integer("last_minutes",60),Text("metric")??"cpu",Text("device"),Text("name"),arguments.TryGetProperty("threshold",out var threshold)?threshold.GetDouble():80,Integer("limit",100),Date("from"),Date("to"));
         PerformanceHistory.Validate(query);return query;
     }
+    static object[] AllTools()=>Definitions().Concat(ActivityQuery.Tools.Select(ActivityQuery.Definition)).Concat(McpTools.Tools.Select(McpTools.Definition)).ToArray();
+
+    /// What the tools say of themselves decides which of them are named as changing something.
+    static string Instructions()
+    {
+        string changing=string.Join(", ",JsonSerializer.SerializeToNode(AllTools()).AsArray().Where(t=>t["annotations"]?["readOnlyHint"]?.GetValue<bool>()==false).Select(t=>(string)t["name"]));
+        return "Pathweft data and its own functions. Reading changes nothing. Performance: saved local observations; Pathweft collects and saves automatically while running, and the optional app activity recorder adds program runs, workloads and per-executable usage; this endpoint does not start collection, and missing or stale observations are not live usage. Also per-app network usage and connection rows recorded by the Pathweft network monitor service, Maintenance rows and Cleanup sizes, file and folder metadata, Pathweft index search, Windows boots, system changes and insights, Control D's DNS decisions and rules, Pathweft's own firewall blocks, and Pathweft's downloads service. "+
+            "Only these tools can change anything: "+changing+". A change is made only after the owner presses Apply in the review window Pathweft shows on his desktop (unanswered windows close after 10 minutes); the one exception is download_add with plain links while the owner has agent downloads turned on in Settings. download_request has every function of the Downloads page as one JSON request: looking up links, the list, details and settings are read freely, and adding, changing, cancelling, deleting files and settings go through the review. The Control D token is never exposed. Nothing is cleaned or uninstalled. File contents are never read, except a torrent, metalink or container file (.torrent, .metalink, .meta4, .dlc, .ccf, .rsdf) that download_add, download_request or find_download_links was given; only download_remove and a cancel in download_request delete files, with delete_files, those downloads' own and after the owner approves. Reads only administrators may make (boot diagnostics, Security check, protected folders) use Pathweft's approved administrator session when the installed copy has one, without a prompt.";
+    }
+
     static object[] Definitions()=>Tools.Select(name=>new
     {
         name,description=name switch

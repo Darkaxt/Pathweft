@@ -113,6 +113,11 @@ impl super::RequestGroup {
         self.control_flags.is_restart_requested()
     }
 
+    /// Take back a request to restart.
+    pub fn clear_restart(&self) {
+        self.control_flags.clear_restart();
+    }
+
     /// Request a restart (stop current download and re-queue).
     pub fn request_restart(&self) {
         self.control_flags.request_restart();

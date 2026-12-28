@@ -77,7 +77,7 @@ internal static partial class DownloadsVerification
         new Random(42).NextBytes(fixtureBytes);
 
         // Before the service first starts: it reads the test routes from its environment.
-        using var links = new LinksFixture();
+        using var links = new LinksFixture(profile);
         int fixturePort = FreePort();
         int byparrPort = FreePort();
         int byparrHitsProtected = 0, byparrHitsAlways403 = 0;
@@ -411,6 +411,14 @@ internal static partial class DownloadsVerification
             {
                 try { await RunProgramsAsync(client, links, profile, fixturePort, byparrPort, Check); }
                 catch (Exception ex) { Check(false, "The checks of other programs stopped: " + ex); }
+                try { await RunProgramFilesAsync(client, links, profile, Check); }
+                catch (Exception ex) { Check(false, "The checks of torrents and link lists of other programs stopped: " + ex); }
+                try { await RunProgramChangesAsync(client, links, profile, fixturePort, Check); }
+                catch (Exception ex) { Check(false, "The checks of changes by other programs stopped: " + ex); }
+                try { await RunProgramListAsync(client, links, profile, fixturePort, Check); }
+                catch (Exception ex) { Check(false, "The checks of the list and the settings for other programs stopped: " + ex); }
+                try { await McpReview.Show(async _ => { await RunFunctionsAsync(client, profile, Check); return true; }, CancellationToken.None); }
+                catch (Exception ex) { Check(false, "The comparison of the page with the command stopped: " + ex); }
             }
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");

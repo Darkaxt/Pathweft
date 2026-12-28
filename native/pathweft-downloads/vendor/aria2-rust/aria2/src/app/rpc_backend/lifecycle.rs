@@ -75,16 +75,37 @@ impl CoreRpcBackend {
         mode: PositionMode,
     ) -> Result<BackendResult, BackendError> {
         let gid = self.parse_gid(gid)?;
-        let mode = match mode {
+        let position = self
+            .group_man
+            .change_position(gid, position, Self::core_mode(mode))
+            .map_err(|error| Self::execution(error.to_string()))?;
+        Ok(BackendResult::response(BackendResponse::Position(position)))
+    }
+
+    /// Pathweft: one that ended meanwhile does not keep the others from their places.
+    pub(super) fn move_together(
+        &self,
+        gids: &[String],
+        position: i32,
+        mode: PositionMode,
+    ) -> Result<BackendResult, BackendError> {
+        let gids: Vec<_> = gids
+            .iter()
+            .filter_map(|gid| self.parse_gid(gid).ok())
+            .collect();
+        let count = self
+            .group_man
+            .move_together(&gids, position, Self::core_mode(mode))
+            .map_err(|error| Self::execution(error.to_string()))?;
+        Ok(BackendResult::response(BackendResponse::Position(count)))
+    }
+
+    fn core_mode(mode: PositionMode) -> CorePositionMode {
+        match mode {
             PositionMode::SetFromStart => CorePositionMode::SetFromStart,
             PositionMode::MoveFromStart => CorePositionMode::MoveFromStart,
             PositionMode::SetFromEnd => CorePositionMode::SetFromEnd,
-        };
-        let position = self
-            .group_man
-            .change_position(gid, position, mode)
-            .map_err(|error| Self::execution(error.to_string()))?;
-        Ok(BackendResult::response(BackendResponse::Position(position)))
+        }
     }
 
     pub(super) fn lifecycle_gids(&self) -> Vec<String> {

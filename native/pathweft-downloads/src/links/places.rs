@@ -22,11 +22,13 @@ pub(super) struct Places {
     since: Instant,
     /// Jobs a decision by speed has started, until their download gets that start (#465).
     pub(super) started: HashSet<String>,
+    /// As many run as there can be by speed.
+    full: bool,
 }
 
 impl Default for Places {
     fn default() -> Self {
-        Self { running: HashSet::new(), since: Instant::now(), started: HashSet::new() }
+        Self { running: HashSet::new(), since: Instant::now(), started: HashSet::new(), full: false }
     }
 }
 
@@ -73,7 +75,40 @@ fn number(v: &Value) -> u64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+impl Job {
+    /// Nothing holds it up but the number that run at once.
+    fn has_its_turn_next(&self, on_the_way: bool) -> bool {
+        matches!(self.work, Work::File { .. }) && self.step == Step::Waiting && !self.paused && !on_the_way && self.after <= now()
+    }
+
+    /// What its row says: while it waits for a place, that, and not what a site answered some time ago.
+    pub(super) fn row_note(&self, on_the_way: bool, turn: &str) -> String {
+        if self.has_its_turn_next(on_the_way) { turn.into() } else { self.note.clone() }
+    }
+
+    /// The bytes it has: what TorBox did so far, or the part of the file that was here when it was last tried.
+    pub(super) fn done(&self) -> u64 {
+        ((self.progress * self.size as f64) as u64).max(self.had.min(self.size))
+    }
+}
+
 impl Links {
+    /// Why a download that could start does not (DL-48).
+    pub(super) fn turn(&self) -> String {
+        let s = self.settings();
+        if s.concurrent_below_kbps == 0 {
+            format!("for its turn, {} at once", s.max_concurrent.max(1))
+        } else if self.places.lock().unwrap_or_else(|e| e.into_inner()).full {
+            format!("for its turn, {MOST} at once is the most")
+        } else {
+            "for its turn".into()
+        }
+    }
+
+    pub(super) fn on_the_way(&self) -> HashSet<String> {
+        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
+    }
+
     /// Independent admission loop (DL-48): runs every 2 s or when woken, using only local engine reads.
     pub(super) async fn admit_loop(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -106,21 +141,8 @@ impl Links {
 
     async fn hand_over_by_number(self: &Arc<Self>, limit: usize) {
         self.places.lock().unwrap_or_else(|e| e.into_inner()).started.clear();
-        let in_flight: HashSet<String> = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        let ready = |j: &&Job| {
-            matches!(j.work, Work::File { .. })
-                && j.step == Step::Waiting
-                && !j.paused
-                && j.after <= now()
-                && !in_flight.contains(&j.id)
-        };
-        if !self.store().jobs.iter().any(|j| ready(&j)) {
+        let in_flight = self.on_the_way();
+        if !self.store().jobs.iter().any(|j| j.has_its_turn_next(in_flight.contains(&j.id))) {
             return;
         }
         // In this order a row that starts meanwhile is met.
@@ -167,6 +189,7 @@ impl Links {
                 p.since = Instant::now();
             }
             p.running = running;
+            p.full = r.loading >= MOST;
             places(&r, p.since.elapsed(), number(&stat["downloadSpeed"]), s.concurrent_below_kbps * 1024, limit * 1024)
         };
         if n <= r.all {
@@ -186,13 +209,11 @@ impl Links {
             let s = self.store();
             let asked: HashSet<String> = s.jobs.iter().filter(|j| asking.contains(&j.id)).filter_map(site).collect();
             let mut flights = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            let ts = now();
             for j in &s.jobs {
                 if to_start.len() >= count {
                     break;
                 }
-                let ready = matches!(j.work, Work::File { .. }) && j.step == Step::Waiting && !j.paused && j.after <= ts;
-                if !ready || flights.contains_key(&j.id) || site(j).is_some_and(|st| asked.contains(&st)) {
+                if !j.has_its_turn_next(flights.contains_key(&j.id)) || site(j).is_some_and(|st| asked.contains(&st)) {
                     continue;
                 }
                 let (cancel_tx, cancel_rx) = watch::channel(false);

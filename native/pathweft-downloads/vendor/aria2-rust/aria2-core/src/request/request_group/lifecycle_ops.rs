@@ -4,6 +4,8 @@
 //! remove, complete, error, and halt. These methods mutate the download
 //! status and record timing information.
 
+use std::sync::Arc;
+
 use tracing::debug;
 
 use crate::engine::download_event_hooks::{DownloadEvent, DownloadEventHooks};
@@ -70,6 +72,9 @@ impl super::RequestGroup {
             self.request_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Pausing download task #{}", self.gid.value());
+        } else if status.is_paused() {
+            // Pathweft DL-26: one that was only stopped to start again stays paused now.
+            self.control_flags.clear_restart();
         }
 
         Ok(())
@@ -86,18 +91,44 @@ impl super::RequestGroup {
             self.control_flags.request_force_pause();
             self.notify_lifecycle_changed();
             tracing::info!("Force-pausing download task #{}", self.gid.value());
+        } else if status.is_paused() {
+            self.control_flags.clear_restart();
         }
 
         Ok(())
     }
 
+    /// Pathweft DL-24: paused by `pause-metadata` with its files known, and not started since.
+    pub fn waits_for_choice(&self) -> bool {
+        self.options.pause_metadata
+            && self.status().is_paused()
+            && (self.knows_torrent() || self.following_gid().is_some())
+    }
+
     /// Resume a paused download. Running commands remain Active; stopped groups
     /// transition to Waiting so the request group manager can schedule them.
     pub fn resume(&mut self) -> Result<()> {
+        // Pathweft DL-26: the command that still ends knows nothing of the options that wait: it starts again once that is gone.
+        if self.status().is_paused()
+            && self.num_commands() > 0
+            && !self.pending_options().is_empty()
+        {
+            self.request_restart();
+            return Ok(());
+        }
+        // Pathweft DL-24: started once, it no longer waits for a choice of files.
+        let waited = self.waits_for_choice();
+        if waited {
+            Arc::make_mut(&mut self.options).pause_metadata = false;
+            if let Some(snapshot) = &mut self.option_snapshot {
+                snapshot.insert("pause-metadata".to_string(), "false".into());
+            }
+        }
         let mut status = self.status.recover_mut();
 
         if matches!(*status, DownloadStatus::Paused) {
-            *status = if self.num_commands() > 0 {
+            // What fetched the description may still be ending; the torrent itself starts from the queue.
+            *status = if self.num_commands() > 0 && !waited {
                 DownloadStatus::Active
             } else {
                 DownloadStatus::Waiting
@@ -185,6 +216,10 @@ impl super::RequestGroup {
     /// Sets completed_length equal to total_length (mirrors C++ behavior
     /// where the download is considered 100% done).
     pub fn complete(&mut self) -> Result<()> {
+        // Pathweft HOST-17: an encrypted file is only checked after this; `mark_complete` ends the download once the check passed.
+        if self.options.pathweft_encrypted {
+            return Ok(());
+        }
         // Scope the guards so no lock is held while observers run.
         {
             let mut status = self.status.recover_mut();

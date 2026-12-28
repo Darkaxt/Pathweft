@@ -22,7 +22,12 @@ internal sealed partial class DownloadsClient
         bool stoppedNow = false;
         if (item.Status is "active" or "waiting" or "paused")
         {
-            await RemoveAsync(gid, cancel);
+            try { await RemoveAsync(gid, cancel); }
+            catch (InvalidOperationException)
+            {
+                // It may have failed or finished by itself since it was asked for.
+                if ((await EngineStatusAsync(gid, cancel))?.Status is not ("error" or "complete")) throw;
+            }
             DownloadItem stopped = null;
             var deadline = DateTime.UtcNow.AddSeconds(10);
             while (DateTime.UtcNow < deadline)

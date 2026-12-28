@@ -5,6 +5,7 @@ use crate::error::{Aria2Error, RecoverableError, Result};
 use crate::filesystem::control_file::ControlFile;
 use crate::filesystem::disk_writer::{DefaultDiskWriter, DiskWriter};
 use crate::filesystem::resume_helper::ResumeState;
+use crate::http::response_processor::range::parse_content_range_value;
 use crate::rate_limiter::{RateLimiter, RateLimiterConfig, ThrottledWriter};
 use crate::util::received_speed::received_speed;
 use crate::util::rwlock_ext::RwLockRecover;
@@ -65,11 +66,21 @@ impl SequentialDownloader {
         _uri: &str,
         resume_state: &ResumeState,
     ) -> Result<()> {
-        let resp_length = response.content_length().unwrap_or(0);
-        let actual_total = if resume_state.should_resume {
-            resume_state.start_offset + resp_length
-        } else {
-            resp_length
+        // Pathweft DL-38: an answer in chunks names no length. The offset alone
+        // is what has come so far, not the size of the file.
+        let ranged = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_content_range_value)
+            .map(|(_, _, total)| total)
+            .filter(|total| *total > 0);
+        let actual_total = match response.content_length() {
+            Some(length) if resume_state.should_resume => resume_state.start_offset + length,
+            None if resume_state.should_resume => {
+                ranged.unwrap_or_else(|| self.group.recover().total_length())
+            }
+            length => length.unwrap_or(0),
         };
         {
             let g = self.group.recover();
@@ -102,7 +113,8 @@ impl SequentialDownloader {
             DefaultDiskWriter::new_with_offset(&self.output_path, start_offset)
         } else {
             DefaultDiskWriter::new(&self.output_path)
-        };
+        }
+        .with_cipher(crate::util::pathweft_crypt::of(&self.group)?);
 
         // Build per-download limiter (if max_download_limit is set).
         let per_limiter = match rate_limit {
@@ -316,6 +328,21 @@ impl SequentialDownloader {
         writer.finalize().await.map_err(|error| {
             Aria2Error::FileIo(format!("Failed to finalize downloaded file: {error}"))
         })?;
+        if completed_bytes == 0 {
+            // Pathweft DL-38: nothing was written for an empty file, so it is made here.
+            tokio::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&self.output_path)
+                .await
+                .map_err(|error| {
+                    Aria2Error::FileIo(format!(
+                        "Failed to create {}: {error}",
+                        self.output_path.display()
+                    ))
+                })?;
+        }
 
         let elapsed = self.group.recover().elapsed_time().unwrap_or_default();
         let final_speed =

@@ -58,6 +58,23 @@ fn test_add_metalink_graph_is_metadata_first_and_dependency_gated() {
     );
 }
 
+/// Pathweft PROG-15: added paused, neither the description of a metalink's torrent nor its files are asked for; one resume lets both go.
+#[cfg(all(feature = "metalink", feature = "bittorrent"))]
+#[test]
+fn a_paused_metalink_graph_waits_as_one() {
+    let man = RequestGroupMan::new();
+    let options = DownloadOptions { pause: true, pathweft_mark: Some("sub-1:0".into()), ..Default::default() };
+    let graph = crate::engine::metalink::request_graph::MetalinkRequestGraph::new_memory("https://example.test/file.torrent", "file.bin", &options, GroupId::new(62), GroupId::new(63)).unwrap();
+    man.add_metalink_graph(graph).unwrap();
+    for gid in [62, 63] {
+        let group = man.find_group(GroupId::new(gid)).unwrap();
+        assert!(group.recover().status().is_paused(), "{gid}");
+        assert_eq!(group.recover().options().pathweft_mark.as_deref(), Some("sub-1:0"));
+    }
+    man.unpause_group(GroupId::new(63)).unwrap();
+    assert!([62, 63].iter().all(|gid| !man.find_group(GroupId::new(*gid)).unwrap().recover().status().is_paused()));
+}
+
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 #[test]
 fn metadata_dependency_emits_resolved_event_for_payload_gid() {
@@ -367,39 +384,68 @@ fn test_failed_torrent_only_metadata_is_stopped_as_error() {
     );
 }
 
+/// Pathweft: the description it waits for goes with it, whether it is fetched already or waits too.
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 #[test]
-fn test_remove_rejects_dependency_blocked_metalink_payload() {
-    let man = RequestGroupMan::new();
-    let metadata_gid = GroupId::new(50);
-    let payload_gid = GroupId::new(51);
-    let graph = crate::engine::metalink::request_graph::MetalinkRequestGraph::new(
-        "https://example.test/file.torrent",
-        "file.bin",
-        &DownloadOptions::default(),
-        metadata_gid,
-        payload_gid,
-    )
-    .unwrap();
-    man.add_metalink_graph(graph).unwrap();
+fn test_remove_takes_the_metadata_of_a_metalink_payload_along() {
+    for (running, force) in [(false, false), (true, false), (false, true), (true, true)] {
+        let man = RequestGroupMan::new();
+        let metadata_gid = GroupId::new(50);
+        let payload_gid = GroupId::new(51);
+        let graph = crate::engine::metalink::request_graph::MetalinkRequestGraph::new(
+            "https://example.test/file.torrent",
+            "file.bin",
+            &DownloadOptions::default(),
+            metadata_gid,
+            payload_gid,
+        )
+        .unwrap();
+        let payload = Arc::downgrade(&graph.payload);
+        man.add_metalink_graph(graph).unwrap();
+        if running {
+            assert_eq!(man.fill_from_reserver().len(), 1);
+        }
 
-    let error = man
-        .remove_group(payload_gid)
-        .expect_err("an unresolved dependency cannot be removed yet");
-    assert!(
-        error.to_string().contains("cannot be removed now"),
-        "unexpected remove error: {error}"
-    );
-    let force_error = man
-        .force_remove_group(payload_gid)
-        .expect_err("force-remove must also respect an unresolved dependency");
-    assert!(
-        force_error.to_string().contains("cannot be removed now"),
-        "unexpected force-remove error: {force_error}"
-    );
-    assert!(man.find_group(metadata_gid).is_some());
+        if force {
+            man.force_remove_group(payload_gid).unwrap();
+        } else {
+            man.remove_group(payload_gid).unwrap();
+        }
+
+        assert!(man.find_group(payload_gid).is_none());
+        assert!(
+            man.find_stopped_result(&payload_gid.to_hex_string())
+                .is_some_and(|result| matches!(result.status, DownloadStatus::Removed))
+        );
+        match man.find_group(metadata_gid) {
+            Some(metadata) => assert!(running && metadata.recover().is_halt_requested()),
+            None => assert!(!running),
+        }
+        // What the halted one still says reaches nobody.
+        man.resolve_dependencies_for(metadata_gid);
+        assert!(man.find_group(payload_gid).is_none());
+        assert!(man.fill_from_reserver().is_empty());
+        assert!(payload.upgrade().is_none(), "a removed download must not stay in memory");
+    }
+}
+
+#[test]
+fn test_remove_rejects_a_payload_that_waits_for_another_download() {
+    let man = RequestGroupMan::new();
+    let payload_gid = GroupId::new(61);
+    let payload = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+        payload_gid,
+        vec!["bt://payload".to_string()],
+        DownloadOptions::default(),
+    )));
+    payload.recover().set_dependency(Box::new(
+        crate::request::request_group::CompletionDependency::new(GroupId::new(60)),
+    ));
+    man.add_restored_group(payload).unwrap();
+
+    let error = man.remove_group(payload_gid).unwrap_err();
+    assert!(error.to_string().contains("cannot be removed now"), "{error}");
     assert!(man.find_group(payload_gid).is_some());
-    assert_eq!(man.stopped_results_len(), 0);
 }
 
 #[test]

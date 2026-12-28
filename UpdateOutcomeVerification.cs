@@ -39,6 +39,24 @@ public partial class MainWindow
             "2026-11-24 14:41:48.700   Pathweft update failure: Pathweft was installed, but its Win+E helper could not restart."};
         check(Updater.Failure(raised)=="Pathweft was installed, but its Win+E helper could not restart.","Setup's own window repeating the failure is not reported as its cause");
 
+        // UPDATE-06: the shell library where a failed update of an earlier setup took Pathweft's own copy, and downloads while setup runs
+        string app=Path.Combine(root,"shell-library"),own=Path.Combine(app,"PathweftShell-x64.dll"),module=Path.Combine(app,"services","integration","PathweftShell-x64.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(module));File.WriteAllText(module,"module");
+        check(DesktopLaunch.ShellLibraryIn(app)==module,"Without its own shell library Pathweft uses the integration module's copy");
+        File.WriteAllText(own,"own");
+        check(DesktopLaunch.ShellLibraryIn(app)==own,"With its own shell library Pathweft uses that");
+        string service=Environment.GetEnvironmentVariable("PATHWEFT_DOWNLOADD");var running=DownloadsClient.SetupRunning;
+        try
+        {
+            Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADD",Path.Combine(app,"pathweft-downloadd.exe"));
+            var client=new DownloadsClient(Path.Combine(root,"update-downloads"));
+            DownloadsClient.SetupRunning=()=>true;
+            check(!await client.StartAsync()&&client.LastError.Contains("being updated"),"Downloads asked for while setup replaces the service say so: "+client.LastError);
+            DownloadsClient.SetupRunning=()=>false;
+            check(!await client.StartAsync()&&client.LastError=="Downloads service executable not found.","Without setup a missing service is reported as missing");
+        }
+        finally{Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADD",service);DownloadsClient.SetupRunning=running;}
+
         // The update recorded when setup was started, read back once on the next start.
         Directory.CreateDirectory(UpdateDownloads.Root);
         string record=Path.Combine(UpdateDownloads.Root,"started-update.json");

@@ -87,7 +87,7 @@ $verify=Join-Path $scratchRoot 'light-new.txt'
 $removal=Join-Path $scratchRoot 'light-removed.iss'
 [IO.File]::WriteAllLines($check,[string[]]@($next.files.Keys|Where-Object{!$stagedHash.ContainsKey($_)}|Sort-Object|ForEach-Object{$next.files[$_].sha256+' '+$_}),$utf8)
 [IO.File]::WriteAllLines($verify,[string[]](@($changed|ForEach-Object{$next.files[$_].sha256+' '+$_})+($next.sha256+' release-manifest.json')),$utf8)
-[IO.File]::WriteAllLines($removal,[string[]](@('; files Pathweft '+(@($bases|ForEach-Object version) -join ', ')+' had and '+$version+' no longer ships')+@($removed|ForEach-Object{'Type: files; Name: "{app}\'+$_+'"'})),$utf8)
+[IO.File]::WriteAllLines($removal,[string[]](@('; files Pathweft '+(@($bases|ForEach-Object version) -join ', ')+' had and '+$version+' no longer ships')+@($removed|ForEach-Object{'Type: files; Name: "{app}\'+$_+'"; BeforeInstall: SetRemovedAside('''+$_.Replace("'","''")+''')'})),$utf8)
 
 $arguments=@("/DAppVersion=$version","/DPublishRoot=$publish","/DDeliveryRoot=$DeliveryRoot","/DLightBase=$($base.version)","/DLightRoot=$stage","/DLightCheck=$check","/DLightVerify=$verify","/DLightRemoved=$removal","/DLightName=$name")+@($Define|ForEach-Object{"/D$_"})
 & $Compiler @arguments $Script /Q

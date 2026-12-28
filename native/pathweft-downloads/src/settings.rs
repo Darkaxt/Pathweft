@@ -453,6 +453,8 @@ impl Settings {
             "--save-session-interval=60".to_string(),
             "--continue=true".to_string(),
             format!("--log={}", log_path.to_string_lossy()),
+            // The engine's own default is debug: it wrote 25 MB a minute and left nothing of what had happened before.
+            "--log-level=info".to_string(),
             "--log-max-size=5M".to_string(),
             "--log-max-files=4".to_string(),
             "--quiet=true".to_string(),
@@ -610,6 +612,7 @@ mod tests {
         assert!(argv.contains(&"--max-overall-download-limit=500K".to_string()));
         assert!(argv.contains(&"--max-overall-upload-limit=0".to_string()));
         assert!(argv.contains(&"--seed-ratio=1.0".to_string()));
+        assert!(argv.contains(&"--log-level=info".to_string()));
         assert!(argv.contains(&"--log-max-size=5M".to_string()));
         assert!(argv.contains(&"--log-max-files=4".to_string()));
     }

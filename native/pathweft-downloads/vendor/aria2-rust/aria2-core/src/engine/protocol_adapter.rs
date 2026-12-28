@@ -382,7 +382,7 @@ mod tests {
             request
         });
 
-        let output_dir = tempfile::tempdir_in("../target").expect("output directory");
+        let output_dir = tempfile::tempdir().expect("output directory");
         let xml = "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\"><file name=\"payload.bin\"><size>7</size><url>http://mirror.test/payload.bin</url></file></metalink>".to_string();
         let options = Arc::new(DownloadOptions {
             dir: Some(output_dir.path().to_string_lossy().into_owned()),

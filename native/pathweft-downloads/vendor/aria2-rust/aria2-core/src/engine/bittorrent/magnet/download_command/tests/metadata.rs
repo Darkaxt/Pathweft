@@ -144,6 +144,50 @@ async fn magnet_metadata_options_drive_saved_load_and_metadata_only_execution() 
         .store(false, std::sync::atomic::Ordering::Release);
 }
 
+/// Pathweft DL-24: with `pause-metadata` the magnet keeps its id, lists its files and waits; resumed, it waits no more.
+#[tokio::test]
+async fn a_magnet_waits_for_the_choice_of_files() {
+    use crate::request::request_group::DownloadStatus;
+    let temp_dir = tempfile::tempdir().expect("temporary metadata directory");
+    let torrent = build_test_torrent();
+    let info_hash = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&torrent)
+        .expect("test torrent parses")
+        .info_hash
+        .bytes;
+    let magnet = format!("magnet:?xt=urn:btih:{}&dn=test_file", hex::encode(info_hash));
+    let options = DownloadOptions {
+        bt_load_saved_metadata: true,
+        pause_metadata: true,
+        enable_dht: false,
+        ..DownloadOptions::default()
+    };
+    let mut command =
+        MagnetDownloadCommand::new(GroupId::new(3), &magnet, &options, temp_dir.path().to_str())
+            .expect("magnet command should be constructible");
+    std::fs::write(command.saved_metadata_path(&info_hash), &torrent)
+        .expect("write saved torrent metadata");
+    assert!(!command.group().waits_for_choice());
+
+    command.execute().await.expect("the metadata is saved");
+
+    assert_eq!(command.status(), CommandStatus::Completed);
+    {
+        let group = command.group();
+        assert_eq!(group.gid(), GroupId::new(3));
+        assert_eq!(group.status(), DownloadStatus::Paused);
+        assert!(group.is_pause_requested());
+        assert!(group.waits_for_choice());
+        assert!(group.bt_metadata_data().is_some());
+        let context = group.get_download_context().expect("its files are known");
+        assert!(!context.get_file_entries().is_empty());
+    }
+    let group = Arc::clone(&command.group);
+    group.recover_mut().resume().expect("resumable");
+    assert!(!group.recover().waits_for_choice());
+    group.recover_mut().pause().expect("pausable");
+    assert!(!group.recover().waits_for_choice(), "a later pause is only a pause");
+}
+
 #[test]
 fn saving_metadata_never_overwrites_an_existing_file() {
     let temp_dir = tempfile::tempdir().expect("temporary metadata directory");

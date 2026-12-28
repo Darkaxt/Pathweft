@@ -127,9 +127,14 @@ impl RequestGroupMan {
     }
 
     pub fn get_waiting_groups(&self) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
-        let groups = self
-            .reserved
-            .iter_snapshot()
+        // Pathweft DL-04: a paused one whose command is still ending goes to the head of the queue; until then no list had it.
+        let mut all: Vec<_> = self.active.iter().map(|entry| entry.value().clone()).collect();
+        for group in self.reserved.iter_snapshot() {
+            if !all.iter().any(|known| Arc::ptr_eq(known, &group)) {
+                all.push(group);
+            }
+        }
+        let groups = all
             .into_iter()
             .filter(|group| {
                 matches!(

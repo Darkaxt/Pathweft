@@ -118,4 +118,17 @@ impl RequestGroupMan {
         self.activity_signal.notify();
         Ok(position)
     }
+
+    /// Moves several reserved groups as one and tells how many of them were in the queue.
+    pub fn move_together(&self, gids: &[GroupId], pos: i32, mode: PositionMode) -> Result<usize> {
+        let _lifecycle = self.lifecycle_guard();
+        if pos < 0 && matches!(mode, PositionMode::SetFromStart | PositionMode::SetFromEnd) {
+            return Err(crate::error::Aria2Error::InvalidArgument(
+                "position must not be negative for absolute modes".to_string(),
+            ));
+        }
+        let count = self.reserved.move_together(gids, pos, mode);
+        self.activity_signal.notify();
+        Ok(count)
+    }
 }

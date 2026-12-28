@@ -207,38 +207,24 @@ internal sealed partial class DownloadsClient
         return null;
     }
 
-    // DL-24, DL-26: some options (such as select-file) only apply when not active.
-    // A waiting download takes every option at once; only an active one needs pause, change, resume at position 0.
-    // Resume runs in finally, also when the pause itself timed out, so nothing here leaves it paused.
+    /// Changes options of a download. With needsRestart a running one takes them with a new start, which the engine makes itself: it keeps its place
+    /// among those that run and goes on from what it has (paused from here, the next download would take its place).
     internal async Task<bool> ChangeOptionWithRestartAsync(string gid, Dictionary<string, string> options, bool needsRestart, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return false;
-        object wireOptions = BuildWireOptions(options);
-        if (!needsRestart)
-            return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
+        var wire = BuildWireOptions(options);
+        if (needsRestart) wire["pathweft-restart"] = "true";
+        bool changed = await CallWriteAsync("aria2.changeOption", [gid, wire], cancel) != null;
+        if (changed && needsRestart) DownloadProgressWatcher.NotifyChanged();
+        return changed;
+    }
 
-        var before = await EngineStatusAsync(gid, cancel);
-        if (before == null) return false;
-        bool pauseSent = false;
-        try
-        {
-            if (before.Status == "active")
-            {
-                pauseSent = true; // also when the answer is lost
-                if (await PauseAsync(gid, cancel) == null) { pauseSent = false; return false; }
-                if (!await WaitPausedAsync(gid, cancel))
-                {
-                    LastError = "The download did not pause in time to apply the change.";
-                    return false;
-                }
-            }
-            return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
-        }
-        finally
-        {
-            if (pauseSent && await ResumeAfterOwnPauseAsync(gid)) await TryMoveAsync(gid, 0);
-            if (pauseSent) DownloadProgressWatcher.NotifyChanged();
-        }
+    /// DL-24, PROG-19: which files of a download are fetched, by the engine's numbers. The service keeps the submissions that have the download in
+    /// step with it. start: it only waited for the choice.
+    internal async Task ChooseFilesAsync(string gid, IEnumerable<int> files, bool start, CancellationToken cancel = default)
+    {
+        await CallLinksAsync("pathweft.chooseFiles", new { id = gid, files = files.Distinct().Order().ToArray(), start }, true, cancel);
+        DownloadProgressWatcher.NotifyChanged();
     }
 
     /// Takes back a pause of ours. The engine refuses to resume what has not paused yet, so a pause that lands late is waited for:

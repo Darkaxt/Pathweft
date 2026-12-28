@@ -3,6 +3,7 @@ pub(crate) mod blocking_worker_pool;
 pub mod encoding;
 pub mod format;
 pub mod hash;
+pub mod pathweft_crypt;
 pub mod perf_monitor;
 pub mod random;
 pub(crate) mod received_speed;

@@ -120,6 +120,8 @@ pub struct RequestGroup {
     /// exposed through the shared status snapshot and is updated by the
     /// protocol schedulers while their real connections are active.
     pub(crate) connection_state: Arc<ConnectionState>,
+    /// The addresses its running requests use (Pathweft PROG-20).
+    pub(super) server_uses: Arc<super::ServerUses>,
 
     /// Changes when the group's URI sources are edited at runtime.
     pub(crate) uri_generation: Arc<AtomicU64>,
@@ -254,6 +256,8 @@ pub struct RequestGroup {
     /// Raw Metalink document and selected file index for manager-owned fallback execution.
     #[cfg(feature = "metalink")]
     pub metalink_data: std::sync::RwLock<Option<Vec<u8>>>,
+    /// Pathweft PROG-15: the checksum its metalink gives this file, as the option `checksum` has it. The session keeps it.
+    pub metalink_checksum: std::sync::RwLock<Option<String>>,
     #[cfg(feature = "metalink")]
     pub metalink_file_index: std::sync::RwLock<Option<usize>>,
     /// Parsed, normalized Metalink file for the current in-memory generation.
@@ -299,6 +303,7 @@ impl RequestGroup {
             bt_bitfield: std::sync::RwLock::new(None),
             bt_peer_snapshots: Arc::new(std::sync::RwLock::new(Vec::new())),
             connection_state: Arc::new(ConnectionState::new()),
+            server_uses: Arc::default(),
             uri_generation: Arc::new(AtomicU64::new(0)),
             uri_notify: Arc::new(Notify::new()),
             download_context: std::sync::RwLock::new(None),
@@ -335,6 +340,7 @@ impl RequestGroup {
             content_type: std::sync::RwLock::new(None),
             #[cfg(feature = "metalink")]
             metalink_data: std::sync::RwLock::new(None),
+            metalink_checksum: std::sync::RwLock::new(None),
             #[cfg(feature = "metalink")]
             metalink_file_index: std::sync::RwLock::new(None),
             #[cfg(feature = "metalink")]

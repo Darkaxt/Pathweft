@@ -36,9 +36,13 @@ internal static partial class DownloadsVerification
         internal int Gates(string name) => gates.GetValueOrDefault(name);
         internal int OnceStart = -1; // HOST-13: where the second one-time address was asked to begin
         internal bool KeySeenElsewhere, TorBoxDown;
+        internal byte[] ListTorrent = []; // PROG-15: the torrent a link list names
         internal readonly List<string> Created = [];
 
-        internal LinksFixture()
+        /// The names the service counts as having an address, one in a line (DL-32).
+        internal static string NamesFile(string profile) => Path.Combine(profile, "names.txt");
+
+        internal LinksFixture(string profile)
         {
             new Random(9).NextBytes(Data);
             listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -48,7 +52,7 @@ internal static partial class DownloadsVerification
             DownloadsSecrets.TargetPrefix = Secrets;
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
-                credential = Credential, clicknload = ClickPort, secrets = Secrets, busywait = 5,
+                credential = Credential, clicknload = ClickPort, secrets = Secrets, busywait = 5, names = NamesFile(profile),
                 routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port, [OtherHost] = Port }
             }));
         }
@@ -148,6 +152,7 @@ internal static partial class DownloadsVerification
             else if (path == "/busy/busy.bin" && Busy) { gates.AddOrUpdate("busy", 1, (_, n) => n + 1); await Send(c, "come back later", 503); }
             else if (path == "/busy/busy.bin") await SendFile(c, int.MaxValue);
             else if (path.StartsWith("/half/", StringComparison.Ordinal)) { c.Response.ContentType = "application/octet-stream"; c.Response.ContentLength64 = Data.Length / 2; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(Data.AsMemory(0, Data.Length / 2)); }
+            else if (path == "/lists/pack.torrent") { c.Response.ContentType = "application/x-bittorrent"; c.Response.ContentLength64 = ListTorrent.Length; if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(ListTorrent); }
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
             else if (path == "/expire/1/fresh.bin") 
             {
@@ -324,6 +329,32 @@ internal static partial class DownloadsVerification
         dialog.Close();
         var boxAdded = await dialog.Request.AddAsync(client);
         check(boxAdded.Gids.Count == 1 && await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "one.zip"))), TimeSpan.FromSeconds(15)), "DL-13 and it lands in the chosen folder");
+
+        // --- HOST-17: what is no file cannot be chosen, and one whose list comes later says when to look again ---
+        long later = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        ResolvedLink Share(int n, string name, string detail, long? at = null) => new(n, null, name, "", null, "unknown", "Mega", "https://mega.nz/folder/" + n, detail, "no", false, "host", NoFile: true, RetryAt: at);
+        ResolvedLink folderLater = Share(0, "Shared", "The transfer limit is reached", later), keyless = Share(1, "Other", "The Mega link has no key. The link needs its password: the key, which is the part after #");
+        ResolvedLink real = new(2, null, "real.bin", "", 5, "online", "Mega", "https://mega.nz/file/2", null, "no", false, "host"), silent = new(3, null, "page.bin", "", null, "unknown", "a.example", "https://a.example/page.bin", "The site answered HTTP 503", "no", false, "file", NoFile: true);
+        var shares = DownloadAddDialog.MakeForVerification(client, outDir);
+        shares.LinksForVerification.Text = "https://mega.nz/folder/0";
+        shares.ShowForVerification(new(true, 4, 4, null, [folderLater, keyless, real, silent]));
+        var shareRows = shares.RowsForVerification;
+        bool first = shareRows.Select(r => r.Take).SequenceEqual([false, false, true, true]) && shareRows[0].StateText.Contains("look again after", StringComparison.Ordinal) && shares.PasswordRowForVerification == Visibility.Visible;
+        shares.AllForVerification = false;
+        shares.AllForVerification = true;
+        bool allTaken = shareRows.Select(r => r.Take).SequenceEqual([false, false, true, true]) && shares.AllForVerification == true;
+        shareRows[2].Take = false;
+        shares.ShowForVerification(new(true, 4, 4, null, [folderLater with { NoFile = false, RetryAt = null, State = "online", Detail = null }, keyless, real, silent]));
+        check(first && allTaken && shares.RowsForVerification.Select(r => r.Take).SequenceEqual([true, false, false, true]),
+            $"HOST-17 the Add box does not offer a share without files as a file, says when to look again, and takes its files then: {string.Join("; ", shareRows.Select(r => r.Take + " " + r.StateText))}");
+        shares.Close();
+        // A list a page sent: the box has no links to look at again, so it does not offer that and keeps the list.
+        var sent = DownloadAddDialog.MakeForVerification(client, outDir);
+        sent.ShowForVerification(new(true, 3, 3, null, [folderLater, keyless, real]));
+        var sentRows = sent.RowsForVerification;
+        check(sent.PasswordRowForVerification == Visibility.Collapsed && sentRows.Select(r => r.Take).SequenceEqual([false, false, true]) && sentRows[0].StateText.Contains("send the link again after", StringComparison.Ordinal) && sentRows[1].StateText.Contains("by itself", StringComparison.Ordinal),
+            $"HOST-17 a list from a page keeps its files and says what to do about the rest: {string.Join("; ", sentRows.Select(r => r.Take + " " + r.StateText))}");
+        sent.Close();
 
         // --- DL-16: links that expire ---
         var (freshId, fresh) = await Look("https://www.mediafire.com/file/freshkey/fresh.bin/file https://www.mediafire.com/file/deadkey/dead.bin/file");
@@ -528,10 +559,11 @@ internal static partial class DownloadsVerification
             var one1 = DownloadAddDialog.MakeForVerification(client, outDir, pending[0].Id);
             var two = DownloadAddDialog.MakeForVerification(client, outDir, pending[1].Id);
             bool shown = await WaitUntilAsync(() => Task.FromResult(one1.DoneForVerification && two.DoneForVerification), TimeSpan.FromSeconds(15));
-            check(shown && one1.RowsForVerification is [{ Package: "From a page", Name: "fresh.bin", Take: true }] && two.RowsForVerification is [{ Name: "dead.bin" }, { Name: "one.zip", Take: false }] && (await Rows()).Length == before && (await client.PendingAsync()).Length == 0,
+            check(shown && one1.RowsForVerification is [{ Package: "From a page", Name: "fresh.bin", Take: true }] && two.RowsForVerification is [{ Name: "dead.bin" }, { Name: "one.zip", Take: false }] && (await Rows()).Length == before && (await client.PendingAsync()).Length == 2,
                 "DL-17 each opens the Add box with its links and package name, a link to this PC is not taken, and nothing is added before Add");
             one1.Close();
             two.Close();
+            check(await WaitUntilAsync(async () => (await client.PendingAsync()).Length == 0, TimeSpan.FromSeconds(5)), "DL-17 a closed box has decided about its links; they wait no more");
         }
         cfg.ClickNLoad.Enabled = false;
         client.WriteSettings(cfg);

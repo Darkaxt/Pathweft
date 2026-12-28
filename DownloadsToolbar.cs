@@ -67,9 +67,9 @@ internal sealed partial class PerformancePanel
         var left = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var commands = new List<Button>(9);
 
-        Button Tool(string glyph, string name, Func<Task> action, bool doubled = false)
+        Button Tool(string glyph, string name, string does, Func<Task> action, bool doubled = false)
         {
-            var b = new Button();
+            var b = new Button().Does(does);
             NetworkSegment(b, glyph, null, name);
             if (doubled)
             {
@@ -91,22 +91,22 @@ internal sealed partial class PerformancePanel
         }
 
         Pill(
-            Tool("\uE710", "Add", DownloadsAddAsync),
-            Tool("\uE8E5", "Add torrent", DownloadsAddTorrentAsync));
+            Tool("\uE710", "Add", "submit", DownloadsAddAsync),
+            Tool("\uE8E5", "Add torrent", "submit.file", DownloadsAddTorrentAsync));
         Pill(
-            Tool("\uE769", "Pause", PauseSelectedAsync),
-            Tool("\uE768", "Resume", ResumeSelectedAsync),
-            Tool("\uE74D", "Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false)));
+            Tool("\uE769", "Pause", "pause", PauseSelectedAsync),
+            Tool("\uE768", "Resume", "resume", ResumeSelectedAsync),
+            Tool("\uE74D", "Remove", "cancel", () => DownloadsRemoveSelectedAsync(deleteFiles: false)));
         Pill(
-            Tool("\uE769", "Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()), doubled: true),
-            Tool("\uE768", "Resume all", ResumeAllDownloadsAsync, doubled: true),
-            Tool("\uEA99", "Clear finished", ClearFinishedDownloadsAsync));
-        downloadsDetailsToggle = Tool("\uE9F9", "Details", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
+            Tool("\uE769", "Pause all", "pause.all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()), doubled: true),
+            Tool("\uE768", "Resume all", "resume.all", ResumeAllDownloadsAsync, doubled: true),
+            Tool("\uEA99", "Clear finished", "clear_finished", ClearFinishedDownloadsAsync));
+        downloadsDetailsToggle = Tool("\uE9F9", "Details", "window:details_pane", () => { ToggleDownloadDetails(); return Task.CompletedTask; });
         downloadsDetailsToggle.Tag = downloadsDetailsOpen ? "on" : null;
         Pill(downloadsDetailsToggle);
 
         downloadsAllow = new Button { Content = "Allow in Control D", Margin = new Thickness(0, 0, 8, 4), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, Visibility = Visibility.Collapsed };
-        downloadsAllow.SetResourceReference(StyleProperty, "Tab");
+        downloadsAllow.Does("allow_domain").SetResourceReference(StyleProperty, "Tab");
         downloadsAllow.Click += async (_, _) => await RunDownloadsCommandAsync(AllowBlockedDownloadAsync);
         left.Children.Add(downloadsAllow);
 

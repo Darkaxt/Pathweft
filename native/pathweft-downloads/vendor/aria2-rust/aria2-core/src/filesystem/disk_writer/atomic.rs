@@ -14,6 +14,8 @@ pub struct DefaultDiskWriter {
     path: std::path::PathBuf,
     file: Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>,
     write_offset: Option<u64>,
+    /// Pathweft HOST-17: decrypts what comes from the site, with the place in the file of the next byte.
+    cipher: Option<(std::sync::Arc<crate::util::pathweft_crypt::Cipher>, u64)>,
     namespace_sync: Option<tokio::task::JoinHandle<Result<()>>>,
     written: Option<String>,
 }
@@ -24,6 +26,7 @@ impl DefaultDiskWriter {
             path: path.to_path_buf(),
             file: None,
             write_offset: None,
+            cipher: None,
             namespace_sync: None,
             written: None,
         }
@@ -38,9 +41,16 @@ impl DefaultDiskWriter {
             path: path.to_path_buf(),
             file: None,
             write_offset: Some(offset),
+            cipher: None,
             namespace_sync: None,
             written: None,
         }
+    }
+
+    pub fn with_cipher(mut self, cipher: Option<std::sync::Arc<crate::util::pathweft_crypt::Cipher>>) -> Self {
+        let start = self.write_offset.unwrap_or(0);
+        self.cipher = cipher.map(|cipher| (cipher, start));
+        self
     }
 
     fn start_namespace_sync(&mut self) {
@@ -113,8 +123,12 @@ impl DiskWriter for DefaultDiskWriter {
             self.start_namespace_sync();
         }
         if let Some(file) = self.file.as_ref().cloned() {
-            let data = data.to_vec();
+            let mut data = data.to_vec();
             let bytes_written = data.len() as u64;
+            if let Some((cipher, position)) = &mut self.cipher {
+                cipher.apply(*position, &mut data);
+                *position += bytes_written;
+            }
             let offset = self.write_offset;
             crate::filesystem::disk_io_pool::shared()
                 .run(

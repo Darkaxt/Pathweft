@@ -326,6 +326,32 @@ pub struct HttpFtpArgs {
     )]
     pub use_head: Option<bool>,
 
+    /// The file is encrypted; the service holds its key
+    #[arg(
+        long = "pathweft-encrypted",
+        num_args(0..=1),
+        require_equals = true,
+        default_missing_value = "true",
+        value_name = "true|false"
+    )]
+    pub pathweft_encrypted: Option<bool>,
+
+    /// Whose download this is; the service sets it
+    #[arg(long = "pathweft-mark", value_name = "TEXT")]
+    pub pathweft_mark: Option<String>,
+
+    /// Use only the plain addresses of a metalink
+    #[arg(long = "pathweft-no-torrents", num_args(0..=1), require_equals = true, default_missing_value = "true", value_name = "true|false")]
+    pub pathweft_no_torrents: Option<bool>,
+
+    /// The file the download has claimed; the engine sets it
+    #[arg(long = "pathweft-output", value_name = "PATH")]
+    pub pathweft_output: Option<String>,
+
+    /// The exact size the file was found with
+    #[arg(long = "pathweft-size", value_name = "BYTES")]
+    pub pathweft_size: Option<String>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

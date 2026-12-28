@@ -71,7 +71,7 @@ impl Host for SourceForge {
             let below = if full == asked { full.rsplit('/').next().unwrap_or("") } else { full.strip_prefix(asked.trim_end_matches('/')).filter(|r| r.starts_with('/')).unwrap_or("") };
             let mut folder: Vec<String> = below.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
             let Some(name) = folder.pop() else { continue };
-            out.files.push(HostFile { page: stable(&project, &full), name: Some(name), size: SIZE.captures(&item[1]).and_then(|c| c[1].parse().ok()), folder, size_precision: None, gone: false });
+            out.files.push(HostFile { page: stable(&project, &full), name: Some(name), size: SIZE.captures(&item[1]).and_then(|c| c[1].parse().ok()), folder, size_precision: None, gone: false, key: None });
         }
         if out.files.is_empty() {
             return Err(Refusal::Gone);
@@ -84,7 +84,7 @@ impl Host for SourceForge {
 
     async fn direct(&self, _web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
         // A browser's name brings the page with the check instead of the file.
-        Ok(Direct { url: page.to_string(), headers: vec![("User-Agent".into(), AGENT.into())], connections: Some(2), name: None })
+        Ok(Direct { url: page.to_string(), headers: vec![("User-Agent".into(), AGENT.into())], connections: Some(2), name: None, size: None })
     }
 }
 

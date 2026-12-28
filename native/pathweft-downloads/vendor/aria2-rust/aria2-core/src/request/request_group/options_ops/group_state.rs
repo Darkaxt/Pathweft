@@ -65,6 +65,22 @@ impl super::super::RequestGroup {
         self.resolved_output_path.recover().clone()
     }
 
+    /// Pathweft DL-38: the file this download has claimed, kept with its options
+    /// in the saved session, or that it has none (any more).
+    pub fn set_own_output(&mut self, path: Option<&std::path::Path>) {
+        let path = path.map(|path| path.to_string_lossy().into_owned());
+        if self.options.pathweft_output == path {
+            return;
+        }
+        if let Some(snapshot) = &mut self.option_snapshot {
+            match &path {
+                Some(path) => snapshot.insert("pathweft-output".into(), path.clone().into()),
+                None => snapshot.remove("pathweft-output"),
+            };
+        }
+        Arc::make_mut(&mut self.options).pathweft_output = path;
+    }
+
     /// Return a reference to the download options.
     pub fn options(&self) -> &super::super::DownloadOptions {
         &self.options
@@ -106,5 +122,26 @@ impl super::super::RequestGroup {
         let mut options = self.option_snapshot.clone()?;
         options.extend(self.runtime_options());
         Some(crate::config::project_initial_options(options))
+    }
+
+    /// Pathweft DL-26: what a saved session holds, typed and as given: a restored
+    /// download has nothing to wait for, so the options that wait for this
+    /// one's next start are in.
+    pub fn options_to_save(
+        &self,
+    ) -> (
+        super::super::DownloadOptions,
+        Option<HashMap<String, serde_json::Value>>,
+    ) {
+        let mut options = self.options().clone();
+        let pending = self.pending_options();
+        for (key, value) in &pending {
+            let _ = super::runtime_update::apply_runtime_option_value(&mut options, key, value);
+        }
+        let snapshot = self.effective_option_snapshot().map(|mut snapshot| {
+            snapshot.extend(pending);
+            crate::config::project_initial_options(snapshot)
+        });
+        (options, snapshot)
     }
 }

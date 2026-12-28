@@ -86,7 +86,11 @@ internal static partial class DownloadsVerification
         string said = await Told("nowhere");
         check(failed && said.Contains("Site A no longer has the file") && said.Contains("Site B no longer has the file"), "DL-36 with none left the row fails and names what each site said: " + said);
 
-        // DL-44, DL-45: the table and Details, in a window that is only drawn.
+        // DL-44, DL-45: the table and Details, in a window that is only drawn. Clear finished can have taken the row of
+        // several.bin in the moment it was done, so they look at one like it.
+        await Add(A($"shown.bin/{size}/named/gone/1"), B($"shown.bin/{size}/named/page/2"), A($"shown.bin/{size}/named/ok/3"));
+        bool there = await WaitUntilAsync(async () => Whole("shown.bin") && (await Rows("shown")) is [{ Status: "complete" }], TimeSpan.FromSeconds(45));
+        check(there, "DL-44 the download the table and Details are checked with has arrived: " + await Told("shown"));
         var panel = new PerformancePanel { DownloadsClientInstance = client };
         panel.BuildDownloadsForVerification();
         await panel.RefreshDownloadsAsync();
@@ -99,11 +103,11 @@ internal static partial class DownloadsVerification
             return [.. panel.MirrorRowsForVerification.Select(r => $"{r.Site}: {r.StateText}")];
         }
         string Source(string name) => list.Items.OfType<DownloadRow>().First(r => r.Name == name).SourceText;
-        string[] gone = await Mirrors("nowhere.bin"), left = await Mirrors("waited.bin"), first = await Mirrors("several.bin");
-        check(Source("several.bin") == "Site A +2" && Source("waited.bin") == "Site B +1" && panel.MirrorsTabShownForVerification,
-            $"DL-44 the table names the site in use and how many mirrors there are: {Source("several.bin")}, {Source("waited.bin")}");
+        string[] gone = await Mirrors("nowhere.bin"), left = await Mirrors("waited.bin"), first = await Mirrors("shown.bin");
+        check(Source("shown.bin") == "Site A +2" && Source("waited.bin") == "Site B +1" && panel.MirrorsTabShownForVerification,
+            $"DL-44 the table names the site in use and how many mirrors there are: {Source("shown.bin")}, {Source("waited.bin")}");
         check(first is [_, _, "Site A: Gave the file"] && first[0] == "Site A: Site A no longer has the file" && left[0].StartsWith("Site A: ", StringComparison.Ordinal) && left[0].EndsWith("0:01:30", StringComparison.Ordinal) && left[1] == "Site B: Gave the file"
-            && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"several.bin/{size}/named/gone/1"),
+            && gone.SequenceEqual(["Site A: Site A no longer has the file", "Site B: Site B no longer has the file"]) && panel.MirrorRowsForVerification[0].Link == A($"shown.bin/{size}/named/gone/1"),
             $"DL-45 Details lists each address with what it did: {string.Join(" | ", first.Concat(left).Concat(gone))}");
         string Said(string state, long seconds, string said) => DownloadMirrorRow.Of(new DownloadItem("job-example", "a.zip", "waiting", 0, 0, 0, 0, "", [], "", "", false, "", From: new("a", "", [new("a", "", state, seconds, said)])))[0].StateText;
         string[] waits = [Said("wait", 2 * 86400 + 3 * 3600, "Busy"), Said("wait", 86400, ""), Said("wait", 65, ""), Said("next", 0, "a is busy (503)"), Said("next", 0, ""), Said("failed", 0, "www.a: Gone"), Said("failed", 0, "a: a is gone")];
@@ -124,7 +128,7 @@ internal static partial class DownloadsVerification
         var shownPage = (FrameworkElement)list.Parent; (shownPage.Parent as Panel)?.Children.Remove(shownPage);
         window.Content = new Grid { Background = MainWindow.Tint(), Children = { shownPage } };
         window.Show();
-        await Mirrors("several.bin");
+        await Mirrors("shown.bin");
         await Picture(window, Path.Combine(pictures, "downloads-mirrors.png"));
         window.Close();
 

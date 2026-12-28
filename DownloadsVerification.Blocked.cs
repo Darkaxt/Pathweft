@@ -35,16 +35,14 @@ internal static partial class DownloadsVerification
         ControlDApi.TokenTarget = "Pathweft/ControlD/Test/" + Guid.NewGuid().ToString("N");
         ControlDApi.ApiBase = new Uri(fake.Base + "api/"); ControlDApi.AnalyticsBase = instance => new Uri(fake.Base + "analytics/" + instance + "/");
         ControlDCollector.Manual = true;
-        int asked = 0, reviews = 0, pauseAttempts = 0, resumeAttempts = 0;
-        client.Blocks.BeforeChangeForVerification = (change, name) =>
+        int reviews = 0, pauseAttempts = 0;
+        client.Blocks.BeforePauseForVerification = name =>
         {
-            if (change == "pause" && name.StartsWith("slow.", StringComparison.Ordinal) && Interlocked.Increment(ref pauseAttempts) == 1)
+            if (name.StartsWith("slow.", StringComparison.Ordinal) && Interlocked.Increment(ref pauseAttempts) == 1)
                 throw new IOException("Simulated pause refusal before dispatch");
-            if (change == "resume" && name.StartsWith("ads.", StringComparison.Ordinal) && Interlocked.Increment(ref resumeAttempts) == 1)
-                throw new IOException("Simulated resume refusal before dispatch");
         };
-        DownloadBlocks.HasAddressForVerification = name => Task.FromResult(name.StartsWith("slow.", StringComparison.Ordinal)
-            || name.StartsWith("ads.", StringComparison.Ordinal) && web.Allowed && ++asked > 1);
+        string reachable = LinksFixture.NamesFile(profile); // the names the service finds an address for
+        File.WriteAllText(reachable, "slow." + BlockedNames);
         ControlDChangeWindow.ShownForVerification = window => { reviews++; web.Allowed = true; return window.ApplyForVerification(); };
         var window = new Window { Width = 1240, Height = 620 };
         try
@@ -75,7 +73,7 @@ internal static partial class DownloadsVerification
             bool shown = await Until(() => Text("ads").StartsWith("Blocked", StringComparison.Ordinal) && Text("mal").StartsWith("Blocked", StringComparison.Ordinal) && Text("slow").StartsWith("Blocked", StringComparison.Ordinal) && Row("fine")?.Item.Status == "waiting" && Text("fine").Contains("tries again") && Row("none")?.Item.Status == "waiting" && Text("none").Contains("tries again"));
             string all = string.Join("; ", names.Append("plain").Select(n => $"{n}: {Text(n)}"));
             check(shown && Text("ads") == "Blocked by Control D (Filter: Ads small)" && Text("mal") == "Blocked by Control D as malware (Filter: Malware)", "DL-32 a blocked name is named on the row with its filter, malware too: " + all);
-            check(Text("fine").StartsWith("Waiting (", StringComparison.Ordinal) && Text("none").StartsWith("Waiting (", StringComparison.Ordinal) && !all.Contains(BlockedNames), "DL-32, DL-46 a name that was allowed last, or that only another device was refused, is not called blocked and is tried again: " + all);
+            check(Text("fine").StartsWith("Waiting (", StringComparison.Ordinal) && Text("none").StartsWith("Waiting (", StringComparison.Ordinal) && !names.Any(n => Text(n).Contains(BlockedNames)), "DL-32, DL-46 a name that was allowed last, or that only another device was refused, is not called blocked and is tried again: " + all);
             check(await Until(() => Row("slow")?.Item.Status == "paused") && Volatile.Read(ref pauseAttempts) >= 2,
                 $"DL-32 a refused pause is retried and stops the waiting job: {Row("slow")?.Item.Status}, attempts {pauseAttempts}");
             check(await Until(() => Text("plain") == "Blocked by Control D (Filter: New Registered Domains)", 60), "DL-32 a plain link of the engine too: " + Text("plain"));
@@ -99,20 +97,21 @@ internal static partial class DownloadsVerification
             await panel.AllowBlockedDownloadAsync();
             (int Do, int Status, int? Group, string Comment) rule; lock (fake.Rules) fake.Rules.TryGetValue("ads." + BlockedNames, out rule);
             check(reviews == 1 && fake.Writes == 1 && rule is { Do: 1, Status: 1 } && Text("ads") == "Allowed in Control D, waiting for the new address" && web.Gates("ads") == 1, $"DL-32 Allow opens the review for that name, and the row waits for its address: {reviews}, {fake.Writes}, {Text("ads")}, {web.Gates("ads")}");
+            File.AppendAllText(reachable, "\nads." + BlockedNames);
             string arrived = Path.Combine(outDir, "ads.bin");
             check(await Until(() => File.Exists(arrived) && !File.Exists(arrived + ".aria2") && File.ReadAllBytes(arrived).AsSpan().SequenceEqual(web.Data), 40)
-                && Volatile.Read(ref resumeAttempts) >= 2 && web.Gates("ads") == 2 && Text("mal").StartsWith("Blocked", StringComparison.Ordinal),
-                $"DL-32 after a refused resume, the tracked download still goes on and arrives: {Text("ads")}, asked {web.Gates("ads")}, {Text("mal")}");
+                && web.Gates("ads") == 2 && Text("mal").StartsWith("Blocked", StringComparison.Ordinal),
+                $"DL-32 once the name has an address, the service starts the download and it arrives: {Text("ads")}, asked {web.Gates("ads")}, {Text("mal")}");
             await client.PauseAsync(Row("slow").Gid).WaitAsync(TimeSpan.FromSeconds(15));
-            client.Blocks.Allow("slow." + BlockedNames);
-            check(await Until(() => Text("slow").Contains("resume when ready", StringComparison.Ordinal)) && Row("slow").Item.Status == "paused",
+            string held = await client.Blocks.AllowAsync("slow." + BlockedNames);
+            check(held == null && await Until(() => Text("slow").Contains("resume when ready", StringComparison.Ordinal)) && Row("slow").Item.Status == "paused",
                 "DL-32 a manual pause stays in the user's control even after the rule is allowed");
         }
         finally
         {
             window.Close();
-            client.Blocks.BeforeChangeForVerification = null;
-            DownloadBlocks.HasAddressForVerification = null; ControlDChangeWindow.ShownForVerification = null;
+            client.Blocks.BeforePauseForVerification = null;
+            File.Delete(reachable); ControlDChangeWindow.ShownForVerification = null;
             try { RemoteCredentials.Delete(ControlDApi.TokenTarget); } catch (System.ComponentModel.Win32Exception) { }
             ControlDApi.TokenTarget = realTarget; ControlDApi.ApiBase = realApi; ControlDApi.AnalyticsBase = realAnalytics; ControlDCollector.Manual = realManual;
             Settings.ControlD = realOn; Settings.ControlDEndpoint = realEndpoint;

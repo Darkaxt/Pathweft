@@ -3235,3 +3235,82 @@ http://example.com/new2.iso
     let group_count = man.count();
     assert_eq!(group_count, 2, "Should restore both 0/0 progress groups");
 }
+
+/// Pathweft PROG-15: a mixed metalink added paused with a mark has not begun, also after a restart, and its files keep their names,
+/// their numbers and their checksums.
+#[cfg(all(feature = "metalink", feature = "bittorrent"))]
+#[tokio::test]
+async fn a_metalink_added_paused_is_held_and_marked_over_a_restart() {
+    let hash = "a".repeat(64);
+    let list = format!(
+        r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+<file name="german.bin"><language>de</language><url>http://127.0.0.1:1/x1</url></file>
+<file name="plain.bin"><language>en</language><hash type="sha-256">{hash}</hash><url>http://127.0.0.1:1/x2</url></file>
+<file name="one.bin"><size>10</size><language>en</language><metaurl mediatype="torrent" name="one.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+<file name="two.bin"><size>20</size><language>en</language><metaurl mediatype="torrent" name="two.bin">http://127.0.0.1:1/t.torrent</metaurl></file>
+</metalink>"#
+    );
+    let dir = TempDir::new().expect("scratch");
+    let session = dir.path().join("session.txt").to_string_lossy().into_owned();
+    let app = App::new();
+    app.config.write().await.set_global_option("save-session", OptionValue::Str(session.clone())).await.expect("session output");
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = super::rpc_backend::CoreRpcBackend::new(app.request_man.clone(), sender, app.config.clone(), None, "test");
+    let options = [("pause", "true"), ("pathweft-mark", "sub-1:0"), ("metalink-language", "en"), ("dir", &*dir.path().to_string_lossy())]
+        .into_iter().map(|(name, value)| (name.to_string(), serde_json::json!(value))).collect();
+    aria2_rpc::RpcBackend::execute(&backend, aria2_rpc::BackendRequest::AddMetalink { data: list.into_bytes(), options, position: None })
+        .await
+        .expect("the list is taken");
+
+    let seen = |app: &App| {
+        let mut seen: Vec<(Option<String>, bool, bool, Option<String>, Option<String>)> = app.request_man.list_groups().iter().map(|group| {
+            let group = group.recover();
+            let helper = group.belongs_to_gid().is_some();
+            ((!helper).then(|| group.output_name()).flatten(), helper, group.status().is_paused(), group.metalink_checksum.recover().clone().or_else(|| group.options().checksum.as_ref().map(|(name, value)| format!("{name}={value}"))), group.options().pathweft_mark.clone())
+        }).collect();
+        seen.sort();
+        seen
+    };
+    let expected = vec![
+        (None, true, true, None, Some("sub-1:0/2,3".to_string())),
+        (Some("one.bin".to_string()), false, true, None, Some("sub-1:0/2,3".to_string())),
+        (Some("plain.bin".to_string()), false, true, Some(format!("sha-256={hash}")), Some("sub-1:0/1".to_string())),
+    ];
+    assert_eq!(seen(&app), expected);
+
+    app.save_session_on_shutdown().await.expect("saved");
+    let again = App::new();
+    again.config.write().await.set_global_option("input-file", OptionValue::Str(session)).await.expect("session input");
+    assert_eq!(again.restore_session().await.expect("restored"), 3);
+    assert_eq!(seen(&again), expected);
+}
+
+/// Pathweft PROG-15: a download that was added paused and started since runs on after a restart; one that still waits, waits.
+#[tokio::test]
+async fn a_download_added_paused_restarts_in_the_state_it_had() {
+    let dir = TempDir::new().expect("scratch");
+    let session = dir.path().join("session.txt").to_string_lossy().into_owned();
+    let app = App::new();
+    app.config.write().await.set_global_option("save-session", OptionValue::Str(session.clone())).await.expect("session output");
+    let (sender, _receiver) = aria2_core::engine::engine_command::channel();
+    let backend = super::rpc_backend::CoreRpcBackend::new(app.request_man.clone(), sender, app.config.clone(), None, "test");
+    let mut gids = Vec::new();
+    for name in ["started", "waits"] {
+        let options = [("pause", "true"), ("out", name), ("dir", &*dir.path().to_string_lossy())]
+            .into_iter().map(|(name, value)| (name.to_string(), serde_json::json!(value))).collect();
+        aria2_rpc::RpcBackend::execute(&backend, aria2_rpc::BackendRequest::AddUri { uris: vec![format!("http://127.0.0.1:1/{name}")], options, position: None })
+            .await
+            .expect("added");
+        gids.push(app.request_man.list_groups().iter().map(|group| group.recover().gid()).find(|gid| !gids.contains(gid)).expect("the new one"));
+    }
+    app.request_man.unpause_group(gids[0]).expect("started");
+    app.save_session_on_shutdown().await.expect("saved");
+
+    let again = App::new();
+    again.config.write().await.set_global_option("input-file", OptionValue::Str(session)).await.expect("session input");
+    assert_eq!(again.restore_session().await.expect("restored"), 2);
+    let paused = |gid: &aria2_core::request::request_group::GroupId| {
+        again.request_man.list_groups().iter().find(|group| group.recover().gid() == *gid).expect("restored").recover().status().is_paused()
+    };
+    assert_eq!((paused(&gids[0]), paused(&gids[1])), (false, true));
+}

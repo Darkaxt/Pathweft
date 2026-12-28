@@ -3,7 +3,8 @@
 
 use super::engine::merge_plan_options;
 use super::mirrors::{Mirror, Mirrors};
-use super::{Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error, unique};
+use super::replacement::SIZE;
+use super::{Asked, Job, Links, Source, Step, Work, new_id, now, options, path_key, plain_error};
 use crate::resolver::{Found, Kind, State, text};
 use crate::rpc_client::CallError;
 use base64::Engine;
@@ -25,6 +26,13 @@ pub struct Plan {
     pub files: std::collections::HashMap<usize, Vec<usize>>,
     /// "now", "next" or "paused" (DL-25, DL-26).
     pub start: String,
+    /// Of a program: a magnet waits for the choice of its files as soon as they are known.
+    pub choose: bool,
+    pub by_program: bool,
+    /// The settings its folders were checked with; the present ones when there are none.
+    pub settings: Option<crate::settings::Settings>,
+    /// Per link number, what a submission wants of the job it becomes in TorBox.
+    pub asked: std::collections::HashMap<usize, Asked>,
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +43,8 @@ pub struct Added {
     pub ids: Vec<(usize, String)>,
     /// Link number, message, and whether it may have been added all the same.
     pub errors: Vec<(usize, String, bool)>,
+    /// Of a program: the links whose file was in the list already, added by the owner.
+    pub joined: Vec<usize>,
 }
 
 /// One file to add: its links' numbers, the first of them, and the others as mirrors.
@@ -54,7 +64,7 @@ pub fn separate(links: &[(usize, Option<Found>)]) -> usize {
 
 impl Links {
     /// Where a link's file goes. An empty folder takes the download folder with its folders by type (DL-28).
-    fn place(&self, plan: &Plan, settings: &crate::settings::Settings, f: &Found) -> PathBuf {
+    pub(super) fn place(&self, plan: &Plan, settings: &crate::settings::Settings, f: &Found) -> PathBuf {
         let known = f.name.as_deref().map(text::safe_name);
         let mut dir = plan.dir.clone().unwrap_or_else(|| {
             crate::folders::resolve_dir(Path::new(&settings.dir), &settings.folders, known.as_deref(), matches!(f.kind, Kind::Magnet | Kind::Torrent(_)))
@@ -68,7 +78,7 @@ impl Links {
 
     /// DL-35: links that give the same file into the same folder are one download.
     fn files_of(&self, links: Vec<(usize, Option<Found>)>, plan: &Plan, out: &mut Added) -> Vec<One> {
-        let settings = self.settings();
+        let settings = plan.settings.clone().unwrap_or_else(|| self.settings());
         let mut met = text::SameFiles::default();
         let mut files: Vec<One> = Vec::new();
         for (number, found) in links {
@@ -76,6 +86,11 @@ impl Links {
                 out.errors.push((number, "This link is no longer in the list".into(), false));
                 continue;
             };
+            // A share whose files are not known, or a remark about one: there is nothing to download behind it.
+            if f.no_file && matches!(f.kind, Kind::Host(_)) {
+                out.errors.push((number, f.detail.unwrap_or_else(|| "There is no file behind this link".into()), false));
+                continue;
+            }
             // A sign-in typed into a link is written nowhere: a plain link goes to the engine alone, of the others the address is enough.
             if matches!(f.kind, Kind::Host(_) | Kind::TorBoxOnly) {
                 f.url = text::without_sign_in(&f.url);
@@ -109,15 +124,26 @@ impl Links {
             let through_torbox = plan.torbox && f.torbox || f.kind == Kind::TorBoxOnly;
             // DL-38: a file that is in the list already gets these addresses.
             let mirror = Mirror::of(&f).filter(|_| !through_torbox);
-            if let (Some(first), Some(name), None) = (&mirror, f.file_name(), &custom_out) {
+            // Of a page 0 says nothing, of a site that tells sizes exactly it is an empty file.
+            let size = f.size.filter(|size| *size > 0 || mirror.as_ref().is_some_and(Mirror::tells_size)).map(|size| (size, f.size_precision));
+            // Under a chosen name too: two downloads that write one file would damage it.
+            if let (Some(first), Some(name)) = (&mirror, f.file_name().map(|own| custom_out.clone().unwrap_or(own))) {
                 let all = std::iter::once(first.clone()).chain(others.iter().cloned()).collect();
-                if let Some(id) = self.join(&there, &path_key(&dir, &name), (f.size.unwrap_or(0), f.size_precision), all, None).await {
+                if let Some(id) = self.join(&there, &path_key(&dir, &name), size, all, None).await {
+                    if !plan.by_program {
+                        self.programs.share(&id);
+                    } else if !self.programs.knows(&id) {
+                        out.joined.extend(&numbers);
+                    }
                     out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
                     if id.starts_with("job-") { out.jobs.push(id) } else { out.gids.push(id) }
                     continue;
                 }
             }
-            let mut name = |wanted: &str| unique(&mut taken, &dir, wanted);
+            // To choose a name, an attachment without a byte has a size too. As a mirror it stays one of an unknown size: a site may only not say.
+            let measured = size.or_else(|| f.size.filter(|_| matches!(f.kind, Kind::Direct)).map(|size| (size, f.size_precision)));
+            let exact = measured.filter(|size| size.1.is_none()).map(|size| size.0.to_string());
+            let mut name = |wanted: &str| self.store().own_name(&there, &mut taken, &dir, wanted, measured);
             let selected_files = plan.files.get(&index).cloned().unwrap_or_default();
             let selected_paths: Vec<String> = selected_files
                 .iter()
@@ -137,8 +163,8 @@ impl Links {
                     }
                     Work::Torrent { path }
                 }
-                (Kind::Host(_) | Kind::TorBoxOnly, true) => Work::Link { link: f.url.clone() },
-                (Kind::Host(host), false) => Work::File { source: Source::Host { host: host.to_string(), page: f.url.clone() } },
+                (Kind::Host(_) | Kind::TorBoxOnly, true) => Work::Link { link: f.url.clone(), key: f.key.clone() },
+                (Kind::Host(host), false) => Work::File { source: Source::Host { host: host.to_string(), page: f.url.clone(), key: f.key.clone() } },
                 (Kind::Direct, false) if mirrors.several() => Work::File { source: Source::Direct { url: f.url.clone(), referer: f.referer.clone(), cookie: f.cookie.clone() } },
                 _ => {
                     let mut o = options(&dir, plan.plain);
@@ -151,13 +177,17 @@ impl Links {
                     }
                     let mut resolver_headers = Vec::new();
                     if matches!(f.kind, Kind::Direct) {
-                        if let Some(n) = known.as_deref().filter(|_| f.state == State::Online) {
+                        if let Some(exact) = &exact {
+                            o.insert(SIZE.into(), json!(exact));
+                        }
+                        if let Some(n) = custom_out.as_deref().or(known.as_deref().filter(|_| f.state == State::Online)) {
                             o.insert("out".into(), json!(name(n)));
                         }
                         resolver_headers.extend(f.referer.as_ref().map(|r| format!("Referer: {r}")));
                         resolver_headers.extend(f.cookie.as_ref().map(|c| format!("Cookie: {c}")));
                     }
-                    merge_plan_options(&mut o, &plan.options, resolver_headers, single_link);
+                    // The name is settled above; a torrent's or list's own is the engine's matter.
+                    merge_plan_options(&mut o, &plan.options, resolver_headers, single_link && !matches!(f.kind, Kind::Direct));
                     let added = match &f.kind {
                         Kind::Torrent(b) | Kind::Metalink(b) => self.rpc.add_file(matches!(f.kind, Kind::Metalink(_)), base64::engine::general_purpose::STANDARD.encode(b), &o).await,
                         _ => self.rpc.add_uri(&[f.url.clone()], &o).await,
@@ -181,15 +211,25 @@ impl Links {
             let unnamed = custom_out.is_none() && (known.is_none() || f.state != State::Online);
             let shown = custom_out.clone().or(known).unwrap_or_else(|| "download".into());
             let shown = if matches!(work, Work::File { .. }) { name(&shown) } else { shown };
-            let job_opts: Map<String, Value> = plan
+            let mut job_opts: Map<String, Value> = plan
                 .options
                 .iter()
                 .filter(|(k, _)| !k.ends_with("-passwd") && *k != "out")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            // Any other size is the job's own.
+            if exact.as_deref() == Some("0") {
+                job_opts.insert(SIZE.into(), json!("0"));
+            }
+            // The check was told when to ask again: so long this one waits too.
+            let (after, note) = match (&work, f.again_at) {
+                (Work::File { source: Source::Host { .. } }, Some(at)) => (at, f.detail.clone().unwrap_or_default()),
+                _ => (0, String::new()),
+            };
+            let asked = plan.asked.get(&index).filter(|_| !matches!(work, Work::File { .. })).cloned();
             let id = new_id();
             out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
-            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, password: f.password.clone() });
+            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, asked, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).

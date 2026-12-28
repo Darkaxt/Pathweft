@@ -77,7 +77,7 @@ pub struct RequestGroupMan {
     max_concurrent: AtomicU32,
 
     /// Next GID for auto-generated group IDs.
-    next_gid: AtomicU64,
+    pub(crate) next_gid: AtomicU64,
 
     /// Process-unique identity used to scope events from this manager.
     event_scope_id: u64,

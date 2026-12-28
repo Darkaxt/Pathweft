@@ -271,8 +271,18 @@ pub struct SERVICE_FAILURE_ACTIONSW {
     pub lpsaActions: *mut SC_ACTION,
 }
 
+/// Gives the free memory the process's heaps hold on to back to Windows.
+pub fn release_free_memory() {
+    const HEAP_OPTIMIZE_RESOURCES: i32 = 3;
+    // HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags.
+    let info = [1u32, 0];
+    // SAFETY: the structure is two u32 and outlives the call; a null heap means all.
+    unsafe { HeapSetInformation(std::ptr::null_mut(), HEAP_OPTIMIZE_RESOURCES, info.as_ptr().cast(), std::mem::size_of_val(&info)) };
+}
+
 #[link(name = "kernel32")]
 extern "system" {
+    fn HeapSetInformation(heap: HANDLE, class: i32, info: *const c_void, len: usize) -> BOOL;
     pub fn CreateFileW(name: *const u16, access: u32, share: u32, sa: *const SECURITY_ATTRIBUTES, disposition: u32, flags: u32, template: HANDLE) -> HANDLE;
     pub fn CloseHandle(h: HANDLE) -> BOOL;
     pub fn ReadFile(h: HANDLE, buf: *mut u8, len: u32, read: *mut u32, ov: *mut OVERLAPPED) -> BOOL;
@@ -304,7 +314,9 @@ extern "system" {
     pub fn ResetEvent(h: HANDLE) -> BOOL;
     pub fn WaitForSingleObject(h: HANDLE, ms: u32) -> u32;
     pub fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
-    pub fn GetLocalTime(st: *mut SYSTEMTIME);
+    /// `info`: a TIME_ZONE_INFORMATION.
+    pub fn GetDynamicTimeZoneInformation(zone: *mut [u32; 108]) -> u32;
+    pub fn GetTimeZoneInformationForYear(year: u16, zone: *const [u32; 108], rules: *mut [u32; 43]) -> BOOL;
     pub fn TzSpecificLocalTimeToSystemTime(tz: *const c_void, local: *const SYSTEMTIME, utc: *mut SYSTEMTIME) -> BOOL;
     pub fn SystemTimeToFileTime(st: *const SYSTEMTIME, ft: *mut FILETIME) -> BOOL;
     pub fn GetOverlappedResult(h: HANDLE, ov: *mut OVERLAPPED, transferred: *mut u32, wait: BOOL) -> BOOL;
@@ -330,6 +342,7 @@ pub const ERROR_NOTIFY_ENUM_DIR: u32 = 1022;
 
 #[link(name = "advapi32")]
 extern "system" {
+    pub fn EnumDynamicTimeZoneInformation(index: u32, zone: *mut [u32; 108]) -> u32;
     pub fn OpenProcessToken(process: HANDLE, access: u32, token: *mut HANDLE) -> BOOL;
     pub fn OpenThreadToken(thread: HANDLE, access: u32, open_as_self: BOOL, token: *mut HANDLE) -> BOOL;
     pub fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut LUID) -> BOOL;

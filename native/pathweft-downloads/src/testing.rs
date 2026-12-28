@@ -23,6 +23,8 @@ pub struct Overrides {
     pub click_n_load: u16,
     /// Seconds before a busy site is asked again (DL-46).
     pub busy_wait: Option<u64>,
+    /// A file with the names that count as having an address, one in a line (DL-32).
+    pub names: Option<std::path::PathBuf>,
 }
 
 impl Overrides {
@@ -46,6 +48,7 @@ fn read(text: Option<&str>) -> Overrides {
         routes: HashMap::new(),
         click_n_load: CLICK_N_LOAD_PORT,
         busy_wait: None,
+        names: None,
     };
     let Some(v) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return normal };
     let port = |v: &Value| v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
@@ -89,6 +92,7 @@ fn read(text: Option<&str>) -> Overrides {
         routes,
         click_n_load,
         busy_wait: valid_torbox_test.and_then(|_| v["busywait"].as_u64()),
+        names: valid_torbox_test.and_then(|_| v["names"].as_str()).map(Into::into),
     }
 }
 
@@ -106,11 +110,12 @@ mod tests {
         let real = read(Some(r#"{"credential":"Pathweft/TorBox/ApiKey/v1","routes":{"api.torbox.app":1234}}"#));
         assert!(real.routes.is_empty() && real.credential == TORBOX_CREDENTIAL);
 
-        let test = read(Some(r#"{"credential":"Pathweft/TorBox/Test/x","secrets":"Pathweft/Downloads/Test/run1/","routes":{"api.torbox.app":1234,"bad.example":"http://evil"},"clicknload":4321}"#));
+        let test = read(Some(r#"{"credential":"Pathweft/TorBox/Test/x","secrets":"Pathweft/Downloads/Test/run1/","routes":{"api.torbox.app":1234,"bad.example":"http://evil"},"clicknload":4321,"names":"D:/x"}"#));
         assert_eq!(test.routes.get("api.torbox.app").map(String::as_str), Some("http://127.0.0.1:1234"));
         assert_eq!(test.proxy_credential().as_deref(), Some("Pathweft/Downloads/Test/run1/Proxy/v1"));
         assert_eq!(test.site_credential("a.test").as_deref(), Some("Pathweft/Downloads/Test/run1/Site/a.test/v1"));
-        assert_eq!((test.routes.len(), test.click_n_load), (1, 4321));
+        assert_eq!((test.routes.len(), test.click_n_load, test.names.is_some()), (1, 4321, true));
+        assert!(read(Some(r#"{"names":"D:/x"}"#)).names.is_none());
     }
 
     #[test]

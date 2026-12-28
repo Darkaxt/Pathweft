@@ -15,6 +15,17 @@ use std::path::Path;
 
 use super::{MetalinkGroupExpansion, MetalinkToRequestGroup};
 
+/// Pathweft PROG-15: the options of one download of the list; its mark names the files it holds, as `select-file` numbers them.
+fn marked(options: &DownloadOptions, numbers: &[usize]) -> DownloadOptions {
+    let mut options = options.clone();
+    if let Some(mark) = &mut options.pathweft_mark {
+        let numbers: Vec<String> = numbers.iter().map(usize::to_string).collect();
+        mark.push('/');
+        mark.push_str(&numbers.join(","));
+    }
+    options
+}
+
 impl MetalinkToRequestGroup {
     #[cfg(all(feature = "metalink", feature = "bittorrent"))]
     fn torrent_file_mappings(
@@ -72,13 +83,20 @@ impl MetalinkToRequestGroup {
         #[cfg(feature = "bittorrent")]
         let mut torrent_files = Vec::new();
 
+        let queried = self.query_files(&doc, options);
+        let number = |index| {
+            queried
+                .iter()
+                .position(|(i, _)| *i == index)
+                .map_or(0, |at| at + 1)
+        };
         for (index, file) in self.prepare_files(&doc, options)? {
             #[cfg(feature = "bittorrent")]
             if file.has_torrent_metaurl() {
-                torrent_files.push(file);
+                torrent_files.push((number(index), file));
                 continue;
             }
-            resource_files.push((index, file));
+            resource_files.push((index, number(index), file));
         }
 
         let resource_groups =
@@ -98,11 +116,11 @@ impl MetalinkToRequestGroup {
         metalink_data: &[u8],
         options: &DownloadOptions,
         base_uri: Option<&str>,
-        prepared: Vec<(usize, MetalinkFile)>,
+        prepared: Vec<(usize, usize, MetalinkFile)>,
         gids: &mut impl Iterator<Item = crate::request::request_group::GroupId>,
     ) -> Result<Vec<Arc<RwLock<crate::request::request_group::RequestGroup>>>> {
         let mut groups = Vec::new();
-        for (index, file) in prepared {
+        for (index, number, file) in prepared {
             let file = Arc::new(file);
             let urls: Vec<String> = file
                 .get_sorted_urls()
@@ -119,7 +137,11 @@ impl MetalinkToRequestGroup {
                 ))
             })?;
             let group = Arc::new(RwLock::new(
-                crate::request::request_group::RequestGroup::new(gid, urls, options.clone()),
+                crate::request::request_group::RequestGroup::new(
+                    gid,
+                    urls,
+                    marked(options, &[number]),
+                ),
             ));
             group.recover().set_parsed_metalink_file(Arc::clone(&file));
             group
@@ -127,6 +149,11 @@ impl MetalinkToRequestGroup {
                 .set_metalink_source(metalink_data.to_vec(), index);
             group.recover().set_metalink_base_uri(base_uri);
             group.recover().set_output_name(file.name.clone());
+            // Pathweft PROG-15.
+            *group.recover().metalink_checksum.recover_mut() = file
+                .strongest_hash()
+                .filter(|hash| hash.is_valid())
+                .map(|hash| format!("{}={}", hash.algo.as_standard_name(), hash.value));
             if self.pause_requested {
                 group.recover().request_pause();
             }
@@ -140,12 +167,14 @@ impl MetalinkToRequestGroup {
     fn create_torrent_graphs(
         &self,
         options: &DownloadOptions,
-        source_files: Vec<MetalinkFile>,
+        source_files: Vec<(usize, MetalinkFile)>,
         gids: &mut impl Iterator<Item = crate::request::request_group::GroupId>,
     ) -> Result<Vec<MetalinkRequestGraph>> {
         if source_files.is_empty() {
             return Ok(Vec::new());
         }
+        let (numbers, source_files): (Vec<usize>, Vec<MetalinkFile>) =
+            source_files.into_iter().unzip();
         let groups = group_torrent_files_by_metaurl(&source_files);
         groups
             .into_iter()
@@ -169,10 +198,11 @@ impl MetalinkToRequestGroup {
                     ))
                 })?;
                 let file_mappings = Self::torrent_file_mappings(&source_files, &indices, options);
+                let held: Vec<usize> = indices.iter().map(|&index| numbers[index]).collect();
                 let graph = MetalinkRequestGraph::new_memory_with_fallback_and_mappings(
                     &metadata_uri,
                     &first.name,
-                    options,
+                    &marked(options, &held),
                     metadata_gid,
                     payload_gid,
                     fallback_uris,

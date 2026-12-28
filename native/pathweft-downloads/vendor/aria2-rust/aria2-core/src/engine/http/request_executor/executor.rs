@@ -10,6 +10,7 @@ use crate::engine::http::segment_downloader::{
 };
 use crate::http::auth::AuthConfigFactory;
 use crate::http::{AuthResolveOptions, HttpRequestPolicy};
+use crate::request::request_group::ServerUses;
 
 use super::admission::{ExecutorState, RunningTask};
 use super::{HttpConnectionCounts, HttpSegmentRequest, HttpSegmentRequestResult};
@@ -28,6 +29,7 @@ pub struct HttpSegmentRequestExecutor {
     pub(super) auth_options: AuthResolveOptions,
     pub(super) auth_factory: Arc<std::sync::Mutex<AuthConfigFactory>>,
     pub(super) origin_sensitive_headers_allowed: bool,
+    pub(super) encrypted: bool,
     pub(super) state: Arc<ExecutorState>,
     pub(super) total_limit: usize,
     pub(super) tasks: Vec<RunningTask>,
@@ -36,6 +38,8 @@ pub struct HttpSegmentRequestExecutor {
     /// Original stable URL for each authority, used only to refresh an
     /// authorization failure from a redirect target.
     pub(super) refresh_by_authority: HashMap<String, String>,
+    /// Where each running request notes its address (Pathweft PROG-20).
+    pub(super) servers: Arc<ServerUses>,
 }
 
 impl HttpSegmentRequestExecutor {
@@ -66,6 +70,14 @@ impl HttpSegmentRequestExecutor {
 
     pub fn set_origin_sensitive_headers_allowed(&mut self, allowed: bool) {
         self.origin_sensitive_headers_allowed = allowed;
+    }
+
+    pub(crate) fn set_encrypted(&mut self, encrypted: bool) {
+        self.encrypted = encrypted;
+    }
+
+    pub(crate) fn set_server_uses(&mut self, servers: Arc<ServerUses>) {
+        self.servers = servers;
     }
 
     pub(crate) fn set_shared_auth_factory(
@@ -119,12 +131,14 @@ impl HttpSegmentRequestExecutor {
             auth_options,
             auth_factory: Arc::new(std::sync::Mutex::new(auth_factory)),
             origin_sensitive_headers_allowed: true,
+            encrypted: false,
             state,
             total_limit,
             tasks: Vec::new(),
             next_task_id: 1,
             write_budget: WriteBudget::new(WRITE_QUEUE_BUDGET_BYTES),
             refresh_by_authority: HashMap::new(),
+            servers: Arc::default(),
         }
     }
 
@@ -170,6 +184,7 @@ impl HttpSegmentRequestExecutor {
         let auth_options = self.auth_options.clone();
         let auth_factory = Arc::clone(&self.auth_factory);
         let origin_sensitive_headers_allowed = self.origin_sensitive_headers_allowed;
+        let encrypted = self.encrypted;
         let result_tx = self.result_tx.clone();
         let authority_key = request.authority_key.clone();
         let write_budget = self.write_budget.clone();
@@ -177,16 +192,24 @@ impl HttpSegmentRequestExecutor {
             .refresh_by_authority
             .get(&request.authority_key)
             .cloned();
+        let progress = Arc::clone(&request.progress);
+        let server_use = self.servers.begin(
+            refresh_url.as_deref().unwrap_or(&request.url),
+            &request.url,
+            Some(Box::new(move || progress.recent_throughput_bps())),
+        );
         let task_id = self.next_task_id;
         self.next_task_id = self.next_task_id.wrapping_add(1).max(1);
 
         let handle = tokio::spawn(async move {
+            let _server_use = server_use;
             let mut used_client_index = client_index;
             let make_downloader = |client: &reqwest::Client| {
                 HttpSegmentDownloader::new_with_policy(client, request_policy.clone())
                     .with_cookie_helper(cookie_helper.clone())
                     .with_shared_auth_options(auth_options.clone(), Arc::clone(&auth_factory))
                     .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed)
+                    .with_encrypted(encrypted)
             };
             let mut downloader = make_downloader(&client);
             // One successful one-byte Range response establishes this

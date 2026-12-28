@@ -51,7 +51,7 @@ internal sealed class DownloadUnpack
         if (dispatcher != null)
         {
             timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(15) };
-            timer.Tick += (_, _) => _ = CheckOnceAsync();
+            timer.Tick += (_, _) => { _ = TellNotesAsync(); _ = CheckOnceAsync(); };
         }
     }
 
@@ -185,6 +185,14 @@ internal sealed class DownloadUnpack
         return (fullPath, 1, true);
     }
 
+    /// The service hands them on, to this page and to programs that ask. It forgets them a minute after the last word, when no window runs.
+    async Task TellNotesAsync()
+    {
+        if (!client.Enabled) return;
+        try { await client.TellUnpackNotesAsync(new Dictionary<string, string>(Notes, StringComparer.Ordinal)); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { } // told again with the next look
+    }
+
     internal async Task CheckOnceAsync(CancellationToken cancel = default)
     {
         if (!await gate.WaitAsync(0, cancel)) return;
@@ -252,10 +260,12 @@ internal sealed class DownloadUnpack
                 if (missing)
                 {
                     foreach (var m in members) Notes[m.Item.Gid] = "Parts missing";
+                    _ = TellNotesAsync();
                     continue;
                 }
 
                 foreach (var m in members) Notes[m.Item.Gid] = "Unpacking";
+                _ = TellNotesAsync();
                 bool isTorrent = members.Any(m => m.Item.IsTorrent);
                 bool succeeded = false;
                 string outcomeNote;
@@ -273,6 +283,7 @@ internal sealed class DownloadUnpack
                     Notes[m.Item.Gid] = outcomeNote;
                     state.Gids.Add(m.Item.Gid);
                 }
+                _ = TellNotesAsync();
                 WriteState(state); // at once: a crash in the next archive must not unpack this one again
 
                 if (succeeded && settings.Unpack.Recycle && !isTorrent)

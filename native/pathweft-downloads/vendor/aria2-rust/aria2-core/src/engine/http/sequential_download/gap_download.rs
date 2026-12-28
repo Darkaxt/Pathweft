@@ -43,6 +43,8 @@ impl SequentialDownloader {
     ) -> GapDownloadResult {
         let connection_guard = ActiveConnectionGuard::new(std::sync::Arc::clone(&self.group));
         connection_guard.set(1);
+        let server_uses = self.group.recover().server_uses();
+        let _server_use = server_uses.begin(uri, uri, None);
         let gaps = Self::find_all_gaps(completed_ranges, total_length);
         tracing::info!(
             "Starting sequential download with gaps: uri={}, total={}, gaps={:?}",
@@ -66,13 +68,23 @@ impl SequentialDownloader {
         let mut completed_bytes = already_there;
         self.progress_updater.reset(completed_bytes);
 
+        let cipher = match crate::util::pathweft_crypt::of(&self.group) {
+            Ok(cipher) => cipher,
+            Err(error) => {
+                return GapDownloadResult {
+                    completed_gaps: Vec::new(),
+                    error: Some(error),
+                };
+            }
+        };
         let disk_cache = self.group.recover().options().disk_cache_size_bytes();
         let mut writer = CachedDiskWriter::new_with_mmap_bytes(
             &self.output_path,
             Some(total_length),
             disk_cache,
             false,
-        );
+        )
+        .with_cipher(cipher);
         // The split attempt this falls back from left its checkpoint. Record
         // filled gaps in it, so a retry or the next run keeps them.
         let ctrl_path = ControlFile::control_path_for(&self.output_path);
@@ -135,6 +147,7 @@ impl SequentialDownloader {
 
             let status = response.status();
             if status.as_u16() != 206 {
+                crate::util::pathweft_crypt::note_limit(&response, self.group.recover().options().pathweft_encrypted);
                 tracing::warn!(
                     "Gap download failed with HTTP status {} ({}), cleaning up partial data",
                     status,
@@ -512,8 +525,7 @@ impl SequentialDownloader {
             }
             return;
         }
-        let zero_data = vec![0u8; bytes_written as usize];
-        if let Err(error) = writer.write_at(gap_start, &zero_data).await {
+        if let Err(error) = writer.clear_at(gap_start, bytes_written as usize).await {
             tracing::warn!(
                 "Failed to cleanup partial gap at {} ({} bytes): {}",
                 gap_start,

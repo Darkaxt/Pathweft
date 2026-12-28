@@ -139,7 +139,7 @@ pub(crate) fn parse_change_uri(req: &mut JsonRpcRequest) -> Result<BackendReques
 pub(crate) fn parse_change_position(
     req: &mut JsonRpcRequest,
 ) -> Result<BackendRequest, JsonRpcError> {
-    let gid = req.take_param(0)?;
+    let given: serde_json::Value = req.take_param(0)?;
     let position = req.take_param(1)?;
     let mode = match req.take_param::<String>(2)?.as_str() {
         "POS_SET" => PositionMode::SetFromStart,
@@ -147,8 +147,17 @@ pub(crate) fn parse_change_position(
         "POS_END" => PositionMode::SetFromEnd,
         _ => return Err(JsonRpcError::RpcExecution("Illegal argument.".into())),
     };
+    let wrong = |_| JsonRpcError::InvalidParams("gid must be a string or a list of strings".into());
+    // Pathweft: a list of ids moves as one.
+    if given.is_array() {
+        return Ok(BackendRequest::MoveTogether {
+            gids: serde_json::from_value(given).map_err(wrong)?,
+            position,
+            mode,
+        });
+    }
     Ok(BackendRequest::ChangePosition {
-        gid,
+        gid: serde_json::from_value(given).map_err(wrong)?,
         position,
         mode,
     })

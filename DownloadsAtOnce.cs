@@ -27,6 +27,7 @@ internal sealed class DownloadsAtOnce : StackPanel
     {
         (this.read, this.save) = (read, save);
         Orientation = Orientation.Horizontal;
+        mode.Sets("max_concurrent", "concurrent_below_kbps");
         mode.Items.Add("By number");
         mode.Items.Add("By speed");
         foreach (var (box, name) in new[] { (mode, Label), (value, Label + ", how many or until which speed") })
@@ -90,6 +91,7 @@ internal sealed class DownloadsAtOnce : StackPanel
             var choices = bySpeed
                 ? [.. Speeds.Append(below).Distinct().Order().Select(k => (k, Until(k))), (Other, "Other…")]
                 : Enumerable.Range(1, 16).Select(n => (n, n.ToString(CultureInfo.InvariantCulture))).ToArray();
+            value.Sets(bySpeed ? "concurrent_below_kbps" : "max_concurrent");
             value.Items.Clear();
             foreach (var (key, text) in choices) value.Items.Add(new KeyValuePair<int, string>(key, text));
             value.SelectedIndex = Array.FindIndex(choices, c => c.Item1 == (bySpeed ? below : number));

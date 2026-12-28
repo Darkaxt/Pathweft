@@ -3,7 +3,6 @@
 //! compute-time, wall-time and request limits.
 
 use crate::resolver::hosts::{CaptchaSpec, Direct, DirectHooks, HostFile, Listing, Refusal};
-use crate::resolver::text;
 use crate::resolver::web::{Body, Req, Resp, Web};
 use regex::Regex;
 use async_trait::async_trait;
@@ -286,7 +285,7 @@ pub fn parse_forms_json(html: &str) -> Json {
 /// Contract helper: `pw.size(text)`. Reuses `resolver::text::parse_size`.
 #[cfg(test)]
 pub fn parse_size(s: &str) -> Option<u64> {
-    text::parse_size(s)
+    crate::resolver::text::parse_size(s)
 }
 
 /// Inspect a script's `host({...})` metadata synchronously without network access.
@@ -947,6 +946,7 @@ pub fn parse_listing(v: Json) -> Result<Listing, Refusal> {
                     .filter_map(|s| s.as_str().map(str::to_string))
                     .collect(),
                 gone: o.get("gone").and_then(Json::as_bool).unwrap_or(false),
+                key: None,
             })
         })
         .collect();
@@ -967,7 +967,7 @@ pub fn parse_listing(v: Json) -> Result<Listing, Refusal> {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_string))
         .collect();
-    Ok(Listing { package, files, folders, links })
+    Ok(Listing { package, files, folders, links, ..Default::default() })
 }
 
 /// Convert the JSON returned by `direct(url, password)` into a `Direct`.
@@ -988,5 +988,5 @@ pub fn parse_direct(v: Json) -> Result<Direct, Refusal> {
         .collect();
     let connections = obj.get("connections").and_then(Json::as_u64).map(|n| n.min(255) as u8);
     let name = obj.get("name").and_then(Json::as_str).map(str::to_string);
-    Ok(Direct { url, headers, connections, name })
+    Ok(Direct { url, headers, connections, name, size: None })
 }

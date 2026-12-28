@@ -242,7 +242,7 @@ fn connection(svc: &Arc<Service>, mut stream: PipeStream, waiting: Option<&Waiti
 /// A query that also looks inside archives (IDX-24).
 fn query_archives(svc: &Arc<Service>, refs: &[query::StoreRef], q: &QueryRequest, access: &mut CallerAccess) -> Result<query::QueryResult, String> {
     let store = archives(svc)?;
-    let mem = store.mem();
+    let mem = store.searchable()?;
     let lookup = svc.content.as_ref().map(|c| c as &dyn query::Content);
     let view = with_access(access, |access| Ok(mem.view(refs, access, store)))?;
     with_access(access, |access| query::query_with(refs, q, access, lookup, Some(&view)))

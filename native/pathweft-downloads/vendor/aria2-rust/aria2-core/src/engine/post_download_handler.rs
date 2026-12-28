@@ -227,7 +227,9 @@ pub fn build_handler_chain(options: &DownloadOptions) -> Vec<Box<dyn PostDownloa
     {
         #[cfg(feature = "bittorrent")]
         handlers.push(Box::new(
-            super::bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler::new(),
+            super::bittorrent::torrent::post_download_handler::BtTorrentPostDownloadHandler::new()
+                // Pathweft DL-24.
+                .with_pause_requested(options.pause_metadata),
         ));
     }
 
@@ -241,7 +243,8 @@ pub fn build_handler_chain(options: &DownloadOptions) -> Vec<Box<dyn PostDownloa
     {
         #[cfg(feature = "metalink")]
         handlers.push(Box::new(
-            super::metalink::post_download_handler::MetalinkPostDownloadHandler::new(),
+            super::metalink::post_download_handler::MetalinkPostDownloadHandler::new()
+                .with_pause_requested(options.pause_metadata),
         ));
     }
 

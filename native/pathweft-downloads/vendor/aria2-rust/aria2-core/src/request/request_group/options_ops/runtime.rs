@@ -64,8 +64,8 @@ impl super::super::RequestGroup {
     pub(crate) fn classify_runtime_options(
         &self,
         changes: HashMap<String, serde_json::Value>,
+        is_running: bool,
     ) -> Result<RuntimeOptionChanges, String> {
-        let is_running = self.status().is_running();
         let mut classified = RuntimeOptionChanges::default();
         for (key, value) in changes {
             match crate::config::is_option_changeable(&key, is_running) {

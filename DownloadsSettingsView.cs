@@ -11,7 +11,8 @@ namespace FileExplorer;
 // DL-18..DL-21, DL-27..DL-29: Settings, Internet, Downloads page.
 internal sealed partial class DownloadsSettingsView : StackPanel
 {
-    readonly SettingsWindow window;
+    readonly Window window;
+    readonly Func<DownloadsClient> services;
     bool building;
     string problem;
     EngineOption[] engineCatalogue = [];
@@ -36,34 +37,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         "user-agent", "all-proxy", "no-proxy",
     };
 
-    static readonly (string Text, int Value)[] SpeedLimitChoices =
-    [
-        ("No limit", 0), ("256 KB/s", 256), ("512 KB/s", 512), ("1 MB/s", 1024),
-        ("2 MB/s", 2048), ("5 MB/s", 5120), ("10 MB/s", 10240), ("25 MB/s", 25600),
-        ("50 MB/s", 51200), ("100 MB/s", 102400),
-    ];
-
-    static readonly (string Text, string Value)[] SmallestPartChoices =
-    [
-        ("1 MB", "1M"), ("5 MB", "5M"), ("10 MB", "10M"), ("20 MB", "20M"), ("50 MB", "50M"),
-    ];
-
-    static readonly (string Text, string Value)[] SeedingChoices =
-    [
-        ("Don't seed", "none"), ("Until a limit", "until"), ("Always", "always"),
-    ];
-
-    static readonly (string Text, string Value)[] ExistsChoices =
-    [
-        ("New name", "false"), ("Overwrite", "true"),
-    ];
-
-    static readonly (string Text, string Value)[] EncryptionChoices =
-    [
-        ("Allowed", "allowed"), ("Required", "required"), ("Full encryption", "full"),
-    ];
-
-    DownloadsClient Client => window.ServicesDownloads;
+    DownloadsClient Client => services();
     bool HasCatalogue => engineCatalogue.Length > 0;
     string EngineDefault(string name) => engineByName.TryGetValue(name, out var o) ? (o.Default ?? "") : "";
 
@@ -72,28 +46,28 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     readonly ItemsControl stateChips;
     readonly StackPanel optionsPanel;
 
-    internal DownloadsSettingsView(SettingsWindow window)
+    internal DownloadsSettingsView(Window window, Func<DownloadsClient> services)
     {
-        this.window = window;
+        (this.window, this.services) = (window, services);
         statePollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         statePollTimer.Tick += async (_, _) => { statePollTimer.Stop(); await RefreshStateAsync(); };
         Unloaded += (_, _) => statePollTimer.Stop();
 
         var header = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
         refreshButton = new Button { Content = "Refresh", Margin = new Thickness(6, 0, 0, 0) };
-        refreshButton.SetResourceReference(StyleProperty, "Tab");
+        refreshButton.Does("settings").SetResourceReference(StyleProperty, "Tab");
         refreshButton.Click += async (_, _) => await RefreshAsync();
         DockPanel.SetDock(refreshButton, Dock.Right);
         header.Children.Add(refreshButton);
 
         restartButton = new Button { Content = "Restart", Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
-        restartButton.SetResourceReference(StyleProperty, "Tab");
+        restartButton.Does("settings.do=restart").SetResourceReference(StyleProperty, "Tab");
         restartButton.ToolTip = "Restart the downloads service so changes that need a restart take effect";
         restartButton.Click += Restart_Click;
         DockPanel.SetDock(restartButton, Dock.Right);
         header.Children.Add(restartButton);
 
-        enableBox = new CheckBox { Content = "Downloads service", VerticalAlignment = VerticalAlignment.Center };
+        enableBox = new CheckBox { Content = "Downloads service", VerticalAlignment = VerticalAlignment.Center }.Sets("enabled");
         AutomationProperties.SetName(enableBox, "Enable Downloads service");
         enableBox.Click += Enable_Click;
         header.Children.Add(enableBox);
@@ -269,53 +243,21 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     {
         if (building) return false;
         if (errorTarget != null) { errorTarget.Text = ""; errorTarget.Visibility = Visibility.Collapsed; }
-        var current = Client.ReadSettings().Engine;
-        var toCheck = new Dictionary<string, string>(StringComparer.Ordinal);
-        bool anyChange = false;
-        foreach (var (name, raw) in changes)
+        Dictionary<string, string> real;
+        try
         {
-            string val = raw?.Trim() ?? "";
-            string def = EngineDefault(name);
-            string existing = current.TryGetValue(name, out var e) ? e : def;
-            if (string.Equals(val, existing, StringComparison.Ordinal)) continue;
-            anyChange = true;
-            if (!string.Equals(val, def, StringComparison.Ordinal) && val.Length > 0)
-                toCheck[name] = val;
+            (real, var errors) = await DownloadsRules.CheckEngineAsync(Client, changes, EngineDefault);
+            if (errors.Count > 0) return Refuse(string.Join("; ", errors.Values.Where(v => !string.IsNullOrEmpty(v))));
         }
-        if (!anyChange) return true;
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return Refuse("Could not check option with the service: " + ex.Message); }
+        return real.Count == 0 || MutateSettings(s => DownloadsRules.WriteEngine(s, real, EngineDefault));
 
-        if (toCheck.Count > 0)
+        bool Refuse(string message)
         {
-            try
-            {
-                var errs = await Client.CheckOptionsAsync(toCheck, "engine");
-                if (errs.Count > 0)
-                {
-                    string msg = string.Join("; ", errs.Values.Where(v => !string.IsNullOrEmpty(v)));
-                    if (errorTarget != null) { errorTarget.Text = msg; errorTarget.Visibility = Visibility.Visible; }
-                    else { problem = msg; _ = RefreshStateAsync(); }
-                    return false;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException)
-            {
-                string msg = "Could not check option with the service: " + ex.Message;
-                if (errorTarget != null) { errorTarget.Text = msg; errorTarget.Visibility = Visibility.Visible; }
-                else { problem = msg; _ = RefreshStateAsync(); }
-                return false;
-            }
+            if (errorTarget != null) { errorTarget.Text = message; errorTarget.Visibility = Visibility.Visible; }
+            else { problem = message; _ = RefreshStateAsync(); }
+            return false;
         }
-
-        return MutateSettings(s =>
-        {
-            foreach (var (name, raw) in changes)
-            {
-                string val = raw?.Trim() ?? "";
-                string def = EngineDefault(name);
-                if (val.Length == 0 || string.Equals(val, def, StringComparison.Ordinal)) s.Engine.Remove(name);
-                else s.Engine[name] = val;
-            }
-        });
     }
 
     Brush Tone(string key) => TryFindResource(key) as Brush;
@@ -388,7 +330,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         var combo = new ComboBox { DisplayMemberPath = "Value" };
         combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(combo, label);
-        foreach (var (text, value) in SpeedLimitChoices) combo.Items.Add(new KeyValuePair<int, string>(value, text));
+        foreach (var (text, value) in DownloadsRules.SpeedLimits) combo.Items.Add(new KeyValuePair<int, string>(value, text));
         combo.Items.Add(new KeyValuePair<int, string>(-1, "Other…"));
         combo.SelectionChanged += (_, _) =>
         {
@@ -458,6 +400,8 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         combo.SelectedItem is KeyValuePair<T, string> kv ? kv.Key : fallback;
 
 #if DEBUG
+    internal static Action<Window> SignInShownForVerification;
+    internal void AskSignInForVerification() => AddSiteSignIn();
     internal CheckBox EnableBoxForVerification => enableBox;
     internal StackPanel OptionsPanelForVerification => optionsPanel;
     internal Button RestartButtonForVerification => restartButton;

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -113,7 +114,6 @@ internal sealed partial class PerformancePanel
     };
     readonly Button[] detailsTabButtons = new Button[7];
     readonly UIElement[] detailsTabViews = new UIElement[7];
-    readonly Dictionary<string, List<(DateTimeOffset Time, double? Speed)>> downloadSpeedHistory = new(StringComparer.Ordinal);
 
     // Overview controls and collapsible rows
     readonly TextBlock ovState = new(), ovError = new() { TextWrapping = TextWrapping.Wrap }, ovFolder = new() { TextWrapping = TextWrapping.Wrap };
@@ -154,7 +154,7 @@ internal sealed partial class PerformancePanel
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         var closeBtn = new Button { Content = "×", Width = 28, Height = 26, Padding = new Thickness(0), ToolTip = "Close details" };
-        closeBtn.SetResourceReference(StyleProperty, "Ghost");
+        closeBtn.Does("window:details_pane").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(closeBtn, "Close details");
         closeBtn.Click += (_, _) => { downloadsDetailsOpen = false; UpdateDetailsVisibility(); };
         DockPanel.SetDock(closeBtn, Dock.Right);
@@ -162,10 +162,11 @@ internal sealed partial class PerformancePanel
 
         string[] labels = ["Overview", "Files", "Mirrors", "Peers", "Trackers", "Servers", "Options"];
         string[] glyphs = ["\uE946", "\uE8B7", "\uE71B", "\uE716", "\uE774", "\uE968", "\uE713"];
+        string[] does = ["details=pieces details=connections details=speeds", "details=file_list", "details=mirror_states", "details=peers", "details=trackers", "details=servers", "details=options"];
         for (int i = 0; i < labels.Length; i++)
         {
             int idx = i;
-            var btn = new Button();
+            var btn = new Button().Does(does[i]);
             NetworkSegment(btn, glyphs[i], labels[i], labels[i]);
             btn.Click += (_, _) => SelectDetailsTab((DetailsTab)idx);
             detailsTabButtons[i] = btn;
@@ -192,7 +193,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(contentHost, 1);
         root.Children.Add(contentHost);
 
-        downloadsDetailsPane.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
+        downloadsDetailsPane.Does("details").SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
         downloadsDetailsPane.Child = root;
         Grid.SetRow(downloadsDetailsPane, 5);
         downloadsPage.Children.Add(downloadsDetailsPane);
@@ -364,17 +365,6 @@ internal sealed partial class PerformancePanel
         _ = RefreshDownloadDetailsAsync();
     }
 
-    void RecordSpeedSample(string gid, DateTimeOffset now, long speed)
-    {
-        if (!downloadSpeedHistory.TryGetValue(gid, out var list))
-            downloadSpeedHistory[gid] = list = new List<(DateTimeOffset, double?)>(64);
-        list.Add((now, speed));
-        var cutoff = now - TimeSpan.FromMinutes(5);
-        int drop = 0;
-        while (drop < list.Count && list[drop].Time < cutoff) drop++;
-        if (drop > 0) list.RemoveRange(0, drop);
-    }
-
     static string FriendlyState(string status, bool seeder)
     {
         string s = status switch
@@ -401,6 +391,9 @@ internal sealed partial class PerformancePanel
         if (tab == DetailsTab.Overview)
         {
             var detail = await DownloadsClientInstance.GetStatusDetailAsync(gid);
+            (DateTimeOffset Time, double? Down, double? Up)[] speeds = [];
+            try { speeds = await DownloadsClientInstance.SpeedsAsync(gid); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal) || detail == null) return;
             ovState.Text = FriendlyState(detail.Status, detail.Seeder);
 
@@ -418,7 +411,7 @@ internal sealed partial class PerformancePanel
             if (hasConn)
                 ovConnections.Text = detail.IsTorrent ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)" : detail.Connections.ToString(CultureInfo.InvariantCulture);
 
-            string link = LinkForDownload(detail) ?? "", source = row.Item.From?.Line(link) ?? DownloadSource.Shown(link);
+            string link = DownloadsClient.LinkOf(detail) ?? "", source = row.Item.From?.Line(link) ?? DownloadSource.Shown(link);
             ovSourceRow.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             ovSource.Text = source;
 
@@ -429,10 +422,7 @@ internal sealed partial class PerformancePanel
                 ovPiecesLabel.Text = $"Pieces: {detail.CompletedPieces} of {detail.NumPieces}" + (detail.PieceLength > 0 ? $" ({MainWindow.Fmt(detail.PieceLength)} each)" : "");
                 ovPiecesBar.Set(detail.Bitfield, detail.NumPieces);
             }
-            if (downloadSpeedHistory.TryGetValue(gid, out var hist))
-                ovSpeedGraph.Set(hist.ToArray());
-            else
-                ovSpeedGraph.Set(Array.Empty<(DateTimeOffset, double?)>());
+            ovSpeedGraph.Set([.. speeds.Select(s => (s.Time, s.Down))]);
         }
         else if (tab == DetailsTab.Mirrors)
         {

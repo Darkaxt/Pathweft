@@ -19,7 +19,7 @@ const MAX_OUTPUT_FILENAME_BYTES: usize = 255;
 ///
 /// This captures the pre-local-file decisions made by aria2's
 /// `RequestGroup::adjustFilename` and `shouldCancelDownloadForSafety`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputPathPolicy {
     /// Permit replacing an existing output file from scratch.
     pub allow_overwrite: bool,
@@ -30,8 +30,13 @@ pub struct OutputPathPolicy {
     pub continue_download: bool,
     /// Existing data is eligible for a pre-download integrity check.
     pub check_integrity: bool,
-    /// Known remote length, when the protocol has already provided it.
+    /// Known remote length, when the protocol has already provided it. Zero is
+    /// the length of an empty file.
     pub total_length: Option<u64>,
+    /// Pathweft DL-38: the output this download has claimed before.
+    pub own_output: Option<PathBuf>,
+    /// Pathweft DL-38: the download would empty what is there, not go on with it.
+    pub from_start: bool,
 }
 
 impl Default for OutputPathPolicy {
@@ -42,6 +47,8 @@ impl Default for OutputPathPolicy {
             continue_download: true,
             check_integrity: false,
             total_length: None,
+            own_output: None,
+            from_start: false,
         }
     }
 }
@@ -179,36 +186,40 @@ impl ActiveOutputRegistry {
 
     /// Resolve and register an output path using aria2-compatible file policy.
     ///
-    /// A control file takes precedence over the existence of the data file.
-    /// Without a control file, an existing output is reusable only when
-    /// overwrite, integrity checking, or compatible `--continue` semantics
-    /// explicitly allow it. Otherwise the original `.N` filename policy is
+    /// The download's own output from before is taken again under aria2's rules
+    /// (a control file, integrity checking, or a compatible `--continue`). Any
+    /// other existing file is taken only when it can be this very file (Pathweft
+    /// DL-38, `can_be_this_file`). Otherwise the original `.N` filename policy is
     /// applied, or `FileAlreadyExists` is returned when auto-renaming is off.
     pub async fn resolve_with_policy(
         &self,
         desired: &Path,
         policy: OutputPathPolicy,
     ) -> Result<PathBuf> {
-        let mut registry = self.lock_paths();
-        let desired_claimed = registry.contains(desired);
-        let desired_exists = desired.exists();
-        let desired_has_control = ControlFile::control_path_for(desired).exists();
+        let (stem, ext) = split_filename_for_aria2(desired);
+        let parent = desired.parent().unwrap_or_else(|| Path::new("."));
+        let numbered = |counter| parent.join(numbered_filename(&stem, &ext, counter));
+        let own = policy.own_output.as_deref();
 
-        let reusable_existing = desired_exists
-            && !desired_claimed
-            && (policy.allow_overwrite
-                || desired_has_control
-                || policy.check_integrity
-                || (policy.continue_download
-                    && compatible_existing_length(desired, policy.total_length)));
+        // After a restart only the name it wanted is known besides its own output.
+        if let Some(own) = own.filter(|own| *own != desired && own.exists())
+            && policy.goes_on_with(own)
+            && (1..10_000).any(|counter| numbered(counter) == own)
+            && self.lock_paths().insert(own.to_path_buf())
+        {
+            return Ok(own.to_path_buf());
+        }
 
-        if !desired_claimed && (!desired_exists || reusable_existing) {
-            registry.insert(desired.to_path_buf());
-            debug!(
-                path = %desired.display(),
-                reused = desired_exists,
-                "Output path registered"
-            );
+        let reused = desired.exists();
+        let takes = !reused
+            || policy.allow_overwrite
+            || if own == Some(desired) {
+                policy.goes_on_with(desired)
+            } else {
+                policy.can_be_this_file(desired).await
+            };
+        if takes && self.lock_paths().insert(desired.to_path_buf()) {
+            debug!(path = %desired.display(), reused, "Output path registered");
             return Ok(desired.to_path_buf());
         }
 
@@ -216,13 +227,10 @@ impl ActiveOutputRegistry {
             return Err(Aria2Error::FileAlreadyExists(desired.display().to_string()));
         }
 
-        let (stem, ext) = split_filename_for_aria2(desired);
-        let parent = desired.parent().unwrap_or_else(|| Path::new("."));
         for counter in 1..10_000u32 {
-            let candidate = parent.join(numbered_filename(&stem, &ext, counter));
-            let candidate_has_control = ControlFile::control_path_for(&candidate).exists();
-            if !registry.contains(&candidate) && (!candidate.exists() || candidate_has_control) {
-                registry.insert(candidate.clone());
+            let candidate = numbered(counter);
+            // Whatever has the next number, whole or begun, is another download's.
+            if !candidate.exists() && self.lock_paths().insert(candidate.clone()) {
                 warn!(
                     original = %desired.display(),
                     resolved = %candidate.display(),
@@ -266,6 +274,40 @@ fn release_paths(inner: &Mutex<HashSet<PathBuf>>, paths: &[PathBuf]) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for path in paths {
         registry.remove(path);
+    }
+}
+
+impl OutputPathPolicy {
+    /// Whether the download's own output is still usable.
+    fn goes_on_with(&self, own: &Path) -> bool {
+        ControlFile::control_path_for(own).exists()
+            || self.check_integrity
+            || self.continue_download
+                && compatible_existing_length(own, self.total_length.filter(|total| *total > 0))
+    }
+
+    /// Pathweft DL-38: whether an existing file this download has not claimed
+    /// before can be the one it is to fetch. A file of another length is not, and
+    /// neither is one begun for another length. Of an unknown length nothing can
+    /// be said; it is kept unless it would be emptied.
+    async fn can_be_this_file(&self, path: &Path) -> bool {
+        let Ok(length) = tokio::fs::metadata(path).await.map(|file| file.len()) else {
+            return false;
+        };
+        let goes_on = self.continue_download && !self.from_start;
+        match (ControlFile::load(&ControlFile::control_path_for(path)).await, self.total_length) {
+            (Ok(None), Some(total)) => {
+                length == total && (self.continue_download || self.check_integrity)
+            }
+            (Ok(None), None) => goes_on || self.check_integrity && !self.from_start,
+            (Ok(Some(begun)), Some(total)) if begun.total_length() > 0 => {
+                begun.total_length() == total && self.continue_download
+            }
+            (Ok(Some(_)), Some(total)) => goes_on && length <= total,
+            // One that cannot be read ends the download later, and nothing is lost.
+            (Ok(Some(_)) | Err(_), None) => goes_on,
+            (Err(_), Some(_)) => false,
+        }
     }
 }
 
@@ -535,6 +577,7 @@ mod tests {
                 OutputPathPolicy {
                     continue_download: true,
                     total_length: Some(100),
+                    own_output: Some(desired.clone()),
                     ..OutputPathPolicy::default()
                 },
             )
@@ -542,6 +585,67 @@ mod tests {
             .unwrap();
 
         assert_eq!(resolved, desired);
+    }
+
+    /// Pathweft DL-38: only a file that can be this one is gone on with.
+    #[tokio::test]
+    async fn a_file_of_another_length_is_left_alone() {
+        // What is there, its checkpoint's total, the length of the new file, from the start.
+        let cases: [(&[u8], Option<u64>, Option<u64>, bool, bool); 14] = [
+            (b"abc", None, Some(8), false, false),
+            (b"abc", None, Some(3), false, true),
+            (b"abc", None, Some(3), true, true),
+            (b"abc", None, Some(0), false, false),
+            (b"abc", None, None, false, true),
+            (b"abc", None, None, true, false),
+            (b"", None, Some(8), false, false),
+            (b"", None, Some(0), false, true),
+            (b"abc", Some(20), Some(8), false, false),
+            (b"abc", Some(8), Some(8), false, true),
+            (b"abc", Some(8), Some(8), true, true),
+            (b"abc", Some(20), Some(0), false, false),
+            (b"abc", Some(20), None, false, true),
+            (b"abc", Some(20), None, true, false),
+        ];
+        for (n, (there, begun, total_length, from_start, taken)) in cases.into_iter().enumerate() {
+            let dir = tempfile::tempdir().unwrap();
+            let desired = dir.path().join("download.bin");
+            tokio::fs::write(&desired, there).await.unwrap();
+            let control = ControlFile::control_path_for(&desired);
+            if let Some(total) = begun {
+                let mut c = ControlFile::open_or_create(&control, total, 1).await.unwrap();
+                c.record_completed_prefix(3);
+                c.save().await.unwrap();
+            }
+            let policy = OutputPathPolicy { total_length, from_start, ..Default::default() };
+            let resolved = ActiveOutputRegistry::new().resolve_with_policy(&desired, policy).await.unwrap();
+            assert_eq!(resolved == desired, taken, "case {n}");
+            assert_eq!(tokio::fs::read(&desired).await.unwrap(), there);
+            assert_eq!(control.exists(), begun.is_some());
+        }
+    }
+
+    /// Pathweft DL-38 (#610): the next number can be another download's too.
+    #[tokio::test]
+    async fn a_begun_file_with_the_next_number_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (desired, first) = (dir.path().join("download.bin"), dir.path().join("download.1.bin"));
+        tokio::fs::write(&desired, b"abc").await.unwrap();
+        tokio::fs::write(&first, b"abc").await.unwrap();
+        for (file, total) in [(&desired, 8), (&first, 20)] {
+            let mut c = ControlFile::open_or_create(&ControlFile::control_path_for(file), total, 1).await.unwrap();
+            c.record_completed_prefix(3);
+            c.save().await.unwrap();
+        }
+        let registry = ActiveOutputRegistry::new();
+        let policy = OutputPathPolicy { total_length: Some(8), ..Default::default() };
+        assert_eq!(registry.resolve_with_policy(&desired, policy.clone()).await.unwrap(), desired);
+        assert_eq!(registry.resolve_with_policy(&desired, policy).await.unwrap(), dir.path().join("download.2.bin"));
+
+        // The download that has it goes on with it, also when it only wants the first name.
+        let registry = ActiveOutputRegistry::new();
+        let policy = OutputPathPolicy { total_length: Some(20), own_output: Some(first.clone()), ..Default::default() };
+        assert_eq!(registry.resolve_with_policy(&desired, policy).await.unwrap(), first);
     }
 
     #[tokio::test]

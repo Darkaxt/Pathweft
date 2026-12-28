@@ -21,7 +21,7 @@ internal sealed partial class DownloadsLinksPanel
         sites = new ListView { View = view, MaxHeight = 260, SelectionMode = SelectionMode.Single, Background = System.Windows.Media.Brushes.Transparent, Margin = new Thickness(0, 4, 0, 6), Visibility = Visibility.Collapsed };
         VirtualizingPanel.SetIsVirtualizing(sites, true);
         ScrollViewer.SetHorizontalScrollBarVisibility(sites, ScrollBarVisibility.Disabled);
-        AutomationProperties.SetName(sites, "Sites TorBox fetches from");
+        AutomationProperties.SetName(sites.Does("settings.do=torbox_sites"), "Sites TorBox fetches from");
         DownloadsSettingsView.PassWheelOn(sites);
         details.Children.Add(sites);
     }

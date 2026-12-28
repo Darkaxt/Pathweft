@@ -113,7 +113,8 @@ pub struct BtFileMapping {
 pub struct BtDependency {
     depends_on_gid: GroupId,
     completed: Arc<std::sync::atomic::AtomicBool>,
-    payload: Arc<RwLock<RequestGroup>>,
+    /// Pathweft: weak, because the payload itself owns this dependency; a strong one kept every such download in memory.
+    payload: std::sync::Weak<RwLock<RequestGroup>>,
     /// Metadata source group for Metalink's memory pre-download path.
     metadata_source: Option<Arc<RwLock<RequestGroup>>>,
     file_mappings: Vec<BtFileMapping>,
@@ -142,7 +143,10 @@ impl std::fmt::Debug for BtDependency {
         formatter
             .debug_struct("BtDependency")
             .field("depends_on_gid", &self.depends_on_gid)
-            .field("payload_gid", &self.payload.recover().gid())
+            .field(
+                "payload_gid",
+                &self.payload.upgrade().map(|payload| payload.recover().gid()),
+            )
             .field(
                 "metadata_source_gid",
                 &self
@@ -238,7 +242,7 @@ impl BtDependency {
         Self {
             depends_on_gid,
             completed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            payload,
+            payload: Arc::downgrade(&payload),
             metadata_source: None,
             file_mappings: Vec::new(),
             torrent_data: Arc::new(RwLock::new(torrent_data)),
@@ -346,14 +350,16 @@ impl BtDependency {
     }
 
     fn fallback_or_fail(&self, reason: String) -> BtDependencyResolution {
-        if !self.fallback_uris.is_empty() {
-            self.payload
+        if !self.fallback_uris.is_empty()
+            && let Some(payload) = self.payload.upgrade()
+        {
+            payload
                 .recover_mut()
                 .replace_uris(self.fallback_uris.clone());
             self.completed
                 .store(true, std::sync::atomic::Ordering::Release);
             tracing::warn!(
-                payload_gid = self.payload.recover().gid().value(),
+                payload_gid = payload.recover().gid().value(),
                 error = %reason,
                 fallback_count = self.fallback_uris.len(),
                 "Torrent metadata failed; falling back to direct Metalink mirrors"
@@ -394,6 +400,10 @@ impl BtDependency {
     }
 
     fn resolve_metadata_bytes(&self, data: Vec<u8>) -> Result<(), String> {
+        let payload = self
+            .payload
+            .upgrade()
+            .ok_or_else(|| "The download that waited for the metadata is gone".to_string())?;
         // Validate the metadata before consuming the source so callers can
         // retry after a parse failure.
         let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
@@ -412,10 +422,10 @@ impl BtDependency {
         .map_err(|error| error.to_string())?;
         let mut ctx = ctx;
         apply_file_mappings(&mut ctx, &self.file_mappings).map_err(|error| error.to_string())?;
-        let select_file = self.payload.recover().options().select_file.clone();
+        let select_file = payload.recover().options().select_file.clone();
         apply_select_file_filter(&mut ctx, select_file.as_deref())
             .map_err(|error| error.to_string())?;
-        let payload = self.payload.recover();
+        let payload = payload.recover();
         payload.set_bt_metadata_data(data.clone());
         payload.set_bt_metadata(
             meta.num_pieces() as u32,

@@ -92,6 +92,8 @@ impl SequentialDownloader {
         total_length: u64,
     ) -> Result<()> {
         let connection_guard = ActiveConnectionGuard::new(Arc::clone(&self.group));
+        let server_uses = self.group.recover().server_uses();
+        let server_use = server_uses.begin(uri, uri, None);
         // Keep the caller's detection result immutable. A server can reject a
         // resume request with HTTP 200, in which case aria2 either aborts with
         // CANNOT_RESUME. DownloadCommand owns the higher-level decision to
@@ -156,6 +158,7 @@ impl SequentialDownloader {
                 // cannot preserve the redirect/metadata path established by
                 // an explicit HEAD request.
                 && !options.use_head
+                && !options.pathweft_encrypted
                 && !uri.starts_with("https://")
                 && !self.request_policy.has_custom_headers()
                 && self.cookie_helper.build_cookie_header(uri).is_none()
@@ -304,6 +307,7 @@ impl SequentialDownloader {
 
             let url_parsed = reqwest::Url::parse(&current_uri).ok();
             self.publish_connection_context(&current_uri, response.remote_addr());
+            server_use.now_at(&current_uri);
 
             self.cookie_helper
                 .extract_and_store_cookies(&current_uri, &response);
@@ -583,6 +587,7 @@ impl SequentialDownloader {
                 if status_code == 404 {
                     return Err(self.classify_file_not_found());
                 }
+                crate::util::pathweft_crypt::note_limit(&response, self.group.recover().options().pathweft_encrypted);
                 return Err(classify_http_status(status));
             }
 

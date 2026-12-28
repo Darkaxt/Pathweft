@@ -13,7 +13,7 @@ fn rx(p: &str) -> Regex {
     Regex::new(p).expect("valid pattern")
 }
 
-static PLAIN: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)(?:https?|ftp|sftp)://[^\s<>"'`\\|{}^]+|magnet:\?[^\s<>"'`\\]+"#));
+static PLAIN: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)(?:https?|ftp|sftp)://[^\s<>"'`\\|{}^]+|magnet:\?[^\s<>"'`\\]+|\b(?:mega:/*(?:#|f?enc\d*\?|(?:file|folder|embed)/)|chrome://mega/content/secure\.html#)[^\s<>"'`\\|{}^]+"#));
 static ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"(?is)\b(?:href|src|action|data-[\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))"#));
 static BASE: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?is)<\s*base\b[^>]*?\bhref\s*=\s*["']?([^"'\s>]+)"#));
@@ -99,7 +99,8 @@ impl Links {
             if !magnet_too || !link.to_ascii_lowercase().contains("xt=urn:") { return; }
             link.to_string()
         } else {
-            let Ok(mut u) = Url::parse(link) else { return };
+            let web = crate::mega::link::web_form(link);
+            let Ok(mut u) = Url::parse(web.as_deref().unwrap_or(link)) else { return };
             if !matches!(u.scheme(), "http" | "https" | "ftp" | "sftp") || u.host_str().is_none_or(|h| h.is_empty()) { return; }
             if u.fragment() == Some("") { u.set_fragment(None); }
             u.to_string()
@@ -240,7 +241,8 @@ pub fn listing_sizes(page: &str, base: &Url) -> std::collections::HashMap<String
 
 /// The last part of the path, decoded.
 pub fn name_of(link: &str) -> Option<String> {
-    let u = Url::parse(link).ok()?;
+    // Some forms of a Mega link have the key in the path.
+    let u = Url::parse(&crate::mega::link::shown(link)).ok()?;
     let last = u.path_segments()?.next_back()?;
     let n = percent_decode(last);
     (!n.trim().is_empty()).then_some(n)
@@ -392,8 +394,18 @@ pub fn without_sign_in(address: &str) -> String {
     }
 }
 
-/// A name Windows takes: no reserved characters, no reserved device names, no trailing dot or space, at most 200 characters
-/// with its extension kept.
+/// The address as other programs may see it: a query may hold a signature or a sign-in, so none is told; of a magnet its hash and name.
+pub fn public_address(address: &str) -> String {
+    let bare = address.split('#').next().unwrap_or("");
+    if bare.get(..8).is_some_and(|m| m.eq_ignore_ascii_case("magnet:?")) {
+        let told = |p: &&str| p.get(..3).is_some_and(|n| n.eq_ignore_ascii_case("xt=") || n.eq_ignore_ascii_case("dn="));
+        return format!("magnet:?{}", bare[8..].split('&').filter(told).collect::<Vec<_>>().join("&"));
+    }
+    without_sign_in(bare.split('?').next().unwrap_or(""))
+}
+
+/// A name Windows takes: no reserved characters, no reserved device names, no trailing dot or space, at most 200 UTF-16
+/// units, which Windows counts, with its extension kept.
 pub fn safe_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -411,20 +423,49 @@ pub fn safe_name(name: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if s.chars().count() > 200 {
-        let ext: String = s.rsplit_once('.').map(|(_, e)| e).filter(|e| e.chars().count() <= 12).map(|e| format!(".{e}")).unwrap_or_default();
-        let keep = 200 - ext.chars().count();
-        s = s.chars().take(keep).collect::<String>() + &ext;
+    if units(&s) > LONGEST {
+        let (stem, ext) = halves(&s);
+        s = format!("{}{ext}", first(stem, LONGEST - units(ext)));
     }
     let s = s.trim_end_matches(['.', ' ']).trim_start().to_string();
     let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || port.is_some_and(|n| matches!(n, "¹" | "²" | "³") || n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
     match s.as_str() {
         "" | "." | ".." => "download".into(),
         _ if device => format!("_{s}"),
         _ => s,
     }
+}
+
+/// The same name with a number before its extension, still short enough.
+pub fn numbered(name: &str, n: usize) -> String {
+    let (stem, ext) = halves(name);
+    let end = format!(" ({n}){ext}");
+    format!("{}{end}", first(stem, LONGEST - units(&end)).trim_end())
+}
+
+const LONGEST: usize = 200;
+
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// A name and its extension with the dot, when it has one that is short.
+fn halves(name: &str) -> (&str, &str) {
+    let dot = name.rfind('.').filter(|dot| *dot > 0 && units(&name[*dot..]) <= 13);
+    name.split_at(dot.unwrap_or(name.len()))
+}
+
+/// As much of the beginning as has so many UTF-16 units.
+fn first(s: &str, most: usize) -> &str {
+    let mut have = 0;
+    let end = s.char_indices().find(|(_, c)| {
+        have += c.len_utf16();
+        have > most
+    });
+    &s[..end.map_or(s.len(), |(at, _)| at)]
 }
 
 /// The archive a part belongs to: `Film.part03.rar`, `Film.r07`, `Film.z01`, `Film.7z.002` → `Film`; None for a file that is
@@ -512,6 +553,16 @@ mod tests {
         assert_eq!(safe_name("con.txt"), "_con.txt");
         assert_eq!(safe_name("photo\u{202E}gpj.exe"), "photo gpj.exe");
         assert_eq!(safe_name(&("x".repeat(300) + ".mkv")).chars().count(), 200);
+        // Windows counts UTF-16 units: one of these is two.
+        let long = safe_name(&("\u{1F3AC}".repeat(150) + ".mkv"));
+        assert!(long.encode_utf16().count() == 200 && long.ends_with("\u{1F3AC}.mkv"), "{long}");
+        for name in ["COM¹.txt", "lpt³", "conin$", "CONOUT$.log", "com7.x"] {
+            assert_eq!(safe_name(name), format!("_{name}"));
+        }
+        assert_eq!(safe_name("com¹2.txt"), "com¹2.txt");
+        assert_eq!((numbered("a.txt", 2), numbered("folder", 3), numbered(".x", 2)), ("a (2).txt".into(), "folder (3)".into(), ".x (2)".into()));
+        let again = numbered(&long, 12);
+        assert!(again.encode_utf16().count() <= 200 && again.ends_with(" (12).mkv"), "{again}");
         for (t, n) in [("1.5 GB", 1_610_612_736), ("734,2 MB", 769_864_499), ("1,024 bytes", 1024), ("12 KiB", 12288), ("1.234,5 KB", 1_264_128)] {
             assert_eq!(parse_size(t), Some(n), "{t}");
         }
@@ -520,6 +571,13 @@ mod tests {
         }
         assert_eq!(split_archive("Film.rar"), None);
         assert_eq!(archive_base("Film.rar").as_deref(), Some("Film"));
+    }
+
+    #[test]
+    fn a_program_is_told_no_address_that_opens_something() {
+        assert_eq!(public_address("https://me:secret@files.example/a/f.zip?sig=SECRET#key"), "https://files.example/a/f.zip");
+        assert_eq!(public_address("magnet:?xt=urn:btih:ab&tr=https://t.example/SECRET/announce&dn=Set&x.pe=1.2.3.4:5"), "magnet:?xt=urn:btih:ab&dn=Set");
+        assert_eq!(public_address("https://files.example/f.zip"), "https://files.example/f.zip");
     }
 
     #[test]

@@ -240,7 +240,7 @@ mod http_status_tests {
             }
         });
 
-        let output_dir = tempfile::tempdir_in("../target").expect("output directory");
+        let output_dir = tempfile::tempdir().expect("output directory");
         let xml = format!(
             r#"<?xml version="1.0"?>
 <metalink xmlns="urn:ietf:params:xml:ns:metalink">
@@ -290,7 +290,7 @@ mod http_status_tests {
             request
         });
 
-        let output_dir = tempfile::tempdir_in("../target").expect("output directory");
+        let output_dir = tempfile::tempdir().expect("output directory");
         let xml = br#"<?xml version="1.0"?>
 <metalink xmlns="urn:ietf:params:xml:ns:metalink">
   <file name="payload.bin"><size>7</size><url>ftp://127.0.0.1:21/payload.bin</url></file>
@@ -414,7 +414,12 @@ mod http_status_tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
         });
 
-        let options = DownloadOptions::default();
+        // A pause keeps the unfinished file, so it must not land in the source tree.
+        let output_dir = tempfile::tempdir().expect("output directory");
+        let options = DownloadOptions {
+            dir: Some(output_dir.path().to_string_lossy().into_owned()),
+            ..DownloadOptions::default()
+        };
         let command = MetalinkDownloadCommand::new(
             GroupId::new(402),
             br#"<?xml version="1.0"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="payload.bin"><size>4</size><url>http://127.0.0.1/unused</url></file></metalink>"#,

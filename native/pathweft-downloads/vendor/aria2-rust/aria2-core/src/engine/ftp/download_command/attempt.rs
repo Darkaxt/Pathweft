@@ -40,6 +40,14 @@ impl FtpDownloadCommand {
     ) -> std::result::Result<(), FtpAttemptError> {
         let connection_guard = ActiveConnectionGuard::new(Arc::clone(&self.group));
         connection_guard.set(1);
+        let server_uses = self.group.recover().server_uses();
+        let address = format!(
+            "ftp://{}:{}/{}",
+            self.host,
+            self.port,
+            self.remote_path.trim_start_matches('/')
+        );
+        let _server_use = server_uses.begin(&address, &address, None);
         let in_memory_download = self.group.recover().is_in_memory_download();
         let proxy_config = self.ftp_proxy_config().map_err(FtpAttemptError::from)?;
         if let Some((proxy, crate::ftp::connection::ProxyMethod::Get)) = proxy_config.as_ref() {

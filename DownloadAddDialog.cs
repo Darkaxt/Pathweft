@@ -25,10 +25,13 @@ internal sealed record DownloadAddRequest(
 }
 
 /// A row of the Add box's list (either one link, or one file inside a multi-file torrent/metalink).
-internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile torrentFile = null) : INotifyPropertyChanged
+/// given: in a list a page sent, of which the box has nothing to look at again.
+internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile torrentFile = null, bool given = false) : INotifyPropertyChanged
 {
     internal ResolvedLink Link => link;
     internal ResolvedTorrentFile TorrentFile => torrentFile;
+    /// Gone, or no file: its State says why, and it cannot be chosen.
+    public bool CanTake => link.Wanted;
     bool take = link.Wanted;
     public bool Take { get => take; set { if (take == value) return; take = value; PropertyChanged?.Invoke(this, new(nameof(Take))); } }
     public string Name => torrentFile != null ? torrentFile.Path : link.ShownName;
@@ -38,6 +41,8 @@ internal sealed class DownloadLinkRow(ResolvedLink link, ResolvedTorrentFile tor
     public string Package => torrentFile != null ? (link.Name ?? link.Package ?? "Torrent") : (link.Package ?? "Links");
     public string StateText => link switch
     {
+        { ListFrom: { } at } => given ? $"{link.Detail}, send the link again after {at:t}" : $"{link.Detail}, look again after {at:t}",
+        { NeedsPassword: true } when given => link.Detail + ". Add the link by itself to give it",
         { State: "offline" } => link.Detail ?? "Gone",
         { Mirror: true } => "Mirror",
         { TorBox: "cached" } => "Ready in TorBox",
@@ -102,7 +107,7 @@ internal sealed class DownloadAddDialog : Window
         var panel = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
 
         panel.Children.Add(Label("Links, pages or magnet links"));
-        linksBox = Field("Links, pages or magnet links");
+        linksBox = Field("Links, pages or magnet links").Does("find find.links find.text submit submit.links submit.text");
         linksBox.AcceptsReturn = true;
         linksBox.TextWrapping = TextWrapping.Wrap;
         linksBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -114,15 +119,15 @@ internal sealed class DownloadAddDialog : Window
         panel.Children.Add(linksBox);
 
         panel.Children.Add(Label("Torrent, metalink or container file", top: 10));
-        panel.Children.Add(WithBrowse(fileBox = Field("Torrent, metalink or container file"), PickFile));
+        panel.Children.Add(WithBrowse(fileBox = Field("Torrent, metalink or container file").Does("find.file submit.file"), PickFile));
         fileBox.TextChanged += (_, _) => LookSoon();
 
         BuildList();
         panel.Children.Add(found);
 
-        passwordBox = Field("Share password");
+        passwordBox = Field("Share password").Does("find.password submit.password");
         passwordButton = new Button { Content = "Look again", Margin = new Thickness(6, 0, 0, 0) };
-        passwordButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        passwordButton.Does("find").SetResourceReference(StyleProperty, "AuxiliaryAction");
         passwordButton.Click += (_, _) => _ = LookAsync();
         var passwordLabel = Label("Share password");
         passwordLabel.Margin = new Thickness(2, 0, 10, 0);
@@ -134,11 +139,11 @@ internal sealed class DownloadAddDialog : Window
         panel.Children.Add(passwordRow);
 
         panel.Children.Add(Label("Save into folder", top: 10));
-        panel.Children.Add(WithBrowse(folderBox = Field("Save into folder"), PickFolder));
+        panel.Children.Add(WithBrowse(folderBox = Field("Save into folder").Does("submit.folder"), PickFolder));
         folderBox.Text = initialFolder ?? "";
         subfolders.Visibility = torBox.Visibility = Visibility.Collapsed;
-        panel.Children.Add(subfolders);
-        panel.Children.Add(torBox);
+        panel.Children.Add(subfolders.Does("submit.subfolders"));
+        panel.Children.Add(torBox.Does("submit.torbox"));
 
         BuildOptionsPart(panel);
         scroll.Content = panel;
@@ -146,10 +151,10 @@ internal sealed class DownloadAddDialog : Window
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 6, 0) };
-        cancel.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        cancel.Does("find.forget").SetResourceReference(StyleProperty, "AuxiliaryAction");
         cancel.Click += (_, _) => Close();
         addButton = new Button { Content = "Add", Tag = "on", IsEnabled = false };
-        addButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        addButton.Does("submit submit.torrents=start").SetResourceReference(StyleProperty, "AuxiliaryAction");
         addButton.Click += (_, _) => _ = AddAsync();
         buttons.Children.Add(cancel);
         buttons.Children.Add(addButton);
@@ -164,7 +169,7 @@ internal sealed class DownloadAddDialog : Window
         {
             settle.Stop();
             looking?.Cancel();
-            if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
+            if (Request == null && listId != null) _ = client.LeaveListAsync(listId);
         };
         Loaded += (_, _) =>
         {
@@ -179,7 +184,7 @@ internal sealed class DownloadAddDialog : Window
     void BuildOptionsPart(StackPanel panel)
     {
         optionsToggle = new Button { Content = "Options ▸", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
-        optionsToggle.SetResourceReference(StyleProperty, "Ghost");
+        optionsToggle.Does("window:open_options").SetResourceReference(StyleProperty, "Ghost");
         AutomationProperties.SetName(optionsToggle, "Download options");
         optionsToggle.Click += (_, _) =>
         {
@@ -189,14 +194,14 @@ internal sealed class DownloadAddDialog : Window
         };
         panel.Children.Add(optionsToggle);
 
-        optOutBox = AddOptField("File name (single link)", "File name");
-        optConnBox = AddOptField("Connections per server", "Connections", "1–16");
-        optSpeedBox = AddOptField("Speed limit (KB/s)", "Speed limit", "0 = unlimited");
-        optRefererBox = AddOptField("Referer", "Referer");
-        optUaBox = AddOptField("User agent", "User agent");
-        optCookiesBox = AddOptField("Cookies", "Cookies", "name=value; name2=value2");
-        optHeadersBox = AddOptField("More headers (one per line)", "More headers", multiline: true);
-        optSignInUserBox = AddOptField("Sign-in user name", "Sign-in user name");
+        optOutBox = AddOptField("File name (single link)", "File name").Does("submit.options.name");
+        optConnBox = AddOptField("Connections per server", "Connections", "1–16").Does("submit.options.connections");
+        optSpeedBox = AddOptField("Speed limit (KB/s)", "Speed limit", "0 = unlimited").Does("submit.options.download_limit_kb");
+        optRefererBox = AddOptField("Referer", "Referer").Does("submit.options.referer");
+        optUaBox = AddOptField("User agent", "User agent").Does("submit.options.user_agent");
+        optCookiesBox = AddOptField("Cookies", "Cookies", "name=value; name2=value2").Does("submit.options.cookies");
+        optHeadersBox = AddOptField("More headers (one per line)", "More headers", multiline: true).Does("submit.options.headers");
+        optSignInUserBox = AddOptField("Sign-in user name", "Sign-in user name").Does("submit.options.sign_in");
 
         var passGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         passGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
@@ -205,14 +210,14 @@ internal sealed class DownloadAddDialog : Window
         passLbl.VerticalAlignment = VerticalAlignment.Center;
         passLbl.Margin = new Thickness(2, 0, 8, 0);
         passGrid.Children.Add(passLbl);
-        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center };
+        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center }.Does("submit.options.sign_in");
         optSignInPassBox.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(optSignInPassBox, "Sign-in password");
         Grid.SetColumn(optSignInPassBox, 1);
         passGrid.Children.Add(optSignInPassBox);
         optionsBody.Children.Add(passGrid);
 
-        optChecksumBox = AddOptField("Checksum", "Checksum", "MD5, SHA-1, SHA-256 or SHA-512 hex");
+        optChecksumBox = AddOptField("Checksum", "Checksum", "MD5, SHA-1, SHA-256 or SHA-512 hex").Does("submit.options.checksum");
 
         var startGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
         startGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
@@ -221,7 +226,7 @@ internal sealed class DownloadAddDialog : Window
         startLbl.VerticalAlignment = VerticalAlignment.Center;
         startLbl.Margin = new Thickness(2, 0, 8, 0);
         startGrid.Children.Add(startLbl);
-        optStartCombo = new ComboBox();
+        optStartCombo = new ComboBox().Does("submit.start");
         optStartCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(optStartCombo, "Start mode");
         optStartCombo.Items.Add(new ComboBoxItem { Content = "Start now", Tag = "now" });
@@ -270,7 +275,7 @@ internal sealed class DownloadAddDialog : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(box);
         var browse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
-        browse.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        browse.Does(string.Join(' ', DownloadFunctions.Of(box))).SetResourceReference(StyleProperty, "AuxiliaryAction");
         browse.Click += (_, _) => pick();
         Grid.SetColumn(browse, 1);
         row.Children.Add(browse);
@@ -286,8 +291,8 @@ internal sealed class DownloadAddDialog : Window
 
     void BuildList()
     {
-        AutomationProperties.SetName(list, "Files found");
-        AutomationProperties.SetName(all, "Take all files");
+        AutomationProperties.SetName(list.Does("submit.take find.torbox"), "Files found"); // its State column says what TorBox has ready
+        AutomationProperties.SetName(all.Does("submit.take"), "Take all files");
         summary.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
         static DataTemplate Cell(string property)
         {
@@ -300,6 +305,7 @@ internal sealed class DownloadAddDialog : Window
         }
         var check = new FrameworkElementFactory(typeof(CheckBox));
         check.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, new Binding(nameof(DownloadLinkRow.Take)) { Mode = BindingMode.TwoWay });
+        check.SetBinding(IsEnabledProperty, new Binding(nameof(DownloadLinkRow.CanTake)));
         check.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(DownloadLinkRow.Name)));
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { CellTemplate = new DataTemplate { VisualTree = check }, Width = 56 });
@@ -318,7 +324,7 @@ internal sealed class DownloadAddDialog : Window
         {
             bool on = all.IsChecked == true;
             showing = true;
-            foreach (var r in rows) r.Take = on && r.Link.State != "offline";
+            foreach (var r in rows) r.Take = on && r.CanTake;
             showing = false;
             Count();
         };
@@ -343,7 +349,7 @@ internal sealed class DownloadAddDialog : Window
         settle.Stop();
         looking?.Cancel();
         done = false;
-        if (listId != null) { _ = client.ForgetResolveAsync(listId); listId = null; }
+        if (listId != null) { _ = client.LeaveListAsync(listId); listId = null; }
         string text = linksBox.Text;
         string[] files = Files;
         if (string.IsNullOrWhiteSpace(text) && files.Length == 0) { Show(new(true, 0, 0, null, [])); found.Visibility = Visibility.Collapsed; return; }
@@ -374,20 +380,20 @@ internal sealed class DownloadAddDialog : Window
     void Show(ResolvedList now)
     {
         var chosen = new Dictionary<(string, string, int), bool>();
-        foreach (var r in rows) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
+        foreach (var r in rows.Where(r => r.CanTake)) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
 
         var built = new List<DownloadLinkRow>();
         foreach (var l in now.Links)
         {
             if (l.Files is { Length: > 1 } tf)
-                foreach (var f in tf) built.Add(new DownloadLinkRow(l, f));
+                foreach (var f in tf) built.Add(new DownloadLinkRow(l, f, !HasInput));
             else
-                built.Add(new DownloadLinkRow(l));
+                built.Add(new DownloadLinkRow(l, given: !HasInput));
         }
         rows = built.ToArray();
         foreach (var r in rows)
         {
-            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.Link.State != "offline") r.Take = take;
+            if (chosen.TryGetValue((r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0), out bool take) && r.CanTake) r.Take = take;
             r.PropertyChanged += (_, _) => { if (!showing) Count(); };
         }
         var view = new ListCollectionView(rows);
@@ -398,7 +404,7 @@ internal sealed class DownloadAddDialog : Window
         progress = now;
         subfolders.Visibility = rows.Any(r => r.Link.Package != null) ? Visibility.Visible : Visibility.Collapsed;
         torBox.Visibility = rows.Any(r => r.Link.TorBox != "no") ? Visibility.Visible : Visibility.Collapsed;
-        passwordRow.Visibility = now.Done && now.NeedsPassword ? Visibility.Visible : Visibility.Collapsed;
+        passwordRow.Visibility = HasInput && now.Done && (now.NeedsPassword || now.Links.Any(l => l.NotAFile)) ? Visibility.Visible : Visibility.Collapsed;
         Count();
     }
     ResolvedList progress;
@@ -410,7 +416,7 @@ internal sealed class DownloadAddDialog : Window
         optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
         addButton.Content = adding ? "Checking…" : "Add";
-        all.IsChecked = rows.Length > 0 && taken.Length == rows.Count(r => r.Link.State != "offline");
+        all.IsChecked = rows.Length > 0 && taken.Length > 0 && taken.Length == rows.Count(r => r.CanTake);
         if (progress == null) return;
         var one = ResolvedLink.FilesOf(taken, r => r.Link).ToArray();
         long bytes = one.Sum(r => r.EffectiveSize ?? 0);
@@ -423,56 +429,13 @@ internal sealed class DownloadAddDialog : Window
 
     bool HasInput => !string.IsNullOrWhiteSpace(linksBox.Text) || Files.Length > 0;
 
-    internal static string ParseChecksumOption(string raw)
+    internal static string ParseChecksumOption(string raw) => DownloadOptions.Checksum(raw);
+
+    Dictionary<string, string> BuildOptions(int distinctLinks, out string error) => new DownloadOptions
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        string s = raw.Trim();
-        if (s.Contains('=')) return s;
-        string hex = s.Replace(" ", "").Replace("-", "");
-        if (!hex.All(Uri.IsHexDigit)) return null;
-        string algo = hex.Length switch { 32 => "md5", 40 => "sha-1", 64 => "sha-256", 128 => "sha-512", _ => null };
-        return algo == null ? null : $"{algo}={hex.ToLowerInvariant()}";
-    }
-
-    Dictionary<string, string> BuildOptions(int distinctLinks, out string error)
-    {
-        error = null;
-        var opts = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (distinctLinks == 1 && !string.IsNullOrWhiteSpace(optOutBox.Text))
-            opts["out"] = optOutBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(optConnBox.Text))
-        {
-            string conn = optConnBox.Text.Trim();
-            opts["max-connection-per-server"] = conn;
-            opts["split"] = conn;
-        }
-        if (!string.IsNullOrWhiteSpace(optSpeedBox.Text))
-        {
-            string sp = optSpeedBox.Text.Trim();
-            if (int.TryParse(sp, NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) && kbps >= 0)
-                opts["max-download-limit"] = kbps == 0 ? "0" : $"{kbps}K";
-            else
-                opts["max-download-limit"] = sp;
-        }
-        if (!string.IsNullOrWhiteSpace(optRefererBox.Text)) opts["referer"] = optRefererBox.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(optUaBox.Text)) opts["user-agent"] = optUaBox.Text.Trim();
-
-        var headers = new List<string>();
-        if (!string.IsNullOrWhiteSpace(optCookiesBox.Text))
-            headers.Add("Cookie: " + optCookiesBox.Text.Trim());
-        if (!string.IsNullOrWhiteSpace(optHeadersBox.Text))
-            foreach (string line in optHeadersBox.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-                if (!string.IsNullOrWhiteSpace(line)) headers.Add(line.Trim());
-        if (headers.Count > 0) opts["header"] = string.Join("\n", headers);
-
-        if (!string.IsNullOrWhiteSpace(optChecksumBox.Text))
-        {
-            string cs = ParseChecksumOption(optChecksumBox.Text);
-            if (cs == null) { error = "Checksum must be a valid MD5, SHA-1, SHA-256 or SHA-512 hex value."; return null; }
-            opts["checksum"] = cs;
-        }
-        return opts.Count > 0 ? opts : null;
-    }
+        Name = distinctLinks == 1 ? optOutBox.Text : null, Connections = optConnBox.Text, DownloadLimit = optSpeedBox.Text, Referer = optRefererBox.Text, UserAgent = optUaBox.Text,
+        Cookies = optCookiesBox.Text, Headers = optHeadersBox.Text, Sum = optChecksumBox.Text,
+    }.Build(out error);
 
     /// Add waits for the check to finish; Cancel or a new text stops both.
     async Task AddAsync()
@@ -506,7 +469,7 @@ internal sealed class DownloadAddDialog : Window
             string signPass = optSignInPassBox.Password;
             if (!string.IsNullOrEmpty(signUser) && !string.IsNullOrEmpty(signPass))
             {
-                var hosts = links.Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : l.Host).Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var hosts = ResolvedLink.SitesOf(links);
                 if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
                 try { if (hosts.Length == 1) DownloadSignIns.Save(hosts[0], signUser, signPass, client); }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
@@ -595,6 +558,8 @@ internal sealed class DownloadAddDialog : Window
     internal CheckBox SubfoldersForVerification => subfolders;
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
+    internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
+    internal bool? AllForVerification { get => all.IsChecked; set { all.IsChecked = value; all.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); } }
     internal Task AddForVerification() => AddAsync();
 #endif
 }

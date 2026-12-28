@@ -2,6 +2,7 @@
 //! of TorBox waits here as a job, because its direct link expires: the link is asked for when the engine has a free place.
 //! One task owns the state in links.json; the service's other parts talk to it through `Links`.
 
+use crate::mega::crypt::FileKey;
 use crate::modules::OwnedGids;
 use crate::resolver::web::{Clients, RealWeb};
 use crate::resolver::{TorBoxScope, host_for, text};
@@ -27,6 +28,7 @@ mod failure;
 mod finished;
 mod hand_over;
 mod in_memory;
+mod keys;
 mod mirrors;
 mod places;
 mod programs;
@@ -35,11 +37,15 @@ mod retry;
 #[cfg(test)]
 mod hand_over_tests;
 mod session_file;
+mod shared;
+mod torbox;
 pub use add::{Plan, separate};
+pub use keys::lend_keys;
 use mirrors::Mirrors;
-pub use programs::Order;
+pub use programs::{Go, Order, Routes, Take, gone};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
+pub use shared::texts;
 
 pub(crate) struct PendingCaptcha {
     pub id: String,
@@ -66,7 +72,13 @@ const HOSTERS_KEPT: Duration = Duration::from_secs(6 * 3600);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Source {
-    Host { host: String, page: String },
+    Host {
+        host: String,
+        page: String,
+        /// Of a file in a folder of Mega; nothing but this list and the engine gets it (HOST-17).
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "keys::stored")]
+        key: Option<FileKey>,
+    },
     TorBox { section: Section, id: u64, file: u64 },
     /// A plain address, kept when the file has others (DL-35).
     Direct {
@@ -86,7 +98,11 @@ enum Work {
     /// Still to be fetched by TorBox.
     Magnet { link: String },
     Torrent { path: PathBuf },
-    Link { link: String },
+    Link {
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "keys::stored")]
+        key: Option<FileKey>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -102,6 +118,34 @@ enum Step {
     /// Being handed to the engine: after a crash it may be there already.
     Adding,
     Failed,
+}
+
+/// What a submission of another program wants of a job that goes through TorBox (docs/DOWNLOADS-PARITY.md, Contract 3 and 4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    /// The submission and the number of its link.
+    mark: String,
+    /// It may start here as an ordinary torrent when TorBox cannot be reached.
+    upload: bool,
+    /// Its files wait until they are chosen.
+    choose: bool,
+}
+
+/// A job of a submission that became one download per file: written down with the jobs until programs.json has it too.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Parted {
+    from: String,
+    choose: bool,
+    files: Vec<PartedFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PartedFile {
+    id: String,
+    /// The chosen path it stands for; empty when all were taken.
+    wanted: String,
+    shown: String,
+    size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,6 +229,9 @@ struct Job {
     /// It goes on with another of them, which may be asked for a fresh link of its own.
     #[serde(default)]
     turned: bool,
+    /// Of a submission that sent it through TorBox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<Asked>,
     /// Never written: after a restart the share asks for it again.
     #[serde(skip)]
     password: Option<String>,
@@ -221,6 +268,9 @@ struct Handed {
     size: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size_precision: Option<crate::resolver::text::SizePrecision>,
+    /// The file was found with no byte in it. The engine's list has that too, once it is read.
+    #[serde(skip)]
+    empty: bool,
     /// When this run handed it over: the engine's list may be older.
     #[serde(skip)]
     at: u64,
@@ -257,9 +307,14 @@ struct Store {
     /// New ids of programs' files, written down with the change itself until programs.json has them too (#489).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     renamed: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parted: Vec<Parted>,
     /// The revision of the site files its failures were met with.
     #[serde(default)]
     hosts: u64,
+    /// DL-32: what stands on a blocked name, and what goes on once it has an address.
+    #[serde(default, skip_serializing_if = "shared::Names::is_empty")]
+    names: shared::Names,
 }
 
 pub struct Links {
@@ -268,6 +323,8 @@ pub struct Links {
     settings: Arc<RwLock<Settings>>,
     dir: PathBuf,
     owned: OwnedGids,
+    /// The ids whose keys the engine has from here.
+    lent: Mutex<HashSet<u64>>,
     store: Mutex<Store>,
     /// TorBox's hosts and when they were asked for.
     hosters: Mutex<Option<(Instant, Vec<Hoster>)>>,
@@ -278,11 +335,10 @@ pub struct Links {
     looked_at: Mutex<String>,
     /// How many names are looked up at a time (DL-32).
     lookups: tokio::sync::Semaphore,
-    /// Magnet child GIDs that have already been started once (DL-24).
-    started_gids: Mutex<HashSet<String>>,
     /// What other programs submitted (docs/DOWNLOADS-PROGRAMS.md).
     programs: Arc<programs::Programs>,
     finished: finished::Finished,
+    shared: shared::Shared,
     /// Jobs currently resolving `direct` in their own task (HOST-04, HOST-05): job id -> cancel tx.
     in_flight: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Pending user CAPTCHAs (HOST-05).
@@ -330,11 +386,12 @@ impl Links {
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
         }
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), started_gids: Mutex::default(), programs: programs::Programs::open(downloads_dir)?, finished: finished::Finished::open(downloads_dir), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, lent: Mutex::default(), store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), stays_failed: Mutex::default(), looked_at: Mutex::default(), lookups: tokio::sync::Semaphore::new(8), programs: programs::Programs::open(downloads_dir)?, finished: finished::Finished::open(downloads_dir), shared: Default::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), places: Mutex::default(), permits, wake: Notify::new(), admit_wake: Notify::new() };
         if migrated {
             let _ = links.save();
         }
         links.follow_renamed();
+        links.claim_jobs();
         links.share_owned();
         Ok(Arc::new(links))
     }
@@ -348,6 +405,7 @@ impl Links {
     }
 
     fn share_owned(&self) {
+        self.lend_keys();
         if let Ok(mut o) = self.owned.write() {
             let s = self.store();
             *o = s.downloads.keys().chain(&s.replaced).chain(s.in_moves()).chain(s.adding()).cloned().collect();
@@ -452,64 +510,30 @@ impl Links {
         self.captchas.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.job != job_id);
     }
 
-    /// DL-24: paused magnet child torrents waiting for file selection when `pause-metadata` is on.
-    /// Only shown until the download has been started once.
+    /// DL-24: what waits for its files to be chosen, by the engine's own word.
     pub async fn paused_metadata_notes(&self) -> BTreeMap<String, String> {
-        let mut notes = BTreeMap::new();
-        let pause_meta = self
-            .settings()
-            .engine
-            .get("pause-metadata")
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        if !pause_meta {
-            return notes;
-        }
-        if let Ok(active) = self.rpc.tell_active().await {
-            let mut started = self.started_gids.lock().unwrap_or_else(|e| e.into_inner());
-            for item in active {
-                if let Some(gid) = item.get("gid").and_then(Value::as_str) {
-                    started.insert(gid.to_string());
-                }
-            }
-        }
-        let Ok(waiting) = self.rpc.tell_waiting_all().await else {
-            return notes;
-        };
-        let mut started = self.started_gids.lock().unwrap_or_else(|e| e.into_inner());
-        for item in &waiting {
-            if item["status"] == "waiting" {
-                if let Some(gid) = item.get("gid").and_then(Value::as_str) {
-                    started.insert(gid.to_string());
-                }
-            }
-        }
-        for item in waiting {
-            if item["status"] == "paused"
-                && item.get("following").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
-            {
-                if let Some(gid) = item.get("gid").and_then(Value::as_str) {
-                    if !started.contains(gid) {
-                        notes.insert(gid.to_string(), "Choose files".to_string());
-                    }
-                }
-            }
-        }
-        notes
+        let waiting = self.rpc.tell_waiting_all().await.unwrap_or_default();
+        waiting.iter().filter(|item| item["pathweftChoose"] == "true").filter_map(|item| Some((item["gid"].as_str()?.to_string(), "Choose files".to_string()))).collect()
     }
 
-    /// What TorBox can take now; its host list is asked for every six hours.
-    pub async fn scope(&self) -> TorBoxScope {
+    /// What TorBox can take now; its host list is asked for every six hours when `account` is allowed.
+    pub async fn scope(&self, account: bool) -> TorBoxScope {
+        self.scope_with(account, self.torbox()).await
+    }
+
+    async fn scope_with(&self, account: bool, torbox: Option<TorBox>) -> TorBoxScope {
         let s = self.settings().torbox;
-        let Some(account) = self.torbox() else { return TorBoxScope::default() };
+        let Some(torbox) = torbox else { return TorBoxScope::default() };
         let mut scope = TorBoxScope { torrents: s.torrents(), ..Default::default() };
         if s.hosters() {
             let kept = self.hosters.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(t, _)| t.elapsed() < HOSTERS_KEPT).map(|(_, d)| d.clone());
             let sites = match kept {
                 Some(d) => d,
-                None => self.torbox_sites(&account).await.unwrap_or_else(|e| {
+                None if account => self.torbox_sites(&torbox).await.unwrap_or_else(|e| {
                     tracing::warn!("TorBox's host list: {}", e.message);
                     Vec::new()
                 }),
+                None => Vec::new(),
             };
             (scope.domains, scope.streams) = (crate::torbox::domains(&sites, false), crate::torbox::domains(&sites, true));
         }
@@ -523,11 +547,9 @@ impl Links {
         Ok(sites)
     }
 
-    pub async fn cached(&self, hashes: Vec<String>) -> HashSet<String> {
-        match self.torbox() {
-            Some(t) => t.cached(&hashes).await.unwrap_or_default(),
-            None => HashSet::new(),
-        }
+    /// Which of these TorBox has; None when it was not asked or did not answer.
+    pub async fn cached(&self, hashes: Vec<String>) -> Option<HashSet<String>> {
+        self.torbox()?.cached(&hashes).await.ok()
     }
 
     // --- the list ---
@@ -538,15 +560,17 @@ impl Links {
     pub async fn view(&self, failed: Vec<String>, complete: Vec<String>) -> Result<Value, String> {
         let stopped = if self.may_come_back(&failed) || self.may_be_a_page(&complete) { self.rpc.tell_stopped_all().await? } else { Vec::new() };
         let asking: HashSet<String> = self.captchas.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.job.clone()).collect();
+        let turn = self.turn();
         let s = self.store();
+        let on_the_way = self.on_the_way();
         let returning = self.returning(&s, &failed, &complete, &stopped);
         let jobs: Vec<Value> = s.jobs.iter().map(|j| {
             let torbox = !matches!(j.work, Work::File { source: Source::Host { .. } | Source::Direct { .. } });
             j.with_failure_episode(json!({
                 "id": j.id, "name": j.name, "size": j.size, "dir": j.dir, "torbox": torbox,
-                "done": (j.progress * j.size as f64) as u64, "speed": j.speed,
+                "done": j.done(), "speed": j.speed,
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
-                "note": j.note, "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
+                "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
                 "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
             }))
         }).collect();
@@ -555,7 +579,8 @@ impl Links {
         let moved = s.recent_moved(now());
         // One the engine is just taking is still shown as its job (#470).
         let replaced: Vec<&String> = s.replaced.iter().chain(s.adding()).collect();
-        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "replaced": replaced, "returning": returning, "moved": moved }))
+        let (for_name, allowed) = Self::names_told(&s);
+        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed }))
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.
@@ -583,7 +608,8 @@ impl Links {
     pub fn pause(&self, id: Option<&str>, paused: bool) -> Result<usize, String> {
         let mut changed = Vec::new();
         let mut s = self.store();
-        let before = s.jobs.clone();
+        let before = (s.jobs.clone(), s.names.clone());
+        s.names.left_to_the_user(id);
         for j in s.jobs.iter_mut().filter(|j| id.is_none_or(|i| i == j.id)) {
             if j.step == Step::Failed && paused {
                 continue;
@@ -599,12 +625,15 @@ impl Links {
             }
             changed.push(j.id.clone());
         }
-        if changed.is_empty() {
+        if !paused {
+            s.names.by_hand.extend(changed.iter().cloned());
+        }
+        if changed.is_empty() && s.names == before.1 {
             return Ok(0);
         }
         if let Err(e) = self.write(&mut s) {
             tracing::warn!("{e}");
-            s.jobs = before;
+            (s.jobs, s.names) = before;
             return Err("The list of downloads could not be saved, so nothing was changed".into());
         }
         drop(s);
@@ -625,8 +654,10 @@ impl Links {
     pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
         self.after_restart();
         let admit = tokio::spawn(Arc::clone(&self).admit_loop(shutdown.clone()));
+        let speeds = tokio::spawn(Arc::clone(&self).speed_loop(shutdown.clone()));
         self.rounds(shutdown).await;
         let _ = admit.await;
+        let _ = speeds.await;
         // Waits and CAPTCHAs sit on their own threads: they must not hold up the service's stop.
         let open: Vec<String> = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for id in open {
@@ -637,6 +668,7 @@ impl Links {
 
     async fn rounds(self: &Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let mut torbox_at = Instant::now() - TORBOX_EVERY;
+        let mut names_at = Instant::now();
         let mut pruned = Instant::now();
         loop {
             tokio::select! {
@@ -651,6 +683,10 @@ impl Links {
                 if torbox_at.elapsed() >= TORBOX_EVERY {
                     self.ask_torbox().await;
                     torbox_at = Instant::now();
+                }
+                if names_at.elapsed() >= shared::LOOK_EVERY {
+                    self.follow_names().await;
+                    names_at = Instant::now();
                 }
                 self.follow_finished().await;
                 self.follow_programs().await;
@@ -674,195 +710,6 @@ impl Links {
         all.extend(self.rpc.tell_stopped_all().await?);
         Ok(all)
     }
-
-    // --- TorBox ---
-
-    async fn send_to_torbox(&self) {
-        let open = |j: &&Job| !matches!(j.work, Work::File { .. }) && matches!(j.step, Step::Waiting | Step::Sending) && !j.paused && j.after <= now();
-        for _ in 0..5 {
-            let Some(job) = self.store().jobs.iter().find(open).cloned() else { return };
-            let Some(account) = self.torbox() else {
-                self.edit(&job.id, |j| { j.after = now() + 10; j.note = "Waiting: TorBox is off or has no key".into(); });
-                continue;
-            };
-            match self.send_one(&account, &job).await {
-                Ok(c) => {
-                    self.edit(&job.id, |j| {
-                        j.step = Step::Fetching;
-                        j.remote = c.0;
-                        j.hash = c.1;
-                        j.since = now();
-                        j.note = "Through TorBox".into();
-                    });
-                }
-                Err(e) => self.not_sent(&job, e).await,
-            }
-            let _ = self.save();
-        }
-    }
-
-    /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
-    async fn send_one(&self, t: &TorBox, job: &Job) -> Result<(Option<u64>, String), TorBoxError> {
-        let (section, hash) = match &job.work {
-            Work::Magnet { link } => (Section::Torrents, aria2_protocol::bittorrent::magnet::MagnetLink::parse(link).map(|m| m.info_hash_hex().to_ascii_lowercase()).unwrap_or_default()),
-            Work::Torrent { path } => (Section::Torrents, std::fs::read(path).ok().and_then(|b| aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&b).ok()).map(|m| hex::encode(m.network_info_hash())).unwrap_or_default()),
-            _ => (Section::Webdl, String::new()),
-        };
-        let link = if let Work::Link { link } = &job.work { Some(link.as_str()) } else { None };
-        let there = t.list(section).await?.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
-        if let Some(e) = there {
-            return Ok((Some(e.id), e.hash));
-        }
-        if job.step == Step::Sending && !hash.is_empty() && t.queued(section).await?.contains(&hash) {
-            return Ok((None, hash));
-        }
-        self.edit(&job.id, |j| j.step = Step::Sending);
-        let _ = self.save();
-        let c = match &job.work {
-            Work::Magnet { link } => t.add_magnet(link).await?,
-            Work::Torrent { path } => {
-                let bytes = std::fs::read(path).map_err(|_| TorBoxError { unreachable: false, retry: None, message: "The kept torrent file is gone".into() })?;
-                t.add_torrent_file(&bytes).await?
-            }
-            Work::Link { link } => t.add_link(link, job.password.as_deref()).await?,
-            Work::File { .. } => return Err(TorBoxError { unreachable: false, retry: None, message: "Nothing to send".into() }),
-        };
-        Ok((c.id, if c.hash.is_empty() { hash } else { c.hash }))
-    }
-
-    async fn not_sent(&self, job: &Job, e: TorBoxError) {
-        if let Some(wait) = e.retry {
-            self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + wait; j.note = format!("{} (next try in {})", e.message, minutes(wait)); });
-            return;
-        }
-        if !e.unreachable {
-            self.edit(&job.id, |j| j.fail(e.message));
-            return;
-        }
-        if job.tries < 1 {
-            self.edit(&job.id, |j| { j.tries += 1; j.after = now() + 3; j.note = e.message; });
-            return;
-        }
-        // Without TorBox the add goes the ordinary way (DL-14).
-        let o = options(&job.dir, job.plain);
-        let added = match &job.work {
-            Work::Magnet { link } => self.rpc.add_uri(&[link.clone()], &o).await,
-            Work::Torrent { path } => match std::fs::read(path) {
-                Ok(b) => self.rpc.add_file(false, base64::engine::general_purpose::STANDARD.encode(b), &o).await,
-                Err(_) => Err(CallError::Rejected("the kept torrent file is gone".into())),
-            },
-            Work::Link { link } => {
-                let own = Url::parse(link).ok().and_then(|u| host_for(&u));
-                self.edit(&job.id, |j| match own {
-                    Some(h) => { j.work = Work::File { source: Source::Host { host: h.id().into(), page: link.clone() } }; j.step = Step::Waiting; j.tries = 0; j.after = 0; j.note.clear(); }
-                    None => j.fail(e.message),
-                });
-                return;
-            }
-            Work::File { .. } => return,
-        };
-        match added {
-            Ok(_) => {
-                if let Work::Torrent { path } = &job.work { let _ = std::fs::remove_file(path); }
-                self.store().jobs.retain(|j| j.id != job.id);
-                let _ = self.rpc.save_session().await;
-            }
-            Err(CallError::Rejected(e)) => self.edit(&job.id, |j| j.fail(plain_error(&e))),
-            Err(CallError::Uncertain(_)) => self.edit(&job.id, |j| j.fail("The engine's answer was lost; look at the list before trying again")),
-        }
-    }
-
-    /// Progress of what TorBox is fetching; what is ready becomes one job per file.
-    async fn ask_torbox(&self) {
-        for section in [Section::Torrents, Section::Webdl] {
-            let jobs: Vec<Job> = self.store().jobs.iter().filter(|j| j.step == Step::Fetching && !j.paused && j.after <= now() && matches!(j.work, Work::Link { .. }) == (section == Section::Webdl)).cloned().collect();
-            if jobs.is_empty() {
-                continue;
-            }
-            let Some(t) = self.torbox() else {
-                for j in &jobs { self.edit(&j.id, |j| j.note = "Waiting: TorBox is off or has no key".into()); }
-                continue;
-            };
-            let list = match t.list(section).await {
-                Ok(l) => l,
-                Err(e) => {
-                    // Kept: TorBox goes on fetching. A refused key is not asked with again every 5 seconds.
-                    let wait = e.retry.unwrap_or(if e.unreachable { 15 } else { 60 });
-                    for j in &jobs { self.edit(&j.id, |j| { j.note = e.message.clone(); j.after = now() + wait; }); }
-                    continue;
-                }
-            };
-            let queued = if jobs.iter().any(|j| find(&list, j).is_none()) { t.queued(section).await.unwrap_or_default() } else { HashSet::new() };
-            for job in jobs {
-                let Some(e) = find(&list, &job) else {
-                    self.edit(&job.id, |j| {
-                        if !j.hash.is_empty() && queued.contains(&j.hash) {
-                            j.since = now();
-                            j.note = "Waiting for a free place in TorBox".into();
-                        } else if now().saturating_sub(j.since) > 90 {
-                            j.remote = None;
-                            j.fail("TorBox no longer has this download");
-                        }
-                    });
-                    continue;
-                };
-                if let Some(error) = &e.error {
-                    self.edit(&job.id, |j| { j.remote = None; j.fail(format!("TorBox: {error}")); });
-                } else if e.ready && !e.files.is_empty() {
-                    self.split(&job, section, e);
-                } else {
-                    self.edit(&job.id, |j| {
-                        j.remote = Some(e.id);
-                        j.since = now();
-                        j.progress = e.progress;
-                        j.speed = e.speed;
-                        if e.size > 0 { j.size = e.size; }
-                        if !e.name.is_empty() { j.name = text::safe_name(&e.name); }
-                        j.note = format!("Through TorBox, {}", if e.state.is_empty() { "fetching" } else { &e.state });
-                    });
-                }
-            }
-            let _ = self.save();
-        }
-    }
-
-    fn split(&self, job: &Job, section: Section, e: &Entry) {
-        let chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
-            e.files.iter().collect()
-        } else {
-            let matched = match_torbox_files(&e.files, &job.selected_paths, &e.name);
-            if matched.len() != job.selected_paths.len() {
-                self.edit(&job.id, |j| j.fail("A chosen file was not found in TorBox"));
-                return;
-            }
-            matched
-        };
-        let mut s = self.store();
-        let mut taken: HashSet<String> = s.jobs.iter().filter(|j| j.id != job.id).map(|j| path_key(&j.dir, &j.name)).collect();
-        let files: Vec<Job> = chosen.into_iter().map(|f| {
-            let mut dir = job.dir.clone();
-            if e.files.len() > 1 {
-                dir.extend(f.folder.iter().map(|p| text::safe_name(p)));
-            }
-            let name = unique(&mut taken, &dir, &text::safe_name(&f.name));
-            Job {
-                id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, size_precision: None, dir, unnamed: false, plain: job.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(),
-                note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: None,
-            }
-        }).collect();
-        if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
-            s.jobs.splice(at..=at, files);
-        }
-        drop(s);
-        if let Work::Torrent { path } = &job.work {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-fn find<'a>(list: &'a [Entry], job: &Job) -> Option<&'a Entry> {
-    list.iter().find(|e| job.remote == Some(e.id)).or_else(|| list.iter().find(|e| !job.hash.is_empty() && e.hash == job.hash))
 }
 
 fn options(dir: &Path, plain: bool) -> Map<String, Value> {
@@ -873,46 +720,6 @@ fn options(dir: &Path, plain: bool) -> Map<String, Value> {
         o.insert("follow-metalink".into(), json!("false"));
     }
     o
-}
-
-fn norm_rel_path(p: &str) -> String {
-    p.replace('\\', "/").trim_matches('/').to_ascii_lowercase()
-}
-
-/// Match chosen torrent file paths against TorBox's file list (DL-24).
-/// TorBox paths may include the torrent's root folder name as a prefix.
-fn match_torbox_files<'a>(
-    files: &'a [crate::torbox::File],
-    wanted: &[String],
-    root_name: &str,
-) -> Vec<&'a crate::torbox::File> {
-    let root_prefix = {
-        let r = norm_rel_path(root_name);
-        if r.is_empty() { None } else { Some(format!("{r}/")) }
-    };
-    let mut out = Vec::new();
-    for want in wanted {
-        let w = norm_rel_path(want);
-        if let Some(found) = files.iter().find(|f| {
-            let full = if f.folder.is_empty() {
-                norm_rel_path(&f.name)
-            } else {
-                norm_rel_path(&format!("{}/{}", f.folder.join("/"), f.name))
-            };
-            if full == w {
-                return true;
-            }
-            if let Some(prefix) = &root_prefix {
-                if full.strip_prefix(prefix) == Some(w.as_str()) {
-                    return true;
-                }
-            }
-            false
-        }) {
-            out.push(found);
-        }
-    }
-    out
 }
 
 fn key_of(path: &str) -> String {
@@ -960,8 +767,8 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, at: 0, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, password: Some("secret".into()) };
+        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();
@@ -973,5 +780,36 @@ mod tests {
     fn engine_errors_read_plainly() {
         assert_eq!(plain_error(r#"RPC aria2.addUri error: {"code":1,"message":"No URI"}"#), "No URI");
         assert_eq!((minutes(45), minutes(3600)), ("45 s".into(), "60 min".into()));
+    }
+
+    #[tokio::test]
+    async fn scope_without_account_makes_no_account_calls() {
+        struct CountingWeb(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl crate::resolver::web::Web for CountingWeb {
+            async fn send(&self, _req: crate::resolver::web::Req) -> Result<crate::resolver::web::Resp, String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err("unexpected account call".into())
+            }
+            fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+            fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+            fn cookie_header(&self, _url: &str) -> Option<String> { None }
+            fn user_agent(&self, _url: &str) -> String { String::new() }
+        }
+
+        let rpc = replacement::tests::mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} })).await;
+        let (links, dir) = replacement::tests::test_links(rpc);
+        links.settings.write().unwrap().torbox.enabled = true;
+        let web = Arc::new(CountingWeb(Default::default()));
+        let account = TorBox::new(Arc::clone(&web) as Arc<dyn crate::resolver::web::Web>, "key".into());
+        // Empty host cache without account right: uses settings for torrents, makes zero account calls.
+        let cold = links.scope_with(false, Some(account)).await;
+        assert!(cold.torrents && cold.domains.is_empty() && cold.streams.is_empty());
+        assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // With account right and empty host cache: asks the account for its host list.
+        let account = TorBox::new(Arc::clone(&web) as Arc<dyn crate::resolver::web::Web>, "key".into());
+        let _ = links.scope_with(true, Some(account)).await;
+        assert_eq!(web.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

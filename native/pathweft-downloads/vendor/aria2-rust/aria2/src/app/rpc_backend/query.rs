@@ -59,6 +59,15 @@ impl CoreRpcBackend {
         // Pathweft DL-36: only the file the engine wrote itself is taken for this download's output.
         info.written_file = group.written_file().map(str::to_string);
 
+        // Pathweft DL-38.
+        info.pathweft_size = group.options().pathweft_size.map(|size| size.to_string());
+
+        // Pathweft PROG-15.
+        info.pathweft_mark = group.options().pathweft_mark.clone();
+
+        // Pathweft DL-24.
+        info.pathweft_choose = group.waits_for_choice().then(|| "true".to_string());
+
         if let Some(http_version) = group.negotiated_http_version() {
             info = info.with_http_version(http_version);
         }
@@ -154,6 +163,8 @@ impl CoreRpcBackend {
             .with_piece_length(result.piece_length as u64)
             .with_num_pieces(result.num_pieces);
         info.written_file = result.attrs.get("writtenFile").cloned();
+        info.pathweft_size = result.attrs.get("pathweftSize").cloned();
+        info.pathweft_mark = result.attrs.get("pathweftMark").cloned();
 
         if !result.followed_by.is_empty() {
             info = info.with_followed_by(
@@ -328,11 +339,13 @@ impl CoreRpcBackend {
     pub(super) async fn get_option(&self, gid: String) -> Result<BackendResult, BackendError> {
         let gid = self.parse_gid(&gid)?.to_hex_string();
         if let Some(group) = self.group_man.group_by_hex(&gid) {
-            let (snapshot, runtime) = {
+            let (snapshot, runtime, pending) = {
                 let group = group.recover();
-                (group.effective_option_snapshot(), group.runtime_options())
+                (group.effective_option_snapshot(), group.runtime_options(), group.pending_options())
             };
-            if let Some(options) = snapshot {
+            if let Some(mut options) = snapshot {
+                // Pathweft DL-26: what it starts again with counts already.
+                options.extend(pending);
                 return Ok(BackendResult::response(BackendResponse::Options(options)));
             }
             if !runtime.is_empty() {

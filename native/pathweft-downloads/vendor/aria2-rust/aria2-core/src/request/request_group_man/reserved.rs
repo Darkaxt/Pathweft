@@ -150,6 +150,59 @@ impl ReservedQueue {
         groups.insert(new_pos, item);
         Some(new_pos)
     }
+
+    /// Moves several groups as one, in the order they have in the queue. One that is no longer
+    /// here is left out; tells how many were. A step from where they are keeps those at the end
+    /// already in their places, and none of the others passes them.
+    pub fn move_together(
+        &self,
+        gids: &[crate::request::request_group::GroupId],
+        pos: i32,
+        how: PositionMode,
+    ) -> usize {
+        let mut groups = self.groups.recover_mut();
+        let mut named: Vec<bool> = groups
+            .iter()
+            .map(|g| gids.contains(&g.recover().gid()))
+            .collect();
+        let count = named.iter().filter(|n| **n).count();
+        let len = groups.len();
+        let step = match how {
+            PositionMode::SetFromStart | PositionMode::SetFromEnd => {
+                let (picked, mut rest): (Vec<_>, Vec<_>) =
+                    groups.drain(..).zip(named).partition(|(_, n)| *n);
+                let pos = usize::try_from(pos).unwrap_or(0).min(rest.len());
+                let at = if how == PositionMode::SetFromStart {
+                    pos
+                } else {
+                    rest.len() - pos
+                };
+                rest.splice(at..at, picked);
+                groups.extend(rest.into_iter().map(|(g, _)| g));
+                return count;
+            }
+            PositionMode::MoveFromStart => i64::from(pos),
+            PositionMode::MoveFromEnd => -i64::from(pos),
+        };
+        for _ in 0..step.unsigned_abs().min(len as u64) {
+            let mut stuck = 0;
+            for n in 0..len {
+                // Towards the end the same is done from the other side.
+                let at = if step < 0 { n } else { len - 1 - n };
+                if !named[at] {
+                    continue;
+                }
+                if n == stuck {
+                    stuck += 1;
+                    continue;
+                }
+                let to = if step < 0 { at - 1 } else { at + 1 };
+                groups.swap(at, to);
+                named.swap(at, to);
+            }
+        }
+        count
+    }
 }
 
 /// Position mode for `change_position`, matching C++ `OffsetMode`.
@@ -213,5 +266,29 @@ mod tests {
         assert!(removed.is_some());
         assert_eq!(q.len(), 2);
         assert!(q.find_by_gid(GroupId(2)).is_none());
+    }
+
+    #[test]
+    fn several_move_as_one_and_keep_their_order() {
+        let moved = |queue: &[u64], gids: &[u64], pos, how| {
+            let q = ReservedQueue::new();
+            queue.iter().for_each(|id| q.push_back(make_group(*id)));
+            let gids: Vec<_> = gids.iter().map(|id| GroupId(*id)).collect();
+            let count = q.move_together(&gids, pos, how);
+            let now: Vec<u64> = q.iter_snapshot().iter().map(|g| g.recover().gid().0).collect();
+            (count, now)
+        };
+        use PositionMode::*;
+        assert_eq!(moved(&[1, 2, 3, 4], &[3, 2], 0, SetFromStart), (2, vec![2, 3, 1, 4]));
+        assert_eq!(moved(&[1, 2, 3, 4], &[3, 1], 0, SetFromEnd), (2, vec![2, 4, 1, 3]));
+        // One started meanwhile and is no longer in the queue: the others go one place.
+        assert_eq!(moved(&[2, 3, 4], &[1, 2, 3], 1, MoveFromStart), (2, vec![4, 2, 3]));
+        assert_eq!(moved(&[1, 2, 3, 4], &[2, 4], -1, MoveFromStart), (2, vec![2, 1, 4, 3]));
+        // At the end already: nobody is passed.
+        assert_eq!(moved(&[1, 2, 3], &[2, 3], 1, MoveFromStart), (2, vec![1, 2, 3]));
+        assert_eq!(moved(&[1, 2, 3], &[1, 2], -1, MoveFromStart), (2, vec![1, 2, 3]));
+        assert_eq!(moved(&[1, 2, 3, 4], &[1, 4], 1, MoveFromStart), (2, vec![2, 1, 3, 4]));
+        assert_eq!(moved(&[1, 2], &[9], 1, MoveFromStart), (0, vec![1, 2]));
+        assert_eq!(moved(&[], &[9], 0, SetFromEnd), (0, vec![]));
     }
 }

@@ -164,6 +164,7 @@ impl Host for Gofile {
             headers: vec![("Referer".into(), "https://gofile.io/".into()), ("User-Agent".into(), UA.into())],
             connections: Some(3),
             name: entry["name"].as_str().map(str::to_string),
+            size: None,
         })
     }
 }

@@ -22,8 +22,11 @@ public partial class MainWindow
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{jsonrpc="2.0",id=++id,method,@params=parameters}));await child.StandardInput.FlushAsync();
             using var response=JsonDocument.Parse(await child.StandardOutput.ReadLineAsync()??"{}");return response.RootElement.Clone();
         }
-        await Call("initialize",new{protocolVersion="2025-06-18",capabilities=new{},clientInfo=new{name="Pathweft "+label+" check",version="1"}});
+        var hello=await Call("initialize",new{protocolVersion="2025-06-18",capabilities=new{},clientInfo=new{name="Pathweft "+label+" check",version="1"}});
         await child.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await child.StandardInput.FlushAsync();
+        string told=hello.GetProperty("result").GetProperty("instructions").GetString();
+        var writing=(await Call("tools/list",new{})).GetProperty("result").GetProperty("tools").EnumerateArray().Where(t=>!t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()).Select(t=>t.GetProperty("name").GetString()).ToArray();
+        check(writing.Contains("download_request")&&writing.All(told.Contains),label+" the introduction names every tool that changes something: "+string.Join(", ",writing.Where(n=>!told.Contains(n))));
         try{await body(Call);}
         finally
         {
