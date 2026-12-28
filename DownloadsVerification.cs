@@ -41,7 +41,7 @@ internal static partial class DownloadsVerification
         var checks = new List<(string Criterion, bool Passed)>();
         void Check(bool ok, string criterion) => checks.Add((criterion, ok));
 
-        string[] validParts = ["base", "folders", "links", "hosts", "mirrors", "blocked", "details", "atonce", "unpack", "options", "programs"];
+        string[] validParts = ["base", "folders", "links", "hosts", "mirrors", "blocked", "details", "atonce", "unpack", "options", "programs", "mega"];
         HashSet<string> selectedParts = null;
         string partsEnv = Environment.GetEnvironmentVariable("PATHWEFT_DOWNLOADS_PARTS");
         if (!string.IsNullOrWhiteSpace(partsEnv))
@@ -419,6 +419,11 @@ internal static partial class DownloadsVerification
                 catch (Exception ex) { Check(false, "The checks of the list and the settings for other programs stopped: " + ex); }
                 try { await McpReview.Show(async _ => { await RunFunctionsAsync(client, profile, Check); return true; }, CancellationToken.None); }
                 catch (Exception ex) { Check(false, "The comparison of the page with the command stopped: " + ex); }
+            }
+            if (Want("mega"))
+            {
+                try { await RunMegaAsync(client, links, profile, Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } to ? to : Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
+                catch (Exception ex) { Check(false, "The Mega checks stopped: " + ex); }
             }
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");

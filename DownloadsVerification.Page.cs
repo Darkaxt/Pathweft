@@ -174,6 +174,7 @@ internal static partial class DownloadsVerification
             await settings.Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
             var hostsDrawn = Drawn(view.HostsListForVerification).ToArray();
             check(hostsDrawn.Contains("Many sites") && hostsDrawn.Contains("293") && view.HostsListForVerification.ActualHeight <= 260, "HOST-03: the table is drawn within its height: " + string.Join(", ", hostsDrawn.Take(8)));
+            await MegaSectionAsync(client, settings, view, check);
             await AtOnceInBothPlacesAsync(client, view, check);
             await ProgramsSectionAsync(client, settings, view, check);
             await ReviewWindowAsync(Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 } captures ? captures : client.DownloadsDir, check);

@@ -1,0 +1,317 @@
+#if DEBUG
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Threading;
+
+namespace FileExplorer;
+
+// MEGA-R1, MEGA-R4 to MEGA-R9 (docs/DOWNLOADS-MEGA.md): the whole way with a made-up Mega of this process. Nothing asks mega.nz.
+internal static partial class DownloadsVerification
+{
+    const string MegaApi = "g.api.mega.co.nz";
+    static readonly byte[] MegaFolderKey = [.. Enumerable.Repeat((byte)7, 16)], MegaFileKey = [.. Enumerable.Range(16, 16).Select(i => (byte)i)], MegaPlain = "0123456789"u8.ToArray();
+
+    static string Url64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    static byte[] Mixed(byte[] a, byte[] b) => [.. a.Select((x, i) => (byte)(x ^ (i < b.Length ? b[i] : 0)))];
+    static string MegaName(string name, byte[] key)
+    {
+        using var aes = Aes.Create();
+        aes.Key = key;
+        return Url64(aes.EncryptCbc(Zeroed(Encoding.UTF8.GetBytes("MEGA" + JsonSerializer.Serialize(new { n = name }))), new byte[16], PaddingMode.None));
+    }
+
+    /// The ten bytes as Mega keeps them, and the key that opens and checks them.
+    static (byte[] Coded, byte[] Key) MegaFile()
+    {
+        byte[] nonce = [.. Enumerable.Range(0xa0, 8).Select(i => (byte)i)];
+        byte[] mac = Ecb(MegaFileKey, Mixed(Ecb(MegaFileKey, [.. nonce, .. nonce]), MegaPlain)), whole = Ecb(MegaFileKey, mac);
+        byte[] ends = [.. nonce, .. Mixed(whole[..4], whole[4..8]), .. Mixed(whole[8..12], whole[12..])];
+        return (Mixed(MegaPlain, Ecb(MegaFileKey, [.. nonce, .. new byte[8]])), [.. Mixed(MegaFileKey, ends), .. ends]);
+    }
+
+    /// A shared folder with this many files, the last four digits of its name.
+    static string MegaFolder(int files, string place = "") => $"https://mega.nz/folder/MMMM{files:0000}#{Url64(MegaFolderKey)}{place}";
+
+    sealed partial class LinksFixture
+    {
+        /// How often the list of a folder was asked for, and an account's sign-in.
+        internal int MegaLists, MegaSignIns;
+
+        async Task Mega(HttpListenerContext c, string path, string body)
+        {
+            string folder = c.Request.QueryString["n"];
+            if (path == "/sc") { await Send(c, "0", kind: "application/json"); return; }
+            var asked = JsonDocument.Parse(body).RootElement[0];
+            string what = asked.GetProperty("a").GetString();
+            if (folder == null) { if (what.StartsWith("us", StringComparison.Ordinal)) Interlocked.Increment(ref MegaSignIns); await Send(c, "-9", kind: "application/json"); return; }
+            string key = "top00000:" + Url64(Ecb(MegaFolderKey, MegaFile().Key));
+            if (what == "g")
+            {
+                bool address = asked.TryGetProperty("g", out _);
+                await Send(c, JsonSerializer.Serialize(new[] { new Dictionary<string, object> { ["s"] = MegaPlain.Length, ["at"] = MegaName(NameOf(asked.GetProperty("n").GetString()), MegaFileKey), [address ? "g" : "x"] = At("/mega/" + asked.GetProperty("n").GetString()) } }), kind: "application/json");
+                return;
+            }
+            Interlocked.Increment(ref MegaLists);
+            object Folder(string id, string parent, string name)
+            {
+                byte[] own = [.. Enumerable.Range(0, 16).Select(i => (byte)(i ^ id[0]))];
+                return new { h = id, p = parent, t = 1, a = MegaName(name, own), k = "top00000:" + Url64(Ecb(MegaFolderKey, own)) };
+            }
+            string[] places = ["top00000", "sub00000", "deep0000"];
+            var files = Enumerable.Range(1, int.Parse(folder[4..])).Select(n => (object)new { h = $"m{n:0000000}", p = places[n % 3], t = 0, s = MegaPlain.Length, a = MegaName(NameOf($"m{n:0000000}"), MegaFileKey), k = key });
+            await Send(c, JsonSerializer.Serialize(new object[] { new { f = new[] { Folder("top00000", "gone0000", "Shared"), Folder("sub00000", "top00000", "Season 1"), Folder("deep0000", "sub00000", "Extras") }.Concat(files), sn = "one00000000" } }), kind: "application/json");
+        }
+
+        static string NameOf(string node) => $"part {node[4..]}.bin";
+
+        static async Task MegaContent(HttpListenerContext c)
+        {
+            byte[] coded = MegaFile().Coded;
+            c.Response.ContentType = "application/octet-stream";
+            c.Response.ContentLength64 = coded.Length;
+            if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(coded);
+        }
+    }
+
+    static async Task RunMegaAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
+    {
+        string outDir = Path.Combine(profile, "mega");
+        Directory.CreateDirectory(outDir);
+        var before = client.ReadSettings();
+        var me = new ProgramCaller(client, outDir);
+        async Task<int> Rows() => (await client.ListAllAsync())?.Count ?? -1;
+        async Task<Said> Found(string link, bool fresh = false)
+        {
+            var said = await me.Ask("find", fresh ? new() { ["links"] = new JsonArray(link), ["fresh"] = true } : new() { ["links"] = new JsonArray(link) });
+            for (int i = 0; i < 60 && (bool?)said.Say["done"] == false; i++) { await Task.Delay(500); said = await me.Ask("find", new() { ["session"] = said.Of("session") }); }
+            return said;
+        }
+        JsonObject Give(string key, string session, bool keep, params string[] sources)
+        {
+            var o = new JsonObject { ["key"] = key, ["folder"] = Path.Combine(outDir, key), ["start"] = "paused", ["session"] = session, ["take"] = new JsonArray([.. sources.Select(s => new JsonObject { ["source"] = s })]) };
+            if (keep) o["keep"] = true;
+            return o;
+        }
+        static string Source(JsonNode link) => (string)link["source"];
+        static string Named(JsonNode link) => (string)link["folder"] + "|" + (string)link["name"];
+        me.Close();
+        try
+        {
+            // --- 300 files: a plain find names them all, a plain submit takes none, a full one takes all; the site is asked once ---
+            int rows = await Rows();
+            var plain = await me.Ask("find", new() { ["full"] = false, ["links"] = new JsonArray(MegaFolder(300)) });
+            var many = await me.Ask("submit", new() { ["full"] = false, ["key"] = "plain-300", ["folder"] = outDir, ["links"] = new JsonArray(MegaFolder(300)) });
+            int none = await Rows();
+            var all = await me.Ask("submit", new() { ["key"] = "full-300", ["folder"] = Path.Combine(outDir, "300"), ["start"] = "paused", ["links"] = new JsonArray(MegaFolder(300)) });
+            string id = (string)all.Say["submission"]?["id"];
+            int added = await Rows() - none;
+            check(plain.Exit == 0 && plain.List("files").Count == 300 && many.Of("reason") == "too_many" && none == rows && all.Fine && added == 300 && web.MegaLists == 1 && me.Reviews == 0,
+                $"MEGA-R4, MEGA-R7 a folder of 300 files: a plain find names {plain.List("files").Count}, a plain submit is refused ({many.Of("reason")}), a full one adds {added}; the site was asked {web.MegaLists} times");
+            if (id != null) await me.Ask("cancel", new() { ["submission"] = id });
+            else check(false, "MEGA-R4 the full submit gave no submission: " + all.Text[..Math.Min(400, all.Text.Length)]);
+
+            // --- 501 files: never only the first part; in parts, each file once ---
+            rows = await Rows();
+            var over = await me.Ask("submit", new() { ["key"] = "full-501", ["folder"] = outDir, ["links"] = new JsonArray(MegaFolder(501)) });
+            var first = await me.Ask("find", new() { ["full"] = false, ["links"] = new JsonArray(MegaFolder(501)) });
+            check(over.Of("reason") == "too_many" && over.Of("message").Contains("\"keep\": true", StringComparison.Ordinal) && await Rows() == rows && first.List("files").Count == 500 && first.Of("note")?.Contains("501", StringComparison.Ordinal) == true,
+                $"MEGA-R4 more than 500 without a choice adds nothing and says how; a plain find says that it is not all: {over.Of("message")} {first.Of("note")}");
+            var part = await Found(MegaFolder(501));
+            string session = part.Of("session");
+            var rest = await me.Ask("find", new() { ["session"] = session, ["from"] = 500 });
+            var names = part.List("links").Concat(rest.List("links")).Select(Named).ToHashSet();
+            check(part.List("links").Count == 500 && (int?)part.Say["links_total"] == 501 && (int?)part.Say["next_from"] == 500 && rest.List("links").Count == 1 && rest.Say["next_from"] == null && names.Count == 501
+                && names.Contains(@"Season 1\Extras|part 0500.bin") && web.MegaLists == 2, $"MEGA-R4 the list is read in parts: {part.List("links").Count} + {rest.List("links").Count} of {part.Say["links_total"]}, {names.Count} names; asked {web.MegaLists} times");
+            string last = Source(rest.List("links")[0]), one = Source(part.List("links")[0]), two = Source(part.List("links")[1]);
+            var a = await me.Ask("submit", Give("part-a", session, true, last));
+            var same = await me.Ask("submit", Give("part-a", session, true, last));
+            var other = await me.Ask("submit", Give("part-a", session, true, one));
+            var twice = await me.Ask("submit", Give("part-b", session, true, one, last));
+            var told = await me.Ask("find", new() { ["session"] = session, ["from"] = 500 });
+            var b = await me.Ask("submit", Give("part-c", session, false, one, two));
+            var ended = await me.Ask("find", new() { ["session"] = session });
+            check(a.Fine && same.Of("repeated") == "true" && other.Of("reason") == "key_used" && twice.Of("reason") == "taken_already" && twice.Of("message").Contains(((string)rest.List("links")[0]["name"])!, StringComparison.Ordinal)
+                && (bool?)told.List("links")[0]["taken"] == true && (bool?)told.List("links")[0]["can_take"] == false && b.Fine && ended.Of("reason") == "session_expired" && await Rows() == rows + 3,
+                $"MEGA-R4 two submissions from one list take each file once: {same.Of("repeated")}, {other.Of("reason")}, {twice.Of("message")}, {told.List("links").FirstOrDefault()?["taken"]}, {ended.Of("reason")}, {await Rows() - rows} rows");
+            foreach (var s in new[] { a, b }) if ((string)s.Say["submission"]?["id"] is { } given) await me.Ask("cancel", new() { ["submission"] = given });
+
+            // --- a place that is gone: all is shown, nothing is chosen ---
+            rows = await Rows();
+            string gone = MegaFolder(9, "/file/gone0009");
+            var instead = await Found(gone);
+            var untold = await me.Ask("submit", new() { ["key"] = "gone-1", ["folder"] = outDir, ["links"] = new JsonArray(gone) });
+            string agent = "";
+            try { agent = JsonSerializer.Serialize(await McpTools.Query("download_add", JsonDocument.Parse(JsonSerializer.Serialize(new { url = gone })).RootElement, CancellationToken.None)); }
+            catch (InvalidOperationException ex) { agent = ex.Message; }
+            check(instead.List("links").Count == 9 && instead.List("links").All(l => (bool?)l["chosen"] == false && (bool?)l["can_take"] == true) && instead.Of("note")?.Contains("no longer", StringComparison.Ordinal) == true
+                && untold.Of("reason") == "links_gone" && agent.Contains("no longer", StringComparison.Ordinal) && await Rows() == rows,
+                $"MEGA-R6 what is there instead is listed with nothing chosen, and is not added by itself: {instead.List("links").Count}, {instead.Of("note")} | {untold.Of("message")} | {agent}");
+            var picked = Give("gone-2", instead.Of("session"), false, Source(instead.List("links")[0]));
+            picked["start"] = "now";
+            var chosen = await me.Ask("submit", picked);
+            bool Arrived(string folder, int count) => Directory.Exists(folder) && Directory.GetFiles(folder, "*.bin", SearchOption.AllDirectories) is var got && got.Length == count && !Directory.GetFiles(folder, "*.aria2", SearchOption.AllDirectories).Any() && got.All(f => File.ReadAllBytes(f).AsSpan().SequenceEqual(MegaPlain));
+            check(chosen.Fine && await WaitUntilAsync(() => Task.FromResult(Arrived(Path.Combine(outDir, "gone-2"), 1)), TimeSpan.FromSeconds(30)), "MEGA-R6 a file that is chosen there is added and arrives, decrypted: " + chosen.Text);
+
+            await MegaAgentAsync(client, outDir, Rows, Arrived, check);
+            await MegaAccountAsync(client, web, me, outDir, Arrived, check);
+            await McpReview.Show(async _ => { await MegaAddBoxAsync(client, web, outDir, pictures, check); return true; }, CancellationToken.None);
+        }
+        finally
+        {
+            me.Remove();
+            DownloadSignIns.Remove(DownloadSignIns.Mega, client);
+            await DownloadSignIns.Ending;
+            client.UpdateSettings(s => (s.Mega, s.Agent) = (before.Mega, before.Agent));
+        }
+    }
+
+    /// 65 files through the agents' tools: one more than goes without a review.
+    static async Task MegaAgentAsync(DownloadsClient client, string outDir, Func<Task<int>> rows, Func<string, int, bool> arrived, Action<bool, string> check)
+    {
+        string folder = Path.Combine(outDir, "agent");
+        client.UpdateSettings(s => s.Agent = new() { Enabled = true, Dir = folder });
+        int before = await rows(), meanwhile = -1, reviews = 0;
+        var listed = await ToolAsync("find_download_links", new { text = MegaFolder(65) });
+        int count = listed.GetProperty("packages").EnumerateArray().Sum(p => p.GetProperty("files").GetArrayLength());
+        DownloadChangeWindow.ShownForVerification = async _ => { reviews++; meanwhile = await rows(); };
+        string closed = (await ToolAsync("download_add", new { url = MegaFolder(65) })).GetRawText();
+        int after = await rows();
+        string shown = "";
+        DownloadChangeWindow.ShownForVerification = w => { reviews++; shown = string.Join(" | ", w.RowsForVerification); return w.ApplyForVerification(); };
+        string applied = (await ToolAsync("download_add", new { url = MegaFolder(65) })).GetRawText();
+        bool came = await WaitUntilAsync(() => Task.FromResult(arrived(folder, 65)), TimeSpan.FromSeconds(120));
+        check(count == 65 && listed.GetProperty("count").GetInt32() == 65 && reviews == 2 && meanwhile == before && closed.Contains("Declined", StringComparison.Ordinal) && after == before && shown.Contains("65", StringComparison.Ordinal) && came,
+            $"MEGA-R4 an agent gets the whole list of 65, a review of all of them, and nothing before Apply: {count} listed, {reviews} reviews, {meanwhile - before} and {after - before} added before, arrived {came}; {shown} {applied[..Math.Min(200, applied.Length)]}");
+    }
+
+    static async Task MegaAccountAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, string outDir, Func<string, int, bool> arrived, Action<bool, string> check)
+    {
+        const string Hidden = "made-up-word-7731";
+        me.Rights(r => r with { All = true });
+        // Mega does not know it: said at the sign-in, files go on without it, and it is not asked for each file.
+        var saved = await me.Ask("settings", new() { ["secrets"] = new JsonObject { ["sign_ins"] = new JsonArray(new JsonObject { ["host"] = "https://www.mega.co.nz/login", ["user"] = "someone@mail.example", ["password"] = Hidden }) } });
+        int asked = web.MegaSignIns;
+        var state = await client.StateAsync();
+        var read = await me.Ask("settings");
+        string row = read.Say["secrets"]?["sign_ins"]?.ToJsonString() ?? read.Text;
+        check(saved.Exit == 0 && asked > 0 && state.Accounts?.GetValueOrDefault(DownloadSignIns.Mega)?.Contains("does not know", StringComparison.Ordinal) == true && row.Contains("\"mega.nz\"", StringComparison.Ordinal) && row.Contains("\"needs_attention\":true", StringComparison.Ordinal)
+            && !(saved.Text + read.Text + File.ReadAllText(client.SettingsPath)).Contains(Hidden, StringComparison.Ordinal), $"MEGA-R1 a sign-in Mega refuses is said where it is, once for every name of the site, without its password: {row}");
+        var files = await me.Ask("submit", new() { ["key"] = "signed", ["folder"] = Path.Combine(outDir, "signed"), ["links"] = new JsonArray(MegaFolder(6)) });
+        bool came = await WaitUntilAsync(() => Task.FromResult(arrived(Path.Combine(outDir, "signed"), 6)), TimeSpan.FromSeconds(40));
+        int quiet = web.MegaSignIns;
+        var again = await me.Ask("settings", new() { ["do"] = new JsonArray("check_sign_ins") });
+        check(files.Fine && came && quiet == asked && web.MegaSignIns > quiet && again.Text.Contains("does not know", StringComparison.Ordinal),
+            $"MEGA-R1 its files go on without the account and do not ask with it again; a check does: arrived {came}, asked {asked}, {quiet}, {web.MegaSignIns}; {again.Say["did"]?.ToJsonString()}");
+        await me.Ask("settings", new() { ["secrets"] = new JsonObject { ["sign_ins"] = new JsonArray(new JsonObject { ["host"] = "mega.nz", ["password"] = null }) } });
+        await DownloadSignIns.Ending;
+        state = await client.StateAsync();
+        check(DownloadSignIns.List(client).All(s => s.Host != DownloadSignIns.Mega) && !DownloadsSecrets.Saved(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega)) && state.Accounts?.ContainsKey(DownloadSignIns.Mega) != true, "MEGA-R1 taken away, nothing of it is left and nothing needs attention");
+
+        var set = await me.Ask("settings", new() { ["set"] = new JsonObject { ["mega.allWait"] = true, ["mega.largeNeedPaid"] = true, ["mega.folderMinutes"] = 0, ["mega.damaged"] = "again_delete" } });
+        var wrong = await me.Ask("settings", new() { ["set"] = new JsonObject { ["mega.folderMinutes"] = 61 } });
+        check(set.Fine && client.ReadSettings().Mega is { AllWait: true, LargeNeedPaid: true, FolderMinutes: 0, Damaged: "again_delete" } && wrong.Of("reason") == "bad_option", $"MEGA-R7 to MEGA-R9 a program with the right for it changes the four settings: {set.Say["changed"]?.ToJsonString()} {wrong.Of("reason")}");
+        client.UpdateSettings(s => s.Mega = new());
+    }
+
+    static async Task MegaAddBoxAsync(DownloadsClient client, LinksFixture web, string outDir, string pictures, Action<bool, string> check)
+    {
+        var box = DownloadAddDialog.MakeForVerification(client, outDir);
+        box.Show();
+        box.LinksForVerification.Text = MegaFolder(600);
+        bool looked = await WaitUntilAsync(() => Task.FromResult(box.DoneForVerification && box.RowsForVerification.Length == 600), TimeSpan.FromSeconds(30));
+        await box.Dispatcher.InvokeAsync(box.UpdateLayout, DispatcherPriority.ApplicationIdle);
+        var view = box.ListForVerification;
+        string[] Headings() => [.. ((ListCollectionView)view.ItemsSource).Groups.Cast<CollectionViewGroup>().Select(g => (DownloadLinkHeading)g.Name).Select(h => h.Title + (h.Path.Length > 0 ? " (" + h.Path + ")" : "")).Order(StringComparer.Ordinal)];
+        int drawn = Enumerable.Range(0, view.Items.Count).Count(i => view.ItemContainerGenerator.ContainerFromIndex(i) is ListViewItem) + Drawn(view).Count(t => t.StartsWith("part ", StringComparison.Ordinal));
+        string[] headings = looked ? Headings() : [];
+        check(looked && headings.SequenceEqual([@"Extras (Shared\Season 1\Extras)", @"Season 1 (Shared\Season 1)", "Shared"]) && drawn < 200 && box.RowsForVerification.All(r => r.Take) && box.SearchForVerification.Visibility == Visibility.Visible,
+            $"MEGA-R4 600 files stand under their folders, and only those in view are drawn ({drawn}): {string.Join("; ", headings)}; {box.SummaryForVerification}");
+        await Picture(box, Path.Combine(pictures, "downloads-mega-box.png"));
+
+        // All and None work on what the search shows, the count is of all.
+        box.SearchForVerification.Text = "part 059";
+        int shows = view.Items.Count;
+        box.AllForVerification = false;
+        int left = box.RowsForVerification.Count(r => r.Take);
+        await Picture(box, Path.Combine(pictures, "downloads-mega-box-search.png"));
+        string summary = box.SummaryForVerification;
+        box.SearchForVerification.Text = "";
+        check(shows == 10 && left == 590 && summary.StartsWith("590 files chosen", StringComparison.Ordinal) && view.Items.Count == 600 && box.AllForVerification == false, $"MEGA-R4 a search narrows the list, and All works on what it shows: {shows} shown, {left} still chosen; {summary}");
+
+        // A second look asks the site, and what was chosen stays.
+        int asked = web.MegaLists;
+        box.AgainForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        bool again = await WaitUntilAsync(() => Task.FromResult(web.MegaLists == asked + 1 && box.DoneForVerification && box.RowsForVerification.Length == 600), TimeSpan.FromSeconds(30));
+        check(again && box.RowsForVerification.Count(r => r.Take) == 590 && box.RowsForVerification.Where(r => !r.Take).All(r => r.Name.Contains("part 059", StringComparison.Ordinal)), $"MEGA-R7 Look again asks the site and keeps what was chosen: asked {web.MegaLists - asked} times, {box.RowsForVerification.Count(r => r.Take)} chosen");
+        box.Close();
+
+        var other = DownloadAddDialog.MakeForVerification(client, outDir);
+        other.Show();
+        other.LinksForVerification.Text = MegaFolder(9, "/folder/gone0009");
+        bool shown = await WaitUntilAsync(() => Task.FromResult(other.DoneForVerification && other.RowsForVerification.Length == 9), TimeSpan.FromSeconds(20));
+        await Picture(other, Path.Combine(pictures, "downloads-mega-gone.png"));
+        check(shown && other.RowsForVerification.All(r => !r.Take && r.CanTake) && other.SummaryForVerification.Contains("no longer", StringComparison.Ordinal), $"MEGA-R6 the box lists what is there instead with nothing chosen and says why: {other.SummaryForVerification}");
+        other.Close();
+    }
+
+    /// The part "Mega" of Settings, Downloads, with a service that is not there.
+    static async Task MegaSectionAsync(DownloadsClient client, SettingsWindow settings, DownloadsSettingsView view, Action<bool, string> check)
+    {
+        var usual = client.ResolverOverrideForVerification;
+        string answer = "{}", code = null;
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            if (method != "pathweft.siteCheck") return usual(method, args);
+            var sent = JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement;
+            code = sent.TryGetProperty("code", out var c) ? c.GetString() : null;
+            return Task.FromResult(JsonDocument.Parse(answer).RootElement.Clone());
+        };
+        try
+        {
+            await view.RefreshStateAsync();
+            string without = view.MegaForVerification;
+            DownloadSignIns.Save("mega.io", "someone@mail.example", "made-up", client);
+            await DownloadSignIns.Ending;
+            answer = """{"ok":false,"code":true,"message":"Mega asks for the code of your authenticator app"}""";
+            await view.CheckMegaForVerification();
+            string asks = view.MegaForVerification;
+            bool shown = view.MegaCodeShownForVerification;
+            answer = """{"ok":true,"kind":"Pro I","paid":true,"until":1830000000,"cycle":"M","traffic":{"most":1099511627776,"left":600000000000,"used":400000000000,"reserved":99511627776,"usable":600000000000},"shared":{"percent":25,"reserved":1073741824}}""";
+            await view.CheckMegaForVerification("123456");
+            string says = view.MegaForVerification;
+            check(without.StartsWith("No account", StringComparison.Ordinal) && asks.Contains("authenticator", StringComparison.Ordinal) && shown && code == "123456" && !view.MegaCodeShownForVerification
+                && says.StartsWith("someone@mail.example", StringComparison.Ordinal) && says.Contains("Pro I, paid by the month, until ", StringComparison.Ordinal) && says.Contains("can be used, of 1", StringComparison.Ordinal) && says.Contains("25 %", StringComparison.Ordinal),
+                "MEGA-R1 Settings asks for the code and then shows the account: " + says.Replace("\n", " / "));
+            if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 })
+            {
+                await settings.Dispatcher.InvokeAsync(settings.UpdateLayout, DispatcherPriority.ApplicationIdle);
+                MainWindow.WholePagePicture(settings, "settings-whole-Downloads-mega");
+            }
+            answer = """{"ok":true,"kind":"Free","traffic":null}""";
+            await view.CheckMegaForVerification();
+            check(view.MegaForVerification.Contains("Traffic: not known", StringComparison.Ordinal), "MEGA-R1 a figure that was not sent is not 0: " + view.MegaForVerification.Replace("\n", " / "));
+
+            var (allWait, large, minutes, damaged) = view.MegaBoxesForVerification;
+            bool first = allWait.IsChecked == false && large.IsChecked == false && minutes.Text == "5" && client.ReadSettings().Mega is { Damaged: "keep" };
+            allWait.IsChecked = true;
+            allWait.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            minutes.Text = "99";
+            minutes.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+            damaged.SelectedIndex = damaged.Items.Count - 1;
+            check(first && minutes.Text == "60" && client.ReadSettings().Mega is { AllWait: true, LargeNeedPaid: false, FolderMinutes: 60, Damaged: "again_delete" }, $"MEGA-R7 to MEGA-R9 the four settings are off or as in the original at first, and are saved: {JsonSerializer.Serialize(client.ReadSettings().Mega)}");
+            DownloadSignIns.Remove("mega.nz", client);
+            await DownloadSignIns.Ending;
+            await view.RefreshStateAsync();
+            check(view.MegaForVerification.StartsWith("No account", StringComparison.Ordinal) && !view.MegaCodeShownForVerification, "MEGA-R1 without the sign-in the account is gone from the page");
+        }
+        finally { client.ResolverOverrideForVerification = usual; }
+    }
+}
+#endif
