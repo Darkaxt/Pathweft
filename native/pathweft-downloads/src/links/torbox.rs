@@ -76,6 +76,12 @@ impl Links {
     }
 
     pub(super) async fn not_sent(&self, job: &Job, e: TorBoxError) {
+        // It may have been paused, changed or taken away while TorBox was asked.
+        let Some(live) = self.store().jobs.iter().find(|j| j.id == job.id).cloned() else { return };
+        if live.paused {
+            return;
+        }
+        let job = &Job { tries: job.tries, ..live };
         if let Some(wait) = e.retry {
             self.edit(&job.id, |j| { j.step = Step::Waiting; j.after = now() + wait; j.note = format!("{} (next try in {})", e.message, minutes(wait)); });
             return;
@@ -130,7 +136,9 @@ impl Links {
                 if job.start == "next" {
                     let _ = self.rpc.change_position(&gid, 0, "POS_SET").await;
                 }
-                self.drop_job(job);
+                if self.drop_job(job) {
+                    let _ = self.engine_does("aria2.pause", &gid).await;
+                }
                 let _ = self.rpc.save_session().await;
             }
             Err(CallError::Rejected(e)) => self.edit(&job.id, |j| j.fail(plain_error(&e))),
@@ -192,10 +200,10 @@ impl Links {
         }
     }
 
-    fn split(&self, job: &Job, section: Section, e: &Entry) {
+    pub(super) fn split(&self, job: &Job, section: Section, e: &Entry) {
         let mut s = self.store();
-        // The files may have been chosen while TorBox was asked.
-        let Some(job) = s.jobs.iter().find(|j| j.id == job.id).cloned() else { return };
+        // It may have been paused or its files chosen while TorBox was asked. A paused one becomes its files once it goes on.
+        let Some(job) = s.jobs.iter().find(|j| j.id == job.id && !j.paused).cloned() else { return };
         let mut chosen: Vec<&crate::torbox::File> = if job.selected_paths.is_empty() {
             e.files.iter().collect()
         } else {

@@ -166,6 +166,11 @@ impl Links {
     /// marked first, with its limits and the files that were chosen. The job is taken off the list when that is written down.
     pub(in crate::links) async fn start_here(&self, job: &Job, a: &Asked) {
         let Some((id, part)) = whose(&a.mark) else { return };
+        // No request of a program comes between; what the owner did to the job meanwhile counts.
+        let _one = self.programs.one.lock().await;
+        let Some(job) = self.store().jobs.iter().find(|j| j.id == job.id).cloned() else { return };
+        let job = &job;
+        let Some(a) = &job.asked else { return };
         let mut f = Found::default();
         let mut numbers = Vec::new();
         match &job.work {
@@ -194,7 +199,7 @@ impl Links {
             let Some((p, items)) = b.marked(&a.mark) else { return };
             // This run gave it already and waits for it to show.
             let given = p.hand == Hand::Asked && p.here;
-            (p.hand, p.here, p.paused) = (Hand::Asked, true, job.paused);
+            (p.hand, p.here, p.released, p.paused, p.first) = (Hand::Asked, true, false, job.paused, job.start == "next");
             p.names = matches!(job.work, Work::Magnet { .. }) && items.iter().all(|i| i.file == 0);
             given
         };
@@ -202,30 +207,38 @@ impl Links {
             return;
         }
         if there || given {
-            self.let_in(id, part, false, job.start == "next").await;
+            self.let_in(id, part, false).await;
         } else {
             let plan = Plan { plain: job.plain, options: job.options.clone(), start: job.start.clone(), choose: a.choose, ..Default::default() };
             self.give_list(id, part, &f, &numbers, &job.dir, &plan, true).await;
         }
-        let (hand, refused) = {
+        let (hand, refused, rows) = {
             let mut b = self.programs.book();
             let Some((p, items)) = b.marked(&a.mark) else { return };
-            (p.hand, items.iter().find(|i| i.id == job.id && i.state == State::Failed).map(|i| i.error.clone()))
+            (p.hand, items.iter().find(|i| i.id == job.id && i.state == State::Failed).map(|i| i.error.clone()), items.iter().map(|i| i.id.clone()).collect::<HashSet<_>>())
         };
         if let Some(error) = refused {
             self.edit(&job.id, |j| j.fail(error));
-        } else if hand != Hand::Asked {
-            self.drop_job(job);
+        } else if hand != Hand::Asked && self.drop_job(job) && !job.paused {
+            // It was paused while the engine took it.
+            for gid in rows.iter().filter(|gid| !gid.is_empty() && !gid.starts_with("job-")) {
+                let _ = self.engine_does("aria2.pause", gid).await;
+            }
         }
         let _ = self.save();
     }
 
-    /// What was done to it is written down elsewhere; its kept torrent file goes too.
-    pub(in crate::links) fn drop_job(&self, job: &Job) {
-        self.store().jobs.retain(|j| j.id != job.id);
+    /// What was done to it is written down elsewhere; its kept torrent file goes too. Tells whether it was paused at the end.
+    pub(in crate::links) fn drop_job(&self, job: &Job) -> bool {
+        let mut paused = false;
+        self.store().jobs.retain(|j| {
+            paused |= j.id == job.id && j.paused;
+            j.id != job.id
+        });
         if let Work::Torrent { path } = &job.work {
             let _ = std::fs::remove_file(path);
         }
+        paused
     }
 
     /// PROG-15, PROG-19: which files of a link are fetched, by its source and the numbers inside it. All is checked before anything changes.
@@ -289,7 +302,7 @@ impl Links {
 
     async fn choose_inside(&self, gid: &str, files: &[usize]) -> Result<(), String> {
         let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        self.change_held(gid, json!({ "select-file": list })).await
+        self.choose_files(gid, &list).await
     }
 
     /// Each file is a download of its own, or all are one job of TorBox that has not become its files yet.
@@ -327,6 +340,15 @@ impl Book {
         let Some(part) = s.items.get(at).map(|i| i.part) else { return };
         if let Some(p) = s.parts.get_mut(part) {
             p.paused = false;
+        }
+    }
+
+    /// The program paused it before it was let go, or before its files were chosen: neither starts it now.
+    pub(super) fn paused(&mut self, id: &str, at: usize) {
+        let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let Some(part) = s.items.get(at).map(|i| i.part) else { return };
+        if let Some(p) = s.parts.get_mut(part).filter(|p| p.hand != Hand::Done || p.choose) {
+            p.paused = true;
         }
     }
 
@@ -455,6 +477,21 @@ mod tests {
         assert_eq!((&told["folders"], &told["torbox"]), (&json!([dir.clone()]), &json!(["s"])));
         let other = l.clone().submission_add(o.clone(), take(), plan.clone(), through, Go::Add(Some(vec![dir.join("other")]))).await.unwrap();
         assert_eq!((&other["refused"], l.store().jobs.len()), (&json!("folder_changed"), 0));
+        // A number the torrent does not have, beside one that it has: nothing is left out in silence.
+        let mut t = Found::default();
+        (t.kind, t.torbox, t.name) = (Kind::Torrent(b"t".to_vec()), true, Some("Set".into()));
+        t.files = vec![LinkFile { index: 1, path: "a.bin".into(), size: 4 }];
+        let none = l.clone().submission_add(o.clone(), vec![Take { source: "s".into(), found: t, files: vec![1, 9] }], plan.clone(), through, Go::Add(None)).await.unwrap();
+        assert_eq!((&none["refused"], l.store().jobs.len()), (&json!("not_in_list"), 0));
+        // An address that is gone beside a good one: neither is added.
+        let direct = |state| {
+            let mut f = Found::default();
+            (f.kind, f.url, f.state) = (Kind::Direct, "https://files.example/f.zip".into(), state);
+            Take { source: "s".into(), found: f, files: Vec::new() }
+        };
+        use crate::resolver::State as Look;
+        let none = l.clone().submission_add(o.clone(), vec![direct(Look::Unknown), direct(Look::Offline)], plan.clone(), through, Go::Add(None)).await.unwrap();
+        assert_eq!((&none["refused"], l.programs.book().submissions.len()), (&json!("links_gone"), 0));
         let r = l.clone().submission_add(o, take(), plan, through, Go::Add(Some(vec![dir.clone()]))).await.unwrap();
         assert_eq!((&r["submission"]["state"], &r["submission"]["files"][0]["torbox"]), (&json!("waiting"), &json!(true)));
         let mut job = l.store().jobs[0].clone();
@@ -463,6 +500,29 @@ mod tests {
         l.not_sent(&job, TorBoxError { unreachable: true, retry: None, message: "TorBox does not answer".into() }).await;
         assert!(l.store().jobs[0].after > now() && l.store().jobs[0].note.starts_with("Waiting for TorBox"));
         assert!(said.lock().unwrap().iter().all(|m| !m.starts_with("aria2.add")));
+
+        // Paused while TorBox was asked: neither a late refusal nor a late "ready" goes on with it.
+        l.pause(None, true).unwrap();
+        l.not_sent(&job, TorBoxError { unreachable: false, retry: None, message: "No".into() }).await;
+        let ready = crate::torbox::Entry { id: 7, ready: true, name: "Set".into(), files: vec![crate::torbox::File { id: 1, name: "a.bin".into(), size: 4, ..Default::default() }], ..Default::default() };
+        l.split(&job, crate::torbox::Section::Torrents, &ready);
+        assert!(matches!(l.store().jobs.as_slice(), [j] if j.id == job.id && j.paused && j.step != Step::Failed));
+        l.pause(None, false).unwrap();
+        l.split(&job, crate::torbox::Section::Torrents, &ready);
+        assert!(matches!(l.store().jobs.as_slice(), [j] if j.id != job.id && !j.paused));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_folder_that_was_checked_is_the_one_that_is_used() {
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut f = Found::default();
+        (f.kind, f.url) = (Kind::TorBoxOnly, "https://share.example/f".into());
+        // The settings of the service are others by now.
+        let checked = crate::settings::Settings { dir: dir.join("checked").to_string_lossy().into_owned(), ..Default::default() };
+        let plan = Plan { settings: Some(checked), torbox: true, start: "now".into(), ..Default::default() };
+        l.add(vec![(0, Some(f))], plan).await;
+        assert!(l.store().jobs[0].dir.starts_with(dir.join("checked")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

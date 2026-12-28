@@ -98,7 +98,10 @@ impl Item {
 /// Why this link is not taken, if so.
 fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, String>) -> Option<(&'static str, String)> {
     let f = &t.found;
-    let name = || f.name.clone().unwrap_or_else(|| crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned());
+    let name = || shown_name(f);
+    if let Some(message) = gone(f) {
+        return Some(("links_gone", message));
+    }
     match &f.kind {
         Kind::Torrent(_) | Kind::Metalink(_) if f.files.is_empty() => Some(("not_added", f.detail.clone().unwrap_or_else(|| format!("{} has no files that can be read.", name())))),
         Kind::Torrent(_) | Kind::Metalink(_) if t.files.is_empty() => Some(("nothing_chosen", format!("Choose at least one file of {}.", name()))),
@@ -106,13 +109,30 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
         Kind::TorBoxOnly if !routes.torbox => Some(("needs_torbox", format!("{} comes only through TorBox, and this program may not use it.", name()))),
         Kind::Torrent(_) => t.files.iter().find(|n| f.files.iter().all(|lf| lf.index != **n)).map(|n| ("not_in_list", format!("{} has no file {n}.", name()))),
         Kind::Metalink(bytes) => check_list(bytes, engine, routes.upload, &f.files, &t.files).err(),
-        Kind::Host(_) if f.no_file || f.state == crate::resolver::State::Offline => Some(("links_gone", f.detail.clone().unwrap_or_else(|| format!("There is no file behind {}.", name())))),
         // The server opens these before; one that is still a link would start unseen.
         Kind::Direct if !plain && crate::resolver::opened::starts_more(f) => Some(("not_added", format!("{} could not be opened.", name()))),
         Kind::Magnet if !t.files.is_empty() => Some(("not_in_list", format!("The files of {} are not known yet; ask for choose_files and pick them then.", name()))),
         _ if !t.files.is_empty() => Some(("not_in_list", format!("{} has no files to choose from.", name()))),
         _ => None,
     }
+}
+
+fn shown_name(f: &Found) -> String {
+    f.name.clone().unwrap_or_else(|| crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned())
+}
+
+/// Why there is nothing to take behind a link that was looked at. One that did not say may still be there.
+pub fn gone(f: &Found) -> Option<String> {
+    let gone = f.state == crate::resolver::State::Offline || f.no_file && matches!(f.kind, Kind::Host(_));
+    gone.then(|| f.detail.clone().unwrap_or_else(|| format!("There is no file behind {}.", shown_name(f))))
+}
+
+/// Whether a list of file numbers as the engine writes it ("1,3-5") has this one.
+fn has_number(list: &str, n: usize) -> bool {
+    list.split(',').any(|p| match p.trim().split_once('-') {
+        Some((from, to)) => from.parse().unwrap_or(1) <= n && n <= to.parse().unwrap_or(usize::MAX),
+        None => p.trim().parse() == Ok(n),
+    })
 }
 
 impl Links {
@@ -127,6 +147,11 @@ impl Links {
         }
         if takes.is_empty() {
             return Ok(refused("nothing_chosen", "Choose at least one link."));
+        }
+        // The numbers that were given are checked before any of them is left out.
+        let foreign = |t: &Take| t.files.iter().copied().find(|n| t.found.files.iter().all(|f| f.index != *n)).filter(|_| !t.found.files.is_empty());
+        if let Some((t, n)) = takes.iter().find_map(|t| Some((t, foreign(t)?))) {
+            return Ok(refused("not_in_list", &format!("{} has no file {n}.", shown_name(&t.found))));
         }
         // Without a choice all files are taken and wait for one, if that was asked for.
         let choose = std::mem::take(&mut plan.choose);
@@ -162,13 +187,14 @@ impl Links {
             Go::Add(Some(told)) if told != folders => return Ok(refused("folder_changed", "The folders for these files have changed meanwhile; nothing was added.")),
             Go::Add(_) => {}
         }
+        plan.settings = Some(settings.clone());
         let (mut items, mut parts, mut same) = (Vec::new(), Vec::new(), SameFiles::default());
         let mut numbers = Vec::new();
         for (part, t) in takes.iter().enumerate() {
             let magnet = t.found.kind == Kind::Magnet;
             let list = matches!(t.found.kind, Kind::Torrent(_) | Kind::Metalink(_));
             let given = (list || magnet) && !routes.through_torbox(&t.found);
-            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], here: true });
+            parts.push(Part { source: t.source.clone(), hand: if given { Hand::Asked } else { Hand::Done }, paused: plan.start == "paused", names: magnet, choose: held[part], first: plan.start == "next", here: true, released: false });
             let dir = self.place(&plan, &settings, &t.found);
             // Another address of a file that is taken too is no file of its own; alone it is the file.
             let first = t.found.file_name().and_then(|n| same.meet(format!("{}\\{n}", dir.to_string_lossy().to_lowercase()), t.found.size, t.found.size_precision, part));
@@ -229,36 +255,30 @@ impl Links {
         }
         let row = from_engine(&self.rpc.tell_status(&i.id).await?);
         let Some(own) = i.own(&row).map(|f| f.index) else { return Err("Its files are not known yet; try again when the download has begun".into()) };
-        let left: Vec<String> = row.files.iter().filter(|f| f.chosen && f.index != own).map(|f| f.index.to_string()).collect();
+        // A choice that waits for the download's next start counts too.
+        let set = self.engine_option(&i.id, "select-file").await?;
+        let left: Vec<String> = row.files.iter().filter(|f| f.index != own && if set.is_empty() { f.chosen } else { has_number(&set, f.index) }).map(|f| f.index.to_string()).collect();
         if left.is_empty() {
             return Err("It is the last file of its download".into());
         }
-        self.change_held(&i.id, json!({ "select-file": left.join(",") })).await
+        self.choose_files(&i.id, &left.join(",")).await
     }
 
-    /// Changes what the engine only takes from a download that is not running: it is paused for that long, and goes on at its place.
-    pub(super) async fn change_held(&self, id: &str, options: Value) -> Result<(), String> {
-        let active = self.rpc.tell_status(id).await?["status"] == "active";
-        if active {
-            self.engine_does("aria2.pause", id).await?;
+    /// Which files of a download are fetched. The engine itself stops a running one for that, and it keeps its place.
+    pub(super) async fn choose_files(&self, id: &str, list: &str) -> Result<(), String> {
+        let change = json!({ "select-file": list, "pathweft-restart": "true" });
+        match self.rpc.call_checked("aria2.changeOption", vec![json!(id), change]).await {
+            Ok(_) => Ok(()),
+            Err(CallError::Rejected(e)) => Err(super::super::plain_error(&e)),
+            // The answer was lost: the engine says what it has.
+            Err(CallError::Uncertain(_)) if self.engine_option(id, "select-file").await.is_ok_and(|now| now == list) => Ok(()),
+            Err(CallError::Uncertain(_)) => Err("The engine's answer was lost; ask for the state".into()),
         }
-        let mut done = Err("The download did not pause in time; nothing was changed".to_string());
-        for _ in 0..100 {
-            if !active || self.rpc.tell_status(id).await.is_ok_and(|d| d["status"] == "paused") {
-                done = self.rpc.call_checked("aria2.changeOption", vec![json!(id), options]).await.map(|_| ()).map_err(|e| super::super::plain_error(&e.to_string()));
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        // The engine takes no resume before the pause is there, so one that comes late is waited for.
-        for _ in 0..if active { 100 } else { 0 } {
-            if self.engine_does("aria2.unpause", id).await.is_ok() {
-                let _ = self.rpc.change_position(id, 0, "POS_SET").await;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        done
+    }
+
+    async fn engine_option(&self, id: &str, name: &str) -> Result<String, String> {
+        let options = self.rpc.call_checked("aria2.getOption", vec![json!(id)]).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        Ok(options[name].as_str().unwrap_or("").to_string())
     }
 }
 
@@ -298,6 +318,31 @@ mod tests {
         b.look(&asked, &HashMap::from([("g".to_string(), has)]), Instant::now());
         let i = &b.submissions[0].items;
         assert_eq!((i[0].state, i[1].state, i[1].error.as_str()), (State::Complete, State::Failed, "Gone"));
+    }
+
+    #[tokio::test]
+    async fn a_choice_does_not_pause_a_running_download() {
+        use super::super::super::replacement::tests::{mock_rpc, test_links};
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let noted = Arc::clone(&said);
+        // The engine takes the change, but its answer is lost.
+        let (l, dir) = test_links(mock_rpc(move |method, params| {
+            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
+            noted.lock().unwrap().push(method.to_string());
+            match method {
+                "aria2.tellStatus" => ok(json!({ "gid": params[1], "status": "active", "dir": "D:/Out", "files": [
+                    { "index": "1", "path": "D:/Out/a", "length": "4", "selected": "true" }, { "index": "2", "path": "D:/Out/b", "length": "4", "selected": "true" }, { "index": "3", "path": "D:/Out/c", "length": "4", "selected": "false" }] })),
+                "aria2.getOption" => ok(json!({ "select-file": "1-2" })),
+                _ => json!({}),
+            }
+        }).await);
+        assert_eq!(l.choose_files("g", "1-2").await, Ok(()));
+        assert!(l.choose_files("g", "3").await.is_err());
+        let lost = l.cancel_file(&Item { id: "g".into(), ..item(2, "b", "") }, true).await;
+        assert!(lost.is_err_and(|e| e.contains("ask for the state")));
+        assert!(said.lock().unwrap().iter().all(|m| !m.ends_with("ause") && m != "aria2.changePosition"));
+        assert!(has_number("1,3-5", 4) && !has_number("1,3-5", 2) && has_number("3-", 9) && !has_number("", 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

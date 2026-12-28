@@ -29,6 +29,8 @@ pub struct Plan {
     /// Of a program: a magnet waits for the choice of its files as soon as they are known.
     pub choose: bool,
     pub by_program: bool,
+    /// The settings its folders were checked with; the present ones when there are none.
+    pub settings: Option<crate::settings::Settings>,
     /// Per link number, what a submission wants of the job it becomes in TorBox.
     pub asked: std::collections::HashMap<usize, Asked>,
 }
@@ -76,7 +78,7 @@ impl Links {
 
     /// DL-35: links that give the same file into the same folder are one download.
     fn files_of(&self, links: Vec<(usize, Option<Found>)>, plan: &Plan, out: &mut Added) -> Vec<One> {
-        let settings = self.settings();
+        let settings = plan.settings.clone().unwrap_or_else(|| self.settings());
         let mut met = text::SameFiles::default();
         let mut files: Vec<One> = Vec::new();
         for (number, found) in links {

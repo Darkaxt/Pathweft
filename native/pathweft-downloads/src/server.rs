@@ -2,7 +2,7 @@
 //! envelope, and Click'n'Load's port (DL-17).
 
 use crate::from_pages::FromPages;
-use crate::links::{Go, Links, Order, Plan, Routes, Take, separate, texts};
+use crate::links::{Go, Links, Order, Plan, Routes, Take, gone, separate, texts};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Session, Sessions, opened};
@@ -141,6 +141,10 @@ impl Api {
                 return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
             };
             takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
+        }
+        // Before a link to a torrent is fetched: nothing is asked for a submission that is refused anyway.
+        if let Some(message) = takes.iter().find_map(|t| gone(&t.found)) {
+            return Ok(json!({ "refused": "links_gone", "message": message }));
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
         if p["torrents"] == "start" {

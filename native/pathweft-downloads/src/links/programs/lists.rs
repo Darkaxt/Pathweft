@@ -38,6 +38,12 @@ pub(super) struct Part {
     /// It waits until its files are chosen.
     #[serde(default, skip_serializing_if = "no")]
     pub(super) choose: bool,
+    /// It goes to the head of the queue before any of it is let go.
+    #[serde(default, skip_serializing_if = "no")]
+    pub(super) first: bool,
+    /// Its downloads were let go in this run; a pause since then stays one while that is written down.
+    #[serde(skip)]
+    pub(super) released: bool,
     /// This run gave it to the engine, whose answer may still be on its way.
     #[serde(skip)]
     pub(super) here: bool,
@@ -48,6 +54,8 @@ pub(super) struct Part {
 struct Held {
     id: String,
     waits: bool,
+    /// It has a place in the queue.
+    queued: bool,
     /// The files of the list it holds; none for a torrent, which holds all of its own.
     numbers: Vec<usize>,
 }
@@ -76,7 +84,7 @@ fn marked(all: &[Value], mark: &str, gone: impl Fn(&str) -> bool) -> Vec<Held> {
         let (Some(id), Some(numbers)) = (d["gid"].as_str(), d["pathweftMark"].as_str().and_then(|m| numbers(m, mark))) else { continue };
         // One can stand in two of the engine's lists that were read one after the other.
         if !gone(id) && rows.iter().all(|r| r.id != id) {
-            rows.push(Held { id: id.into(), waits: d["status"] == "paused", numbers });
+            rows.push(Held { id: id.into(), waits: d["status"] == "paused", queued: d["status"] == "paused" || d["status"] == "waiting", numbers });
         }
     }
     rows
@@ -172,12 +180,12 @@ impl Links {
                 let _ = self.programs.save();
             }
             // Its rows tell what came of it, also when the answer was lost.
-            Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false, plan.start == "next").await,
+            Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false).await,
         }
     }
 
     /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
-    pub(super) async fn let_in(&self, id: &str, part: usize, last: bool, first: bool) {
+    pub(super) async fn let_in(&self, id: &str, part: usize, last: bool) {
         // What the engine holds only in its memory would be gone after a cut, while the submission says that it is there.
         if self.rpc.save_session().await.is_err() {
             return;
@@ -196,20 +204,44 @@ impl Links {
         if self.programs.save().is_err() {
             return;
         }
-        let stays = self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused || p.choose && !p.names);
-        for (at, r) in rows.iter().filter(|r| r.waits).enumerate() {
-            if first && self.rpc.change_position(&r.id, at as i64, "POS_SET").await.is_err() {
+        if !self.programs.book().part(id, part).is_some_and(|(p, _)| p.released) {
+            if self.release(id, part, &rows).await.is_err() {
                 return;
             }
-            if !stays && self.engine_does("aria2.unpause", &r.id).await.is_err() {
-                return;
+            if let Some((p, _)) = self.programs.book().part(id, part) {
+                p.released = true;
             }
         }
-        if let Some((p, _)) = self.programs.book().part(id, part) {
-            p.hand = Hand::Done;
+        // The engine writes first: a submission that says "done" over a session that still holds its files would leave them paused after a cut.
+        if self.rpc.save_session().await.is_err() {
+            return;
         }
-        let _ = self.programs.save();
-        let _ = self.rpc.save_session().await;
+        let hand = |to: Hand| if let Some((p, _)) = self.programs.book().part(id, part) { p.hand = to };
+        hand(Hand::Done);
+        if self.programs.save().is_err() {
+            hand(Hand::Held);
+        }
+    }
+
+    /// Lets the held downloads of a link go, first all of them to their places when they are to be next.
+    async fn release(&self, id: &str, part: usize, rows: &[Held]) -> Result<(), String> {
+        let first = self.programs.book().part(id, part).is_some_and(|(p, _)| p.first);
+        for (at, r) in rows.iter().filter(|r| first && r.queued).enumerate() {
+            self.rpc.change_position(&r.id, at as i64, "POS_SET").await.map_err(|e| e.to_string())?;
+        }
+        for r in rows.iter().filter(|r| r.waits) {
+            if !self.stays_paused(id, part) {
+                self.engine_does("aria2.unpause", &r.id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// It was added paused, waits for the choice of its files, or was paused while it was a job of TorBox.
+    fn stays_paused(&self, id: &str, part: usize) -> bool {
+        let mark = mark(id, part);
+        let job = self.store().jobs.iter().any(|j| j.paused && j.asked.as_ref().is_some_and(|a| a.mark == mark));
+        job || self.programs.book().part(id, part).is_none_or(|(p, _)| p.paused || p.choose && !p.names)
     }
 
     /// Links that a cut or a lost answer left half way.
@@ -223,7 +255,7 @@ impl Links {
             if self.has_job(&id, part) {
                 continue;
             }
-            self.let_in(&id, part, !p.here, false).await;
+            self.let_in(&id, part, !p.here).await;
         }
         self.name_files().await;
     }
@@ -236,6 +268,12 @@ mod tests {
 
     /// An engine with a list of three files, two of them in one torrent. It notes what it was asked.
     async fn engine(there: Arc<Mutex<bool>>, answers: bool) -> (crate::rpc_client::RpcClient, Arc<Mutex<Vec<String>>>) {
+        engine_that_saves(there, answers, &[]).await
+    }
+
+    /// `saves`: which of the first times the session can be written; later ones all can.
+    async fn engine_that_saves(there: Arc<Mutex<bool>>, answers: bool, saves: &[bool]) -> (crate::rpc_client::RpcClient, Arc<Mutex<Vec<String>>>) {
+        let saves = Mutex::new(saves.iter().rev().copied().collect::<Vec<_>>());
         let said: Arc<Mutex<Vec<String>>> = Arc::default();
         let (noted, free) = (Arc::clone(&said), Mutex::new(HashSet::new()));
         let rpc = mock_rpc(move |method, params| {
@@ -252,6 +290,15 @@ mod tests {
                     free.lock().unwrap().insert(id.clone());
                     ok(json!(id))
                 }
+                "aria2.pause" => {
+                    free.lock().unwrap().remove(params[1].as_str().unwrap_or(""));
+                    ok(params[1].clone())
+                }
+                "aria2.changePosition" => {
+                    noted.lock().unwrap().push(format!("place {} {}", params[1].as_str().unwrap_or(""), params[2]));
+                    ok(params[2].clone())
+                }
+                "aria2.saveSession" if saves.lock().unwrap().pop() == Some(false) => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "The disk is full" } }),
                 "aria2.tellWaiting" if params[1] == 0 && *there.lock().unwrap() => {
                     let row = |id: &str, numbers: &str| json!({ "gid": id, "status": if free.lock().unwrap().contains(id) { "waiting" } else { "paused" }, "pathweftMark": format!("sub-x:0/{numbers}"), "files": [] });
                     let mut helper = row("helper", "2,3");
@@ -316,6 +363,37 @@ mod tests {
         l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
         l.finish_lists().await;
         assert_eq!(*said.lock().unwrap(), ["add true sub-x:0", "go plain", "go torrent"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn it_is_done_only_when_the_engine_has_written_it_down() {
+        // The session is written before the files are let go, and not after.
+        let (rpc, said) = engine_that_saves(Arc::default(), true, &[true, false]).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, true);
+        l.programs.book().submissions[0].parts[0].first = true;
+        let mut f = Found::default();
+        f.kind = Kind::Metalink(b"list".to_vec());
+        l.give_list("sub-x", 0, &f, &[1, 3], Path::new("D:/Out"), &Plan::default(), true).await;
+        // All have their places before one of them can start.
+        let went = ["add true sub-x:0", "place plain 0", "place torrent 1", "go plain", "go torrent"];
+        assert_eq!(*said.lock().unwrap(), went);
+        let hand = || l.programs.book().submissions[0].parts[0].hand;
+        assert_eq!(hand(), Hand::Held);
+        // A pause since then stays one.
+        l.engine_does("aria2.pause", "plain").await.unwrap();
+        l.finish_lists().await;
+        assert_eq!((hand(), said.lock().unwrap().len()), (Hand::Done, went.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Paused by its program before it was let go at all.
+        let (rpc, said) = engine(Arc::new(Mutex::new(true)), true).await;
+        let (l, dir) = test_links(rpc);
+        asked(&l, false);
+        l.programs.book().paused("sub-x", 0);
+        l.finish_lists().await;
+        assert_eq!((said.lock().unwrap().len(), l.programs.book().submissions[0].parts[0].hand), (0, Hand::Done));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

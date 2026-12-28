@@ -17,7 +17,7 @@ mod full;
 mod lists;
 mod routes;
 mod touch;
-pub use full::{Go, Routes, Take};
+pub use full::{Go, Routes, Take, gone};
 pub(super) use routes::Stands;
 
 const KEPT: usize = 1000;
@@ -621,6 +621,8 @@ impl Links {
 
     /// PROG-07: pause, resume or cancel all files of a submission or the named ones (from 1).
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
+        // While a submission is let go, nothing it was told is overtaken by that.
+        let _one = self.programs.one.lock().await;
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
@@ -635,12 +637,16 @@ impl Links {
             let state = lives.get(&i.id).map_or("waiting", |l| l.state);
             let stays = !i.id.is_empty() && items.iter().enumerate().any(|(n, o)| o.id == i.id && !named(n) && !matches!(o.state, State::Cancelled));
             let before = told.get(i.id.as_str()).filter(|_| !i.id.is_empty() && !(action == "cancel" && stays)).cloned();
+            let apart = if action == "cancel" { None } else { touch::not_alone(&items, at, files, action) };
             let done = match (action, i.state) {
                 (_, State::Uncertain) => Err("It is not known whether this file was added; look at the list of downloads".into()),
                 (_, State::Complete | State::Cancelled) => Ok(()),
                 ("resume", State::Failed) if i.id.is_empty() => Err("It was never added; submit it again with another key".into()),
+                // Somebody else goes on with it: only this submission lets go.
+                ("cancel", _) if !i.id.is_empty() && self.programs.uses(&i.id, id) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
                 ("cancel", _) if i.id.is_empty() => { self.programs.cancelled(id, at, ""); Ok(()) }
                 ("cancel", _) if before == Some(Ok(())) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
+                _ if apart.is_some() => Err(apart.unwrap_or_default()),
                 (_, State::Open | State::Failed) if before.is_some() => before.unwrap_or(Ok(())),
                 ("pause", State::Open) if state != "paused" => self.pause_one(&i.id, true).await,
                 ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err("Its files are still to be chosen".into()),
@@ -658,6 +664,7 @@ impl Links {
             }
             match done {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
+                Ok(()) if action == "pause" => self.programs.book().paused(id, at),
                 Ok(()) => {}
                 Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
             }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::links::Job;
 use serde_json::Map;
+use std::collections::BTreeMap;
 
 /// Of a job that TorBox or a site still works on these say where it goes; they are no options of a person.
 const FIXED: [&str; 2] = ["out", "dir"];
@@ -27,31 +28,67 @@ impl Book {
         self.submissions.iter().any(|s| s.items.iter().any(|i| here(i) && (i.shared || s.id != but)))
     }
 
-    /// Per file that was asked for: its download, whether all this submission has of it was asked for, and whether another uses it.
+    /// Per file that was asked for: its download, whether all this submission has of it was asked for, which unfinished files of it were not,
+    /// and whether another uses it.
     fn downloads(&self, id: &str, files: &[usize]) -> Option<Value> {
         let s = self.submissions.iter().find(|s| s.id == id)?;
         let asked = |n: usize| files.is_empty() || files.contains(&(n + 1));
         let there = |i: &Item| !i.id.is_empty() && i.state != State::Cancelled;
         let list: Vec<Value> = s.items.iter().enumerate().filter(|(n, i)| asked(*n) && there(i)).map(|(n, i)| {
             let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(m) || o.state == State::Cancelled);
-            json!({ "number": n + 1, "id": i.id, "whole": whole, "shared": self.uses(&i.id, id) })
+            json!({ "number": n + 1, "id": i.id, "whole": whole, "with": others(&s.items, n, files), "shared": self.uses(&i.id, id) })
         }).collect();
         Some(json!({ "downloads": list, "own": self.own(|o| o.id == id || !s.program.is_empty() && o.program == s.program) }))
     }
 
+    fn there(&self) -> impl Iterator<Item = (&Submission, &Item)> {
+        self.submissions.iter().flat_map(|s| s.items.iter().map(move |i| (s, i))).filter(|(_, i)| !i.id.is_empty() && i.state != State::Cancelled)
+    }
+
     /// The downloads of these submissions that nobody else has a hand in.
     fn own(&self, of: impl Fn(&Submission) -> bool) -> Vec<&str> {
-        let there = |i: &&Item| !i.id.is_empty() && i.state != State::Cancelled && !i.shared;
-        let mut own: Vec<&str> = self.submissions.iter().filter(|s| of(s)).flat_map(|s| &s.items).filter(there).map(|i| i.id.as_str()).collect();
-        own.sort_unstable();
-        own.dedup();
-        own
+        let mut all: BTreeMap<&str, bool> = BTreeMap::new();
+        for (s, i) in self.there() {
+            *all.entry(&i.id).or_insert(true) &= !i.shared && of(s);
+        }
+        all.into_iter().filter(|(_, own)| *own).map(|(id, _)| id).collect()
     }
+
+    /// The downloads that the owner and a program use, or several programs. One that sent no key is told by its submission.
+    fn shared(&self) -> Vec<&str> {
+        let mut all: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
+        for (s, i) in self.there() {
+            let who = if s.program.is_empty() { s.id.as_str() } else { s.program.as_str() };
+            let (first, several) = all.entry(&i.id).or_insert((who, false));
+            *several |= i.shared || *first != who;
+        }
+        all.into_iter().filter(|(_, (_, several))| *several).map(|(id, _)| id).collect()
+    }
+}
+
+/// The unfinished files of this file's download that were not named. A download stops, starts and takes limits as a whole.
+fn others(items: &[Item], at: usize, files: &[usize]) -> Vec<usize> {
+    let open = |i: &Item| i.file > 0 && matches!(i.state, State::Open | State::Failed);
+    let Some(one) = items.get(at).filter(|i| open(i) && !i.id.is_empty() && !files.is_empty()) else { return Vec::new() };
+    items.iter().enumerate().filter(|(n, i)| i.id == one.id && open(i) && !files.contains(&(n + 1))).map(|(n, _)| n + 1).collect()
+}
+
+/// Why a file cannot be paused or resumed by itself.
+pub(super) fn not_alone(items: &[Item], at: usize, files: &[usize], action: &str) -> Option<String> {
+    let with = others(items, at, files);
+    let list = with.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+    let (word, them) = if with.len() == 1 { ("file", "it") } else { ("files", "them") };
+    (!with.is_empty()).then(|| format!("It shares its download with {word} {list}, which would {} too. Name {them} as well, or choose the files with \"take\".", if action == "pause" { "stop" } else { "start" }))
 }
 
 impl Programs {
     pub(in crate::links) fn knows(&self, id: &str) -> bool {
         self.book().knows(id)
+    }
+
+    /// Somebody else has this download too: the owner, or another submission.
+    pub(super) fn uses(&self, id: &str, but: &str) -> bool {
+        self.book().uses(id, but)
     }
 
     /// The download is not a submission's alone any more: the owner added the same file, or had it before.
@@ -71,13 +108,13 @@ impl Links {
         Ok(self.programs.book().downloads(id, files).unwrap_or_else(|| refused("unknown_submission", "Pathweft has no such submission.")))
     }
 
-    /// PROG-21: which of the whole list are this program's own.
+    /// PROG-21: which of the whole list are this program's own, and which somebody else uses beside one program.
     pub async fn program_own(&self, program: &str) -> Result<Value, String> {
         self.look_at(None, true).await?;
         let _lists = self.store();
         let book = self.programs.book();
         // One without a key has none: its submissions say nothing of who sent them.
-        Ok(json!({ "downloads": [], "own": if program.is_empty() { Vec::new() } else { book.own(|s| s.program == program) } }))
+        Ok(json!({ "downloads": [], "own": if program.is_empty() { Vec::new() } else { book.own(|s| s.program == program) }, "shared": book.shared() }))
     }
 
     /// PROG-19: these downloads were taken off the list for the program, and what they had written was `deleted` or stays. They do not read as
@@ -143,14 +180,43 @@ mod tests {
         let rows: Vec<_> = v["downloads"].as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["whole"] == true, d["shared"] == true)).collect();
         // Of b only one of its two files was asked for; c belongs to another program as well.
         assert_eq!(rows, [("a", true, false), ("b", false, false), ("c", true, true)]);
-        assert_eq!(v["own"], json!(["a", "b", "c", "d"]));
-        assert_eq!((b.own(|s| s.program == "p1"), b.own(|s| s.program == "p2")), (vec!["a", "b", "c", "d"], vec!["c"]));
+        assert_eq!(v["own"], json!(["a", "b", "d"]));
+        // Two submissions of one program are no two users.
+        assert_eq!((b.own(|s| s.program == "p1"), b.own(|s| s.program == "p2"), b.shared()), (vec!["a", "b", "d"], vec![], vec!["c"]));
         // The owner adds the file of a too.
         assert!(b.share("a") && !b.share("a"));
         let v = told(&b, &[1]);
-        assert_eq!((v["downloads"][0]["shared"] == true, &v["own"]), (true, &json!(["b", "c", "d"])));
+        assert_eq!((v["downloads"][0]["shared"] == true, &v["own"]), (true, &json!(["b", "d"])));
+        assert_eq!(b.shared(), ["a", "c"]);
         b.submissions[1].items[0].state = State::Cancelled;
         assert_eq!(told(&b, &[4])["downloads"][0]["shared"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn a_shared_download_is_left_alone_and_a_part_of_one_is_not_paused() {
+        use crate::links::replacement::tests::{mock_rpc, test_links};
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let noted = Arc::clone(&said);
+        let (l, dir) = test_links(mock_rpc(move |method, params| {
+            noted.lock().unwrap().push(method.to_string());
+            json!({ "jsonrpc": "2.0", "id": "pathweft", "result": if method == "aria2.tellWaiting" && params[1] == 0 { json!([{ "gid": "a", "status": "waiting", "files": [] }, { "gid": "t", "status": "waiting", "files": [] }]) } else { json!([]) } })
+        }).await);
+        *l.programs.book() = book(&[("p1", &["a", "t", "t"]), ("p2", &["a"])]);
+        let id = l.programs.book().submissions[0].id.clone();
+        for (n, i) in l.programs.book().submissions[0].items[1..].iter_mut().enumerate() {
+            i.file = n + 1;
+        }
+        // One of the two files of a torrent: the other is named and nothing stops.
+        let v = l.program_change(&id, "pause", &[2]).await.unwrap();
+        assert!(v["errors"][0]["number"] == 2 && v["errors"][0]["message"].as_str().unwrap().contains("file 3"));
+        assert_eq!(l.program_downloads(&id, &[2]).await.unwrap()["downloads"][0]["with"], json!([3]));
+        // The other program goes on with what this one gives up.
+        let v = l.program_change(&id, "cancel", &[1]).await.unwrap();
+        assert_eq!((v["submission"]["files"][0]["state"].as_str(), v["errors"].as_array().map(Vec::len)), (Some("cancelled"), Some(0)));
+        assert!(said.lock().unwrap().iter().all(|m| m != "aria2.pause" && m != "aria2.remove"));
+        l.program_change(&id, "pause", &[2, 3]).await.unwrap();
+        assert_eq!(said.lock().unwrap().iter().filter(|m| *m == "aria2.pause").count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
