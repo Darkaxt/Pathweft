@@ -273,7 +273,7 @@ internal static partial class DownloadsVerification
         string answer = "{}", code = null;
         client.ResolverOverrideForVerification = (method, args) =>
         {
-            if (method != "pathweft.siteCheck") return usual(method, args);
+            if (method != "pathweft.siteCheck") return usual != null ? usual(method, args) : Task.FromResult(JsonDocument.Parse("{}").RootElement.Clone());
             var sent = JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement;
             code = sent.TryGetProperty("code", out var c) ? c.GetString() : null;
             return Task.FromResult(JsonDocument.Parse(answer).RootElement.Clone());

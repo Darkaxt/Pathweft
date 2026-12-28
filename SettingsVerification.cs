@@ -13,6 +13,17 @@ public partial class MainWindow
     {
         async Task Settle(Window w) => await w.Dispatcher.InvokeAsync(w.UpdateLayout, DispatcherPriority.ApplicationIdle);
         var settings = new SettingsWindow(main);
+        async Task WaitMark(Func<bool> marked)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (DateTime.UtcNow < deadline && !marked())
+            {
+                await Settle(settings);
+                if (marked()) return;
+                await Task.Delay(25);
+            }
+            await Settle(settings);
+        }
         HiddenTrialPresentation.Prepare(settings);
         settings.Show();
         settings.Body.Visibility = Visibility.Visible;
@@ -110,9 +121,7 @@ public partial class MainWindow
                 "SETTINGS-02: searching a late-built page word finds Thermals");
 
             settings.OpenSearchResult(labelHits.First(h => ReferenceEquals(h.Element, settings.HiddenBox)));
-            await Settle(settings);
-            await Task.Delay(50);
-            await Settle(settings);
+            await WaitMark(() => ReferenceEquals(settings.LastHighlightedForVerification, settings.HiddenBox));
             check(settings.CurrentPage == SettingsWindow.SettingsPage.Browsing && ReferenceEquals(settings.LastHighlightedForVerification, settings.HiddenBox),
                 "SETTINGS-02: choosing a result opens its page and marks the control");
 
@@ -130,9 +139,7 @@ public partial class MainWindow
             if (hiddenHit != null)
             {
                 settings.OpenSearchResult(hiddenHit);
-                await Settle(settings);
-                await Task.Delay(50);
-                await Settle(settings);
+                await WaitMark(() => settings.LastHighlightedForVerification is CheckBox cb && (cb.Content as string) == "RTSS on-screen display");
                 check(settings.LastHighlightedForVerification is CheckBox cb && (cb.Content as string) == "RTSS on-screen display",
                     "SETTINGS-02: choosing a hidden setting marks the switch that reveals it");
             }

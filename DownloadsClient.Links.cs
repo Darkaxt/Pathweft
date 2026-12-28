@@ -85,6 +85,9 @@ internal sealed partial class DownloadsClient
     /// answer was lost, IOException when it cannot be asked.
     async Task<JsonElement> CallLinksAsync(string method, object args, bool changes, CancellationToken cancel)
     {
+#if DEBUG
+        if (ResolverOverrideForVerification != null) return await ResolverOverrideForVerification(method, args);
+#endif
         if (Enabled && !await IsAliveAsync(cancel) && !await StartAsync(cancel)) throw new IOException(LastError ?? "The downloads service did not start.");
         if (ReadRpcInfo() is not { Resolver: int port } info || port == 0) throw new IOException("The downloads service is not running.");
         try { return (await CallRawAsync(port, info.Secret, method, [args ?? new { }], cancel, LinksHttp)).Value; }
