@@ -108,14 +108,20 @@ async fn what_the_account_has_is_told() {
     assert_eq!((traffic.left(), traffic.usable()), (Some(70), Some(61)));
     let expected = Standing { kind: "Pro I".into(), paid: true, until: Some(2000), expired: false, cycle: Some("1 M".into()), traffic: Some(traffic), shared: Some((25.5, Some(2))) };
     assert_eq!(said(pro).await.unwrap(), expected);
-    // Missing usage or reservation stays unknown, never 0; absent rua stays unknown.
+    // Missing usage or reservation stays unknown, never 0; sharing accounts also need csxfer and rua.
     let partial = said(json!({ "utype": 1, "mxfer": 100, "srvratio": 25 })).await.unwrap();
     assert_eq!(partial.traffic, Some(Traffic { most: 100, used: None, reserved: None }));
     assert_eq!((partial.traffic.unwrap().left(), partial.traffic.unwrap().usable()), (None, None));
     assert_eq!(partial.shared, Some((25.0, None)));
+    let sharing_partial = said(json!({ "utype": 1, "mxfer": 100, "caxfer": 20, "ruo": 5, "srvratio": 25 })).await.unwrap();
+    assert_eq!(sharing_partial.traffic, Some(Traffic { most: 100, used: None, reserved: None }));
+    let sharing_used_only = said(json!({ "utype": 1, "mxfer": 100, "caxfer": 20, "csxfer": 5, "ruo": 5, "srvratio": 25 })).await.unwrap();
+    assert_eq!(sharing_used_only.traffic, Some(Traffic { most: 100, used: Some(25), reserved: None }));
+    let tuo_only = said(json!({ "utype": 1, "mxfer": 100, "tuo": 5 })).await.unwrap();
+    assert_eq!(tuo_only.traffic, Some(Traffic { most: 100, used: None, reserved: None }));
     let over = said(json!({ "utype": 4, "suntil": 1000, "mxfer": 10, "caxfer": 50 })).await.unwrap();
     assert!(over.expired && !over.paid && over.traffic.unwrap().left() == Some(0) && over.traffic.unwrap().usable().is_none());
-    let gives = said(json!({ "utype": 1, "mxfer": 100, "caxfer": 0, "ruo": 0, "srvratio": 100 })).await.unwrap();
+    let gives = said(json!({ "utype": 1, "mxfer": 100, "caxfer": 0, "csxfer": 0, "ruo": 0, "rua": 0, "srvratio": 100 })).await.unwrap();
     assert!(gives.gives_all() && !gives.paid && !gives.usable_paid(1000) && gives.traffic.unwrap().usable() == Some(100));
     // Traffic that is left counts, whatever the kind says, when usage is known.
     assert!(said(json!({ "utype": 0, "mxfer": 10, "caxfer": 0 })).await.unwrap().paid);

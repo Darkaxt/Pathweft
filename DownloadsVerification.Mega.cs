@@ -306,8 +306,12 @@ internal static partial class DownloadsVerification
             answer = """{"ok":true,"kind":"Pro I","paid":true,"traffic":{"most":1099511627776,"left":null,"used":null,"reserved":null,"usable":null},"shared":{"percent":25,"reserved":null}}""";
             await view.CheckMegaForVerification();
             string partial = view.MegaForVerification;
-            check(partial.Contains("Traffic: not known can be used (not known left before reservations)", StringComparison.Ordinal) && partial.Contains("reserved amount not known", StringComparison.Ordinal),
-                "MEGA-R1 partial traffic and shared figures stay not known: " + partial.Replace("\n", " / "));
+            answer = """{"ok":true,"kind":"Pro I","paid":true,"traffic":{"most":1099511627776,"left":699511627776,"used":400000000000,"reserved":null,"usable":null}}""";
+            await view.CheckMegaForVerification();
+            string partialUsed = view.MegaForVerification;
+            check(partial.Contains("in all; how much is left is not known", StringComparison.Ordinal) && partial.Contains("reserved amount not known", StringComparison.Ordinal)
+                && partialUsed.Contains("left of 1", StringComparison.Ordinal) && partialUsed.Contains("reserved by running transfers: not known", StringComparison.Ordinal),
+                "MEGA-R1 partial traffic and shared figures stay readable and not known: " + partial.Replace("\n", " / ") + " | " + partialUsed.Replace("\n", " / "));
 
             // Two quick saves (same user, new password) with a delayed first check: the newer check runs and wins, and a save clears stale answers.
             var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

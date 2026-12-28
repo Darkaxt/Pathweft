@@ -107,7 +107,8 @@ impl Account {
     }
 
     /// One eligibility and trouble rule for both Check and the paid look-up.
-    fn apply_standing(&self, state: &mut State, answer: &Result<Standing, SignInError>, now: u64) -> bool {
+    /// A passing error leaves `refused` and the cached paid state as they were, and sets trouble only on Check.
+    fn apply_standing(&self, state: &mut State, answer: &Result<Standing, SignInError>, now: u64, from_check: bool) -> bool {
         match answer {
             Ok(s) => {
                 let gives_all = s.gives_all();
@@ -117,12 +118,15 @@ impl Account {
                 self.says(gives_all.then(|| SignInError::GivesAll.to_string()));
                 paid
             }
-            Err(e) => {
-                let refused = matches!(e, SignInError::Blocked | SignInError::Wrong | SignInError::Code { .. } | SignInError::GivesAll);
-                state.refused = refused;
-                if refused {
-                    *self.paid.lock().unwrap() = Some(PaidCache { paid: false, until: None });
+            Err(SignInError::Mega(e)) => {
+                if from_check {
+                    self.says(Some(e.to_string()));
                 }
+                false
+            }
+            Err(e) => {
+                state.refused = true;
+                *self.paid.lock().unwrap() = Some(PaidCache { paid: false, until: None });
                 self.says(Some(e.to_string()));
                 false
             }
@@ -202,6 +206,7 @@ impl Account {
             let before = self.revision(user);
             let session = match self.session(http, user, None, ended.as_ref(), false).await {
                 Ok(session) => session,
+                Err(SignInError::Changed) => return Err(MegaError::Again { seconds: 5 }),
                 Err(SignInError::Mega(e)) => return Err(e),
                 Err(_) => return Ok(false),
             };
@@ -215,9 +220,9 @@ impl Account {
                 answer => {
                     let mut state = self.state.lock().await;
                     if !self.unchanged(&before, user) {
-                        return Ok(false);
+                        return Err(MegaError::Again { seconds: 5 });
                     }
-                    let paid = self.apply_standing(&mut state, &answer, now);
+                    let paid = self.apply_standing(&mut state, &answer, now, false);
                     return match answer {
                         Err(SignInError::Mega(e)) => Err(e),
                         _ => Ok(paid),
@@ -245,7 +250,7 @@ impl Account {
                     if !self.unchanged(&before, user) {
                         return Err(SignInError::Changed);
                     }
-                    self.apply_standing(&mut state, &answer, now);
+                    self.apply_standing(&mut state, &answer, now, true);
                     return answer;
                 }
             }

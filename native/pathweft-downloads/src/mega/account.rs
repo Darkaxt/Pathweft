@@ -260,27 +260,24 @@ pub async fn standing(http: &dyn Http, session: &Session, now: u64) -> Result<St
         101 => ("Pro Flexi".into(), true),
         _ => (format!("Unknown kind of account ({kind})"), false),
     };
-    let sum = |names: &[&str]| -> Option<u64> {
-        let mut total: Option<u64> = None;
-        for name in names {
-            if let Some(n) = number(&body[*name]) {
-                total = Some(total.unwrap_or(0).saturating_add(n));
-            }
-        }
-        total
-    };
+    let ratio = body["srvratio"].as_f64().or_else(|| body["srvratio"].as_str()?.parse().ok()).unwrap_or(0.0);
+    let sharing = ratio > 0.0;
     let until = number(&body["suntil"]).filter(|_| paid);
     let expired = until.is_some_and(|u| u <= now);
     paid &= !expired;
-    let traffic = number(&body["mxfer"]).map(|most| Traffic {
-        most,
-        used: sum(&["caxfer", "tuo", "csxfer", "tua"]),
-        reserved: sum(&["ruo", "rua"]),
+    // `used` needs caxfer (+ csxfer when sharing); `reserved` needs ruo (+ rua when sharing). tuo/tua count when sent.
+    let used = number(&body["caxfer"]).and_then(|ca| {
+        let cs = if sharing { number(&body["csxfer"])? } else { number(&body["csxfer"]).unwrap_or(0) };
+        Some(ca.saturating_add(cs).saturating_add(number(&body["tuo"]).unwrap_or(0)).saturating_add(number(&body["tua"]).unwrap_or(0)))
     });
+    let reserved = number(&body["ruo"]).and_then(|ruo| {
+        let rua = if sharing { number(&body["rua"])? } else { number(&body["rua"]).unwrap_or(0) };
+        Some(ruo.saturating_add(rua))
+    });
+    let traffic = number(&body["mxfer"]).map(|most| Traffic { most, used, reserved });
     // As the reference has it: traffic that is left counts, whatever the kind says.
     paid |= traffic.is_some_and(|t| t.left().is_some_and(|l| l > 0));
-    let ratio = body["srvratio"].as_f64().or_else(|| body["srvratio"].as_str()?.parse().ok()).unwrap_or(0.0);
-    let shared = (ratio > 0.0).then(|| (ratio, number(&body["rua"])));
+    let shared = sharing.then(|| (ratio, number(&body["rua"])));
     if shared.is_some_and(|(percent, _)| percent >= 100.0) {
         paid = false;
     }

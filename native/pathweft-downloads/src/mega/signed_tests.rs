@@ -222,6 +222,23 @@ async fn a_blocked_or_fully_shared_account_is_refused_for_the_next_file() {
     *mega.standing.lock().unwrap() = r#"[{"utype":0}]"#.into();
     assert_eq!(acc.paid_at(&mega, EMAIL, 2000).await, Ok(false));
     assert_eq!(mega.asked(), ["uq"]);
+    // Refused, then a Check with a passing error: the next file still goes without the account.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-16".into();
+    assert_eq!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Blocked));
+    *mega.standing.lock().unwrap() = "-3".into();
+    assert!(matches!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Mega(MegaError::Again { .. }))));
+    mega.asked();
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert_eq!(mega.asked(), ["without"]);
+
+    // Passing error in paid look-up sets no trouble.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-3".into();
+    assert!(matches!(acc.paid_at(&mega, EMAIL, 1000).await, Err(MegaError::Again { .. })));
+    assert_eq!(acc.trouble(), None);
 }
 
 #[tokio::test]
@@ -237,7 +254,7 @@ async fn a_delayed_paid_lookup_does_not_win_over_a_same_user_password_change() {
     // Same user, new password -> revision changes.
     *store.password.lock().unwrap() = "other-password".into();
     assert!(!account.unchanged(&before, EMAIL));
-    // And a delayed paid_at that started before a forget does not poison the new sign-in.
+    // And a delayed paid_at that started before a forget asks the caller to retry shortly and sets no trouble.
     *store.password.lock().unwrap() = PASSWORD.into();
     account.forget(&mega).await.unwrap();
     let (res, _) = tokio::join!(account.paid_at(&mega, EMAIL, 1000), async {
@@ -245,6 +262,6 @@ async fn a_delayed_paid_lookup_does_not_win_over_a_same_user_password_change() {
         *store.password.lock().unwrap() = "second-password".into();
         account.forget(&mega).await.unwrap();
     });
-    assert_eq!(res, Ok(false));
+    assert_eq!(res, Err(MegaError::Again { seconds: 5 }));
     assert_eq!(account.trouble(), None);
 }

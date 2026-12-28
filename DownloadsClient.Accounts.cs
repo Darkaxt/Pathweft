@@ -7,7 +7,17 @@ namespace FileExplorer;
 internal sealed record SiteAccount(bool Ok, bool Code, string Message, string Kind = null, bool Paid = false, DateTime? Until = null, bool Expired = false, string Cycle = null,
     SiteTraffic Traffic = null, (double Percent, long? Reserved)? Shared = null)
 {
-    static string Amount(long? value) => value is { } n ? MainWindow.Fmt(n) : "not known";
+    static string TrafficLine(SiteTraffic t) => t switch
+    {
+        null => "Traffic: not known",
+        { Usable: { } usable, Left: { } left, Used: { } used, Reserved: { } reserved } =>
+            $"Traffic: {MainWindow.Fmt(usable)} can be used ({MainWindow.Fmt(left)} left before reservations), of {MainWindow.Fmt(t.Most)} in all; {MainWindow.Fmt(used)} used, {MainWindow.Fmt(reserved)} reserved by running transfers",
+        { Left: { } left, Used: { } used } =>
+            $"Traffic: {MainWindow.Fmt(left)} left of {MainWindow.Fmt(t.Most)}, {MainWindow.Fmt(used)} used; reserved by running transfers: not known",
+        { Reserved: { } reserved } =>
+            $"Traffic: {MainWindow.Fmt(t.Most)} in all; how much is left is not known, {MainWindow.Fmt(reserved)} reserved by running transfers",
+        _ => $"Traffic: {MainWindow.Fmt(t.Most)} in all; how much is left is not known",
+    };
 
     /// Line by line, as the settings show it. What the site did not send is not known, and never 0.
     internal IEnumerable<string> Lines()
@@ -17,8 +27,7 @@ internal sealed record SiteAccount(bool Ok, bool Code, string Message, string Ki
         string end = Until is { } at ? (Expired ? "ended on " : "until ") + at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture) : Paid ? "its end is not known" : null;
         string cycle = Cycle switch { null or "" => null, "M" => "paid by the month", "Y" => "paid by the year", _ => "paid every " + Cycle };
         yield return string.Join(", ", new[] { Kind, cycle, end }.OfType<string>());
-        yield return Traffic is not { } t ? "Traffic: not known"
-            : $"Traffic: {Amount(t.Usable)} can be used ({Amount(t.Left)} left before reservations), of {MainWindow.Fmt(t.Most)} in all; {Amount(t.Used)} used, {Amount(t.Reserved)} reserved by running transfers";
+        yield return TrafficLine(Traffic);
         if (Shared is { } s)
             yield return s.Reserved is { } r
                 ? $"Gives {s.Percent.ToString("0.##", CultureInfo.CurrentCulture)} % of its traffic to others; {MainWindow.Fmt(r)} of that is reserved"
