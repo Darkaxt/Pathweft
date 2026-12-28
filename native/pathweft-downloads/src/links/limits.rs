@@ -4,6 +4,7 @@
 use super::engine::NotGiven;
 use super::{Job, Links, Source, Store, Work, now};
 use crate::mega;
+use crate::mega::link::{FolderLink, MegaLink};
 use serde::{Deserialize, Serialize};
 
 pub(super) const MEGA: &str = "mega";
@@ -12,7 +13,7 @@ const LARGE: u64 = 5 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Limit {
-    /// The file that met it.
+    /// Stable non-secret file identity (`file:<id>` or `folder:<folder>/<node>`).
     page: String,
     /// The account it was asked for with; empty without one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -20,23 +21,57 @@ pub(super) struct Limit {
     until: u64,
 }
 
-fn page_of(source: &Source) -> Option<&str> {
+/// Stable identity of a Mega file without its share key (#722).
+pub(super) fn file_id_of(page: &str) -> Option<String> {
+    if page.starts_with("file:") || page.starts_with("folder:") {
+        return Some(page.to_string());
+    }
+    match mega::link::parse(page)? {
+        MegaLink::File(link) => Some(match link.folder {
+            Some(folder) => format!("folder:{folder}/{}", link.id),
+            None => format!("file:{}", link.id),
+        }),
+        MegaLink::Folder(FolderLink { id, node: Some(node), .. }) => Some(format!("folder:{id}/{node}")),
+        _ => None,
+    }
+}
+
+fn id_of(source: &Source) -> Option<String> {
     match source {
-        Source::Host { host, page, .. } if host == MEGA => Some(page),
+        Source::Host { host, page, .. } if host == MEGA => file_id_of(page),
         _ => None,
     }
 }
 
 impl Store {
-    /// The time a limit met with `page` ends at. A shorter one does not take the place of a longer.
-    fn limit_met(&mut self, page: &str, user: &str, until: u64, now: u64) {
-        self.limits.retain(|l| l.until > now && !(l.page == page && l.user == user && l.until <= until));
-        self.limits.push(Limit { page: page.into(), user: user.into(), until });
+    /// Converts older full-URL holds on disk to non-secret file identities and drops anything unrecognized (#722).
+    pub(super) fn migrate_limits(&mut self) -> bool {
+        let mut changed = false;
+        let mut kept = Vec::with_capacity(self.limits.len());
+        for mut l in std::mem::take(&mut self.limits) {
+            if l.page.starts_with("file:") || l.page.starts_with("folder:") {
+                kept.push(l);
+            } else if let Some(id) = file_id_of(&l.page) {
+                l.page = id;
+                kept.push(l);
+                changed = true;
+            } else {
+                changed = true;
+            }
+        }
+        self.limits = kept;
+        changed
+    }
+
+    /// The time a limit met with `id` ends at. A shorter one does not take the place of a longer.
+    fn limit_met(&mut self, id: &str, user: &str, until: u64, now: u64) {
+        self.limits.retain(|l| l.until > now && !(l.page == id && l.user == user && l.until <= until));
+        self.limits.push(Limit { page: id.into(), user: user.into(), until });
     }
 
     /// When Mega may be asked for this file again: its own limit, that of the account it would be asked for with, and with `all` any.
-    fn limited_until(&self, page: &str, user: &str, all: bool, now: u64) -> Option<u64> {
-        let holds = |l: &&Limit| l.until > now && (all || l.page == page || !user.is_empty() && l.user.eq_ignore_ascii_case(user));
+    fn limited_until(&self, id: &str, user: &str, all: bool, now: u64) -> Option<u64> {
+        let holds = |l: &&Limit| l.until > now && (all || l.page == id || !user.is_empty() && l.user.eq_ignore_ascii_case(user));
         self.limits.iter().filter(holds).map(|l| l.until).max()
     }
 }
@@ -47,18 +82,26 @@ impl Links {
         self.signed_in(MEGA).filter(|s| s.account.trouble().is_none()).map(|s| s.user).unwrap_or_default()
     }
 
-    /// Mega said how long its limit lasts. Written down before the row waits, so that it holds after a restart.
-    pub(super) fn limit_met(&self, source: &Source, seconds: u64) {
-        let Some(page) = page_of(source) else { return };
-        let user = self.mega_user();
-        self.store().limit_met(page, &user, now() + seconds, now());
+    /// Mega said how long its limit lasts for `user` (the account the request/transfer actually used; empty for anonymous).
+    pub(super) fn limit_met(&self, source: &Source, user: &str, seconds: u64) {
+        self.limit_until(source, user, now() + seconds);
+    }
+
+    /// Records a durable limit deadline `until` (Unix seconds) for `source` and `user`.
+    pub(super) fn limit_until(&self, source: &Source, user: &str, until: u64) {
+        let Some(id) = id_of(source) else { return };
+        let at = now();
+        if until <= at {
+            return;
+        }
+        self.store().limit_met(&id, user, until, at);
         let _ = self.save();
     }
 
     /// Why Mega is not asked for this file now.
     pub(super) fn held_by_limit(&self, source: &Source) -> Option<NotGiven> {
-        let page = page_of(source)?;
-        let until = self.store().limited_until(page, &self.mega_user(), self.settings().mega.all_wait, now())?;
+        let id = id_of(source)?;
+        let until = self.store().limited_until(&id, &self.mega_user(), self.settings().mega.all_wait, now())?;
         let seconds = until.saturating_sub(now()).max(1);
         Some(NotGiven { message: format!("Mega: {}", mega::MegaError::Limit { seconds }), retry: Some(seconds), ..Default::default() })
     }
@@ -66,7 +109,7 @@ impl Links {
     /// With the setting on, a file over 5 GiB waits for a paid account. Its size is the one of the list; the kind of the account is asked for once.
     pub(super) async fn too_large(&self, job: &Job) -> Option<NotGiven> {
         let Work::File { source } = &job.work else { return None };
-        page_of(source).filter(|_| job.size > LARGE && self.settings().mega.large_need_paid)?;
+        id_of(source).filter(|_| job.size > LARGE && self.settings().mega.large_need_paid)?;
         let paid = match self.signed_in(MEGA) {
             Some(own) => own.account.paid(&crate::resolver::hosts::mega::Api(&self.account_web()), &own.user).await,
             None => Ok(false),
@@ -97,5 +140,28 @@ mod tests {
         // What has ended goes.
         s.limit_met("d", "", 900, 400);
         assert_eq!(s.limits.len(), 1);
+    }
+
+    #[test]
+    fn limits_store_nonsecret_ids_and_migrate_old_share_links() {
+        let key = "0123456789abcdef0123456789abcdef0123456789a";
+        let file_url = format!("https://mega.nz/file/AAAAbbbb#{key}");
+        let folder_url = format!("https://mega.nz/folder/FFFFgggg#0123456789abcdef012345/file/NNNNmmmm");
+        assert_eq!(file_id_of(&file_url).as_deref(), Some("file:AAAAbbbb"));
+        assert_eq!(file_id_of(&folder_url).as_deref(), Some("folder:FFFFgggg/NNNNmmmm"));
+        let mut s = Store {
+            limits: vec![
+                Limit { page: file_url, user: String::new(), until: 900 },
+                Limit { page: folder_url, user: "me".into(), until: 900 },
+                Limit { page: "https://mega.nz/not-a-link".into(), user: String::new(), until: 900 },
+            ],
+            ..Default::default()
+        };
+        assert!(s.migrate_limits());
+        assert_eq!(s.limits.len(), 2);
+        let serialized = serde_json::to_string(&s).unwrap();
+        assert!(!serialized.contains(key) && !serialized.contains("0123456789abcdef012345"), "{serialized}");
+        assert_eq!(s.limited_until("file:AAAAbbbb", "", false, 100), Some(900));
+        assert_eq!(s.limited_until("folder:FFFFgggg/NNNNmmmm", "me", false, 100), Some(900));
     }
 }

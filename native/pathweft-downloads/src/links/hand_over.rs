@@ -38,7 +38,7 @@ impl Job {
         let (size, size_precision) = now.known_size(source).unwrap_or((0, None));
         let empty = size == 0 && now.known_size(source).is_some();
         let key = if self.unnamed { String::new() } else { path_key(&self.dir, &self.name) };
-        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size, size_precision, empty, at: super::now(), password: self.password.clone() }
+        Handed { source: source.clone(), note, refreshed: fresh && self.busy == 0, had: self.had, busy: self.busy, silent: self.silent, renewing: false, restart_416_used: self.restart_416_used, single_use: self.single_use, mirrors, key, size, size_precision, damage: self.damage.clone(), account_user: self.account_user.clone(), empty, at: super::now(), password: self.password.clone() }
     }
 }
 

@@ -191,7 +191,7 @@ impl From<String> for NotGiven {
 }
 
 /// The site told the size again with the link: another one than the file had when it was added is another file.
-fn same_file(answer: (Direct, RealWeb), source: &Source, size: (u64, Option<text::SizePrecision>)) -> Result<(Direct, RealWeb), NotGiven> {
+fn same_file(answer: (Direct, RealWeb, String), source: &Source, size: (u64, Option<text::SizePrecision>)) -> Result<(Direct, RealWeb, String), NotGiven> {
     match answer.0.size {
         Some(now) if size.0 > 0 && !text::same_size(size, (now, None)) => Err(format!("{}: The file has another size now", site_name(source)).into()),
         _ => Ok(answer),
@@ -302,7 +302,7 @@ impl Links {
         source: &Source,
         password: Option<&str>,
         hooks: Option<Arc<dyn DirectHooks>>,
-    ) -> Result<(Direct, RealWeb), NotGiven> {
+    ) -> Result<(Direct, RealWeb, String), NotGiven> {
         let web = self.web();
         if let Some(why) = self.held_by_limit(source) {
             return Err(why);
@@ -310,31 +310,34 @@ impl Links {
         match source {
             Source::Host { host, page, key } => {
                 let account = self.signed_in(host);
+                let request_user = account.as_ref().filter(|s| s.account.trouble().is_none()).map(|s| s.user.clone()).unwrap_or_default();
                 let web = if account.is_some() { self.account_web() } else { web.public() }; // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_keyed(&web, &url, key.as_ref(), account.as_ref(), password, hooks).await.map_err(|e| match e {
+                    Refusal::Limit(secs, msg) => {
+                        self.limit_met(source, &request_user, u64::from(secs));
+                        NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false }
+                    }
                     Refusal::Retry(secs, msg) => {
-                        if msg.starts_with(crate::mega::LIMIT) {
-                            self.limit_met(source, u64::from(secs));
-                        }
                         NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false }
                     }
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
                 web.refuse_private(&direct.url).await.map_err(|e| NotGiven { out_of_reach: no_answer(&e), message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
-                Ok((direct, web))
+                let used = if direct.with_account { request_user } else { String::new() };
+                Ok((direct, web, used))
             }
             Source::Direct { url, referer, cookie } => {
                 let headers = [("Referer", referer), ("Cookie", cookie)].into_iter().filter_map(|(n, v)| Some((n.to_string(), v.clone()?))).collect();
-                Ok((Direct { url: url.clone(), headers, ..Default::default() }, web))
+                Ok((Direct { url: url.clone(), headers, ..Default::default() }, web, String::new()))
             }
             Source::TorBox { section, id, file } => {
                 let t = self.torbox_account().ok_or_else(|| "TorBox has no key in Settings".to_string())?;
                 let url = t.link(*section, *id, *file).await.map_err(|e| NotGiven { retry: e.retry.or(e.unreachable.then_some(30)), message: e.message, ..Default::default() })?;
-                Ok((Direct { url, ..Default::default() }, web))
+                Ok((Direct { url, ..Default::default() }, web, String::new()))
             }
         }
     }
@@ -390,6 +393,7 @@ impl Links {
         });
         // Pause and Remove end it wherever it is, also a script that waits for nothing.
         let asked = async {
+            if let Some(why) = self.held_by_limit(source) { return Err(why); }
             match self.too_large(&job).await {
                 Some(why) => Err(why),
                 None => self.direct(source, job.password.as_deref(), Some(hooks)).await,
@@ -406,7 +410,7 @@ impl Links {
             return;
         }
         let host = matches!(source, Source::Host { .. });
-        let (direct, web) = match answer {
+        let (direct, web, used_account) = match answer {
             Some(Ok(d)) => d,
             None => {
                 self.edit(&job_id, |j| j.note.clear());
@@ -439,12 +443,14 @@ impl Links {
             job.size = size;
         }
         self.name_now(&mut job, source).await;
+        job.account_user = used_account;
         let mut still = false;
         let gid = super::replacement::engine_id();
         self.edit(&job_id, |j| {
             if !j.paused {
                 j.size = job.size;
                 j.name.clone_from(&job.name);
+                j.account_user.clone_from(&job.account_user);
                 j.step = Step::Adding;
                 j.gid.clone_from(&gid);
                 still = true;
@@ -607,7 +613,8 @@ impl Links {
             return true;
         }
         let failed = match self.direct(&h.source, h.password.as_deref(), None).await.and_then(|a| same_file(a, &h.source, (h.size, h.size_precision))) {
-            Ok((direct, web)) => {
+            Ok((direct, web, used_account)) => {
+                edit(&|h| h.account_user = used_account.clone());
                 let plain = kept.get("follow-torrent").and_then(Value::as_str) == Some("false");
                 let mut o = with_own_options(kept.clone(), self.engine_options(&dir, Some(&name), plain, &direct, &web, &h.source), &h.source);
                 keys::at_most(&mut o, &kept, direct.connections);
@@ -711,7 +718,7 @@ impl Store {
 impl Job {
     pub(super) fn replacement(id: String, h: Handed, had: u64, dir: &Path, name: &str, options: Map<String, Value>, mirror: Option<usize>) -> Self {
         let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
-        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, asked: None, password: h.password };
+        let mut job = Job { id, work: Work::File { source: h.source }, name: name.into(), size: h.size, size_precision: h.size_precision, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, had, restart_416_used: h.restart_416_used, single_use: false, busy: h.busy, silent: h.silent, no_link: 0, unresolved: String::new(), mirrors: h.mirrors, turned: false, asked: None, damage: h.damage, account_user: h.account_user, password: h.password };
         if let Some(to) = mirror {
             job.go_to(to);
         }
@@ -721,6 +728,7 @@ impl Job {
     /// A failed one starts from the beginning.
     pub(super) fn anew(&mut self) {
         self.restart_416_used = false;
+        self.damage = Default::default();
         self.failure_episode.clear();
         self.step = if self.remote.is_some() { Step::Fetching } else { Step::Waiting };
         (self.after, self.tries, self.busy, self.silent, self.no_link, self.since) = (0, 0, 0, 0, 0, now());
@@ -856,7 +864,7 @@ mod tests {
     use super::*;
 
     fn a_job() -> Job {
-        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, asked: None, password: None }
+        Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "h".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: 0, progress: 0.0, speed: 0, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Default::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: None }
     }
 
     #[test]
@@ -947,7 +955,7 @@ mod tests {
 
     #[test]
     fn a_fresh_address_is_earned_by_progress_or_a_start() {
-        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: None };
+        let mut h = Handed { source: Source::TorBox { section: crate::torbox::Section::Webdl, id: 1, file: 2 }, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Default::default(), key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: None };
         assert!(h.may_refresh(0));
         (h.refreshed, h.had) = (true, 100);
         assert!(!h.may_refresh(100) && !h.may_refresh(ENOUGH) && h.may_refresh(ENOUGH + 100) && !h.settled());

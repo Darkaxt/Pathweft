@@ -120,8 +120,8 @@ impl Account {
         }
     }
 
-    /// The address of a file, with the account's traffic where it has any. `user`: the account in the settings.
-    pub async fn address(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<Address, MegaError> {
+    /// The address of a file, with the account's traffic where it has any, and whether the account was used. `user`: the account in the settings.
+    pub async fn address(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<(Address, bool), MegaError> {
         let mut ended = None;
         // A session that has ended is renewed once.
         for _ in 0..2 {
@@ -130,10 +130,10 @@ impl Account {
                 Err(MegaError::SignedOut) => ended = Some(session),
                 // Also what MEGA says of a blocked account.
                 Err(MegaError::Gone) => break,
-                answer => return answer,
+                answer => return answer.map(|a| (a, true)),
             }
         }
-        api::address(http, link, None).await
+        api::address(http, link, None).await.map(|a| (a, false))
     }
 
     /// Whether files are asked for with a paid account. Asked once for a sign-in; one that does not work is none.

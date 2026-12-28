@@ -245,7 +245,11 @@ impl Links {
         let errors: Vec<_> = added.errors.iter().flat_map(|(n, e, u)| each(*n).map(move |n| (n, e.clone(), *u))).collect();
         self.programs.book().joined(&id, &added.joined);
         self.program_added(&id, &ids, &errors);
-        self.after_change(&id).await
+        let mut out = self.after_change(&id).await?;
+        if let Some(trouble) = added.account_trouble {
+            out["account_trouble"] = json!(trouble);
+        }
+        Ok(out)
     }
 
     /// Takes one file out. A download that has more of the submission's files goes on without it.
