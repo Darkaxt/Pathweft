@@ -117,7 +117,7 @@ fn refusal(t: &Take, plain: bool, routes: Routes, engine: &HashMap<String, Strin
     }
 }
 
-fn shown_name(f: &Found) -> String {
+pub fn shown_name(f: &Found) -> String {
     f.name.clone().unwrap_or_else(|| crate::mega::link::shown(&crate::resolver::text::without_sign_in(&f.url)).into_owned())
 }
 

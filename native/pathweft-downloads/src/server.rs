@@ -2,7 +2,7 @@
 //! envelope, and Click'n'Load's port (DL-17).
 
 use crate::from_pages::FromPages;
-use crate::links::{Go, Links, Order, Plan, Routes, Take, gone, separate, texts};
+use crate::links::{Go, Links, Order, Plan, Routes, Take, gone, separate, shown_name, texts};
 use crate::resolver::containers::click_n_load;
 use crate::resolver::web::Web;
 use crate::resolver::{Request, Session, Sessions, opened};
@@ -49,7 +49,7 @@ pub struct Api {
     state: Arc<RwLock<ServiceState>>,
     sessions: Sessions,
     /// Resolves a web page asked for.
-    from_pages: FromPages,
+    pub(crate) from_pages: FromPages,
     /// Why Click'n'Load does not listen.
     problem: Mutex<Option<String>>,
     /// Click'n'Load is on (only_while_on).
@@ -72,12 +72,12 @@ impl Api {
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
-        let keep = self.from_pages.waiting_ids();
+        let keep = self.from_pages.kept_ids();
         self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { None } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
-    async fn program(&self, method: &str, p: &Value) -> Result<Value, String> {
+    async fn program(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value, String> {
         let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
         match method {
             "pathweft.programFind" => self.links.program_find(&order(p, false)?).await,
@@ -98,19 +98,9 @@ impl Api {
                 if known.as_object().is_some_and(|k| !k.is_empty()) {
                     return Ok(known);
                 }
-                let id = text("id").unwrap_or_default();
-                let (by, check) = (format!("{}/{}", order.program, order.key), p["check"] == true);
-                if check {
-                    return self.submission_add(order, &id, p).await;
-                }
-                if let Err(message) = self.from_pages.claim(&id, &by) {
-                    return Ok(json!({ "refused": "session_expired", "message": message }));
-                }
-                let r = self.submission_add(order, &id, p).await;
-                if !r.as_ref().is_ok_and(|r| r.get("refused").is_none()) {
-                    self.from_pages.give_back(&id, &by);
-                }
-                r
+                // In a task of its own: a caller that goes away must not leave it half added.
+                let (api, p) = (Arc::clone(self), p.clone());
+                tokio::spawn(async move { api.submission(order, &p).await }).await.map_err(|e| e.to_string())?
             }
             "pathweft.programTake" => {
                 let takes: Vec<(String, Vec<usize>)> = p["take"].as_array().into_iter().flatten().map(|t| (t["source"].as_str().unwrap_or("").to_string(), numbers(&t["files"]))).collect();
@@ -129,18 +119,53 @@ impl Api {
         }
     }
 
-    /// One submission of a program with a list of links it has looked at; `check` only tells what would come of it.
-    async fn submission_add(&self, order: Order, id: &str, p: &Value) -> Result<Value, String> {
-        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+    /// One submission of a program with a list of links it has looked at; `check` only tells what would come of it. With `keep` the list stays
+    /// for another one, until all of it is taken (MEGA-R4).
+    async fn submission(&self, order: Order, p: &Value) -> Result<Value, String> {
+        let expired = |message: &str| Ok(json!({ "refused": "session_expired", "message": message }));
+        let id = p["id"].as_str().unwrap_or_default();
         let Some(session) = self.sessions.get(id).filter(|s| s.done()) else {
-            return Ok(json!({ "refused": "session_expired", "message": "This list of links is no longer kept; look at the links again." }));
+            return expired("This list of links is no longer kept; look at the links again.");
         };
+        // One after the other: two must not take the same file, and a repeat waits for the first answer.
+        let _turn = session.turn.lock().await;
+        let known = self.links.program_find(&order).await?;
+        if known.as_object().is_some_and(|k| !k.is_empty()) {
+            return Ok(known);
+        }
+        if self.sessions.get(id).is_none() {
+            return expired("This list of links is no longer kept; look at the links again.");
+        }
+        if p["check"] == true {
+            return self.submission_add(order, &session, p).await;
+        }
+        let by = format!("program/{}", order.program);
+        if let Err(message) = self.from_pages.claim(id, &by) {
+            return expired(&message);
+        }
+        let r = self.submission_add(order, &session, p).await;
+        if r.as_ref().is_ok_and(|r| r.get("refused").is_none()) {
+            session.took(p["take"].as_array().into_iter().flatten().filter_map(|t| t["source"].as_str()));
+            if p["keep"] != true || session.all_taken() {
+                self.sessions.cancel(id);
+            }
+        } else if session.untouched() {
+            self.from_pages.give_back(id, &by);
+        }
+        r
+    }
+
+    async fn submission_add(&self, order: Order, session: &Session, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
         let (mut takes, mut whole) = (Vec::new(), Vec::new());
         for t in p["take"].as_array().into_iter().flatten() {
             let source = t["source"].as_str().unwrap_or("");
             let Some(found) = session.by_source(source) else {
                 return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
             };
+            if session.has_taken(source) {
+                return Ok(json!({ "refused": "taken_already", "message": format!("{} was taken from this list already.", shown_name(&found)) }));
+            }
             takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
             // Contract 2: all of its files only when the request named no links at all.
             whole.push(t["whole"] == true);
@@ -151,7 +176,7 @@ impl Api {
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
         if p["torrents"] == "start" {
-            if let Err(message) = self.open_lists(&session, &mut takes, &whole, torbox).await {
+            if let Err(message) = self.open_lists(session, &mut takes, &whole, torbox).await {
                 return Ok(json!({ "refused": "not_added", "message": message }));
             }
         }
@@ -164,14 +189,8 @@ impl Api {
         }
         let plan = Plan { dir: Some(order.folder.clone()).filter(|d| !d.as_os_str().is_empty()), choose, subfolders: p["subfolders"] == true, options, plain: p["torrents"] != "start", start: text("start").unwrap_or_else(|| "now".into()), ..Default::default() };
         let routes = Routes { upload: p["upload"] == true, torbox };
-        // In a task of its own: a caller that goes away must not leave it half added.
-        let check = p["check"] == true;
-        let go = if check { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
-        let r = tokio::spawn(Arc::clone(&self.links).submission_add(order, takes, plan, routes, go)).await.map_err(|e| e.to_string())??;
-        if !check && r.get("refused").is_none() {
-            self.sessions.cancel(id);
-        }
-        Ok(r)
+        let go = if p["check"] == true { Go::Look } else { Go::Add(p["folders"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(PathBuf::from).collect())) };
+        Arc::clone(&self.links).submission_add(order, takes, plan, routes, go).await
     }
 
     /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
@@ -251,7 +270,7 @@ impl Api {
         Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
     }
 
-    async fn call(&self, method: &str, p: &Value) -> Result<Value, String> {
+    pub(crate) async fn call(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value, String> {
         let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
         let flag = |name: &str| p[name] == true;
         match method {
@@ -277,7 +296,9 @@ impl Api {
             "pathweft.resolveCancel" => {
                 let id = text("id").unwrap_or_default();
                 // Contract 9: a request of a web page that waits is only decided by whoever answers it.
-                if self.from_pages.waiting_ids().contains(&id) {
+                // One that a program has begun to take is that program's (MEGA-R4).
+                let by = format!("program/{}", text("program").unwrap_or_default());
+                if self.from_pages.waiting_ids().contains(&id) || self.from_pages.taken_by_another(&id, &by) {
                     return Ok(json!({ "cancelled": false, "waits": true }));
                 }
                 Ok(json!({ "cancelled": self.sessions.cancel(&id), "waits": false }))

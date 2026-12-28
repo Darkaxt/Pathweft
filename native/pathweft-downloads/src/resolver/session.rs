@@ -27,12 +27,16 @@ pub(super) struct Progress {
     opened: HashMap<String, Found>,
     /// The torrents that the account was asked about and answered for.
     answered: HashSet<String>,
+    /// By source: what programs took in submissions that kept the list (MEGA-R4).
+    taken: HashSet<String>,
 }
 
 pub struct Session {
     progress: Mutex<Progress>,
     cancel: watch::Sender<bool>,
     made: Instant,
+    /// One submission from this list at a time.
+    pub turn: tokio::sync::Mutex<()>,
 }
 
 impl Session {
@@ -53,6 +57,24 @@ impl Session {
     pub fn by_source(&self, source: &str) -> Option<Found> {
         let p = self.progress();
         p.found.get(p.sources.iter().position(|s| s == source)?).cloned()
+    }
+
+    pub fn took<'a>(&self, sources: impl Iterator<Item = &'a str>) {
+        self.progress().taken.extend(sources.map(str::to_string));
+    }
+
+    pub fn has_taken(&self, source: &str) -> bool {
+        self.progress().taken.contains(source)
+    }
+
+    pub fn untouched(&self) -> bool {
+        self.progress().taken.is_empty()
+    }
+
+    /// Nothing is left that could be taken.
+    pub fn all_taken(&self) -> bool {
+        let p = self.progress();
+        p.found.iter().zip(&p.sources).all(|(f, s)| p.taken.contains(s) || crate::links::gone(f).is_some())
     }
 
     pub fn opened(&self, source: &str) -> Option<Found> {
@@ -88,6 +110,7 @@ impl Session {
                 "mirror": f.mirror,
                 "nofile": f.no_file,
                 "chosen": !f.unchosen,
+                "taken": p.sources.get(id).is_some_and(|s| p.taken.contains(s)),
                 "retry_at": f.again_at,
                 "kind": match &f.kind {
                     Kind::Direct => "file",
@@ -152,7 +175,7 @@ impl Sessions {
             }
             let id = hex::encode(rand::random::<[u8; 8]>());
             let (cancel, cancelled) = watch::channel(false);
-            let session = Arc::new(Session { progress: Mutex::default(), cancel, made: Instant::now() });
+            let session = Arc::new(Session { progress: Mutex::default(), cancel, made: Instant::now(), turn: Default::default() });
             all.insert(id.clone(), Arc::clone(&session));
             tokio::spawn(async move {
                 let given = Given::of(&request);

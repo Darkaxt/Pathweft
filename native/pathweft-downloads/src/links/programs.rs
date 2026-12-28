@@ -18,7 +18,7 @@ mod full;
 mod lists;
 mod routes;
 mod touch;
-pub use full::{Go, Routes, Take, gone};
+pub use full::{Go, Routes, Take, gone, shown_name};
 pub(super) use routes::Stands;
 
 const KEPT: usize = 1000;

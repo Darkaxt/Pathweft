@@ -45,6 +45,17 @@ impl FromPages {
         self.all().waiting.iter().map(|a| a.id.clone()).collect()
     }
 
+    /// Those whose list must not make room for another one: also one that a program takes in parts.
+    pub fn kept_ids(&self) -> HashSet<String> {
+        let all = self.all();
+        all.waiting.iter().map(|a| a.id.clone()).chain(all.decided.keys().cloned()).collect()
+    }
+
+    /// A program other than `by` has begun to take this one.
+    pub fn taken_by_another(&self, id: &str, by: &str) -> bool {
+        self.all().decided.get(id).is_some_and(|(who, _)| who.starts_with("program/") && who != by)
+    }
+
     pub fn list(&self) -> Value {
         json!(self.all().waiting.iter().map(|a| json!({ "id": a.id, "package": a.package, "ago": a.at.elapsed().as_secs() })).collect::<Vec<_>>())
     }
@@ -98,8 +109,10 @@ mod tests {
         // Refused, it waits again, also for the others.
         p.give_back("a", "program/1");
         assert_eq!(p.count(), 2);
+        assert!(!p.taken_by_another("a", "program/1") && p.kept_ids().len() == 3);
         p.give_back("a", "window");
         p.claim("a", "program/1").unwrap();
+        assert!(p.taken_by_another("a", "program/2") && !p.taken_by_another("a", "program/1"));
         assert_eq!(p.drop_these(&["a".into(), "b".into(), "x".into()]), ["b"]);
         assert!(p.claim("b", "window").is_err() && p.count() == 1);
         // A list of links that no page sent is not in here.

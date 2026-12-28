@@ -8,6 +8,9 @@ use url::Url;
 const DOMAINS: [&str; 4] = ["onedrive.live.com", "skydrive.live.com", "1drv.ms", "sdrv.ms"];
 const API: &str = "https://api.onedrive.com/v1.0";
 
+/// Of 100 entries each; no folder seen comes near.
+const MAX_PAGES: usize = 500;
+
 pub struct OneDrive;
 
 fn ids(url: &Url) -> Option<(String, String, Option<String>)> {
@@ -85,25 +88,22 @@ impl Host for OneDrive {
             }
         }
         let mut next = Some(next_u.to_string());
-        for _ in 0..10 {
+        for _ in 0..MAX_PAGES {
             let Some(u) = next.take() else { break };
-            if out.files.len() >= 500 {
-                break;
-            }
             let page = web.send(Req::get(u).header("Origin", "https://onedrive.live.com").header("Referer", "https://onedrive.live.com/")).await?.json()?;
             for item in page["value"].as_array().into_iter().flatten() {
                 let Some(iid) = item["id"].as_str() else { continue };
                 let p = item_page(&cid, iid, authkey.as_deref());
                 if item["file"].is_object() {
-                    if out.files.len() >= 500 {
-                        break;
-                    }
                     out.files.push(HostFile { page: p, name: item["name"].as_str().map(str::to_string), size: item["size"].as_u64(), ..Default::default() });
                 } else if item["folder"].is_object() {
                     out.folders.push((p, item["name"].as_str().unwrap_or(iid).to_string()));
                 }
             }
             next = page["@odata.nextLink"].as_str().map(str::to_string);
+        }
+        if next.is_some() {
+            out.notes.push(format!("Only the first {} files of this folder are listed.", out.files.len()));
         }
         Ok(out)
     }

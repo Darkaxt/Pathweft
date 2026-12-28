@@ -46,7 +46,7 @@ pub use accounts::SignedIn;
 pub use add::{Plan, separate};
 pub use keys::lend_keys;
 use mirrors::Mirrors;
-pub use programs::{Go, Order, Routes, Take, gone};
+pub use programs::{Go, Order, Routes, Take, gone, shown_name};
 pub(crate) use replacement::add_instead;
 pub use session_file::filter_session;
 pub use shared::texts;
@@ -364,7 +364,16 @@ pub struct Links {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    #[cfg(test)]
+    let now = now + LATER.get();
+    now
+}
+
+#[cfg(test)]
+thread_local! {
+    /// By so many seconds a test's clock is ahead.
+    static LATER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn new_id() -> String {

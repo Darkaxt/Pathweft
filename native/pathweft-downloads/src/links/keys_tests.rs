@@ -16,6 +16,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
+#[path = "parts_tests.rs"]
+mod parts;
+
 const FOLDER: &str = "FFFFffff";
 /// So much of a file comes before a slow site waits.
 const PART: usize = 512 * KIB;
@@ -54,6 +57,8 @@ struct Site {
     whole: AtomicBool,
     /// Sends the first byte of a file wrong.
     damaged: AtomicBool,
+    /// So many more files are in the folder, all with the content of one.bin.
+    many: AtomicU64,
     /// The questions to the API.
     questions: AtomicU64,
     /// Requests for a file that are not for its content: HEAD, or one byte.
@@ -69,7 +74,7 @@ impl Site {
         let mismatch = Kept { key: file_key([9; 8]), ..Kept::new("other.bin", 200 * KIB) };
         let short = Kept { coded: Vec::new(), ..Kept::new("short.bin", 200 * KIB) };
         let files = [("EEEEeeee", Kept::new("empty.txt", 0)), ("SSSSssss", short), ("AAAAbbbb", Kept::new("film.bin", 700 * KIB + 5)), ("BBBBbbbb", mismatch), ("CCCCdddd", Kept::new("film.bin", 100 * KIB)), ("file0001", Kept::new("one.bin", 300 * KIB)), ("file0002", Kept::new("two.bin", 3 * 1024 * KIB + 1))];
-        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), whole: AtomicBool::new(false), damaged: AtomicBool::new(false), questions: AtomicU64::new(0), probes: AtomicU64::new(0), sent: Mutex::default() });
+        let site = Arc::new(Self { port: listener.local_addr().unwrap().port(), files: files.into(), given: AtomicU64::new(0), oldest: AtomicU64::new(0), limit: Mutex::default(), refuses: AtomicU16::new(0), names: AtomicU64::new(0), slow: AtomicBool::new(false), whole: AtomicBool::new(false), damaged: AtomicBool::new(false), many: AtomicU64::new(0), questions: AtomicU64::new(0), probes: AtomicU64::new(0), sent: Mutex::default() });
         let serving = Arc::clone(&site);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -87,11 +92,19 @@ impl Site {
                 let f = &self.files[id];
                 json!({ "h": id, "p": parent, "t": 0, "s": f.plain.len(), "a": sealed_name(f.name, &AES_KEY), "k": format!("top00000:{}", sealed_key(&f.key)) })
             };
-            return json!([{ "f": [folder_node("top00000", "gone0000", "Shared"), folder_node("sub00000", "top00000", "Sub"), node("file0001", "top00000"), node("file0002", "sub00000")] }]);
+            let mut nodes = vec![folder_node("top00000", "gone0000", "Shared"), folder_node("sub00000", "top00000", "Sub"), node("file0001", "top00000"), node("file0002", "sub00000")];
+            let one = node("file0001", "top00000");
+            nodes.extend((0..self.many.load(SeqCst)).map(|n| {
+                let mut more = one.clone();
+                (more["h"], more["a"]) = (json!(format!("m{n:07}")), json!(sealed_name(&format!("{n}.bin"), &AES_KEY)));
+                more
+            }));
+            return json!([{ "f": nodes }]);
         }
         // A file of a folder is asked for in its folder only.
         let id = if address.ends_with(&format!("&n={FOLDER}")) { &asked["n"] } else { &asked["p"] };
-        let Some((id, f)) = id.as_str().and_then(|id| self.files.get_key_value(id)) else { return json!([-9]) };
+        let id = id.as_str().map(|id| if id.starts_with('m') { "file0001" } else { id });
+        let Some((id, f)) = id.and_then(|id| self.files.get_key_value(id)) else { return json!([-9]) };
         let mut answer = json!({ "s": f.plain.len(), "at": sealed_name(f.name, &AES_KEY) });
         if asked["g"] == 1 {
             answer["g"] = json!(format!("http://127.0.0.1:{}/dl/{}/{id}", self.port, self.given.fetch_add(1, SeqCst)));
@@ -456,6 +469,7 @@ async fn a_transfer_limit_waits_by_itself() {
     let job = waits(7200, "The transfer limit is reached").await;
     assert!(s.links.remove(&job) && site.sent.lock().unwrap().is_empty());
     *site.limit.lock().unwrap() = None;
+    s.links.store().limits.clear();
     // The server of the file names a time with its limit, or none.
     for (status, named, seconds, why) in [(509, 0, 1800, "Mega's transfer limit is reached"), (503, 0, 300, "Mega is busy (503)"), (509, 9000, 9000, "Mega's transfer limit is reached")] {
         site.refuses.store(status, SeqCst);
@@ -463,6 +477,8 @@ async fn a_transfer_limit_waits_by_itself() {
         s.add(&session, 1).await;
         let job = waits(seconds, why).await;
         assert!(s.links.remove(&job));
+        // Another row for the file would wait for the same time.
+        s.links.store().limits.clear();
     }
     s.end().await;
 }
