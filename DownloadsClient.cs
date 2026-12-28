@@ -577,8 +577,19 @@ internal sealed partial class DownloadsClient
     internal async Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default, bool lasting = true)
     {
         if (IsJob(gid)) return await PauseJobAsync(gid, true, cancel);
-        await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel);
-        return await CallWriteAsync("aria2.pause", [gid], cancel, lasting ? "It is paused, but the downloads service could not write that down; after a restart it may go on." : null);
+        bool held = (await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel)).GetProperty("held").GetInt32() > 0;
+        return await PauseEngineAsync("aria2.pause", [gid], lasting ? "It is paused, but the downloads service could not write that down; after a restart it may go on." : null,
+            held ? "Its chosen files do not start it any more, but the engine did not pause it: " : null, cancel);
+    }
+
+    /// partly: what has changed already when the engine then pauses nothing; that is told and is no plain refusal (#643).
+    async Task<JsonElement?> PauseEngineAsync(string method, object[] what, string unsaved, string partly, CancellationToken cancel)
+    {
+        JsonElement? r;
+        try { r = await CallWriteAsync(method, what, cancel, unsaved); }
+        catch (InvalidOperationException ex) when (partly != null) { throw new DownloadUncertainOutcomeException(partly + ex.Message); }
+        if (r == null && partly != null) throw new DownloadUncertainOutcomeException(partly + LastError);
+        return r;
     }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)
@@ -588,14 +599,14 @@ internal sealed partial class DownloadsClient
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
         var waiting = await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
-        JsonElement? r = null;
-        string refused = null;
-        try { r = await CallWriteAsync("aria2.pauseAll", null, cancel, "All are paused, but the downloads service could not write that down; after a restart some may go on."); }
-        catch (InvalidOperationException ex) { refused = ex.Message; }
-        // Those that wait for an address or for TorBox are paused already: that is not nothing.
-        if (r == null && waiting is { } w && w.GetProperty("changed").GetInt32() > 0) throw new DownloadUncertainOutcomeException("Only the waiting ones are paused; the engine did not pause the others: " + (refused ?? LastError));
-        if (refused != null) throw new InvalidOperationException(refused);
-        return r;
+        string partly = null;
+        if (waiting is { } w)
+        {
+            if (w.TryGetProperty("error", out var error)) throw new DownloadUncertainOutcomeException(error.GetString() + ".");
+            // Those that wait for an address or for TorBox are paused already, and a choice of files starts nothing any more: that is not nothing.
+            if (w.GetProperty("changed").GetInt32() + w.GetProperty("held").GetInt32() > 0) partly = "Only those that were still waiting or whose files were just chosen are paused; the engine did not pause the others: ";
+        }
+        return await PauseEngineAsync("aria2.pauseAll", null, "All are paused, but the downloads service could not write that down; after a restart some may go on.", partly, cancel);
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);

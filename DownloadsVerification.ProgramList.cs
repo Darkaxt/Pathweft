@@ -142,6 +142,19 @@ internal static partial class DownloadsVerification
         var on = await me.Ask("resume", new() { ["all"] = true });
         check(all.Fine && still && on.Exit == 0 && await WaitUntilAsync(async () => (await Now(slow))?.Status == "active", TimeSpan.FromSeconds(20)), $"PROG-21 pause and resume of all: {Limit(all.Text, 200)} {Limit(on.Text, 400)}");
 
+        // #645: what is known of a pause of all that was not saved, or not made, reaches the program; there is no key to repeat it with.
+        client.SilentForVerification = m => m == "aria2.saveSession";
+        var unsaved = await me.Ask("pause", new() { ["all"] = true });
+        client.SilentForVerification = null;
+        bool stopped = await WaitUntilAsync(async () => (await Now(slow))?.Status == "paused", TimeSpan.FromSeconds(15));
+        client.SilentForVerification = m => m == "aria2.pauseAll";
+        var lost = await me.Ask("pause", new() { ["all"] = true });
+        client.SilentForVerification = null;
+        await me.Ask("resume", new() { ["all"] = true });
+        check(stopped && unsaved.Of("state") == "uncertain" && unsaved.Of("message").Contains("could not write that down", StringComparison.Ordinal) && lost.Of("state") == "uncertain"
+            && !(unsaved.Text + lost.Text).Contains("same key", StringComparison.Ordinal) && await WaitUntilAsync(async () => (await Now(slow))?.Status == "active", TimeSpan.FromSeconds(20)),
+            $"PROG-21, #645 a pause of all that is not saved or not answered says so: {unsaved.Text} {lost.Text}");
+
         // #619: without that right "all" are those that were there when it was asked.
         me.Rights(r => r with { All = false });
         string late = null;

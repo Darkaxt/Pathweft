@@ -265,22 +265,32 @@ impl Links {
 
     /// Before this download, or every one, is paused: a choice that is still open does not start it any more, also after a restart. An error,
     /// with nothing changed, when that cannot be written down.
-    pub async fn hold_choices(&self, gid: Option<&str>) -> Result<(), String> {
+    /// How many starts it took back: with one, something has changed also when the engine then pauses nothing (#643).
+    pub async fn hold_choices(&self, gid: Option<&str>) -> Result<usize, String> {
         let _go = self.programs.go.lock().await;
-        self.hold(gid).map(|_| ())
+        self.hold(gid).map(|held| held.len())
     }
 
     /// Pause all, as far as it is ours: the open choices and the waiting jobs, or neither of them.
-    pub async fn pause_all(&self) -> Result<usize, String> {
+    pub async fn pause_all(&self) -> Result<Value, String> {
         let _go = self.programs.go.lock().await;
         let held = self.hold(None)?;
-        let paused = self.pause(None, true);
-        if paused.is_err() && !held.is_empty() {
-            self.programs.book().start_again(&held);
-            // Not written now: after a restart these would wait to be resumed, which is no harm.
-            let _ = self.programs.save();
+        self.pause_jobs(held)
+    }
+
+    /// `changed` jobs, `held` starts. `error`: nothing is paused, but that the starts are back could not be written down.
+    fn pause_jobs(&self, held: Vec<String>) -> Result<Value, String> {
+        match self.pause(None, true) {
+            Ok(changed) => Ok(json!({ "changed": changed, "held": held.len() })),
+            Err(e) if held.is_empty() => Err(e),
+            Err(e) => {
+                self.programs.book().start_again(&held);
+                match self.programs.save() {
+                    Ok(_) => Err(e),
+                    Err(_) => Ok(json!({ "changed": 0, "held": held.len(), "error": "Nothing was paused, as Pathweft could not write its files; after a restart a download whose files were just chosen may stay paused" })),
+                }
+            }
         }
-        paused
     }
 
     fn hold(&self, gid: Option<&str>) -> Result<Vec<String>, String> {
@@ -560,8 +570,24 @@ mod tests {
                 std::fs::write(&file, kept).unwrap();
             }
         }
-        assert_eq!(l.pause_all().await, Ok(1));
+        // The start is taken back and written down; then nothing can be written any more, not even that it is there again.
+        let held = l.hold(None).unwrap();
+        let files = [dir.join("links.json"), l.programs.file.clone()];
+        for file in &files {
+            let _ = std::fs::remove_file(file);
+            std::fs::create_dir_all(file.join("x")).unwrap();
+        }
+        let v = l.pause_jobs(held).unwrap();
+        assert!(v["error"].is_string() && v["held"] == 1 && now(&l) == (false, true), "{v}");
+        for file in &files {
+            std::fs::remove_dir_all(file).unwrap();
+        }
+        assert_eq!(l.pause_all().await, Ok(json!({ "changed": 1, "held": 1 })));
         assert_eq!(now(&l), (true, false));
+        // A choice alone is told as well.
+        l.store().jobs.clear();
+        l.programs.book().choices[0].start = true;
+        assert_eq!(l.pause_all().await, Ok(json!({ "changed": 0, "held": 1 })));
         again(&l);
         assert!(!l.programs.book().choices[0].start);
         let _ = std::fs::remove_dir_all(&dir);

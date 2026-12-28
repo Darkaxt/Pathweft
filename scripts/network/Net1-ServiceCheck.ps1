@@ -19,7 +19,9 @@
                     After each step the service's health is read through its pipe.
                     The service stays installed and running.
   -Action Uninstall "uninstall --purge" (service and its data removed), then
-                    deletes -InstallDir.
+                    deletes -InstallDir. NEVER on a PC with Pathweft installed:
+                    the service has the same name there, so this would remove the
+                    released service and its recorded history.
 
   No firewall, DNS or network setting is changed by any action.
   The last output line is one JSON object with the observations.

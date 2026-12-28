@@ -110,7 +110,10 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         }
         catch (Refusal no) { return (no.Exit, Leaving(no.Answer)); }
         catch (BadRequestException ex) { return Not(BadRequest, "bad_request", ex.Message); }
+        catch (JsonException) when (ask is { Full: true } && ask.Kind != "submit") { return Not(Uncertain, "uncertain", "The answer of the downloads service was not understood; the outcome is unknown. Look at the list before you ask again."); }
         catch (JsonException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was not understood. Send the same request again with the same key; nothing is added twice."); }
+        // Only a submission has a key that makes it safe to repeat; for the others the message itself says what is known (#645).
+        catch (DownloadUncertainOutcomeException ex) when (ask is { Full: true } && ask.Kind != "submit") { return Not(Uncertain, "uncertain", ex.Message + " Look at the list before you ask again."); }
         catch (DownloadUncertainOutcomeException) { return Not(Uncertain, "uncertain", "The answer of the downloads service was lost. Send the same request again with the same key; nothing is added twice."); }
         catch (IOException ex) { return Not(Unavailable, "unavailable", ex.Message); }
         catch (InvalidOperationException ex) { return Not(Unavailable, "unavailable", ex.Message); }

@@ -674,8 +674,8 @@ impl Links {
                 _ if apart.is_some() => Err(apart.unwrap_or_default()),
                 (_, State::Open | State::Failed) if before.is_some() => before.unwrap_or(Ok(())),
                 ("pause", State::Open) => match self.hold_choices(Some(&i.id)).await {
-                    Ok(()) if state != "paused" => self.pause_one(&i.id, true).await,
-                    r => r,
+                    Ok(held) if state != "paused" => self.pause_one(&i.id, true).await.map_err(|e| if held > 0 { format!("Its chosen files do not start it any more, but it was not paused: {e}") } else { e }),
+                    r => r.map(|_| ()),
                 },
                 ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err("Its files are still to be chosen".into()),
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
