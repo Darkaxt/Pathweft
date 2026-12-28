@@ -253,7 +253,7 @@ internal static class DiscPicturesChecks
         return pic.Bgra[i] == b && pic.Bgra[i + 1] == g && pic.Bgra[i + 2] == r && pic.Bgra[i + 3] == a;
     }
 
-    static byte[] BuildPvr(bool withGbix, byte pxFormat, byte imgType, ushort w, ushort h, byte[] payload)
+    internal static byte[] BuildPvr(bool withGbix, byte pxFormat, byte imgType, ushort w, ushort h, byte[] payload)
     {
         int gbixLen = withGbix ? 16 : 0;
         var buf = new byte[gbixLen + 16 + payload.Length];
@@ -272,7 +272,7 @@ internal static class DiscPicturesChecks
         return buf;
     }
 
-    static byte[] BuildDreamcastTrack(string title, long firstSector, uint rootLba, uint fileLba, byte[] pvr, bool includeSelfDot)
+    internal static byte[] BuildDreamcastTrack(string title, long firstSector, uint rootLba, uint fileLba, byte[] pvr, bool includeSelfDot)
     {
         var track = new byte[24 * 2048];
         Encoding.ASCII.GetBytes("SEGA SEGAKATANA ").CopyTo(track, 0);
@@ -304,7 +304,7 @@ internal static class DiscPicturesChecks
         return track;
     }
 
-    static byte[] BuildMinimalCdi(byte[] trackData, uint startLba)
+    internal static byte[] BuildMinimalCdi(byte[] trackData, uint startLba)
     {
         uint sectors = (uint)(trackData.Length / 2048);
         using var meta = new MemoryStream();
@@ -343,7 +343,7 @@ internal static class DiscPicturesChecks
         return cdi;
     }
 
-    static byte[] BuildWuaWithBanner(string titleDir, byte[] xml, byte[] iconTga, byte[] bannerTga)
+    internal static byte[] BuildWuaWithBanner(string titleDir, byte[] xml, byte[] iconTga, byte[] bannerTga)
     {
         int totalData = xml.Length + iconTga.Length + bannerTga.Length;
         int blockCount = (totalData + 65535) / 65536;

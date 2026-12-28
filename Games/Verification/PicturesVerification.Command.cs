@@ -1,0 +1,243 @@
+#if DEBUG
+// GAME-12e, GAME-13, GAME-16, GAME-09a (docs/GAMES-PICTURES.md): the command for a cloud folder, the MCP details, games in archives and the key file.
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using FileExplorer.Games;
+
+namespace FileExplorer;
+
+public partial class MainWindow
+{
+    async Task CheckGamePicturesCommand(string root, Action<bool, string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "game-cloud")).FullName;
+        string Put(string name, byte[] data, bool online = false)
+        {
+            string path = Path.Combine(folder, name); File.WriteAllBytes(path, data);
+            if (online) File.SetAttributes(path, FileAttributes.Offline);
+            return path;
+        }
+        byte[] game = SampleGame3ds("Orbit Example"), track = SampleDreamcast("COMET DISC");
+        Put("local.3dsx", game); string hidden = Put("private.3dsx", game);
+        string online = Put("online.3dsx", game, true), changed = Put("changed.3dsx", game, true);
+        string sheet = Put("disc.gdi", "2\r\n1 0 4 2048 track01.raw 0\r\n2 45000 4 2048 track03.raw 0\r\n"u8.ToArray());
+        Put("track01.raw", new byte[4096], true); string picture = Put("track03.raw", track, true); Put("unnamed.raw", new byte[8192], true);
+        Put("outside.gdi", "1\r\n1 45000 4 2048 ..\\elsewhere.raw 0\r\n"u8.ToArray());
+        long sum = game.Length * 2L + 4096 + track.Length + 8192;
+        var opened = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        GameSource.ForVerification = path => path == hidden ? GameOrigin.Private : null;
+        string[] Opened() => [.. opened.Select(p => Path.GetFileName(p)).Distinct().Order()];
+        Entry Row(string path) => Left.Items.Single(e => e.Path == path);
+        try
+        {
+            GamePictures.ForgetForVerification();
+            Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
+            Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
+            check(await GameUntil(() => GamePictures.Own(Row(hidden).SmallIcon)) && !GamePictures.Own(Row(online).SmallIcon) && !GamePictures.Own(Row(sheet).SmallIcon), "GAME-12e: before the command online games and a sheet with online tracks show their type's icon");
+            Left.List.UnselectAll();
+            check(GamePicturesFolder(Left, []) == folder && MenuCommands(FolderMenu(Left)).Any(i => i.Header as string == "Get game pictures…"), "GAME-12e: the menu of a folder with online files offers the command");
+            await S1Verification.Navigate(Left, root);
+            check(MenuCommands(ItemMenu(Left, [Row(folder)])).Any(i => i.Header as string == "Get game pictures…"), "GAME-12e: and so does the menu of the folder itself");
+            string plain = Directory.CreateDirectory(Path.Combine(root, "game-plain")).FullName; File.WriteAllBytes(Path.Combine(plain, "a.3dsx"), game);
+            check(GamePicturesFolder(Left, [GameFolderEntry(plain)]) == null, "GAME-12e: a folder with nothing online has no such command");
+            await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification; await Left.ThumbsCompletionForVerification;
+
+            string question = null, detail = null; bool quietBefore = false;
+            GameFiles.OpenedForVerification = opened.Enqueue;
+            GamePicturesAnswerForVerification = (q, d) => { (question, detail, quietBefore) = (q, d, opened.IsEmpty); return false; };
+            GetGamePictures(folder); await GamePicturesForVerification;
+            check(question == "Get the pictures of 3 games?" && detail.Contains(Fmt(sum)) && quietBefore && opened.IsEmpty, $"GAME-12e: the question names the games and all that may be downloaded, and nothing is opened before or after a No ({question} {detail} {string.Join(", ", Opened())})");
+            GamePicturesAnswerForVerification = (_, _) =>
+            {
+                File.SetAttributes(changed, FileAttributes.Normal); File.WriteAllBytes(changed, [.. game, 0]); File.SetAttributes(changed, FileAttributes.Offline);
+                return true;
+            };
+            GetGamePictures(folder); await GamePicturesForVerification;
+            check(Opened().SequenceEqual(new[] { "disc.gdi", "online.3dsx", "track03.raw" }), "GAME-12e: only what was confirmed is opened: not the private or changed file, nor a track no sheet names (" + string.Join(", ", Opened()) + ")");
+            check(Status.Text.Contains("2 found in 3 games") && Status.Text.Contains("1 left out"), "GAME-12e: the status line says what came of it (" + Status.Text + ")");
+            check(await GameUntil(() => new[] { online, sheet }.All(p => GamePictures.Own(Row(p).SmallIcon) && GamePictures.Own(Row(p).Thumb))), "GAME-12e: rows and tiles of the open folder get the pictures");
+            opened.Clear(); KeptPictures.ForgetMemoryForVerification();
+            await S1Verification.Navigate(Left, root); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification; await Left.ThumbsCompletionForVerification;
+            check(GamePictures.Own(Row(sheet).SmallIcon) && GamePictures.Own(Row(online).SmallIcon) && !Opened().Any(n => n.EndsWith(".raw") || n is "disc.gdi" or "online.3dsx" or "changed.3dsx"), "GAME-12e: opened again, the folder shows them without opening a file (" + string.Join(", ", Opened()) + ")");
+            check((File.GetAttributes(picture) & FileAttributes.Offline) != 0, "GAME-12e: the files themselves stay as they are");
+
+            // Cancel in the window while a drive takes its time
+            using var slow = new ManualResetEventSlim();
+            GameFiles.OpenedForVerification = path => { if (path == changed) slow.Wait(20_000); };
+            GamePicturesAnswerForVerification = (_, _) => true;
+            GetGamePictures(folder);
+            check(await GameUntil(() => GamePicturesLines.Children.Count == 1 && GameTexts(GamePicturesLines).Contains("0 of 1")), "GAME-12e: a line at the bottom shows how far it is");
+            GameParts<Button>(GamePicturesLines).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            bool ended = await Task.WhenAny(GamePicturesForVerification, Task.Delay(5000)) == GamePicturesForVerification;
+            slow.Set();
+            check(ended && GamePicturesLines.Children.Count == 0 && Status.Text.StartsWith("Cancelled."), "GAME-12e: Cancel ends it at once, also while a file does not answer");
+            await CheckGamePicturesRuns(root, game, check);
+        }
+        finally
+        {
+            GameSource.ForVerification = null; GameFiles.OpenedForVerification = null; GamePicturesAnswerForVerification = null;
+            foreach (string file in Directory.GetFiles(folder)) File.SetAttributes(file, FileAttributes.Normal);
+            Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, root);
+        }
+    }
+    static Entry GameFolderEntry(string path) => new() { Path = path, Name = Path.GetFileName(path), IsDir = true };
+
+    static async Task CheckGamePicturesRuns(string root, byte[] game, Action<bool, string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "game-runs")).FullName;
+        var files = Enumerable.Range(0, 12).Select(i => Path.Combine(folder, $"g{i:D2}.3dsx")).ToList();
+        foreach (string file in files) { File.WriteAllBytes(file, game); File.SetAttributes(file, FileAttributes.Offline); }
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            int opens = 0;
+            GameFiles.OpenedForVerification = _ => { if (Interlocked.Increment(ref opens) == 3) cancel.Cancel(); };
+            var run = GamePicturesRun.Plan(folder);
+            await run.Run(() => { }, cancel.Token);
+            await Task.Delay(300);
+            int kept = files.Count(f => GameRow(f) != null);
+            check(run.Work.Count == 12 && run.Found == 2 && kept == 2, $"GAME-12e: cancelled in the middle, what was read before stays ({kept} of {run.Work.Count})");
+            GameFiles.OpenedForVerification = null;
+            check(GamePicturesRun.Plan(folder).Work.Count == 10, "GAME-12e: started again, only the rest is asked for");
+            var locks = files.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
+            try
+            {
+                run = GamePicturesRun.Plan(folder);
+                await run.Run(() => { }, CancellationToken.None);
+                check(run.Stopped != null && run.LeftOut == 10 && run.Found == 0, "GAME-12e: after ten files in a row that cannot be read it stops and says why (" + run.Stopped + ")");
+            }
+            finally { foreach (var one in locks) one.Dispose(); }
+        }
+        finally { GameFiles.OpenedForVerification = null; foreach (string file in files) File.SetAttributes(file, FileAttributes.Normal); }
+    }
+
+    /// GAME-16: get_file_details, without and with "game".
+    static async Task CheckGameDetails(string root, Action<bool, string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "game-details")).FullName;
+        string Put(string name, byte[] data) { string path = Path.Combine(folder, name); File.WriteAllBytes(path, data); return path; }
+        string orbit = Put("orbit.3dsx", SampleGame3ds("Orbit Example")), sheet = Put("comet.gdi", "1\r\n1 45000 4 2048 track03.bin 0\r\n"u8.ToArray()), notes = Put("notes.txt", "Notes"u8.ToArray()), key = Put("orbit.nsp", SampleSwitch("Orbit Switch"));
+        string track = Put("track03.bin", SampleDreamcast("COMET DISC"));
+        var opened = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var origins = new Dictionary<string, GameOrigin>();
+        async Task<JsonElement> Ask(string path, bool? game)
+        {
+            string arguments = game is { } g ? JsonSerializer.Serialize(new { path, game = g }) : JsonSerializer.Serialize(new { path });
+            return JsonDocument.Parse(JsonSerializer.Serialize(await McpTools.Query("get_file_details", JsonDocument.Parse(arguments).RootElement, CancellationToken.None))).RootElement;
+        }
+        var keys = SwitchFormat.Keys;
+        SwitchFormat.Keys = () => SwitchKeys.Parse(SwitchKeyText);
+        GameFiles.OpenedForVerification = opened.Enqueue; GameSource.ForVerification = path => origins.TryGetValue(path, out var origin) ? origin : null;
+        try
+        {
+            var plain = await Ask(orbit, null); var no = await Ask(sheet, false);
+            check(!plain.TryGetProperty("game", out _) && !no.TryGetProperty("game", out _) && opened.IsEmpty, "GAME-16: without \"game\" the tool opens no content");
+            var asked = await Ask(orbit, true);
+            check(asked.GetProperty("size_bytes").GetInt64() == new FileInfo(orbit).Length && asked.GetProperty("game") is var g && g.GetProperty("console").GetString() == "Nintendo 3DS" && g.GetProperty("title").GetString() == "Orbit Example"
+                && !g.GetProperty("encrypted").GetBoolean() && g.GetProperty("rows").EnumerateArray().Any(r => r.GetProperty("value").GetString() == "Example Works") && opened.Count == 1, "GAME-16: with it the game's console, title and rows stand beside the file's own details");
+            opened.Clear();
+            check((await Ask(sheet, true)).GetProperty("game").GetProperty("title").GetString() == "COMET DISC" && opened.Count == 2, $"GAME-16: a sheet leads to its track ({opened.Count} opened)");
+            string text = (await Ask(key, true)).GetProperty("game").ToString();
+            check(text.Contains("Orbit Switch") && !text.Contains("Title key", StringComparison.OrdinalIgnoreCase) && !text.Contains("202122232425", StringComparison.OrdinalIgnoreCase), "GAME-16: no key of a Switch game is given out");
+            async Task<string> Reason(string path) => (await Ask(path, true)).GetProperty("game").GetProperty("reason").GetString();
+            check(await Reason(notes) == "not_a_game" && await Reason(folder) == "not_a_game", "GAME-16: another file and a folder say that they are no game");
+            opened.Clear();
+            origins[orbit] = GameOrigin.Online; string online = await Reason(orbit);
+            origins[orbit] = GameOrigin.Private; string privately = await Reason(orbit);
+            origins[orbit] = GameOrigin.Vault; string vault = await Reason(orbit);
+            check(online == "online_only" && privately == "private_drive" && vault == "private_drive" && opened.IsEmpty, "GAME-16: an online file and one on a private drive are not opened, and it says so");
+            origins[track] = GameOrigin.Online;
+            check(await Reason(sheet) == "online_only", "GAME-16: nor is a sheet's online track");
+            origins.Clear();
+            using (new FileStream(orbit, FileMode.Open, FileAccess.Read, FileShare.None)) check(await Reason(orbit) == "unreadable", "GAME-16: a file in use is unreadable");
+        }
+        finally { SwitchFormat.Keys = keys; GameFiles.OpenedForVerification = null; GameSource.ForVerification = null; }
+    }
+
+    /// GAME-13: how far a picture may lie in an archive, by the way it is packed.
+    static Task CheckPicturesInArchives(string root, Action<bool, string> check) => Task.Run(() =>
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "game-packed")).FullName, ds = Path.Combine(folder, "far.nds"), noisy = Path.Combine(folder, "noise.nds");
+        const int Far = 32 << 20;
+        byte[] Sample(bool noise)
+        {
+            var rom = new byte[Far + (4 << 20)];
+            if (noise) new Random(13).NextBytes(rom.AsSpan(0x200));
+            Encoding.ASCII.GetBytes("FAR GAME\0\0\0\0ATGE01\0\0").CopyTo(rom, 0);
+            rom.AsSpan(0x14, 0xAC).Clear(); Put32(rom, 0x68, Far);
+            new byte[] { 0x24, 0xFF, 0xAE, 0x51, 0x69, 0x9A, 0xA2, 0x21, 0x3D, 0x84, 0x82, 0x0A, 0x84, 0xE4, 0x09, 0xAD }.CopyTo(rom, 0xC0); Put16(rom, 0x15C, 0xCF56);
+            rom.AsSpan(Far, 0x1000).Clear(); Put16(rom, Far, 1); rom[Far + 0x20] = 0x10; Put16(rom, Far + 0x222, 0x7C00); Encoding.Unicode.GetBytes("Far Example").CopyTo(rom, Far + 0x340);
+            return rom;
+        }
+        File.WriteAllBytes(ds, Sample(false)); File.WriteAllBytes(noisy, Sample(true));
+        GameInfo Read(string archive) { var listed = Archive.Read(archive); return GameInArchive.Find(listed) is { } entry ? GameInArchive.Read(archive, listed, entry, CancellationToken.None) : null; }
+        string Zip(string name, string file, CompressionLevel level)
+        {
+            string path = Path.Combine(folder, name);
+            using var zip = ZipFile.Open(path, ZipArchiveMode.Create); zip.CreateEntryFromFile(file, Path.GetFileName(file), level);
+            return path;
+        }
+        string Tar(string name, string file)
+        {
+            string path = Path.Combine(folder, name);
+            using var gzip = new GZipStream(File.Create(path), CompressionLevel.Fastest); using var tar = new System.Formats.Tar.TarWriter(gzip);
+            tar.WriteEntry(file, Path.GetFileName(file));
+            return path;
+        }
+        string seven = Path.Combine(folder, "far.7z"); Archive.Create(seven, new() { ["far.nds"] = ds });
+        foreach (string archive in new[] { seven, Zip("far.zip", ds, CompressionLevel.Fastest), Tar("far.tgz", ds) })
+            check(Read(archive) is { Title: "Far Example", Icon: not null }, $"GAME-13: a DS game whose picture lies 32 MB in shows it out of {Path.GetFileName(archive)}");
+        check(Read(Zip("stored.zip", noisy, CompressionLevel.NoCompression)) is { Title: "Far Example", Icon: not null }, "GAME-13: out of a ZIP that stores it, the picture is read in place");
+        foreach (string archive in new[] { Zip("noise.zip", noisy, CompressionLevel.Fastest), Tar("noise.tgz", noisy) })
+            check(Read(archive) is { Title: "FAR GAME", Icon: null }, $"GAME-13: where 16 MB of {Path.GetFileName(archive)} do not reach the picture, the card stands without it");
+        // two volumes: only the first is read
+        string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
+        File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
+        string first = Archive.Create(Path.Combine(folder, "volumes.rar"), new() { ["early.3dsx"] = early, ["rest.dat"] = rest }, options: new() { VolumeSize = 400_000 }).Order().First();
+        check(Directory.GetFiles(folder, "volumes*").Length > 1 && Read(first)?.Title == "Orbit Example", "GAME-13: a game in the first volume of a RAR shows");
+        string late = Archive.Create(Path.Combine(folder, "late.rar"), new() { ["a.dat"] = rest, ["late.3dsx"] = early }, options: new() { VolumeSize = 400_000 }).Order().First();
+        Read(late); // whatever it finds: no exception and no hang
+        check(true, "GAME-13: one that needs a later volume ends without an error");
+        File.Delete(ds); File.Delete(noisy);
+    });
+
+    /// GAME-09a: the key file through Settings, with what can be wrong with it, and the rows and card it changes.
+    async Task CheckSwitchKeysChosen(string root, Action<bool, string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "game-switch")).FullName, keys = Path.Combine(root, "made-up.keys"), large = Path.Combine(root, "large.keys"), part = Path.Combine(root, "part.keys");
+        string game = Path.Combine(folder, "orbit.nsp"); File.WriteAllBytes(game, SampleSwitch("Orbit Switch"));
+        File.WriteAllText(keys, "; made up\r\n" + SwitchKeyText.ToUpperInvariant()); File.WriteAllText(part, "titlekek_00 = 000102030405060708090a0b0c0d0e0f\r\n");
+        using (var file = File.Create(large)) file.SetLength(2 << 20);
+        string before = Settings.SwitchKeyFile;
+        var opened = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        GamePictures.ForgetForVerification(); GameFiles.OpenedForVerification = opened.Enqueue;
+        Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
+        Entry Row() => Left.Items.Single();
+        var settings = new SettingsWindow(this); settings.Show();
+        try
+        {
+            check(await GameUntil(() => settings.SwitchKeysText.Text == "None chosen") && !settings.SwitchKeysRemove.IsEnabled && !GamePictures.Own(Row().SmallIcon) && opened.IsEmpty, "GAME-09a: without a key file no list opens a Switch file");
+            foreach (var (path, says) in new[] { (folder, "This is a folder."), (Path.Combine(root, "gone.keys"), "The file is not there."), (large, "too large"), (part, "A key is missing: header_key") })
+            {
+                settings.UseSwitchKeys(path);
+                check(await GameUntil(() => settings.SwitchKeysText.Text.Contains(says)), $"GAME-09a: Settings says what is wrong with a key file ({settings.SwitchKeysText.Text})");
+            }
+            check(opened.IsEmpty, "GAME-09a: and no Switch file is opened with it");
+            settings.UseSwitchKeys(keys);
+            check(await GameUntil(() => settings.SwitchKeysText.Text.Contains("were found")) && settings.SwitchKeysRemove.IsEnabled, "GAME-09a: a key file with Windows line ends, comments and capitals is taken");
+            check(await GameUntil(() => GamePictures.Own(Row().SmallIcon)), "GAME-09b: the folder on screen then shows the game's own icon");
+            check(await GameUntil(() => settings.GamePicturesUsed.Text.StartsWith("1 ") || KeptPictures.OnDisk().Count == 1), "GAME-12: its picture is kept");
+            check(!File.ReadAllText(Path.Combine(DataFolder.Cache, "game-pictures", Path.GetFileName(Directory.GetFiles(KeptPictures.Folder).Single()))).Contains("header_key", StringComparison.OrdinalIgnoreCase), "GAME-09a: no key is kept with it");
+            settings.UseSwitchKeys("");
+            check(await GameUntil(() => !GamePictures.Own(Row().SmallIcon) && KeptPictures.OnDisk().Count == 0 && settings.SwitchKeysText.Text == "None chosen"), "GAME-09a: removed, the icon goes and nothing is kept");
+            settings.UpdateLayout();
+            LaptopPicture(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "game-settings");
+        }
+        finally { settings.UseSwitchKeys(before); await settings.GameFilesForVerification; settings.Close(); GameFiles.OpenedForVerification = null; await S1Verification.Navigate(Left, root); }
+    }
+}
+#endif

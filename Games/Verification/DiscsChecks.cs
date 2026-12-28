@@ -237,7 +237,7 @@ internal static class DiscsChecks
         check(fmt.Read(new MemBytes(badOffset), "far.rvz") is not { Banner: not null }, "RVZ chunk outside the file -> no banner");
     }
 
-    static byte[] MakeGcnDisc(int size, string title, int bnrOff)
+    internal static byte[] MakeGcnDisc(int size, string title, int bnrOff)
     {
         var gcn = new byte[size];
         Encoding.ASCII.GetBytes("GZLE01").CopyTo(gcn, 0);
@@ -292,7 +292,7 @@ internal static class DiscsChecks
         return packed;
     }
 
-    static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes)
+    internal static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes)
     {
         using var ms = new MemoryStream();
         ms.Write(new byte[0x124]);

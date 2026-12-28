@@ -236,7 +236,7 @@ internal static class SwitchChecks
         }
     }
 
-    static byte[] BuildNacp(bool deflate, params (string Name, string Pub)[] titles)
+    internal static byte[] BuildNacp(bool deflate, params (string Name, string Pub)[] titles)
     {
         byte[] nacp = new byte[0x4000];
         "1.0.0"u8.CopyTo(nacp.AsSpan(0x3060));
@@ -272,7 +272,7 @@ internal static class SwitchChecks
         return tik;
     }
 
-    static byte[] BuildMetaNca(byte[] headerKey, byte[] appKey, byte[] rightsId, byte keyGen, ulong titleId, uint version, byte cnmtType, ulong otherId)
+    internal static byte[] BuildMetaNca(byte[] headerKey, byte[] appKey, byte[] rightsId, byte keyGen, ulong titleId, uint version, byte cnmtType, ulong otherId)
     {
         byte[] cnmt = new byte[0x30];
         BinaryPrimitives.WriteUInt64LittleEndian(cnmt, titleId);
@@ -292,7 +292,7 @@ internal static class SwitchChecks
         return BuildNca(headerKey, appKey, rightsId, 1, keyGen, 1, 2, sb, sec);
     }
 
-    static byte[] BuildControlNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte keyGen, byte hashType, byte[] nacp, (string Name, byte[] Data) icon, ulong programId = 0)
+    internal static byte[] BuildControlNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte keyGen, byte hashType, byte[] nacp, (string Name, byte[] Data) icon, ulong programId = 0)
     {
         var files = new (string Name, byte[] Data)[] { ("control.nacp", nacp), icon };
         using var metaMs = new MemoryStream();
@@ -372,7 +372,7 @@ internal static class SwitchChecks
         return nca;
     }
 
-    static byte[] BuildPfs0(params (string Name, byte[] Data)[] files)
+    internal static byte[] BuildPfs0(params (string Name, byte[] Data)[] files)
     {
         using var strs = new MemoryStream();
         var nameOffs = new uint[files.Length];

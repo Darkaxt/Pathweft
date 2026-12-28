@@ -17,7 +17,9 @@ public partial class MainWindow
 {
     internal Task VerifyGames242(string root, Action<bool, string> check) => EveryPart(check,
         c => Task.Run(() => HandheldsChecks.Run(c)), c => Task.Run(() => ConsolesChecks.Run(c)), c => Task.Run(() => DiscsChecks.Run(c)), c => Task.Run(() => PackagesChecks.Run(c)),
-        c => { CheckGameNames(c); return Task.CompletedTask; }, c => CheckGameHostile(c), c => CheckGameCards(root, c), c => CheckGameArchives(root, c), c => CheckGameLists(root, c));
+        c => Task.Run(() => DiscPicturesChecks.Run(c)), c => Task.Run(() => SwitchChecks.Run(c)), c => Task.Run(() => XboxChecks.Run(c)),
+        c => { CheckGameNames(c); return Task.CompletedTask; }, c => CheckGameHostile(c), c => CheckGameCards(root, c), c => CheckGameArchives(root, c), c => CheckGameLists(root, c),
+        c => CheckGameFormatRows(root, c), c => CheckKeptPictures(root, c), c => CheckFarRows(root, c), c => CheckGamePicturesCommand(root, c), c => CheckGameDetails(root, c), c => CheckPicturesInArchives(root, c), c => CheckSwitchKeysChosen(root, c));
 
     static void Put16(byte[] to, int at, int value) => BinaryPrimitives.WriteUInt16LittleEndian(to.AsSpan(at), (ushort)value);
     static void Put32(byte[] to, int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(to.AsSpan(at), value);
@@ -67,7 +69,7 @@ public partial class MainWindow
             && GameFiles.TrackName(["FILE a.wav WAVE", " TRACK 01 AUDIO"], ".cue") == null, "GAME-04: a .cue sheet leads to the file of its first data track; a music disc has none");
         check(GameFiles.TrackName(["3", "1 0 4 2352 track01.bin 0", "2 756 0 2352 track02.raw 0", "3 45000 4 2352 \"track 03.bin\" 0"], ".gdi") == "track 03.bin", "GAME-04: a .gdi sheet leads to the track at sector 45000");
         check(GameFiles.TrackName(["REM SINGLE-DENSITY AREA", "FILE \"a (Track 1).bin\" BINARY", " TRACK 01 MODE1/2352", "FILE \"a (Track 2).bin\" BINARY", " TRACK 02 AUDIO", "REM HIGH-DENSITY AREA", "FILE \"a (Track 3).bin\" BINARY", " TRACK 03 MODE1/2352"], ".cue") == "a (Track 3).bin", "GAME-04: a Dreamcast .cue leads to the data track of its high-density area");
-        check(!new[] { ".cue", ".gdi", ".cdi", ".nsp", ".xci", ".pkg", ".wbfs" }.Any(e => GameFiles.MayHavePicture("a" + e)) && GameFiles.MayHavePicture("a.cci") && GameFiles.MayHavePicture("a.vpk"), "GAME-08: a type whose reader never gives a picture is not opened for a list");
+        check(!new[] { ".nsp", ".xci", ".pkg", ".wbfs" }.Any(e => GameFiles.MayHavePicture("a" + e)) && new[] { ".cci", ".vpk", ".cue", ".gdi", ".cdi", ".xbe", ".rvz", ".ZSO" }.All(e => GameFiles.MayHavePicture("a" + e)), "GAME-08: a type whose reader never gives a picture is not opened for a list");
         var source = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("module bus(input wire clk);\r\n  // lines\r\n", 200)))[..4096];
         check(GameFiles.Read(new GameInArchive.Beginning(source, 4096, 4096), "bus.sv") == null && GameFiles.Read(new GameInArchive.Beginning(new byte[4096], 4096, 4096), "game.sv") != null, "GAME-07: source code with a cartridge's extension is no game");
         var megaCd = SampleMegaDrive("METEOR EXAMPLE"); "SEGADISCSYSTEM"u8.CopyTo(megaCd);
@@ -103,7 +105,7 @@ public partial class MainWindow
     static async Task CheckGameHostile(Action<bool, string> check)
     {
         var samples = new List<byte[]> { SampleGame3ds("A"), SampleGameCube("B"), SampleMegaDrive("C") };
-        foreach (string magic in new[] { "NES\u001a", "CISO", "WBFS", "WUX0", "RVZ\u0001", "ZISO", "MComprHD", "PFS0", "HFS0", "BPS1", "UPS1", "PATCH", "PPF30", "\u007fPKG", "LYNX", "Z3DS", "PK\u0003\u0004", "NCCH", "NCSD" })
+        foreach (string magic in new[] { "NES\u001a", "CISO", "WBFS", "WUX0", "RVZ\u0001", "ZISO", "MComprHD", "PFS0", "HFS0", "BPS1", "UPS1", "PATCH", "PPF30", "\u007fPKG", "LYNX", "Z3DS", "PK\u0003\u0004", "NCCH", "NCSD", "XBEH", "LIVE", "PIRS", "CON ", "DAX\0", "CSO\0", "PVRT", "SEGA SEGAKATANA ", "WIA\u0001" })
             samples.Add(Encoding.Latin1.GetBytes(magic));
         var failures = await Task.Run(() =>
         {

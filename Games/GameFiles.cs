@@ -77,7 +77,17 @@ internal static class GameFiles
         }
         finally { foreach (var one in later) one.Dispose(); }
     }
-    static FileStream Open(string file) => new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+    static FileStream Open(string file)
+    {
+#if DEBUG
+        OpenedForVerification?.Invoke(file);
+#endif
+        return new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+    }
+#if DEBUG
+    /// Each file about to be opened for a game, a sheet and its tracks too.
+    internal static Action<string> OpenedForVerification;
+#endif
 
     /// name: the file's own name; its extension chooses the readers.
     internal static GameInfo Read(GameBytes bytes, string name)
@@ -108,7 +118,11 @@ internal static class GameFiles
     static string[] SheetLines(string sheet)
     {
         var info = new FileInfo(sheet);
-        return !info.Exists || info.Length > LongestSheet ? null : File.ReadAllLines(sheet);
+        if (!info.Exists || info.Length > LongestSheet) return null;
+#if DEBUG
+        OpenedForVerification?.Invoke(sheet);
+#endif
+        return File.ReadAllLines(sheet);
     }
     static bool HighDensity(string[] lines, string extension) => extension.Equals(".gdi", StringComparison.OrdinalIgnoreCase)
         || lines.Any(l => l.TrimStart().StartsWith("REM HIGH-DENSITY", StringComparison.OrdinalIgnoreCase));

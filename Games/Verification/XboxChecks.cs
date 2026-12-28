@@ -51,7 +51,7 @@ internal static class XboxChecks
     static bool Is(GamePicture picture, int x, int y, params byte[] bgra) => picture != null && picture.Bgra.AsSpan((y * picture.Width + x) * 4, 4).SequenceEqual(bgra);
 
     /// A real PNG, all black, with a part in it that readers skip; filler makes it as large as wanted.
-    static byte[] Png(int width, int height, int filler = 0)
+    internal static byte[] Png(int width, int height, int filler = 0)
     {
         using var png = new MemoryStream();
         png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -81,7 +81,7 @@ internal static class XboxChecks
     }
 
     /// Loaded at 0x10000: certificate at 0x178, two sections at 0x348, their names at 0x3B8, the picture at 0x1000.
-    static byte[] Xbe(byte[] picture, uint id = 0x4D53FFF0)
+    internal static byte[] Xbe(byte[] picture, uint id = 0x4D53FFF0)
     {
         const uint Loaded = 0x10000;
         var xbe = new byte[0x1000 + picture.Length];
@@ -98,7 +98,7 @@ internal static class XboxChecks
     }
 
     /// Sides as powers of two; the pixels start at 0x800, as in games.
-    static byte[] Xpr(byte format, int powerX, int powerY, byte[] data)
+    internal static byte[] Xpr(byte format, int powerX, int powerY, byte[] data)
     {
         var xpr = new byte[0x800 + data.Length];
         "XPR0"u8.CopyTo(xpr);
@@ -285,7 +285,7 @@ internal static class XboxChecks
     }
 
     /// version: of the description; from 2 on the pictures have 0x3D00 bytes each, before that 0x4000.
-    static byte[] Package(string magic, uint type, uint version, byte[] titlePicture, byte[] ownPicture)
+    internal static byte[] Package(string magic, uint type, uint version, byte[] titlePicture, byte[] ownPicture)
     {
         var package = new byte[0x971A];
         Encoding.ASCII.GetBytes(magic).CopyTo(package, 0);
