@@ -225,8 +225,9 @@ public partial class MainWindow
         await AmbientUntil(() => drafts.Map.Lights.Count > 0);
         void Move() { drafts.Map.Pick(0, 1); drafts.Map.Nudge(0.05, 0); }
         int asked = 0, closing = 0;
+        bool last = false; // a window that fades out closes twice: the first time is put off by the fading itself
         string told = "";
-        void Stay(object s, System.ComponentModel.CancelEventArgs e) { closing++; told += $" asked {asked}, draft {drafts.LightsChanged}/{drafts.ScreenChanged}, canceled {e.Cancel};"; e.Cancel = true; }
+        void Stay(object s, System.ComponentModel.CancelEventArgs e) { closing++; last |= !e.Cancel; told += $" asked {asked}, draft {drafts.LightsChanged}/{drafts.ScreenChanged}, canceled {e.Cancel};"; e.Cancel = true; }
         try
         {
             LeaveForVerification = () => { asked++; return 2; };
@@ -239,8 +240,8 @@ public partial class MainWindow
             LeaveForVerification = () => { asked++; return 0; };
             Closing += Stay; // the window of the checks has to stay
             bool held = !LeaveLightsDraft();
-            await AmbientUntil(() => closing > 0);
-            check(held && closing >= 1 && asked == 2 && // a window that fades out closes twice
+            await AmbientUntil(() => last, 20000); // else the second one would close it for good after this
+            check(held && last && asked == 2 &&
                  !drafts.Changed && fake.Take().Count(r => r.Contains("\"command\":\"save\"")) == 1, $"AMB-52 Save saves first and closes the window afterwards: {closing}{told}");
         }
         finally { Closing -= Stay; LeaveForVerification = null; }

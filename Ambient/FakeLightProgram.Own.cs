@@ -162,6 +162,7 @@ internal sealed partial class FakeLightProgram
             case ("hardware", "profile_save" or "profile_load" or "profile_remove"):
                 var profiles = (JsonArray)State["effect_profiles"];
                 var named = profiles.FirstOrDefault(p => (string)p == request.Text("name"));
+                if (request.At("replace") != null && request.Yes("replace") != (named != null)) return bad("this profile is not known");
                 if (request.Text("action") == "profile_save") { if (named == null) profiles.Add((JsonNode)request.Text("name")); return good(null); }
                 if (named == null) return bad("there is no such profile");
                 if (request.Yes("check")) return good(new JsonObject { ["lights"] = new JsonArray([.. Takes.Select(id => (JsonNode)id)]) });
@@ -183,7 +184,7 @@ internal sealed partial class FakeLightProgram
                     ["effects"] = !open ? null : Kinds(light),
                 });
             case ("network", "find"): return good(new JsonObject { ["found"] = Found.DeepClone() });
-            case ("network", "add"): return request.Text("address") == "192.0.2.99" ? bad("no light answers at this address") : request.At("device") != null ? Paired(request.Text("device"), good) : good(new JsonObject { ["id"] = "new" });
+            case ("network", "add"): return request.Text("address") == "192.0.2.99" ? bad("no light answers at this address") : request.At("device") != null ? Found.FirstOrDefault(f => f.Text("again") == request.Text("device")) is { } moved && moved.Text("address") != request.Text("address") ? bad("another light answers at this address than the one that was added") : Paired(request.Text("device"), good) : good(new JsonObject { ["id"] = "new" });
             case ("network", "remove"):
                 foreach (var gone in (State["unpaired"] as JsonArray ?? []).Where(l => l.Text("id") == request.Text("device")).ToArray()) ((JsonArray)State["unpaired"]).Remove(gone);
                 foreach (var gone in lights.Where(l => l.Text("id") == request.Text("device")).ToArray()) lights.Remove(gone); return good(null);

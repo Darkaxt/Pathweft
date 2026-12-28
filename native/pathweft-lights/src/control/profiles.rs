@@ -189,7 +189,7 @@ impl House {
     pub(super) fn profile(&mut self, request: &Value, engine: &mut Engine) -> io::Result<Answer> {
         let name = profile_name(&request["name"])?;
         match request["action"].as_str().unwrap_or_default() {
-            "profile_save" => self.profile_save(&name),
+            "profile_save" => self.profile_save(&name, request["replace"].as_bool()),
             "profile_load" if request["check"] == true => {
                 let (_, planned) = self.read_profile(&name, engine)?;
                 let taken = |p: &&Planned| p.follows || p.choice.as_ref().is_some_and(|c| c.id != STORED);
@@ -201,7 +201,13 @@ impl House {
         }
     }
 
-    fn profile_save(&mut self, name: &str) -> io::Result<Answer> {
+    /// `replace`: only one that is there (true), or only a new one (false).
+    fn profile_save(&mut self, name: &str, replace: Option<bool>) -> io::Result<Answer> {
+        match (replace, self.profile_names().iter().any(|n| n == name)) {
+            (Some(true), false) => return Err(refused("this profile is not known")),
+            (Some(false), true) => return Err(refused("there is a profile of this name already")),
+            _ => {}
+        }
         let mut lights = serde_json::Map::new();
         for entry in &self.map {
             let Some(id) = entry["id"].as_str() else { continue };

@@ -244,7 +244,9 @@ impl House {
             }
             return Err(e);
         }
-        self.lights.push(Held::new(family, None));
+        // what was chosen for it before, as at a start
+        let saved = self.store.get(PART).filter(|_| place.is_some()).and_then(|s| s["effects"].get(&id));
+        self.lights.push(Held::new(family, saved));
         if self.waiting().is_empty() {
             self.error = None; // it said that one has to be paired
         }

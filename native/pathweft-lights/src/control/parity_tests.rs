@@ -286,6 +286,10 @@ fn profiles_save_load_remove_handle_unknown_and_away_lights_without_extra_flash_
     b.until("away light gets effect on return", |b| b.heard("lamp play wave") == 2);
     // ghost light stayed in the profile
     assert!(b.house.store.get(PART).unwrap()["profiles"][0]["lights"].get("ghost").is_some());
+    let save = |replace: bool, name: &str| json!({"command": "hardware", "action": "profile_save", "name": name, "replace": replace});
+    b.ask(save(true, "Work")).unwrap();
+    assert!(b.ask(save(false, "Work")).is_err() && b.ask(save(true, "work")).is_err());
+    assert_eq!(b.see()["effect_profiles"], json!(["Work"]));
     // remove profile
     b.ask(json!({"command": "hardware", "action": "profile_remove", "name": "Work"})).unwrap();
     assert_eq!(b.see()["effect_profiles"], json!([]));

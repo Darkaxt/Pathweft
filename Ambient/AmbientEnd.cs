@@ -30,9 +30,13 @@ internal static class AmbientEnd
     static string Note => Path.Combine(Settings.Dir, FileName);
 
     /// They have ended in this sign-in.
-    internal static bool Is => Now() != null;
+    internal static bool Is => Noted() != null;
 
-    static Mark Now()
+    /// The light programs an end would end: the OpenRGB one, and Pathweft's engine.
+    internal sealed record Both(int? Other, bool Own);
+    internal static Both Now => new(steps.Program(), ThermalsSettings.Read().Ambient);
+
+    static Mark Noted()
     {
         try
         {
@@ -59,13 +63,13 @@ internal static class AmbientEnd
     }
 
     /// Returns when the light program has let go of the lights, the screen and keep awake. Not done: why is thrown in words.
-    /// first: throws when they are not to be ended after all.
-    internal static Task EndAsync(bool window = false, Func<Task> first = null) => TurnAsync(async () =>
+    /// first: throws when they are not to be ended after all. only: these and no others, as somebody saw them when he asked for it.
+    internal static Task EndAsync(bool window = false, Func<Task> first = null, Both only = null) => TurnAsync(async () =>
     {
         if (Is) return;
         if (first != null) await first().ConfigureAwait(false);
-        int? other = steps.Program();
-        bool own = ThermalsSettings.Read().Ambient;
+        var (other, own) = Now;
+        if (only != null && only != new Both(other, own)) throw new InvalidOperationException("Other light programs run now than when this was chosen. Nothing was ended.");
         if (other == null && !own) throw new InvalidOperationException(AmbientClient.NotRunning);
         if (other == null && steps.Elsewhere) throw new InvalidOperationException("The lights run in another Windows session.");
         // written first: whatever is ended is not started again meanwhile
@@ -81,7 +85,7 @@ internal static class AmbientEnd
     /// Returns when the light program that was ended answers again.
     internal static Task StartAsync() => TurnAsync(async () =>
     {
-        var mark = Now();
+        var mark = Noted();
         if (mark is { Other: true } && steps.Program() == null)
         {
             if (mark.Task == null) { Forget(); throw new InvalidOperationException("Pathweft does not know the task that starts the OpenRGB light program. Start it yourself."); }
@@ -110,7 +114,7 @@ internal static class AmbientEnd
     {
         try
         {
-            if (shown) { if (Now() is { Window: true }) await StartAsync().ConfigureAwait(false); }
+            if (shown) { if (Noted() is { Window: true }) await StartAsync().ConfigureAwait(false); }
             else if (ThermalsSettings.Read().LightsWindow && !Is) await EndAsync(window: true).ConfigureAwait(false);
         }
         catch (InvalidOperationException error) { Agent.Log("lights: " + error.Message); } // the page says how the lights are

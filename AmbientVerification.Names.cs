@@ -62,11 +62,14 @@ public partial class MainWindow
 
             fake.Change(s => s["unpaired"] = new JsonArray(new JsonObject { ["id"] = "nanoleaf-9", ["kind"] = "nanoleaf", ["address"] = "192.0.2.9", ["model"] = "NL00", ["sections"] = 30 }));
             string waits = await LightNamed("network_lights");
+            fake.Found = [new JsonObject { ["kind"] = "nanoleaf", ["address"] = "192.0.2.19", ["model"] = "NL00", ["usable"] = true, ["added"] = false, ["again"] = "nanoleaf-9", ["sections"] = 30 }];
+            await NameLight("network_lights", "find");
+            string answered = await LightNamed("network_lights");
             fake.Take();
             await NameLight("network_lights", "pair nanoleaf-9"); await NameLight("network_lights", "add govee 192.0.2.20"); await NameLight("network_lights", "remove l2");
             string[] asked = fake.Take();
-            check(waits.Contains("nanoleaf-9 192.0.2.9 (has to be paired)") && asked is [var pair, var add, var gone] && pair.Contains("\"device\":\"nanoleaf-9\"") && pair.Contains("\"sections\":30") && add.Contains("govee") && gone.Contains("remove")
-                && await LightError(() => NameLight("network_lights", "remove l3")) != null, $"AMB-63 AMB-64 lights on the network are added, paired and removed: {waits} / {string.Join(" ", asked)}");
+            check(waits.Contains("nanoleaf-9 192.0.2.9 (has to be paired)") && answered.Contains("found: nanoleaf 192.0.2.19 (to be paired as nanoleaf-9)") && asked is [_, var pair, var add, var gone] && pair.Contains("\"device\":\"nanoleaf-9\"") && pair.Contains("192.0.2.19") && pair.Contains("\"sections\":30") && add.Contains("govee") && gone.Contains("remove")
+                && await LightError(() => NameLight("network_lights", "remove l3")) != null, $"AMB-63 AMB-64 lights on the network are looked for, added, paired where they are by now, and removed: {waits} {answered} / {string.Join(" ", asked)}");
 
             await NameLight("awake_times", "30, 1:30");
             AutomationDevices.SetForVerification(await AmbientControls.ReadAsync());
@@ -184,6 +187,20 @@ public partial class MainWindow
                 DownloadChangeWindow.ShownForVerification = window => { meanwhile(); return window.ApplyForVerification(); };
                 return await McpTools.AskLights(control, value, control.Plan(value), CancellationToken.None);
             }
+            fake.Change(s => s["effect_profiles"] = new JsonArray("Evening"));
+            var replace = await Plan("replace_profile", "Evening");
+            fake.Change(s => s["effect_profiles"] = new JsonArray("evening"));
+            fake.Take();
+            string without = await LightError(replace);
+            check(without?.Contains("not there any more") == true && fake.Take().Length == 0, "AMB-63 a profile that was removed meanwhile is not made again: " + without);
+
+            var place = AmbientControls.Find(await AmbientControls.ReadAsync(), "screen.place");
+            var kept = await Ask(place, "1.5, 2", () => { });
+            var lost = await Ask(place, "3.5, 4", () => fake.Forgets = true);
+            var stays = await Ask(level, "71", () => { });
+            fake.Forgets = false;
+            check(kept is { State: "Accepted" } && (kept.State, kept.Detail) == (lost.State, lost.Detail) && JsonSerializer.Serialize(kept.After) == JsonSerializer.Serialize(lost.After) && stays is { State: "Accepted" } && stays.Detail.Contains("but it says now"),
+                $"AMB-63 whether a private value was kept is not told to agents, of any other it is: {kept.Detail} / {stays.Detail}");
             void Swap() => AmbientClient.UseForVerification(() => other.Endpoint);
             other.Change(s => s["intensity"]["master"] = 55);
             var read = await Ask(level, "44", Swap);
@@ -192,15 +209,104 @@ public partial class MainWindow
             {
                 ThermalsSettings.Set(ThermalsSettings.AmbientKey, true);
                 AmbientClient.UseForVerification(() => fake.Endpoint);
+                steps.Pid = null;
                 var running = AmbientControls.Find(await AmbientControls.ReadAsync(), "running");
+                var joined = await Ask(running, "off", () => steps.Pid = 9);
+                check(joined is { State: "Not applied" } && joined.Detail.StartsWith("Other light programs") && steps.Take() == "" && !AmbientEnd.Is, "AMB-63 a light program that came meanwhile is not ended with the other one: " + joined.Detail);
+                steps.Pid = null;
                 var end = await Ask(running, "off", Swap);
                 string took = steps.Take();
                 AmbientClient.UseForVerification(() => fake.Endpoint);
                 var same = await Ask(running, "off", () => { });
-                check(end.State == "Not applied" && end.Detail.StartsWith("Another light program") && took == "" && same.State == "Accepted" && steps.Take().Contains("ends") && AmbientEnd.Is, $"AMB-63 only the light program that was looked at is ended: {end.State} {end.Detail} {took} / {same.State}");
+                check(end.State == "Not applied" && end.Detail.StartsWith("Another light program") && took == "" && same.State == "Accepted" && steps.Take() == "engine ends" && AmbientEnd.Is, $"AMB-63 only the light program that was looked at is ended: {end.State} {end.Detail} {took} / {same.State}");
+                AmbientEnd.Forget();
+                steps.Pid = 7;
+                await Ask(running, "off", () => { });
+                string both = steps.Take();
+                check(both == "engine ends, program ends", "AMB-63 as on the page, both are ended where both ran: " + both);
             });
         }
         finally { DownloadChangeWindow.ShownForVerification = shown; AmbientClient.UseForVerification(null); }
+    }
+
+    /// The same for the OpenRGB program, whose requests hold a light's whole effect or all its options; and long lists of colours.
+    static async Task VerifyAmbientLateOld(Action<bool, string> check)
+    {
+        using var fake = new FakeLightProgram();
+        fake.MakeOld();
+        fake.Change(_ =>
+        {
+            var modes = (JsonArray)((JsonArray)fake.Hardware["devices"])[3]["modes"];
+            modes.Add((JsonNode)FakeLightProgram.OldMode(5, "Many", FakeLightProgram.Palette, colours: (1, 1000), colourMode: 2));
+            modes.Add((JsonNode)FakeLightProgram.OldMode(6, "Glow", 0)); modes.Add((JsonNode)FakeLightProgram.OldMode(7, "glow", 0));
+        });
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        try
+        {
+            async Task<Func<Task>> Plan(string name, string value) => AmbientControls.Find(await AmbientControls.ReadAsync(), name).Plan(value);
+            async Task<string> Late(string name, string value, params (string Name, string Value)[] meanwhile)
+            {
+                var plan = await Plan(name, value);
+                foreach (var one in meanwhile) await NameLight(one.Name, one.Value);
+                return await LightError(plan) ?? await LightNamed(name);
+            }
+            string order = await Late("option.native-1.order", "GRB", ("option.native-1.gain", "0.9")), gain = await LightNamed("option.native-1.gain"), clash = await Late("option.native-1.gain", "0.7", ("option.native-1.gain", "1.1"));
+            check(order == "GRB" && gain == "0.9" && clash.Contains("changed meanwhile") && await LightNamed("option.native-1.gain") == "1.1", $"AMB-63 one option of a driver leaves the others as they are by then: {order} {gain} {clash}");
+
+            await NameLight("effect.l1", "Breathing: 112233; speed 3; brightness 200"); await NameLight("effect.native-1.1", "Wave; speed 2; direction left");
+            string light = await Late("effect.l1", "Breathing; speed 8", ("effect.l1", "Breathing: AABBCC; brightness 50")), zone = await Late("effect.native-1.1", "Wave; speed 5", ("effect.native-1.1", "Wave; direction right"));
+            check(light == "Breathing: AABBCC; speed 8; brightness 50" && zone == "Wave; speed 5; direction right", $"AMB-63 a speed alone leaves the rest of an effect as it is by then, for a light and a zone: {light} / {zone}");
+
+            await NameLight("effect.native-1", "Many: 000001, 000002; 401 colours");
+            string all = await LightNamed("effect.native-1");
+            await NameLight("effect_colours.native-1.401-401", "#abcdef");
+            await NameLight("effect.native-1", all);
+            var parts = (await AmbientControls.ReadAsync()).Where(c => c.Name.StartsWith("effect_colours.native-1.", StringComparison.Ordinal)).ToArray();
+            string[] colours = [.. parts.SelectMany(p => p.Value.Split(", "))];
+            string few = await LightError(() => NameLight("effect_colours.native-1.201-400", "FF0000")), gone = await Late("effect_colours.native-1.1-200", parts[0].Value, ("effect.native-1", "Many; 300 colours"));
+            check(all == "Many; 401 colours" && parts.Length == 3 && parts.All(p => p.Value.Length <= 2000) && colours.Length == 401 && colours[0] == "000001" && colours[1..400].All(c => c == "000002") && colours[400] == "ABCDEF" && few?.Contains("200 colours") == true && gone.Contains("another number of colours"),
+                $"AMB-63 each colour of a long list is read and changed by name, and the others stay: {all} {parts.Length} {colours.Length} {colours[^1]} / {few} / {gone}");
+
+            await NameLight("effect.native-1", "glow");
+            string glow = await LightNamed("effect.native-1"), either = await LightError(() => NameLight("effect.native-1", "GLOW"));
+            fake.Change(s => { var lights = (JsonArray)s["intensity"]["devices"]; (lights[0]["name"], lights[2]["name"]) = ("Lamp", "lamp"); });
+            var named = await AmbientControls.ReadAsync();
+            string which = null;
+            try { AmbientControls.Find(named, "level.LAMP"); } catch (ArgumentException error) { which = error.Message; }
+            check(glow == "glow" && either?.Contains("Glow, glow") == true && AmbientControls.Find(named, "level.Lamp").Name == "level.l1" && AmbientControls.Find(named, "level.lamp").Name == "level.l3" && which?.Contains("level.l1, level.l3") == true,
+                $"AMB-63 effects and lights whose names differ only in capital letters are told apart: {glow} / {either} / {which}");
+        }
+        finally { AmbientClient.UseForVerification(null); }
+    }
+
+    /// What is said after a change is how it is then, from the program that took it.
+    static async Task VerifyAmbientAfter(Action<bool, string> check)
+    {
+        bool before = Settings.CommandLine;
+        using var fake = new FakeLightProgram();
+        using var other = new FakeLightProgram();
+        fake.MakeOwn(); other.MakeOwn();
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        try
+        {
+            Settings.CommandLine = true;
+            other.Change(s => s["intensity"]["master"] = 55);
+            var turned = await SayLights("set", "lights", "toggle");
+            var plain = await SayLights("set", "level", " 40% ");
+            fake.Meanwhile = _ => AmbientClient.UseForVerification(() => other.Endpoint);
+            var swapped = await SayLights("set", "level", "41");
+            AmbientClient.UseForVerification(() => fake.Endpoint);
+            fake.Forgets = true;
+            var lost = await SayLights("set", "level", "60");
+            var run = new AutomationRun(AutomationItem.New("Test"), "manual", _ => { }, (_, _) => Task.FromResult<string>(null));
+            Task<string> Step(string level) => AutomationSteps.Of("lights.level").RunAsync(new("lights.level", new() { ["light"] = "level", ["level"] = level }), run, CancellationToken.None);
+            string failed = await Step("61");
+            fake.Forgets = false;
+            string done = await Step("61");
+            check(turned == (0, "off", "") && plain == (0, "40", "") && swapped == (0, "41", "") && lost.Code == 1 && lost.Out == "" && lost.Err.Contains("it says now: 41") && failed?.Contains("it says now: 41") == true && done == null,
+                $"AMB-63 a change is said to be done as it is read back, on the command line and in automations: {turned} {plain} {swapped} {lost} / {failed} {done}");
+        }
+        finally { Settings.CommandLine = before; AmbientClient.UseForVerification(null); }
     }
 
     /// What agents get to know, and when nothing has to be asked.

@@ -23,6 +23,8 @@ internal sealed partial class FakeLightProgram : IDisposable
     internal int Connected;
     /// Refuses the next change with this text.
     internal string Refuse;
+    /// It says yes and changes nothing.
+    internal bool Forgets;
     /// Takes the next change and never answers it.
     internal bool Silent;
     /// Runs between a snapshot and the change after it: another panel's change.
@@ -129,6 +131,7 @@ internal sealed partial class FakeLightProgram : IDisposable
             Requests.Enqueue(request.ToJsonString());
             if (Refuse is { } why) { Refuse = null; return Bad(why); }
             if (Silent) { Silent = false; return null; }
+            if (Forgets) return Good(null);
             if (AnswerOwn(command, request, from, Good, Bad) is { } own) return own;
             var screen = (JsonObject)State["screen"];
             var awake = (JsonObject)State["status"]["awake"];

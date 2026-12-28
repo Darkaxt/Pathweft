@@ -40,7 +40,7 @@ public partial class MainWindow
             {
                 var set = await SayLights("set", name, value);
                 var got = await SayLights("get", name);
-                check(set.Code == 0 && fake.Read(s => then(s)) is JsonValue ok && ok.GetValue<bool>() && got.Out == (reads ?? value), $"AMB-63 {name} is set to {value}: {set.Code} {set.Err} then {got.Out}");
+                check(set.Code == 0 && set.Out == (got.Out == "-" ? "The light program took the change." : got.Out) && fake.Read(s => then(s)) is JsonValue ok && ok.GetValue<bool>() && got.Out == (reads ?? value), $"AMB-63 {name} is set to {value}: {set.Code} {set.Out}{set.Err} then {got.Out}");
             }
             await Sets("lights", "off", s => s["screen"].Yes("lighting_disabled"));
             await Sets("lights", "toggle", s => !s["screen"].Yes("lighting_disabled"), "on");

@@ -91,7 +91,7 @@ internal static partial class AmbientControls
         AmbientControl Hour(string name, string label, string key) => new("screen." + name, label,
             TimeSpan.TryParse(screen.Settings.Text(key), CultureInfo.InvariantCulture, out var now) ? now.ToString("hh\\:mm") : AmbientControl.Nothing, "a time like 07:30", text =>
                 TimeSpan.TryParseExact(text.Trim(), Clock, CultureInfo.InvariantCulture, out var t) ? () => client.SaveScreenAsync(s => s[key] = t.ToString("hh\\:mm\\:ss"))
-                : throw new ArgumentException($"screen.{name} takes: a time like 07:30")) { Settled = true };
+                : throw new ArgumentException($"screen.{name} takes: a time like 07:30")) { Settled = true, Reads = text => TimeSpan.TryParseExact(text.Trim(), Clock, CultureInfo.InvariantCulture, out var t) ? t.ToString("hh\\:mm") : text };
     }
 
     /// Both together: one without the other is no place.
@@ -104,6 +104,6 @@ internal static partial class AmbientControls
         {
             if (text.Split(',') is not [var a, var b] || Amount(a, -90, 90, false) is not { } latitude || Amount(b, -180, 180, false) is not { } longitude) throw new ArgumentException("screen.place takes: " + takes);
             return () => client.SaveScreenAsync(s => (Part(s, "Location")["Latitude"], Part(s, "Location")["Longitude"]) = (latitude, longitude));
-        }) { Settled = true };
+        }) { Settled = true, Reads = text => string.Join(", ", text.Split(',').Select(p => Amount(p, -180, 180, false) is { } n ? Exact(n) : p)) };
     }
 }

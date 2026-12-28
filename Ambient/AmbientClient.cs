@@ -225,6 +225,17 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
         return AskAsync(request);
     }
 
+    /// A light of the settings that waits to be paired on this PC, at the address it has by now.
+    internal async Task PairLightAsync(string id)
+    {
+        var state = await StateAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(NotAnswering);
+        var light = state.Unpaired.FirstOrDefault(l => l.Id == id).Light ?? throw new InvalidOperationException("This light does not have to be paired any more.");
+        AmbientFound there = null;
+        try { there = (await FindLightsAsync().ConfigureAwait(false)).FirstOrDefault(f => f.Again == id); }
+        catch (InvalidOperationException) { } // it is asked at the address it had; the engine refuses another light there
+        await AddLightAsync(light.Kind, there?.Address ?? light.Address, light.Sections, id).ConfigureAwait(false);
+    }
+
     internal Task RemoveLightAsync(string id) => AskAsync(new() { ["command"] = "network", ["action"] = "remove", ["device"] = id });
 
     internal Task IntervalsAsync(IEnumerable<AmbientInterval> all) => AskAsync(new()

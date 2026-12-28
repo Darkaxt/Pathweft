@@ -296,8 +296,8 @@ public partial class MainWindow
         string moved = null;
         rows.Page.AskTextForVerification = q => { moved = q; return ""; }; await rows.Click("light:pair:nanoleaf-9"); await rows.Settled();
         string[] paired = rows.Fake.Take();
-        check(waits && kept && moved.StartsWith("Pair the light") && paired is [var one] && one == """{"command":"network","action":"add","kind":"nanoleaf","address":"192.0.2.9","sections":30,"device":"nanoleaf-9"}""" && rows.Get<Button>("light:pair:nanoleaf-9") == null,
-            "AMB-64 a light whose key is not on this PC is paired in its place, with its sections, once that was agreed to: " + $"{waits} {kept} {moved} {string.Join(" ", paired)}");
+        check(waits && kept && moved.StartsWith("Pair the light") && paired is [var looked, var one] && looked.Contains("find") && one == """{"command":"network","action":"add","kind":"nanoleaf","address":"192.0.2.19","sections":30,"device":"nanoleaf-9"}""" && rows.Get<Button>("light:pair:nanoleaf-9") == null,
+            "AMB-64 a light whose key is not on this PC is paired in its place, at the address it has by now, with its sections, once that was agreed to: " + $"{waits} {kept} {moved} {string.Join(" ", paired)}");
     }
 
     async Task VerifyAmbientSwitch(Action<bool, string> check)

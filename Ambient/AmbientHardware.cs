@@ -181,7 +181,13 @@ internal static class AmbientHardwareRequests
     internal static Task RescanAsync(this AmbientClient client) => SendAsync(client, new() { ["command"] = "hardware", ["action"] = "rescan" });
 
     /// what: save, load or remove; the OpenRGB program has no remove.
-    internal static Task ProfileAsync(this AmbientClient client, string what, string name) => SendAsync(client, new() { ["command"] = "hardware", ["action"] = "profile_" + what, ["name"] = name });
+    /// replace, for Pathweft's engine: a save only takes a profile that is there (true) or a new name (false).
+    internal static Task ProfileAsync(this AmbientClient client, string what, string name, bool? replace = null)
+    {
+        var request = new JsonObject { ["command"] = "hardware", ["action"] = "profile_" + what, ["name"] = name };
+        if (replace is { } only) request["replace"] = only;
+        return SendAsync(client, request);
+    }
 
     /// AMB-22, AMB-47: a profile of Pathweft's own engine. The lights it takes are let go of by Pathweft's own effects first.
     internal static async Task LoadProfileAsync(this AmbientClient client, string name)

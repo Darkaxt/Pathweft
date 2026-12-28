@@ -167,8 +167,9 @@ internal static class CommandLine
         {
             var one = AmbientControls.Find(all, name);
             if (value == null) return Say(output, one.Value, Done);
-            await one.Plan(value)();
-            return Say(output, value.Trim(), Done);
+            var set = await AmbientControls.SetAsync(one, value);
+            if (set.Wrong) return Say(error, set.Say, Refused);
+            return Say(output, set.Now is { } now && now.Value != AmbientControl.Nothing ? now.Value : set.Say, Done); // as it is now, not as it was asked for
         }
         catch (ArgumentException ex) { return Say(error, ex.Message, Unknown); }
     }

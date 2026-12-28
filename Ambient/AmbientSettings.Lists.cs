@@ -445,7 +445,7 @@ internal sealed partial class AmbientSettings
                 foreach (var (id, light) in s.Unpaired) // AMB-64: after a restore on another PC
                 {
                     string name = s.Levels.Lights.FirstOrDefault(l => l.Id == id)?.Name ?? AmbientFound.KindName(light.Kind);
-                    networkRows.Children.Add(Line($"{name} \u00B7 {light.Address} \u00B7 has to be paired on this PC", Act("light:pair:" + id, "Pair\u2026", "Pair " + name, () => PairLight(id, light, light.Address)),
+                    networkRows.Children.Add(Line($"{name} \u00B7 {light.Address} \u00B7 has to be paired on this PC", Act("light:pair:" + id, "Pair\u2026", "Pair " + name, () => PairLight(id)),
                         Act("light:" + id, "Remove", "Remove " + name, () => Send("light", c => c.RemoveLightAsync(id)))));
                 }
                 foreach (var light in mine)
@@ -468,7 +468,7 @@ internal sealed partial class AmbientSettings
         if (fresh.Length == 0) { foundRows.Children.Add(Says(found.Length == 0 ? "No light answered." : "Every light that answered is added already.")); return; }
         foreach (var light in fresh)
         {
-            var add = light.Again is { } id ? Act("found:" + light.Address, "Pair\u2026", "Pair " + light.Say, () => PairLight(id, new(light.Kind, light.Address, light.Model, light.Sections), light.Address, at))
+            var add = light.Again is { } id ? Act("found:" + light.Address, "Pair\u2026", "Pair " + light.Say, () => PairLight(id, at))
                 : Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
             add.IsEnabled = light.Usable;
             if (!light.Usable) add.Content = "Not supported";
@@ -486,10 +486,10 @@ internal sealed partial class AmbientSettings
     }
 
     /// It keeps its place in the light map and its levels.
-    void PairLight(string id, AmbientNetworkLight light, string address, AmbientEndpoint at = null)
+    void PairLight(string id, AmbientEndpoint at = null)
     {
         if (Sure("Pair the light with this PC?", "Hold its power button until it flashes, then press Pair.", "Pair"))
-            Send("light", async c => { await c.AddLightAsync(light.Kind, address, light.Sections, id); foundRows.Children.Clear(); }, at);
+            Send("light", async c => { await c.PairLightAsync(id); foundRows.Children.Clear(); }, at);
     }
 
     bool Sure(string question, string detail, string yes)

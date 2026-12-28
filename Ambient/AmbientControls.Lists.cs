@@ -33,15 +33,17 @@ internal static partial class AmbientControls
             if (AmbientDevicesTab.NameWrong(name, state.Own) is { } why) throw new ArgumentException($"save_profile: {why}.");
             string there = $"There is a profile {name} already. To replace it, use replace_profile.";
             if (profiles.Contains(name, alike)) throw new ArgumentException(there);
-            return async () =>
-            {
-                string[] now = state.Own ? (await NowAsync(client).ConfigureAwait(false)).EffectProfiles : (await client.HardwareAsync().ConfigureAwait(false))?.Profiles;
-                if (now?.Contains(name, alike) == true) throw new InvalidOperationException(there);
-                await client.ProfileAsync("save", name).ConfigureAwait(false);
-            };
+            return () => SaveAsync(name, now => now?.Contains(name, alike) == true ? there : null, false);
         });
-        yield return Each("replace_profile", "Replace a profile with what the lights show", p => client.ProfileAsync("save", p));
+        yield return Each("replace_profile", "Replace a profile with what the lights show", p => SaveAsync(p, now => now?.Contains(p, StringComparer.Ordinal) == true ? null : $"The profile {p} is not there any more. Nothing was saved.", true));
         if (state.Own) yield return Each("remove_profile", "Remove a profile", p => client.ProfileAsync("remove", p)); // the OpenRGB program removes none
+
+        async Task SaveAsync(string name, Func<string[], string> wrong, bool replace)
+        {
+            string[] now = state.Own ? (await NowAsync(client).ConfigureAwait(false)).EffectProfiles : (await client.HardwareAsync().ConfigureAwait(false))?.Profiles;
+            if (wrong(now) is { } why) throw new InvalidOperationException(why);
+            await client.ProfileAsync("save", name, state.Own ? replace : null).ConfigureAwait(false); // Pathweft's engine looks once more
+        }
     }
 
     // ---- levels in programs
@@ -129,25 +131,35 @@ internal static partial class AmbientControls
                 Free(s, key, wanted);
                 s[key] = AmbientShortcut.Write(wanted, !state.Own);
             });
-        }) { Settled = true };
+        }) { Settled = true, Reads = text => text.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) ? "none" : AmbientShortcut.Typed(text) ?? text };
     }
 
     // ---- lights on the network
 
+    /// What the last search found, and which light program looked.
+    sealed record Search(AmbientEndpoint At, AmbientFound[] All);
+    static volatile Search search;
+
     static IEnumerable<AmbientControl> Network(AmbientClient client, AmbientState state)
     {
         if (!state.Own) yield break; // the OpenRGB program finds its own
-        const string takes = "add govee 192.168.1.20; add nanoleaf 192.168.1.20 and the number of its sections; pair or remove and the light's id. A Nanoleaf light has to flash first: hold its power button";
+        const string takes = "find, and then its value lists what answered; add govee 192.168.1.20; add nanoleaf 192.168.1.20 and the number of its sections; pair or remove and the light's id. A Nanoleaf light has to flash first: hold its power button";
         var there = state.Devices.Where(d => d.Network != null).Select(d => (d.Id, Light: d.Network)).ToArray();
         var waits = state.Unpaired;
         string all = string.Join(", ", there.Select(l => $"{l.Id} {l.Light.Address}".Trim()).Concat(waits.Select(l => $"{l.Id} {l.Light.Address} (has to be paired)")));
+        if (search is { } last && last.At == state.At)
+        {
+            var answered = last.All.Where(f => !f.Added && there.All(l => l.Light.Address != f.Address)).Select(f => $"{f.Kind} {f.Address} ({(!f.Usable ? "not supported" : f.Again != null ? "to be paired as " + f.Again : "can be added")})").ToArray();
+            all += (all.Length > 0 ? "; " : "") + "found: " + (answered.Length > 0 ? string.Join(", ", answered) : "no other light");
+        }
         yield return new("network_lights", "Lights on the network", all.Length > 0 ? all : AmbientControl.Nothing, takes, text =>
         {
             switch (text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
+                case ["find"]: return async () => search = new(state.At, await client.FindLightsAsync().ConfigureAwait(false));
                 case ["add", "govee", var at] when IPAddress.TryParse(at, out _): return () => client.AddLightAsync("govee", at, 0);
                 case ["add", "nanoleaf", var at, var parts] when IPAddress.TryParse(at, out _) && Amount(parts, 1, 255, true) is { } sections: return () => client.AddLightAsync("nanoleaf", at, (int)sections);
-                case ["pair", var id] when waits.FirstOrDefault(l => l.Id == id) is { Light: { } light }: return () => client.AddLightAsync(light.Kind, light.Address, light.Sections, id);
+                case ["pair", var id] when waits.Any(l => l.Id == id): return () => client.PairLightAsync(id);
                 case ["remove", var id] when there.Concat(waits).Any(l => l.Id == id): return () => client.RemoveLightAsync(id);
                 default: throw Not("network_lights", takes);
             }
@@ -189,7 +201,18 @@ internal static partial class AmbientControls
                 var next = AmbientOptions.Read(schema, configuration);
                 next.Set(option, value ?? throw Not(name, takes));
                 if (next.Wrong() is { } why) throw new ArgumentException(why);
-                return () => client.ConfigureAsync(light, zone, next);
+                return async () =>
+                {
+                    // only this one is changed in what the light has by then
+                    const string other = "The options of the light were changed meanwhile. Nothing was changed.";
+                    var there = await ThereAsync(client, light).ConfigureAwait(false);
+                    var part = zone == null ? null : there.Zones.FirstOrDefault(z => z.Index == zone.Index) ?? throw new InvalidOperationException(other);
+                    var fresh = zone == null ? AmbientOptions.Read(there.Schema, there.Configuration) : AmbientOptions.Read(part.Schema, part.Configuration);
+                    if (fresh is not { Known: true } || fresh.All.FirstOrDefault(o => o.Key == option.Key) is not { } same || !JsonNode.DeepEquals(same.Schema, option.Schema) || !JsonNode.DeepEquals(fresh.Value(same), options.Value(option)))
+                        throw new InvalidOperationException(other);
+                    fresh.Set(same, value);
+                    await client.ConfigureAsync(there, part, fresh).ConfigureAwait(false);
+                };
             }) { Settled = !option.Hidden && option.Kind != AmbientOptionKind.List };
         }
     }

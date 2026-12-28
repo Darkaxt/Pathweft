@@ -19,6 +19,8 @@ internal sealed record AmbientControl(string Name, string Label, string Value, s
     internal (string Value, string Name)[] Lengths { get; init; } = [];
     /// The value is what is stored, so setting it again changes nothing. Not so where something is done, or where the value sums up several.
     internal bool Settled { get; init; }
+    /// A value it takes as it will be read back.
+    internal Func<string, string> Reads { get; init; }
     /// The light program this was read from.
     internal AmbientEndpoint At { get; init; }
 
@@ -41,10 +43,52 @@ internal static partial class AmbientControls
         return All(state, state is { Own: false } ? await AmbientClient.For(state.At).HardwareAsync().ConfigureAwait(false) : null);
     }
 
+    /// A change that was made: how the control is now, null where that cannot be read. Held: a stored value is what was asked for.
+    /// Wrong: it is another one.
+    internal sealed record Outcome(AmbientControl Now, bool Held, bool Wrong)
+    {
+        internal const string Taken = "The light program took the change";
+        internal string Say => Held ? "Read back from the light program." : Now == null ? Taken + "; it could not be read back."
+            : Now.Private ? Taken + (Wrong ? ", but has another value now." : ".") : Now.Value == AmbientControl.Nothing ? Taken + "." : Wrong ? $"{Taken}, but it says now: {Now.Value}." : $"{Taken}. It says now: {Now.Value}.";
+    }
+
+    /// Makes the change and reads it back from the light program that took it. change: as it was planned before.
+    internal static async Task<Outcome> SetAsync(AmbientControl control, string wanted, Func<Task> change = null)
+    {
+        await (change ?? control.Plan(wanted))().ConfigureAwait(false);
+        for (int look = 0; ; look++)
+        {
+            AmbientControl now;
+            // whether a light program runs is asked of any
+            try { now = (await ReadAsync(control.Name == Running ? null : control.At).ConfigureAwait(false)).FirstOrDefault(c => c.Name == control.Name); }
+            catch (InvalidOperationException) { now = null; }
+            if (now is not { Settled: true }) return new(now, false, false);
+            if (Is(now, wanted)) return new(now, true, false);
+            if (look == 4) return new(now, false, control.Settled);
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+    }
+
+    /// Whether a stored value is the one that is wanted.
+    internal static bool Is(AmbientControl c, string wanted)
+    {
+        static string Bare(string text) => text.Replace(" ", "").TrimEnd('%');
+        static double? Number(string text) => double.TryParse(Bare(text), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double n) ? n : null;
+        wanted = c.Reads?.Invoke(wanted) ?? wanted;
+        return string.Equals(Bare(c.Value), Bare(wanted), StringComparison.OrdinalIgnoreCase) || Number(c.Value) is { } a && a == Number(wanted);
+    }
+
     /// Without a light program there is only its start.
     internal static AmbientControl[] All(AmbientState state, AmbientHardware hardware = null)
     {
-        AmbientControl running = Of(Running, "The lights' program", state != null ? "on" : "off", ("on", StartAsync), ("off", () => AmbientEnd.EndAsync(first: () => StillAsync(state?.At))));
+        AmbientControl running = Of(Running, "The lights' program", state != null ? "on" : "off", ("on", StartAsync), ("off", null));
+        var turn = running.Plan;
+        running = running with { Plan = text =>
+        {
+            if (turn(text) is { } start) return start;
+            var meant = AmbientEnd.Now;
+            return () => AmbientEnd.EndAsync(first: () => StillAsync(state?.At), only: meant);
+        } };
         if (state == null) return [running];
         var client = AmbientClient.For(state.At);
         var doing = new AmbientControl("doing", "What the lights do now", state.Doing, "", _ => throw new ArgumentException("doing can only be read."));
@@ -65,14 +109,23 @@ internal static partial class AmbientControls
     /// By its name, or with the name of a light in place of its id.
     internal static AmbientControl Find(AmbientControl[] all, string name)
     {
-        name = name.Trim();
-        if (all.FirstOrDefault(c => c.Name == name) is { } exact) return exact;
-        var named = all.Where(c => name.Equals(c.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (named.Length == 0) named = [.. all.Where(c => name.Equals(c.Alias, StringComparison.OrdinalIgnoreCase))];
-        if (named.Length == 1) return named[0];
-        if (named.Length > 1) throw new ArgumentException($"More than one light is named so. Use one of: {string.Join(", ", named.Select(c => c.Name))}");
+        if (Named(all, name.Trim(), c => c.Name, c => c.Alias, many => $"More than one light is named so. Use one of: {string.Join(", ", many.Select(c => c.Name))}") is { } one) return one;
         if (all.Length == 1) throw new InvalidOperationException(AmbientEnd.Is ? AmbientEnd.Said : AmbientClient.NotRunning);
         throw new ArgumentException($"Unknown name \"{name}\". It is one of: {string.Join(", ", all.Select(c => c.Name))}");
+    }
+
+    /// The one of this id or name: as it is written, else the only one that differs just in capital letters.
+    static T Named<T>(IReadOnlyCollection<T> all, string text, Func<T, string> id, Func<T, string> name, Func<T[], string> many) where T : class
+    {
+        foreach (var how in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
+            foreach (var by in new[] { id, name })
+                switch (all.Where(one => text.Equals(by(one), how)).ToArray())
+                {
+                    case []: break;
+                    case [var one]: return one;
+                    case var more: throw new ArgumentException(many(more));
+                }
+        return null;
     }
 
     /// What stands in the way of the lights, and only that: switched off in Settings, paused, or all at level 0.
@@ -100,7 +153,7 @@ internal static partial class AmbientControls
     // ---- values
 
     static AmbientControl Of(string name, string label, string value, params (string Value, Func<Task> Set)[] choices)
-        => new(name, label, value ?? AmbientControl.Nothing, string.Join(", ", choices.Select(c => c.Value)), text => Known(name, choices, text)?.Set ?? throw Takes(name, choices.Select(c => c.Value)))
+        => new(name, label, value ?? AmbientControl.Nothing, string.Join(", ", choices.Select(c => c.Value)), text => Known(name, choices, text) is { } one ? one.Set : throw Takes(name, choices.Select(c => c.Value)))
         { Choices = [.. choices.Select(c => c.Value)] };
 
     /// As it is written, else the only one that differs just in capital letters.
@@ -119,7 +172,7 @@ internal static partial class AmbientControls
     static AmbientControl Number(string name, string label, double now, double least, double most, bool whole, Func<double, Task> set, string unit = "")
     {
         string takes = $"{Say(least)} to {Say(most)}{unit}";
-        return new(name, label, Say(now), takes, text => Amount(text, least, most, whole) is { } n ? () => set(n) : throw new ArgumentException($"{name} takes: {takes}")) { Settled = true };
+        return new(name, label, Say(now), takes, text => Amount(text, least, most, whole) is { } n ? () => set(n) : throw new ArgumentException($"{name} takes: {takes}")) { Settled = true, Reads = text => Amount(text, least, most, whole) is { } n ? Say(n) : text };
     }
 
     static string Say(double n) => n.ToString("0.####", CultureInfo.InvariantCulture);
@@ -186,7 +239,7 @@ internal static partial class AmbientControls
                 if (group.At("id")?.ToString() is { Length: > 0 } part)
                     yield return Flag($"follows.{id}.{part}", $"{called}, {group.Text("name")}: follows the screen", group.Yes("enabled", true), on => client.EnableGroupAsync(id, part, on))
                         with { Alias = $"follows.{light.Name}.{group.Text("name")}" };
-            if (state.Device(id) is { Effects: true } device) yield return Named("effect", OwnEffect(client, state, device, called));
+            if (state.Device(id) is { Effects: true } device) foreach (var one in OwnEffects(client, state, device, light.Name, called)) yield return one;
             else if (old != null) foreach (var one in OldEffects(client, old, light.Name, called)) yield return one;
             yield return Named("program_level", ProgramLevel(client, state, id, called));
         }
@@ -238,7 +291,7 @@ internal static partial class AmbientControls
             var next = text.Split(',').Select(p => awake.Intervals.FirstOrDefault(i => Minutes(i) == p.Trim()) ?? AmbientSettings.Interval(p)).ToArray(); // one that is there keeps its name
             if (next.Contains(null)) throw new ArgumentException("awake_times takes: times from 1 minute to 7 days, with commas between them, like 30, 1:30");
             return () => client.IntervalsAsync(next.DistinctBy(i => i.Seconds).OrderBy(i => i.Seconds));
-        }) { Settled = true };
+        }) { Settled = true, Reads = text => string.Join(", ", text.Split(',').Select(p => awake.Intervals.FirstOrDefault(i => Minutes(i) == p.Trim()) ?? AmbientSettings.Interval(p)).OfType<AmbientInterval>().DistinctBy(i => i.Seconds).OrderBy(i => i.Seconds).Select(Minutes)) };
     }
 
     static readonly string[] Clock = ["hh\\:mm", "h\\:mm"];
