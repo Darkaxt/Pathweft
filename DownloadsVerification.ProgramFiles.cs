@@ -108,19 +108,25 @@ internal static partial class DownloadsVerification
             string listed = $"{await Fetched()} {await Open()}";
             await client.StopAsync(); await client.StartAsync();
             string kept = $"{await Fetched()} {await Open()}";
-            var panel = new PerformancePanel { DownloadsClientInstance = client };
-            panel.BuildDownloadsForVerification();
-            await panel.RefreshDownloadsAsync();
-            panel.DownloadsListForVerification.SelectedItem = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == gid);
-            panel.OpenDetailsForVerification();
-            panel.SelectDetailsTabForVerification(1);
-            await panel.RefreshDownloadDetailsAsync();
-            foreach (var f in panel.DetailsFilesForVerification) f.Selected = f.Index is 1 or 2;
-            await panel.ApplyDetailsFilesAsync();
+            // The page needs a UI thread: the MCP review's own.
+            string message = (await McpReview.Show(async _ =>
+            {
+                var panel = new PerformancePanel { DownloadsClientInstance = client };
+                panel.BuildDownloadsForVerification();
+                await panel.RefreshDownloadsAsync();
+                panel.DownloadsListForVerification.SelectedItem = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == gid);
+                panel.OpenDetailsForVerification();
+                panel.SelectDetailsTabForVerification(1);
+                await panel.RefreshDownloadDetailsAsync();
+                foreach (var f in panel.DetailsFilesForVerification) f.Selected = f.Index is 1 or 2;
+                await panel.ApplyDetailsFilesAsync();
+                string said = panel.DownloadsMessageForVerification;
+                panel.CloseDetailsForVerification();
+                return said;
+            }, CancellationToken.None)).Result;
             string details = $"{await Fetched()} {await Open()}";
-            panel.CloseDetailsForVerification();
             check(by.Exit == 0 && listed == "1,3 1,3" && kept == listed && details == "1,2 1,2",
-                $"PROG-15, PROG-19 files chosen by the download's id and in Details are those the submission has open, also after a restart: {listed}; {kept}; {details} {panel.DownloadsMessageForVerification} {by.Say.ToJsonString()}");
+                $"PROG-15, PROG-19 files chosen by the download's id and in Details are those the submission has open, also after a restart: {listed}; {kept}; {details} {message} {by.Say.ToJsonString()}");
 
             // --- the file itself ---
             asked = reviews;
