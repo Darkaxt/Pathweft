@@ -10,6 +10,7 @@
 - **A file that arrives damaged:** keep it, delete it, or have it fetched again, up to three times.
 - **Files over 5 GB** can be held back until a paid account is signed in. Off at first.
 - **Other programs and agents** read and submit long lists in parts, see whether a sign-in needs your attention, and reach the same settings.
+- **Lights:** each light shows the sign of what it is (keyboard, mouse, strip, lamp) on every page and in Quick controls.
 - Left out on purpose: getting a new internet address at the limit, because it gets round Mega's limit and cuts every connection in the house; and using a damaged file as if it were complete.
 
 ## 1.1.294 | 2026-12-28 | The pictures inside your game files

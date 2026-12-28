@@ -31,7 +31,7 @@ internal static partial class DownloadsVerification
     static (byte[] Coded, byte[] Key) MegaFile()
     {
         byte[] nonce = [.. Enumerable.Range(0xa0, 8).Select(i => (byte)i)];
-        byte[] mac = Ecb(MegaFileKey, Mixed(Ecb(MegaFileKey, [.. nonce, .. nonce]), MegaPlain)), whole = Ecb(MegaFileKey, mac);
+        byte[] mac = Ecb(MegaFileKey, Mixed([.. nonce, .. nonce], MegaPlain)), whole = Ecb(MegaFileKey, mac);
         byte[] ends = [.. nonce, .. Mixed(whole[..4], whole[4..8]), .. Mixed(whole[8..12], whole[12..])];
         return (Mixed(MegaPlain, Ecb(MegaFileKey, [.. nonce, .. new byte[8]])), [.. Mixed(MegaFileKey, ends), .. ends]);
     }
@@ -178,14 +178,16 @@ internal static partial class DownloadsVerification
         string folder = Path.Combine(outDir, "agent");
         client.UpdateSettings(s => s.Agent = new() { Enabled = true, Dir = folder });
         int before = await rows(), meanwhile = -1, reviews = 0;
+        // More than 64 are reviewed, and what is reviewed goes where the call says, else into the usual folder.
+        object ask = new { url = MegaFolder(65), folder };
         var listed = await ToolAsync("find_download_links", new { text = MegaFolder(65) });
         int count = listed.GetProperty("packages").EnumerateArray().Sum(p => p.GetProperty("files").GetArrayLength());
         DownloadChangeWindow.ShownForVerification = async _ => { reviews++; meanwhile = await rows(); };
-        string closed = (await ToolAsync("download_add", new { url = MegaFolder(65) })).GetRawText();
+        string closed = (await ToolAsync("download_add", ask)).GetRawText();
         int after = await rows();
         string shown = "";
         DownloadChangeWindow.ShownForVerification = w => { reviews++; shown = string.Join(" | ", w.RowsForVerification); return w.ApplyForVerification(); };
-        string applied = (await ToolAsync("download_add", new { url = MegaFolder(65) })).GetRawText();
+        string applied = (await ToolAsync("download_add", ask)).GetRawText();
         bool came = await WaitUntilAsync(() => Task.FromResult(arrived(folder, 65)), TimeSpan.FromSeconds(120));
         check(count == 65 && listed.GetProperty("count").GetInt32() == 65 && reviews == 2 && meanwhile == before && closed.Contains("Declined", StringComparison.Ordinal) && after == before && shown.Contains("65", StringComparison.Ordinal) && came,
             $"MEGA-R4 an agent gets the whole list of 65, a review of all of them, and nothing before Apply: {count} listed, {reviews} reviews, {meanwhile - before} and {after - before} added before, arrived {came}; {shown} {applied[..Math.Min(200, applied.Length)]}");
@@ -207,6 +209,9 @@ internal static partial class DownloadsVerification
         bool came = await WaitUntilAsync(() => Task.FromResult(arrived(Path.Combine(outDir, "signed"), 6)), TimeSpan.FromSeconds(40));
         int quiet = web.MegaSignIns;
         var again = await me.Ask("settings", new() { ["do"] = new JsonArray("check_sign_ins") });
+        // The made-up files fit their keys: none may end as damaged.
+        string[] misfits = [.. (await client.ListAllAsync() ?? []).Where(i => i.Status == "error").Select(i => i.Name + ": " + i.Problem)];
+        check(misfits.Length == 0, "MEGA-R8 every file that arrived fits its key: " + string.Join("; ", misfits.Take(3)));
         check(files.Fine && came && quiet == asked && web.MegaSignIns > quiet && again.Text.Contains("does not know", StringComparison.Ordinal),
             $"MEGA-R1 its files go on without the account and do not ask with it again; a check does: arrived {came}, asked {asked}, {quiet}, {web.MegaSignIns}; {again.Say["did"]?.ToJsonString()}");
         await me.Ask("settings", new() { ["secrets"] = new JsonObject { ["sign_ins"] = new JsonArray(new JsonObject { ["host"] = "mega.nz", ["password"] = null }) } });
