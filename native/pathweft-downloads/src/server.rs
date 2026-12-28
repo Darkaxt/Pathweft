@@ -300,6 +300,7 @@ impl Api {
                     "refused": refused,
                     "schedule": { "on": st.schedule_on, "until": st.schedule_until },
                     "notes": notes,
+                    "accounts": self.links.account_troubles(),
                 }))
             }
             "pathweft.resume" => match text("id") {
@@ -363,6 +364,11 @@ impl Api {
                     Err(e) => json!({ "ok": false, "message": e.message }),
                 },
             }),
+            "pathweft.siteCheck" => self.links.check_account(&text("site").ok_or("Missing site")?, text("code").as_deref()).await,
+            "pathweft.siteForget" => {
+                self.links.forget_account(&text("site").ok_or("Missing site")?).await?;
+                Ok(json!({}))
+            }
             "pathweft.torboxSites" => {
                 let account = self.links.torbox_account().ok_or("No key saved")?;
                 Ok(json!(self.links.torbox_sites(&account).await.map_err(|e| e.message)?))

@@ -1,7 +1,8 @@
-//! Mega's public files and folders without an account. After JDownloader's hoster/MegaConz.java and decrypter/MegaConz.java; the
+//! Mega's public files and folders; a file's address is asked for with the user's account when there is one. After JDownloader's hoster/MegaConz.java and decrypter/MegaConz.java; the
 //! protocol is in src/mega. The key after # is not sent to Mega.
 
 use super::{Direct, DirectHooks, Host, HostFile, Listing, Refusal};
+use crate::links::SignedIn;
 use crate::mega::api::{self, Http};
 use crate::mega::crypt::FileKey;
 use crate::mega::link::{self, FileLink, FolderLink, MegaLink, keyed, kept, parse};
@@ -15,7 +16,7 @@ use url::Url;
 
 pub struct Mega;
 
-struct Api<'a>(&'a dyn Web);
+pub struct Api<'a>(pub &'a dyn Web);
 
 #[async_trait]
 impl Http for Api<'_> {
@@ -117,10 +118,10 @@ impl Host for Mega {
     }
 
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal> {
-        self.direct_keyed(web, page, None, password, None).await
+        self.direct_keyed(web, page, None, None, password, None).await
     }
 
-    async fn direct_keyed(&self, web: &dyn Web, page: &Url, key: Option<&FileKey>, _password: Option<&str>, _hooks: Option<Arc<dyn DirectHooks>>) -> Result<Direct, Refusal> {
+    async fn direct_keyed(&self, web: &dyn Web, page: &Url, key: Option<&FileKey>, account: Option<&SignedIn<'_>>, _password: Option<&str>, _hooks: Option<Arc<dyn DirectHooks>>) -> Result<Direct, Refusal> {
         let link = match parse(page.as_str()).ok_or(Refusal::Gone)? {
             MegaLink::File(link) => link,
             MegaLink::Folder(FolderLink { id, node, .. }) => match (node, key) {
@@ -129,7 +130,11 @@ impl Host for Mega {
             },
             MegaLink::Refused(why) => return Err(Refusal::Other(why.to_string())),
         };
-        let address = api::address(&Api(web), &link, None).await.map_err(refusal)?;
+        let address = match account {
+            Some(own) => own.account.address(&Api(web), &own.user, &link).await,
+            None => api::address(&Api(web), &link, None).await,
+        }
+        .map_err(refusal)?;
         // Up to ten connections, as the reference opens them.
         Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), ..Default::default() })
     }

@@ -2,6 +2,7 @@
 //! the JDownloader plugin named in its file (https://jdownloader.org; docs/DOWNLOADS-JDOWNLOADER.md lists them all).
 
 use super::web::Web;
+use crate::links::SignedIn;
 use crate::mega::crypt::FileKey;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -166,16 +167,17 @@ pub trait Host: Send + Sync {
         let _ = hooks;
         self.direct(web, page, password).await
     }
-    /// The same with the HostFile.key that is kept beside the page.
+    /// The same with the HostFile.key that is kept beside the page, and the user's account where the site has one of its own kind.
     async fn direct_keyed(
         &self,
         web: &dyn Web,
         page: &Url,
         key: Option<&FileKey>,
+        account: Option<&SignedIn<'_>>,
         password: Option<&str>,
         hooks: Option<Arc<dyn DirectHooks>>,
     ) -> Result<Direct, Refusal> {
-        let _ = key;
+        let _ = (key, account);
         self.direct_with(web, page, password, hooks).await
     }
 }

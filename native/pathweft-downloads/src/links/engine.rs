@@ -305,12 +305,13 @@ impl Links {
         let web = self.web();
         match source {
             Source::Host { host, page, key } => {
-                let web = web.public(); // DL-13
+                let account = self.signed_in(host);
+                let web = if account.is_some() { self.account_web() } else { web.public() }; // DL-13
                 crate::resolver::ext::registry().refresh_if_changed();
                 let h = host_by_id(host).ok_or_else(|| "This host is no longer supported".to_string())?;
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
-                let direct = h.direct_keyed(&web, &url, key.as_ref(), password, hooks).await.map_err(|e| match e {
+                let direct = h.direct_keyed(&web, &url, key.as_ref(), account.as_ref(), password, hooks).await.map_err(|e| match e {
                     Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false },
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
