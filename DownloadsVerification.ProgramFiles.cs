@@ -105,6 +105,9 @@ internal static partial class DownloadsVerification
             async Task<string> Fetched() => string.Join(",", (await client.GetFilesAsync(gid)).Where(f => f.Selected).Select(f => f.Index));
             async Task<string> Open() => string.Join(",", Files((await Status(Id(first.Say))).Say).Where(f => (string)f["state"] != "cancelled").Select(f => (int)f["file"]).Order());
             var by = await Ask(new { protocol = 1, request = "change", full = true, program = Who(), downloads = new[] { gid }, files = new[] { 1, 3 } });
+            // A running one stops and starts again for it, by itself.
+            async Task<bool> Has(string which) => await WaitUntilAsync(async () => await Fetched() == which && await Open() == which && (await client.ListAllAsync())?.FirstOrDefault(i => i.Gid == gid)?.Status is "active" or "waiting", TimeSpan.FromSeconds(20));
+            bool goes = await Has("1,3");
             string listed = $"{await Fetched()} {await Open()}";
             await client.StopAsync(); await client.StartAsync();
             string kept = $"{await Fetched()} {await Open()}";
@@ -124,8 +127,9 @@ internal static partial class DownloadsVerification
                 panel.CloseDetailsForVerification();
                 return said;
             }, CancellationToken.None)).Result;
+            goes &= await Has("1,2");
             string details = $"{await Fetched()} {await Open()}";
-            check(by.Exit == 0 && listed == "1,3 1,3" && kept == listed && details == "1,2 1,2",
+            check(by.Exit == 0 && goes && listed == "1,3 1,3" && kept == listed && details == "1,2 1,2",
                 $"PROG-15, PROG-19 files chosen by the download's id and in Details are those the submission has open, also after a restart: {listed}; {kept}; {details} {message} {by.Say.ToJsonString()}");
 
             // --- the file itself ---

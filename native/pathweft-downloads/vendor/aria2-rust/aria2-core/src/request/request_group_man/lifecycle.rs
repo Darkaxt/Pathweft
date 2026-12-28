@@ -49,10 +49,10 @@ impl RequestGroupMan {
         })?;
 
         // Match aria2_original's removeDownload() contract: a reserved group
-        // whose dependency is unresolved cannot be removed independently. The
-        // prerequisite graph must first reach a terminal state so the manager
-        // can resolve or fail the dependent payload coherently.
-        if !group_lock.recover().is_dependency_resolved() {
+        // whose dependency is unresolved cannot be removed independently.
+        // Pathweft: with the metadata that only it waits for it can; an address
+        // that does not answer would keep it in the list for as long as it is tried.
+        if !group_lock.recover().is_dependency_resolved() && !self.remove_metadata_of(gid) {
             return Err(crate::error::Aria2Error::InvalidArgument(format!(
                 "GID#{} cannot be removed now",
                 gid.to_hex_string()
@@ -68,6 +68,27 @@ impl RequestGroupMan {
             info!("Removing reserved download task #{}", gid.value());
         }
         Ok(())
+    }
+
+    /// The metadata half of a Metalink graph goes with its payload: a running
+    /// one is halted, one that waits leaves the queue. False when the payload
+    /// waits for something else.
+    fn remove_metadata_of(&self, payload_gid: GroupId) -> bool {
+        let graph = self.metalink_graph_groups(payload_gid);
+        let [metadata, payload] = graph.as_slice() else {
+            return false;
+        };
+        if payload.recover().gid() != payload_gid {
+            return false;
+        }
+        let metadata_gid = metadata.recover().gid();
+        if self.active.contains_key(&metadata_gid) {
+            metadata.recover().request_halt(HaltReason::UserRequest);
+        } else if self.reserved.remove_by_gid(metadata_gid).is_some() {
+            metadata.recover().mark_removed();
+            self.unregister_group(metadata_gid);
+        }
+        true
     }
 
     /// Request immediate removal of an active group.
