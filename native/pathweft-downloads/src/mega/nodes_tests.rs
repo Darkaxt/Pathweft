@@ -56,7 +56,7 @@ async fn the_list_is_the_folder_as_it_is_now() {
     assert!(sent[1].0.contains("/sc?") && sent[1].0.ends_with("&n=FFFFffff&sn=one00000000") && sent[1].1.is_null() && sent[2].0.ends_with("&sn=two00000000"), "{sent:?}");
     // From memory, with the changes.
     let listing = look(&lists, &Mega::default(), &a_folder(None), MINUTES).await.unwrap();
-    assert_eq!((names(&listing), listing.instead), (vec!["first.txt", "two.txt", "four.txt"], None));
+    assert_eq!((names(&listing), &listing.instead), (vec!["first.txt", "two.txt", "four.txt"], &None));
     // "Look again", or a setting of 0 minutes, asks.
     let web = says(json!({ "f": first() }));
     assert_eq!(look(&lists, &web, &a_folder(None), Duration::ZERO).await.unwrap().files.len(), 3);

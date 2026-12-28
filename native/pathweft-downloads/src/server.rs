@@ -139,7 +139,7 @@ impl Api {
         if p["check"] == true {
             return self.submission_add(order, &session, p).await;
         }
-        let by = format!("program/{}", order.program);
+        let by = program(&order.name);
         if let Err(message) = self.from_pages.claim(id, &by) {
             return expired(&message);
         }
@@ -297,9 +297,9 @@ impl Api {
                 let id = text("id").unwrap_or_default();
                 // Contract 9: a request of a web page that waits is only decided by whoever answers it.
                 // One that a program has begun to take is that program's (MEGA-R4).
-                let by = format!("program/{}", text("program").unwrap_or_default());
-                if self.from_pages.waiting_ids().contains(&id) || self.from_pages.taken_by_another(&id, &by) {
-                    return Ok(json!({ "cancelled": false, "waits": true }));
+                let waits = self.from_pages.waiting_ids().contains(&id);
+                if waits || self.from_pages.taken_by_another(&id, &program(&text("program").unwrap_or_default())) {
+                    return Ok(json!({ "cancelled": false, "waits": waits }));
                 }
                 Ok(json!({ "cancelled": self.sessions.cancel(&id), "waits": false }))
             }
@@ -436,6 +436,11 @@ const UNKNOWN: &str = "Unknown method";
 
 fn numbers(list: &Value) -> Vec<usize> {
     list.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as usize)).collect()
+}
+
+/// Who has a list of links. By name: allowing a program gives it another id, and one that is not allowed has none.
+fn program(name: &str) -> String {
+    format!("program/{}", name.trim().to_lowercase())
 }
 
 /// Who submits what (docs/DOWNLOADS-PROGRAMS.md).

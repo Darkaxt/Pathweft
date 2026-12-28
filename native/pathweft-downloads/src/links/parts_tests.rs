@@ -61,6 +61,22 @@ async fn a_long_folder_is_taken_in_parts_and_each_file_once() {
     s.end().await;
 }
 
+#[tokio::test]
+async fn a_whole_long_folder_is_added_in_time() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    site.many.store(20_001, SeqCst);
+    let s = Service::start(&dir, &site, 4).await;
+    let api = api(&s);
+    let (id, of) = listed(&api, &folder_link()).await;
+    let began = std::time::Instant::now();
+    let r = api.call("pathweft.addResolved", &json!({ "id": id, "links": (0..of.len()).collect::<Vec<_>>(), "start": "paused" })).await.unwrap();
+    // Pathweft's window waits a minute for the answer.
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    assert_eq!((r["jobs"].as_array().unwrap().len(), r["errors"].as_array().unwrap().len()), (of.len(), 0));
+    println!("{} files in {:?}", of.len(), began.elapsed());
+    s.end().await;
+}
+
 fn walk(dir: &std::path::Path) -> Vec<String> {
     let inside = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap());
     inside.flat_map(|e| if e.path().is_dir() { walk(&e.path()) } else { vec![e.file_name().to_string_lossy().into_owned()] }).collect()
@@ -81,7 +97,7 @@ async fn a_pages_list_stays_with_the_program_that_began_it() {
     let rest = [of["two.bin"].as_str()];
     assert_eq!(api.call("pathweft.submissionAdd", &order(&s, "two", "k1", &id, &rest, true)).await.unwrap()["refused"], "session_expired");
     assert!(api.call("pathweft.addResolved", &json!({ "id": id, "links": [1] })).await.is_err());
-    assert_eq!(api.call("pathweft.resolveCancel", &json!({ "id": id, "program": "two" })).await.unwrap()["cancelled"], false);
+    assert_eq!(api.call("pathweft.resolveCancel", &json!({ "id": id, "program": "two" })).await.unwrap(), json!({ "cancelled": false, "waits": false }));
     // A refusal in between gives nothing back.
     assert_eq!(api.call("pathweft.submissionAdd", &order(&s, "one", "k2", &id, &[&of["one.bin"]], true)).await.unwrap()["refused"], "taken_already");
     assert_eq!(api.from_pages.count(), 0);

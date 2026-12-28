@@ -137,7 +137,7 @@ pub(super) fn says(body: Value) -> Mega {
 
 /// The same with one more answer after it.
 pub(super) fn then(mega: Mega, body: String) -> Mega {
-    mega.answers.lock().unwrap().push_back(Ok((200, None, body)));
+    mega.answers.lock().unwrap().push_back(Ok((200, None, body.into())));
     mega
 }
 
