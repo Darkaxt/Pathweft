@@ -182,8 +182,10 @@ mod tests {
             let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
             let mut t = t.lock().unwrap();
             t.said.push(method.to_string());
-            let row = |t: &Torrent| json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12",
-                "files": [1, 2, 3].map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/{n}.bin"), "length": "4", "selected": t.list.contains(&n.to_string()).to_string() })) });
+            let row = |t: &Torrent| {
+                let files = [1, 2, 3].map(|n| json!({ "index": n.to_string(), "path": format!("D:/Out/{n}.bin"), "length": "4", "selected": t.list.contains(&n.to_string()).to_string() }));
+                json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12", "files": files })
+            };
             match method {
                 "aria2.tellStatus" => ok(row(&t)),
                 "aria2.tellActive" => ok(json!([row(&t)])),
