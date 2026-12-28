@@ -205,7 +205,7 @@ internal static class DiscPicturesChecks
         byte[] pvr = BuildPvr(true, pxFormat: 1, imgType: 0x09, w: 2, h: 2, [0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00, 0xFF, 0xFF]);
 
         // 1. Found by FirstSector = 45000
-        byte[] dc45 = BuildDreamcastTrack("DC FIRST", firstSector: 45000, rootLba: 45018, fileLba: 45020, pvr, includeSelfDot: false);
+        byte[] dc45 = BuildDreamcastTrack("DC FIRST", firstSector: 45000, rootLba: 45018, fileLba: 45020, pvr, includeSelfDot: true);
         var track45 = new MemBytes(dc45) { FirstSector = 45000 };
         GameInfo g1 = fmt.Read(track45, "disc.gdi");
         check(g1 is not null && g1.Title == "DC FIRST" && g1.Banner is { Width: 2, Height: 2 } && PixelIs(g1.Banner, 0, 0, 0, 0, 255, 255),
@@ -232,11 +232,13 @@ internal static class DiscPicturesChecks
             "Dreamcast 0GDTEX.PVR and root folder in later track through TrackAt");
 
         // 4. Through a CDI (start_lba = 11702, pregap = 0)
-        byte[] dcCdiTrack = BuildDreamcastTrack("DC CDI", firstSector: 11702, rootLba: 11720, fileLba: 11722, pvr, includeSelfDot: false);
+        byte[] dcCdiTrack = BuildDreamcastTrack("DC CDI", firstSector: 11702, rootLba: 11720, fileLba: 11722, pvr, includeSelfDot: true);
         byte[] cdi = BuildMinimalCdi(dcCdiTrack, startLba: 11702);
         GameInfo g4 = fmt.Read(new MemBytes(cdi), "game.cdi");
         check(g4 is not null && g4.Title == "DC CDI" && g4.Banner is { Width: 2, Height: 2 },
             "Dreamcast 0GDTEX.PVR through CDI with track FirstSector");
+        GameInfo g4b = fmt.Read(new MemBytes(BuildMinimalCdi(dcCdiTrack, startLba: 11852)), "game.cdi");
+        check(g4b?.Banner is { Width: 2, Height: 2 }, "Dreamcast: a CDI that counts the pause before the track; the root folder's own entry decides");
 
         // 5. Without the picture
         byte[] dcNoPic = BuildDreamcastTrack("DC NOPIC", firstSector: 45000, rootLba: 45018, fileLba: 45020, null, includeSelfDot: true);

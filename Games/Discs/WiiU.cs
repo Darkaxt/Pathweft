@@ -137,7 +137,7 @@ internal sealed class WiiUFormat : IGameFormat
 
         GamePicture icon = iconNode < 0 ? null : GameBytes.Optional(() =>
         {
-            byte[] tgaBytes = ReadZFile(za, tree, iconNode, 1 << 20);
+            byte[] tgaBytes = ReadZFile(za, tree, iconNode, (1 << 20) + 1024);
             return tgaBytes is not null ? DecodeTga(tgaBytes, 512, 512) : null;
         });
 

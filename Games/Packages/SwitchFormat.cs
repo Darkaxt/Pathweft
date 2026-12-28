@@ -149,39 +149,50 @@ internal sealed class SwitchFormat : IGameFormat
         string sdkVersion = null, keyGen = null, missingKey = null;
         bool wrongHeaderKey = false, sawNca = false;
 
-        if (entries is not null)
+        var metas = new List<(GameBytes Bytes, SwitchNcaHeader Header)>();
+        var controls = new List<(GameBytes Bytes, SwitchNcaHeader Header)>();
+        foreach (var e in (entries ?? []).Where(e => e.Name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase)).Take(MaxNcasToScan))
         {
-            int scanned = 0;
-            foreach (var e in entries)
+            var bytes = file.Part(e.Offset, e.Size);
+            bool wrong = false;
+            var header = GameBytes.Optional(() => SwitchContent.ReadNcaHeader(bytes, keys, out wrong));
+            if (header is null)
             {
-                if (!e.Name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase)) continue;
-                if (++scanned > MaxNcasToScan) break;
                 sawNca = true;
-
-                var ncaBytes = file.Part(e.Offset, e.Size);
-                var hdr = GameBytes.Optional(() => SwitchContent.ReadNcaHeader(ncaBytes, keys, out wrongHeaderKey));
-                if (wrongHeaderKey) break;
-                if (hdr is null) continue;
-
-                keyGen ??= hdr.KeyGenerationRaw.ToString(CultureInfo.InvariantCulture);
-                if (hdr.ContentType is 0 or 2 && sdkVersion is null)
-                    sdkVersion = hdr.SdkVersion;
-
-                if (hdr.ContentType == 1 && meta is null)
-                {
-                    byte[] secKey = SwitchContent.ResolveSectionKey(hdr, keys, tickets, out string miss);
-                    if (miss is not null) missingKey ??= miss;
-                    else if (secKey is not null) meta = GameBytes.Optional(() => SwitchContent.ReadMeta(ncaBytes, hdr, secKey));
-                }
-                else if (hdr.ContentType == 2 && control is null)
-                {
-                    byte[] secKey = SwitchContent.ResolveSectionKey(hdr, keys, tickets, out string miss);
-                    if (miss is not null) missingKey ??= miss;
-                    else if (secKey is not null) control = GameBytes.Optional(() => SwitchContent.ReadControl(ncaBytes, hdr, secKey));
-                }
-
-                if (meta is not null && control is not null && sdkVersion is not null) break;
+                // the first one tells whether the key fits
+                if (wrong && keyGen is null) { wrongHeaderKey = true; break; }
+                continue;
             }
+            sawNca = true;
+            keyGen ??= header.KeyGenerationRaw.ToString(CultureInfo.InvariantCulture);
+            if (header.ContentType is 0 or 2) sdkVersion ??= header.SdkVersion;
+            if (header.ContentType == 1) metas.Add((bytes, header));
+            else if (header.ContentType == 2) controls.Add((bytes, header));
+        }
+
+        // a cartridge or package with several: the first game, before updates and add-ons
+        foreach (var (bytes, header) in metas)
+        {
+            var read = Open(bytes, header, SwitchContent.ReadMeta);
+            meta ??= read;
+            if (read?.Type != "Game") continue;
+            meta = read;
+            break;
+        }
+        // its own title and icon: an update and the parts of one game differ in the last three digits only
+        ulong game = meta is null ? 0 : ulong.Parse(meta.Type == "Update" && meta.BelongsTo is not null ? meta.BelongsTo : meta.TitleId, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        int own = controls.FindIndex(c => (c.Header.ProgramId ^ game) >> 12 == 0);
+        if (controls.Count > 0)
+        {
+            var (bytes, header) = controls[Math.Max(own, 0)];
+            control = Open(bytes, header, SwitchContent.ReadControl);
+        }
+
+        T Open<T>(GameBytes bytes, SwitchNcaHeader header, Func<GameBytes, SwitchNcaHeader, byte[], T> read) where T : class
+        {
+            byte[] key = SwitchContent.ResolveSectionKey(header, keys, tickets, out string missing);
+            missingKey ??= missing;
+            return key is null ? null : GameBytes.Optional(() => read(bytes, header, key));
         }
 
         string keysRow = wrongHeaderKey ? "The key file does not fit"

@@ -23,6 +23,7 @@ internal sealed class SwitchNcaHeader
     internal int KeyGenerationRaw { get; init; }
     internal int KeyGenerationIndex { get; init; }
     internal string SdkVersion { get; init; }
+    internal ulong ProgramId { get; init; }
     internal byte[] RightsId { get; init; }
     internal byte[] EncryptedKeyArea { get; init; }
     internal byte[] Raw { get; init; }
@@ -163,6 +164,7 @@ internal static class SwitchContent
             KeyGenerationRaw = rawGen,
             KeyGenerationIndex = keyGenIdx,
             SdkVersion = sdk,
+            ProgramId = GameText.U64(dec, 0x210),
             RightsId = dec.AsSpan(0x230, 16).ToArray(),
             EncryptedKeyArea = dec.AsSpan(0x300, 0x40).ToArray(),
             Raw = dec
@@ -180,7 +182,8 @@ internal static class SwitchContent
                 foreach (var t in tickets)
                     if (t.Common && t.RightsId.AsSpan().SequenceEqual(header.RightsId)) { tik = t; break; }
             }
-            if (tik is null) return null;
+            // none, or one made for a single console, whose key only that console can open
+            if (tik is null) { missingKey = "a shared ticket with the title key"; return null; }
             byte[] tkek = keys.TitleKek(header.KeyGenerationIndex);
             if (tkek is null) { missingKey = $"titlekek_{header.KeyGenerationIndex:x2}"; return null; }
             return DecryptEcb(tik.EncryptedTitleKey, tkek);
@@ -188,7 +191,7 @@ internal static class SwitchContent
 
         if (header.KeyAreaIndex != 0)
         {
-            missingKey = $"key_area_key_{header.KeyAreaIndex}_{header.KeyGenerationIndex:x2}";
+            missingKey = $"key_area_key_{(header.KeyAreaIndex == 1 ? "ocean" : "system")}_{header.KeyGenerationIndex:x2}";
             return null;
         }
         byte[] kak = keys.KeyAreaKeyApplication(header.KeyGenerationIndex);

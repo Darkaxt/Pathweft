@@ -130,6 +130,9 @@ internal static class SwitchChecks
         check(tInfo is not null && !tInfo.Encrypted && tInfo.Title == "Ticket Game" &&
               Row(tInfo, "Title key (encrypted)") == Convert.ToHexString(titleKeyEnc),
             "Switch: ticket-encrypted game decrypted with titlekek and shows encrypted title key");
+        var none = fmt.Read(Mem(BuildPfs0(("meta.cnmt.nca", metaNca), ("ctrl.nca", ctrlNca))), "untik.nsp");
+        check(none is { Encrypted: true, Title: null } && Row(none, "Title ID") == "0100556677889900" && Row(none, "Keys") == "Missing a shared ticket with the title key",
+            "Switch: a game whose ticket is not in the package says so and keeps what its description tells");
 
         // DLC without control part
         byte[] dlcMeta = BuildMetaNca(hk, ak, null, 5, 0x0100556677889901UL, 0, 0x82, 0x0100556677889900UL);
@@ -184,10 +187,10 @@ internal static class SwitchChecks
         SwitchFormat.Keys = () => SwitchKeys.Parse($"header_key = {Convert.ToHexString(hk)}\nkey_area_key_application_04 = {Convert.ToHexString(ak)}");
         var fmt = new SwitchFormat();
 
-        byte[] ctrl1 = BuildControlNca(hk, ak, null, 5, 6, BuildNacp(false, ("First Game", "Pub 1")), ("icon_AmericanEnglish.dat", TinyJpeg));
-        byte[] ctrl2 = BuildControlNca(hk, ak, null, 5, 6, BuildNacp(false, ("Second Game", "Pub 2")), ("icon_AmericanEnglish.dat", TinyJpeg));
+        byte[] ctrl1 = BuildControlNca(hk, ak, null, 5, 6, BuildNacp(false, ("First Game", "Pub 1")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100000000000000UL);
+        byte[] ctrl2 = BuildControlNca(hk, ak, null, 5, 6, BuildNacp(false, ("Second Game", "Pub 2")), ("icon_AmericanEnglish.dat", TinyJpeg), 0x0100000000002000UL);
         byte[] meta1 = BuildMetaNca(hk, ak, null, 5, 0x0100000000000001UL, 0, 0x80, 0);
-        byte[] xci = BuildXci(("m1.cnmt.nca", meta1), ("c1.nca", ctrl1), ("c2.nca", ctrl2));
+        byte[] xci = BuildXci(("c2.nca", ctrl2), ("m1.cnmt.nca", meta1), ("c1.nca", ctrl1));
         var info = fmt.Read(Mem(xci), "multi.xci");
         check(info is not null && info.Title == "First Game" && Row(info, "Title ID") == "0100000000000001",
             "Switch: hash type 6 and multi-game cartridge shows first described game");
@@ -289,7 +292,7 @@ internal static class SwitchChecks
         return BuildNca(headerKey, appKey, rightsId, 1, keyGen, 1, 2, sb, sec);
     }
 
-    static byte[] BuildControlNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte keyGen, byte hashType, byte[] nacp, (string Name, byte[] Data) icon)
+    static byte[] BuildControlNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte keyGen, byte hashType, byte[] nacp, (string Name, byte[] Data) icon, ulong programId = 0)
     {
         var files = new (string Name, byte[] Data)[] { ("control.nacp", nacp), icon };
         using var metaMs = new MemoryStream();
@@ -325,10 +328,10 @@ internal static class SwitchChecks
         BinaryPrimitives.WriteUInt64LittleEndian(sb.AsSpan(0x88), 0);
         BinaryPrimitives.WriteUInt64LittleEndian(sb.AsSpan(0x90), (ulong)romfs.Length);
 
-        return BuildNca(headerKey, keyOrTitleKey, rightsId, 2, keyGen, 0, hashType, sb, sec);
+        return BuildNca(headerKey, keyOrTitleKey, rightsId, 2, keyGen, 0, hashType, sb, sec, programId);
     }
 
-    static byte[] BuildNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte contentType, byte keyGen, byte fsType, byte hashType, byte[] superblock, byte[] sectionPlain)
+    static byte[] BuildNca(byte[] headerKey, byte[] keyOrTitleKey, byte[] rightsId, byte contentType, byte keyGen, byte fsType, byte hashType, byte[] superblock, byte[] sectionPlain, ulong programId = 0)
     {
         byte[] hdr = new byte[0xC00];
         "NCA3"u8.CopyTo(hdr.AsSpan(0x200));
@@ -336,6 +339,7 @@ internal static class SwitchChecks
         hdr[0x206] = keyGen;
         hdr[0x21D] = 0; hdr[0x21E] = 3; hdr[0x21F] = 14; // SDK 14.3.0
         hdr[0x220] = keyGen;
+        BinaryPrimitives.WriteUInt64LittleEndian(hdr.AsSpan(0x210), programId);
 
         byte[] secKey;
         if (rightsId is not null)

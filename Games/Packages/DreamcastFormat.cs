@@ -6,7 +6,8 @@ internal sealed class DreamcastFormat : IGameFormat
 {
     static readonly byte[] HwId = "SEGA SEGAKATANA "u8.ToArray();
     const int MaxPvrBytes = 4 << 20;
-    const long HighDensityStart = 45000;
+    /// Pause: the 2 seconds before a track.
+    const long HighDensityStart = 45000, Pause = 150;
 
     public string[] Extensions { get; } = [".gdi", ".cue", ".cdi", ".bin", ".iso"];
 
@@ -46,23 +47,17 @@ internal sealed class DreamcastFormat : IGameFormat
 
     static GamePicture ReadBanner(GameBytes file, GameBytes data)
     {
-        long firstSector = file.FirstSector >= 0 ? file.FirstSector : data.FirstSector;
-        IsoFiles iso;
-        if (firstSector >= 0)
+        // What an image states may or may not count the pause before the track, so the root folder, which names its own place, decides.
+        long stated = file.FirstSector >= 0 ? file.FirstSector : data.FirstSector, firstSector = -1;
+        IsoFiles iso = null;
+        foreach (long candidate in (ReadOnlySpan<long>)[stated, stated - Pause, 0, HighDensityStart])
         {
-            iso = IsoFiles.TryOpen(data, firstSector);
+            if (candidate < 0 || IsoFiles.TryOpen(data, candidate) is not { } tried || !tried.RootNamesItself()) continue;
+            (iso, firstSector) = (tried, candidate);
+            break;
         }
-        else
-        {
-            iso = IsoFiles.TryOpen(data, 0);
-            if (iso is not null && iso.RootNamesItself()) firstSector = 0;
-            else
-            {
-                iso = IsoFiles.TryOpen(data, HighDensityStart);
-                if (iso is not null && iso.RootNamesItself()) firstSector = HighDensityStart;
-                else return null;
-            }
-        }
+        // the root folder of a sheet's disc can lie in a later track
+        if (iso is null && stated >= 0 && file.TrackAt is not null) (iso, firstSector) = (IsoFiles.TryOpen(data, stated), stated);
         if (iso is null) return null;
 
         GameBytes cachedTrack = null;

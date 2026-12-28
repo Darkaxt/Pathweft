@@ -51,7 +51,7 @@ internal sealed class ChdImage : SparseDisc
         for (int i = 0; i < CacheSlots; i++) cache[i] = (uint.MaxValue, null);
     }
 
-    /// Only GameCube and PSP discs give a picture through a CHD, and both are under 2 GB; the map of a DVD alone is megabytes.
+    /// GameCube, PSP and Dreamcast discs give a picture through a CHD, all under 2 GB; the map of a DVD alone is megabytes.
     internal static bool TooLargeForAPicture(GameBytes file) =>
         file.Take(0, 40) is { } h && h.AsSpan(0, 8).SequenceEqual(Magic) && GameText.U64Big(h, 32) > 2UL << 30;
 
