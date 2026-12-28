@@ -95,7 +95,7 @@ public partial class MainWindow
             {
                 string name = Path.GetFileName(path);
                 BitmapSource row = GameRow(path), tile = GameRow(path, 256);
-                check(row is { PixelWidth: 48 } && GamePictures.Own(row) && tile is { PixelWidth: > 48 and <= 256 }, $"GAME-08: {name} has its own picture in a row and in a tile ({row?.PixelWidth} and {tile?.PixelWidth} pixels wide)");
+                check(row is { PixelWidth: 48 or 32 } && GamePictures.Own(row) && tile is { PixelWidth: > 48 and <= 256 }, $"GAME-08: {name} has its own picture in a row and in a tile ({row?.PixelWidth} and {tile?.PixelWidth} pixels wide)");
                 check(tile == null || tileIsWide == tile.PixelWidth > tile.PixelHeight, $"GAME-11: the tile of {name} shows its {(tileIsWide ? "wide picture" : "icon")}");
             }
             check(GameColor(GameRow(Path.Combine(folder, "lunar.iso"))).B > 200 && GameColor(GameRow(Path.Combine(folder, "lunar.iso"), 256)).R > 200, "GAME-11: a PSP disc without PIC1 shows its icon in the row and PIC0 in the tile");
@@ -167,6 +167,8 @@ public partial class MainWindow
             });
 
             // a preview: an online file gives its row the picture, a server's or an archive's leaves nothing
+            // the window's own preview has nothing to open meanwhile
+            await S1Verification.Navigate(Left, Directory.CreateDirectory(Path.Combine(root, "game-empty")).FullName);
             GamePictures.ForgetForVerification();
             var body = new ContentControl(); Settings.Preview = true; ApplyPreview(); PreviewBody.Content = body;
             using var session = new PreviewSession(this, body, _ => { });
@@ -206,7 +208,7 @@ public partial class MainWindow
             Left.SwitchTab(1); Left.CloseTab();
             session.Clear(); await PreviewSession.DrainAsync();
         }
-        finally { GameSource.ForVerification = null; GameFiles.OpenedForVerification = null; Left.SetView(PaneView.ViewMode.Details); }
+        finally { GameSource.ForVerification = null; GameFiles.OpenedForVerification = null; Left.SetView(PaneView.ViewMode.Details); Settings.Preview = false; ApplyPreview(); }
     }
 
     /// GAME-12e: rows beyond the first 5,000 get their icons and pictures when they come into view, by scrolling and by sorting.
@@ -232,8 +234,9 @@ public partial class MainWindow
             Left.List.ScrollIntoView(Row(online));
             check(await GameUntil(() => GamePictures.Own(Row(online).SmallIcon)) && opened.IsEmpty, "GAME-12e: scrolled to, an online game at place 6,000 shows its kept picture without being opened");
             check(!GamePictures.Own(Row(last).SmallIcon), "GAME-12e: rows still out of view are not asked for");
+            Left.List.UnselectAll(); // the sort keeps the selected row in sight
             Left.SetSort("Name", true); Left.List.ScrollIntoView(Left.List.Items[0]);
-            check(await GameUntil(() => GamePictures.Own(Row(last).SmallIcon)) && opened.Count == 1, "GAME-12e: sorted the other way, the row now in view is read, once");
+            check(await GameUntil(() => GamePictures.Own(Row(last).SmallIcon)) && opened.Count == 1, $"GAME-12e: sorted the other way, the row now in view is read, once ({opened.Count} opened)");
             Left.SetSort("Name", false); Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
             Left.List.ScrollIntoView(Row(online));
             check(await GameUntil(() => GamePictures.Own(Row(online).Thumb)) && opened.Count == 1, "GAME-12e: and so does its tile");

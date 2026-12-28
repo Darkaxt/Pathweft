@@ -272,6 +272,7 @@ public partial class MainWindow
         static byte[] Pixel(BitmapSource source, int x, int y) { var one = new byte[4]; new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), one, 4, 0); return one; }
         static bool IsBanner(ImageSource image) => image is BitmapSource { PixelWidth: 48, PixelHeight: 16 } b && Pixel(b, 10, 8) is var p && p[1] > 200 && p[0] < 60 && p[2] < 60;
         Entry Row(string name) => Left.AssetEntries().Single(e => e.Name == name);
+        Settings.Preview = false; ApplyPreview(); // it would open the first file by itself
         GamePictures.ForgetForVerification();
         Left.SetView(PaneView.ViewMode.Details);
         await S1Verification.Navigate(Left, folder);

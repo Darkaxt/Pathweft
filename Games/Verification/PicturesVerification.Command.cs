@@ -197,9 +197,9 @@ public partial class MainWindow
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
-        string first = Archive.Create(Path.Combine(folder, "volumes.rar"), new() { ["early.3dsx"] = early, ["rest.dat"] = rest }, options: new() { VolumeSize = 400_000 }).Order().First();
+        string first = Path.Combine(folder, Archive.Create(Path.Combine(folder, "volumes.rar"), new() { ["early.3dsx"] = early, ["rest.dat"] = rest }, options: new() { VolumeSize = 400_000 }).Order().First());
         check(Directory.GetFiles(folder, "volumes*").Length > 1 && Read(first)?.Title == "Orbit Example", "GAME-13: a game in the first volume of a RAR shows");
-        string late = Archive.Create(Path.Combine(folder, "late.rar"), new() { ["a.dat"] = rest, ["late.3dsx"] = early }, options: new() { VolumeSize = 400_000 }).Order().First();
+        string late = Path.Combine(folder, Archive.Create(Path.Combine(folder, "late.rar"), new() { ["a.dat"] = rest, ["late.3dsx"] = early }, options: new() { VolumeSize = 400_000 }).Order().First());
         Read(late); // whatever it finds: no exception and no hang
         check(true, "GAME-13: one that needs a later volume ends without an error");
         File.Delete(ds); File.Delete(noisy);
