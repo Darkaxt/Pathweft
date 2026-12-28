@@ -119,9 +119,9 @@ internal sealed class ChdLzma
                 else { dec.SetProps(cLc, cLp, cPb); dec.ResetState(); }
                 needProps = false;
             }
-            else if (mode == 1) dec!.ResetState();
+            else if (mode == 1) dec.ResetState();
 
-            if (packed > buf.Length - si || !dec!.InitRange(si, packed)) return -1;
+            if (packed > buf.Length - si || !dec.InitRange(si, packed)) return -1;
             int got = dec.Run(dst, di, di + unpacked, dictStart);
             if (got != unpacked) return -1;
             si += packed;

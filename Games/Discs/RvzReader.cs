@@ -125,11 +125,11 @@ internal sealed class RvzReader : SparseDisc
         byte[] packed = file.Take((long)off, (int)packedSize);
         if (packed is null) return null;
 
-        // NONE and PURGE store the raw-data and group tables uncompressed.
-        if (comp == CompNone || comp == CompPurge)
-            return packedSize == (uint)unpackedSize ? packed : null;
+        if (comp == CompNone) return packedSize == (uint)unpackedSize ? packed : null;
 
+        // The tables are packed as the disc's data is, with PURGE too (Dolphin's WIABlob.cpp, ReadCompressedData).
         var unpacked = new byte[unpackedSize];
+        if (comp == CompPurge) return DecodePurge(packed, unpacked) ? unpacked : null;
         return Decompress(comp, lc, lp, pb, packed, unpacked) == unpackedSize ? unpacked : null;
     }
 
@@ -150,6 +150,8 @@ internal sealed class RvzReader : SparseDisc
             if (size > ulong.MaxValue - align) return null;
             size += align;
             if (off > ulong.MaxValue - size) return null;
+            // In order and apart: overlapping entries could have the same large chunks unpacked again and again.
+            if (i > 0 && off < entries[i - 1].Off + entries[i - 1].Size) return null;
 
             if (groupIdx > nGroups || groupCnt > nGroups - groupIdx) return null;
             ulong needed = size == 0 ? 0 : (size - 1) / chunkSize + 1;

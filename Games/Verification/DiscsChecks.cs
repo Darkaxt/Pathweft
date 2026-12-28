@@ -221,7 +221,7 @@ internal static class DiscsChecks
         WriteBe32(0x1800); packedMs.Write(disc32k, 0, 0x1800);
         WriteBe32(0x80000800); packedMs.Write(new byte[68]); // 0x800 bytes of PRNG padding -> zeros
         WriteBe32(0x6000); packedMs.Write(disc32k, 0x2000, 0x6000);
-        byte[] rvzPacked = BuildRvzWia(isRvz: true, comp: 0, chunkSize: 0x8000, disc32k, [packedMs.ToArray()], [packedMs.Length]);
+        byte[] rvzPacked = BuildRvzWia(isRvz: true, comp: 0, chunkSize: 0x8000, disc32k, [packedMs.ToArray()], [(int)packedMs.Length]);
         CheckGcnCard(check, fmt.Read(new MemBytes(rvzPacked), "packed.rvz"), "Made-Up Title", "RVZ packed with padding run");
 
         // 10. Hostile files: bad chunk size, oversized table, overflow data_off4
@@ -231,6 +231,10 @@ internal static class DiscsChecks
         var badTable = (byte[])rvzNone.Clone();
         BinaryPrimitives.WriteUInt32BigEndian(badTable.AsSpan(0xFC), 100_000);
         check(RvzReader.TryOpen(new MemBytes(badTable), badTable) is null, "RVZ table > 1 MB -> null");
+        var badOffset = (byte[])rvzNone.Clone();
+        long groups = (long)BinaryPrimitives.ReadUInt64BigEndian(badOffset.AsSpan(0x110));
+        BinaryPrimitives.WriteUInt32BigEndian(badOffset.AsSpan((int)groups), uint.MaxValue);
+        check(fmt.Read(new MemBytes(badOffset), "far.rvz") is not { Banner: not null }, "RVZ chunk outside the file -> no banner");
     }
 
     static byte[] MakeGcnDisc(int size, string title, int bnrOff)
@@ -278,6 +282,16 @@ internal static class DiscsChecks
         return buf;
     }
 
+    /// PURGE: one segment with the first 0x4000 bytes, the rest zeros, then room for a SHA-1.
+    static byte[] Purge(byte[] data)
+    {
+        int length = Math.Min(0x4000, data.Length);
+        var packed = new byte[8 + length + 20];
+        BinaryPrimitives.WriteUInt32BigEndian(packed.AsSpan(4), (uint)length);
+        data.AsSpan(0, length).CopyTo(packed.AsSpan(8));
+        return packed;
+    }
+
     static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes)
     {
         using var ms = new MemoryStream();
@@ -293,12 +307,7 @@ internal static class DiscsChecks
                 if (comp == 5) { using var c = new Compressor(); payload = c.Wrap(payload).ToArray(); }
                 else if (comp == 1)
                 {
-                    // PURGE: one segment for the first 0x4000 bytes + 20-byte SHA-1 placeholder.
-                    int segLen = Math.Min(0x4000, payload.Length);
-                    var p = new byte[8 + segLen + 20];
-                    BinaryPrimitives.WriteUInt32BigEndian(p.AsSpan(4), (uint)segLen);
-                    payload.AsSpan(0, segLen).CopyTo(p.AsSpan(8));
-                    payload = p;
+                    payload = Purge(payload);
                 }
                 ms.Write(payload);
             }
@@ -323,6 +332,8 @@ internal static class DiscsChecks
 
         byte[] rawOut = rawTable, grpOut = grpTable;
         if (comp == 5) { using var c = new Compressor(); rawOut = c.Wrap(rawTable).ToArray(); grpOut = c.Wrap(grpTable).ToArray(); }
+
+        else if (comp == 1) { rawOut = Purge(rawTable); grpOut = Purge(grpTable); }
 
         long rawOff = ms.Position; ms.Write(rawOut);
         long grpOff = ms.Position; ms.Write(grpOut);
