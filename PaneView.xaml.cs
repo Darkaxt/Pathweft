@@ -628,7 +628,7 @@ public partial class PaneView : UserControl
             if (change.VerticalChange != 0 || change.ExtentHeightChange != 0 || change.ViewportHeightChange != 0) QueueHashes(); // HASH-02: the rows now in view go first
             if (Marqueeing) MarqueeMove(Mouse.GetPosition(List)); // a wheel or the edge moved the rows under a rectangle
         }));
-        // GAME-12d: sorting, filtering and grouping put other rows in view without a scroll
+        // GAME-12e: sorting, filtering and grouping put other rows in view without a scroll
         List.ItemContainerGenerator.StatusChanged += (_, _) => { if (List.ItemContainerGenerator.Status == System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated) ServeViewSoon(); };
         MarqueeLayer.SizeChanged += (_, _) => PlaceNameEdge();
         // While a column's edge is dragged Name stays put and gives the room back on release. Shrunk on

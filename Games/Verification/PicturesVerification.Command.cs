@@ -1,5 +1,5 @@
 #if DEBUG
-// GAME-12e, GAME-13, GAME-16, GAME-09a (docs/GAMES-PICTURES.md): the command for a cloud folder, the MCP details, games in archives and the key file.
+// GAME-12d, GAME-13, GAME-16, GAME-09a (docs/GAMES-PICTURES.md): the command for a cloud folder, the MCP details, games in archives and the key file.
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -37,44 +37,44 @@ public partial class MainWindow
             GamePictures.ForgetForVerification();
             Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
             Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
-            check(await GameUntil(() => GamePictures.Own(Row(hidden).SmallIcon)) && !GamePictures.Own(Row(online).SmallIcon) && !GamePictures.Own(Row(sheet).SmallIcon), "GAME-12e: before the command online games and a sheet with online tracks show their type's icon");
+            check(await GameUntil(() => GamePictures.Own(Row(hidden).SmallIcon)) && !GamePictures.Own(Row(online).SmallIcon) && !GamePictures.Own(Row(sheet).SmallIcon), "GAME-12d: before the command online games and a sheet with online tracks show their type's icon");
             Left.List.UnselectAll();
-            check(GamePicturesFolder(Left, []) == folder && MenuCommands(FolderMenu(Left)).Any(i => i.Header as string == "Get game pictures…"), "GAME-12e: the menu of a folder with online files offers the command");
+            check(GamePicturesFolder(Left, []) == folder && MenuCommands(FolderMenu(Left)).Any(i => i.Header as string == "Get game pictures…"), "GAME-12d: the menu of a folder with online files offers the command");
             await S1Verification.Navigate(Left, root);
-            check(MenuCommands(ItemMenu(Left, [Row(folder)])).Any(i => i.Header as string == "Get game pictures…"), "GAME-12e: and so does the menu of the folder itself");
+            check(MenuCommands(ItemMenu(Left, [Row(folder)])).Any(i => i.Header as string == "Get game pictures…"), "GAME-12d: and so does the menu of the folder itself");
             string plain = Directory.CreateDirectory(Path.Combine(root, "game-plain")).FullName; File.WriteAllBytes(Path.Combine(plain, "a.3dsx"), game);
-            check(GamePicturesFolder(Left, [GameFolderEntry(plain)]) == null, "GAME-12e: a folder with nothing online has no such command");
+            check(GamePicturesFolder(Left, [GameFolderEntry(plain)]) == null, "GAME-12d: a folder with nothing online has no such command");
             await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification; await Left.ThumbsCompletionForVerification;
 
             string question = null, detail = null; bool quietBefore = false;
             GameFiles.OpenedForVerification = opened.Enqueue;
             GamePicturesAnswerForVerification = (q, d) => { (question, detail, quietBefore) = (q, d, opened.IsEmpty); return false; };
             GetGamePictures(folder); await GamePicturesForVerification;
-            check(question == "Get the pictures of 3 games?" && detail.Contains(Fmt(sum)) && quietBefore && opened.IsEmpty, $"GAME-12e: the question names the games and all that may be downloaded, and nothing is opened before or after a No ({question} {detail} {string.Join(", ", Opened())})");
+            check(question == "Get the pictures of 3 games?" && detail.Contains(Fmt(sum)) && quietBefore && opened.IsEmpty, $"GAME-12d: the question names the games and all that may be downloaded, and nothing is opened before or after a No ({question} {detail} {string.Join(", ", Opened())})");
             GamePicturesAnswerForVerification = (_, _) =>
             {
                 File.SetAttributes(changed, FileAttributes.Normal); File.WriteAllBytes(changed, [.. game, 0]); File.SetAttributes(changed, FileAttributes.Offline);
                 return true;
             };
             GetGamePictures(folder); await GamePicturesForVerification;
-            check(Opened().SequenceEqual(new[] { "disc.gdi", "online.3dsx", "track03.raw" }), "GAME-12e: only what was confirmed is opened: not the private or changed file, nor a track no sheet names (" + string.Join(", ", Opened()) + ")");
-            check(Status.Text.Contains("2 found in 3 games") && Status.Text.Contains("1 left out"), "GAME-12e: the status line says what came of it (" + Status.Text + ")");
-            check(await GameUntil(() => new[] { online, sheet }.All(p => GamePictures.Own(Row(p).SmallIcon) && GamePictures.Own(Row(p).Thumb))), "GAME-12e: rows and tiles of the open folder get the pictures");
+            check(Opened().SequenceEqual(new[] { "disc.gdi", "online.3dsx", "track03.raw" }), "GAME-12d: only what was confirmed is opened: not the private or changed file, nor a track no sheet names (" + string.Join(", ", Opened()) + ")");
+            check(Status.Text.Contains("2 found in 3 games") && Status.Text.Contains("1 left out"), "GAME-12d: the status line says what came of it (" + Status.Text + ")");
+            check(await GameUntil(() => new[] { online, sheet }.All(p => GamePictures.Own(Row(p).SmallIcon) && GamePictures.Own(Row(p).Thumb))), "GAME-12d: rows and tiles of the open folder get the pictures");
             opened.Clear(); KeptPictures.ForgetMemoryForVerification();
             await S1Verification.Navigate(Left, root); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification; await Left.ThumbsCompletionForVerification;
-            check(GamePictures.Own(Row(sheet).SmallIcon) && GamePictures.Own(Row(online).SmallIcon) && !Opened().Any(n => n.EndsWith(".raw") || n is "disc.gdi" or "online.3dsx" or "changed.3dsx"), "GAME-12e: opened again, the folder shows them without opening a file (" + string.Join(", ", Opened()) + ")");
-            check((File.GetAttributes(picture) & FileAttributes.Offline) != 0, "GAME-12e: the files themselves stay as they are");
+            check(GamePictures.Own(Row(sheet).SmallIcon) && GamePictures.Own(Row(online).SmallIcon) && !Opened().Any(n => n.EndsWith(".raw") || n is "disc.gdi" or "online.3dsx" or "changed.3dsx"), "GAME-12d: opened again, the folder shows them without opening a file (" + string.Join(", ", Opened()) + ")");
+            check((File.GetAttributes(picture) & FileAttributes.Offline) != 0, "GAME-12d: the files themselves stay as they are");
 
             // Cancel in the window while a drive takes its time
             using var slow = new ManualResetEventSlim();
             GameFiles.OpenedForVerification = path => { if (path == changed) slow.Wait(20_000); };
             GamePicturesAnswerForVerification = (_, _) => true;
             GetGamePictures(folder);
-            check(await GameUntil(() => GamePicturesLines.Children.Count == 1 && GameTexts(GamePicturesLines).Contains("0 of 1")), "GAME-12e: a line at the bottom shows how far it is");
+            check(await GameUntil(() => GamePicturesLines.Children.Count == 1 && GameTexts(GamePicturesLines).Contains("0 of 1")), "GAME-12d: a line at the bottom shows how far it is");
             GameParts<Button>(GamePicturesLines).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             bool ended = await Task.WhenAny(GamePicturesForVerification, Task.Delay(5000)) == GamePicturesForVerification;
             slow.Set();
-            check(ended && GamePicturesLines.Children.Count == 0 && Status.Text.StartsWith("Cancelled."), "GAME-12e: Cancel ends it at once, also while a file does not answer");
+            check(ended && GamePicturesLines.Children.Count == 0 && Status.Text.StartsWith("Cancelled."), "GAME-12d: Cancel ends it at once, also while a file does not answer");
             await CheckGamePicturesRuns(root, game, check);
         }
         finally
@@ -100,15 +100,15 @@ public partial class MainWindow
             await run.Run(() => { }, cancel.Token);
             await Task.Delay(300);
             int kept = files.Count(f => GameRow(f) != null);
-            check(run.Work.Count == 12 && run.Found == 2 && kept == 2, $"GAME-12e: cancelled in the middle, what was read before stays ({kept} of {run.Work.Count})");
+            check(run.Work.Count == 12 && run.Found == 2 && kept == 2, $"GAME-12d: cancelled in the middle, what was read before stays ({kept} of {run.Work.Count})");
             GameFiles.OpenedForVerification = null;
-            check(GamePicturesRun.Plan(folder).Work.Count == 10, "GAME-12e: started again, only the rest is asked for");
+            check(GamePicturesRun.Plan(folder).Work.Count == 10, "GAME-12d: started again, only the rest is asked for");
             var locks = files.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToList();
             try
             {
                 run = GamePicturesRun.Plan(folder);
                 await run.Run(() => { }, CancellationToken.None);
-                check(run.Stopped != null && run.LeftOut == 10 && run.Found == 0, "GAME-12e: after ten files in a row that cannot be read it stops and says why (" + run.Stopped + ")");
+                check(run.Stopped != null && run.LeftOut == 10 && run.Found == 0, "GAME-12d: after ten files in a row that cannot be read it stops and says why (" + run.Stopped + ")");
             }
             finally { foreach (var one in locks) one.Dispose(); }
         }

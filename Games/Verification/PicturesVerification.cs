@@ -163,7 +163,7 @@ public partial class MainWindow
                 origins[orbit] = GameOrigin.Private;
                 check(GameRow(orbit) != null && opened.Count == 1 && KeptPictures.OnDisk().Count == 0, "GAME-12b: on a private drive the picture shows and nothing of it is written to disk");
                 KeptPictures.Clear(quiet: true); origins.Remove(orbit); GameRow(orbit); opened.Clear(); origins[orbit] = GameOrigin.Online; KeptPictures.ForgetMemoryForVerification();
-                check(GameRow(orbit) != null && opened.Count == 0, "GAME-12d: an online file whose picture is kept shows it without being opened");
+                check(GameRow(orbit) != null && opened.Count == 0, "GAME-12e: an online file whose picture is kept shows it without being opened");
             });
 
             // a preview: an online file gives its row the picture, a server's or an archive's leaves nothing
@@ -195,9 +195,9 @@ public partial class MainWindow
             Entry Row() => Left.AssetEntries().Single(e => e.Name == "orbit.3dsx");
             Left.SetView(PaneView.ViewMode.Details); await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
             Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
-            check(!GamePictures.Own(Row().SmallIcon) && !GamePictures.Own(Row().Thumb), "GAME-12d: an online game shows its type's icon as long as nothing is known of it");
+            check(!GamePictures.Own(Row().SmallIcon) && !GamePictures.Own(Row().Thumb), "GAME-12e: an online game shows its type's icon as long as nothing is known of it");
             await Show(GameEntry(orbit));
-            check(await GameUntil(() => GamePictures.Own(Row().SmallIcon) && GamePictures.Own(Row().Thumb)), "GAME-12d: when its preview was opened, its row and tile get the picture");
+            check(await GameUntil(() => GamePictures.Own(Row().SmallIcon) && GamePictures.Own(Row().Thumb)), "GAME-12e: when its preview was opened, its row and tile get the picture");
             // Clear with the folder in this tab, and in one behind another
             Left.NewTab(); await S1Verification.Navigate(Left, root);
             KeptPictures.Clear();
@@ -209,7 +209,7 @@ public partial class MainWindow
         finally { GameSource.ForVerification = null; GameFiles.OpenedForVerification = null; Left.SetView(PaneView.ViewMode.Details); }
     }
 
-    /// GAME-12d: rows beyond the first 5,000 get their icons and pictures when they come into view, by scrolling and by sorting.
+    /// GAME-12e: rows beyond the first 5,000 get their icons and pictures when they come into view, by scrolling and by sorting.
     async Task CheckFarRows(string root, Action<bool, string> check)
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, "game-far")).FullName, online = Path.Combine(folder, "b-online.3dsx"), last = Path.Combine(folder, "z-last.3dsx");
@@ -228,15 +228,15 @@ public partial class MainWindow
             Left.SetSort("Name", false); Left.SetView(PaneView.ViewMode.Details);
             await S1Verification.Navigate(Left, folder); await Left.IconsCompletionForVerification;
             Entry Row(string path) => Left.Items.Single(e => e.Path == path);
-            check(!GamePictures.Own(Row(online).SmallIcon) && !GamePictures.Own(Row(last).SmallIcon) && opened.IsEmpty, "GAME-12d: rows after the first 5,000 wait until they are in view");
+            check(!GamePictures.Own(Row(online).SmallIcon) && !GamePictures.Own(Row(last).SmallIcon) && opened.IsEmpty, "GAME-12e: rows after the first 5,000 wait until they are in view");
             Left.List.ScrollIntoView(Row(online));
-            check(await GameUntil(() => GamePictures.Own(Row(online).SmallIcon)) && opened.IsEmpty, "GAME-12d: scrolled to, an online game at place 6,000 shows its kept picture without being opened");
-            check(!GamePictures.Own(Row(last).SmallIcon), "GAME-12d: rows still out of view are not asked for");
+            check(await GameUntil(() => GamePictures.Own(Row(online).SmallIcon)) && opened.IsEmpty, "GAME-12e: scrolled to, an online game at place 6,000 shows its kept picture without being opened");
+            check(!GamePictures.Own(Row(last).SmallIcon), "GAME-12e: rows still out of view are not asked for");
             Left.SetSort("Name", true); Left.List.ScrollIntoView(Left.List.Items[0]);
-            check(await GameUntil(() => GamePictures.Own(Row(last).SmallIcon)) && opened.Count == 1, "GAME-12d: sorted the other way, the row now in view is read, once");
+            check(await GameUntil(() => GamePictures.Own(Row(last).SmallIcon)) && opened.Count == 1, "GAME-12e: sorted the other way, the row now in view is read, once");
             Left.SetSort("Name", false); Left.SetView(PaneView.ViewMode.IconsL); await Left.ThumbsCompletionForVerification;
             Left.List.ScrollIntoView(Row(online));
-            check(await GameUntil(() => GamePictures.Own(Row(online).Thumb)) && opened.Count == 1, "GAME-12d: and so does its tile");
+            check(await GameUntil(() => GamePictures.Own(Row(online).Thumb)) && opened.Count == 1, "GAME-12e: and so does its tile");
         }
         finally
         {

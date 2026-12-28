@@ -127,7 +127,7 @@ public partial class MainWindow
             NativeMenuForVerification?.Invoke(sel.Select(x => x.Path).ToArray(), at);
 #endif
             // the folder's menu gets Pathweft' View submenu; Paste on a folder, or a shortcut to one, is Windows' own here
-            (string, Action)[] games = GamePicturesFolder(p, sel) is { } cloud ? [("Get &game pictures…", () => GetGamePictures(cloud))] : null; // GAME-12e
+            (string, Action)[] games = GamePicturesFolder(p, sel) is { } cloud ? [("Get &game pictures…", () => GetGamePictures(cloud))] : null; // GAME-12d
             if (ShellMenu.Show(this, p.Dir, sel.Select(x => x.Path).ToList(), sel.Count == 0 ? p.ViewChoices() : null, top: games, at: at) == "rename") Rename();
             p.Refresh();
             return;

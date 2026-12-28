@@ -19,7 +19,7 @@ public partial class PaneView
     internal readonly List<Task> IconTasksForVerification = new();
 #endif
     const int FirstIcons = 5000, FirstThumbs = 3000;
-    /// What was asked for already. Beyond a folder's first rows only those in view are asked about, once each (GAME-12d).
+    /// What was asked for already. Beyond a folder's first rows only those in view are asked about, once each (GAME-12e).
     HashSet<Entry> iconsServed = [], thumbsServed = [];
 
     /// stale: rows whose file was rewritten, asked again although they have an icon
@@ -179,7 +179,7 @@ public partial class PaneView
         }
     }
 
-    // GAME-12d: a second worker for the rows scrolled to beyond the first ones; it does not stop the first.
+    // GAME-12e: a second worker for the rows scrolled to beyond the first ones; it does not stop the first.
     CancellationTokenSource inView;
     DispatcherTimer inViewTimer;
 #if DEBUG

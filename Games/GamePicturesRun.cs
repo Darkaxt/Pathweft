@@ -1,4 +1,4 @@
-// GAME-12e (docs/GAMES-PICTURES.md, "The command"): the pictures of a cloud folder's games, read because the user asked for them.
+// GAME-12d (docs/GAMES-PICTURES.md, "The command"): the pictures of a cloud folder's games, read because the user asked for them.
 using System.IO;
 
 namespace FileExplorer.Games;
