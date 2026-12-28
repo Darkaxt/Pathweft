@@ -112,11 +112,5 @@ internal sealed partial class QuickControlsController
         });
     }
 
-    /// What stands in the way of the lights, and only that: switched off in Settings, paused, or all at level 0.
-    async Task LightAsync(AmbientClient client, AmbientState state)
-    {
-        if (!state.Settings.Yes("enabled", true)) await client.SaveOutputAsync("enabled", true);
-        if (state.Screen.Lights.Active) await client.PauseAsync("lighting", "enable");
-        if (state.Levels.All <= 0) await client.LevelAsync(null, litLevel);
-    }
+    Task LightAsync(AmbientClient client, AmbientState state) => AmbientControls.LightAsync(client, state, litLevel);
 }

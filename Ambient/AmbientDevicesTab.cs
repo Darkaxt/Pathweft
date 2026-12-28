@@ -290,7 +290,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         }
     }
 
-    static async Task<AmbientEffects> UntilAsync(AmbientClient engine, string id, Func<AmbientEffects, bool> done)
+    internal static async Task<AmbientEffects> UntilAsync(AmbientClient engine, string id, Func<AmbientEffects, bool> done)
     {
         for (var clock = Stopwatch.StartNew(); ; await Task.Delay(200))
             if (await engine.EffectsAsync(id) is var now && (done(now) || clock.Elapsed > TimeSpan.FromSeconds(8))) return now;

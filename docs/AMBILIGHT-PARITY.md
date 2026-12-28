@@ -2,7 +2,7 @@
 
 Owner, 2026-12-26: "I don't care who is running what now, I want full feature parity before moving". Later: "every feature that is left out should be justify as to why. And it should only do it if there is already a better feature in place".
 
-Compared: Office Ambilight 1.1-office.0.9.24 (OpenRGB-Ambient at 2fb7f47) with Pathweft. Every function, value, range, state, message and command of the old program is a row of one of these lists: [page and tray](ambilight-list/page-and-tray.md) and [animations and what runs by itself](ambilight-list/animations-and-rest.md) (A), [light map and devices](ambilight-list/map-and-devices.md) (B), [day and keep awake](ambilight-list/day-awake.md) and [commands and state](ambilight-list/commands-and-state.md) (C). 1.1-office.0.9.25 changed no row. This adds AMB-36 to AMB-62 to [AMBILIGHT.md](AMBILIGHT.md). Where they or [AMBIENT.md](AMBIENT.md) differ from it, this document counts. Status is in the stage issue only.
+Compared: Office Ambilight 1.1-office.0.9.24 (OpenRGB-Ambient at 2fb7f47) with Pathweft. Every function, value, range, state, message and command of the old program is a row of one of these lists: [page and tray](ambilight-list/page-and-tray.md) and [animations and what runs by itself](ambilight-list/animations-and-rest.md) (A), [light map and devices](ambilight-list/map-and-devices.md) (B), [day and keep awake](ambilight-list/day-awake.md) and [commands and state](ambilight-list/commands-and-state.md) (C). 1.1-office.0.9.25 changed no row. This adds AMB-36 to AMB-64 to [AMBILIGHT.md](AMBILIGHT.md). Where they or [AMBIENT.md](AMBIENT.md) differ from it, this document counts. Status is in the stage issue only.
 
 Outcome: every function, value, range and command of the old panel, its tray menu and its mixer is in Pathweft, in Pathweft's design. The change-over is not offered as the next step before that.
 
@@ -37,6 +37,8 @@ Outcome: every function, value, range and command of the old panel, its tray men
 | AMB-60 | The program tells as much of itself as the old one: every value of the old state, the last state as a file, and a log with the same events and values. The state file is written when something but counters and times has changed: that is looked for each second, and once more at the end, whatever the time. The whole state is in the log every ten seconds, also at rest and when nothing has changed. Every command that changes something is logged; those that only look are not: `snapshot`, `grid`, `keep_test`, the effects of a light, the search for lights on the network, and a profile that is only checked. Pairing keys, tokens, addresses, serial numbers and secrets of drivers are in neither. |
 | AMB-61 | A run without anybody, for checks: `Pathweft.exe --lights-export <folder>` writes a picture of each tab of the Lights page, the Settings of the lights, the quick controls, the menus and the dialogs at 1000 x 700, 1440 x 900 and 1920 x 1080, and `export.json` with what the table "Export" says. `--lights-state <folder>` names another program's state folder, `--allow-unavailable` lets it go on without a picture of the screen, and `--exercise-editor` changes the light map as a user does and reads it back, as "Export" says, before any picture is taken. Each of the four has an environment variable (`PATHWEFT_LIGHTS_EXPORT`, `_STATE`, `_ALLOW_UNAVAILABLE`, `_EXERCISE_EDITOR`); `--lights-help` prints them and has none. It ends with 0, with 1 for wrong arguments and with 2 when no program answers or the picture is missing; the map is as before in each case. |
 | AMB-62 | A change is checked against what it was made on. A light that was exchanged (maker, model, serial number, place or number of LEDs), an effect whose name or number changed, a profile that is gone and a setting that was changed elsewhere are told in words, nothing is written, and what was chosen stays to be tried again. |
+| AMB-63 | The lights, the warm screen and keep awake can be read and set by name without the window: `Pathweft.exe --lights list`, `get <name>` and `set <name> <value>` (under the switch and with the exit codes of MOVE-04), steps of automations (AUTO-03), and `get_lights` and `set_lights` for agents, where a change waits for Apply in the review window (LN-10). All three use one list (AmbientControls.cs) and go the way of the page, to the light program whose state was read. The list has the end and the start of the lights, on and off with the page's lengths, all levels, each light's switch, groups and effect, profiles, ready-made values, every value and choice of the settings, the warm screen with its steps, times and place, and keep awake. A value a name does not take is refused with what it takes, and nothing changes. Agents are not told the place. |
+| AMB-64 | Settings backup (MOVE-03) has a group for the lights: the light map, profiles, levels, settings, the warm screen and keep awake of Pathweft's own engine. The keys of paired network lights are not in it, so a light of that kind is paired again on another PC. |
 
 ### Drafts
 
@@ -75,6 +77,26 @@ What a page offers comes from what the program tells of the light; nothing is of
 | Look again | `rescan` | `rescan` | A search is on already: said, not begun twice |
 
 Driver options are drawn from the driver's description: a choice, a switch, a whole number, a number, text (hidden for `password` and for names with "token" or "password"), and groups of these. An option that is missing gets its default; required ones, least and most, lengths, patterns and the size of lists are checked before anything is sent. A description with a part that is not known (`oneOf`, `anyOf`, `allOf`, `not`, `if`, `$ref`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `uniqueItems`, or a kind that is not in this list) is said to need the maker's own program, and Apply is not offered. A hidden value is never logged or copied by Details.
+
+### Where it applies
+
+Every way into Pathweft, and how the lights are there. Nothing is left for later.
+
+| Way in | The lights there | Check |
+| --- | --- | --- |
+| Window | Lights page, Settings, Lights, search in Settings, Help | lights and settings scenarios |
+| Taskbar and tray | Quick controls (AMB-48, AMB-53), tray menu (AMB-53, AMB-54) | lights scenario |
+| Command line | `--lights` (AMB-63), `--lights-export` (AMB-61) | lights scenario: every name that has a value is set and read back |
+| Automations, special keys, actions in the toolbar | Steps in the group Lights (AMB-63); a key or an action starts an automation | lights scenario against the made-up program, thermals scenario for every kind of step |
+| Agents (MCP) | `get_lights`, `set_lights` (AMB-63) | lights scenario: refused values, Cancel, Apply and what is read back |
+| Background service | The engine is started and kept by the helper, with or without a window; the hardware service lends the laptop's keyboard | engine tests, lights and thermals scenarios |
+| Export and import | Settings backup (AMB-64); taking over the OpenRGB program's settings (AMB-51) | lights scenario, engine tests |
+| Restore and retry | Earlier settings are kept at a restore and at a take-over; a refused change can be tried again (AMB-62); start again after an end (AMB-53) or a crash | lights scenario, engine tests |
+| Update | The update ends the engine and starts it again; an end that was asked for holds | lights scenario |
+| Remote access | Does not apply: it shares files (Remote/*.cs) and controls no device | read |
+| The other light program | Everything above works with the OpenRGB program too, except the backup, as its settings are its own files | lights scenario with both made-up programs |
+
+Done by eye on the page and not by name, as with the laptop's keyboard: areas in the light map, a colour for each LED, a new profile, a light's driver options, the test pictures, shortcuts, lists of programs, adding lights of the network. What they make has a name or works by itself: a profile is chosen by name, and a level for a program counts when that program is in front.
 
 ### Export
 
@@ -152,7 +174,7 @@ Protocol 1; every addition is optional for the reader.
 
 | Stage | Outcome | Requirements | Checks |
 | --- | --- | --- | --- |
-| S281 - Full parity with Office Ambilight | The old panel has nothing that Pathweft does not have | AMB-36 to AMB-62, AMB-29 (Help) | Engine tests with fakes for the new commands, rest with own effects and profiles; lights, thermals and settings scenarios with both fake programs; rendered pictures in the dark and the light theme, wide and narrow; a row-by-row comparison with the old sources at the end |
+| S281 - Full parity with Office Ambilight | The old panel has nothing that Pathweft does not have | AMB-36 to AMB-64, AMB-29 (Help) | Engine tests with fakes for the new commands, rest with own effects and profiles; lights, thermals and settings scenarios with both fake programs; rendered pictures in the dark and the light theme, wide and narrow; a row-by-row comparison with the old sources at the end |
 
 The order, so that what others build on is proven first:
 
@@ -162,6 +184,7 @@ The order, so that what others build on is proven first:
 4. The hardware contract without a page: reading, checks, requests and refusals for both programs (AMB-59).
 5. The pages on top: Settings and light map, Devices with its dialogs, day and keep awake, quick controls and tray, the end of the lights (AMB-53 to AMB-59).
 6. The run without anybody (AMB-61), Help and About.
+7. The ways in beside the window (AMB-63, AMB-64).
 
 One build and one run of all checks at the end, with a comparison of every row and pictures of both programs side by side.
 

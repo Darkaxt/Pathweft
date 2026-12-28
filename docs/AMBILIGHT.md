@@ -54,7 +54,7 @@ Outcome: everything Ambilight does today is done by Pathweft, looks like Pathwef
 | AMB-35 | The engine is the only reader of the screen while it runs: it also gives the colours for Pathweft's own Screen colours effect (LN-14, LN-16), which `Thermals/LightScreen.cs` reads itself only while the engine is off. |
 | AMB-34 | Log: starts, sources, rests, devices and errors with times, limited in size, without pictures, window titles, addresses or keys. |
 
-AMB-36 to AMB-48, everything else the old panel can do, are in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md) (owner, 2026-12-26: "I want full feature parity before moving"). Where the two differ, that document counts.
+AMB-36 to AMB-64, everything else the old panel can do, are in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md) (owner, 2026-12-26: "I want full feature parity before moving"). Where the two differ, that document counts.
 
 Not carried over: OpenRGB's SDK server on port 6742, drivers for devices that are not among the lights of AMB-19, and its monthly upstream merge.
 

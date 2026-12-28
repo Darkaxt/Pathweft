@@ -19,12 +19,12 @@ internal sealed partial class AmbientSettings : ContentControl
     readonly StackPanel[] parts;
     internal sealed record Choice(string Id, string Name);
 
-    static readonly Choice[] Strategies =
+    internal static readonly Choice[] Strategies =
     [
         new("mapped", "Average of the light's own area"), new("fixed", "Band of a fixed depth"), new("adaptive", "Band that fits the picture"),
         new("percentile", "Bright parts"), new("dominant", "Main colour"),
     ];
-    static readonly Choice[] Standby =
+    internal static readonly Choice[] Standby =
     [
         new("hold", "Keep the last colours"), new("fade", "Fade out"), new("dim", "Dim glow"), new("pulse", "Pulse"),
         new("rotate", "Turning colours"), new("aurora", "Aurora"), new("ember", "Ember"), new("off", "Off"),

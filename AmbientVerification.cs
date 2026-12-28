@@ -67,6 +67,11 @@ public partial class MainWindow
             await Part(() => VerifyAmbientOutside(check));
             await Part(() => VerifyAmbientHelp(root, check));
             await Part(() => VerifyAmbientExport(root, check));
+            await Part(() => VerifyAmbientCommandLine(check));
+            await Part(() => VerifyAmbientWaysOld(check));
+            await Part(() => VerifyAmbientAutomations(check));
+            await Part(() => VerifyAmbientAgents(check));
+            await Part(() => { VerifyAmbientBackup(root, check); return Task.CompletedTask; });
         }
         finally
         {

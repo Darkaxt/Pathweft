@@ -80,7 +80,7 @@ public partial class MainWindow
             await client.SaveOutputAsync(o => o["fullscreen_profiles"] = new System.Text.Json.Nodes.JsonObject { ["player.exe"] = new System.Text.Json.Nodes.JsonObject { [light] = 40 } });
             await client.SaveScreenAsync(j => { j["FocusWindowHotKey"] = "Ctrl+Alt+L"; j["ToggleHotKey"] = null; });
             check(await Reads(s => s.Awake.Intervals.Length == 4 && s.Settings.At("fullscreen_profiles").At("player.exe").Number(light) == 40 && s.Screen.Settings.Text("FocusWindowHotKey") == "Ctrl+Alt+L"), "AMB-29 it takes the times, the levels in programs and the shortcuts as Settings writes them");
-            check(AmbientSettings.ReadyMadeForVerification("Cinema") is { } cinema && await AmbientError(() => client.SaveOutputAsync(o => { foreach (var (key, value) in cinema.ToArray()) o[key] = value?.DeepClone(); })) == null && await Reads(s => s.Settings.Text("strategy") == "adaptive" && s.Settings.Number("scene_cut") == 80), "AMB-29 and the ready-made values");
+            check(AmbientSettings.ReadyMadeValues("Cinema") is { } cinema && await AmbientError(() => client.SaveOutputAsync(o => { foreach (var (key, value) in cinema.ToArray()) o[key] = value?.DeepClone(); })) == null && await Reads(s => s.Settings.Text("strategy") == "adaptive" && s.Settings.Number("scene_cut") == 80), "AMB-29 and the ready-made values");
             await client.SaveOutputAsync("standby", "aurora");
 
             using (var process = AmbientEngine.Running(copy)) process.Kill();

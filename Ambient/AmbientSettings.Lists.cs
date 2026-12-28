@@ -17,7 +17,7 @@ internal sealed partial class AmbientSettings
 {
     const string Leaving = "IsApplicationWhitelistEnabled", Left = "WhitelistedApplications", PathKey = "ExecutableFilePath";
 
-    static readonly Choice[] Smoothing = [new("time", "Over a set time"), new("ema", "By a share of each picture")];
+    internal static readonly Choice[] Smoothing = [new("time", "Over a set time"), new("ema", "By a share of each picture")];
 
     static readonly (string Key, string Label)[] Shortcuts =
     [
@@ -50,7 +50,6 @@ internal sealed partial class AmbientSettings
     internal Func<string, string> AskTextForVerification;
     internal Func<string> AskProgramForVerification;
     internal Panel FoundForVerification => foundRows;
-    internal static JsonObject ReadyMadeForVerification(string name) => ReadyMadeValues(name);
 #endif
 
     static void Shown(FrameworkElement part, bool visible)
@@ -173,7 +172,9 @@ internal sealed partial class AmbientSettings
         output.Children.Add(open);
     }
 
-    static JsonObject ReadyMadeValues(string name)
+    internal static IEnumerable<string> ReadyMadeNames => ReadyMade.Select(r => r.Name);
+
+    internal static JsonObject ReadyMadeValues(string name)
     {
         var all = Standard();
         foreach (var (key, value) in ReadyMade.First(r => r.Name == name).Values) all[key] = value.DeepClone();

@@ -85,7 +85,7 @@ sealed partial class PackageProbe
         var shipped=ToolsOf("PerformanceMcp").Concat(ToolsOf("ActivityQuery")).Concat(ToolsOf("McpTools")).ToArray();
         var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
         // DL-08: the downloads write tools keep the names the Coordinator gate binds (not set_), and are review-gated too.
-        string[] writes=["set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block","download_add","download_pause","download_remove","download_resume","downloads_set_limits","download_request","set_laptop","set_automation"];
+        string[] writes=["set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block","download_add","download_pause","download_remove","download_resume","downloads_set_limits","download_request","set_laptop","set_lights","set_automation"];
         Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!writes.Contains(x.GetProperty("name").GetString()))
             &&advertised.Where(writes.Contains).Order().SequenceEqual(writes.Order()),
             $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the twelve review-gated writes (Control D rule, firewall block, cooler, cooler curve, laptop, automation, and the six downloads changes): {advertised.Length} advertised");

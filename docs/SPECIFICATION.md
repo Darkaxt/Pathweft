@@ -2,13 +2,14 @@
 
 Version 1.254 - 2026-12-28. Owner: Darkaxt.
 
+Spec 1.254 adds AMB-36 to AMB-64 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
+
 Spec 1.253 adds PROG-13 to PROG-27 in [DOWNLOADS-PARITY.md](DOWNLOADS-PARITY.md) and PROG-28 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): programs can do everything the Downloads page can.
 
 Spec 1.252 adds UPDATE-06: a failed update leaves the previous version whole.
 
 Spec 1.251 adds HOST-17 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md), with the list against JDownloader in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md).
 
-Spec 1.251 adds AMB-36 to AMB-48 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers.
 Spec 1.250 adds DL-49 to DL-51 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md), NET-101 in [NETWORK-PARITY.md](NETWORK-PARITY.md) and HOST-18 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md).
 Spec 1.246 adds DL-41 to DL-43, HOST-16 in [DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md) and COLS-10: a double-click on a column's edge fits it at once and the width stays.
 Spec 1.244 adds DL-35 to DL-39, DL-44 to DL-47, NET-100 in [DOWNLOADS-MIRRORS.md](DOWNLOADS-MIRRORS.md): mirrors and finished downloads.

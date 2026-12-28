@@ -165,7 +165,7 @@ public partial class MainWindow
         AmbientItem(rows.Get<Button>("ready").ContextMenu, "Cinema").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await rows.Settled();
         check(JsonNode.DeepEquals(before, rows.Out) && rows.Get<Slider>("blur").Value == 2, "AMB-52 ready-made values are a draft too");
         await rows.Kept();
-        var (now, wanted) = ((JsonObject)rows.Out, AmbientSettings.ReadyMadeForVerification("Cinema"));
+        var (now, wanted) = ((JsonObject)rows.Out, AmbientSettings.ReadyMadeValues("Cinema"));
         bool same = wanted.All(p => p.Value.ToJsonString() == now[p.Key]?.ToJsonString());
         bool rest = before.Where(p => !wanted.ContainsKey(p.Key)).All(p => JsonNode.DeepEquals(p.Value, now[p.Key]));
         check(same && rest && now.Text("strategy") == "adaptive" && now.Number("blur") == 2 && now.At("fullscreen_profiles").At("player.exe") != null, "AMB-29 ready-made values replace colours and smoothing, and nothing else");

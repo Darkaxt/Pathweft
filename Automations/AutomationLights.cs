@@ -1,0 +1,82 @@
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using FileExplorer.Ambient;
+
+namespace FileExplorer.Automations;
+
+// AMB-63 (docs/AMBILIGHT-PARITY.md): the steps for the ambient lights, the warm screen and keep awake.
+internal static class AutomationLights
+{
+    static AmbientControl[] Known => AutomationDevices.Lights;
+    static bool Answers() => Known.Length > 1;
+
+    internal static AutomationStepKind[] Kinds() =>
+    [
+        new("lights.turn", "Lights", "Ambient lights",
+            [new("do", "Do", AutomationInput.Choice, () => [.. Turns, ("start", AmbientEnd.Start), ("end", AmbientEnd.End)], "on")],
+            () => Answers() || AmbientEnd.Is,
+            p => p["do"] is "start" ? AmbientEnd.Start : p["do"] is "end" ? AmbientEnd.End : "Ambient lights: " + Lower(NameOf(Turns, p["do"])),
+            false, (p, _, _) => p["do"] is "start" or "end" ? SetAsync(AmbientControls.Running, p["do"] == "start" ? "on" : "off") : SetAsync("lights", p["do"])),
+
+        new("lights.level", "Lights", "Level of the lights",
+            [new("light", "Light", AutomationInput.Choice, Levels, "level"), new("level", "Level", AutomationInput.Number, null, "50", 0, 100, "%")],
+            Answers,
+            p => $"{(p["light"] is null or "level" ? "All lights" : NameOf(Levels(), p["light"]))} to {p.Number("level", 50)}%",
+            false, (p, _, _) => SetAsync(p["light"] ?? "level", p["level"] ?? "50")),
+
+        Listed("lights.ready", "Ready-made light values", "ready_made", "Values"),
+        Listed("lights.profile", "Profile of the lights' effects", "profile", "Profile"),
+
+        new("lights.screen", "Lights", "Warm screen",
+            [new("do", "Do", AutomationInput.Choice, () => Turns, "on")],
+            Answers, p => "Warm screen: " + Lower(NameOf(Turns, p["do"])), false, (p, _, _) => SetAsync("warm_screen", p["do"])),
+
+        new("lights.awake", "Lights", "Keep awake",
+            [new("do", "Do", AutomationInput.Choice, () => Awake, "automatic")],
+            Answers, p => "Keep the PC awake: " + Lower(NameOf(Awake, p["do"])), false, (p, _, _) => SetAsync("awake", p["do"])),
+
+        new("lights.set", "Lights", "Another light setting",
+            [new("name", "Setting", AutomationInput.Choice, Others), new("value", "Value", AutomationInput.Text)],
+            Answers, p => $"{Known.FirstOrDefault(c => c.Name == p["name"])?.Label ?? p["name"]}: {p["value"]}", false, (p, _, _) => SetAsync(p["name"], p["value"])),
+    ];
+
+    static AutomationStepKind Listed(string id, string name, string control, string option) => new(id, "Lights", name,
+        [new("name", option, AutomationInput.Choice, () => [.. ChoicesOf(control).Select(c => (c, c))])],
+        () => ChoicesOf(control).Length > 0, p => $"{name}: {p["name"]}", false, (p, _, _) => SetAsync(control, p["name"]));
+
+    static string[] ChoicesOf(string control) => Known.FirstOrDefault(c => c.Name == control)?.Choices ?? [];
+
+    static readonly (string Id, string Name)[] Lengths = [.. AmbientPage.PauseMinutes.Select(m => (m.ToString(CultureInfo.InvariantCulture), AmbientPage.Span(m)))];
+    static readonly (string Id, string Name)[] Turns = [("on", "On"), ("off", "Off"), ("toggle", "On or off, whichever it is not"), ("sunrise", "Off until sunrise"), .. Lengths.Select(l => (l.Id, "Off " + Lower(l.Name)))];
+    static readonly (string Id, string Name)[] Awake = [("automatic", "While a program fills the screen"), ("always", "Always"), ("off", "Off"), .. Lengths];
+
+    static (string Id, string Name)[] Levels() => [("level", "All lights"), .. Known.Where(c => c.Name.StartsWith("level.", StringComparison.Ordinal)).Select(c => (c.Name, c.Alias["level.".Length..]))];
+
+    /// What has no step of its own.
+    static (string Id, string Name)[] Others() => [.. Known.Where(c => c.Takes != "" && c.Name is not (AmbientControls.Running or "lights" or "level" or "ready_made" or "profile" or "warm_screen" or "awake")
+        && !c.Name.StartsWith("level.", StringComparison.Ordinal)).Select(c => (c.Name, $"{c.Label} ({(c.Takes.Length > 80 ? c.Takes[..80] + "…" : c.Takes)})"))];
+
+    static string NameOf((string Id, string Name)[] all, string id) => all.FirstOrDefault(c => c.Id == id).Name ?? id ?? "";
+    static string Lower(string text) => text.Length == 0 ? text : char.ToLowerInvariant(text[0]) + text[1..];
+
+    /// Null when done, else why not.
+    static async Task<string> SetAsync(string name, string value)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "Choose a setting of the lights.";
+        try
+        {
+#if DEBUG
+            if (AutomationSteps.CallsForVerification is { } calls)
+            {
+                AmbientControls.Find(Known, name).Plan(value ?? "");
+                calls.Add($"lights {name} {value}");
+                return null;
+            }
+#endif
+            await AmbientControls.Find(await AmbientControls.ReadAsync().ConfigureAwait(false), name).Plan(value ?? "")().ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return error.Message; }
+    }
+}
