@@ -48,9 +48,6 @@ impl Host for Buzzheavier {
             let mut out = Listing { package: meta_title(&html), ..Default::default() };
             let base = Url::parse(&resp.url).unwrap_or_else(|_| url.clone());
             for c in CHILD.captures_iter(&html) {
-                if out.files.len() >= 500 {
-                    break;
-                }
                 if let Ok(u) = base.join(&format!("/{}", &c[1])) {
                     out.files.push(HostFile { page: u.to_string(), name: Some(decode_entities(&c[2]).trim().to_string()), ..Default::default() });
                 }
@@ -108,5 +105,16 @@ mod tests {
         assert_eq!(list("https://buzzheavier.com/fld123456789").await.unwrap().files.len(), 1);
         let dl = Buzzheavier.direct(&web, &Url::parse("https://buzzheavier.com/abc123def456").unwrap(), None).await.unwrap();
         assert_eq!(dl.url, "https://dl.buzzheavier.com/file/pack.7z");
+    }
+
+    #[tokio::test]
+    async fn lists_more_than_500_files() {
+        let rows: String = (1..=501).map(|i| format!(r#"<a href="/{i:012}">f{i}.zip</a>"#)).collect();
+        let body = format!(r#"<meta name="title" content="Big"><tbody id="tbody">{rows}</tbody>"#);
+        let web = Pages::new([("https://buzzheavier.com/big123456789", 200, body.as_str())]);
+        let dir = Buzzheavier.list(&web, &Url::parse("https://buzzheavier.com/big123456789").unwrap(), None).await.unwrap();
+        assert_eq!(dir.files.len(), 501);
+        let last = dir.files.last().unwrap();
+        assert_eq!((last.page.as_str(), last.name.as_deref()), ("https://buzzheavier.com/000000000501", Some("f501.zip")));
     }
 }

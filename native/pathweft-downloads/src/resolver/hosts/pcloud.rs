@@ -25,9 +25,6 @@ fn check_result(v: &Value) -> Result<(), Refusal> {
 
 fn collect(contents: &[Value], base_url: &str, folder: &[String], out: &mut Listing) {
     for item in contents {
-        if out.files.len() >= 500 {
-            return;
-        }
         if item["isfolder"].as_bool() == Some(true) {
             if let Some(sub) = item["contents"].as_array() {
                 let mut next = folder.to_vec();
@@ -139,5 +136,17 @@ mod tests {
         assert_eq!((dir.package.as_deref(), dir.files.len()), (Some("Dir"), 1));
         let dl = PCloud.direct(&web, &Url::parse("https://u.pcloud.link/publink/show?code=dir1&fileid=9").unwrap(), None).await.unwrap();
         assert_eq!(dl.url, "https://dl.pcloud.com/dl/b.bin");
+    }
+
+    #[tokio::test]
+    async fn lists_more_than_500_files_including_nested() {
+        let mut items: Vec<String> = (1..=500).map(|i| format!(r#"{{"isfolder":false,"fileid":{i},"name":"f{i}.bin","size":{i}}}"#)).collect();
+        items.push(r#"{"isfolder":true,"name":"Sub","contents":[{"isfolder":false,"fileid":501,"name":"last.bin","size":501}]}"#.into());
+        let body = format!(r#"{{"result":0,"metadata":{{"isfolder":true,"name":"Big","contents":[{}]}}}}"#, items.join(","));
+        let web = Pages::new([("https://api.pcloud.com/showpublink?code=big", 200, body.as_str())]);
+        let dir = PCloud.list(&web, &Url::parse("https://u.pcloud.link/publink/show?code=big").unwrap(), None).await.unwrap();
+        assert_eq!(dir.files.len(), 501);
+        let last = dir.files.last().unwrap();
+        assert_eq!((last.page.as_str(), last.name.as_deref(), last.folder.as_slice()), ("https://u.pcloud.link/publink/show?code=big&fileid=501", Some("last.bin"), &["Sub".to_string()][..]));
     }
 }

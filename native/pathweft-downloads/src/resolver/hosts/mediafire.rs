@@ -98,21 +98,22 @@ impl Host for Mediafire {
             return Err(Refusal::Gone);
         }
         let mut out = Listing { package: fi["name"].as_str().map(str::to_string), ..Default::default() };
+        let mut more_files = false;
         for chunk in 1..=20 {
-            if out.files.len() >= 500 {
-                break;
-            }
             let r = web.send(Req::get(format!("{API}/folder/get_content.php?folder_key={key}&content_type=files&chunk={chunk}&response_format=json"))).await?.json()?;
             let fc = &r["response"]["folder_content"];
             for f in fc["files"].as_array().into_iter().flatten() {
-                if out.files.len() >= 500 {
-                    break;
-                }
                 out.files.push(parse_file(f));
             }
             if fc["more_chunks"].as_str() != Some("yes") {
                 break;
             }
+            if chunk == 20 {
+                more_files = true;
+            }
+        }
+        if more_files {
+            out.notes.push(format!("Only the first {} files of this folder are listed.", out.files.len()));
         }
         for chunk in 1..=10 {
             let r = web.send(Req::get(format!("{API}/folder/get_content.php?folder_key={key}&content_type=folders&chunk={chunk}&response_format=json"))).await?.json()?;
@@ -199,5 +200,21 @@ mod tests {
         let dl = Mediafire.direct(&web, &Url::parse("https://www.mediafire.com/file/abc123").unwrap(), None).await.unwrap();
         assert_eq!((dl.url.as_str(), dl.connections), ("https://download99.mediafire.com/xyz/abc123/demo.zip", Some(15)));
         assert_eq!(Mediafire.direct(&web, &Url::parse("https://www.mediafire.com/file/pw1").unwrap(), None).await, Err(Refusal::Password));
+    }
+
+    #[tokio::test]
+    async fn lists_more_than_500_files() {
+        let files: Vec<String> = (1..=501).map(|i| format!(r#"{{"quickkey":"qk{i}","filename":"f{i}.bin","size":"{i}"}}"#)).collect();
+        let chunk = format!(r#"{{"response":{{"folder_content":{{"more_chunks":"no","files":[{}]}}}}}}"#, files.join(","));
+        let web = Pages::new([
+            ("https://www.mediafire.com/api/1.5/folder/get_info.php?folder_key=big1234567890&response_format=json", 200, r#"{"response":{"result":"Success","folder_info":{"name":"Big"}}}"#),
+            ("https://www.mediafire.com/api/1.5/folder/get_content.php?folder_key=big1234567890&content_type=files&chunk=1&response_format=json", 200, chunk.as_str()),
+            ("https://www.mediafire.com/api/1.5/folder/get_content.php?folder_key=big1234567890&content_type=folders&chunk=1&response_format=json", 200, r#"{"response":{"folder_content":{"more_chunks":"no","folders":[]}}}"#),
+        ]);
+        let dir = Mediafire.list(&web, &Url::parse("https://www.mediafire.com/folder/big1234567890").unwrap(), None).await.unwrap();
+        assert_eq!(dir.files.len(), 501);
+        let last = dir.files.last().unwrap();
+        assert_eq!((last.page.as_str(), last.name.as_deref()), ("https://www.mediafire.com/file/qk501", Some("f501.bin")));
+        assert!(dir.notes.is_empty());
     }
 }
