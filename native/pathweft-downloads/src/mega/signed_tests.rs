@@ -180,47 +180,47 @@ async fn a_removed_sign_in_leaves_nothing() {
 #[tokio::test]
 async fn a_blocked_or_fully_shared_account_is_refused_for_the_next_file() {
     // Blocked on Check: next file does not reuse the session.
-    let (account, _) = account();
+    let (acc, _) = account();
     let mega = Mega::new(&[ADDRESS], ADDRESS);
     *mega.standing.lock().unwrap() = "-16".into();
-    assert_eq!(account.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Blocked));
-    assert!(account.trouble().unwrap().contains("blocked"));
+    assert_eq!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Blocked));
+    assert!(acc.trouble().unwrap().contains("blocked"));
     mega.asked();
-    assert!(account.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
     assert_eq!(mega.asked(), ["without"]);
-    assert_eq!(account.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
     assert!(mega.asked().is_empty());
 
     // Blocked on paid look-up: same refusal for the next file.
-    let (account, _) = account();
+    let (acc, _) = account();
     let mega = Mega::new(&[ADDRESS], ADDRESS);
     *mega.standing.lock().unwrap() = "-16".into();
-    assert_eq!(account.paid_at(&mega, EMAIL, 1000).await, Ok(false));
-    assert!(account.trouble().unwrap().contains("blocked"));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert!(acc.trouble().unwrap().contains("blocked"));
     mega.asked();
-    assert!(account.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
     assert_eq!(mega.asked(), ["without"]);
 
     // Fully shared paid plan: not paid, refused for the next file.
-    let (account, _) = account();
+    let (acc, _) = account();
     let mega = Mega::new(&[ADDRESS], ADDRESS);
     *mega.standing.lock().unwrap() = r#"[{"utype":1,"mxfer":100,"caxfer":0,"srvratio":100}]"#.into();
-    assert_eq!(account.paid_at(&mega, EMAIL, 1000).await, Ok(false));
-    assert!(account.trouble().unwrap().contains("all its traffic"));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert!(acc.trouble().unwrap().contains("all its traffic"));
     mega.asked();
-    assert!(account.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
     assert_eq!(mega.asked(), ["without"]);
 
     // Known end date: cached yes does not outlive it.
-    let (account, _) = account();
+    let (acc, _) = account();
     let mega = Mega::new(&[ADDRESS], ADDRESS);
     *mega.standing.lock().unwrap() = r#"[{"utype":1,"suntil":2000}]"#.into();
-    assert_eq!(account.paid_at(&mega, EMAIL, 1000).await, Ok(true));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(true));
     mega.asked();
-    assert_eq!(account.paid_at(&mega, EMAIL, 1500).await, Ok(true));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1500).await, Ok(true));
     assert!(mega.asked().is_empty());
     *mega.standing.lock().unwrap() = r#"[{"utype":0}]"#.into();
-    assert_eq!(account.paid_at(&mega, EMAIL, 2000).await, Ok(false));
+    assert_eq!(acc.paid_at(&mega, EMAIL, 2000).await, Ok(false));
     assert_eq!(mega.asked(), ["uq"]);
 }
 
