@@ -32,6 +32,7 @@ impl Kept for Arc<Store> {
 /// `sign_in`, `with` and `without` are the answers to a sign-in and to an address with and without the account.
 struct Mega {
     sign_in: Mutex<String>,
+    standing: Mutex<String>,
     with: Mutex<Vec<&'static str>>,
     without: &'static str,
     asked: Mutex<Vec<&'static str>>,
@@ -42,7 +43,7 @@ const ADDRESS: &str = r#"[{"s":5,"g":"https://files.example/x"}]"#;
 impl Mega {
     /// The answers with the account come in order, the last one again and again.
     fn new(with: &[&'static str], without: &'static str) -> Self {
-        Self { sign_in: Mutex::new(json!([keys(NEW_KEY)]).to_string()), with: Mutex::new(with.to_vec()), without, asked: Mutex::default() }
+        Self { sign_in: Mutex::new(json!([keys(NEW_KEY)]).to_string()), standing: Mutex::new(r#"[{"utype":1}]"#.into()), with: Mutex::new(with.to_vec()), without, asked: Mutex::default() }
     }
     fn asked(&self) -> Vec<&'static str> {
         std::mem::take(&mut *self.asked.lock().unwrap())
@@ -56,7 +57,7 @@ impl Http for Mega {
         let (what, answer) = match body[0]["a"].as_str().unwrap() {
             "us0" => ("us0", json!([{ "v": 2, "s": SALT }]).to_string()),
             "us" => ("us", self.sign_in.lock().unwrap().clone()),
-            "uq" => ("uq", if with { r#"[{"utype":1}]"#.into() } else { "-15".into() }),
+            "uq" => ("uq", if with { self.standing.lock().unwrap().clone() } else { "-15".into() }),
             "sml" => ("sml", "0".into()),
             _ if with => {
                 let mut answers = self.with.lock().unwrap();
@@ -174,4 +175,93 @@ async fn a_removed_sign_in_leaves_nothing() {
     assert_eq!(*store.session.lock().unwrap(), None);
     fresh.forget(&mega).await.unwrap();
     assert!(mega.asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_blocked_or_fully_shared_account_is_refused_for_the_next_file() {
+    // Blocked on Check: next file does not reuse the session.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-16".into();
+    assert_eq!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Blocked));
+    assert!(acc.trouble().unwrap().contains("blocked"));
+    mega.asked();
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert_eq!(mega.asked(), ["without"]);
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert!(mega.asked().is_empty());
+
+    // Blocked on paid look-up: same refusal for the next file.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-16".into();
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert!(acc.trouble().unwrap().contains("blocked"));
+    mega.asked();
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert_eq!(mega.asked(), ["without"]);
+
+    // Fully shared paid plan: not paid, refused for the next file.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = r#"[{"utype":1,"mxfer":100,"caxfer":0,"srvratio":100}]"#.into();
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(false));
+    assert!(acc.trouble().unwrap().contains("all its traffic"));
+    mega.asked();
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert_eq!(mega.asked(), ["without"]);
+
+    // Known end date: cached yes does not outlive it.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = r#"[{"utype":1,"suntil":2000}]"#.into();
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1000).await, Ok(true));
+    mega.asked();
+    assert_eq!(acc.paid_at(&mega, EMAIL, 1500).await, Ok(true));
+    assert!(mega.asked().is_empty());
+    *mega.standing.lock().unwrap() = r#"[{"utype":0}]"#.into();
+    assert_eq!(acc.paid_at(&mega, EMAIL, 2000).await, Ok(false));
+    assert_eq!(mega.asked(), ["uq"]);
+    // Refused, then a Check with a passing error: the next file still goes without the account.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-16".into();
+    assert_eq!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Blocked));
+    *mega.standing.lock().unwrap() = "-3".into();
+    assert!(matches!(acc.check_at(&mega, EMAIL, None, 1000).await, Err(SignInError::Mega(MegaError::Again { .. }))));
+    mega.asked();
+    assert!(acc.address(&mega, EMAIL, &a_file(None)).await.is_ok());
+    assert_eq!(mega.asked(), ["without"]);
+
+    // Passing error in paid look-up sets no trouble.
+    let (acc, _) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.standing.lock().unwrap() = "-3".into();
+    assert!(matches!(acc.paid_at(&mega, EMAIL, 1000).await, Err(MegaError::Again { .. })));
+    assert_eq!(acc.trouble(), None);
+}
+
+#[tokio::test]
+async fn a_delayed_paid_lookup_does_not_win_over_a_same_user_password_change() {
+    let (account, store) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    // Prime the session so paid_at goes straight to `uq`.
+    account.check_at(&mega, EMAIL, None, 1000).await.unwrap();
+    mega.asked();
+    // Force a fresh `uq` by advancing past a known end date.
+    *mega.standing.lock().unwrap() = r#"[{"utype":1,"suntil":1500}]"#.into();
+    let before = account.revision(EMAIL);
+    // Same user, new password -> revision changes.
+    *store.password.lock().unwrap() = "other-password".into();
+    assert!(!account.unchanged(&before, EMAIL));
+    // And a delayed paid_at that started before a forget asks the caller to retry shortly and sets no trouble.
+    *store.password.lock().unwrap() = PASSWORD.into();
+    account.forget(&mega).await.unwrap();
+    let (res, _) = tokio::join!(account.paid_at(&mega, EMAIL, 1000), async {
+        tokio::task::yield_now().await;
+        *store.password.lock().unwrap() = "second-password".into();
+        account.forget(&mega).await.unwrap();
+    });
+    assert_eq!(res, Err(MegaError::Again { seconds: 5 }));
+    assert_eq!(account.trouble(), None);
 }

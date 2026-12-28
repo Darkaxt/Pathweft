@@ -28,7 +28,7 @@ newer `MegaNz`, `MegaNzFolder`, `MegaNzConfig`, `MegaNzFolderConfig`. Where they
 | A file that was taken down but still has a preview picture | Gone, as in JDownloader: its code for the picture (`getPreviewURL`) stands inside `if (false)` with the note "decryption still missing" and never runs, so it offers nothing here |
 | Multi-hosters for Mega, by a setting; a file begun by one can start again from the beginning, by a setting | TorBox with its own switch; its bytes are the plain file, as ours are, so nothing has to begin again |
 | Always encrypted connections, by a setting; the shared address of the API, by a setting; few headers, by a setting | Always encrypted, the shared address, few headers |
-| Takes the account's reserved traffic off what is left, by a setting | Settings show both figures (MEGA-R1), so no setting is needed |
+| Takes the account's reserved traffic off what is left, by a setting | Settings and programs show both figures (left before reservations and usable, MEGA-R1), so no setting is needed |
 | Signing in with a Mega account, free or paid: its larger limit, its type, its subscription's cycle, its end, the traffic left of how much, and how much of it is given to others; an account that gives all of it to others cannot be used, and is told so | The same (MEGA-R1) |
 | An account at its limit is left alone until the limit ends | The same (MEGA-R1) |
 
