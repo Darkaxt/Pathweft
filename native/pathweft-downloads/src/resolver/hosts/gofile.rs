@@ -165,6 +165,7 @@ impl Host for Gofile {
             connections: Some(3),
             name: entry["name"].as_str().map(str::to_string),
             size: None,
+            with_account: false,
         })
     }
 }

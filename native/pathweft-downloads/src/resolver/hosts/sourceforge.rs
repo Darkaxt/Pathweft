@@ -84,7 +84,7 @@ impl Host for SourceForge {
 
     async fn direct(&self, _web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
         // A browser's name brings the page with the check instead of the file.
-        Ok(Direct { url: page.to_string(), headers: vec![("User-Agent".into(), AGENT.into())], connections: Some(2), name: None, size: None })
+        Ok(Direct { url: page.to_string(), headers: vec![("User-Agent".into(), AGENT.into())], connections: Some(2), name: None, size: None, with_account: false })
     }
 }
 
