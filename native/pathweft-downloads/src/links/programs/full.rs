@@ -330,7 +330,7 @@ mod tests {
             let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
             noted.lock().unwrap().push(method.to_string());
             match method {
-                "aria2.tellStatus" => ok(json!({ "gid": params[1], "status": "active", "dir": "D:/Out", "files": [
+                "aria2.tellStatus" => ok(json!({ "gid": params[1], "status": "active", "pathweftMark": "sub-x:0", "dir": "D:/Out", "files": [
                     { "index": "1", "path": "D:/Out/a", "length": "4", "selected": "true" }, { "index": "2", "path": "D:/Out/b", "length": "4", "selected": "true" }, { "index": "3", "path": "D:/Out/c", "length": "4", "selected": "false" }] })),
                 "aria2.getOption" => ok(json!({ "select-file": "1-2" })),
                 _ => json!({}),
