@@ -186,7 +186,7 @@ internal static partial class AmbientControls
                 var next = AmbientOptions.Read(schema, configuration);
                 next.Set(option, value ?? throw Not(name, takes));
                 if (next.Wrong() is { } why) throw new ArgumentException(why);
-                return () => client.ChangeOptionsAsync(light, zone?.Index ?? -1, [option], next);
+                return () => client.ChangeOptionsAsync(light, zone?.Index ?? -1, [(option, options.Value(option))], next);
             }) { Settled = !option.Hidden && option.Kind != AmbientOptionKind.List, Same = text => Read(text) is { } value && AmbientOptions.Same(value, options.Value(option)) };
 
             // what a text sets, or null

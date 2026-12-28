@@ -317,10 +317,10 @@ public partial class MainWindow
             check(number == changed && moved == changed && zone == changed && part == changed && engine == changed, $"AMB-62 an effect whose name or number changed is not shown by name: {number} / {moved} / {zone} / {part} / {engine}");
 
             async Task<string> Set(string value) => await LightError(() => NameLight("effect.native-1", value)) ?? await LightNamed("effect.native-1");
-            string few = await Set("Many: 000001, 000002"), none = await Set("Many; 0 colours"), kept = await Set("Many"), same = await Set(none), back = await Set(few), flash = await Set("Flash; 0 colours"), one = await Set("Flash: 0000FF");
+            string few = await Set("Many: 000001, 000002"), none = await Set("Many; 0 colours"), kept = await Set("Many"), same = await Set(none), back = await Set(few), fresh = await Set("Flash"), flash = await Set("Flash; 0 colours"), one = await Set("Flash: 0000FF");
             string takes = AmbientControls.Find(await AmbientControls.ReadAsync(), "effect.native-1").Takes;
-            check(few == "Many: 000001, 000002" && none == "Many; 0 colours" && kept == none && same == none && back == few && flash == "Flash; 0 colours" && one == "Flash: 0000FF" && takes.Contains("Many (0 to 401 colours)") && takes.Contains("Flash (0 to 1 colours)"),
-                $"AMB-63 a palette can have no colour where the light allows it, and that is read and set again: {few} / {none} / {kept} / {same} / {back} / {flash} / {one}");
+            check(few == "Many: 000001, 000002" && none == "Many; 0 colours" && kept == none && same == none && back == few && fresh == "Flash: FFFFFF" && flash == "Flash; 0 colours" && one == "Flash: 0000FF" && takes.Contains("Many (0 to 401 colours)") && takes.Contains("Flash (0 to 1 colours)"),
+                $"AMB-63 a palette can have no colour where the light allows it, and that is read and set again: {few} / {none} / {kept} / {same} / {back} / {fresh} / {flash} / {one}");
         }
         finally { AmbientClient.UseForVerification(null); }
     }
@@ -329,13 +329,14 @@ public partial class MainWindow
     static async Task VerifyAmbientOptionNames(Action<bool, string> check)
     {
         bool before = Settings.CommandLine;
+        var known = AutomationDevices.Lights;
         using var fake = new FakeLightProgram();
         fake.MakeOld();
         JsonNode Light() => ((JsonArray)fake.Hardware["devices"])[3];
         fake.Change(_ =>
         {
             Light()["schema"]["properties"]["label"] = new JsonObject { ["type"] = "string" };
-            Light()["schema"]["properties"]["size"] = new JsonObject { ["enum"] = new JsonArray("A 1", "a1") };
+            Light()["schema"]["properties"]["size"] = new JsonObject { ["enum"] = new JsonArray("A 1", "a1", "a1 ") };
             (Light()["configuration"]["label"], Light()["configuration"]["size"]) = ("Desk", "A 1");
         });
         AmbientClient.UseForVerification(() => fake.Endpoint);
@@ -355,8 +356,31 @@ public partial class MainWindow
             string failed = await Step("label", "50 % up");
             fake.Forgets = false;
             check(empty.Held && new[] { spaced, large, other, lost }.All(r => r.Code == 1 && r.Err.Contains("has another value now")) && failed != null, $"AMB-63 a text or a choice that differs in a space, a sign or a capital letter is not said to be set: {empty.Say} {spaced} {large} {other} {lost} / {failed}");
+
+            // the ways that take a text in: an agent's request and the editor of an automation
+            string Stored(string option) => (string)Light()["configuration"][option];
+            List<string> rows = [];
+            DownloadChangeWindow.ShownForVerification = window => { rows.AddRange(window.RowsForVerification); return window.ApplyForVerification(); };
+            McpReview.HereForVerification = true;
+            async Task<string> Agent(string option, string value)
+            {
+                await McpTools.Query("set_lights", JsonSerializer.SerializeToElement(new { name = "option.native-1." + option, value }), CancellationToken.None);
+                return Stored(option);
+            }
+            string[] agent = [await Agent("label", " Left side "), await Agent("size", "a1 "), await Agent("label", "")];
+            check(agent.SequenceEqual([" Left side ", "a1 ", ""]) && rows is [var spaces, _, var clear] && spaces.EndsWith("\u201C Left side \u201D") && clear.EndsWith("\u201C\u201D"), $"AMB-63 an agent's text for a driver is set as it was written, and the review shows its spaces: {string.Join("|", agent)} {string.Join("|", rows)}");
+
+            AutomationDevices.SetForVerification(await AmbientControls.ReadAsync());
+            async Task<string> Edited(string name, string value)
+            {
+                var editor = AutomationEditor.MakeForVerification(AutomationItem.New("Test") with { Steps = [new("lights.set", value == null ? new() { ["name"] = name } : new() { ["name"] = name, ["value"] = value })] });
+                if (!editor.TakeForVerification()) return "refused: " + editor.ProblemForVerification;
+                return await AutomationSteps.Of("lights.set").RunAsync(editor.Result.Steps[0], run, CancellationToken.None) ?? Stored(name[(name.LastIndexOf('.') + 1)..]);
+            }
+            string[] typed = [await Edited("option.native-1.label", " Right "), await Edited("option.native-1.label", null), await Edited("option.native-1.label", "  "), await Edited("option.native-1.size", "a1 "), await Edited("option.native-1.gain", null), await Edited("level.l1", " ")];
+            check(typed[..4].SequenceEqual([" Right ", "", "  ", "a1 "]) && typed[4..].All(t => t.StartsWith("refused: ") && t.Contains("fill in Value")), "AMB-63 the editor of an automation keeps a driver's text as it was typed, also an empty one, and still asks for any other value: " + string.Join("|", typed));
         }
-        finally { Settings.CommandLine = before; AmbientClient.UseForVerification(null); }
+        finally { AutomationDevices.SetForVerification(known); McpReview.HereForVerification = false; DownloadChangeWindow.ShownForVerification = null; Settings.CommandLine = before; AmbientClient.UseForVerification(null); }
     }
 
     /// What is said after a change is how it is then, from the program that took it.

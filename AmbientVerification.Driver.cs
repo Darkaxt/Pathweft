@@ -108,6 +108,18 @@ public partial class MainWindow
         await Press("Driver: apply");
         var again = Sent();
         check(held && clash?.StartsWith("Tries was changed meanwhile") == true && window.SaidForVerification == null && again.Whole("tries", 0) == 7 && !again.Yes("loud", true), $"AMB-62 the same option changed elsewhere is said and stays to be tried again: {clash} {again?.ToJsonString()}");
+
+        // several at once, in two sections: each is said before it is set, and what waits in the other section stays
+        Field<TextBox>("Tries").Text = "4"; Field<TextBox>("Port").Text = "81"; Field<TextBox>("Fade").Text = "8";
+        fake.Change(_ => { Light()["configuration"]["tries"] = 6; Light()["configuration"]["net"]["port"] = 99; Strip()["configuration"]["fade"] = 3; });
+        await Press("Driver: apply"); string two = window.SaidForVerification;
+        await Press("Strip: apply"); string own = window.SaidForVerification;
+        bool none = fake.Take().Length == 0;
+        await Press("Driver: apply"); var driver = Sent();
+        bool waits = Field<TextBox>("Fade").Text == "8" && Field<TextBox>("Tries").Text == "4";
+        await Press("Strip: apply"); var strip = Sent();
+        check(two?.StartsWith("Tries, Port were changed meanwhile") == true && own?.StartsWith("Fade was changed meanwhile") == true && none && waits && driver.Whole("tries", 0) == 4 && driver.At("net").Whole("port", 0) == 81 && strip.Whole("fade", 0) == 8 && window.SaidForVerification == null,
+            $"AMB-62 a conflict that was said lets no other one through, and what waits elsewhere in the window stays: {two} / {own} / {none} {waits} {driver?.ToJsonString()} {strip?.ToJsonString()}");
         window.Close();
     }
 

@@ -417,6 +417,14 @@ public partial class MainWindow
         many[200] = many[400] = "ABCDEF";
         check(start && there == "201 to 400 of 401" && !palette.PagesForVerification.Later.IsEnabled && palette.ResultForVerification().Colours.SequenceEqual(many), "AMB-45 each of 401 colours can be changed, and the others stay: " + there);
         RenderThemeCaptures((FrameworkElement)palette.Content, 400, 420, "lights-dialog-many");
+        LightEffectKind[] flash = [new("flash", "Flash", LightColours.Several, Speed: true, Speeds: 10, Count: 1, Least: 0), new("beat", "Beat", LightColours.Several, Count: 3, Least: 1)];
+        var bare = new LightEffectDialog(null, "Effect", flash, new("flash", 4, null, [], false, false));
+        var (nothing, drawn) = (bare.ResultForVerification(), bare.SwatchesForVerification);
+        RenderThemeCaptures((FrameworkElement)bare.Content, 380, 320, "lights-dialog-bare");
+        bare.SelectTypeForVerification("beat");
+        var beat = bare.ResultForVerification();
+        var begun = new LightEffectDialog(null, "Effect", flash, null).ResultForVerification();
+        check(nothing is { Type: "flash", Speed: 4, Colours.Length: 0, Random: false } && drawn == 1 && beat.Colours.Length == 1 && begun is { Type: "flash", Colours: ["FFFFFF"] }, $"AMB-62 a palette without a colour stays so in the dialog, and a new one begins with a colour: {nothing} {drawn} {beat} {begun}");
         dialog.SelectTypeForVerification("leds");
         var leds = dialog.LedsForVerification;
         dialog.ColourForVerification = now => now == "222222" ? "ABCDEF" : "FEDCBA";

@@ -73,41 +73,55 @@ internal sealed class AmbientDriverWindow : Window
         return new() { Margin = new(0, 3, 0, 3), Children = { control, words } };
     }
 
-    void Show(AmbientOldLight now)
+    /// The size of one zone, or the options of the light or a zone. Waits: something was chosen in it and is not set yet.
+    sealed record Section(StackPanel View, Func<bool> Waits);
+    readonly Dictionary<string, Section> sections = [];
+
+    /// done: the section that was set. What waits in another one stays there.
+    void Show(AmbientOldLight now, string done = null)
     {
         light = now;
+        var before = new Dictionary<string, Section>(sections);
+        sections.Clear();
         parts.Children.Clear();
-        foreach (var zone in light.Zones.Where(z => z.Resizable)) AddSize(zone);
-        AddOptions(AmbientOptions.Read(light.Schema, light.Configuration), null, "Driver");
-        foreach (var zone in light.Zones) AddOptions(AmbientOptions.Read(zone.Schema, zone.Configuration), zone, zone.Name);
+        void Add(string id, Section drawn)
+        {
+            if (id != done && before.TryGetValue(id, out var old) && old.Waits()) drawn = old;
+            sections[id] = drawn;
+            parts.Children.Add(drawn.View);
+        }
+        foreach (var zone in light.Zones.Where(z => z.Resizable)) Add($"size {zone.Index}", Size($"size {zone.Index}", zone));
+        if (light.Options(-1) is { } all) Add("options", Options("options", all, -1, "Driver"));
+        foreach (var zone in light.Zones)
+            if (light.Options(zone.Index) is { } own) Add($"options {zone.Index}", Options($"options {zone.Index}", own, zone.Index, zone.Name));
         if (parts.Children.Count == 0) parts.Children.Add(new TextBlock { Text = "Its driver has nothing to set.", TextWrapping = TextWrapping.Wrap });
     }
 
-    void AddSize(AmbientZone zone)
+    Section Size(string id, AmbientZone zone)
     {
         var count = new TextBox { Text = zone.Count.ToString(CultureInfo.CurrentCulture), Width = 62, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled(true);
         AutomationProperties.SetName(count, zone.Name + ": number of LEDs");
         int? Typed() => int.TryParse(count.Text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.CurrentCulture, out int n) ? n : null;
-        void Set() => _ = RunAsync(() => client.ResizeAsync(light, zone, Typed() ?? throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs.")));
+        void Set() => _ = RunAsync(id, () => client.ResizeAsync(light, zone, Typed() ?? throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs.")));
         count.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Set(); e.Handled = true; } };
         var set = Command("Set", zone.Name + ": set the number of LEDs", Set);
         set.Margin = new(6, 0, 0, 0);
         var field = AmbientSteps.Beside(count, zone.Name, by => count.Text = Math.Clamp((long)(Typed() ?? zone.Count) + by, zone.Least, zone.Most).ToString(CultureInfo.CurrentCulture));
         field.Children.Add(set);
-        parts.Children.Add(Row($"{zone.Name}: LEDs, {zone.Least} to {zone.Most}", field));
+        return new(new() { Children = { Row($"{zone.Name}: LEDs, {zone.Least} to {zone.Most}", field) } }, () => Typed() != zone.Count);
     }
 
-    void AddOptions(AmbientOptions options, AmbientZone zone, string called)
+    Section Options(string id, AmbientOptions options, int zone, string called)
     {
-        if (options == null) return;
-        parts.Children.Add(Heading(called));
-        if (!options.Known) { parts.Children.Add(new TextBlock { Text = AmbientOptions.Foreign, TextWrapping = TextWrapping.Wrap }); return; }
+        var view = new StackPanel { Children = { Heading(called) } };
+        if (!options.Known) { view.Children.Add(new TextBlock { Text = AmbientOptions.Foreign, TextWrapping = TextWrapping.Wrap }); return new(view, () => false); }
         Dictionary<AmbientOption, string> wrong = []; // what was typed and is no value of its kind
-        var shown = options.All.ToDictionary(o => o, o => options.Value(o)?.DeepClone()); // only what is different from it is set
+        var shown = options.All.ToDictionary(o => o, o => options.Value(o)?.DeepClone()); // the value each was chosen on; only what is different from it is set
+        AmbientOption[] Chosen() => [.. options.All.Where(o => !AmbientOptions.Same(shown[o], options.Value(o)))];
         string group = "";
         foreach (var option in options.All)
         {
-            if (option.Group != group) parts.Children.Add(Heading(group = option.Group));
+            if (option.Group != group) view.Children.Add(Heading(group = option.Group));
             var control = Control(options, option, wrong);
             AutomationProperties.SetName(control, option.Name);
             FrameworkElement whole = control;
@@ -121,14 +135,24 @@ internal sealed class AmbientDriverWindow : Window
                     field.Text = Math.Clamp(Math.Round(at + by * step, 6), option.Least, option.Most).ToString(CultureInfo.CurrentCulture);
                 });
             }
-            parts.Children.Add(Row(option.Name, whole));
+            view.Children.Add(Row(option.Name, whole));
         }
-        var apply = Command("Apply", called + ": apply", () => _ = RunAsync(() => wrong.Count > 0
-            ? throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.") : client.ChangeOptionsAsync(light, zone?.Index ?? -1, [.. options.All.Where(o => !AmbientOptions.Same(shown[o], options.Value(o)))], options)));
+        var apply = Command("Apply", called + ": apply", () => _ = RunAsync(id, async () =>
+        {
+            if (wrong.Count > 0) throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.");
+            try { await client.ChangeOptionsAsync(light, zone, [.. Chosen().Select(o => (o, shown[o]))], options); }
+            catch (AmbientChangedException changed)
+            {
+                // the next Apply means these as they are now, and only these: nothing was said of any other
+                foreach (var (key, value) in changed.Options) shown[options.All.First(o => o.Key == key)] = value;
+                throw;
+            }
+        }));
         apply.Tag = "on";
         apply.HorizontalAlignment = HorizontalAlignment.Left;
         apply.Margin = new(0, 6, 0, 4);
-        parts.Children.Add(apply);
+        view.Children.Add(apply);
+        return new(view, () => wrong.Count > 0 || Chosen().Length > 0);
     }
 
     static FrameworkElement Control(AmbientOptions options, AmbientOption option, Dictionary<AmbientOption, string> wrong)
@@ -168,7 +192,7 @@ internal sealed class AmbientDriverWindow : Window
     }
 
     /// The light is read again after a change: another size makes it another light for the program. What was refused stays to be corrected.
-    async Task RunAsync(Func<Task> change)
+    async Task RunAsync(string id, Func<Task> change)
     {
         if (busy) return;
         busy = true;
@@ -176,14 +200,14 @@ internal sealed class AmbientDriverWindow : Window
         try
         {
             await change();
-            if ((await client.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == light.Id) is { } now) Show(now);
+            if ((await client.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == light.Id) is { } now) Show(now, id);
             else why = "The light is not connected any more.";
         }
         catch (AmbientChangedException changed)
         {
-            // what was chosen stays, and the next Apply means the light as it is now
+            // what was chosen stays, and the next change means the light that is there now
             light = changed.Now;
-            why = changed.Message + " Apply it again if it is still meant.";
+            why = changed.Message + (changed.Again ? " Apply it again if it is still meant." : "");
         }
         catch (InvalidOperationException error) { why = error.Message; }
         finally { busy = false; }

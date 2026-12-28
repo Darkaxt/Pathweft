@@ -37,9 +37,17 @@ internal static class AutomationLights
             Answers, p => "Keep the PC awake: " + (p["do"] == Typed ? p["time"] : Lower(AwakeName(p["do"]))), false, (p, run, _) => SetAsync(run, "awake", p["do"] == Typed ? p["time"] : p["do"])),
 
         new("lights.set", "Lights", "Another light setting",
-            [new("name", "Setting", AutomationInput.Choice, Others), new("value", "Value", AutomationInput.Text)],
+            [new("name", "Setting", AutomationInput.Choice, Others), new("value", "Value", AutomationInput.Text) { Blank = TakesBlank }],
             Answers, p => $"{LabelOf(p["name"])}: {p["value"]}", false, (p, run, _) => SetAsync(run, p["name"], p["value"])),
     ];
+
+    /// A text of a light's driver can be empty. Of a light that is not there now it is not known.
+    static bool TakesBlank(AutomationPart part)
+    {
+        if (Known.FirstOrDefault(c => c.Name == part["name"]) is not { } control) return part["name"]?.StartsWith("option.", StringComparison.Ordinal) == true;
+        try { return control.Plan(part["value"] ?? "") != null; }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+    }
 
     static AutomationStepKind Listed(string id, string name, string control, string option) => new(id, "Lights", name,
         [new("name", option, AutomationInput.Choice, () => [.. ChoicesOf(control).Select(c => (c, c))])],

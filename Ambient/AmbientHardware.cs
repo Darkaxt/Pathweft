@@ -170,11 +170,13 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
     internal JsonObject Keepable => Own && Zone < 0 && Shown != null && Modes.FirstOrDefault(m => m.Whole("index", -1) == Active) is { } mode && Has(mode, ManualSave) && Number(mode) == Number(Shown) ? mode : null;
 }
 
-/// Something is not as it was when a change was chosen, so the change was not made. Now: the light as it is; Option: what is different.
-internal sealed class AmbientChangedException(string message, AmbientOldLight now, string option = null) : InvalidOperationException(message)
+/// Something is not as it was when a change was chosen, so the change was not made. Now: the light as it is; Options: those that are
+/// different, all of them, with the values they have; Again: the same change can be made on what is there now.
+internal sealed class AmbientChangedException(string message, AmbientOldLight now, (string Key, JsonNode Value)[] options = null, bool again = true) : InvalidOperationException(message)
 {
     internal AmbientOldLight Now => now;
-    internal string Option => option;
+    internal (string Key, JsonNode Value)[] Options => options ?? [];
+    internal bool Again => again;
 }
 
 /// The Devices tab's requests.

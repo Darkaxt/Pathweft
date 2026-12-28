@@ -144,11 +144,11 @@ internal static partial class AmbientControls
     static IEnumerable<LightEffectKind> ByName(LightEffectKind[] kinds) => kinds.Where(k => k.Leds == 0);
 
     /// As the page's dialog begins with an effect: the last choice of the same one, else a middle speed, full brightness, and random colours
-    /// where it has them. What the text says is changed in that.
+    /// where it has them, else a white one. What the text says is changed in that.
     internal static LightEffectChoice Choose(LightEffectKind[] kinds, LightEffectChoice now, string text)
     {
         var (kind, colours, options) = Read(kinds, text);
-        var start = now?.Type == kind.Id ? now : new(kind.Id, (kind.Steps + 1) / 2, kind.Directions?.FirstOrDefault().Id, [], kind.Random, false, kind.Brightness);
+        var start = now?.Type == kind.Id ? now : new(kind.Id, (kind.Steps + 1) / 2, kind.Directions?.FirstOrDefault().Id, kind.MostColours > 0 && !kind.Random ? ["FFFFFF"] : [], kind.Random, false, kind.Brightness);
         if (colours.Length > 0) start = start with { Colours = colours, Random = false };
         foreach (string option in options) start = With(kind, start, option, colours.Length > 0);
         if (start.Random || start.Colours.Length >= kind.LeastColours) return start;

@@ -229,7 +229,7 @@ internal sealed class LightEffectDialog : Window
             boostBox.IsChecked = now?.Boost == true;
             colours.Clear();
             if (now?.Colours is { Length: > 0 }) colours.AddRange(now.Colours.Take(Math.Max(8, kinds.Max(k => k.MostColours))));
-            else colours.Add("FFFFFF");
+            else if (now is not { Random: false } || now.Type != kind.Id || kind is not { MostColours: > 0, LeastColours: 0 }) colours.Add("FFFFFF"); // none was chosen there
             RefreshVisibility(now?.Direction);
             // 0 is a level only where the kind begins there; elsewhere it says that none was chosen
             if (now != null && (now.Brightness > 0 || kind is { Brightness: > 0, Dimmest: <= 0 } && kind.Id == now.Type)) levelSlider.Value = Math.Clamp(now.Brightness, levelSlider.Minimum, levelSlider.Maximum);

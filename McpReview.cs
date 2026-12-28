@@ -54,10 +54,18 @@ internal static class McpReview
         thread?.Join(TimeSpan.FromSeconds(10));
     }
 
+#if DEBUG
+    // The checks have an application and a UI thread already.
+    internal static bool HereForVerification;
+#endif
+
     // Runs a review on the UI thread; the token closes it unanswered after Wait or when the request is cancelled.
     // TimedOut tells an unanswered window from one the owner closed.
     internal static async Task<(T Result,bool TimedOut)> Show<T>(Func<CancellationToken,Task<T>> review,CancellationToken cancel)
     {
+#if DEBUG
+        if(HereForVerification)return(await review(cancel),false);
+#endif
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);limit.CancelAfter(Wait);
         var result=await Ui().InvokeAsync(()=>review(limit.Token)).Task.Unwrap();
         return(result,limit.IsCancellationRequested&&!cancel.IsCancellationRequested);

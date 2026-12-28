@@ -46,22 +46,20 @@ internal static class AmbientZoneRequests
     internal static AmbientOptions Options(this AmbientOldLight light, int zone)
         => zone < 0 ? AmbientOptions.Read(light.Schema, light.Configuration) : light.Zones.FirstOrDefault(z => z.Index == zone) is { } one ? AmbientOptions.Read(one.Schema, one.Configuration) : null;
 
-    /// AMB-62: sets only the chosen options, in what the light has by then. light: as it was when they were chosen; wanted: their new values;
-    /// zone: its number, or -1 for the light. One that was changed elsewhere meanwhile is said, and nothing is set.
-    internal static async Task ChangeOptionsAsync(this AmbientClient client, AmbientOldLight light, int zone, AmbientOption[] chosen, AmbientOptions wanted)
+    /// AMB-62: sets only the chosen options, in what the light has by then. Seen: the value it was chosen on; wanted: the new values;
+    /// zone: its number, or -1 for the light. All that were changed elsewhere meanwhile are said, and nothing is set.
+    internal static async Task ChangeOptionsAsync(this AmbientClient client, AmbientOldLight light, int zone, (AmbientOption Option, JsonNode Seen)[] chosen, AmbientOptions wanted)
     {
         if (light.Mapped) throw new InvalidOperationException(Mapped);
         if (wanted.Wrong() is { } why) throw new InvalidOperationException(why);
         var there = await client.ThereAsync(light).ConfigureAwait(false);
-        var (before, now) = (light.Options(zone), there.Options(zone));
-        AmbientOption In(AmbientOptions all, AmbientOption option) => all.All.FirstOrDefault(o => o.Key == option.Key && JsonNode.DeepEquals(o.Schema, option.Schema));
-        if (before is not { Known: true } || now is not { Known: true }) throw new AmbientChangedException("The options of the light were changed meanwhile. Nothing was changed.", there);
-        foreach (var option in chosen)
-        {
-            if (In(before, option) is not { } old || In(now, option) is not { } same || !AmbientOptions.Same(before.Value(old), now.Value(same)))
-                throw new AmbientChangedException($"{option.Name} was changed meanwhile. Nothing was changed.", there, option.Key);
-            now.Set(same, wanted.Value(option));
-        }
+        var now = there.Options(zone);
+        AmbientOption In(AmbientOption option) => now is { Known: true } ? now.All.FirstOrDefault(o => o.Key == option.Key && JsonNode.DeepEquals(o.Schema, option.Schema)) : null;
+        if (now is not { Known: true } || chosen.Any(c => In(c.Option) == null)) throw new AmbientChangedException("The light has other options now. Nothing was changed.", there, again: false);
+        var other = chosen.Where(c => !AmbientOptions.Same(c.Seen, now.Value(In(c.Option)))).Select(c => c.Option).ToArray();
+        if (other.Length > 0)
+            throw new AmbientChangedException($"{string.Join(", ", other.Select(o => o.Name))} {(other.Length == 1 ? "was" : "were")} changed meanwhile. Nothing was changed.", there, [.. other.Select(o => (o.Key, now.Value(In(o))?.DeepClone()))]);
+        foreach (var (option, _) in chosen) now.Set(In(option), wanted.Value(option));
         await client.ConfigureAsync(there, zone < 0 ? null : there.Zones.First(z => z.Index == zone), now).ConfigureAwait(false);
     }
 

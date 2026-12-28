@@ -49,7 +49,7 @@ internal static partial class McpTools
         if (tool == "get_lights") return LightsView(all);
         var arguments = new Arguments(value);
         var control = AmbientControls.Find(all, arguments.Text("name", max: 300) ?? throw new ArgumentException("Give name."));
-        string wanted = (arguments.Text("value", max: MostLightsValue) ?? throw new ArgumentException("Give value.")).Trim();
+        string wanted = arguments.Text("value", max: MostLightsValue) ?? throw new ArgumentException("Give value."); // as it is: a driver's text may begin or end with a space, or be empty
         var change = control.Plan(wanted);
         string row = LightsRow(control, wanted);
         // only of what is stored; and that a private value is the one asked about would tell it
@@ -66,7 +66,11 @@ internal static partial class McpTools
 
     internal static bool NothingToDo(AmbientControl c, string wanted) => c is { Settled: true, Private: false } && AmbientControls.Is(c, wanted);
     static string Told(AmbientControl c) => c.Private ? NotTold : c.Value;
-    static string LightsRow(AmbientControl c, string wanted) => Told(c) == AmbientControl.Nothing ? $"{c.Label}: {wanted}" : $"{c.Label}: {Told(c)} → {wanted}";
+    static string LightsRow(AmbientControl c, string wanted)
+    {
+        if (wanted != wanted.Trim() || wanted == "") wanted = $"\u201C{wanted}\u201D"; // to be seen
+        return Told(c) == AmbientControl.Nothing ? $"{c.Label}: {wanted}" : $"{c.Label}: {Told(c)} \u2192 {wanted}";
+    }
 
     internal static Task<DownloadChangeWindow.Outcome> AskLights(AmbientControl control, string wanted, Func<Task> change, CancellationToken cancel) =>
         DownloadChangeWindow.Ask("Change the lights — Pathweft", "Change the ambient lights?", [LightsRow(control, wanted)], async _ =>
