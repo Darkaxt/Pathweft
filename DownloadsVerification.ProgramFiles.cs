@@ -82,15 +82,18 @@ internal static partial class DownloadsVerification
                 $"PROG-15, PROG-23 only the chosen file of the torrent is fetched, and allowing the program gives it no right by itself: {string.Join(",", inside.Where(f => f.Selected).Select(f => f.Index))} {first.Say.ToJsonString()}");
 
             // --- "A repeated key": the session is gone, the service restarted ---
-            int rows = await Count(), asked = reviews;
+            // Only its own rows: finished ones of the parts before leave the list with a restart.
+            async Task<int> Own() => (await client.ListAllAsync())?.Count(i => i.Dir?.TrimEnd('\\').StartsWith(staging, StringComparison.OrdinalIgnoreCase) == true) ?? -1;
+            int rows = await Own(), asked = reviews;
             var again = await Ask(Take("t-1", session, (source, [2])));
             await client.StopAsync(); await client.StartAsync();
             var after = await Ask(Take("t-1", session, (source, [2])));
             var other = await Ask(Take("t-1", session, (source, [1])));
             var late = await Ask(Take("t-9", session, (source, [1])));
-            check(Of(again.Say, "repeated") == "true" && Id(again.Say) == Id(first.Say) && after.Exit == 0 && Id(after.Say) == Id(first.Say) && Numbers(after.Say) == "2" && Files(after.Say).All(f => (string)f["state"] is "waiting" or "downloading")
-                && Of(other.Say, "reason") == "key_used" && Of(late.Say, "reason") is "session_expired" or "declined" && reviews <= asked + 1 && await Count() == rows,
-                $"PROG-15 the same request is the same submission without its session and after a restart, another file under that key is refused, a new one needs a new list: {after.Say.ToJsonString()} {late.Say.ToJsonString()}");
+            int left = await Own();
+            check(rows == 1 && Of(again.Say, "repeated") == "true" && Id(again.Say) == Id(first.Say) && after.Exit == 0 && Id(after.Say) == Id(first.Say) && Numbers(after.Say) == "2" && Files(after.Say).All(f => (string)f["state"] is "waiting" or "downloading")
+                && Of(other.Say, "reason") == "key_used" && Of(late.Say, "reason") is "session_expired" or "declined" && reviews <= asked + 1 && left == rows,
+                $"PROG-15 the same request is the same submission without its session and after a restart, another file under that key is refused, a new one needs a new list: {rows} then {left}, {reviews - asked} reviews; {Of(again.Say, "repeated")}; {Of(other.Say, "reason")}; {after.Say.ToJsonString()} {late.Say.ToJsonString()}");
             bool still = gid != null && (await client.GetFilesAsync(gid)).Where(f => f.Selected).Select(f => f.Index).SequenceEqual([2]);
             check(still, "PROG-15 the choice holds after a restart");
 

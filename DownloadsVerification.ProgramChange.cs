@@ -133,6 +133,8 @@ internal static partial class DownloadsVerification
 
             // --- PROG-16: the folder of the settings ---
             Close();
+            // The queue of the parts above would hold the only place.
+            foreach (var i in await Mine()) await client.RemoveAndDeleteAsync(i.Gid, true);
             client.UpdateSettings(s => { s.Dir = elsewhere; s.Folders.Enabled = false; });
             await Task.Delay(2500); // the service takes changed settings within 2 s
             JsonObject Unplaced(string k) => new() { ["key"] = k, ["links"] = new JsonArray(web.At($"/programs/{k}.bin")), ["review"] = "never" };
