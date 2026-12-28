@@ -242,6 +242,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_download_that_fails_while_it_is_cancelled_goes() {
+        use crate::links::replacement::tests::{mock_rpc, test_links};
+        // It fails with the removal, or the engine refuses for another reason.
+        for fails in [true, false] {
+            let said: Arc<Mutex<Vec<String>>> = Arc::default();
+            let noted = Arc::clone(&said);
+            let (l, dir) = test_links(mock_rpc(move |method, params| {
+                let mut said = noted.lock().unwrap();
+                said.push(method.to_string());
+                let status = if fails && said.iter().any(|m| m == "aria2.remove") { "error" } else { "active" };
+                let row = json!({ "gid": "a", "status": status, "files": [] });
+                match method {
+                    "aria2.remove" => json!({ "jsonrpc": "2.0", "id": "pathweft", "error": { "code": 1, "message": "GID a not found" } }),
+                    "aria2.tellStatus" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": row }),
+                    "aria2.tellActive" if status == "active" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [row] }),
+                    "aria2.tellStopped" if status == "error" && params[1] == 0 => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [row] }),
+                    "aria2.removeDownloadResult" | "aria2.saveSession" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+                    _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] }),
+                }
+            }).await);
+            let sub = l.programs.with_file("a");
+            let v = l.program_change(&sub, "cancel", &[1]).await.unwrap();
+            assert_eq!((v["submission"]["files"][0]["state"] == "cancelled", v["errors"].as_array().map(Vec::len)), (fails, Some(usize::from(!fails))), "{v}");
+            assert_eq!(said.lock().unwrap().iter().any(|m| m == "aria2.removeDownloadResult"), fails);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
     async fn deleted_files_say_so() {
         use crate::links::replacement::tests::{mock_rpc, test_links};
         let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);

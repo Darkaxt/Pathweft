@@ -228,6 +228,12 @@ pub(crate) fn apply_file_mappings(
         return Ok(());
     }
 
+    // Pathweft: aria2 names a file of a multi-file torrent with the torrent's folder in front.
+    let folder = context
+        .get_attribute(crate::download::ContextAttributeType::BitTorrent)
+        .and_then(|attr| attr.downcast_ref::<crate::download::TorrentAttribute>())
+        .filter(|torrent| torrent.mode == crate::download::BtFileMode::Multi)
+        .map(|torrent| format!("{}/", torrent.name));
     let entries = context.get_file_entries_mut();
     if entries.len() == 1 && mappings.len() == 1 && mappings[0].original_name.is_empty() {
         apply_file_mapping(&mut entries[0], &mappings[0]);
@@ -239,9 +245,18 @@ pub(crate) fn apply_file_mappings(
     }
 
     for mapping in mappings {
-        let entry = entries
-            .iter_mut()
-            .find(|entry| entry.original_name() == mapping.original_name)
+        let inside = folder
+            .as_deref()
+            .and_then(|folder| mapping.original_name.strip_prefix(folder));
+        let position = inside
+            .and_then(|name| entries.iter().position(|entry| entry.original_name() == name))
+            .or_else(|| {
+                entries
+                    .iter()
+                    .position(|entry| entry.original_name() == mapping.original_name)
+            });
+        let entry = position
+            .and_then(|position| entries.get_mut(position))
             .ok_or_else(|| {
                 Aria2Error::Fatal(FatalError::Config(format!(
                     "No entry '{}' in torrent metadata",

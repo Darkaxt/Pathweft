@@ -170,6 +170,9 @@ internal static partial class DownloadsVerification
             string mayId = Id(may.Say);
             check(may.Exit == 0 && reviews == asked + 1 && Files(may.Say).Count == 1 && await WaitUntilAsync(async () => Files((await Status(mayId)).Say) is [{ } f] && (string)f["state"] is "waiting" or "downloading", TimeSpan.FromSeconds(20)),
                 "PROG-23 with the right to upload it is taken without a review, as one file: " + may.Say.ToJsonString());
+            // Its description came and names the file with the torrent's folder in front, as aria2 does.
+            JsonNode runs = null;
+            check(await WaitUntilAsync(async () => (string)(runs = Files((await Status(mayId)).Say).FirstOrDefault())?["state"] == "downloading", TimeSpan.FromSeconds(20)), "PROG-15 a file of a torrent in a link list starts: " + runs?.ToJsonString());
             var ended = await Ask(new { protocol = 1, request = "cancel", full = true, program = Who(), submission = mayId });
             check(ended.Exit == 0 && await WaitUntilAsync(async () => (await Status(mayId)).Say["submission"]?["state"]?.ToString() == "cancelled", TimeSpan.FromSeconds(20)), "PROG-07 cancel ends a torrent of a link list: " + ended.Say.ToJsonString());
         }

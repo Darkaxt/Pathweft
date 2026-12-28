@@ -740,7 +740,11 @@ impl Links {
         if self.rpc.tell_status(id).await?["status"] == "error" {
             return self.rpc.remove_download_result(id).await;
         }
-        self.engine_does("aria2.remove", id).await?;
+        if let Err(e) = self.engine_does("aria2.remove", id).await {
+            // It may have failed by itself in the meantime.
+            let failed = self.rpc.tell_status(id).await.is_ok_and(|s| s["status"] == "error");
+            return if failed { self.rpc.remove_download_result(id).await } else { Err(e) };
+        }
         // The engine takes a moment to stop it; the row goes once it has.
         for _ in 0..20 {
             if self.rpc.remove_download_result(id).await.is_ok() {

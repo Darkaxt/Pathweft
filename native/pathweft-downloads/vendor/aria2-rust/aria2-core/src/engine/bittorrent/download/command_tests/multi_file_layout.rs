@@ -253,16 +253,17 @@ fn test_external_dependency_context_survives_plain_group_construction() {
         Vec::new(),
         options.clone(),
     )));
+    // As aria2 has them: with the torrent's folder in front.
     let mappings = vec![
         BtFileMapping {
-            original_name: "dir1/file1.txt".to_string(),
+            original_name: "multitest/dir1/file1.txt".to_string(),
             path: output_dir.join("first.bin").to_string_lossy().into_owned(),
             uris: vec!["http://mirror.test/first.bin".to_string()],
             max_connection_per_server: 2,
             unique_protocol: true,
         },
         BtFileMapping {
-            original_name: "dir2/file2.dat".to_string(),
+            original_name: "multitest/dir2/file2.dat".to_string(),
             path: output_dir.join("second.bin").to_string_lossy().into_owned(),
             uris: vec!["http://mirror.test/second.bin".to_string()],
             max_connection_per_server: 3,
