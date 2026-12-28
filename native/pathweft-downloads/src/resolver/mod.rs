@@ -524,6 +524,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     let host = |i: Item| (Url::parse(&i.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default(), i);
     let mut queue: VecDeque<(String, Item)> = queue.into_iter().map(host).collect();
     let mut busy: HashMap<String, usize> = HashMap::new();
+    let mega = Arc::default();
     loop {
         while running.len() < AT_ONCE {
             let Some((at, item)) = queue.iter().position(|(h, _)| busy.get(h).is_none_or(|n| *n < AT_ONCE_PER_HOST)).and_then(|i| queue.remove(i)) else { break };
@@ -540,7 +541,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
             session.progress().total += 1;
             *busy.entry(at.clone()).or_default() += 1;
             let (crawl, asked) = (Arc::clone(&crawl), item.clone());
-            let id = running.spawn(async move { crawl.look(asked).await }).id();
+            let id = running.spawn(crate::mega::nodes::in_resolve(Arc::clone(&mega), async move { crawl.look(asked).await })).id();
             open.insert(id, (at, item));
         }
         if running.is_empty() {

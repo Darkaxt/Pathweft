@@ -114,3 +114,25 @@ async fn a_folder_without_changes_is_asked_once_more_and_no_further() {
     assert!(nodes::ask(&web, "FFFFffff").await.unwrap().newest);
     assert_eq!(asked(&web).len(), 2);
 }
+
+#[tokio::test]
+async fn four_children_in_one_fresh_or_zero_minute_look_ask_once() {
+    let body = json!({ "f": first() });
+    let web = then(says(body.clone()), body.to_string());
+    let lists = Arc::default();
+    let scope = Arc::new(nodes::Scope::default());
+    let (f1, f2, f3) = (a_folder(Some("file0001")), a_folder(Some("file0002")), a_folder(Some("file0003")));
+    // Three concurrent children plus a fourth after they finish share one snapshot within one resolve.
+    let (a, b, c) = tokio::join!(
+        nodes::in_resolve(Arc::clone(&scope), look(&lists, &web, &f1, Duration::ZERO)),
+        nodes::in_resolve(Arc::clone(&scope), look(&lists, &web, &f2, Duration::ZERO)),
+        nodes::in_resolve(Arc::clone(&scope), look(&lists, &web, &f3, Duration::ZERO)),
+    );
+    let d = nodes::in_resolve(Arc::clone(&scope), look(&lists, &web, &a_folder(Some("sub00000")), Duration::ZERO)).await;
+    assert_eq!((names(&a.unwrap()), names(&b.unwrap()), names(&c.unwrap()), names(&d.unwrap())), (vec!["one.txt"], vec!["two.txt"], vec!["three.txt"], vec!["two.txt", "three.txt"]));
+    assert_eq!(asked(&web).len(), 1);
+    // A separate fresh look starts a new scope and asks the site again.
+    let fresh = nodes::in_resolve(Arc::new(nodes::Scope::default()), look(&lists, &web, &a_folder(Some("file0001")), Duration::ZERO)).await.unwrap();
+    assert_eq!(names(&fresh), ["one.txt"]);
+    assert_eq!(asked(&web).len(), 2);
+}
