@@ -25,25 +25,15 @@ internal static partial class AmbientControls
         string[] profiles = state.Own ? state.EffectProfiles ?? [] : hardware?.Profiles ?? [];
         AmbientControl Each(string name, string label, Func<string, Task> what) => Of(name, label, null, [.. profiles.Select(p => (p, (Func<Task>)(() => what(p))))]);
         yield return Each("profile", "Profile of the lights' own effects", p => state.Own ? client.LoadProfileAsync(p) : client.ProfileAsync("load", p));
-        // the OpenRGB program makes a file of the name, and Windows does not tell such names apart by capital letters
-        var alike = state.Own ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         yield return new("save_profile", "Save what the lights show as a new profile", AmbientControl.Nothing, "a name no profile has yet; replace_profile takes one that is there", text =>
         {
             string name = text.Trim();
             if (AmbientDevicesTab.NameWrong(name, state.Own) is { } why) throw new ArgumentException($"save_profile: {why}.");
-            string there = $"There is a profile {name} already. To replace it, use replace_profile.";
-            if (profiles.Contains(name, alike)) throw new ArgumentException(there);
-            return () => SaveAsync(name, now => now?.Contains(name, alike) == true ? there : null, false);
+            if (profiles.Contains(name, AmbientHardwareRequests.Alike(state.Own))) throw new ArgumentException($"There is a profile {name} already. To replace it, use replace_profile.");
+            return () => client.SaveProfileAsync(name, false);
         });
-        yield return Each("replace_profile", "Replace a profile with what the lights show", p => SaveAsync(p, now => now?.Contains(p, StringComparer.Ordinal) == true ? null : $"The profile {p} is not there any more. Nothing was saved.", true));
+        yield return Each("replace_profile", "Replace a profile with what the lights show", p => client.SaveProfileAsync(p, true));
         if (state.Own) yield return Each("remove_profile", "Remove a profile", p => client.ProfileAsync("remove", p)); // the OpenRGB program removes none
-
-        async Task SaveAsync(string name, Func<string[], string> wrong, bool replace)
-        {
-            string[] now = state.Own ? (await NowAsync(client).ConfigureAwait(false)).EffectProfiles : (await client.HardwareAsync().ConfigureAwait(false))?.Profiles;
-            if (wrong(now) is { } why) throw new InvalidOperationException(why);
-            await client.ProfileAsync("save", name, state.Own ? replace : null).ConfigureAwait(false); // Pathweft's engine looks once more
-        }
     }
 
     // ---- levels in programs
@@ -191,29 +181,21 @@ internal static partial class AmbientControls
             };
             yield return new(name, $"{called}: {option.Name}", option.Kind == AmbientOptionKind.Switch ? now == "true" ? "on" : "off" : now == "" ? AmbientControl.Nothing : option.Hidden ? "hidden" : now, takes, text =>
             {
-                JsonNode value = option.Kind switch
-                {
-                    AmbientOptionKind.Choice => option.Choices.FirstOrDefault(c => AmbientOption.Say(c) == text.Trim()),
-                    AmbientOptionKind.Switch => text.Trim().ToLowerInvariant() switch { "on" => JsonValue.Create(true), "off" => JsonValue.Create(false), _ => null },
-                    AmbientOptionKind.List => throw new ArgumentException($"{name} can be read here, as in the lights' options. The maker's own program sets it."),
-                    _ => AmbientOptions.Typed(option, text),
-                };
+                if (option.Kind == AmbientOptionKind.List) throw new ArgumentException($"{name} can be read here, as in the lights' options. The maker's own program sets it.");
+                var value = Read(text);
                 var next = AmbientOptions.Read(schema, configuration);
                 next.Set(option, value ?? throw Not(name, takes));
                 if (next.Wrong() is { } why) throw new ArgumentException(why);
-                return async () =>
-                {
-                    // only this one is changed in what the light has by then
-                    const string other = "The options of the light were changed meanwhile. Nothing was changed.";
-                    var there = await ThereAsync(client, light).ConfigureAwait(false);
-                    var part = zone == null ? null : there.Zones.FirstOrDefault(z => z.Index == zone.Index) ?? throw new InvalidOperationException(other);
-                    var fresh = zone == null ? AmbientOptions.Read(there.Schema, there.Configuration) : AmbientOptions.Read(part.Schema, part.Configuration);
-                    if (fresh is not { Known: true } || fresh.All.FirstOrDefault(o => o.Key == option.Key) is not { } same || !JsonNode.DeepEquals(same.Schema, option.Schema) || !JsonNode.DeepEquals(fresh.Value(same), options.Value(option)))
-                        throw new InvalidOperationException(other);
-                    fresh.Set(same, value);
-                    await client.ConfigureAsync(there, part, fresh).ConfigureAwait(false);
-                };
-            }) { Settled = !option.Hidden && option.Kind != AmbientOptionKind.List };
+                return () => client.ChangeOptionsAsync(light, zone?.Index ?? -1, [option], next);
+            }) { Settled = !option.Hidden && option.Kind != AmbientOptionKind.List, Same = text => Read(text) is { } value && AmbientOptions.Same(value, options.Value(option)) };
+
+            // what a text sets, or null
+            JsonNode Read(string text) => option.Kind switch
+            {
+                AmbientOptionKind.Choice => option.Choices.FirstOrDefault(c => AmbientOption.Say(c) == text) ?? option.Choices.FirstOrDefault(c => AmbientOption.Say(c) == text.Trim()),
+                AmbientOptionKind.Switch => text.Trim().ToLowerInvariant() switch { "on" => JsonValue.Create(true), "off" => JsonValue.Create(false), _ => null },
+                _ => AmbientOptions.Typed(option, text),
+            };
         }
     }
 

@@ -113,7 +113,7 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
         if (palette || random || !Has(mode, PerLed))
             yield return kind with
             {
-                Colours = !palette || most <= 0 ? LightColours.None : most == 1 ? LightColours.One : least >= most ? LightColours.Exactly : LightColours.Several,
+                Colours = !palette || most <= 0 ? LightColours.None : most == 1 && least > 0 ? LightColours.One : least >= most ? LightColours.Exactly : LightColours.Several,
                 Count = palette ? (int)Math.Clamp(most, 0, ushort.MaxValue) : 0, Least = (int)Math.Clamp(least, 0, ushort.MaxValue), // more cannot be sent
                 Random = palette && random,
             };
@@ -170,6 +170,13 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
     internal JsonObject Keepable => Own && Zone < 0 && Shown != null && Modes.FirstOrDefault(m => m.Whole("index", -1) == Active) is { } mode && Has(mode, ManualSave) && Number(mode) == Number(Shown) ? mode : null;
 }
 
+/// Something is not as it was when a change was chosen, so the change was not made. Now: the light as it is; Option: what is different.
+internal sealed class AmbientChangedException(string message, AmbientOldLight now, string option = null) : InvalidOperationException(message)
+{
+    internal AmbientOldLight Now => now;
+    internal string Option => option;
+}
+
 /// The Devices tab's requests.
 internal static class AmbientHardwareRequests
 {
@@ -179,6 +186,28 @@ internal static class AmbientHardwareRequests
 
     /// Looks for the lights again, with either program.
     internal static Task RescanAsync(this AmbientClient client) => SendAsync(client, new() { ["command"] = "hardware", ["action"] = "rescan" });
+
+    /// AMB-62: the same light as it is now; another one in its place is refused.
+    internal static async Task<AmbientOldLight> ThereAsync(this AmbientClient client, AmbientOldLight light)
+    {
+        var all = await client.HardwareAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);
+        var there = all.Lights.Concat(all.Others).FirstOrDefault(l => l.Id == light.Id) ?? throw new InvalidOperationException("The light is not there any more. Nothing was changed.");
+        return there.Identity == light.Identity ? there : throw new AmbientChangedException("Another light is there now than the one this was chosen for. Nothing was changed.", there);
+    }
+
+    /// The OpenRGB program makes a file of a profile's name, and Windows does not tell such names apart by capital letters.
+    internal static StringComparer Alike(bool own) => own ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    /// AMB-62: saves what the lights show. replace: in place of the profile that was there when this was chosen, else as a new one. Where that
+    /// is not so any more it is said, and nothing is saved.
+    internal static async Task SaveProfileAsync(this AmbientClient client, string name, bool replace)
+    {
+        var state = await client.StateAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);
+        string[] now = state.Own ? state.EffectProfiles : (await client.HardwareAsync().ConfigureAwait(false))?.Profiles;
+        if ((now?.Contains(name, replace ? StringComparer.Ordinal : Alike(state.Own)) == true) != replace)
+            throw new InvalidOperationException(replace ? $"The profile {name} is not there any more. Nothing was saved." : $"There is a profile {name} already. Nothing was saved.");
+        await client.ProfileAsync("save", name, state.Own ? replace : null).ConfigureAwait(false); // Pathweft's engine looks once more
+    }
 
     /// what: save, load or remove; the OpenRGB program has no remove.
     /// replace, for Pathweft's engine: a save only takes a profile that is there (true) or a new name (false).

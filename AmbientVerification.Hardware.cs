@@ -35,7 +35,7 @@ public partial class MainWindow
             && await AmbientError(() => client.ResizeAsync(hardware.Lights[0], native.Zones[1], 5)) is { } bound && bound.Contains("light map") && fake.Take().Length == 0, "AMB-59 a size outside the zone's range, a fixed zone and a light of the light map are refused before anything is sent");
         await client.ResizeAsync(native, native.Zones[1], 60);
         check(fake.Take() is ["""{"command":"hardware","action":"resize","device":"native-1","identity":"identity of native-1","zone":1,"count":60}"""] && (await Native()).Zones[1].Count == 60
-            && await AmbientError(() => client.ResizeAsync(native, native.Zones[1], 50)) is { } changed && changed.Contains("identity"), "AMB-59 a zone is sized, and a light read before that is another one");
+            && await AmbientError(() => client.ResizeAsync(native, native.Zones[1], 50)) is { } changed && changed.StartsWith("Another light is there now") && fake.Take().Length == 0, "AMB-59 a zone is sized, and a light read before that is another one");
 
         // driver options
         native = await Native();

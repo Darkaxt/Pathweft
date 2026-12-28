@@ -83,6 +83,31 @@ public partial class MainWindow
         bool sized = fake.Take() is [var size] && size.Contains("\"count\":60") && Field<TextBox>("Strip: number of LEDs").Text == "60";
         await Press("Driver: apply");
         check(sized && window.SaidForVerification == null && fake.Take().Length == 1, "AMB-59 after another size the light is read again, so the next change is meant for it");
+
+        // AMB-62: somebody else changes the options while the window is open
+        JsonNode Light() => ((JsonArray)fake.Hardware["devices"])[3];
+        JsonNode Strip() => ((JsonArray)Light()["zones"])[1];
+        fake.Change(_ => (Strip()["schema"], Strip()["configuration"]) = (JsonNode.Parse("""{"type":"object","properties":{"fade":{"title":"Fade","type":"integer"},"depth":{"title":"Depth","type":"integer"}}}"""), JsonNode.Parse("""{"fade":1,"depth":2}""")));
+        await Press("Driver: apply"); // reads it again
+        JsonNode Sent() => fake.Take() is [.., var last] ? JsonNode.Parse(last).At("configuration") : null;
+        Field<ComboBox>("Order of the colours").SelectedIndex = 0;
+        fake.Change(_ => Light()["configuration"]["gain"] = 1.1);
+        fake.Take(); await Press("Driver: apply");
+        var both = Sent();
+        Field<TextBox>("Fade").Text = "5";
+        fake.Change(_ => Strip()["configuration"]["depth"] = 9);
+        await Press("Strip: apply");
+        var part = Sent();
+        check(window.SaidForVerification == null && both.Text("order") == "RGB" && both.Number("gain") == 1.1 && Field<TextBox>("gain") is { Text: var gain } && gain == 1.1.ToString() && part.Whole("fade", 0) == 5 && part.Whole("depth", 0) == 9 && Strip()["configuration"].Whole("fade", 0) == 5,
+            $"AMB-62 only what was changed in the window is set, for a light and a zone: {both?.ToJsonString()} {part?.ToJsonString()}");
+        Field<TextBox>("Tries").Text = "7";
+        fake.Change(_ => { Light()["configuration"]["tries"] = 2; Light()["configuration"]["loud"] = false; });
+        await Press("Driver: apply");
+        string clash = window.SaidForVerification;
+        bool held = fake.Take().Length == 0 && Field<TextBox>("Tries").Text == "7";
+        await Press("Driver: apply");
+        var again = Sent();
+        check(held && clash?.StartsWith("Tries was changed meanwhile") == true && window.SaidForVerification == null && again.Whole("tries", 0) == 7 && !again.Yes("loud", true), $"AMB-62 the same option changed elsewhere is said and stays to be tried again: {clash} {again?.ToJsonString()}");
         window.Close();
     }
 

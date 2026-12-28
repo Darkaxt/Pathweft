@@ -19,6 +19,8 @@ internal sealed partial class FakeLightProgram
     internal string EffectError;
     /// Each light was open once, so its effects are known.
     internal bool KnowsEffects = true;
+    /// What one of its effects is called.
+    internal string WaveName = "Slow wave";
     /// How many looks a light is still held after it was told to let go.
     internal int Lingers;
     readonly Dictionary<string, int> lingering = [];
@@ -132,9 +134,9 @@ internal sealed partial class FakeLightProgram
         return good(new JsonObject { ["id"] = id });
     }
 
-    static JsonArray Kinds(JsonNode light) => new JsonArray(
+    JsonArray Kinds(JsonNode light) => new JsonArray(
         new JsonObject { ["id"] = "stored", ["name"] = "As stored in the light", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 0, ["colours"] = 0, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray() },
-        new JsonObject { ["id"] = "slow_wave", ["name"] = "Slow wave", ["speed"] = true, ["speeds"] = 3, ["brightness"] = 3, ["colours"] = 2, ["random"] = true, ["leds"] = 0, ["directions"] = new JsonArray("left", "out") },
+        new JsonObject { ["id"] = "slow_wave", ["name"] = WaveName, ["speed"] = true, ["speeds"] = 3, ["brightness"] = 3, ["colours"] = 2, ["random"] = true, ["leds"] = 0, ["directions"] = new JsonArray("left", "out") },
         new JsonObject { ["id"] = "pulse", ["name"] = "Pulse", ["speed"] = true, ["speeds"] = 10, ["brightness"] = 100, ["colours"] = 3, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray("horizontal", "vertical", "up_left") },
         new JsonObject { ["id"] = "leds", ["name"] = "A colour for each LED", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 100, ["colours"] = 0, ["random"] = false, ["leds"] = light.Whole("leds", 0), ["directions"] = new JsonArray() });
 

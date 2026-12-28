@@ -278,15 +278,21 @@ internal sealed partial class AmbientDevicesTab : DockPanel
     /// AMB-62: what was refused is said, and what was chosen stays to be tried again.
     async Task PickAsync(string title, Func<Task<LightEffectPart[]>> read, Func<int, LightEffectChoice, Task> apply)
     {
-        string said = null;
+        string said = null, called = null;
         (int Part, LightEffectChoice Choice)? tried = null;
         while (true)
         {
             var parts = await read();
-            if (tried is { } last && last.Part < parts.Length) parts[last.Part] = parts[last.Part] with { Now = last.Choice };
+            if (tried is { } last && last.Part < parts.Length)
+            {
+                // the same effect, also where it has another number now
+                var kinds = parts[last.Part].Kinds;
+                var same = kinds.FirstOrDefault(k => k.Id == last.Choice.Type && k.Name == called) ?? kinds.FirstOrDefault(k => k.Name == called) ?? kinds.FirstOrDefault(k => k.Id == last.Choice.Type);
+                parts[last.Part] = parts[last.Part] with { Now = last.Choice with { Type = same?.Id ?? last.Choice.Type } };
+            }
             if (Pick(title, parts, tried?.Part ?? 0, said) is not { } picked) { if (said != null) throw new InvalidOperationException(said); return; }
             try { await apply(picked.Part, picked.Choice); return; }
-            catch (InvalidOperationException error) { (said, tried) = (error.Message, picked); }
+            catch (InvalidOperationException error) { (said, tried, called) = (error.Message, picked, parts[picked.Part].Kinds.FirstOrDefault(k => k.Id == picked.Choice.Type)?.Name); }
         }
     }
 
@@ -349,7 +355,7 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         }, look: true);
         foreach (string name in known) menu.Items.Add(Item(name, () => Send("load", name)));
         if (known.Length > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(Item("Save as\u2026", () => { if (AskName(known) is { } name) Send("save", name); }));
+        menu.Items.Add(Item("Save as\u2026", () => { if (AskName(known) is { } save) _ = RunAsync(c => c.SaveProfileAsync(save.Name, save.Replace), look: true); }));
         if (known.Length > 0 && state is { Own: true }) // the OpenRGB program does not remove any
         {
             var remove = Item("Remove", null);
@@ -359,10 +365,12 @@ internal sealed partial class AmbientDevicesTab : DockPanel
         return menu;
     }
 
-    string AskName(string[] known)
+    /// Replace: there is one of that name, and it was said that it may go.
+    (string Name, bool Replace)? AskName(string[] known)
     {
+        string Known(string name) => known.FirstOrDefault(k => k == name) ?? known.FirstOrDefault(k => AmbientHardwareRequests.Alike(state is { Own: true }).Equals(k, name));
 #if DEBUG
-        if (NameForVerification != null) return NameForVerification();
+        if (NameForVerification != null) return Known(NameForVerification()) is { } one ? (one, true) : (NameForVerification(), false);
 #endif
         var owner = Window.GetWindow(this);
         string name = "", why = null;
@@ -372,7 +380,8 @@ internal sealed partial class AmbientDevicesTab : DockPanel
             name = typed.Trim();
             if ((why = NameWrong(name, state is { Own: true })) == null) break;
         }
-        return known.Contains(name) && PromptDialog.Choose(owner, $"Replace the profile {name}?", null, "Replace", "Cancel") != 0 ? null : name;
+        if (Known(name) is not { } there) return (name, false);
+        return PromptDialog.Choose(owner, $"Replace the profile {there}?", null, "Replace", "Cancel") == 0 ? (there, true) : null;
     }
 
     /// The OpenRGB program makes a file of that name.

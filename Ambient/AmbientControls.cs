@@ -21,6 +21,8 @@ internal sealed record AmbientControl(string Name, string Label, string Value, s
     internal bool Settled { get; init; }
     /// A value it takes as it will be read back.
     internal Func<string, string> Reads { get; init; }
+    /// Whether the value is what a text sets, where every sign of it counts.
+    internal Func<string, bool> Same { get; init; }
     /// The light program this was read from.
     internal AmbientEndpoint At { get; init; }
 
@@ -74,6 +76,7 @@ internal static partial class AmbientControls
     {
         static string Bare(string text) => text.Replace(" ", "").TrimEnd('%');
         static double? Number(string text) => double.TryParse(Bare(text), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double n) ? n : null;
+        if (c.Same != null) return c.Same(wanted);
         wanted = c.Reads?.Invoke(wanted) ?? wanted;
         return string.Equals(Bare(c.Value), Bare(wanted), StringComparison.OrdinalIgnoreCase) || Number(c.Value) is { } a && a == Number(wanted);
     }

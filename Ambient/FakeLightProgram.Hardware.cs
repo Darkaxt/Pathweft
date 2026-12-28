@@ -92,7 +92,7 @@ internal sealed partial class FakeLightProgram
         switch (request.Text("action"))
         {
             case "rescan": (Hardware["detecting"], Hardware["detection_percent"]) = (true, 40); return good(null);
-            case "profile_save": profiles.Add((JsonNode)request.Text("name")); return good(null);
+            case "profile_save": if (profiles.All(p => (string)p != request.Text("name"))) profiles.Add((JsonNode)request.Text("name")); return good(null);
             case "profile_load": return profiles.Any(p => (string)p == request.Text("name")) ? good(null) : bad("Native profile no longer exists");
         }
         if (((JsonArray)Hardware["devices"]).FirstOrDefault(d => d.Text("id") == request.Text("device")) is not JsonObject device) return bad("Device is offline or discovery is in progress");
@@ -111,7 +111,12 @@ internal sealed partial class FakeLightProgram
                 return good(device);
             case "resize" or "configuration":
                 if (device.Yes("mapped")) return bad(request.Text("action") == "resize" ? "This hardware geometry is bound to a saved ambience map; edit its sampling areas in Topology" : "Mapped hardware configuration is fixed; sampling remains editable in Topology");
-                if (request.Text("action") == "configuration") { device["configuration"] = request["configuration"].DeepClone(); return good(device); }
+                if (request.Text("action") == "configuration")
+                {
+                    var of = request.At("zone") == null ? device : (JsonObject)((JsonArray)device["zones"]).First(z => z.Whole("index", -1) == request.Whole("zone", -2));
+                    of["configuration"] = request["configuration"].DeepClone();
+                    return good(device);
+                }
                 var zone = (device["zones"] as JsonArray).FirstOrDefault(z => z.Whole("index", -1) == request.Whole("zone", -2));
                 if (zone == null || (zone.Whole("flags", 0) & SizeByHand) == 0) return bad("Hardware zone is not resizable");
                 if (request.Whole("count", -1) < zone.Whole("min", 0) || request.Whole("count", -1) > zone.Whole("max", 0)) return bad("Invalid native zone size");

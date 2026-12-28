@@ -13,7 +13,7 @@ internal static partial class AmbientControls
     static IEnumerable<AmbientControl> OldEffects(AmbientClient client, AmbientOldLight light, string name, string called)
     {
         IEnumerable<AmbientControl> Each(AmbientOldLight of, string id, string alias, string called) =>
-            [OldEffect(client, of, "effect." + id, called) with { Alias = "effect." + alias }, .. Colours("effect_colours." + id, "effect_colours." + alias, called, of.Now, choose => ShowAsync(client, of, choose))];
+            [OldEffect(client, of, "effect." + id, called) with { Alias = "effect." + alias }, .. Colours("effect_colours." + id, "effect_colours." + alias, called, of.Now, of.Kinds, choose => ShowAsync(client, of, choose))];
         if (light.Kinds.Length > 0) foreach (var one in Each(light, light.Id, name, called)) yield return one;
         foreach (var zone in light.ZonesWithEffects)
             foreach (var one in Each(light.Part(zone), $"{light.Id}.{zone.Index}", $"{name}.{zone.Name}", $"{called}, {zone.Name}")) yield return one;
@@ -38,12 +38,13 @@ internal static partial class AmbientControls
     }
 
     /// As it is written to choose the same again.
-    static string Say(string name, LightEffectChoice now, bool colours, bool level)
+    static string Say(string name, LightEffectKind kind, LightEffectChoice now, bool colours, bool level)
     {
         var text = new StringBuilder(name);
         if (now.Random) text.Append("; random");
         else if (colours && now.Colours.Length > MostSaid) text.Append($"; {now.Colours.Length} colours");
         else if (colours && now.Colours.Length > 0) text.Append(": ").AppendJoin(", ", now.Colours);
+        else if (kind is { MostColours: > 0, LeastColours: 0 }) text.Append("; 0 colours");
         if (now.Speed > 0) text.Append($"; speed {now.Speed}");
         if (level) text.Append($"; brightness {now.Brightness}");
         if (now.Direction != null) text.Append("; direction " + now.Direction);
@@ -54,9 +55,10 @@ internal static partial class AmbientControls
     static LightEffectChoice OwnNow(AmbientState state, AmbientDevice device) => state.Follows(device.Id) ? null : AmbientEffects.Choice(device.Effect);
 
     /// More colours than one value holds: 200 of them under each name.
-    static IEnumerable<AmbientControl> Colours(string name, string alias, string called, LightEffectChoice now, Func<Func<LightEffectKind[], LightEffectChoice, LightEffectChoice>, Task> show)
+    static IEnumerable<AmbientControl> Colours(string name, string alias, string called, LightEffectChoice now, LightEffectKind[] kinds, Func<Func<LightEffectKind[], LightEffectChoice, LightEffectChoice>, Task> show)
     {
         if (now is not { Random: false, Colours.Length: > MostSaid }) yield break;
+        var meant = kinds?.FirstOrDefault(k => k.Id == now.Type);
         for (int from = 0; from < now.Colours.Length; from += MostSaid)
         {
             int first = from, count = Math.Min(MostSaid, now.Colours.Length - first);
@@ -65,7 +67,7 @@ internal static partial class AmbientControls
             {
                 var next = Colours(text);
                 if (next.Length != count) throw new ArgumentException($"{one} takes: {takes}");
-                return () => show((_, there) => there is { Random: false } && there.Type == now.Type && there.Colours.Length == now.Colours.Length
+                return () => show((has, there) => Still(has, meant) != null && there is { Random: false } && there.Type == now.Type && there.Colours.Length == now.Colours.Length
                     ? there with { Colours = [.. there.Colours[..first], .. next, .. there.Colours[(first + count)..]] }
                     : throw new InvalidOperationException("The light has another effect now, or another number of colours. Nothing was changed."));
             }) { Settled = true, Alias = alias + part, Reads = text => string.Join(", ", text.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Select(c => c.TrimStart('#'))) };
@@ -76,19 +78,30 @@ internal static partial class AmbientControls
     {
         if (AmbientEffects.Choice(effect) is not { } now) return AmbientControl.Nothing;
         var kind = kinds?.FirstOrDefault(k => k.Id == now.Type);
-        return Say(kind?.Name ?? now.Type, now with { Random = kind == null ? effect.Yes("random") : kind.Random && now.Colours.Length == 0 }, true, now.Brightness > 0);
+        return Say(kind?.Name ?? now.Type, kind, now with { Random = kind == null ? effect.Yes("random") : kind.Random && now.Colours.Length == 0 }, true, now.Brightness > 0);
     }
 
     static IEnumerable<AmbientControl> OwnEffects(AmbientClient client, AmbientState state, AmbientDevice device, string name, string called)
-        => [OwnEffect(client, state, device, called) with { Alias = "effect." + name }, .. Colours("effect_colours." + device.Id, "effect_colours." + name, called, OwnNow(state, device), choose => ShowAsync(client, device, choose))];
+        => [OwnEffect(client, state, device, called) with { Alias = "effect." + name }, .. Colours("effect_colours." + device.Id, "effect_colours." + name, called, OwnNow(state, device), device.Kinds, choose => ShowAsync(client, device, choose))];
 
     static AmbientControl OwnEffect(AmbientClient client, AmbientState state, AmbientDevice device, string called) => new("effect." + device.Id, called + ": effect of its own",
         state.Follows(device.Id) ? AmbientControl.Nothing : SayOwn(device.Effect, device.Kinds), EffectTakes + (device.Kinds is { Length: > 0 } can ? It(can) : ""), text =>
         {
             NotEmpty("effect." + device.Id, text);
-            if (device.Kinds is { Length: > 0 } has) Choose(has, null, text); // what it cannot show is said before anything is asked
-            return () => ShowAsync(client, device, (kinds, now) => Choose(kinds, now, text));
+            var meant = device.Kinds is { Length: > 0 } has ? Meant(has, null, text) : null; // what it cannot show is said before anything is asked
+            return () => ShowAsync(client, device, (kinds, now) => Choose(Still(kinds, meant), now, text));
         });
+
+    /// The effect a text means.
+    static LightEffectKind Meant(LightEffectKind[] kinds, LightEffectChoice now, string text)
+    {
+        string id = Choose(kinds, now, text).Type;
+        return kinds.First(k => k.Id == id);
+    }
+
+    /// AMB-62: only the effect that was meant, by its number and its name, from those the light has by then. meant: null where they were not known.
+    static LightEffectKind[] Still(LightEffectKind[] kinds, LightEffectKind meant)
+        => meant == null ? kinds : kinds.FirstOrDefault(k => k.Id == meant.Id && k.Name == meant.Name) is { } same ? [same] : throw new InvalidOperationException("The light's effects have changed. Nothing was changed.");
 
     /// choose: from what the light can show and has been given by then.
     static async Task ShowAsync(AmbientClient client, AmbientDevice device, Func<LightEffectKind[], LightEffectChoice, LightEffectChoice> choose)
@@ -108,29 +121,21 @@ internal static partial class AmbientControls
         if (after.Busy && !dark) throw new InvalidOperationException("The light has not taken the effect yet.");
     }
 
-    /// The same light as it is now; another one in its place is refused.
-    static async Task<AmbientOldLight> ThereAsync(AmbientClient client, AmbientOldLight light)
-    {
-        var all = await client.HardwareAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);
-        var there = all.Lights.Concat(all.Others).FirstOrDefault(l => l.Id == light.Id) ?? throw new InvalidOperationException("The light is not there any more. Nothing was changed.");
-        return there.Identity == light.Identity ? there : throw new InvalidOperationException("Another light is there now than the one this was chosen for. Nothing was changed.");
-    }
-
     static async Task ShowAsync(AmbientClient client, AmbientOldLight light, Func<LightEffectKind[], LightEffectChoice, LightEffectChoice> choose)
     {
-        var there = await ThereAsync(client, light).ConfigureAwait(false);
+        var there = await client.ThereAsync(light).ConfigureAwait(false);
         if (light.Zone >= 0) there = there.Part(there.ZonesWithEffects.FirstOrDefault(z => z.Index == light.Zone) ?? throw new InvalidOperationException("The light does not have this zone any more. Nothing was changed."));
         await client.ShowOldAsync(there, choose(there.Kinds, there.Now)).ConfigureAwait(false);
     }
 
     static string SayOld(AmbientOldLight light)
-        => light.Now is { } now && light.Kinds.FirstOrDefault(k => k.Id == now.Type) is { } kind ? Say(kind.Name, now, kind.MostColours > 0, kind.Brightness > 0) : light.ShownName ?? AmbientControl.Nothing;
+        => light.Now is { } now && light.Kinds.FirstOrDefault(k => k.Id == now.Type) is { } kind ? Say(kind.Name, kind, now, kind.MostColours > 0, kind.Brightness > 0) : light.ShownName ?? AmbientControl.Nothing;
 
     static AmbientControl OldEffect(AmbientClient client, AmbientOldLight light, string name, string called) => new(name, called + ": effect of its own", SayOld(light), EffectTakes + It(light.Kinds), text =>
     {
         NotEmpty(name, text);
-        Choose(light.Kinds, light.Now, text);
-        return () => ShowAsync(client, light, (kinds, now) => Choose(kinds, now, text));
+        var meant = Meant(light.Kinds, light.Now, text);
+        return () => ShowAsync(client, light, (kinds, now) => Choose(Still(kinds, meant), now, text));
     });
 
     static void NotEmpty(string name, string text) { if (text.Trim().Length == 0) throw new ArgumentException($"{name} takes: {EffectTakes}"); }
@@ -192,7 +197,7 @@ internal static partial class AmbientControls
             case "brightness" when kind.Brightness > 0 && Amount(value, Math.Max(0, kind.Dimmest), kind.Brightness, true) is { } level: return choice with { Brightness = (int)level };
             case "direction" when kind.Directions?.FirstOrDefault(d => d.Id.Equals(value, StringComparison.OrdinalIgnoreCase) || d.Name.Equals(value, StringComparison.OrdinalIgnoreCase)).Id is { } way: return choice with { Direction = way };
             // as many as the dialog makes them: the list ends earlier, or its last one is repeated
-            case { } many when value.Equals("colours", StringComparison.OrdinalIgnoreCase) && kind.MostColours > 0 && Amount(many, Math.Max(1, kind.LeastColours), kind.MostColours, true) is { } count:
+            case { } many when value.Equals("colours", StringComparison.OrdinalIgnoreCase) && kind.MostColours > 0 && Amount(many, kind.LeastColours, kind.MostColours, true) is { } count:
                 return choice with { Random = false, Colours = [.. choice.Colours.Take((int)count), .. Enumerable.Repeat(choice.Colours.LastOrDefault() ?? "FFFFFF", Math.Max(0, (int)count - choice.Colours.Length))] };
             case "random" when coloured && kind.Random: throw new ArgumentException("Give colours or random, not both.");
             default: throw new ArgumentException($"\u201C{option.Trim()}\u201D is nothing this effect takes: {Describe(kind)}");

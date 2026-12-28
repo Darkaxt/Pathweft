@@ -103,27 +103,28 @@ internal sealed class AmbientDriverWindow : Window
         parts.Children.Add(Heading(called));
         if (!options.Known) { parts.Children.Add(new TextBlock { Text = AmbientOptions.Foreign, TextWrapping = TextWrapping.Wrap }); return; }
         Dictionary<AmbientOption, string> wrong = []; // what was typed and is no value of its kind
+        var shown = options.All.ToDictionary(o => o, o => options.Value(o)?.DeepClone()); // only what is different from it is set
         string group = "";
         foreach (var option in options.All)
         {
             if (option.Group != group) parts.Children.Add(Heading(group = option.Group));
             var control = Control(options, option, wrong);
             AutomationProperties.SetName(control, option.Name);
-            FrameworkElement shown = control;
+            FrameworkElement whole = control;
             if (option.Kind is AmbientOptionKind.Whole or AmbientOptionKind.Number)
             {
                 var field = (TextBox)control;
                 double step = option.Kind == AmbientOptionKind.Whole ? 1 : 0.1;
-                shown = AmbientSteps.Beside(field, option.Name, by =>
+                whole = AmbientSteps.Beside(field, option.Name, by =>
                 {
                     double at = AmbientOptions.Typed(option, field.Text) is { } n ? double.Parse(n.ToJsonString(), CultureInfo.InvariantCulture) : option.Least > int.MinValue ? option.Least : 0;
                     field.Text = Math.Clamp(Math.Round(at + by * step, 6), option.Least, option.Most).ToString(CultureInfo.CurrentCulture);
                 });
             }
-            parts.Children.Add(Row(option.Name, shown));
+            parts.Children.Add(Row(option.Name, whole));
         }
         var apply = Command("Apply", called + ": apply", () => _ = RunAsync(() => wrong.Count > 0
-            ? throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.") : client.ConfigureAsync(light, zone, options)));
+            ? throw new InvalidOperationException($"{wrong.First().Key.Name}: \u201C{wrong.First().Value}\u201D is not a number.") : client.ChangeOptionsAsync(light, zone?.Index ?? -1, [.. options.All.Where(o => !AmbientOptions.Same(shown[o], options.Value(o)))], options)));
         apply.Tag = "on";
         apply.HorizontalAlignment = HorizontalAlignment.Left;
         apply.Margin = new(0, 6, 0, 4);
@@ -177,6 +178,12 @@ internal sealed class AmbientDriverWindow : Window
             await change();
             if ((await client.HardwareAsync())?.Others.FirstOrDefault(l => l.Id == light.Id) is { } now) Show(now);
             else why = "The light is not connected any more.";
+        }
+        catch (AmbientChangedException changed)
+        {
+            // what was chosen stays, and the next Apply means the light as it is now
+            light = changed.Now;
+            why = changed.Message + " Apply it again if it is still meant.";
         }
         catch (InvalidOperationException error) { why = error.Message; }
         finally { busy = false; }

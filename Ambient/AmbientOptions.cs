@@ -82,6 +82,10 @@ internal sealed class AmbientOptions
         }
     }
 
+    /// 1, 1.0 and 1e0 are one number; anything else is the same only as it is written.
+    internal static bool Same(JsonNode one, JsonNode other) => JsonNode.DeepEquals(one, other)
+        || one?.GetValueKind() == JsonValueKind.Number && other?.GetValueKind() == JsonValueKind.Number && double.Parse(one.ToJsonString(), CultureInfo.InvariantCulture) == double.Parse(other.ToJsonString(), CultureInfo.InvariantCulture);
+
     internal JsonNode Value(AmbientOption of) => of.Path.Aggregate((JsonNode)Values, (at, key) => at.At(key));
 
     internal void Set(AmbientOption of, JsonNode value)

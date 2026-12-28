@@ -32,14 +32,37 @@ internal static class AmbientZoneRequests
     const string Mapped = "The light is in the light map, whose areas belong to its present size.";
 
     /// How many LEDs a zone has, for a light that is not in the light map.
-    internal static Task ResizeAsync(this AmbientClient client, AmbientOldLight light, AmbientZone zone, int count)
+    internal static async Task ResizeAsync(this AmbientClient client, AmbientOldLight light, AmbientZone zone, int count)
     {
         if (light.Mapped) throw new InvalidOperationException(Mapped);
         if (!zone.Resizable) throw new InvalidOperationException("The size of this zone is fixed.");
         if (count < zone.Least || count > zone.Most) throw new InvalidOperationException($"{zone.Name} takes {zone.Least} to {zone.Most} LEDs.");
-        var request = AmbientHardwareRequests.For(light, "resize");
+        var request = AmbientHardwareRequests.For(await client.ThereAsync(light).ConfigureAwait(false), "resize");
         (request["zone"], request["count"]) = (zone.Index, count);
-        return AmbientHardwareRequests.SendAsync(client, request);
+        await AmbientHardwareRequests.SendAsync(client, request).ConfigureAwait(false);
+    }
+
+    /// The options of the light, or of the zone of that number.
+    internal static AmbientOptions Options(this AmbientOldLight light, int zone)
+        => zone < 0 ? AmbientOptions.Read(light.Schema, light.Configuration) : light.Zones.FirstOrDefault(z => z.Index == zone) is { } one ? AmbientOptions.Read(one.Schema, one.Configuration) : null;
+
+    /// AMB-62: sets only the chosen options, in what the light has by then. light: as it was when they were chosen; wanted: their new values;
+    /// zone: its number, or -1 for the light. One that was changed elsewhere meanwhile is said, and nothing is set.
+    internal static async Task ChangeOptionsAsync(this AmbientClient client, AmbientOldLight light, int zone, AmbientOption[] chosen, AmbientOptions wanted)
+    {
+        if (light.Mapped) throw new InvalidOperationException(Mapped);
+        if (wanted.Wrong() is { } why) throw new InvalidOperationException(why);
+        var there = await client.ThereAsync(light).ConfigureAwait(false);
+        var (before, now) = (light.Options(zone), there.Options(zone));
+        AmbientOption In(AmbientOptions all, AmbientOption option) => all.All.FirstOrDefault(o => o.Key == option.Key && JsonNode.DeepEquals(o.Schema, option.Schema));
+        if (before is not { Known: true } || now is not { Known: true }) throw new AmbientChangedException("The options of the light were changed meanwhile. Nothing was changed.", there);
+        foreach (var option in chosen)
+        {
+            if (In(before, option) is not { } old || In(now, option) is not { } same || !AmbientOptions.Same(before.Value(old), now.Value(same)))
+                throw new AmbientChangedException($"{option.Name} was changed meanwhile. Nothing was changed.", there, option.Key);
+            now.Set(same, wanted.Value(option));
+        }
+        await client.ConfigureAsync(there, zone < 0 ? null : there.Zones.First(z => z.Index == zone), now).ConfigureAwait(false);
     }
 
     /// The driver's options, of the light or of one zone, for a light that is not in the light map.

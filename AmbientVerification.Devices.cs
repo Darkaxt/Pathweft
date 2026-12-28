@@ -242,13 +242,37 @@ public partial class MainWindow
         var menu = tab.MenuForVerification();
         AmbientChoose(AmbientEntry(menu, "Evening")); await Settled();
         AmbientChoose(AmbientEntry(AmbientEntry(menu, "Remove"), "Evening")); await Settled();
-        check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"profile_save","name":"Evening"} {"command":"hardware","action":"profile_load","name":"Evening","check":true} {"command":"hardware","action":"profile_load","name":"Evening"} {"command":"hardware","action":"profile_remove","name":"Evening"}"""
+        check(string.Join(" ", fake.Take()) == """{"command":"hardware","action":"profile_save","name":"Evening","replace":false} {"command":"hardware","action":"profile_load","name":"Evening","check":true} {"command":"hardware","action":"profile_load","name":"Evening"} {"command":"hardware","action":"profile_remove","name":"Evening"}"""
             && AmbientEntry(tab.MenuForVerification(), "Remove") == null && tab.MessageForVerification == null, "AMB-47 a profile is saved, loaded and removed by its name: " + tab.MessageForVerification);
+        await VerifyAmbientProfileNames(fake, tab, Settled, set => fake.Change(s => s["effect_profiles"] = new JsonArray([.. set.Select(n => (JsonNode)n)])), check);
         AmbientClick(tab.AgainForVerification); await Settled();
         bool looks = tab.AgainForVerification.Content as string == "Looking, 40%" && !tab.AgainForVerification.IsEnabled;
         fake.Change(s => s["status"]["detecting"] = false); await Settled();
         check(looks && fake.Take() is ["""{"command":"hardware","action":"rescan"}"""] && tab.AgainForVerification.Content as string == "Look again" && tab.AgainForVerification.IsEnabled, "AMB-44 lights are looked for again, and it says how far that is");
     });
+
+    /// AMB-62: the list of profiles changes while a name is being chosen.
+    static async Task VerifyAmbientProfileNames(FakeLightProgram fake, AmbientDevicesTab tab, Func<Task> settled, Action<string[]> have, Action<bool, string> check)
+    {
+        async Task<(string Said, string Sent)> Save(string name, string[] known, string[] then)
+        {
+            have(known); await settled();
+            var menu = tab.MenuForVerification();
+            have(then);
+            tab.NameForVerification = () => name;
+            fake.Take();
+            AmbientChoose(AmbientEntry(menu, "Save as\u2026")); await settled();
+            return (tab.MessageForVerification, string.Join(" ", fake.Take().Select(r => JsonNode.Parse(r).Text("name"))));
+        }
+        var made = await Save("Dusk", ["Dawn"], ["Dawn", "Dusk"]);
+        var gone = await Save("Dawn", ["Dawn"], []);
+        var over = await Save("Dawn", ["Dawn"], ["Dawn"]);
+        var small = await Save("dawn", ["Dawn"], ["Dawn"]);
+        bool own = fake.Read(s => s["lights"]) != null;
+        check(made == ("There is a profile Dusk already. Nothing was saved.", "") && gone == ("The profile Dawn is not there any more. Nothing was saved.", "") && over == (null, "Dawn") && small == (null, own ? "dawn" : "Dawn"),
+            $"AMB-62 a profile that came or went meanwhile is neither replaced nor made again on the page: {made} {gone} {over} {small}");
+        have([]); await settled();
+    }
 
     /// Review focus: a draft of the light map is open and a light is switched on the Devices tab.
     Task VerifyAmbientDeviceDraft(Action<bool, string> check) => WithOwnLights(async (fake, page) =>
@@ -357,6 +381,7 @@ public partial class MainWindow
         check(string.Join(" ", fake.Take()) == """{"command":"identify","device":"l1"} {"command":"identify_all"} {"command":"hardware","action":"profile_load","name":"Evening"} {"command":"hardware","action":"profile_save","name":"Night"}"""
             && AmbientEntry(menu, "Remove") == null && AmbientEntry(tab.MenuForVerification(), "Night") != null, "AMB-47 its profiles are loaded and saved; it removes none, so that is not offered");
 
+        await VerifyAmbientProfileNames(fake, tab, async () => { await Settled(); await tab.LookForVerification(); await Settled(); }, set => fake.Change(_ => fake.Hardware["profiles"] = new JsonArray([.. set.Select(n => (JsonNode)n)])), check);
         fake.Change(s => s["screen"]["lighting_disabled"] = true); await Settled();
         check(AmbientSays(Card("l1")) == "Dark: the lights are off" && !AmbientShown(Card("l1").Effect) && !AmbientShown(Card("l1").Identify) && !AmbientShown(tab.AllForVerification) && !tab.ProfilesForVerification.IsEnabled, "AMB-36 what this program refuses while the lights are off is not offered then");
         fake.Change(s => s["screen"]["lighting_disabled"] = false); await Settled();

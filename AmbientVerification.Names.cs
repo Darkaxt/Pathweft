@@ -279,6 +279,86 @@ public partial class MainWindow
         finally { AmbientClient.UseForVerification(null); }
     }
 
+    /// AMB-62: the effect that was chosen has another name or number by then; and a palette without a colour.
+    static async Task VerifyAmbientChanged(Action<bool, string> check)
+    {
+        using var fake = new FakeLightProgram();
+        using var own = new FakeLightProgram();
+        fake.MakeOld(); own.MakeOwn();
+        JsonArray Modes(int light) => (JsonArray)((JsonArray)fake.Hardware["devices"])[light]["modes"];
+        fake.Change(_ =>
+        {
+            Modes(3).Add((JsonNode)FakeLightProgram.OldMode(1, "Many", FakeLightProgram.Palette, colours: (0, 401), colourMode: 2));
+            Modes(3).Add((JsonNode)FakeLightProgram.OldMode(2, "Flash", FakeLightProgram.Palette, colours: (0, 1), colourMode: 2));
+        });
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        try
+        {
+            async Task<string> Late(string name, string value, Action meanwhile)
+            {
+                var plan = AmbientControls.Find(await AmbientControls.ReadAsync(), name).Plan(value);
+                meanwhile();
+                fake.Take(); own.Take();
+                string said = await LightError(plan);
+                return said + (fake.Take().Length == 0 && own.Take().All(r => !r.Contains("\"effect\":")) ? "" : " SENT");
+            }
+            void Call(JsonNode modes, int at, string name) => fake.Change(_ => modes[at]["name"] = name);
+            JsonNode Zone() => ((JsonArray)((JsonArray)fake.Hardware["devices"])[3]["zones"])[1]["modes"];
+            const string changed = "The light's effects have changed. Nothing was changed.";
+            string number = await Late("effect.l1", "1; speed 4", () => Call(Modes(0), 1, "Flicker"));
+            string moved = await Late("effect.l1", "Flicker; speed 4", () => { Call(Modes(0), 1, "Wave"); Call(Modes(0), 2, "Flicker"); });
+            string zone = await Late("effect.native-1.1", "1; speed 2", () => Call(Zone(), 1, "Tide"));
+            await NameLight("effect.native-1", "Many: 010203; 401 colours");
+            string part = await Late("effect_colours.native-1.401-401", "FF0000", () => Call(Modes(3), 1, "More"));
+            Call(Modes(3), 1, "Many");
+            AmbientClient.UseForVerification(() => own.Endpoint);
+            string engine = await Late("effect.l1", "slow_wave; speed 1", () => own.WaveName = "Swell");
+            AmbientClient.UseForVerification(() => fake.Endpoint);
+            check(number == changed && moved == changed && zone == changed && part == changed && engine == changed, $"AMB-62 an effect whose name or number changed is not shown by name: {number} / {moved} / {zone} / {part} / {engine}");
+
+            async Task<string> Set(string value) => await LightError(() => NameLight("effect.native-1", value)) ?? await LightNamed("effect.native-1");
+            string few = await Set("Many: 000001, 000002"), none = await Set("Many; 0 colours"), kept = await Set("Many"), same = await Set(none), back = await Set(few), flash = await Set("Flash; 0 colours"), one = await Set("Flash: 0000FF");
+            string takes = AmbientControls.Find(await AmbientControls.ReadAsync(), "effect.native-1").Takes;
+            check(few == "Many: 000001, 000002" && none == "Many; 0 colours" && kept == none && same == none && back == few && flash == "Flash; 0 colours" && one == "Flash: 0000FF" && takes.Contains("Many (0 to 401 colours)") && takes.Contains("Flash (0 to 1 colours)"),
+                $"AMB-63 a palette can have no colour where the light allows it, and that is read and set again: {few} / {none} / {kept} / {same} / {back} / {flash} / {one}");
+        }
+        finally { AmbientClient.UseForVerification(null); }
+    }
+
+    /// A driver's option is read back as its kind is: numbers by their value, texts and choices by each sign.
+    static async Task VerifyAmbientOptionNames(Action<bool, string> check)
+    {
+        bool before = Settings.CommandLine;
+        using var fake = new FakeLightProgram();
+        fake.MakeOld();
+        JsonNode Light() => ((JsonArray)fake.Hardware["devices"])[3];
+        fake.Change(_ =>
+        {
+            Light()["schema"]["properties"]["label"] = new JsonObject { ["type"] = "string" };
+            Light()["schema"]["properties"]["size"] = new JsonObject { ["enum"] = new JsonArray("A 1", "a1") };
+            (Light()["configuration"]["label"], Light()["configuration"]["size"]) = ("Desk", "A 1");
+        });
+        AmbientClient.UseForVerification(() => fake.Endpoint);
+        try
+        {
+            Settings.CommandLine = true;
+            var run = new AutomationRun(AutomationItem.New("Test"), "manual", _ => { }, (_, _) => Task.FromResult<string>(null));
+            Task<(int Code, string Out, string Err)> Say(string option, string value) => SayLights("set", "option.native-1." + option, value);
+            Task<string> Step(string option, string value) => AutomationSteps.Of("lights.set").RunAsync(new("lights.set", new() { ["name"] = "option.native-1." + option, ["value"] = value }), run, CancellationToken.None);
+            var comma = await Say("gain", "0,9"); var power = await Say("gain", "11e-1"); var whole = await Say("tries", " 5 "); var text = await Say("label", "50 % Up"); var size = await Say("size", "a1");
+            string step = await Step("gain", "0,8"), steps = await Step("label", "50% up");
+            check(comma == (0, "0.9", "") && power == (0, "1.1", "") && whole == (0, "5", "") && text == (0, "50 % Up", "") && size == (0, "a1", "") && step == null && steps == null, $"AMB-63 an option counts as set in every way its value can be written: {comma} {power} {whole} {text} {size} / {step} {steps}");
+            var empty = await AmbientControls.SetAsync(AmbientControls.Find(await AmbientControls.ReadAsync(), "option.native-1.label"), "");
+            await NameLight("option.native-1.label", "50% up");
+            fake.Forgets = true;
+            var spaced = await Say("label", "50 % up"); var large = await Say("label", "50% UP"); var other = await Say("size", "A 1"); var lost = await Say("gain", "0,7");
+            string failed = await Step("label", "50 % up");
+            fake.Forgets = false;
+            check(empty.Held && new[] { spaced, large, other, lost }.All(r => r.Code == 1 && r.Err.Contains("has another value now")) && failed != null, $"AMB-63 a text or a choice that differs in a space, a sign or a capital letter is not said to be set: {empty.Say} {spaced} {large} {other} {lost} / {failed}");
+        }
+        finally { Settings.CommandLine = before; AmbientClient.UseForVerification(null); }
+    }
+
     /// What is said after a change is how it is then, from the program that took it.
     static async Task VerifyAmbientAfter(Action<bool, string> check)
     {
