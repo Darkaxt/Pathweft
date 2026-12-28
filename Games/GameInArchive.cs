@@ -109,8 +109,9 @@ internal static partial class GameInArchive
     {
         var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
         using var from = new Counted(counted, cancel);
+        // a solid archive begins anew for a second file: what was unpacked for both counts
         // stopped by the output once it has enough, or by the end of the budget
-        try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry, spent)); // a solid archive begins anew for the second file: both count }
+        try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry, spent)); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
         return start;
