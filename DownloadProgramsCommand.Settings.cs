@@ -309,7 +309,7 @@ internal sealed partial class DownloadProgramsCommand
             {
                 ["host"] = host, ["works"] = a.Ok && a.Message == null, ["message"] = a.Message == null ? null : Public(a.Message), ["kind"] = a.Kind, ["paid"] = a.Ok ? a.Paid : null,
                 ["until"] = a.Until?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), ["ended"] = a.Ok ? a.Expired : null, ["cycle"] = a.Cycle,
-                ["traffic"] = a.Traffic is not { } t ? null : new JsonObject { ["most"] = t.Most, ["used"] = t.Used, ["reserved"] = t.Reserved, ["usable"] = t.Usable },
+                ["traffic"] = a.Traffic is not { } t ? null : new JsonObject { ["most"] = t.Most, ["left"] = t.Left, ["used"] = t.Used, ["reserved"] = t.Reserved, ["usable"] = t.Usable },
                 ["shared"] = a.Shared is not { } s ? null : new JsonObject { ["percent"] = s.Percent, ["reserved"] = s.Reserved },
             };
         }

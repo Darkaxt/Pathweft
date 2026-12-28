@@ -288,11 +288,12 @@ internal static partial class DownloadsVerification
             await view.CheckMegaForVerification();
             string asks = view.MegaForVerification;
             bool shown = view.MegaCodeShownForVerification;
-            answer = """{"ok":true,"kind":"Pro I","paid":true,"until":1830000000,"cycle":"M","traffic":{"most":1099511627776,"left":600000000000,"used":400000000000,"reserved":99511627776,"usable":600000000000},"shared":{"percent":25,"reserved":1073741824}}""";
+            answer = """{"ok":true,"kind":"Pro I","paid":true,"until":1830000000,"cycle":"M","traffic":{"most":1099511627776,"left":699511627776,"used":400000000000,"reserved":99511627776,"usable":600000000000},"shared":{"percent":25,"reserved":1073741824}}""";
             await view.CheckMegaForVerification("123456");
             string says = view.MegaForVerification;
             check(without.StartsWith("No account", StringComparison.Ordinal) && asks.Contains("authenticator", StringComparison.Ordinal) && shown && code == "123456" && !view.MegaCodeShownForVerification
-                && says.StartsWith("someone@mail.example", StringComparison.Ordinal) && says.Contains("Pro I, paid by the month, until ", StringComparison.Ordinal) && says.Contains("can be used, of 1", StringComparison.Ordinal) && says.Contains("25 %", StringComparison.Ordinal),
+                && says.StartsWith("someone@mail.example", StringComparison.Ordinal) && says.Contains("Pro I, paid by the month, until ", StringComparison.Ordinal)
+                && says.Contains("can be used (", StringComparison.Ordinal) && says.Contains("left before reservations), of 1", StringComparison.Ordinal) && says.Contains("25 %", StringComparison.Ordinal),
                 "MEGA-R1 Settings asks for the code and then shows the account: " + says.Replace("\n", " / "));
             if (Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE") is { Length: > 0 })
             {
@@ -302,6 +303,43 @@ internal static partial class DownloadsVerification
             answer = """{"ok":true,"kind":"Free","traffic":null}""";
             await view.CheckMegaForVerification();
             check(view.MegaForVerification.Contains("Traffic: not known", StringComparison.Ordinal), "MEGA-R1 a figure that was not sent is not 0: " + view.MegaForVerification.Replace("\n", " / "));
+            answer = """{"ok":true,"kind":"Pro I","paid":true,"traffic":{"most":1099511627776,"left":null,"used":null,"reserved":null,"usable":null},"shared":{"percent":25,"reserved":null}}""";
+            await view.CheckMegaForVerification();
+            string partial = view.MegaForVerification;
+            answer = """{"ok":true,"kind":"Pro I","paid":true,"traffic":{"most":1099511627776,"left":699511627776,"used":400000000000,"reserved":null,"usable":null}}""";
+            await view.CheckMegaForVerification();
+            string partialUsed = view.MegaForVerification;
+            check(partial.Contains("in all; how much is left is not known", StringComparison.Ordinal) && partial.Contains("reserved amount not known", StringComparison.Ordinal)
+                && partialUsed.Contains("left of 1", StringComparison.Ordinal) && partialUsed.Contains("reserved by running transfers: not known", StringComparison.Ordinal),
+                "MEGA-R1 partial traffic and shared figures stay readable and not known: " + partial.Replace("\n", " / ") + " | " + partialUsed.Replace("\n", " / "));
+
+            // Two quick saves (same user, new password) with a delayed first check: the newer check runs and wins, and a save clears stale answers.
+            var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstCheck = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondCheck = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int checkCall = 0;
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                if (method != "pathweft.siteCheck") return usual != null ? usual(method, args) : Task.FromResult(JsonDocument.Parse("{}").RootElement.Clone());
+                if (Interlocked.Increment(ref checkCall) == 1) { firstStarted.TrySetResult(); return firstCheck.Task; }
+                return secondCheck.Task;
+            };
+            DownloadSignIns.Save("mega.nz", "someone@mail.example", "first-pw", client);
+            Task check1 = view.CheckMegaForVerification();
+            await firstStarted.Task;
+            DownloadSignIns.Save("mega.nz", "someone@mail.example", "second-pw", client);
+            Task check2 = view.CheckMegaForVerification();
+            secondCheck.SetResult(JsonDocument.Parse("""{"ok":true,"kind":"Pro II","paid":true}""").RootElement.Clone());
+            await check2;
+            firstCheck.SetResult(JsonDocument.Parse("""{"ok":true,"kind":"Free","paid":false}""").RootElement.Clone());
+            await check1;
+            string latest = view.MegaForVerification;
+            DownloadSignIns.Save("mega.nz", "someone@mail.example", "third-pw", client);
+            await DownloadSignIns.Ending;
+            await view.RefreshStateAsync();
+            string cleared = view.MegaForVerification;
+            check(latest.Contains("Pro II", StringComparison.Ordinal) && !latest.Contains("Free", StringComparison.Ordinal) && !cleared.Contains("Pro II", StringComparison.Ordinal),
+                $"MEGA-R1 late check does not overwrite newer save and save clears stale UI: {latest.Replace("\n", " / ")} | {cleared.Replace("\n", " / ")}");
 
             var (allWait, large, minutes, damaged) = view.MegaBoxesForVerification;
             bool first = allWait.IsChecked == false && large.IsChecked == false && minutes.Text == "5" && client.ReadSettings().Mega is { Damaged: "keep" };

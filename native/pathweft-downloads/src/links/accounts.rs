@@ -98,7 +98,7 @@ fn told(answer: Result<Standing, SignInError>) -> Value {
     match answer {
         Ok(s) => json!({
             "ok": true, "message": gives_all.then(|| SignInError::GivesAll.to_string()), "kind": s.kind, "paid": s.paid, "until": s.until, "expired": s.expired, "cycle": s.cycle,
-            "traffic": s.traffic.map(|t| json!({ "most": t.most, "left": t.left(), "used": t.used, "reserved": t.reserved, "usable": if gives_all { 0 } else { t.usable() } })),
+            "traffic": s.traffic.map(|t| json!({ "most": t.most, "left": t.left(), "used": t.used, "reserved": t.reserved, "usable": if gives_all { Some(0) } else { t.usable() } })),
             "shared": s.shared.map(|(percent, reserved)| json!({ "percent": percent, "reserved": reserved })),
         }),
         Err(e) => json!({ "ok": false, "code": matches!(e, SignInError::Code { .. }), "message": e.to_string() }),
@@ -112,10 +112,15 @@ mod tests {
 
     #[test]
     fn the_answer_says_what_the_page_shows() {
-        let standing = Standing { kind: "Pro I".into(), paid: true, until: Some(5), traffic: Some(Traffic { most: 10, used: 4, reserved: 1 }), shared: Some((25.0, 1)), ..Default::default() };
+        let standing = Standing { kind: "Pro I".into(), paid: true, until: Some(5), traffic: Some(Traffic { most: 10, used: Some(4), reserved: Some(1) }), shared: Some((25.0, Some(1))), ..Default::default() };
         let v = told(Ok(standing));
         assert_eq!(v["traffic"], json!({ "most": 10, "left": 6, "used": 4, "reserved": 1, "usable": 5 }));
         assert_eq!((&v["ok"], &v["kind"], &v["until"]), (&json!(true), &json!("Pro I"), &json!(5)));
+        // Missing figures stay null, never 0.
+        let partial = Standing { kind: "Pro I".into(), paid: true, traffic: Some(Traffic { most: 10, used: None, reserved: None }), shared: Some((25.0, None)), ..Default::default() };
+        let pv = told(Ok(partial));
+        assert_eq!(pv["traffic"], json!({ "most": 10, "left": null, "used": null, "reserved": null, "usable": null }));
+        assert_eq!(pv["shared"], json!({ "percent": 25.0, "reserved": null }));
         assert_eq!(told(Err(SignInError::Code { refused: false }))["code"], true);
         assert_eq!(told(Err(SignInError::Wrong))["code"], false);
     }
