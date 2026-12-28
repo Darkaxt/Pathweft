@@ -72,8 +72,10 @@ pub struct Listing {
     pub folders: Vec<(String, String)>,
     /// Addresses on other hosts (e.g. mirror sites), resolved like pasted links.
     pub links: Vec<String>,
-    /// Files left out of a list that is too long.
-    pub more: usize,
+    /// These are other files than the link leads to: the user has to choose (MEGA-R6).
+    pub unchosen: bool,
+    /// What is to be said about the list.
+    pub notes: Vec<String>,
     /// Files the host has whose names or keys could not be read.
     pub unread: usize,
 }

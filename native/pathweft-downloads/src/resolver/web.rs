@@ -1,6 +1,7 @@
 //! The resolver's HTTP (DL-13): one cookie jar per resolve, redirects followed by hand, page size and
 //! time limits, Byparr for challenge pages, and no way from a public page to this PC or the local network.
 
+use crate::mega::nodes::Lists;
 use crate::modules::byparr::{ByparrCookie, parse_byparr_response};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -137,6 +138,10 @@ pub trait Web: Send + Sync {
     fn cookie_header(&self, url: &str) -> Option<String>;
     /// The user agent the host accepted (Byparr's after a challenge).
     fn user_agent(&self, url: &str) -> String;
+    /// Mega's folder lists of the last minutes, and how old one may be (MEGA-R7).
+    fn folder_lists(&self) -> Option<(&Arc<Lists>, Duration)> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -297,6 +302,7 @@ pub struct Clients {
     proxy_error: Option<String>,
     /// Verification only (testing.rs): host name → loopback address that answers for it.
     routes: Arc<HashMap<String, String>>,
+    lists: Arc<Lists>,
 }
 
 impl Clients {
@@ -364,6 +370,7 @@ impl Clients {
             proxied: reqwest_proxy.is_some(),
             proxy_error,
             routes: Arc::new(routes),
+            lists: Arc::default(),
         })
     }
 }
@@ -377,16 +384,22 @@ pub struct RealWeb {
     jar: Arc<Mutex<Jar>>,
     /// The name of the last request, when it gave no usable address (DL-32).
     unresolved: Arc<Mutex<Option<String>>>,
+    /// How old a kept folder list may be.
+    keep: Duration,
 }
 
 impl RealWeb {
     pub fn new(clients: Clients, byparr: Option<String>) -> Self {
-        Self { clients, byparr, public_only: false, jar: Arc::default(), unresolved: Arc::default() }
+        Self { clients, byparr, public_only: false, jar: Arc::default(), unresolved: Arc::default(), keep: Duration::ZERO }
+    }
+
+    pub fn keeping(self, keep: Duration) -> Self {
+        Self { keep, ..self }
     }
 
     /// The same session (cookies) for links found on a public page.
     pub fn public(&self) -> Self {
-        Self { clients: self.clients.clone(), byparr: self.byparr.clone(), public_only: true, jar: Arc::clone(&self.jar), unresolved: Arc::clone(&self.unresolved) }
+        Self { clients: self.clients.clone(), byparr: self.byparr.clone(), public_only: true, jar: Arc::clone(&self.jar), unresolved: Arc::clone(&self.unresolved), keep: self.keep }
     }
 
     /// DL-13: whether an address, by itself or by what its name stands for, is on the internet. None: the name is not known here.
@@ -589,6 +602,10 @@ pub fn is_page(resp: &Resp) -> bool {
 
 #[async_trait]
 impl Web for RealWeb {
+    fn folder_lists(&self) -> Option<(&Arc<Lists>, Duration)> {
+        Some((&self.clients.lists, self.keep))
+    }
+
     async fn send(&self, req: Req) -> Result<Resp, String> {
         let mut url = Url::parse(&req.url).map_err(|_| "Not a usable address".to_string())?;
         let mut method = req.method.to_string();

@@ -97,6 +97,8 @@ pub struct Found {
     pub mirror: bool,
     /// The address was looked at and no file was found behind it.
     pub no_file: bool,
+    /// Not what the link leads to: taken only when it is chosen (MEGA-R6).
+    pub unchosen: bool,
     /// Its host wants to be asked again only then (seconds since 1970).
     pub again_at: Option<u64>,
     /// Files inside a torrent or metalink (DL-24).
@@ -171,8 +173,7 @@ impl Item {
 struct Outcome {
     found: Vec<Found>,
     next: Vec<Item>,
-    /// Files the host left out of its list.
-    more: usize,
+    notes: Vec<String>,
 }
 
 impl Outcome {
@@ -197,6 +198,8 @@ pub struct Request {
     pub engine: HashMap<String, String>,
     /// What the links' sources are made with (PROG-14).
     pub secret: Vec<u8>,
+    /// "Look again": nothing comes from memory (MEGA-R7).
+    pub fresh: bool,
 }
 
 /// What TorBox can take right now (DL-14).
@@ -366,7 +369,7 @@ impl Crawl {
         };
         let package = item.package.clone().or_else(|| list.package.clone());
         let join = |more: &[String]| item.folder.iter().chain(more).cloned().collect::<Vec<_>>();
-        let mut out = Outcome { more: list.more, ..Default::default() };
+        let mut out = Outcome { notes: list.notes, ..Default::default() };
         // What is typed for a host that has it in its addresses is there already.
         let password = self.password.clone().filter(|_| host.keyed_page(url, None).is_none());
         if list.unread > 0 {
@@ -384,6 +387,7 @@ impl Crawl {
                 folder: join(&f.folder),
                 password: password.clone(),
                 key: f.key,
+                unchosen: list.unchosen,
                 torbox,
                 referer: None,
                 ..item.child(f.page, i).found()
@@ -565,7 +569,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 // A look that broke off still leaves its link in the list.
                 let out = next.map(|(_, out)| out).unwrap_or_else(|_| item.unknown("Could not be checked"));
                 queue.extend(out.next.into_iter().map(host));
-                more_links += out.more;
+                out.notes.into_iter().for_each(|n| if !notes.contains(&n) { notes.push(n) });
                 let mut p = session.progress();
                 p.checked += 1;
                 // What one answer lists costs no request for each file (MEGA-R4).
@@ -597,7 +601,9 @@ fn now() -> u64 {
 /// The order links were met in, packages for split archives, mirrors marked.
 fn arrange(found: &mut Vec<Found>) {
     found.sort_by(|a, b| a.order.cmp(&b.order));
-    // One file by two addresses: a host's file is known by its own page. Torrent files have no address.
+    // One file by two addresses: a host's file is known by its own page. Torrent files have no address. One that a link leads to stays chosen.
+    let asked: HashSet<String> = if found.iter().any(|f| f.unchosen) { found.iter().filter(|f| !f.unchosen).map(|f| f.url.clone()).collect() } else { HashSet::new() };
+    found.iter_mut().filter(|f| asked.contains(&f.url)).for_each(|f| f.unchosen = false);
     let mut same: HashSet<(&'static str, String)> = HashSet::new();
     found.retain(|f| {
         let host = if let Kind::Host(id) = f.kind { id } else { "" };

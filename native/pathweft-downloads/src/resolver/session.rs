@@ -87,6 +87,7 @@ impl Session {
                 "ready": if f.cached { Some(true) } else if p.answered.is_empty() { None } else { magnet_hash(f).filter(|h| p.answered.contains(h)).map(|_| false) },
                 "mirror": f.mirror,
                 "nofile": f.no_file,
+                "chosen": !f.unchosen,
                 "retry_at": f.again_at,
                 "kind": match &f.kind {
                     Kind::Direct => "file",

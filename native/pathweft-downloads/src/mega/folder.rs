@@ -2,14 +2,14 @@
 
 use super::MegaError;
 use super::api::{self, Http};
+use super::nodes::{self, Lists, Nodes};
 use super::crypt::{FileKey, FolderKey};
 use super::link::FolderLink;
 use crate::resolver::text::{numbered, safe_name};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-
-/// A folder's list has every file in one answer.
-const LARGEST: usize = 256 * 1024 * 1024;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Deeper than any path Windows takes.
 const DEEPEST: usize = 256;
@@ -21,6 +21,10 @@ pub struct Listing {
     pub files: Vec<FolderFile>,
     /// Files of the linked folder whose key, name or size could not be read.
     pub skipped: usize,
+    /// Why this is the whole shared folder and not the place in it that the link names.
+    pub instead: Option<String>,
+    /// False: MEGA may have a newer list.
+    pub newest: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,17 +50,40 @@ struct File {
     opened: Option<(String, u64, FileKey)>,
 }
 
-/// One question for a folder with the keys it may have, the likeliest first; gives the number of the key that opens it.
-pub async fn list(http: &dyn Http, links: &[FolderLink]) -> Result<(usize, Listing), MegaError> {
+/// One question for a folder with the keys it may have, the likeliest first; gives the number of the key that opens it. `kept`: the lists of
+/// the last minutes, and how old one may be.
+pub async fn list(http: &dyn Http, links: &[FolderLink], kept: Option<(&Arc<Lists>, Duration)>) -> Result<(usize, Listing), MegaError> {
     let link = links.first().ok_or(MegaError::WrongKey)?;
-    let answer = api::ask(http, Some(&link.id), json!({ "a": "f", "c": 1, "r": 1, "ca": 1 }), LARGEST).await?;
-    let nodes = answer.body["f"].as_array().or_else(|| answer.body.pointer("/a/0/t/f")?.as_array());
-    let nodes = nodes.ok_or_else(|| answer.lacks("Mega sent no list of files"))?;
-    let is = |node: &Value, kind: u64| api::number(&node["t"]) == Some(kind);
+    let Nodes { list: nodes, newest } = match kept {
+        Some((lists, keep)) => lists.nodes(http, &link.id, keep).await?,
+        None => nodes::ask(http, &link.id).await?,
+    };
     let opens = |link: &FolderLink| nodes.iter().any(|n| is(n, 0) && open_file(n, &link.key).is_some() || is(n, 1) && open_folder(n, &link.key).is_some());
     let empty = !nodes.iter().any(|n| is(n, 0) || is(n, 1));
     let fits = links.iter().position(|link| empty || opens(link)).ok_or(MegaError::WrongKey)?;
     let link = &links[fits];
+    let place = link.node.as_deref();
+    let mut listing = match part(&nodes, link, place) {
+        // MEGA-R6, as the reference does: what else is there is offered.
+        Err(MegaError::Gone) if place.is_some() => whole(&nodes, link, "What this link leads to is no longer in the shared folder").ok_or(MegaError::Gone)?,
+        Ok(l) if place.is_some() && l.files.is_empty() && l.skipped == 0 => whole(&nodes, link, "The folder this link leads to is empty").unwrap_or(l),
+        listing => listing?,
+    };
+    listing.newest = newest;
+    Ok((fits, listing))
+}
+
+fn is(node: &Value, kind: u64) -> bool {
+    api::number(&node["t"]) == Some(kind)
+}
+
+/// Everything in the shared folder in place of what the link names; None when there is nothing.
+fn whole(nodes: &[Value], link: &FolderLink, why: &str) -> Option<Listing> {
+    let listing = part(nodes, link, None).ok().filter(|l| !l.files.is_empty())?;
+    Some(Listing { instead: Some(format!("{why}; this is all that is in it")), ..listing })
+}
+
+fn part(nodes: &[Value], link: &FolderLink, place: Option<&str>) -> Result<Listing, MegaError> {
     let mut folders = HashMap::new();
     let mut order = Vec::new();
     let mut files = Vec::new();
@@ -74,11 +101,11 @@ pub async fn list(http: &dyn Http, links: &[FolderLink]) -> Result<(usize, Listi
     }
     // The shared folder itself is the one whose parent is not in the list.
     let top = order.into_iter().find(|id| !folders.contains_key(&folders[id].parent)).unwrap_or_default();
-    Ok((fits, select(link.node.as_deref(), &top, folders, files)?))
+    select(place, &top, folders, files)
 }
 
 fn select(node: Option<&str>, top: &str, mut folders: HashMap<String, Folder>, mut files: Vec<File>) -> Result<Listing, MegaError> {
-    let mut listing = Listing { name: None, files: Vec::new(), skipped: 0 };
+    let mut listing = Listing { name: None, files: Vec::new(), skipped: 0, instead: None, newest: true };
     if let Some(one) = node.filter(|n| !folders.contains_key(*n)) {
         let file = files.into_iter().find(|f| f.node == one).ok_or(MegaError::Gone)?;
         match file.opened {

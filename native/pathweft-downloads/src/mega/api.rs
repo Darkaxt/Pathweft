@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const API: &str = "https://g.api.mega.co.nz/cs";
+/// What changed in a folder.
+const CHANGES: &str = "https://g.api.mega.co.nz/sc";
 
 /// So much of an answer about one file is read; the list of a folder is longer.
 const ONE_FILE: usize = crate::resolver::web::MAX_PAGE;
@@ -21,7 +23,7 @@ const ONE_FILE: usize = crate::resolver::web::MAX_PAGE;
 /// What the module needs of the network.
 #[async_trait]
 pub trait Http: Send + Sync {
-    /// Posts the JSON text (the reference sends it as `text/plain;charset=UTF-8`). Gives the status, the seconds of
+    /// Posts the JSON text (the reference sends it as `text/plain;charset=UTF-8`), nothing for Null. Gives the status, the seconds of
     /// `X-MEGA-Time-Left` if it was sent, and the body, also for a status that is an error. An answer longer than `most` is an error.
     async fn post(&self, url: &str, body: Value, most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String>;
 }
@@ -146,18 +148,32 @@ pub(super) async fn ask(http: &dyn Http, folder: Option<&str>, command: Value, m
     Ok(ask_with(http, None, folder, command, most).await?)
 }
 
+/// What changed in a folder since `from`; None when MEGA answers that there is nothing.
+pub(super) async fn changes(http: &dyn Http, folder: &str, from: &str, most: usize) -> Result<Option<Value>, MegaError> {
+    if !from.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+        return Err(MegaError::Other("Mega's answer could not be read".into()));
+    }
+    match post(http, CHANGES, &format!("&n={folder}&sn={from}"), Value::Null, most).await {
+        Ok(answer) => Ok(Some(answer.body)),
+        Err(Trouble::Code(0, _)) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(super) async fn ask_with(http: &dyn Http, session: Option<&Session>, folder: Option<&str>, command: Value, most: usize) -> Result<Answer, Trouble> {
+    let mut more = folder.map(|f| format!("&n={f}")).unwrap_or_default();
+    if let Some(session) = session {
+        more += &format!("&sid={}", session.secret());
+    }
+    post(http, API, &more, json!([command]), most).await
+}
+
+async fn post(http: &dyn Http, address: &str, more: &str, body: Value, most: usize) -> Result<Answer, Trouble> {
     // Each request has a number of its own; the clock keeps them apart over restarts.
     static NUMBER: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)));
-    let mut url = format!("{API}?id={}", NUMBER.fetch_add(1, Ordering::Relaxed));
-    if let Some(folder) = folder {
-        url += &format!("&n={folder}");
-    }
-    if let Some(session) = session {
-        url += &format!("&sid={}", session.secret());
-    }
+    let url = format!("{address}?id={}{more}", NUMBER.fetch_add(1, Ordering::Relaxed));
     let (status, time_left, bytes) = http
-        .post(&url, json!([command]), most)
+        .post(&url, body, most)
         .await
         .map_err(|e| MegaError::Other(e.replace(&url, "Mega's address")))?;
     match status {

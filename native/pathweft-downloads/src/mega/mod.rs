@@ -8,9 +8,12 @@ pub mod api;
 pub mod crypt;
 pub mod folder;
 pub mod link;
+pub mod nodes;
 pub mod signed;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod nodes_tests;
 #[cfg(test)]
 mod signed_tests;
 #[cfg(test)]

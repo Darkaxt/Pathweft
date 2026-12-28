@@ -67,7 +67,8 @@ impl Api {
     fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
-        let web = self.links.web();
+        let keep = if request.fresh { 0 } else { self.links.settings().mega.folder_minutes };
+        let web = self.links.web().keeping(std::time::Duration::from_secs(60 * keep));
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
@@ -266,7 +267,7 @@ impl Api {
                     files.push((name.clone(), tokio::fs::read(&path).await.map_err(|e| format!("{name}: {e}"))?));
                 }
                 let engine = if files.iter().any(|(name, _)| crate::resolver::is_metalink(name)) { self.links.global_options().await? } else { Default::default() };
-                let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), engine, ..Default::default() };
+                let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), engine, fresh: p["fresh"] == true, ..Default::default() };
                 if request.text.is_empty() && request.files.is_empty() {
                     return Err("Nothing to look at".into());
                 }

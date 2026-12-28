@@ -411,7 +411,7 @@ impl Links {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         self.settings.read().map(|s| s.clone()).unwrap_or_default()
     }
 

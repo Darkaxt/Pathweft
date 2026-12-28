@@ -149,7 +149,7 @@ pub(super) fn a_file(folder: Option<&str>) -> FileLink {
     FileLink { id: "AAAAbbbb".into(), key: FileKey::from_bytes(&file_key([1; 8])).unwrap(), folder: folder.map(str::to_string) }
 }
 
-fn a_folder(node: Option<&str>) -> FolderLink {
+pub(super) fn a_folder(node: Option<&str>) -> FolderLink {
     FolderLink { id: "FFFFffff".into(), key: FolderKey::from_bytes(&MASTER).unwrap(), node: node.map(str::to_string) }
 }
 
@@ -357,7 +357,7 @@ async fn one_question_answers_for_every_key() {
 
     let wrong = FolderLink { key: FolderKey::from_bytes(&[8; 16]).unwrap(), ..a_folder(None) };
     for (links, number) in [([a_folder(None), wrong.clone()], 0), ([wrong, a_folder(None)], 1)] {
-        let (n, listing) = folder::list(&says(a_tree()), &links).await.unwrap();
+        let (n, listing) = folder::list(&says(a_tree()), &links, None).await.unwrap();
         assert_eq!((n, listing.files.len()), (number, 4));
     }
 }
@@ -429,7 +429,7 @@ pub(crate) fn folder_node(id: &str, parent: &str, name: &str) -> Value {
     json!({ "h": id, "p": parent, "t": 1, "a": sealed_name(name, &key), "k": format!("top00000:{}", sealed_key(&key)) })
 }
 
-fn file_node(id: &str, parent: &str, name: &str) -> Value {
+pub(crate) fn file_node(id: &str, parent: &str, name: &str) -> Value {
     json!({ "h": id, "p": parent, "t": 0, "s": 10, "a": sealed_name(name, &AES_KEY), "k": format!("top00000:{}", sealed_key(&file_key([1; 8]))) })
 }
 
@@ -454,7 +454,7 @@ fn a_tree() -> Value {
 
 /// The list of a folder with one key and room for every file.
 async fn listed(http: &dyn Http, link: &FolderLink) -> Result<Listing, MegaError> {
-    folder::list(http, std::slice::from_ref(link)).await.map(|(_, listing)| listing)
+    folder::list(http, std::slice::from_ref(link), None).await.map(|(_, listing)| listing)
 }
 
 fn rows(listing: &Listing) -> Vec<(&str, String, &str)> {
@@ -490,7 +490,11 @@ async fn a_link_into_a_folder_lists_only_that_part() {
     assert_eq!(rows(&listing), [("file0005", String::new(), "five.txt")]);
     let listing = listed(&says(a_tree()), &a_folder(Some("file0005"))).await.unwrap();
     assert_eq!(rows(&listing), [("file0005", String::new(), "five.txt")]);
-    assert_eq!(listed(&says(a_tree()), &a_folder(Some("none0000"))).await, Err(MegaError::Gone));
+    // Nothing of that name: everything, and why.
+    let listing = listed(&says(a_tree()), &a_folder(Some("none0000"))).await.unwrap();
+    assert!(listing.files.len() == 4 && listing.instead.is_some());
+    let bare = says(json!({ "f": [folder_node("top00000", "gone0000", "Shared")] }));
+    assert_eq!(listed(&bare, &a_folder(Some("none0000"))).await, Err(MegaError::Gone));
 }
 
 #[tokio::test]
@@ -546,7 +550,7 @@ async fn names_windows_takes_for_the_same_are_kept_apart() {
 async fn a_long_folder_is_listed_whole() {
     let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];
     nodes.extend((0..20_001).map(|n| file_node(&format!("f{n:07}"), "top00000", &format!("{n}.bin"))));
-    let (_, listing) = folder::list(&says(json!({ "f": nodes })), &[a_folder(None)]).await.unwrap();
+    let (_, listing) = folder::list(&says(json!({ "f": nodes })), &[a_folder(None)], None).await.unwrap();
     assert_eq!((listing.files.len(), listing.files[20_000].name.as_str(), listing.skipped), (20_001, "20000.bin", 0));
     // Deeper than Windows goes.
     let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];

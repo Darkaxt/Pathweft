@@ -20,7 +20,8 @@ pub struct Api<'a>(pub &'a dyn Web);
 #[async_trait]
 impl Http for Api<'_> {
     async fn post(&self, url: &str, body: Value, most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
-        let body = Body::Raw("text/plain;charset=UTF-8".into(), body.to_string().into_bytes());
+        let text = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
+        let body = Body::Raw("text/plain;charset=UTF-8".into(), text);
         let resp = self.0.send(Req::post(url, body).up_to(most)).await?;
         if resp.cut {
             return Err("Mega's answer is too long".into());
@@ -47,7 +48,15 @@ fn files_in(found: folder::Listing, link: &FolderLink) -> Result<Listing, Refusa
     }
     let start = format!("https://mega.nz/folder/{}#{}/file/", link.id, link.key.encode());
     let files = found.files.into_iter().map(|f| HostFile { page: format!("{start}{}", f.node), name: Some(f.name), size: Some(f.size), folder: f.path, key: Some(f.key), ..Default::default() });
-    Ok(Listing { package: found.name, files: files.collect(), unread: found.skipped, ..Default::default() })
+    let files = files.collect();
+    let mut notes = Vec::new();
+    if let Some(why) = &found.instead {
+        notes.push(format!("Mega: {why}. Nothing is chosen."));
+    }
+    if !found.newest {
+        notes.push("Mega: What changed in the folder lately could not be read; this list may not be the newest.".into());
+    }
+    Ok(Listing { package: found.name, files, unread: found.skipped, unchosen: found.instead.is_some(), notes, ..Default::default() })
 }
 
 /// "needs its password" makes the Add box ask.
@@ -107,7 +116,7 @@ impl Host for Mega {
         let answer = if !files.is_empty() {
             api::file_info(&api, &files).await.map(|(n, info)| Ok(Listing::file(files[n].address(), Some(info.name), Some(info.size))))
         } else {
-            folder::list(&api, &folders).await.map(|(n, found)| files_in(found, &folders[n]))
+            folder::list(&api, &folders, web.folder_lists()).await.map(|(n, found)| files_in(found, &folders[n]))
         };
         match answer {
             Ok(listing) => listing,
