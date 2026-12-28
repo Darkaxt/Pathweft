@@ -20,7 +20,7 @@ fn plain(address: &str) -> Source {
     Source::Direct { url: address.into(), referer: None, cookie: None }
 }
 
-fn job(mirrors: &[&str]) -> Job {
+pub(super) fn job(mirrors: &[&str]) -> Job {
     let h: Handed = serde_json::from_value(json!({ "source": { "kind": "direct", "url": "https://a.example/f.zip" }, "key": "k", "size": 100_000 })).unwrap();
     let mut j = replacement::job_for("job-1".into(), h, 0, Path::new("out"), "f.zip", Map::new(), replacement::Next::Restart);
     j.mirrors.add(Mirror::new(plain("https://a.example/f.zip"), None), mirrors.iter().map(|m| Mirror::new(plain(m), None)).collect());

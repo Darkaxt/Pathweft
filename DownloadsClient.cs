@@ -344,7 +344,8 @@ internal sealed partial class DownloadsClient
     }
 
     // #224: write calls never retry after dispatch; a lost reply throws DownloadUncertainOutcomeException.
-    internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default)
+    // unsaved: what to say when the engine did it but could not write it down.
+    internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default, string unsaved = null)
     {
         var info = ReadRpcInfo();
         if ((info == null || !IsDownloaddProcess(info.Value.Pid)) && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
@@ -386,7 +387,7 @@ internal sealed partial class DownloadsClient
             LastError = "Unknown outcome: " + Reason(ex);
             throw new DownloadUncertainOutcomeException("The downloads service reply was lost or unreadable; the outcome is unknown.", ex);
         }
-        if (CheckpointMethods.Contains(method)) await CheckpointSessionAsync(info.Value.Port, info.Value.Secret);
+        if (CheckpointMethods.Contains(method) && !await CheckpointSessionAsync(info.Value.Port, info.Value.Secret) && unsaved != null) throw new DownloadUncertainOutcomeException(unsaved);
         return result;
     }
 
@@ -399,10 +400,13 @@ internal sealed partial class DownloadsClient
         "aria2.purgeDownloadResult", "aria2.changeOption", "aria2.changePosition"
     };
 
-    static async Task CheckpointSessionAsync(int port, string secret)
+    async Task<bool> CheckpointSessionAsync(int port, string secret)
     {
-        try { await CallRawAsync(port, secret, "aria2.saveSession", Array.Empty<object>()); }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException) { }
+#if DEBUG
+        if (SilentForVerification?.Invoke("aria2.saveSession") == true) return false;
+#endif
+        try { await CallRawAsync(port, secret, "aria2.saveSession", Array.Empty<object>()); return true; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException) { return false; }
     }
 
     // #222: validate JSON-RPC 2.0 envelope (id, result or error) on every call; reject redirects and invalid ports.
@@ -569,11 +573,12 @@ internal sealed partial class DownloadsClient
     }
 
     /// A choice of its files that is still being carried out must not start it again, also after a restart: that is written down first (#639).
-    internal async Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
+    /// lasting: that it is not saved is an error too; a pause of our own is taken back at once.
+    internal async Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default, bool lasting = true)
     {
         if (IsJob(gid)) return await PauseJobAsync(gid, true, cancel);
         await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel);
-        return await CallWriteAsync("aria2.pause", [gid], cancel);
+        return await CallWriteAsync("aria2.pause", [gid], cancel, lasting ? "It is paused, but the downloads service could not write that down; after a restart it may go on." : null);
     }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)
@@ -582,8 +587,15 @@ internal sealed partial class DownloadsClient
     }
     internal async Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default)
     {
-        await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
-        return await CallWriteAsync("aria2.pauseAll", null, cancel);
+        var waiting = await PauseJobAsync(null, true, cancel); // refused: nothing is changed, the engine's downloads neither (#490)
+        JsonElement? r = null;
+        string refused = null;
+        try { r = await CallWriteAsync("aria2.pauseAll", null, cancel, "All are paused, but the downloads service could not write that down; after a restart some may go on."); }
+        catch (InvalidOperationException ex) { refused = ex.Message; }
+        // Those that wait for an address or for TorBox are paused already: that is not nothing.
+        if (r == null && waiting is { } w && w.GetProperty("changed").GetInt32() > 0) throw new DownloadUncertainOutcomeException("Only the waiting ones are paused; the engine did not pause the others: " + (refused ?? LastError));
+        if (refused != null) throw new InvalidOperationException(refused);
+        return r;
     }
     internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
     internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);

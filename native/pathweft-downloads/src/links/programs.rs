@@ -654,7 +654,7 @@ impl Links {
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
         }
-        let (mut errors, mut off, mut held) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut errors, mut off, mut held, mut stopped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let named = |at: usize| files.is_empty() || files.contains(&(at + 1));
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
@@ -692,7 +692,13 @@ impl Links {
             }
             match done {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
-                Ok(()) if action == "pause" => { self.programs.book().paused(id, at); held.push(at + 1); }
+                Ok(()) if action == "pause" => {
+                    self.programs.book().paused(id, at);
+                    held.push(at + 1);
+                    if i.state == State::Open && state != "paused" && !i.id.starts_with("job-") {
+                        stopped.push(at + 1);
+                    }
+                }
                 Ok(()) => {}
                 Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
             }
@@ -700,6 +706,7 @@ impl Links {
         // The engine writes first: what the submission calls cancelled must not come back with an older session.
         if self.rpc.save_session().await.is_err() {
             errors.extend(off.iter().map(|n| json!({ "number": n, "message": "It is off the list, but the downloads service could not write that down; after a restart it may be there again" })));
+            errors.extend(stopped.iter().map(|n| json!({ "number": n, "message": "It is paused, but the downloads service could not write that down; after a restart it may go on" })));
         }
         if self.programs.save().is_err() {
             errors.extend(off.iter().chain(&held).map(|n| json!({ "number": n, "message": "Pathweft could not write its files; after a restart this may be undone" })));

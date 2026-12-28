@@ -256,6 +256,13 @@ internal static partial class DownloadsVerification
             check(unread.Select(e => e.Gid).SequenceEqual([s3.Gid, s4.Gid]) && unpaused is [{ } waits] && waits.Gid == s3.Gid && waits.Error.Contains("could not be paused", StringComparison.Ordinal)
                 && await Is("change-s1.bin", "active") && await Is("change-s2.bin", "active") && await Is("change-s3.bin", "waiting"),
                 $"DL-48 every one that did not start is told, also when the places cannot be read or no room could be made: {string.Join(" | ", unread.Concat(unpaused).Select(e => e.Error))}");
+            // #644: a pause that the engine cannot write down is one, and says so.
+            string unsaved = null;
+            client.SilentForVerification = m => m == "aria2.saveSession";
+            try { await client.PauseAsync(s4.Gid); }
+            catch (DownloadUncertainOutcomeException ex) { unsaved = ex.Message; }
+            finally { client.SilentForVerification = null; }
+            check(unsaved?.StartsWith("It is paused, but", StringComparison.Ordinal) == true && await Is("change-s4.bin", "paused"), "DL-34 a pause that could not be saved is not told as if it were: " + unsaved);
             check(readyTwo && twoErr.Count == 0 && swapped && threeErr.Count == 1 && threeErr[0].Gid == s5.Gid && twoOfThree,
                 $"DL-48 starting two by number makes room for both, and a third beyond two places is reported: {twoErr.Count}, swapped={swapped}, {threeErr.Count}");
         }

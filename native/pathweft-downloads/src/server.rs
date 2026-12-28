@@ -326,13 +326,8 @@ impl Api {
                 Ok(json!({}))
             }
             "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),
-            "pathweft.jobPause" => {
-                let changed = self.links.pause(text("id").as_deref(), flag("paused"))?;
-                if p["id"].is_null() && flag("paused") {
-                    self.links.hold_choices(None).await?;
-                }
-                Ok(json!({ "changed": changed }))
-            }
+            "pathweft.jobPause" if p["id"].is_null() && flag("paused") => Ok(json!({ "changed": self.links.pause_all().await? })),
+            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
             "pathweft.hold" => {
                 self.links.hold_choices(Some(&text("id").ok_or("Missing id")?)).await?;
                 Ok(json!({}))

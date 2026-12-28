@@ -183,7 +183,7 @@ internal sealed partial class DownloadsClient
         string noPlace = null;
         try
         {
-            pauseSent = await PauseAsync(displace.Gid) != null;
+            pauseSent = await PauseAsync(displace.Gid, lasting: false) != null;
             if (!pauseSent) noPlace = LastError ?? "The downloads service did not answer.";
             // Only a paused one can go back to the queue; it then waits behind the one started here.
             if (pauseSent) await WaitPausedAsync(displace.Gid);

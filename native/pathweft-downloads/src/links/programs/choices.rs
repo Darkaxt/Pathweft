@@ -101,6 +101,10 @@ impl Book {
         }).collect()
     }
 
+    fn start_again(&mut self, held: &[String]) {
+        self.choices.iter_mut().filter(|c| held.contains(&c.key)).for_each(|c| c.start = true);
+    }
+
     fn settle(&mut self, key: &str) {
         let Some(at) = self.choices.iter().position(|c| c.key == key) else { return };
         let c = self.choices.remove(at);
@@ -263,12 +267,29 @@ impl Links {
     /// with nothing changed, when that cannot be written down.
     pub async fn hold_choices(&self, gid: Option<&str>) -> Result<(), String> {
         let _go = self.programs.go.lock().await;
+        self.hold(gid).map(|_| ())
+    }
+
+    /// Pause all, as far as it is ours: the open choices and the waiting jobs, or neither of them.
+    pub async fn pause_all(&self) -> Result<usize, String> {
+        let _go = self.programs.go.lock().await;
+        let held = self.hold(None)?;
+        let paused = self.pause(None, true);
+        if paused.is_err() && !held.is_empty() {
+            self.programs.book().start_again(&held);
+            // Not written now: after a restart these would wait to be resumed, which is no harm.
+            let _ = self.programs.save();
+        }
+        paused
+    }
+
+    fn hold(&self, gid: Option<&str>) -> Result<Vec<String>, String> {
         let held = self.programs.book().hold(gid);
         if held.is_empty() || self.programs.save().is_ok() {
-            return Ok(());
+            return Ok(held);
         }
-        self.programs.book().choices.iter_mut().filter(|c| held.contains(&c.key)).for_each(|c| c.start = true);
-        Err("Pathweft could not write its files; it was not paused".into())
+        self.programs.book().start_again(&held);
+        Err("Pathweft could not write its files, so nothing was paused".into())
     }
 
     /// A download that was held goes on; one that runs already is left as it is.
@@ -503,7 +524,10 @@ mod tests {
                 l.hold_choices(Some("t")).await.unwrap();
                 l.engine_does("aria2.pause", "t").await.unwrap();
             } else {
-                assert_eq!(l.program_change("sub-x", "pause", &[]).await.unwrap()["errors"], json!([]));
+                // It is paused, and that the engine could not write this down is said for each file.
+                let v = l.program_change("sub-x", "pause", &[]).await.unwrap();
+                let told: Vec<_> = v["errors"].as_array().unwrap().iter().map(|e| (e["number"].as_u64(), e["message"].as_str().unwrap().starts_with("It is paused, but"))).collect();
+                assert_eq!(told, [(Some(1), true), (Some(2), true)]);
             }
             t.lock().unwrap().no_session = false;
             again(&l);
@@ -512,6 +536,35 @@ mod tests {
             assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[tokio::test]
+    async fn pause_all_pauses_the_jobs_and_the_choices_or_neither() {
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), deaf: true, held: true, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        assert_eq!(l.choose_files("t", &[1], true).await.unwrap_err(), LATER);
+        l.store().jobs = vec![crate::links::hand_over_tests::job(&[])];
+        let now = |l: &Links| {
+            let job = l.store().jobs[0].paused;
+            (job, l.programs.book().choices[0].start)
+        };
+        // A folder in the place of a file: it cannot be written.
+        for file in [dir.join("links.json"), l.programs.file.clone()] {
+            let kept = std::fs::read(&file).ok();
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir_all(file.join("x")).unwrap();
+            assert!(l.pause_all().await.is_err());
+            assert_eq!(now(&l), (false, true), "{}", file.display());
+            std::fs::remove_dir_all(&file).unwrap();
+            if let Some(kept) = kept {
+                std::fs::write(&file, kept).unwrap();
+            }
+        }
+        assert_eq!(l.pause_all().await, Ok(1));
+        assert_eq!(now(&l), (true, false));
+        again(&l);
+        assert!(!l.programs.book().choices[0].start);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
