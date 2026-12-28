@@ -61,6 +61,8 @@ internal static partial class GameInArchive
 #if DEBUG
     /// What the last game that had to be unpacked took of its archive.
     internal static long UsedForVerification;
+    /// The files whose content came out for it.
+    [ThreadStatic] internal static string UnpackedForVerification;
 #endif
     /// Everything read of the archive for the game counts, its directory and earlier files too: at most 16 MB (GAME-07). What is there
     /// by then makes the card.
@@ -70,6 +72,9 @@ internal static partial class GameInArchive
     {
         using var file = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0);
         var counted = new GameStream(file, cancel);
+#if DEBUG
+        UnpackedForVerification = "";
+#endif
         try
         {
             HashSet<string> split;
@@ -77,11 +82,17 @@ internal static partial class GameInArchive
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException)) { return null; } // a volume that does not say what lies in it whole
             var sheet = Gdi(entries);
             long spent = 0;
+            // the sheet is unpacked on the way to the game: it counts from the start, also when it turns out damaged
+            bool Sheet(out Start read)
+            {
+                read = Unpacked(counted, archive, entries, sheet, sheet.Path, cancel, sheet.Size);
+                if (!FarInside(entries, sheet, sheet.Size)) spent = Before(entries, sheet) + sheet.Size;
+                return read.Enough;
+            }
             // a sheet that cannot be had leaves the track Find chose; its content still decides whether it is the game
             if (sheet != null && !NumberedTracks(entries) && !sheet.Encrypted && sheet.Size is > 0 and <= GameFiles.LongestSheet && split?.Contains(sheet.Path) != true
-                && Unpacked(counted, archive, entries, sheet, sheet.Path, cancel) is { Enough: true } lines)
+                && Sheet(out var lines))
             {
-                spent = Before(entries, sheet) + sheet.Size;
                 string track = GameFiles.TrackName(GameFiles.SheetLines(lines.Bytes), ".gdi"), folder = sheet.Path[..(sheet.Path.LastIndexOf('/') + 1)];
                 entry = track == null ? null : entries.FirstOrDefault(e => !e.IsDir && e.Path.Equals(folder + track, StringComparison.OrdinalIgnoreCase));
                 if (entry == null || entry.Encrypted || entry.Size <= 0) { entry = sheet; return null; }
@@ -113,6 +124,9 @@ internal static partial class GameInArchive
         // stopped by the output once it has enough, or by the end of the budget
         try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry, spent)); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
+#if DEBUG
+        if (start.Count > 0) UnpackedForVerification += entry.Path + ";";
+#endif
         cancel.ThrowIfCancellationRequested();
         return start;
     }

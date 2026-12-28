@@ -226,6 +226,11 @@ public partial class MainWindow
         check(Read(Solid("near.tgz", 20 << 20)) is { Title: "COMET SOLID" }, "GAME-13: a sheet and its track behind 20 MB of a solid archive show the card");
         var far = Read(Solid("twice.tgz", 40 << 20));
         check(far == null, "GAME-13: behind 40 MB they do not: what is unpacked for both counts together");
+        const int sheetSize = 80; // of the sheet above
+        far = Read(Solid("edge.tgz", 64 << 20));
+        check(far == null && GameInArchive.UnpackedForVerification == "", "GAME-13: right behind 64 MB nothing is unpacked, the sheet neither (" + GameInArchive.UnpackedForVerification + ")");
+        far = Read(Solid("fits.tgz", (64 << 20) - sheetSize));
+        check(far == null && GameInArchive.UnpackedForVerification == "disc.gdi;", "GAME-13: where the sheet just fits it is read, and its track is left alone (" + GameInArchive.UnpackedForVerification + ")");
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
