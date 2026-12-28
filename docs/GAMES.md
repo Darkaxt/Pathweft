@@ -38,11 +38,14 @@ Pictures the files hold and Pathweft does not show yet, found by a review on 202
 | --- | --- |
 | GAME-09 | Switch `.nsp`, `.xci`, `.nsz` and `.xcz` show the game's own icon, title, publisher and version once the user has named his own key file in Settings. Off until then. Pathweft ships no keys and never looks for any; the file is only read, its content is never kept, logged or exported. This replaces the ruling "no keys are asked for". The control part is not compressed in `.nsz` and `.xcz`. |
 | GAME-10 | GameCube `.rvz` and `.wia` show their banner; no keys are needed. |
-| GAME-11 | PSP discs show the wide picture (`PIC1.PNG`) and Wii U `.wua` the wide start picture (`bootTvTex.tga`) in large tiles and the preview; lists keep the icon. |
-| GAME-12 | A picture that was read once is kept on disk with the file's version, so that a file on a cloud drive shows it in lists and tiles from then on. Nothing is read for a whole cloud folder unasked (CORE-51); a folder's command "Get game pictures" asks for it, says how much is read at most and can be cancelled. |
-| GAME-13 | A DS game in an archive shows its icon also when it lies beyond the first 16 MB, up to a fixed limit. |
+| GAME-11 | PSP discs show their banner (`PIC0.PNG`, else the wallpaper `PIC1.PNG`) and Wii U `.wua` the wide start picture (`bootTvTex.tga`) in large tiles and the preview; lists keep the icon. |
+| GAME-12 | A picture that was read once is kept on disk with the file's version, so that a file on a cloud drive shows it in lists and tiles from then on. Nothing is read for a whole cloud folder unasked (CORE-51); a folder's command "Get game pictures" asks for it, says how much may be downloaded at most and can be cancelled. Nothing is kept of drives that ask for no traces. Clearing holds everywhere at once, and rows far down a folder get their picture when they come into view. |
+| GAME-13 | A DS game in an archive shows its icon also when it lies beyond the first 16 MB, up to fixed limits on what is read and unpacked. |
+| GAME-14 | Dreamcast discs show the picture they hold (`0GDTEX.PVR`), where there is one. |
+| GAME-15 | Xbox discs and programs (`.iso`, `.xiso`, `.xbe`) and game.com cartridges (`.tgc`, `.bin`) show their card with their own picture. |
+| GAME-16 | An agent can ask `get_file_details` for the card's rows of a game file; without asking, no content is read, as before. |
 
-Without a picture in the file: PlayStation, PS2, Saturn and Mega CD discs, and the cartridges other than DS and 3DS. Not planned: Wii (its banner is an animation, not a picture) and encrypted `.cci` files.
+Without a picture in the file: PlayStation, PS2, Saturn and Mega CD discs, and the cartridges other than DS, 3DS and game.com. Not planned: Wii (its banner is an animation, not a picture) and encrypted `.cci` files.
 
 ## Safety of the checks
 
