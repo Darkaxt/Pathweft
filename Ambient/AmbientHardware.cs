@@ -29,6 +29,8 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
     internal bool Mapped { get; init; }
     /// The program's own name for it.
     internal string Name { get; init; } = "";
+    /// As AmbientLight.Kind.
+    internal string Kind { get; init; }
     internal AmbientZone[] Zones { get; init; } = [];
     /// The driver's options as it describes them, and their values.
     internal JsonNode Schema { get; init; }
@@ -60,7 +62,7 @@ internal sealed record AmbientOldLight(string Id, string Identity, bool Own, Amb
             (of.At("zones") as JsonArray ?? []).Any(z => z.Whole("type", 0) == MatrixZone), [.. leds.Select(l => l.Text("name") ?? "")], [.. leds.Select(l => Colour(l.Whole("color", 0)))],
             modes, active, !own || picked.Length > 0 && chosen == null ? null : chosen ?? modes.FirstOrDefault(m => m.Whole("index", -1) == active))
         {
-            Name = of.Text("name") ?? "", Zones = zones, Schema = of.At("schema"), Configuration = of.At("configuration"), Chosen = own ? picked : [],
+            Name = of.Text("name") ?? "", Kind = of.Text("kind"), Zones = zones, Schema = of.At("schema"), Configuration = of.At("configuration"), Chosen = own ? picked : [],
         };
     }
 
