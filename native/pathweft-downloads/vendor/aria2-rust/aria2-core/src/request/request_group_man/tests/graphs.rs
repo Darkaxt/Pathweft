@@ -400,6 +400,7 @@ fn test_remove_takes_the_metadata_of_a_metalink_payload_along() {
             payload_gid,
         )
         .unwrap();
+        let payload = Arc::downgrade(&graph.payload);
         man.add_metalink_graph(graph).unwrap();
         if running {
             assert_eq!(man.fill_from_reserver().len(), 1);
@@ -424,6 +425,7 @@ fn test_remove_takes_the_metadata_of_a_metalink_payload_along() {
         man.resolve_dependencies_for(metadata_gid);
         assert!(man.find_group(payload_gid).is_none());
         assert!(man.fill_from_reserver().is_empty());
+        assert!(payload.upgrade().is_none(), "a removed download must not stay in memory");
     }
 }
 
