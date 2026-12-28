@@ -1,6 +1,14 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.294 | 2026-12-28 | The pictures inside your game files
+- **Switch games** (.nsp, .nsz, .xci, .xcz) show their icon, title, publisher and version. They are encrypted, so choose your own console's key file first: Settings, Previews, Game files. Pathweft only reads that file, and Remove forgets it.
+- **More game files show their own picture:** GameCube .rvz and .wia, PSP discs, Wii U .wua, Dreamcast discs, Xbox discs and programs, Xbox 360 packages and game.com cartridges. Lists show the icon; large tiles and the preview show the banner where there is one.
+- **A picture that was read once is kept.** A game on a cloud drive then shows it without being downloaded again. Settings, Previews, Game files says how much is kept and has Clear.
+- **Get game pictures:** right-click a folder on a cloud drive to read the pictures of all games in it. It first says how much may be downloaded at most, and you can cancel it at any time. Without that command, lists download nothing.
+- **Games in archives:** a DS game shows its icon also when that lies far inside, and a packed Dreamcast disc shows its card.
+- **Agents** can ask what a game file says of itself (get_file_details with game).
+
 ## 1.1.293 | 2026-12-28 | Ambient lights: everything the old light panel had
 - **Save and Discard for the lights:** what you change in the light map, under Devices and in the settings is a draft until you save it. Levels, pauses and Keep awake still work at once.
 - **Lights, state:** the page says what the lights do and why, what they follow, how often they are updated and how far the display dims them. Start again, Open the log and Details are beside it.
