@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using ZstdSharp;
 
 namespace FileExplorer.Games;
 
@@ -13,6 +14,7 @@ internal static class DiscsChecks
     {
         CheckContainers(check);
         CheckGameCubeAndWii(check);
+        CheckRvzAndWia(check);
         CheckWiiU(check);
         CheckPlayStation(check);
     }
@@ -157,6 +159,187 @@ internal static class DiscsChecks
         GameInfo bfi = fmt.Read(new MemBytes(badFst), "badfst.gcm");
         check(bfi is not null && bfi.Banner is null, "GameCube over-promising FST -> safe without banner");
         check(fmt.Read(new MemBytes(new byte[0x1000]), "other.iso") is null, "Non-game .iso -> null for GameCubeWii");
+    }
+
+    static void CheckRvzAndWia(Action<bool, string> check)
+    {
+        var fmt = new GameCubeWiiFormat();
+        check(GameFiles.MayHavePicture("x.rvz") && GameFiles.MayHavePicture("x.wia"), "GameFiles.Pictured includes .rvz and .wia");
+
+        byte[] disc32k = MakeGcnDisc(0x8000, "Made-Up Title", 0x2000);
+
+        // 1. RVZ NONE (32 KB chunk)
+        byte[] rvzNone = BuildRvzWia(isRvz: true, comp: 0, chunkSize: 0x8000, disc32k, [disc32k], null);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzNone), "none.rvz"), "Made-Up Title", "RVZ NONE 32 KB");
+
+        // 2. RVZ Zstandard (32 KB chunk, compressed with ZstdSharp)
+        byte[] rvzZstd = BuildRvzWia(isRvz: true, comp: 5, chunkSize: 0x8000, disc32k, [disc32k], null);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzZstd), "zstd.rvz"), "Made-Up Title", "RVZ Zstd 32 KB");
+
+        // 3. WIA NONE (2 MB chunk)
+        var disc2m = new byte[0x200000];
+        disc32k.CopyTo(disc2m, 0);
+        byte[] wiaNone = BuildRvzWia(isRvz: false, comp: 0, chunkSize: 0x200000, disc2m, [disc2m], null);
+        CheckGcnCard(check, fmt.Read(new MemBytes(wiaNone), "none.wia"), "Made-Up Title", "WIA NONE 2 MB");
+
+        // 4. WIA PURGE (2 MB chunk)
+        byte[] wiaPurge = BuildRvzWia(isRvz: false, comp: 1, chunkSize: 0x200000, disc2m, [disc2m], null);
+        CheckGcnCard(check, fmt.Read(new MemBytes(wiaPurge), "purge.wia"), "Made-Up Title", "WIA PURGE 2 MB");
+
+        // 5-7. RVZ bzip2, LZMA (lc=2,lp=1,pb=1), LZMA2: fixed arrays made with Python stdlib bz2/lzma on disc32k.
+        byte[] bzRaw = [0x42, 0x5A, 0x68, 0x31, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0x54, 0x54, 0x84, 0x0B, 0x00, 0x00, 0x01, 0x40, 0xC0, 0x78, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x20, 0x00, 0x30, 0xC0, 0x04, 0x93, 0x4C, 0x51, 0xB4, 0x13, 0x94, 0x77, 0x0B, 0xB9, 0x22, 0x9C, 0x28, 0x48, 0x2A, 0x2A, 0x42, 0x05, 0x80];
+        byte[] bzGrp = [0x42, 0x5A, 0x68, 0x31, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0xC3, 0x0D, 0x28, 0xB5, 0x00, 0x00, 0x02, 0xC0, 0x60, 0x40, 0x00, 0x40, 0x00, 0x40, 0x00, 0x20, 0x00, 0x30, 0xCC, 0x09, 0x32, 0x49, 0xA4, 0x53, 0x8B, 0xB9, 0x22, 0x9C, 0x28, 0x48, 0x61, 0x86, 0x94, 0x5A, 0x80];
+        byte[] bzChunk = [0x42, 0x5A, 0x68, 0x31, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0x62, 0xFA, 0xAC, 0xA7, 0x00, 0x01, 0x19, 0xFF, 0xAD, 0xF0, 0x00, 0x40, 0x60, 0x40, 0x0B, 0x68, 0x0A, 0x52, 0x87, 0x16, 0x10, 0x76, 0xA5, 0xD4, 0x00, 0x00, 0x00, 0x81, 0x00, 0x10, 0x00, 0x00, 0x40, 0x00, 0x4C, 0x20, 0x00, 0x75, 0x15, 0x1A, 0x1A, 0x06, 0x80, 0x00, 0x69, 0x91, 0xA0, 0x32, 0x79, 0x41, 0x24, 0xA9, 0xE8, 0x9A, 0x68, 0x62, 0x69, 0x89, 0xA0, 0x30, 0x86, 0x26, 0x98, 0x39, 0xCE, 0xE1, 0x26, 0x7B, 0x58, 0x4A, 0xB6, 0x12, 0x1F, 0x60, 0x2F, 0x60, 0x04, 0x68, 0xFA, 0xE2, 0xC2, 0x10, 0x06, 0xE6, 0x01, 0x04, 0x24, 0xCD, 0x28, 0xBA, 0xE1, 0xD8, 0x53, 0xF5, 0x92, 0x6F, 0x03, 0x03, 0xA2, 0xA4, 0x72, 0x95, 0x2E, 0xE4, 0xEE, 0xA5, 0xEF, 0xDB, 0x59, 0x8F, 0xC4, 0xF0, 0x41, 0x00, 0x00, 0x31, 0x18, 0x7C, 0x66, 0xC9, 0x24, 0x96, 0x9A, 0x8B, 0xB9, 0x22, 0x9C, 0x28, 0x48, 0x31, 0x7D, 0x56, 0x53, 0x80];
+        byte[] rvzBz2 = AssembleFixedRvz(2, null, disc32k, bzRaw, bzGrp, bzChunk);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzBz2), "bz2.rvz"), "Made-Up Title", "RVZ bzip2 32 KB");
+
+        // LZMA with 4 GB dictionary size in compr_data[1..4] to verify we never allocate by it.
+        byte[] lzRaw = [0x00, 0x00, 0x6A, 0x1E, 0x7B, 0x93, 0xEE, 0xF4, 0x63, 0xE6, 0xFE, 0x9F, 0x2E, 0xFB, 0xFF, 0xFE, 0xDF, 0x60, 0x00];
+        byte[] lzGrp = [0x00, 0x00, 0x68, 0x1E, 0x91, 0x80, 0x09, 0x7C, 0xC8, 0x1A, 0xA6, 0x0A, 0x9F, 0xFF, 0xFB, 0xC1, 0x40, 0x00];
+        byte[] lzChunk = [0x00, 0x23, 0x96, 0x85, 0xD0, 0x9C, 0x1E, 0x45, 0x48, 0x61, 0x8F, 0xAD, 0xCF, 0x7F, 0x7A, 0xFA, 0xE8, 0xEC, 0x08, 0xDC, 0x7D, 0x2A, 0x59, 0x28, 0x79, 0xBB, 0x0D, 0xA9, 0x24, 0x35, 0x30, 0x6E, 0x30, 0x08, 0x81, 0x04, 0xA1, 0x76, 0x4C, 0x7B, 0x71, 0xE4, 0x4B, 0xC6, 0x53, 0x49, 0xCB, 0x99, 0xBB, 0x50, 0x3A, 0xCB, 0xD6, 0x2C, 0xCA, 0x26, 0x50, 0x64, 0x41, 0xDF, 0xA4, 0xB6, 0x58, 0x09, 0x2D, 0xC6, 0x88, 0xD3, 0x07, 0x0E, 0xB6, 0xF4, 0x79, 0x06, 0x7D, 0x48, 0x44, 0x16, 0x24, 0xEA, 0x36, 0x28, 0xF8, 0x1E, 0xC5, 0x79, 0xF5, 0xCB, 0x48, 0x4F, 0x3D, 0x6D, 0x4B, 0x2D, 0x3A, 0x36, 0xA2, 0x37, 0x76, 0x29, 0xF9, 0x22, 0x89, 0xAD, 0xD4, 0x0F, 0xAA, 0xC9, 0xCF, 0xCC, 0x42, 0x2C, 0xF6, 0x3E, 0xA4, 0x5D, 0x99, 0x21, 0xE7, 0x3D, 0xD8, 0xC8, 0x3F, 0xFB, 0xA9, 0x1A, 0xBA, 0x84, 0xD3, 0x95, 0xC8, 0xC9, 0x05, 0x6B, 0xFF, 0xFF, 0x14, 0xD0, 0x00, 0x00];
+        byte[] rvzLzma = AssembleFixedRvz(3, [56, 0xFF, 0xFF, 0xFF, 0xFF], disc32k, lzRaw, lzGrp, lzChunk);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzLzma), "lzma.rvz"), "Made-Up Title", "RVZ LZMA 32 KB + 4 GB dict");
+
+        byte[] lz2Raw = [0xE0, 0x00, 0x17, 0x00, 0x0D, 0x5D, 0x00, 0x00, 0x6A, 0x1E, 0x7B, 0x93, 0xEE, 0xF4, 0x63, 0xE6, 0xFC, 0x7E, 0xC0, 0x00, 0x00];
+        byte[] lz2Grp = [0x01, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x92, 0x00, 0x00, 0x00, 0x00, 0x00];
+        byte[] lz2Chunk = [0xE0, 0x7F, 0xFF, 0x00, 0x8A, 0x5D, 0x00, 0x23, 0x96, 0x85, 0x9A, 0x94, 0x79, 0xCD, 0xC5, 0x21, 0x6C, 0xFD, 0x70, 0xB9, 0xD0, 0xB8, 0x43, 0x19, 0xC3, 0x64, 0xF5, 0xE4, 0x05, 0xB5, 0x91, 0xC0, 0x61, 0x0D, 0x2E, 0x73, 0x2E, 0x54, 0x3E, 0x58, 0x98, 0xF9, 0x14, 0xC6, 0x04, 0xF7, 0xF6, 0xD4, 0xD5, 0x51, 0x54, 0x0D, 0x5B, 0x75, 0x61, 0x54, 0xEE, 0xDE, 0x13, 0x6E, 0x24, 0x42, 0x0E, 0xA3, 0x18, 0xF7, 0x39, 0x25, 0xD1, 0x41, 0x5D, 0x20, 0xC5, 0x03, 0xAA, 0xB6, 0xBE, 0xEF, 0x18, 0xFF, 0xA5, 0xDB, 0x3A, 0x56, 0x1E, 0x14, 0xDF, 0x15, 0x37, 0x01, 0x0D, 0x70, 0x32, 0xD2, 0x5E, 0x49, 0x97, 0xF3, 0x47, 0x31, 0xB6, 0x81, 0xD2, 0xD5, 0xF3, 0x3A, 0x3C, 0x43, 0x07, 0xF3, 0x7F, 0x48, 0x55, 0x64, 0x09, 0xF1, 0xBF, 0xA0, 0x9F, 0x77, 0xA1, 0x13, 0xFB, 0xC0, 0x40, 0x5C, 0x66, 0x3E, 0xAC, 0x15, 0xDE, 0x61, 0x89, 0xC5, 0x39, 0x8B, 0x2B, 0x8E, 0xD3, 0x3D, 0xA8, 0x9F, 0xB4, 0xD4, 0x00, 0x00];
+        byte[] rvzLzma2 = AssembleFixedRvz(4, [40], disc32k, lz2Raw, lz2Grp, lz2Chunk);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzLzma2), "lzma2.rvz"), "Made-Up Title", "RVZ LZMA2 32 KB + 4 GB dict");
+
+        // 8. Banner across two 32 KB groups + group of size 0 (zeros)
+        byte[] disc96k = MakeGcnDisc(0x18000, "Split Banner", 0x7800);
+        byte[] rvzSplit = BuildRvzWia(isRvz: true, comp: 0, chunkSize: 0x8000, disc96k,
+            [disc96k[..0x8000], disc96k[0x8000..0x10000], []], null);
+        GameBytes splitDisc = DiscImages.Open(new MemBytes(rvzSplit));
+        byte[] zeroTail = splitDisc.Take(0x10000, 16);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzSplit), "split.rvz"), "Split Banner", "RVZ banner across two groups");
+        check(zeroTail is not null && zeroTail.All(b => b == 0), "RVZ group of size 0 reads as zeros");
+
+        // 9. RVZ packed data with a padding run (real data + 0x1000 padding + real data)
+        var packedMs = new MemoryStream();
+        void WriteBe32(uint v) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); packedMs.Write(b); }
+        WriteBe32(0x1800); packedMs.Write(disc32k, 0, 0x1800);
+        WriteBe32(0x80000800); packedMs.Write(new byte[68]); // 0x800 bytes of PRNG padding -> zeros
+        WriteBe32(0x6000); packedMs.Write(disc32k, 0x2000, 0x6000);
+        byte[] rvzPacked = BuildRvzWia(isRvz: true, comp: 0, chunkSize: 0x8000, disc32k, [packedMs.ToArray()], [packedMs.Length]);
+        CheckGcnCard(check, fmt.Read(new MemBytes(rvzPacked), "packed.rvz"), "Made-Up Title", "RVZ packed with padding run");
+
+        // 10. Hostile files: bad chunk size, oversized table, overflow data_off4
+        var badChunk = (byte[])rvzNone.Clone();
+        BinaryPrimitives.WriteUInt32BigEndian(badChunk.AsSpan(0x54), 32 * 1024 * 1024);
+        check(RvzReader.TryOpen(new MemBytes(badChunk), badChunk) is null, "RVZ chunk > 16 MB -> null");
+        var badTable = (byte[])rvzNone.Clone();
+        BinaryPrimitives.WriteUInt32BigEndian(badTable.AsSpan(0xFC), 100_000);
+        check(RvzReader.TryOpen(new MemBytes(badTable), badTable) is null, "RVZ table > 1 MB -> null");
+    }
+
+    static byte[] MakeGcnDisc(int size, string title, int bnrOff)
+    {
+        var gcn = new byte[size];
+        Encoding.ASCII.GetBytes("GZLE01").CopyTo(gcn, 0);
+        gcn[6] = 0; gcn[7] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x1C), 0xC2339F3D);
+        Encoding.ASCII.GetBytes(title).CopyTo(gcn, 0x20);
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x424), 0x1000);
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x428), 0x40);
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x458), 1); // USA
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x1008), 2);
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x1010), (uint)bnrOff);
+        BinaryPrimitives.WriteUInt32BigEndian(gcn.AsSpan(0x1014), 0x1960);
+        Encoding.ASCII.GetBytes("opening.bnr\0").CopyTo(gcn, 0x1018);
+        Encoding.ASCII.GetBytes("BNR1").CopyTo(gcn, bnrOff);
+        BinaryPrimitives.WriteUInt16BigEndian(gcn.AsSpan(bnrOff + 0x20), 0xFC00);
+        return gcn;
+    }
+
+    static void CheckGcnCard(Action<bool, string> check, GameInfo gi, string title, string label) =>
+        check(gi is not null && gi.Console == "Nintendo GameCube" && gi.Title == title
+            && HasRow(gi, "Region", "USA") && gi.Banner is not null && gi.Banner.Width == 96 && gi.Banner.Height == 32, label);
+
+    static byte[] AssembleFixedRvz(uint comp, byte[] comprData, byte[] disc, byte[] rawTable, byte[] grpTable, byte[] chunk)
+    {
+        var buf = new byte[0x200 + chunk.Length];
+        Encoding.ASCII.GetBytes("RVZ\x01").CopyTo(buf, 0);
+        BinaryPrimitives.WriteUInt64BigEndian(buf.AsSpan(0x24), (ulong)disc.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x48), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x4C), comp);
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x54), 0x8000);
+        disc.AsSpan(0, 0x80).CopyTo(buf.AsSpan(0x58));
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0xFC), 1);
+        BinaryPrimitives.WriteUInt64BigEndian(buf.AsSpan(0x100), 0x124);
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x108), (uint)rawTable.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x10C), 1);
+        BinaryPrimitives.WriteUInt64BigEndian(buf.AsSpan(0x110), (ulong)(0x124 + rawTable.Length));
+        BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0x118), (uint)grpTable.Length);
+        if (comprData is not null) { buf[0x11C] = (byte)comprData.Length; comprData.CopyTo(buf, 0x11D); }
+        rawTable.CopyTo(buf, 0x124);
+        grpTable.CopyTo(buf, 0x124 + rawTable.Length);
+        chunk.CopyTo(buf, 0x200);
+        return buf;
+    }
+
+    static byte[] BuildRvzWia(bool isRvz, uint comp, uint chunkSize, byte[] disc, byte[][] groups, int[] rvzPackedSizes)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(new byte[0x124]);
+        var grpTable = new byte[groups.Length * (isRvz ? 12 : 8)];
+        for (int i = 0; i < groups.Length; i++)
+        {
+            while ((ms.Position & 3) != 0) ms.WriteByte(0);
+            uint off4 = (uint)(ms.Position / 4);
+            byte[] payload = groups[i];
+            if (payload.Length > 0)
+            {
+                if (comp == 5) { using var c = new Compressor(); payload = c.Wrap(payload).ToArray(); }
+                else if (comp == 1)
+                {
+                    // PURGE: one segment for the first 0x4000 bytes + 20-byte SHA-1 placeholder.
+                    int segLen = Math.Min(0x4000, payload.Length);
+                    var p = new byte[8 + segLen + 20];
+                    BinaryPrimitives.WriteUInt32BigEndian(p.AsSpan(4), (uint)segLen);
+                    payload.AsSpan(0, segLen).CopyTo(p.AsSpan(8));
+                    payload = p;
+                }
+                ms.Write(payload);
+            }
+            if (isRvz)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(grpTable.AsSpan(i * 12), off4);
+                uint sz = (uint)payload.Length | (comp != 0 && payload.Length > 0 ? 0x80000000u : 0u);
+                BinaryPrimitives.WriteUInt32BigEndian(grpTable.AsSpan(i * 12 + 4), sz);
+                BinaryPrimitives.WriteUInt32BigEndian(grpTable.AsSpan(i * 12 + 8), rvzPackedSizes is not null ? (uint)rvzPackedSizes[i] : 0u);
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(grpTable.AsSpan(i * 8), off4);
+                BinaryPrimitives.WriteUInt32BigEndian(grpTable.AsSpan(i * 8 + 4), (uint)payload.Length);
+            }
+        }
+        var rawTable = new byte[24];
+        BinaryPrimitives.WriteUInt64BigEndian(rawTable.AsSpan(0), 0x80);
+        BinaryPrimitives.WriteUInt64BigEndian(rawTable.AsSpan(8), (ulong)(disc.Length - 0x80));
+        BinaryPrimitives.WriteUInt32BigEndian(rawTable.AsSpan(16), 0);
+        BinaryPrimitives.WriteUInt32BigEndian(rawTable.AsSpan(20), (uint)groups.Length);
+
+        byte[] rawOut = rawTable, grpOut = grpTable;
+        if (comp == 5) { using var c = new Compressor(); rawOut = c.Wrap(rawTable).ToArray(); grpOut = c.Wrap(grpTable).ToArray(); }
+
+        long rawOff = ms.Position; ms.Write(rawOut);
+        long grpOff = ms.Position; ms.Write(grpOut);
+        byte[] file = ms.ToArray();
+        Encoding.ASCII.GetBytes(isRvz ? "RVZ\x01" : "WIA\x01").CopyTo(file, 0);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(0x24), (ulong)disc.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x48), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x4C), comp);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x54), chunkSize);
+        disc.AsSpan(0, 0x80).CopyTo(file.AsSpan(0x58));
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0xFC), 1);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(0x100), (ulong)rawOff);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x108), (uint)rawOut.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x10C), (uint)groups.Length);
+        BinaryPrimitives.WriteUInt64BigEndian(file.AsSpan(0x110), (ulong)grpOff);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0x118), (uint)grpOut.Length);
+        return file;
     }
 
     static void CheckWiiU(Action<bool, string> check)

@@ -1,47 +1,147 @@
-// GAME-04 (docs/GAMES.md): raw LZMA (lc 3, lp 0, pb 2) of the lzma and cdlz hunks of a CHD.
-// Written from the public LZMA specification.
+// GAME-04, GAME-10 (docs/GAMES.md, docs/GAMES-PICTURES.md): raw LZMA and LZMA2 decoder for CHD, WIA and RVZ.
+// Written from the public LZMA / LZMA2 specification (7-Zip SDK).
 namespace FileExplorer.Games;
 
 internal sealed class ChdLzma
 {
-    const int Lc = 3, Pb = 2, PosMask = (1 << Pb) - 1, States = 12, LenToPos = 4;
-    const int IsMatch = 0, IsRep = IsMatch + (States << Pb), IsRepG0 = IsRep + States, IsRepG1 = IsRepG0 + States,
-        IsRepG2 = IsRepG1 + States, IsRep0Long = IsRepG2 + States, PosSlot = IsRep0Long + (States << Pb),
+    const int MaxPb = 4, States = 12, LenToPos = 4;
+    const int IsMatch = 0, IsRep = IsMatch + (States << MaxPb), IsRepG0 = IsRep + States, IsRepG1 = IsRepG0 + States,
+        IsRepG2 = IsRepG1 + States, IsRep0Long = IsRepG2 + States, PosSlot = IsRep0Long + (States << MaxPb),
         SpecPos = PosSlot + (LenToPos << 6), Align = SpecPos + 115, LenCoder = Align + 16, RepLenCoder = LenCoder + 514,
         Literal = RepLenCoder + 514;
 
     readonly byte[] src;
-    readonly ushort[] probs = new ushort[Literal + (768 << Lc)];
+    ushort[] probs;
+    int lc, lp, pb, posMask, lpMask;
     uint range = 0xFFFFFFFFu, code;
-    int at = 5, state;
+    int at, endAt, state;
     uint rep0, rep1, rep2, rep3;
     /// The data ended before the output did: what comes after is worthless.
     bool cut;
 
-    ChdLzma(byte[] src)
+    ChdLzma(byte[] src, int lc, int lp, int pb)
     {
         this.src = src;
-        code = GameText.U32Big(src, 1);
+        endAt = src.Length;
+        SetProps(lc, lp, pb);
+        ResetState();
+    }
+
+    void SetProps(int newLc, int newLp, int newPb)
+    {
+        lc = newLc;
+        lp = newLp;
+        pb = newPb;
+        posMask = (1 << pb) - 1;
+        lpMask = (1 << lp) - 1;
+        probs = new ushort[Literal + (768 << (lc + lp))];
+    }
+
+    void ResetState()
+    {
+        state = 0;
+        rep0 = rep1 = rep2 = rep3 = 0;
         Array.Fill(probs, (ushort)1024);
     }
 
-    /// How many bytes came out; -1 for damaged data.
-    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst)
+    bool InitRange(int offset, int length)
     {
-        if (src.Length < 5 || src[0] != 0 || dst.IsEmpty) return -1;
-        return new ChdLzma(src.ToArray()).Run(dst);
+        if (length < 5 || offset < 0 || offset + length > src.Length || src[offset] != 0) return false;
+        range = 0xFFFFFFFFu;
+        code = GameText.U32Big(src, offset + 1);
+        at = offset + 5;
+        endAt = offset + length;
+        cut = false;
+        return true;
     }
 
-    int Run(Span<byte> dst)
+    /// How many bytes came out; -1 for damaged data. CHD uses lc 3, lp 0, pb 2.
+    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst) => Decode(src, dst, lc: 3, lp: 0, pb: 2);
+
+    /// Raw LZMA with explicit lc, lp, pb; -1 for damaged data.
+    internal static int Decode(ReadOnlySpan<byte> src, Span<byte> dst, int lc, int lp, int pb)
     {
-        int di = 0;
-        while (di < dst.Length)
+        if (lc < 0 || lc > 8 || lp < 0 || lp > 4 || pb < 0 || pb > 4) return -1;
+        if (src.Length < 5 || src[0] != 0 || dst.IsEmpty) return -1;
+        var dec = new ChdLzma(src.ToArray(), lc, lp, pb);
+        return dec.InitRange(0, src.Length) ? dec.Run(dst, 0, dst.Length, 0) : -1;
+    }
+
+    /// LZMA2 stream framing over raw LZMA chunks; -1 for damaged data.
+    internal static int DecodeLzma2(ReadOnlySpan<byte> src, Span<byte> dst)
+    {
+        if (src.IsEmpty) return -1;
+        byte[] buf = src.ToArray();
+        ChdLzma dec = null;
+        int si = 0, di = 0, dictStart = 0;
+        bool needDictReset = true, needProps = true;
+
+        while (si < buf.Length)
         {
-            int posState = di & PosMask;
-            if (Bit(IsMatch + (state << Pb) + posState) == 0)
+            byte ctrl = buf[si++];
+            if (ctrl == 0) return di;
+
+            if (ctrl == 1 || ctrl == 2)
             {
-                if (state >= 7 && rep0 >= (uint)di) return -1;
-                dst[di] = ReadLiteral(di > 0 ? dst[di - 1] : (byte)0, state >= 7 ? dst[di - 1 - (int)rep0] : -1);
+                if (ctrl == 1) { dictStart = di; needDictReset = false; }
+                else if (needDictReset) return -1;
+                if (si + 2 > buf.Length) return -1;
+                int size = ((buf[si] << 8) | buf[si + 1]) + 1;
+                si += 2;
+                if (size > buf.Length - si || size > dst.Length - di) return -1;
+                buf.AsSpan(si, size).CopyTo(dst.Slice(di, size));
+                si += size;
+                di += size;
+                continue;
+            }
+
+            if (ctrl < 0x80) return -1;
+            int mode = (ctrl >> 5) & 3;
+            if (mode == 3) { dictStart = di; needDictReset = false; }
+            else if (needDictReset) return -1;
+            if (mode < 2 && needProps) return -1;
+
+            if (si + 4 > buf.Length) return -1;
+            int unpacked = (((ctrl & 0x1F) << 16) | (buf[si] << 8) | buf[si + 1]) + 1;
+            int packed = ((buf[si + 2] << 8) | buf[si + 3]) + 1;
+            si += 4;
+            if (unpacked > dst.Length - di) return -1;
+
+            if (mode >= 2)
+            {
+                if (si >= buf.Length) return -1;
+                int prop = buf[si++];
+                if (prop >= 225) return -1;
+                int cLc = prop % 9; prop /= 9;
+                int cLp = prop % 5, cPb = prop / 5;
+                if (cLc + cLp > 4) return -1;
+                if (dec is null) dec = new ChdLzma(buf, cLc, cLp, cPb);
+                else { dec.SetProps(cLc, cLp, cPb); dec.ResetState(); }
+                needProps = false;
+            }
+            else if (mode == 1) dec!.ResetState();
+
+            if (packed > buf.Length - si || !dec!.InitRange(si, packed)) return -1;
+            int got = dec.Run(dst, di, di + unpacked, dictStart);
+            if (got != unpacked) return -1;
+            si += packed;
+            di += unpacked;
+        }
+        return -1;
+    }
+
+    int Run(Span<byte> dst, int start, int end, int dictStart)
+    {
+        int di = start;
+        while (di < end)
+        {
+            int posState = (di - dictStart) & posMask;
+            if (Bit(IsMatch + (state << pb) + posState) == 0)
+            {
+                if (state >= 7 && rep0 >= (uint)(di - dictStart)) return -1;
+                byte before = di > dictStart ? dst[di - 1] : (byte)0;
+                int matched = state >= 7 ? dst[di - 1 - (int)rep0] : -1;
+                dst[di] = ReadLiteral(di - dictStart, before, matched);
                 di++;
                 state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
             }
@@ -50,12 +150,12 @@ internal sealed class ChdLzma
                 int length = Bit(IsRep + state) == 1 ? Repeat(posState) : Match(posState);
                 if (cut) return -1;
                 if (rep0 == 0xFFFFFFFFu) break; // the end mark
-                if (rep0 >= (uint)di || length > dst.Length - di) return -1;
+                if (rep0 >= (uint)(di - dictStart) || length > end - di) return -1;
                 for (int from = di - 1 - (int)rep0; length > 0; length--) dst[di++] = dst[from++];
             }
             if (cut) return -1;
         }
-        return di;
+        return di - start;
     }
 
     /// One of the last four distances again; the length to copy.
@@ -63,7 +163,7 @@ internal sealed class ChdLzma
     {
         if (Bit(IsRepG0 + state) == 0)
         {
-            if (Bit(IsRep0Long + (state << Pb) + posState) == 0) { state = state < 7 ? 9 : 11; return 1; }
+            if (Bit(IsRep0Long + (state << pb) + posState) == 0) { state = state < 7 ? 9 : 11; return 1; }
         }
         else
         {
@@ -98,9 +198,10 @@ internal sealed class ChdLzma
     }
 
     /// matched: the byte the last distance points at, or -1.
-    byte ReadLiteral(byte before, int matched)
+    byte ReadLiteral(int pos, byte before, int matched)
     {
-        int probability = Literal + 768 * (before >> (8 - Lc)), symbol = 1;
+        int litState = ((pos & lpMask) << lc) | (before >> (8 - lc));
+        int probability = Literal + 768 * litState, symbol = 1;
         while (matched >= 0 && symbol < 0x100)
         {
             int expected = (matched >> 7) & 1;
@@ -166,7 +267,7 @@ internal sealed class ChdLzma
         if (range >= 0x01000000u) return;
         range <<= 8;
         code <<= 8;
-        if (at < src.Length) code |= src[at++];
+        if (at < endAt) code |= src[at++];
         else cut = true;
     }
 }

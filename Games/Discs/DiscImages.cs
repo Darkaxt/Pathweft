@@ -17,6 +17,7 @@ internal static class DiscImages
 
         return (GameBytes)CisoGcnReader.TryOpen(file, head)
             ?? (GameBytes)GczReader.TryOpen(file, head)
+            ?? (GameBytes)RvzReader.TryOpen(file, head)
             ?? (GameBytes)WbfsReader.TryOpen(file, head)
             ?? (GameBytes)WuxReader.TryOpen(file, head)
             ?? (GameBytes)CisoPspReader.TryOpen(file, head)

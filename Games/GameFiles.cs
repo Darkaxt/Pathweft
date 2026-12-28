@@ -25,7 +25,7 @@ internal static class GameFiles
     static readonly HashSet<string> Pictured = new(StringComparer.OrdinalIgnoreCase)
     {
         ".3ds", ".cci", ".cia", ".cxi", ".3dsx", ".zcci", ".zcia", ".zcxi", ".z3dsx", ".nds", ".dsi", ".srl",
-        ".iso", ".gcm", ".ciso", ".gcz", ".cso", ".chd", ".wua", ".vpk",
+        ".iso", ".gcm", ".ciso", ".gcz", ".cso", ".chd", ".wua", ".vpk", ".rvz", ".wia",
     };
 
     internal static IReadOnlyCollection<string> Extensions => byExtension.Value.Keys;

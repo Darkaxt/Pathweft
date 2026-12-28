@@ -26,14 +26,15 @@ internal sealed class GameCubeWiiFormat : IGameFormat
         byte[] probe = file.Take(0, 4);
         if (probe is null) return null;
         uint firstMagic = GameText.U32Big(probe, 0);
-        if (firstMagic == WiaMagic || firstMagic == RvzMagic)
+        disc = DiscImages.Open(file);
+        if (disc == file && (firstMagic == WiaMagic || firstMagic == RvzMagic))
         {
+            // Wii discs in WIA/RVZ stay header-only (GAME-10); RvzReader.TryOpen returns null for them.
             headerOnly = true;
             header = file.Take(0x58, 0x64);
         }
         else
         {
-            disc = DiscImages.Open(file);
             header = disc.Take(0, 0x64);
         }
 
