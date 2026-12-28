@@ -87,7 +87,7 @@ internal sealed partial class QuickControlsController
 
         var screen = state.Screen;
         bool warm = screen.Managed && !screen.Pause.Active;
-        Task Warm(AmbientClient c) => screen.Managed ? c.PauseAsync("screen", "enable") : c.ManageScreenAsync(true);
+        static Task Warm(AmbientClient c) => AmbientControls.WarmAsync(c);
         all.Add(Tile("ambient.screen", "\uE793", "Warm screen", screen.Say, warm, c => warm ? c.PauseAsync("screen", "forever") : Warm(c),
             !screen.Managed ? null : [
                 .. warm ? AmbientPage.ScreenSteps.Select(step => Choice(step.Label, step.Label, false, c => c.OffsetAsync(step.Name, step.Delta))) : [],

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using FileExplorer.Ambient;
 
@@ -9,6 +10,7 @@ internal static partial class McpTools
 {
     static readonly string[] LightsTools = ["get_lights", "set_lights"];
     const string NotTold = "not told to agents";
+    const int MostLightsValue = 2000;
 
     static object LightsDefinition(string name) => name switch
     {
@@ -29,7 +31,7 @@ internal static partial class McpTools
                 properties = new
                 {
                     name = new { type = "string", maxLength = 300, description = "A control's name from get_lights" },
-                    value = new { type = "string", maxLength = 300, description = "A value it takes, like off, 60 or 2026-12-31 23:30" }
+                    value = new { type = "string", maxLength = MostLightsValue, description = "A value it takes, like off, 60 or 2026-12-31 23:30" }
                 },
                 required = new[] { "name", "value" },
                 additionalProperties = false
@@ -47,10 +49,11 @@ internal static partial class McpTools
         if (tool == "get_lights") return LightsView(all);
         var arguments = new Arguments(value);
         var control = AmbientControls.Find(all, arguments.Text("name", max: 300) ?? throw new ArgumentException("Give name."));
-        string wanted = (arguments.Text("value", max: 300) ?? throw new ArgumentException("Give value.")).Trim();
+        string wanted = (arguments.Text("value", max: MostLightsValue) ?? throw new ArgumentException("Give value.")).Trim();
         var change = control.Plan(wanted);
         string row = LightsRow(control, wanted);
-        if (Same(control.Value, wanted)) return McpReview.Answer("Nothing to change", "It is already so.", new[] { row }, null);
+        // only of what is stored; and that a private value is the one asked about would tell it
+        if (NothingToDo(control, wanted)) return McpReview.Answer("Nothing to change", "It is already so.", new[] { row }, null);
         var (outcome, timedOut) = await McpReview.Show(token => AskLights(control, wanted, change, token), cancel);
         return outcome == null ? McpReview.Answer("Declined", Unanswered(timedOut, cancel), new[] { row }, null) : McpReview.Answer(outcome.State, outcome.Detail, new[] { row }, outcome.After);
     }
@@ -61,9 +64,16 @@ internal static partial class McpTools
         controls = all.Select(c => new { name = c.Name, label = c.Label, value = Told(c), takes = c.Takes }).ToArray()
     };
 
-    static string Told(AmbientControl c) => c.Private && c.Value != AmbientControl.Nothing ? NotTold : c.Value;
-    static string LightsRow(AmbientControl c, string wanted) => c.Value == AmbientControl.Nothing ? $"{c.Label}: {wanted}" : $"{c.Label}: {Told(c)} → {wanted}";
-    static bool Same(string now, string wanted) => string.Equals(now, wanted.TrimEnd('%'), StringComparison.OrdinalIgnoreCase);
+    internal static bool NothingToDo(AmbientControl c, string wanted) => c is { Settled: true, Private: false } && Same(c.Value, wanted);
+    static string Told(AmbientControl c) => c.Private ? NotTold : c.Value;
+    static string LightsRow(AmbientControl c, string wanted) => Told(c) == AmbientControl.Nothing ? $"{c.Label}: {wanted}" : $"{c.Label}: {Told(c)} → {wanted}";
+
+    static bool Same(string now, string wanted)
+    {
+        static string Bare(string text) => text.Replace(" ", "").TrimEnd('%');
+        static double? Number(string text) => double.TryParse(Bare(text), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double n) ? n : null;
+        return string.Equals(Bare(now), Bare(wanted), StringComparison.OrdinalIgnoreCase) || Number(now) is { } a && a == Number(wanted);
+    }
 
     internal static Task<DownloadChangeWindow.Outcome> AskLights(AmbientControl control, string wanted, Func<Task> change, CancellationToken cancel) =>
         DownloadChangeWindow.Ask("Change the lights — Pathweft", "Change the ambient lights?", [LightsRow(control, wanted)], async _ =>
@@ -71,10 +81,11 @@ internal static partial class McpTools
             try { await change(); }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return new("Not applied", error.Message, null); }
             AmbientControl now;
-            try { now = (await AmbientControls.ReadAsync()).FirstOrDefault(c => c.Name == control.Name); }
+            // from the light program that took the change; whether one runs is asked of any
+            try { now = (await AmbientControls.ReadAsync(control.Name == AmbientControls.Running ? null : control.At)).FirstOrDefault(c => c.Name == control.Name); }
             catch (InvalidOperationException) { now = null; }
             object after = now == null ? null : new { name = now.Name, value = Told(now) };
-            return now != null && Same(now.Value, wanted) ? new("Confirmed", "Read back from the light program.", after)
-                : new("Accepted", now == null ? "The light program took the change; it could not be read back." : now.Value == AmbientControl.Nothing ? "The light program took the change." : $"The light program took the change. It says now: {Told(now)}.", after);
+            return now is { Settled: true } && Same(now.Value, wanted) ? new("Confirmed", "Read back from the light program.", after)
+                : new("Accepted", now == null ? "The light program took the change; it could not be read back." : Told(now) is AmbientControl.Nothing or NotTold ? "The light program took the change." : $"The light program took the change. It says now: {Told(now)}.", after);
         }, cancel);
 }

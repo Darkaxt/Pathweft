@@ -283,6 +283,21 @@ public partial class MainWindow
         check(strip && wrong && rows.Says("No light answers at this address"), "AMB-23 a light is added by its address, a strip with its number of sections; what is wrong is said");
         rows.Fake.Take(); await rows.Click("light:l2"); await rows.Settled();
         check(rows.Fake.Take().Single() == """{"command":"network","action":"remove","device":"l2"}""" && rows.Get<Button>("light:l2") == null && rows.Shown("light:l1"), "AMB-23 and it is removed again");
+
+        // AMB-64: from the settings of another PC, whose keys are not here
+        rows.Fake.Change(s => s["unpaired"] = new JsonArray(new JsonObject { ["id"] = "nanoleaf-9", ["kind"] = "nanoleaf", ["address"] = "192.0.2.9", ["model"] = "NL00", ["sections"] = 30 }));
+        rows.Fake.Found = [new JsonObject { ["kind"] = "nanoleaf", ["address"] = "192.0.2.19", ["model"] = "NL00", ["usable"] = true, ["added"] = false, ["again"] = "nanoleaf-9", ["sections"] = 30 }];
+        await rows.Settled();
+        bool waits = rows.Shown("light:pair:nanoleaf-9") && rows.Shown("light:nanoleaf-9");
+        await Find(); // it has another address by now
+        rows.Fake.Take();
+        rows.Page.AskTextForVerification = _ => null; await rows.Click("found:192.0.2.19");
+        bool kept = rows.Fake.Take().Length == 0;
+        string moved = null;
+        rows.Page.AskTextForVerification = q => { moved = q; return ""; }; await rows.Click("light:pair:nanoleaf-9"); await rows.Settled();
+        string[] paired = rows.Fake.Take();
+        check(waits && kept && moved.StartsWith("Pair the light") && paired is [var one] && one == """{"command":"network","action":"add","kind":"nanoleaf","address":"192.0.2.9","sections":30,"device":"nanoleaf-9"}""" && rows.Get<Button>("light:pair:nanoleaf-9") == null,
+            "AMB-64 a light whose key is not on this PC is paired in its place, with its sections, once that was agreed to: " + $"{waits} {kept} {moved} {string.Join(" ", paired)}");
     }
 
     async Task VerifyAmbientSwitch(Action<bool, string> check)

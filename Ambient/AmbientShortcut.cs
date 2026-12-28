@@ -60,5 +60,14 @@ internal static class AmbientShortcut
         return name == null ? null : Join(held.HasFlag(ModifierKeys.Control), held.HasFlag(ModifierKeys.Alt), held.HasFlag(ModifierKeys.Shift), held.HasFlag(ModifierKeys.Windows), name);
     }
 
+    /// A typed shortcut like ctrl+alt+f5 as it is stored; null: it is none.
+    internal static string Typed(string text)
+    {
+        string[] parts = [.. text.Split('+').Select(p => p.Trim().ToLowerInvariant())];
+        if (parts[^1].Length == 0 || parts[..^1].Any(p => p is not ("ctrl" or "control" or "alt" or "shift" or "win" or "windows" or "meta"))) return null;
+        bool Held(params string[] names) => parts[..^1].Any(names.Contains);
+        return Named(char.ToUpperInvariant(parts[^1][0]) + parts[^1][1..]) is { } key ? Join(Held("ctrl", "control"), Held("alt"), Held("shift"), Held("win", "windows", "meta"), key) : null;
+    }
+
     static string Join(bool control, bool alt, bool shift, bool win, string key) => (control ? "Ctrl+" : "") + (alt ? "Alt+" : "") + (shift ? "Shift+" : "") + (win ? "Win+" : "") + key;
 }

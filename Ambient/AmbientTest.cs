@@ -20,8 +20,11 @@ internal sealed class AmbientTest : IDisposable
     /// The standby effect on the lights.
     internal Task ShowStandbyAsync(AmbientClient client) => BeginAsync(client, new() { ["command"] = "preview_standby" });
 
-    /// Ends by itself after two seconds; the OpenRGB program needs the connection for that long.
-    internal static Task IdentifyAsync(AmbientClient client, JsonObject request) => new AmbientTest().BeginAsync(client, request, TimeSpan.FromSeconds(2.2));
+    /// How long a light is lit up to be found: the light programs end it after two seconds.
+    internal static readonly TimeSpan Look = TimeSpan.FromSeconds(2.2);
+
+    /// Ends by itself. Both light programs need the connection for that long, and so whoever asks must not be gone before.
+    internal static Task IdentifyAsync(AmbientClient client, JsonObject request) => new AmbientTest().BeginAsync(client, request, Look);
 
     /// Before the light program is told to stop whatever test it has.
     internal static void EndPresent() => Volatile.Read(ref present)?.Dispose();

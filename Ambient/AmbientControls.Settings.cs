@@ -31,7 +31,8 @@ internal static partial class AmbientControls
     {
         AmbientControl Pick(string key, string label, AmbientSettings.Choice[] choices)
             => Of("output." + key, label, state.Settings.Text(key) ?? choices[0].Id, [.. choices.Select(c => (c.Id, (Func<Task>)(() => client.SaveOutputAsync(key, c.Id))))])
-                with { Takes = string.Join(", ", choices.Select(c => $"{c.Id} ({c.Name})")) };
+                with { Settled = true, Takes = string.Join(", ", choices.Select(c => $"{c.Id} ({c.Name})")) };
+        yield return Flag("output.enabled", "Lights follow the screen", state.Settings.Yes("enabled", true), on => client.SaveOutputAsync("enabled", on));
         yield return Number("output.fullscreen_intensity", "Level in fullscreen programs", Math.Round(state.Levels.Fullscreen), 0, 100, true, n => client.SaveOutputAsync("fullscreen_intensity", n));
         yield return Pick("strategy", "Colour of a light", AmbientSettings.Strategies);
         yield return Pick("smoothing_mode", "How changes are smoothed", AmbientSettings.Smoothing);
@@ -55,11 +56,16 @@ internal static partial class AmbientControls
     {
         var screen = state.Screen;
         bool warm = screen.Managed && !screen.Pause.Active;
-        yield return Pause("warm_screen", "Warm screen", screen.Pause, warm, () => screen.Managed ? client.PauseAsync("screen", "enable") : client.ManageScreenAsync(true), (mode, minutes) => client.PauseAsync("screen", mode, minutes));
+        yield return Pause("warm_screen", "Warm screen", screen.Pause, warm,
+            async () => (await NowAsync(client).ConfigureAwait(false)).Screen is { Managed: true, Pause.Active: false }, () => WarmAsync(client), (mode, minutes) => client.PauseAsync("screen", mode, minutes));
         yield return Flag("warm_screen_used", "Warm and dim the screen at night", screen.Managed, client.ManageScreenAsync);
         yield return Of("warm_screen_adjust", "Warmer, cooler, brighter or dimmer for now", screen.Adjusted ? "adjusted" : "schedule",
             [.. AmbientPage.ScreenSteps.Select(step => (step.Label.ToLowerInvariant(), (Func<Task>)(() => client.OffsetAsync(step.Name, step.Delta)))), ("schedule", () => client.ScreenAsync("offset_reset"))]);
-        yield return Flag("screen.preview", "Preview a day", screen.Preview, on => on == screen.Preview ? Task.CompletedTask : client.ScreenAsync("preview"));
+        yield return Flag("screen.preview", "Preview a day", screen.Preview, async on =>
+        {
+            // the light program only turns it over, and ends it by itself
+            if ((await NowAsync(client).ConfigureAwait(false)).Screen.Preview != on) await client.ScreenAsync("preview").ConfigureAwait(false);
+        }) with { Settled = false };
         foreach (string part in new[] { "Day", "Night" })
         {
             string of = part + "Configuration", name = "screen." + part.ToLowerInvariant();
@@ -84,19 +90,20 @@ internal static partial class AmbientControls
 
         AmbientControl Hour(string name, string label, string key) => new("screen." + name, label,
             TimeSpan.TryParse(screen.Settings.Text(key), CultureInfo.InvariantCulture, out var now) ? now.ToString("hh\\:mm") : AmbientControl.Nothing, "a time like 07:30", text =>
-                TimeSpan.TryParseExact(text.Trim(), ["hh\\:mm", "h\\:mm"], CultureInfo.InvariantCulture, out var t) ? () => client.SaveScreenAsync(s => s[key] = t.ToString("hh\\:mm\\:ss"))
-                : throw new ArgumentException($"screen.{name} takes: a time like 07:30"));
+                TimeSpan.TryParseExact(text.Trim(), Clock, CultureInfo.InvariantCulture, out var t) ? () => client.SaveScreenAsync(s => s[key] = t.ToString("hh\\:mm\\:ss"))
+                : throw new ArgumentException($"screen.{name} takes: a time like 07:30")) { Settled = true };
     }
 
     /// Both together: one without the other is no place.
     static AmbientControl Place(AmbientClient client, AmbientScreen screen)
     {
         const string takes = "latitude, longitude, like 48.86, 2.35";
+        static string Exact(double n) => n.ToString("0.##############", CultureInfo.InvariantCulture); // as it was given: a few digits more or less are another place
         var now = screen.Settings.At("Location");
-        return new("screen.place", "Place for sunrise and sunset", now.Number("Latitude") is { } north && now.Number("Longitude") is { } east ? $"{Say(north)}, {Say(east)}" : AmbientControl.Nothing, takes, text =>
+        return new("screen.place", "Place for sunrise and sunset", now.Number("Latitude") is { } north && now.Number("Longitude") is { } east ? $"{Exact(north)}, {Exact(east)}" : AmbientControl.Nothing, takes, text =>
         {
             if (text.Split(',') is not [var a, var b] || Amount(a, -90, 90, false) is not { } latitude || Amount(b, -180, 180, false) is not { } longitude) throw new ArgumentException("screen.place takes: " + takes);
             return () => client.SaveScreenAsync(s => (Part(s, "Location")["Latitude"], Part(s, "Location")["Longitude"]) = (latitude, longitude));
-        }) { Private = true };
+        }) { Settled = true };
     }
 }

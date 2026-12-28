@@ -15,11 +15,12 @@ namespace FileExplorer.Ambient;
 
 internal sealed partial class AmbientSettings
 {
-    const string Leaving = "IsApplicationWhitelistEnabled", Left = "WhitelistedApplications", PathKey = "ExecutableFilePath";
+    const string Leaving = "IsApplicationWhitelistEnabled", PathKey = "ExecutableFilePath";
+    internal const string Left = "WhitelistedApplications";
 
     internal static readonly Choice[] Smoothing = [new("time", "Over a set time"), new("ema", "By a share of each picture")];
 
-    static readonly (string Key, string Label)[] Shortcuts =
+    internal static readonly (string Key, string Label)[] Shortcuts =
     [
         ("ToggleHotKey", "Warm screen on or off"), ("FocusWindowHotKey", "Show the Lights page"), ("IncreaseTemperatureOffsetHotKey", "Cooler"), ("DecreaseTemperatureOffsetHotKey", "Warmer"),
         ("IncreaseBrightnessOffsetHotKey", "Brighter"), ("DecreaseBrightnessOffsetHotKey", "Dimmer"), ("ResetConfigurationOffsetHotKey", "Back to the schedule"),
@@ -184,7 +185,7 @@ internal sealed partial class AmbientSettings
 
     // ---- levels in programs
 
-    static JsonObject Profiles(JsonObject settings) => settings["fullscreen_profiles"] as JsonObject ?? (JsonObject)(settings["fullscreen_profiles"] = new JsonObject());
+    internal static JsonObject Profiles(JsonObject settings) => settings["fullscreen_profiles"] as JsonObject ?? (JsonObject)(settings["fullscreen_profiles"] = new JsonObject());
 
     /// How the engine knows a program: its file's name in small letters.
     internal static string ProgramKey(string text)
@@ -290,16 +291,16 @@ internal sealed partial class AmbientSettings
         });
     }
 
-    static JsonArray Paths(JsonObject settings, string without, string with)
+    internal static JsonArray Paths(JsonObject settings, string without, string with)
     {
         var all = new JsonArray([.. (settings[Left] as JsonArray ?? []).Where(p => !string.Equals(p.Text(PathKey), without, StringComparison.OrdinalIgnoreCase)).Select(p => p.DeepClone())]);
         if (with != null) all.Add((JsonNode)new JsonObject { [PathKey] = with });
         return all;
     }
 
-    const int MostLeft = 200;
+    internal const int MostLeft = 200;
 
-    static string[] LeftOut(AmbientState s) => [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
+    internal static string[] LeftOut(AmbientState s) => [.. (s.Screen.Settings.At(Left) as JsonArray ?? []).Select(p => p.Text(PathKey)).Where(p => !string.IsNullOrEmpty(p))];
 
     /// whole: these are all of them from now on; else they come to those there are.
     void LeaveOut(bool whole, params string[] paths)
@@ -438,9 +439,15 @@ internal sealed partial class AmbientSettings
         {
             var mine = (s.Devices ?? []).Where(d => d.Network != null).ToArray();
             string Name(AmbientDevice d) => s.Levels.Lights.FirstOrDefault(l => l.Id == d.Id)?.Name ?? AmbientFound.KindName(d.Network.Kind);
-            Rebuild("light", string.Join("|", mine.Select(d => d.Id + Name(d) + d.Network.Address)), () =>
+            Rebuild("light", string.Join("|", mine.Select(d => d.Id + Name(d) + d.Network.Address).Concat(s.Unpaired.Select(l => "pair" + l.Id + l.Light.Address))), () =>
             {
                 networkRows.Children.Clear();
+                foreach (var (id, light) in s.Unpaired) // AMB-64: after a restore on another PC
+                {
+                    string name = s.Levels.Lights.FirstOrDefault(l => l.Id == id)?.Name ?? AmbientFound.KindName(light.Kind);
+                    networkRows.Children.Add(Line($"{name} \u00B7 {light.Address} \u00B7 has to be paired on this PC", Act("light:pair:" + id, "Pair\u2026", "Pair " + name, () => PairLight(id, light, light.Address)),
+                        Act("light:" + id, "Remove", "Remove " + name, () => Send("light", c => c.RemoveLightAsync(id)))));
+                }
                 foreach (var light in mine)
                     networkRows.Children.Add(Line($"{Name(light)} \u00B7 {(light.Network.Address.Length > 0 ? light.Network.Address : "not found yet")}", Act("light:" + light.Id, "Remove", "Remove " + Name(light), () => Send("light", c => c.RemoveLightAsync(light.Id)))));
             });
@@ -461,7 +468,8 @@ internal sealed partial class AmbientSettings
         if (fresh.Length == 0) { foundRows.Children.Add(Says(found.Length == 0 ? "No light answered." : "Every light that answered is added already.")); return; }
         foreach (var light in fresh)
         {
-            var add = Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
+            var add = light.Again is { } id ? Act("found:" + light.Address, "Pair\u2026", "Pair " + light.Say, () => PairLight(id, new(light.Kind, light.Address, light.Model, light.Sections), light.Address, at))
+                : Act("found:" + light.Address, "Add", "Add " + light.Say, () => AddLight(light.Kind, light.Address, at));
             add.IsEnabled = light.Usable;
             if (!light.Usable) add.Content = "Not supported";
             foundRows.Children.Add(Line($"{light.Say} \u00B7 {light.Address}", add));
@@ -477,21 +485,39 @@ internal sealed partial class AmbientSettings
         Send("light", async c => { await c.AddLightAsync(kind, address.Trim(), sections); foundRows.Children.Clear(); }, at);
     }
 
+    /// It keeps its place in the light map and its levels.
+    void PairLight(string id, AmbientNetworkLight light, string address, AmbientEndpoint at = null)
+    {
+        if (Sure("Pair the light with this PC?", "Hold its power button until it flashes, then press Pair.", "Pair"))
+            Send("light", async c => { await c.AddLightAsync(light.Kind, address, light.Sections, id); foundRows.Children.Clear(); }, at);
+    }
+
+    bool Sure(string question, string detail, string yes)
+    {
+#if DEBUG
+        if (AskTextForVerification != null) return Asking(() => AskTextForVerification(question)) != null;
+#endif
+        return Asking(() => PromptDialog.Choose(Window.GetWindow(this), question, detail, yes, "Cancel") == 0 ? yes : null) != null;
+    }
+
     // ---- AMB-56: where the light program that answers keeps its files
 
     readonly StackPanel files = new();
     readonly TextBlock folder = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) };
     (AmbientEndpoint At, bool Own) folderOf;
 
+    /// Pathweft's own, whichever light program runs.
+    internal static readonly (string Key, string Label, string Hint)[] Switches =
+    [
+        (Thermals.ThermalsSettings.LightsLevelsKey, "Quick controls open with the levels of the lights", "Back leads to the tiles, Esc closes them"),
+        (Thermals.ThermalsSettings.LightsTrayKey, "A double click on Pathweft's icon opens the Lights page", null),
+        (Thermals.ThermalsSettings.LightsWindowKey, "The lights end with Pathweft's window", "Closing the window ends them, also when Pathweft stays in the notification area; opening it starts them"),
+    ];
+
     void BuildFiles()
     {
         files.Children.Add(Heading("Notification area and window"));
-        foreach (var (key, label, hint) in new[]
-        {
-            (Thermals.ThermalsSettings.LightsLevelsKey, "Quick controls open with the levels of the lights", "Back leads to the tiles, Esc closes them"),
-            (Thermals.ThermalsSettings.LightsTrayKey, "A double click on Pathweft's icon opens the Lights page", null),
-            (Thermals.ThermalsSettings.LightsWindowKey, "The lights end with Pathweft's window", "Closing the window ends them, also when Pathweft stays in the notification area; opening it starts them"),
-        }) Own(key, label, hint);
+        foreach (var (key, label, hint) in Switches) Own(key, label, hint);
         files.Children.Add(Heading("Files of the light program"));
         var line = Line("", Act("folder", "Open", "Open the folder of the settings", () => OpenFolder(null)), Act("folder_log", "Open the logs", "Open the folder of the logs", () => OpenFolder("logs")));
         line.Children.RemoveAt(line.Children.Count - 1);

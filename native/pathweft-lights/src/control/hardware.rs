@@ -79,7 +79,9 @@ impl Chosen {
 
     /// Whether the light has this already, or is being given it.
     fn has(&self, choice: &Choice) -> bool {
-        self.choice.as_ref() == Some(choice) && (self.hold || self.underway || self.sent == Sent::Yes)
+        // `random` follows from the rest, and was not stored before
+        let same = self.choice.as_ref().is_some_and(|c| Choice { random: choice.random, ..c.clone() } == *choice);
+        same && (self.hold || self.underway || self.sent == Sent::Yes)
     }
 
     /// What `Held::choose` will make of it, to be stored before.

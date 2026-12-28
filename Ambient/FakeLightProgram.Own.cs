@@ -17,6 +17,8 @@ internal sealed partial class FakeLightProgram
     /// Which light has been opened for its effects, and what a chosen effect says when it is done.
     internal int Looks;
     internal string EffectError;
+    /// Each light was open once, so its effects are known.
+    internal bool KnowsEffects = true;
     /// How many looks a light is still held after it was told to let go.
     internal int Lingers;
     readonly Dictionary<string, int> lingering = [];
@@ -109,12 +111,32 @@ internal sealed partial class FakeLightProgram
             light["held"] = follows || lingering.TryGetValue(id, out int left) && left > 0;
             if (!follows && lingering.TryGetValue(id, out left)) lingering[id] = left - 1;
         }
+        if (request.Yes("effects") && KnowsEffects && State["lights"] != null)
+        {
+            var told = (JsonObject)State.DeepClone();
+            foreach (var light in (JsonArray)told["lights"]) if (light.Yes("effects")) light["kinds"] = Kinds(light);
+            return told;
+        }
         if (!request.Yes("preview") || State["lights"] == null) return State;
         var all = (JsonObject)State.DeepClone();
         bool known = request.Text("preview_generation") == Generation;
         (all["preview_png"], all["preview_generation"], all["preview_error"]) = (known ? "" : Picture(), Generation, "");
         return all;
     }
+
+    /// A light of the settings that waited to be paired.
+    JsonObject Paired(string id, Func<JsonNode, JsonObject> good)
+    {
+        var waits = (JsonArray)State["unpaired"];
+        waits.Remove(waits.First(l => l.Text("id") == id));
+        return good(new JsonObject { ["id"] = id });
+    }
+
+    static JsonArray Kinds(JsonNode light) => new JsonArray(
+        new JsonObject { ["id"] = "stored", ["name"] = "As stored in the light", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 0, ["colours"] = 0, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray() },
+        new JsonObject { ["id"] = "slow_wave", ["name"] = "Slow wave", ["speed"] = true, ["speeds"] = 3, ["brightness"] = 3, ["colours"] = 2, ["random"] = true, ["leds"] = 0, ["directions"] = new JsonArray("left", "out") },
+        new JsonObject { ["id"] = "pulse", ["name"] = "Pulse", ["speed"] = true, ["speeds"] = 10, ["brightness"] = 100, ["colours"] = 3, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray("horizontal", "vertical", "up_left") },
+        new JsonObject { ["id"] = "leds", ["name"] = "A colour for each LED", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 100, ["colours"] = 0, ["random"] = false, ["leds"] = light.Whole("leds", 0), ["directions"] = new JsonArray() });
 
     /// Null: not one of the own engine's commands.
     JsonObject AnswerOwn(string command, JsonObject request, NamedPipeServerStream from, Func<JsonNode, JsonObject> good, Func<string, JsonObject> bad)
@@ -158,15 +180,13 @@ internal sealed partial class FakeLightProgram
                 return good(new JsonObject
                 {
                     ["online"] = open, ["chosen"] = light["effect"]?.DeepClone(), ["busy"] = false, ["error"] = light["effect"] == null ? null : EffectError,
-                    ["effects"] = !open ? null : new JsonArray(
-                        new JsonObject { ["id"] = "stored", ["name"] = "As stored in the light", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 0, ["colours"] = 0, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray() },
-                        new JsonObject { ["id"] = "slow_wave", ["name"] = "Slow wave", ["speed"] = true, ["speeds"] = 3, ["brightness"] = 3, ["colours"] = 2, ["random"] = true, ["leds"] = 0, ["directions"] = new JsonArray("left", "out") },
-                        new JsonObject { ["id"] = "pulse", ["name"] = "Pulse", ["speed"] = true, ["speeds"] = 10, ["brightness"] = 100, ["colours"] = 3, ["random"] = false, ["leds"] = 0, ["directions"] = new JsonArray("horizontal", "vertical", "up_left") },
-                        new JsonObject { ["id"] = "leds", ["name"] = "A colour for each LED", ["speed"] = false, ["speeds"] = 0, ["brightness"] = 100, ["colours"] = 0, ["random"] = false, ["leds"] = light.Whole("leds", 0), ["directions"] = new JsonArray() }),
+                    ["effects"] = !open ? null : Kinds(light),
                 });
             case ("network", "find"): return good(new JsonObject { ["found"] = Found.DeepClone() });
-            case ("network", "add"): return request.Text("address") == "192.0.2.99" ? bad("no light answers at this address") : good(new JsonObject { ["id"] = "new" });
-            case ("network", "remove"): foreach (var gone in lights.Where(l => l.Text("id") == request.Text("device")).ToArray()) lights.Remove(gone); return good(null);
+            case ("network", "add"): return request.Text("address") == "192.0.2.99" ? bad("no light answers at this address") : request.At("device") != null ? Paired(request.Text("device"), good) : good(new JsonObject { ["id"] = "new" });
+            case ("network", "remove"):
+                foreach (var gone in (State["unpaired"] as JsonArray ?? []).Where(l => l.Text("id") == request.Text("device")).ToArray()) ((JsonArray)State["unpaired"]).Remove(gone);
+                foreach (var gone in lights.Where(l => l.Text("id") == request.Text("device")).ToArray()) lights.Remove(gone); return good(null);
             default: return null;
         }
     }

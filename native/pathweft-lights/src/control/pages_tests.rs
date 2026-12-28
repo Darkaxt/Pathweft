@@ -333,3 +333,38 @@ fn network_lights_are_found_added_and_removed() {
     // nobody can hand in a light from outside
     assert!(b.from_outside(json!({"command": "join", "light": {}})).is_err());
 }
+
+/// AMB-64: a backup from another PC has no keys in it.
+#[test]
+fn a_strip_of_the_settings_is_paired_in_its_place() {
+    let mut b = Bench::joined("pages-paired-again");
+    let restored = |b: &mut Bench, device: &str| {
+        let mut saved = b.house.store.get(PART).cloned().unwrap_or(json!({}));
+        saved["network"] = json!([{"id": "nanoleaf-1", "kind": "nanoleaf", "address": STRIP.to_string(), "device": device, "model": MAGRGB, "sections": 30}]);
+        b.house.store.set(PART, saved).unwrap();
+        b.house.network = Arc::new(Home(Told::default()));
+    };
+    let add = |device: Value| json!({"command": "network", "action": "add", "kind": "nanoleaf", "address": STRIP.to_string(), "sections": 48, "device": device});
+    restored(&mut b, "wall");
+    assert_eq!(b.see()["unpaired"], json!([{"id": "nanoleaf-1", "kind": "nanoleaf", "address": "192.0.2.8", "model": MAGRGB, "sections": 30}]));
+    let found = b.from_outside(json!({"command": "network", "action": "find"})).unwrap()["found"][2].clone();
+    assert_eq!((&found["added"], &found["again"], &found["sections"]), (&json!(false), &json!("nanoleaf-1"), &json!(30)));
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("power button"));
+    assert_eq!(b.see()["unpaired"].as_array().unwrap().len(), 1, "it still waits");
+    assert_eq!(b.from_outside(add(json!("nanoleaf-1"))).unwrap(), json!({"id": "nanoleaf-1"}));
+    b.until("it is there again", |b| b.see()["lights"].as_array().unwrap().iter().any(|l| l["id"] == "nanoleaf-1" && l["online"] == true));
+    assert_eq!(b.see()["unpaired"], json!([]));
+    let stored = b.house.store.get(PART).unwrap()["network"].clone();
+    assert_eq!((stored.as_array().unwrap().len(), &stored[0]["sections"], &stored[0]["device"]), (1, &json!(30), &json!("wall")));
+    assert!(keys::load(&b.scratch.0.join("keys.bin")).unwrap().contains_key("nanoleaf-1"));
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("does not have to"));
+
+    // another strip has the address now: it is not taken for the one that waits, and gets an id of its own
+    let mut b = Bench::joined("pages-paired-other");
+    restored(&mut b, "door");
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).is_err());
+    assert!(b.from_outside(add(json!("nanoleaf-1"))).unwrap_err().to_string().contains("another light"));
+    assert!(!b.scratch.0.join("keys.bin").exists(), "and no key is kept");
+    assert_eq!(b.from_outside(add(Value::Null)).unwrap(), json!({"id": "nanoleaf-2"}));
+    assert_eq!(b.see()["unpaired"][0]["id"], "nanoleaf-1");
+}

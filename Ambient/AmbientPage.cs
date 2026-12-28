@@ -302,7 +302,7 @@ internal sealed partial class AmbientPage : Border
         if (State?.Screen is not { } screen) return menu;
         var at = State.At;
         void Run(Func<AmbientClient, Task> change) => _ = RunAsync(change, at);
-        if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(c => c.ManageScreenAsync(true)))); return menu; }
+        if (!screen.Managed) { menu.Items.Add(Item("Use it", () => Run(AmbientControls.WarmAsync))); return menu; }
         AddPause(menu, "screen", screen.Pause);
         menu.Items.Add(new Separator());
         foreach (var (text, name, delta) in ScreenSteps)

@@ -33,12 +33,12 @@ internal static class AutomationLights
             Answers, p => "Warm screen: " + Lower(NameOf(Turns, p["do"])), false, (p, _, _) => SetAsync("warm_screen", p["do"])),
 
         new("lights.awake", "Lights", "Keep awake",
-            [new("do", "Do", AutomationInput.Choice, () => Awake, "automatic")],
-            Answers, p => "Keep the PC awake: " + Lower(NameOf(Awake, p["do"])), false, (p, _, _) => SetAsync("awake", p["do"])),
+            [new("do", "Do", AutomationInput.Choice, Awake, "automatic"), new("time", "Time, like 90, 1:30 or until 23:30", AutomationInput.Text)],
+            Answers, p => "Keep the PC awake: " + (p["do"] == Typed ? p["time"] : Lower(AwakeName(p["do"]))), false, (p, _, _) => SetAsync("awake", p["do"] == Typed ? p["time"] : p["do"])),
 
         new("lights.set", "Lights", "Another light setting",
             [new("name", "Setting", AutomationInput.Choice, Others), new("value", "Value", AutomationInput.Text)],
-            Answers, p => $"{Known.FirstOrDefault(c => c.Name == p["name"])?.Label ?? p["name"]}: {p["value"]}", false, (p, _, _) => SetAsync(p["name"], p["value"])),
+            Answers, p => $"{LabelOf(p["name"])}: {p["value"]}", false, (p, _, _) => SetAsync(p["name"], p["value"])),
     ];
 
     static AutomationStepKind Listed(string id, string name, string control, string option) => new(id, "Lights", name,
@@ -49,7 +49,14 @@ internal static class AutomationLights
 
     static readonly (string Id, string Name)[] Lengths = [.. AmbientPage.PauseMinutes.Select(m => (m.ToString(CultureInfo.InvariantCulture), AmbientPage.Span(m)))];
     static readonly (string Id, string Name)[] Turns = [("on", "On"), ("off", "Off"), ("toggle", "On or off, whichever it is not"), ("sunrise", "Off until sunrise"), .. Lengths.Select(l => (l.Id, "Off " + Lower(l.Name)))];
-    static readonly (string Id, string Name)[] Awake = [("automatic", "While a program fills the screen"), ("always", "Always"), ("off", "Off"), .. Lengths];
+
+    /// The times are those of the page, which can be changed there.
+    const string Typed = "time";
+    static (string Id, string Name)[] Awake() => [("automatic", "While a program fills the screen"), ("always", "Always"), ("off", "Off"),
+        .. (Known.FirstOrDefault(c => c.Name == "awake")?.Lengths ?? []).Select(l => (l.Value, "For " + l.Name)), (Typed, "For or until the time below")];
+    static string AwakeName(string id) => Awake().FirstOrDefault(c => c.Id == id).Name ?? (AmbientSettings.Interval(id ?? "") is { } span ? "For " + span.Label : id ?? "");
+
+    internal static string LabelOf(string name) => Known.FirstOrDefault(c => c.Name == name)?.Label ?? name;
 
     static (string Id, string Name)[] Levels() => [("level", "All lights"), .. Known.Where(c => c.Name.StartsWith("level.", StringComparison.Ordinal)).Select(c => (c.Name, c.Alias["level.".Length..]))];
 

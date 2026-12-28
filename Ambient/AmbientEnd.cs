@@ -59,9 +59,11 @@ internal static class AmbientEnd
     }
 
     /// Returns when the light program has let go of the lights, the screen and keep awake. Not done: why is thrown in words.
-    internal static Task EndAsync(bool window = false) => TurnAsync(async () =>
+    /// first: throws when they are not to be ended after all.
+    internal static Task EndAsync(bool window = false, Func<Task> first = null) => TurnAsync(async () =>
     {
         if (Is) return;
+        if (first != null) await first().ConfigureAwait(false);
         int? other = steps.Program();
         bool own = ThermalsSettings.Read().Ambient;
         if (other == null && !own) throw new InvalidOperationException(AmbientClient.NotRunning);

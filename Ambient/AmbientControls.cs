@@ -7,7 +7,7 @@ using FileExplorer.Thermals;
 namespace FileExplorer.Ambient;
 
 /// Value: as it is now, or Nothing where there is none to read. Takes: what it can be set to, in words. Plan: what a value would do; one it
-/// does not take throws ArgumentException, and nothing has happened then.
+/// does not take throws ArgumentException, one that cannot be set now InvalidOperationException, and nothing has happened then.
 internal sealed record AmbientControl(string Name, string Label, string Value, string Takes, Func<string, Func<Task>> Plan)
 {
     internal const string Nothing = "-";
@@ -15,8 +15,17 @@ internal sealed record AmbientControl(string Name, string Label, string Value, s
     internal string Alias { get; init; }
     /// The values, where they are a list.
     internal string[] Choices { get; init; }
-    /// Says where the user lives: not told to agents.
-    internal bool Private { get; init; }
+    /// The lengths of time it offers, by the value that sets them.
+    internal (string Value, string Name)[] Lengths { get; init; } = [];
+    /// The value is what is stored, so setting it again changes nothing. Not so where something is done, or where the value sums up several.
+    internal bool Settled { get; init; }
+    /// The light program this was read from.
+    internal AmbientEndpoint At { get; init; }
+
+    /// Says where the user lives, which programs he uses or how his devices are reached: not told to agents. A name that ends in a point stands for all that begin with it.
+    internal bool Private => IsPrivate(Name);
+    static readonly string[] Kept = ["screen.place", "screen.left_out", "programs", "program_level.", "network_lights", "option."];
+    internal static bool IsPrivate(string name) => name?.Trim() is { } n && Kept.Any(k => k.EndsWith('.') ? n.StartsWith(k, StringComparison.OrdinalIgnoreCase) : n.Equals(k, StringComparison.OrdinalIgnoreCase));
 }
 
 internal static partial class AmbientControls
@@ -24,29 +33,42 @@ internal static partial class AmbientControls
     const string OnOff = "on, off";
     internal const string Running = "running";
 
-    /// The light program's state, and what the OpenRGB program tells of its hardware, where its profiles and effects are.
-    internal static async Task<AmbientControl[]> ReadAsync()
+    /// The light program's state, and what the OpenRGB program tells of its hardware, where its profiles and effects are. only: of this
+    /// light program and no other.
+    internal static async Task<AmbientControl[]> ReadAsync(AmbientEndpoint only = null)
     {
-        var state = await AmbientClient.Shared.StateAsync().ConfigureAwait(false);
+        var state = await AmbientClient.For(only).StateAsync(effects: true).ConfigureAwait(false);
         return All(state, state is { Own: false } ? await AmbientClient.For(state.At).HardwareAsync().ConfigureAwait(false) : null);
     }
 
     /// Without a light program there is only its start.
     internal static AmbientControl[] All(AmbientState state, AmbientHardware hardware = null)
     {
-        AmbientControl running = Of(Running, "The lights' program", state != null ? "on" : "off", ("on", StartAsync), ("off", () => AmbientEnd.EndAsync()));
+        AmbientControl running = Of(Running, "The lights' program", state != null ? "on" : "off", ("on", StartAsync), ("off", () => AmbientEnd.EndAsync(first: () => StillAsync(state?.At))));
         if (state == null) return [running];
         var client = AmbientClient.For(state.At);
         var doing = new AmbientControl("doing", "What the lights do now", state.Doing, "", _ => throw new ArgumentException("doing can only be read."));
-        return [running, doing, .. Lights(client, state, hardware), .. EachLight(client, state, hardware), .. Output(client, state), .. Screen(client, state), .. Awake(client, state)];
+        AmbientControl[] all = [running, doing, .. Lights(client, state, hardware), .. EachLight(client, state, hardware), .. Output(client, state), .. Programs(client, state), .. Screen(client, state), .. ScreenLists(client, state),
+            .. Awake(client, state), .. Network(client, state), .. OwnSwitches()];
+        return [.. all.Select(c => c with { At = state.At })];
     }
+
+    /// Who asked for the end meant this light program.
+    static async Task StillAsync(AmbientEndpoint meant)
+    {
+        if (await AmbientClient.Shared.WhoAsync().ConfigureAwait(false) != meant) throw new InvalidOperationException("Another light program is there now than when this was chosen. Nothing was ended.");
+    }
+
+    /// What was planned may run much later, after somebody has looked at it: how things are is read again then.
+    static async Task<AmbientState> NowAsync(AmbientClient client) => await client.StateAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);
 
     /// By its name, or with the name of a light in place of its id.
     internal static AmbientControl Find(AmbientControl[] all, string name)
     {
         name = name.Trim();
-        if (all.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } exact) return exact;
-        var named = all.Where(c => name.Equals(c.Alias, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (all.FirstOrDefault(c => c.Name == name) is { } exact) return exact;
+        var named = all.Where(c => name.Equals(c.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (named.Length == 0) named = [.. all.Where(c => name.Equals(c.Alias, StringComparison.OrdinalIgnoreCase))];
         if (named.Length == 1) return named[0];
         if (named.Length > 1) throw new ArgumentException($"More than one light is named so. Use one of: {string.Join(", ", named.Select(c => c.Name))}");
         if (all.Length == 1) throw new InvalidOperationException(AmbientEnd.Is ? AmbientEnd.Said : AmbientClient.NotRunning);
@@ -61,6 +83,14 @@ internal static partial class AmbientControls
         if (state.Levels.All <= 0) await client.LevelAsync(null, level).ConfigureAwait(false);
     }
 
+    /// The warm screen on, whatever stands in its way: it is not used, or paused, or both.
+    internal static async Task WarmAsync(AmbientClient client)
+    {
+        var state = await NowAsync(client).ConfigureAwait(false);
+        if (state.Screen.Pause.Active) await client.PauseAsync("screen", "enable").ConfigureAwait(false);
+        if (!state.Screen.Managed) await client.ManageScreenAsync(true).ConfigureAwait(false);
+    }
+
     static async Task StartAsync()
     {
         await AmbientEnd.StartAsync().ConfigureAwait(false);
@@ -70,20 +100,26 @@ internal static partial class AmbientControls
     // ---- values
 
     static AmbientControl Of(string name, string label, string value, params (string Value, Func<Task> Set)[] choices)
-        => new(name, label, value ?? AmbientControl.Nothing, string.Join(", ", choices.Select(c => c.Value)), text => Known(choices, text)?.Set ?? throw Takes(name, choices.Select(c => c.Value)))
+        => new(name, label, value ?? AmbientControl.Nothing, string.Join(", ", choices.Select(c => c.Value)), text => Known(name, choices, text)?.Set ?? throw Takes(name, choices.Select(c => c.Value)))
         { Choices = [.. choices.Select(c => c.Value)] };
 
-    static (string Value, Func<Task> Set)? Known((string Value, Func<Task> Set)[] choices, string text)
-        => choices.Where(c => c.Value.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase)).Select(c => ((string, Func<Task>)?)c).FirstOrDefault();
+    /// As it is written, else the only one that differs just in capital letters.
+    static (string Value, Func<Task> Set)? Known(string name, (string Value, Func<Task> Set)[] choices, string text)
+    {
+        foreach (var one in choices) if (one.Value == text) return one;
+        var near = choices.Where(c => c.Value.Trim() == text.Trim()).ToArray();
+        if (near.Length == 0) near = [.. choices.Where(c => c.Value.Trim().Equals(text.Trim(), StringComparison.OrdinalIgnoreCase))];
+        return near.Length > 1 ? throw new ArgumentException($"{name} has more than one of that name. Write it exactly: {string.Join(", ", near.Select(c => c.Value))}") : near.Length == 1 ? near[0] : null;
+    }
 
     static ArgumentException Takes(string name, IEnumerable<string> values) => new($"{name} takes: {(string.Join(", ", values) is { Length: > 0 } all ? all : "nothing yet, there is none")}");
 
-    static AmbientControl Flag(string name, string label, bool now, Func<bool, Task> set) => Of(name, label, now ? "on" : "off", ("on", () => set(true)), ("off", () => set(false)));
+    static AmbientControl Flag(string name, string label, bool now, Func<bool, Task> set) => Of(name, label, now ? "on" : "off", ("on", () => set(true)), ("off", () => set(false))) with { Settled = true };
 
     static AmbientControl Number(string name, string label, double now, double least, double most, bool whole, Func<double, Task> set, string unit = "")
     {
         string takes = $"{Say(least)} to {Say(most)}{unit}";
-        return new(name, label, Say(now), takes, text => Amount(text, least, most, whole) is { } n ? () => set(n) : throw new ArgumentException($"{name} takes: {takes}"));
+        return new(name, label, Say(now), takes, text => Amount(text, least, most, whole) is { } n ? () => set(n) : throw new ArgumentException($"{name} takes: {takes}")) { Settled = true };
     }
 
     static string Say(double n) => n.ToString("0.####", CultureInfo.InvariantCulture);
@@ -95,10 +131,10 @@ internal static partial class AmbientControls
     static string At(DateTime t) => t.ToString(Moment, CultureInfo.InvariantCulture);
 
     /// On, off until it is switched on again, until sunrise, or for one of the page's lengths.
-    static AmbientControl Pause(string name, string label, AmbientPause pause, bool on, Func<Task> turnOn, Func<string, int, Task> turnOff)
+    static AmbientControl Pause(string name, string label, AmbientPause pause, bool on, Func<Task<bool>> isOn, Func<Task> turnOn, Func<string, int, Task> turnOff)
     {
-        Func<Task> off = () => turnOff("forever", 0);
-        (string, Func<Task>)[] choices = [("on", turnOn), ("off", off), ("toggle", on ? off : turnOn), ("sunrise", () => turnOff("sunrise", 0)),
+        Func<Task> off = () => turnOff("forever", 0), other = async () => await (await isOn().ConfigureAwait(false) ? off() : turnOn()).ConfigureAwait(false);
+        (string, Func<Task>)[] choices = [("on", turnOn), ("off", off), ("toggle", other), ("sunrise", () => turnOff("sunrise", 0)),
             .. AmbientPage.PauseMinutes.Select(m => (m.ToString(CultureInfo.InvariantCulture), (Func<Task>)(() => turnOff("duration", m))))];
         return Of(name, label, pause.Sunrise ? "sunrise" : pause is { Active: true, Until: { } t } ? "off until " + At(t) : on ? "on" : "off", choices) with
             { Takes = "on, off, toggle, sunrise (off until then), or off for so many minutes: " + string.Join(", ", AmbientPage.PauseMinutes) };
@@ -108,19 +144,18 @@ internal static partial class AmbientControls
 
     static IEnumerable<AmbientControl> Lights(AmbientClient client, AmbientState state, AmbientHardware hardware)
     {
-        yield return Pause("lights", "Ambient lights", state.Screen.Lights, state.Lit, () => LightAsync(client, state), (mode, minutes) => client.PauseAsync("lighting", mode, minutes));
+        yield return Pause("lights", "Ambient lights", state.Screen.Lights, state.Lit, async () => (await NowAsync(client).ConfigureAwait(false)).Lit, async () => await LightAsync(client, await NowAsync(client).ConfigureAwait(false)).ConfigureAwait(false), (mode, minutes) => client.PauseAsync("lighting", mode, minutes));
         yield return Number("level", "Level of all lights", Math.Round(state.Levels.All), 0, 100, true, n => client.LevelAsync(null, (int)n));
         yield return Of("ready_made", "Ready-made values for colours and smoothing", null, [.. AmbientSettings.ReadyMadeNames.Select(n => (n, (Func<Task>)(() => client.SaveOutputAsync(o =>
         {
             foreach (var (key, value) in AmbientSettings.ReadyMadeValues(n).ToArray()) o[key] = value?.DeepClone();
         }))))]);
-        string[] profiles = state.Own ? state.EffectProfiles ?? [] : hardware?.Profiles ?? [];
-        yield return Of("profile", "Profile of the lights' own effects", null, [.. profiles.Select(p => (p, (Func<Task>)(() => state.Own ? client.LoadProfileAsync(p) : client.ProfileAsync("load", p))))]);
+        foreach (var one in Profiles(client, state, hardware)) yield return one;
         yield return Of("look_again", "Look again for the lights or the picture", null, ("lights", () => client.RescanAsync()), ("picture", client.RecoverAsync));
         (string, Func<Task>) Found(string id, string device) => (id, async () =>
         {
             await client.IdentifyAsync(device).ConfigureAwait(false);
-            if (!state.Own) await Task.Delay(TimeSpan.FromSeconds(2.2)).ConfigureAwait(false); // the OpenRGB program ends it with the connection
+            await Task.Delay(AmbientTest.Look).ConfigureAwait(false); // it ends with the connection, and this one with the command line
         });
         yield return Of("identify", "Light up to be found", null, [Found("all", null), .. state.Levels.Lights.Where(l => l.Online).Select(l => Found(l.Id, l.Id))]);
     }
@@ -138,85 +173,25 @@ internal static partial class AmbientControls
             string night = "night_level." + id;
             yield return Named("night_level", new(night, called + ": level at night", light.Night is { } n ? Say(Math.Round(n)) : "screen", "0 to 100, or screen to follow the warm screen", text =>
                 text.Trim().Equals("screen", StringComparison.OrdinalIgnoreCase) ? () => client.NightLevelAsync(id, null)
-                : Amount(text, 0, 100, true) is { } level ? () => client.NightLevelAsync(id, (int)level) : throw new ArgumentException($"{night} takes: 0 to 100, screen")));
+                : Amount(text, 0, 100, true) is { } level ? () => client.NightLevelAsync(id, (int)level) : throw new ArgumentException($"{night} takes: 0 to 100, screen")) { Settled = true });
             var place = (state.Layout as JsonArray)?.FirstOrDefault(l => l.Text("id") == id);
             if (place != null)
                 yield return Named("follows", Flag("follows." + id, called + ": follows the screen", state.Follows(id) && old is not { Own: true }, async on =>
                 {
                     await client.EnableLightAsync(id, on).ConfigureAwait(false);
-                    if (on && old is { Own: true }) await client.GiveBackAsync(old).ConfigureAwait(false);
-                }));
+                    // the light that was looked at: another one in its place is refused
+                    if (on && old != null && (await client.HardwareAsync().ConfigureAwait(false))?.Lights.FirstOrDefault(l => l.Id == id) is { Own: true }) await client.GiveBackAsync(old).ConfigureAwait(false);
+                }) with { Settled = old is not { Own: true } });
             foreach (var group in place.At("groups") as JsonArray ?? [])
                 if (group.At("id")?.ToString() is { Length: > 0 } part)
                     yield return Flag($"follows.{id}.{part}", $"{called}, {group.Text("name")}: follows the screen", group.Yes("enabled", true), on => client.EnableGroupAsync(id, part, on))
                         with { Alias = $"follows.{light.Name}.{group.Text("name")}" };
             if (state.Device(id) is { Effects: true } device) yield return Named("effect", OwnEffect(client, state, device, called));
             else if (old != null) foreach (var one in OldEffects(client, old, light.Name, called)) yield return one;
+            yield return Named("program_level", ProgramLevel(client, state, id, called));
         }
         foreach (var light in hardware?.Others ?? []) // not in the light map
-            foreach (var one in OldEffects(client, light, light.Name, light.Name)) yield return one;
-    }
-
-    /// Of the whole light and of each zone that can have one.
-    static IEnumerable<AmbientControl> OldEffects(AmbientClient client, AmbientOldLight light, string name, string called)
-    {
-        if (light.Kinds.Length > 0) yield return OldEffect(client, light, "effect." + light.Id, called) with { Alias = "effect." + name };
-        foreach (var zone in light.ZonesWithEffects)
-            yield return OldEffect(client, light.Part(zone), $"effect.{light.Id}.{zone.Index}", $"{called}, {zone.Name}") with { Alias = $"effect.{name}.{zone.Name}" };
-    }
-
-    const string EffectTakes = "the name of an effect it has, with colours if it takes them: Name: FF0000, 00FF00";
-
-    static AmbientControl OwnEffect(AmbientClient client, AmbientState state, AmbientDevice device, string called) => new("effect." + device.Id, called + ": effect of its own",
-        state.Follows(device.Id) ? AmbientControl.Nothing : device.Effect.Text("id") ?? AmbientControl.Nothing, EffectTakes, text =>
-        {
-            NotEmpty("effect." + device.Id, text);
-            return async () =>
-            {
-                // the light is opened for this, which takes a moment
-                var now = await AmbientDevicesTab.UntilAsync(client, device.Id, e => e.Kinds != null).ConfigureAwait(false);
-                if (now.Kinds is not { Length: > 0 } kinds) throw new InvalidOperationException(now.Error is { Length: > 0 } why ? AmbientClient.Sentence(why) : "The light does not answer.");
-                var choice = Choose(kinds, AmbientEffects.Choice(now.Chosen), text);
-                var fresh = await client.StateAsync().ConfigureAwait(false) ?? throw new InvalidOperationException(AmbientClient.NotAnswering);
-                await AmbientOwner.TakeAsync(fresh, [device.Id]).ConfigureAwait(false); // AMB-22: one writer
-                await client.EffectsAsync(device.Id, AmbientEffects.Write(choice), fresh.Device(device.Id)?.Identity).ConfigureAwait(false);
-                bool dark = !fresh.Lit || fresh.Status?.RestSay != null; // it is kept then, and shown when they come back
-                var after = await AmbientDevicesTab.UntilAsync(client, device.Id, e => !e.Busy || dark).ConfigureAwait(false);
-                if (after.Error is { Length: > 0 } error) throw new InvalidOperationException(AmbientClient.Sentence(error));
-                if (after.Busy && !dark) throw new InvalidOperationException("The light has not taken the effect yet.");
-            };
-        });
-
-    static AmbientControl OldEffect(AmbientClient client, AmbientOldLight light, string name, string called) => new(name, called + ": effect of its own",
-        light.ShownName ?? AmbientControl.Nothing, EffectTakes + ". It has: " + string.Join(", ", ByName(light.Kinds).Select(k => k.Name)), text =>
-        {
-            NotEmpty(name, text);
-            var choice = Choose(light.Kinds, light.Now, text);
-            return () => client.ShowOldAsync(light, choice);
-        });
-
-    static void NotEmpty(string name, string text) { if (text.Trim().Length == 0) throw new ArgumentException($"{name} takes: {EffectTakes}"); }
-
-    /// A colour for each LED is chosen by eye on the page, and kept there in a profile, which has a name.
-    static IEnumerable<LightEffectKind> ByName(LightEffectKind[] kinds) => kinds.Where(k => k.Leds == 0);
-
-    /// As the page's dialog begins with an effect: the last choice of the same one, else a middle speed, full brightness, and random colours where it has them.
-    internal static LightEffectChoice Choose(LightEffectKind[] kinds, LightEffectChoice now, string text)
-    {
-        LightEffectKind Kind(string name) => ByName(kinds).FirstOrDefault(k => k.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) || k.Id.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
-        string[] colours = [];
-        var kind = Kind(text);
-        if (kind == null && text.LastIndexOf(':') is > 0 and var at && (kind = Kind(text[..at])) != null)
-        {
-            colours = [.. text[(at + 1)..].Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Select(c => c.TrimStart('#').ToUpperInvariant())];
-            if (colours.Length == 0 || colours.Any(c => c.Length != 6 || !c.All(char.IsAsciiHexDigit))) throw new ArgumentException("A colour is six digits like FF8000.");
-            if (colours.Length > kind.MostColours) throw new ArgumentException(kind.MostColours == 0 ? $"{kind.Name} takes no colours." : $"{kind.Name} takes at most {kind.MostColours} colours.");
-        }
-        if (kind == null) throw new ArgumentException("The light has no such effect. It has: " + string.Join(", ", ByName(kinds).Select(k => k.Name)));
-        var start = now?.Type == kind.Id ? now : new(kind.Id, (kind.Steps + 1) / 2, kind.Directions?.FirstOrDefault().Id, [], kind.Random, false, kind.Brightness);
-        if (colours.Length > 0) start = start with { Colours = colours, Random = false };
-        if (start.Random || start.Colours.Length >= kind.LeastColours) return start;
-        return start with { Colours = [.. start.Colours, .. Enumerable.Repeat(start.Colours.LastOrDefault() ?? "FFFFFF", kind.LeastColours - start.Colours.Length)] };
+            foreach (var one in OldEffects(client, light, light.Name, light.Name).Concat(Driver(client, light))) yield return one;
     }
 
     // ---- keep awake
@@ -224,20 +199,48 @@ internal static partial class AmbientControls
     static IEnumerable<AmbientControl> Awake(AmbientClient client, AmbientState state)
     {
         var awake = state.Awake;
-        const string takes = "off, automatic, always, a number of minutes, or until when: " + Moment;
+        const string takes = "off, automatic, always, a number of minutes, hours:minutes like 1:30, or until when: until 23:30, or " + Moment;
         yield return new("awake", "Keep the PC awake", awake.Mode switch { "indefinite" => "always", "interval" or "expiration" when awake.Until is { } t => At(t), var mode => mode }, takes, text =>
         {
-            switch (text.Trim().ToLowerInvariant())
+            text = text.Trim().ToLowerInvariant();
+            switch (text)
             {
                 case "off": return () => client.AwakeAsync("off");
                 case "automatic": return () => client.AwakeAsync("automatic");
                 case "always": return () => client.AwakeAsync("indefinite");
             }
-            if (Amount(text, 1, 1_000_000, true) is { } minutes) return () => client.AwakeAsync("interval", (long)minutes * 60);
-            if (DateTime.TryParseExact(text.Trim(), Moment, CultureInfo.InvariantCulture, DateTimeStyles.None, out var until))
-                return () => client.AwakeAsync("expiration", until: new DateTimeOffset(until).ToUnixTimeMilliseconds());
+            if (Amount(text, 0.01, 1_000_000, false) is { } minutes) return () => client.AwakeAsync("interval", Math.Max(1, (long)Math.Round(minutes * 60)));
+            if (AmbientSettings.Interval(text) is { } span) return () => client.AwakeAsync("interval", span.Seconds);
+            Task Until(DateTime when) => client.AwakeAsync("expiration", until: new DateTimeOffset(when).ToUnixTimeMilliseconds());
+            string end = text.StartsWith("until ", StringComparison.Ordinal) ? text[6..].Trim() : text;
+            if (end != text && TimeSpan.TryParseExact(end, Clock, CultureInfo.InvariantCulture, out var clock)) // the next time the clock shows it
+                return () => Until(DateTime.Today + clock > DateTime.Now ? DateTime.Today + clock : DateTime.Today.AddDays(1) + clock);
+            if (DateTime.TryParseExact(end, Moment, CultureInfo.InvariantCulture, DateTimeStyles.None, out var until)) return () => Until(until);
             throw new ArgumentException("awake takes: " + takes);
+        }) { Lengths = [.. awake.Intervals.Select(i => (Minutes(i), i.Label))] };
+
+        // automatic decides this itself, and off keeps nothing on
+        const string fixedNow = "The screen can be kept on only while the PC is kept awake always or for a time.";
+        static bool Fits(AmbientState s) => s.Awake.Mode is not ("automatic" or "off");
+        AmbientControl display = Flag("awake_display", "Keep the screen on too", awake.KeepDisplay || awake.Mode == "automatic", async on =>
+        {
+            if (!Fits(await NowAsync(client).ConfigureAwait(false))) throw new InvalidOperationException(fixedNow);
+            await client.KeepDisplayAsync(on).ConfigureAwait(false);
         });
-        yield return Flag("awake_display", "Keep the screen on too", awake.KeepDisplay || awake.Mode == "automatic", client.KeepDisplayAsync);
+        yield return display with
+        {
+            Settled = Fits(state), Takes = OnOff + "; while the PC is kept awake always or for a time",
+            Plan = text => display.Plan(text) is { } set && Fits(state) ? set : throw new InvalidOperationException(fixedNow),
+        };
+        if (!state.Own) yield break; // the OpenRGB program has fixed ones
+        yield return new("awake_times", "Times to keep awake for, to choose from", string.Join(", ", awake.Intervals.Select(Minutes)), "minutes or hours:minutes, with commas between them, like 30, 1:30", text =>
+        {
+            var next = text.Split(',').Select(p => awake.Intervals.FirstOrDefault(i => Minutes(i) == p.Trim()) ?? AmbientSettings.Interval(p)).ToArray(); // one that is there keeps its name
+            if (next.Contains(null)) throw new ArgumentException("awake_times takes: times from 1 minute to 7 days, with commas between them, like 30, 1:30");
+            return () => client.IntervalsAsync(next.DistinctBy(i => i.Seconds).OrderBy(i => i.Seconds));
+        }) { Settled = true };
     }
+
+    static readonly string[] Clock = ["hh\\:mm", "h\\:mm"];
+    static string Minutes(AmbientInterval of) => Say(of.Seconds / 60.0);
 }

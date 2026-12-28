@@ -55,6 +55,8 @@ pub struct Choice {
     /// One colour per LED, for `LEDS`.
     pub leds: Vec<Rgb>,
     pub direction: String,
+    /// The light chooses its colours by itself.
+    pub random: bool,
 }
 
 fn colour(text: &Value) -> Option<Rgb> {
@@ -86,14 +88,14 @@ impl Choice {
             }
         };
         let direction = of["direction"].as_str().unwrap_or_default().to_owned();
-        Ok(Self { id: id.to_owned(), speed: number("speed", 0, 255)?, brightness: number("brightness", 100, 100)?, colours, leds, direction })
+        Ok(Self { id: id.to_owned(), speed: number("speed", 0, 255)?, brightness: number("brightness", 100, 100)?, colours, leds, direction, random: of["random"] == true })
     }
 
     pub fn json(&self) -> Value {
         let hex = |all: &[Rgb]| all.iter().map(|c| format!("{:02X}{:02X}{:02X}", c.0, c.1, c.2)).collect::<Vec<_>>();
         json!({
             "id": self.id, "speed": self.speed, "brightness": self.brightness,
-            "colours": hex(&self.colours), "leds": hex(&self.leds), "direction": self.direction,
+            "colours": hex(&self.colours), "leds": hex(&self.leds), "direction": self.direction, "random": self.random,
         })
     }
 
@@ -111,6 +113,7 @@ impl Choice {
         if !effect.random || !self.colours.is_empty() {
             self.colours.resize(effect.colours, *self.colours.last().unwrap_or(&Rgb(255, 255, 255)));
         }
+        self.random = effect.random && self.colours.is_empty();
         if effect.leds > 0 {
             if self.leds.len() != effect.leds {
                 return Err(refused(format!("this effect needs {} LED colours, got {}", effect.leds, self.leds.len())));
@@ -141,7 +144,8 @@ mod tests {
         assert_eq!((one.speed, one.brightness, &one.colours[..]), (3, 3, &[Rgb(255, 128, 0); 2][..]));
         assert_eq!(Choice::read(&one.json()).unwrap(), one);
         let mid = Choice::read(&json!({"id": "pulse"})).unwrap().fitted(&all).unwrap();
-        assert!(mid.colours.is_empty() && mid.speed == 2, "left to the light, middle speed");
+        assert!(mid.colours.is_empty() && mid.speed == 2 && mid.random, "left to the light, middle speed");
+        assert!(!one.random && Choice::read(&mid.json()).unwrap() == mid);
         let wave = Choice::read(&json!({"id": "wave", "direction": "up", "colours": ["000000"]})).unwrap().fitted(&all).unwrap();
         assert_eq!((wave.direction.as_str(), wave.colours.len(), wave.speed), ("left", 0, 0));
         assert!(Choice::read(&json!({"id": "pulse", "speed": 4})).unwrap().fitted(&all).is_err());

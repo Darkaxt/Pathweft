@@ -33,6 +33,10 @@ internal sealed class LightEffectDialog : Window
     readonly StackPanel speedPanel;
     LightLedColours leds;
     readonly WrapPanel swatchesPanel = new() { MaxWidth = 292 };
+    readonly StackPanel pages = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 6, 0, 0) };
+    readonly TextBlock pageText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 8, 0) };
+    readonly Button earlier = new() { Content = "\u2039", Width = 24, Height = 24, Padding = new(0) }, later = new() { Content = "\u203A", Width = 24, Height = 24, Padding = new(0) };
+    int page;
     readonly StackPanel boostPanel = new() { Margin = new(0, 4, 0, 6) };
     readonly Slider floorSlider, targetSlider, whiteSlider, brightSlider;
     readonly TextBlock floorText = new(), targetText = new(), whiteText = new(), brightText = new();
@@ -86,7 +90,15 @@ internal sealed class LightEffectDialog : Window
         speedRow = Row("Speed", new StackPanel { Children = { speedCombo, speedPanel } }); panel.Children.Add(speedRow);
         dirRow = Row("Direction", dirCombo); panel.Children.Add(dirRow);
         panel.Children.Add(randomBox);
-        coloursRow = Row("Colours", new ScrollViewer { Content = swatchesPanel, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }); panel.Children.Add(coloursRow);
+        foreach (var (turn, name, by) in new[] { (earlier, "Colours before these", -1), (later, "Colours after these", 1) })
+        {
+            turn.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(turn, name);
+            turn.Click += (_, _) => { page += by; RebuildSwatches(CurrentKind()); };
+        }
+        foreach (UIElement one in new UIElement[] { earlier, pageText, later }) pages.Children.Add(one);
+        var swatches = new ScrollViewer { Content = swatchesPanel, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        coloursRow = Row("Colours", new StackPanel { Children = { swatches, pages } }); panel.Children.Add(coloursRow);
         AutomationProperties.SetName(countText, "Number of colours");
         countText.LostKeyboardFocus += (_, _) => TakeCount();
         countText.KeyDown += (_, e) => { if (e.Key == Key.Enter) { TakeCount(); e.Handled = true; } };
@@ -290,7 +302,7 @@ internal sealed class LightEffectDialog : Window
         return picked == "accent" && TryFindResource("Accent") is SolidColorBrush a ? $"{a.Color.R:X2}{a.Color.G:X2}{a.Color.B:X2}" : picked;
     }
 
-    const int MostDrawn = 200; // the rest counts, and keeps its colour
+    const int MostDrawn = 200; // at a time
 
     void RebuildSwatches(LightEffectKind takes)
     {
@@ -299,7 +311,12 @@ internal sealed class LightEffectDialog : Window
         while (colours.Count < takes.LeastColours) colours.Add("FFFFFF");
         int count = Math.Min(colours.Count, takes.MostColours);
         countText.Text = count.ToString(CultureInfo.CurrentCulture);
-        for (int i = 0; i < Math.Min(count, MostDrawn); i++)
+        page = Math.Clamp(page, 0, Math.Max(0, count - 1) / MostDrawn);
+        int first = page * MostDrawn, end = Math.Min(count, first + MostDrawn);
+        pages.Visibility = count > MostDrawn ? Visibility.Visible : Visibility.Collapsed;
+        pageText.Text = $"{first + 1} to {end} of {count}";
+        (earlier.IsEnabled, later.IsEnabled) = (first > 0, end < count);
+        for (int i = first; i < end; i++)
         {
             int idx = i;
             var b = new Button { Width = 26, Height = 24, Margin = new(0, 0, 4, 2), Background = new SolidColorBrush(LightStripPreview.Hex(colours[idx])) };
@@ -317,7 +334,7 @@ internal sealed class LightEffectDialog : Window
             var add = new Button { Content = "+", Width = 24, Height = 24, Margin = new(2, 0, 0, 0), Padding = new(0) };
             add.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(add, "Add colour");
-            add.Click += (_, _) => { colours.Add("FFFFFF"); RebuildSwatches(takes); };
+            add.Click += (_, _) => { colours.Add("FFFFFF"); page = int.MaxValue; RebuildSwatches(takes); }; // where the new one is
             swatchesPanel.Children.Add(add);
         }
         if (multi && count > takes.LeastColours)
@@ -325,7 +342,7 @@ internal sealed class LightEffectDialog : Window
             var rem = new Button { Content = "-", Width = 24, Height = 24, Margin = new(4, 0, 0, 0), Padding = new(0) };
             rem.SetResourceReference(StyleProperty, "AuxiliaryAction");
             AutomationProperties.SetName(rem, "Remove colour");
-            rem.Click += (_, _) => { colours.RemoveRange(count - 1, colours.Count - count + 1); RebuildSwatches(takes); };
+            rem.Click += (_, _) => { colours.RemoveRange(count - 1, colours.Count - count + 1); page = int.MaxValue; RebuildSwatches(takes); };
             swatchesPanel.Children.Add(rem);
         }
     }
@@ -376,6 +393,8 @@ internal sealed class LightEffectDialog : Window
     internal Slider LevelSliderForVerification => levelSlider;
     internal bool LevelForVerification => levelRow.Visibility == Visibility.Visible;
     internal int SwatchesForVerification => swatchesPanel.Children.Count;
+    internal Button SwatchForVerification(int number) => swatchesPanel.Children.OfType<Button>().FirstOrDefault(b => AutomationProperties.GetName(b) == $"Colour {number}");
+    internal (Button Earlier, Button Later, string Says) PagesForVerification => pages.Visibility == Visibility.Visible ? (earlier, later, pageText.Text) : default;
     internal LightEffectChoice ResultForVerification() { BuildResult(); return result; }
     internal (bool Speed, bool Direction, bool Colours, bool Random, bool Boost) VisibleForVerification =>
         (speedRow.Visibility == Visibility.Visible, dirRow.Visibility == Visibility.Visible, coloursRow.Visibility == Visibility.Visible,

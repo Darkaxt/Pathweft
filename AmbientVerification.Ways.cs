@@ -62,7 +62,7 @@ public partial class MainWindow
             await Sets("screen.place", "10.5, -20", s => s["screen"]["settings"]["Location"].Number("Longitude", 0) == -20);
             await Sets("awake", "always", s => s["status"]["awake"].Text("mode") == "indefinite");
             await Sets("awake", "2100-01-02 03:04", s => s["status"]["awake"].Text("mode") == "expiration");
-            await Sets("effect.l1", "Pulse: FF8000", s => ((JsonArray)s["lights"])[0]["effect"].Text("id") == "pulse" && ((JsonArray)((JsonArray)s["lights"])[0]["effect"]["colours"]).Select(c => (string)c).SequenceEqual(["FF8000", "FF8000", "FF8000"]), "pulse");
+            await Sets("effect.l1", "Pulse: FF8000", s => ((JsonArray)s["lights"])[0]["effect"].Text("id") == "pulse" && ((JsonArray)((JsonArray)s["lights"])[0]["effect"]["colours"]).Select(c => (string)c).SequenceEqual(["FF8000", "FF8000", "FF8000"]), "Pulse: FF8000, FF8000, FF8000; speed 5; brightness 100; direction horizontal");
             fake.Take();
             await SayLights("set", "profile", "evening"); await SayLights("set", "identify", "l1"); await SayLights("set", "look_again", "picture");
             string sent = string.Join(" ", fake.Take());
@@ -79,17 +79,22 @@ public partial class MainWindow
 
             // every control that has a value takes what it can be set to, and says so afterwards
             var wrong = new List<string>();
+            int set = 0;
+            var own = Thermals.ThermalsSettings.Read();
+            fake.Change(s => s["status"]["awake"]["mode"] = "indefinite"); // else the screen has no switch
             foreach (var one in await AmbientControls.ReadAsync())
             {
-                if (one.Name is "running" or "doing" or "lights" or "warm_screen" or "warm_screen_adjust" or "awake" || one.Value == AmbientControl.Nothing) continue;
-                string value = one.Choices?.LastOrDefault(c => c != one.Value) ?? (one.Name is "screen.sunrise" or "screen.sunset" ? "12:30" : one.Name == "screen.place" ? "1, 2" : one.Name.StartsWith("effect.", StringComparison.Ordinal) ? "slow_wave" : one.Value == "42" ? "7" : "42");
-                if (one.Choices == null && !value.Contains('_') && one.Takes.StartsWith("500 ", StringComparison.Ordinal)) value = "4200";
+                if (!one.Settled || one.Value == AmbientControl.Nothing) continue; // the others have checks of their own
+                set++;
+                string value = one.Choices?.LastOrDefault(c => c != one.Value) ?? (one.Name is "screen.sunrise" or "screen.sunset" ? "12:30" : one.Name == "screen.place" ? "1.2345678, -2" : one.Name == "awake_times" ? "45, 90" : one.Name.StartsWith("shortcut.", StringComparison.Ordinal) ? "Ctrl+F" + (1 + set % 24) : one.Value == "42" ? "7" : "42");
+                if (one.Choices == null && one.Takes.StartsWith("500 ", StringComparison.Ordinal)) value = "4200";
                 if (one.Name == "output.blur") value = "4.2";
                 string error = await AmbientError(() => one.Plan(value)());
                 string now = AmbientControls.Find(await AmbientControls.ReadAsync(), one.Name).Value;
                 if (error != null || now != value) wrong.Add($"{one.Name}: {value} gave {now} {error}");
             }
-            check(wrong.Count == 0, "AMB-63 every value that can be read can be set and is read back: " + string.Join("; ", wrong));
+            AmbientPlace.Keep(Thermals.ThermalsSettings.LightsLevelsKey, own.LightsLevels); AmbientPlace.Keep(Thermals.ThermalsSettings.LightsTrayKey, own.LightsTray); AmbientPlace.Keep(Thermals.ThermalsSettings.LightsWindowKey, own.LightsWindow);
+            check(wrong.Count == 0 && set > 60, $"AMB-63 every one of the {set} values that are stored can be set and is read back: " + string.Join("; ", wrong));
 
             AmbientClient.UseForVerification(() => null);
             await WithEnd(async steps =>
@@ -125,7 +130,7 @@ public partial class MainWindow
             string back = await Set("follows.l1", "on"), after = await Get("effect.l1") + " " + await Get("follows.l1");
             string zone = await Set("effect.native-1.1", "Wave"), inZone = await Get("effect.native-1.1");
             string profile = await Set("profile", "Evening"), look = await Set("look_again", "lights");
-            check(whole == null && shown == "Breathing" && follows == "off" && back == null && after == "- on" && zone == null && inZone == "Wave" && profile == null && look == null,
+            check(whole == null && shown == "Breathing; random; speed 5; brightness 255" && follows == "off" && back == null && after == "- on" && zone == null && inZone == "Wave; speed 3; direction left" && profile == null && look == null,
                 $"AMB-63 the OpenRGB program's effects, profiles and lights by name: {whole} {shown} {follows}; {back} {after}; {zone} {inZone}; {profile} {look}");
         }
         finally { AmbientClient.UseForVerification(null); }

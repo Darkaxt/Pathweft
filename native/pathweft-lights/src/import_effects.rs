@@ -103,7 +103,7 @@ fn effect(kind: &str, mode: &Value, leds: usize) -> Option<Choice> {
     let brightness = if bright > dark { moved(number("brightness"), (dark, bright), (least, most.into())) } else { most };
     own.truncate(8);
     let direction = mode["direction"].as_u64().and_then(|n| WAYS.get(n as usize)).copied().unwrap_or_default().to_owned();
-    Some(Choice { id: id.to_owned(), speed, brightness, colours: own, leds: if id == LEDS { each } else { Vec::new() }, direction })
+    Some(Choice { id: id.to_owned(), speed, brightness, colours: own, leds: if id == LEDS { each } else { Vec::new() }, direction, random: false })
 }
 
 /// What becomes of the effects.
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn effects_come_with_our_names_and_ranges() {
         let wave = effect("logitech", &mode("Color Wave"), 3).unwrap();
-        assert_eq!(wave.json(), json!({"id": "wave", "speed": 100, "brightness": 50, "colours": ["FF0000", "112233"], "leds": [], "direction": "right"}));
+        assert_eq!(wave.json(), json!({"id": "wave", "speed": 100, "brightness": 50, "colours": ["FF0000", "112233"], "leds": [], "direction": "right", "random": false}));
         let mut middle = mode("Color Wave");
         middle["direction"] = json!(4);
         assert_eq!(effect("logitech", &middle, 3).unwrap().direction, "out");

@@ -380,6 +380,18 @@ public partial class MainWindow
         dialog.SelectTypeForVerification("some");
         var some = dialog.ResultForVerification();
         check(dialog.SpeedForVerification == null && some is { Speed: 2, Colours.Length: 3 } && dialog.LevelSliderForVerification is { Minimum: 0, Maximum: 255 } && dialog.SwatchesForVerification == 5, "AMB-45 three speeds are words, and between two and four colours one can be added or taken away: " + some);
+        // more colours than are drawn at a time
+        string[] many = [.. Enumerable.Range(0, 401).Select(i => i.ToString("X6"))];
+        var palette = new LightEffectDialog(null, "Effect", [new LightEffectKind("many", "Many", LightColours.Several, Count: 1000, Least: 1)], new("many", 0, null, many, false, false)) { ColourForVerification = _ => "ABCDEF" };
+        bool start = !palette.PagesForVerification.Earlier.IsEnabled && palette.PagesForVerification.Says == "1 to 200 of 401" && palette.SwatchForVerification(201) == null;
+        AmbientClick(palette.PagesForVerification.Later);
+        AmbientClick(palette.SwatchForVerification(201));
+        string there = palette.PagesForVerification.Says;
+        AmbientClick(palette.PagesForVerification.Later);
+        AmbientClick(palette.SwatchForVerification(401));
+        many[200] = many[400] = "ABCDEF";
+        check(start && there == "201 to 400 of 401" && !palette.PagesForVerification.Later.IsEnabled && palette.ResultForVerification().Colours.SequenceEqual(many), "AMB-45 each of 401 colours can be changed, and the others stay: " + there);
+        RenderThemeCaptures((FrameworkElement)palette.Content, 400, 420, "lights-dialog-many");
         dialog.SelectTypeForVerification("leds");
         var leds = dialog.LedsForVerification;
         dialog.ColourForVerification = now => now == "222222" ? "ABCDEF" : "FEDCBA";

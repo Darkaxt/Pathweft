@@ -12,8 +12,8 @@
 - **Day and night:** sunrise and sunset at the ring, buttons for warmer, cooler, brighter and dimmer, what your displays can do, and shortcuts with F13 to F24.
 - **Keep awake until a date and a time**, in Settings, on the Lights tab and in the quick controls.
 - **Quick controls:** each level has a sign that turns it to 0 and back, the mouse wheel works, and a pin keeps the panel open.
-- **Automations** have steps for the lights, the warm screen and Keep awake. Scripts reach the same with Pathweft.exe --lights, and agents can ask for a change, which waits for your Apply.
-- **Settings backup** has a group for the lights.
+- **Automations** have steps for the lights, the warm screen and Keep awake. Scripts reach nearly everything about the lights by name with Pathweft.exe --lights: effects with their options, profiles, levels in programs, shortcuts, lights on the network. Agents can ask for a change, which waits for your Apply.
+- **Settings backup** has a group for the lights. A light that has to be paired on another PC keeps its place and gets a Pair button.
 - **Animations** opens a page of moving pictures in the browser that the lights follow. It loads nothing from the internet.
 
 ## 1.1.292 | 2026-12-28 | Programs can do everything the Downloads page can

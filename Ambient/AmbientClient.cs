@@ -111,9 +111,15 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     /// For what was chosen while looking at this light program's state.
     internal static AmbientClient For(AmbientEndpoint at) => at == null ? Shared : new(() => at, bound: true);
 
-    internal async Task<AmbientState> StateAsync()
+    /// The light program there is now, or null.
+    internal Task<AmbientEndpoint> WhoAsync() => Task.Run(find);
+
+    /// effects: AMB-63, also what each light can show by itself, where Pathweft's engine has learnt it.
+    internal async Task<AmbientState> StateAsync(bool effects = false)
     {
-        var (root, at) = await LookAsync(new() { ["command"] = "snapshot" }).ConfigureAwait(false);
+        var look = new JsonObject { ["command"] = "snapshot" };
+        if (effects) look["effects"] = true;
+        var (root, at) = await LookAsync(look).ConfigureAwait(false);
         return root == null ? null : AmbientState.Parse(root) with { At = at };
     }
 
@@ -210,10 +216,12 @@ internal sealed class AmbientClient(Func<AmbientEndpoint> find, bool bound = fal
     internal async Task<AmbientFound[]> FindLightsAsync()
         => await AskAsync(new() { ["command"] = "network", ["action"] = "find" }).ConfigureAwait(false) is { } root ? AmbientFound.Parse(root) : throw new InvalidOperationException(NotAnswering);
 
-    internal Task AddLightAsync(string kind, string address, int sections)
+    /// again: the light of the settings that is paired anew, and keeps its place in the light map.
+    internal Task AddLightAsync(string kind, string address, int sections, string again = null)
     {
         var request = new JsonObject { ["command"] = "network", ["action"] = "add", ["kind"] = kind, ["address"] = address };
         if (sections > 0) request["sections"] = sections;
+        if (again != null) request["device"] = again;
         return AskAsync(request);
     }
 

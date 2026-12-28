@@ -70,6 +70,10 @@ public partial class MainWindow
             await Part(() => VerifyAmbientCommandLine(check));
             await Part(() => VerifyAmbientWaysOld(check));
             await Part(() => VerifyAmbientAutomations(check));
+            await Part(() => VerifyAmbientNames(check));
+            await Part(() => VerifyAmbientEffectNames(check));
+            await Part(() => VerifyAmbientLateApply(check));
+            await Part(() => VerifyAmbientTold(check));
             await Part(() => VerifyAmbientAgents(check));
             await Part(() => { VerifyAmbientBackup(root, check); return Task.CompletedTask; });
         }

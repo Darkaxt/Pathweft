@@ -17,8 +17,10 @@ internal sealed record AmbientEffects(bool Online, LightEffectKind[] Kinds, Json
 
     internal static (string Id, string Name) Direction(string id) => Directions.FirstOrDefault(d => d.Id == id) is { Id: not null } known ? known : (id, id);
 
-    internal static AmbientEffects Parse(JsonNode root) => new(root.Yes("online"), root.At("effects") is JsonArray all ? [.. all.Where(e => e.Text("id") is { Length: > 0 }).Select(Kind)] : null,
+    internal static AmbientEffects Parse(JsonNode root) => new(root.Yes("online"), KindsOf(root.At("effects")),
         root.At("chosen"), root.Yes("busy"), root.Text("error"));
+
+    internal static LightEffectKind[] KindsOf(JsonNode of) => of is JsonArray all ? [.. all.Where(e => e.Text("id") is { Length: > 0 }).Select(Kind)] : null;
 
     static LightEffectKind Kind(JsonNode of)
     {
@@ -50,11 +52,11 @@ internal sealed record AmbientEffects(bool Online, LightEffectKind[] Kinds, Json
     static JsonArray List(string[] texts) => new([.. texts.Select(t => (JsonNode)t)]);
 }
 
-/// A light the network search has met.
-internal sealed record AmbientFound(string Kind, string Address, string Model, bool Usable, bool Added)
+/// A light the network search has met. Again: it is this one of the settings, which has to be paired on this PC, with so many sections.
+internal sealed record AmbientFound(string Kind, string Address, string Model, bool Usable, bool Added, string Again = null, int Sections = 0)
 {
     internal static AmbientFound[] Parse(JsonNode root) => [.. (root.At("found") as JsonArray ?? []).Where(f => f.Text("address") is { Length: > 0 })
-        .Select(f => new AmbientFound(f.Text("kind") ?? "", f.Text("address"), f.Text("model") ?? "", f.Yes("usable"), f.Yes("added")))];
+        .Select(f => new AmbientFound(f.Text("kind") ?? "", f.Text("address"), f.Text("model") ?? "", f.Yes("usable"), f.Yes("added"), f.Text("again"), (int)Math.Clamp(f.Whole("sections", 0), 0, 255)))];
 
     internal static string KindName(string kind) => kind switch { "govee" => "Govee", "nanoleaf" => "Nanoleaf", _ => kind };
     internal string Say => (KindName(Kind) + " " + Model).Trim();
