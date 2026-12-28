@@ -3,8 +3,7 @@
 The owner, on leaving Mega out: "this is not an excuse not to fix it". The reference is JDownloader's part for Mega, source of 2026-12-23,
 https://jdownloader.org, which has it twice: `MegaConz` (hoster and folders), `RewriteMegaConz`, `MegaEncDecrypter`, `MegaConzConfig`; and the
 newer `MegaNz`, `MegaNzFolder`, `MegaNzConfig`, `MegaNzFolderConfig`. Where they differ, the newer one counts, and the row says so. Requirement: HOST-17 in
-[DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md). Everything about Mega in the first release is for links without an account; rows marked **Missing** are
-not there yet, so that release is a partial one.
+[DOWNLOADS-HOSTS.md](DOWNLOADS-HOSTS.md). 1.1.290 had links without an account only; the rest came with 1.1.295.
 
 | JDownloader | Pathweft |
 | --- | --- |
@@ -13,25 +12,25 @@ not there yet, so that release is a partial one.
 | Links of other programs: `mega:#!`, `chrome://mega/content/secure.html#!`, `mega://enc?`, `enc2?`, `fenc?` | The same, also when they stand in pasted text |
 | Name and size before the download | The same, in the Add box |
 | A link without its key, or with a wrong one: asks for the key, up to three times, or not at all by a setting; the newer part has one such setting for files and one for folders | The Add box shows its password field and looks again as often as wanted (a list sent by a page says to send the link again instead, as the box has no links to look at); a link that has its key keeps it. Nothing pops up by itself, for files or folders, so there is no setting to stop it |
-| A folder of any length | At most 500 files at once, as for every page and folder (**Missing**: MEGA-R4). A program's request takes 256 |
-| After a folder's list, asks for what changed since (`sc`, from the list's `sn`): the list may come from Mega's cache | **Missing**: MEGA-R5 |
-| A link to a file or folder inside a shared folder that is no longer there, or is empty: offers everything in the shared folder instead | Says that it is gone or empty (**Missing**: MEGA-R6) |
-| Folders inside a folder; the full path or only the last folder as the package's name, by a setting. | The folders themselves are made, all of them. Both names are shown side by side instead of one of them by a setting: a group's heading has the folder's own name and its whole path. Neither changes where a file goes on the disk (**Missing**: MEGA-R4) |
-| Keeps a folder's list for 0 to 60 minutes, by a setting (5 at first), so that adding it again, or many links into it, asks once | **Missing**: MEGA-R7 |
+| A folder of any length | The same (MEGA-R4), with a search in the Add box. A program reads and submits a long one in parts of 500 |
+| After a folder's list, asks for what changed since (`sc`, from the list's `sn`): the list may come from Mega's cache | The same (MEGA-R5); when it fails, the list says that it may not be the newest |
+| A link to a file or folder inside a shared folder that is no longer there, or is empty: offers everything in the shared folder instead | The same, with nothing chosen (MEGA-R6) |
+| Folders inside a folder; the full path or only the last folder as the package's name, by a setting. | The folders themselves are made, all of them. Both names are shown side by side instead of one of them by a setting: a group's heading has the folder's own name and its whole path. Neither changes where a file goes on the disk (MEGA-R4) |
+| Keeps a folder's list for 0 to 60 minutes, by a setting (5 at first), so that adding it again, or many links into it, asks once | The same (MEGA-R7) |
 | Up to ten connections for a file, resuming | The same, with the limits of the Downloads page |
 | Downloads the encrypted file and decrypts it afterwards, with a temporary file by a setting, one or several at a time by a setting | Decrypts while it writes: no second pass, no second file, no extra room on the disk |
-| Checks the decrypted file against the value in its key. The newer part has a choice for one that does not match: fail and keep the file (at first), fail and delete it, fetch it again and then either (up to three times, and no more once the same wrong value comes twice in a row), or ignore it | Checks; keeps the file, the row says so, and Resume fetches it again under a new name. The other choices are **missing**: MEGA-R8. Ignoring is left out: the kept file is there to be used, and the row does not call a damaged file complete |
-| Transfer limit: waits as long as Mega says, at most 10 to 360 minutes by a setting (10 at first), for that file or for all of Mega, by a setting | Waits as long as Mega says, at least 30 minutes, also over a restart: better than a longest wait of our own, which only asks again while the limit still holds. Resume puts a paused row back to waiting until that time and asks nothing before it (**Missing**: today it tries at once, MEGA-R1). The choice of all files is **missing**: MEGA-R9 |
+| Checks the decrypted file against the value in its key. The newer part has a choice for one that does not match: fail and keep the file (at first), fail and delete it, fetch it again and then either (up to three times, and no more once the same wrong value comes twice in a row), or ignore it | Checks; keeps the file, the row says so, and Resume fetches it again under a new name. The other choices are a setting (MEGA-R8). Ignoring is left out: the kept file is there to be used, and the row does not call a damaged file complete |
+| Transfer limit: waits as long as Mega says, at most 10 to 360 minutes by a setting (10 at first), for that file or for all of Mega, by a setting | Waits as long as Mega says, at least 30 minutes, also over a restart: better than a longest wait of our own, which only asks again while the limit still holds. Resume puts a paused row back to waiting until that time and asks nothing before it (MEGA-R1). The choice of all files is a setting (MEGA-R9) |
 | Transfer limit: one of three choices (not the one at first) gets a new internet address (reconnect) and starts again | Left out: see "What is left out" |
-| Does not start files over 5 GB (more than 5,368,709,120 bytes) in free mode, that is without a paid account, by a setting (on at first) | Starts them; at the limit the row waits and goes on with the same file. The setting is **missing**: MEGA-R9 |
+| Does not start files over 5 GB (more than 5,368,709,120 bytes) in free mode, that is without a paid account, by a setting (on at first) | Starts them; at the limit the row waits and goes on with the same file. The setting is there, off at first (MEGA-R9) |
 | Busy answers (500, 503, -3, -4, -18): waits 5 or 10 minutes. -6 (too many requests for this file): gone when it is met while the name is asked for, 5 minutes while the address is | The same waits; -6 is a wait in both places, as it says nothing about the file being gone |
 | Gone, taken down, no access, expired | The same, in words |
 | A file that was taken down but still has a preview picture | Gone, as in JDownloader: its code for the picture (`getPreviewURL`) stands inside `if (false)` with the note "decryption still missing" and never runs, so it offers nothing here |
 | Multi-hosters for Mega, by a setting; a file begun by one can start again from the beginning, by a setting | TorBox with its own switch; its bytes are the plain file, as ours are, so nothing has to begin again |
 | Always encrypted connections, by a setting; the shared address of the API, by a setting; few headers, by a setting | Always encrypted, the shared address, few headers |
-| Takes the account's reserved traffic off what is left, by a setting | **Missing**: MEGA-R1, which shows both figures, so no setting is needed |
-| Signing in with a Mega account, free or paid: its larger limit, its type, its subscription's cycle, its end, the traffic left of how much, and how much of it is given to others; an account that gives all of it to others cannot be used, and is told so | **Missing**: MEGA-R1 |
-| An account at its limit is left alone until the limit ends | **Missing**: MEGA-R1 |
+| Takes the account's reserved traffic off what is left, by a setting | Settings show both figures (MEGA-R1), so no setting is needed |
+| Signing in with a Mega account, free or paid: its larger limit, its type, its subscription's cycle, its end, the traffic left of how much, and how much of it is given to others; an account that gives all of it to others cannot be used, and is told so | The same (MEGA-R1) |
+| An account at its limit is left alone until the limit ends | The same (MEGA-R1) |
 
 ## What is left out
 
@@ -40,7 +39,7 @@ not there yet, so that release is a partial one.
 | A new internet address at the limit | It gets round a limit that the site sets, and HOST-17 says: "there is no way round the limit". It also cuts every other connection of the house. The better feature that is there: the row waits as long as Mega says and goes on by itself with the same partial file. JDownloader does not do it unless the user chooses it. The owner is told about this row with the release. |
 | Ignoring a damaged file | The row above. |
 
-## What is still to come
+## Requirements
 
 The owner's words of 2026-12-26 hold for these rows too. megaup.net, another site, is in issue 462 and waits for a public link to a harmless file.
 

@@ -1,6 +1,8 @@
 # Pathweft specification
 
-Version 1.254 - 2026-12-28. Owner: Darkaxt.
+Version 1.255 - 2026-12-28. Owner: Darkaxt.
+
+Spec 1.255 adds MEGA-R1 and MEGA-R4 to MEGA-R9 in [DOWNLOADS-MEGA.md](DOWNLOADS-MEGA.md): a Mega account, folders of any length as they are now, and four settings.
 
 Spec 1.254 adds AMB-36 to AMB-64 in [AMBILIGHT-PARITY.md](AMBILIGHT-PARITY.md): everything the old light panel offers, also by command line, automation and agent.
 
