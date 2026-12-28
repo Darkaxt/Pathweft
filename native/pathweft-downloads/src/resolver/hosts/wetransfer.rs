@@ -69,7 +69,7 @@ impl Host for WeTransfer {
             Some(r) => format!("https://wetransfer.com/downloads/{id}/{r}/{hash}"),
             None => format!("https://wetransfer.com/downloads/{id}/{hash}"),
         };
-        for item in items.iter().take(500) {
+        for item in items.iter() {
             let Some(fid) = item["id"].as_str() else { continue };
             out.files.push(HostFile {
                 page: format!("{base_page}?item={fid}"),

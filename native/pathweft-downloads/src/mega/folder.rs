@@ -21,8 +21,6 @@ pub struct Listing {
     pub files: Vec<FolderFile>,
     /// Files of the linked folder whose key, name or size could not be read.
     pub skipped: usize,
-    /// Files beyond the most that were asked for.
-    pub more: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,9 +46,8 @@ struct File {
     opened: Option<(String, u64, FileKey)>,
 }
 
-/// One question for a folder with the keys it may have, the likeliest first; gives the number of the key that opens it, and at most `most`
-/// files.
-pub async fn list(http: &dyn Http, links: &[FolderLink], most: usize) -> Result<(usize, Listing), MegaError> {
+/// One question for a folder with the keys it may have, the likeliest first; gives the number of the key that opens it.
+pub async fn list(http: &dyn Http, links: &[FolderLink]) -> Result<(usize, Listing), MegaError> {
     let link = links.first().ok_or(MegaError::WrongKey)?;
     let answer = api::ask(http, Some(&link.id), json!({ "a": "f", "c": 1, "r": 1, "ca": 1 }), LARGEST).await?;
     let nodes = answer.body["f"].as_array().or_else(|| answer.body.pointer("/a/0/t/f")?.as_array());
@@ -77,11 +74,11 @@ pub async fn list(http: &dyn Http, links: &[FolderLink], most: usize) -> Result<
     }
     // The shared folder itself is the one whose parent is not in the list.
     let top = order.into_iter().find(|id| !folders.contains_key(&folders[id].parent)).unwrap_or_default();
-    Ok((fits, select(link.node.as_deref(), &top, folders, files, most)?))
+    Ok((fits, select(link.node.as_deref(), &top, folders, files)?))
 }
 
-fn select(node: Option<&str>, top: &str, mut folders: HashMap<String, Folder>, mut files: Vec<File>, most: usize) -> Result<Listing, MegaError> {
-    let mut listing = Listing { name: None, files: Vec::new(), skipped: 0, more: 0 };
+fn select(node: Option<&str>, top: &str, mut folders: HashMap<String, Folder>, mut files: Vec<File>) -> Result<Listing, MegaError> {
+    let mut listing = Listing { name: None, files: Vec::new(), skipped: 0 };
     if let Some(one) = node.filter(|n| !folders.contains_key(*n)) {
         let file = files.into_iter().find(|f| f.node == one).ok_or(MegaError::Gone)?;
         match file.opened {
@@ -106,10 +103,6 @@ fn select(node: Option<&str>, top: &str, mut folders: HashMap<String, Folder>, m
             listing.skipped += 1;
             continue;
         };
-        if listing.files.len() == most {
-            listing.more += 1;
-            continue;
-        }
         match path_from(start, &file.parent, &folders) {
             Some(path) => listing.files.push(FolderFile { node: file.node, path, name, size, key }),
             None => listing.skipped += 1,

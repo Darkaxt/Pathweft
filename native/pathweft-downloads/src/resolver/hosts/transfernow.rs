@@ -52,7 +52,7 @@ impl Host for TransferNow {
             None => format!("https://www.transfernow.net/dl/{id}"),
         };
         let mut out = Listing { package: v["subject"].as_str().filter(|s| !s.is_empty()).map(str::to_string), ..Default::default() };
-        for f in files.iter().take(500) {
+        for f in files.iter() {
             let Some(fid) = f["id"].as_str() else { continue };
             out.files.push(HostFile {
                 page: format!("{base}?file={fid}"),

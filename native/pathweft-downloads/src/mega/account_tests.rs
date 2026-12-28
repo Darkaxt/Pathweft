@@ -105,11 +105,13 @@ async fn what_the_account_has_is_told() {
     assert_eq!(said(json!({ "utype": 0 })).await.unwrap(), Standing { kind: "Free account".into(), ..Default::default() });
     let pro = json!({ "utype": 1, "suntil": 2000, "scycle": "1 M", "mxfer": 100, "caxfer": 20, "tuo": "5", "csxfer": 4, "tua": 1, "ruo": 7, "rua": 2, "srvratio": 25.5 });
     let traffic = Traffic { most: 100, used: 30, reserved: 9 };
-    assert_eq!(traffic.left(), 70);
-    let expected = Standing { kind: "Pro I".into(), paid: true, until: Some(2000), expired: false, cycle: Some("1 M".into()), traffic: Some(traffic), shared: Some((25.5, 7)) };
+    assert_eq!((traffic.left(), traffic.usable()), (70, 61));
+    let expected = Standing { kind: "Pro I".into(), paid: true, until: Some(2000), expired: false, cycle: Some("1 M".into()), traffic: Some(traffic), shared: Some((25.5, 2)) };
     assert_eq!(said(pro).await.unwrap(), expected);
     let over = said(json!({ "utype": 4, "suntil": 1000, "mxfer": 10, "caxfer": 50 })).await.unwrap();
     assert!(over.expired && !over.paid && over.traffic.unwrap().left() == 0);
+    let gives = said(json!({ "utype": 1, "mxfer": 100, "srvratio": 100 })).await.unwrap();
+    assert!(gives.gives_all() && gives.traffic.unwrap().usable() == 100);
     // Traffic that is left counts, whatever the kind says.
     assert!(said(json!({ "utype": 0, "mxfer": 10 })).await.unwrap().paid);
     assert_eq!(said(json!({ "utype": 77 })).await.unwrap().kind, "Unknown kind of account (77)");

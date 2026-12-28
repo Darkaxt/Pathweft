@@ -357,7 +357,7 @@ async fn one_question_answers_for_every_key() {
 
     let wrong = FolderLink { key: FolderKey::from_bytes(&[8; 16]).unwrap(), ..a_folder(None) };
     for (links, number) in [([a_folder(None), wrong.clone()], 0), ([wrong, a_folder(None)], 1)] {
-        let (n, listing) = folder::list(&says(a_tree()), &links, 500).await.unwrap();
+        let (n, listing) = folder::list(&says(a_tree()), &links).await.unwrap();
         assert_eq!((n, listing.files.len()), (number, 4));
     }
 }
@@ -454,7 +454,7 @@ fn a_tree() -> Value {
 
 /// The list of a folder with one key and room for every file.
 async fn listed(http: &dyn Http, link: &FolderLink) -> Result<Listing, MegaError> {
-    folder::list(http, std::slice::from_ref(link), 500).await.map(|(_, listing)| listing)
+    folder::list(http, std::slice::from_ref(link)).await.map(|(_, listing)| listing)
 }
 
 fn rows(listing: &Listing) -> Vec<(&str, String, &str)> {
@@ -543,11 +543,11 @@ async fn names_windows_takes_for_the_same_are_kept_apart() {
 }
 
 #[tokio::test]
-async fn a_long_folder_is_cut_and_says_how_many_are_missing() {
+async fn a_long_folder_is_listed_whole() {
     let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];
-    nodes.extend((0..30).map(|n| file_node(&format!("file{n:04}"), "top00000", &format!("{n}.bin"))));
-    let (_, listing) = folder::list(&says(json!({ "f": nodes })), &[a_folder(None)], 20).await.unwrap();
-    assert_eq!((listing.files.len(), listing.more, listing.skipped), (20, 10, 0));
+    nodes.extend((0..20_001).map(|n| file_node(&format!("f{n:07}"), "top00000", &format!("{n}.bin"))));
+    let (_, listing) = folder::list(&says(json!({ "f": nodes })), &[a_folder(None)]).await.unwrap();
+    assert_eq!((listing.files.len(), listing.files[20_000].name.as_str(), listing.skipped), (20_001, "20000.bin", 0));
     // Deeper than Windows goes.
     let mut nodes = vec![folder_node("top00000", "gone0000", "Shared")];
     nodes.extend((0..300).map(|n| folder_node(&format!("sub{n:05}"), &if n == 0 { "top00000".into() } else { format!("sub{:05}", n - 1) }, "x")));

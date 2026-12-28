@@ -50,7 +50,7 @@ impl Host for SendGb {
         }
         let files = v["files"].as_array().ok_or(Refusal::Gone)?;
         let mut out = Listing { package: v["message"].as_str().filter(|s| !s.is_empty()).map(str::to_string), ..Default::default() };
-        for f in files.iter().take(500) {
+        for f in files.iter() {
             let Some(key) = f["key"].as_str() else { continue };
             let mut p = Url::parse(&format!("https://www.sendgb.com/{id}")).expect("valid");
             p.query_pairs_mut().append_pair("key", key);

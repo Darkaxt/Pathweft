@@ -7,6 +7,7 @@ use super::api::{self, Address, Http};
 use super::link::FileLink;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex as Shared;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
@@ -56,11 +57,13 @@ pub struct Account {
     /// What is wrong with the account, for the page.
     trouble: Shared<Option<String>>,
     limited: Shared<Option<Instant>>,
+    /// Goes up when the user changes or removes the sign-in: what was asked before that is thrown away.
+    changes: AtomicU64,
 }
 
 impl Account {
     pub fn new(kept: Box<dyn Kept>) -> Self {
-        Self { kept, state: Mutex::default(), trouble: Shared::default(), limited: Shared::default() }
+        Self { kept, state: Mutex::default(), trouble: Shared::default(), limited: Shared::default(), changes: AtomicU64::new(0) }
     }
 
     pub fn trouble(&self) -> Option<String> {
@@ -75,6 +78,7 @@ impl Account {
     /// `ended`: a session that MEGA no longer takes.
     async fn session(&self, http: &dyn Http, user: &str, code: Option<&str>, ended: Option<&Session>, again: bool) -> Result<Session, SignInError> {
         let mut state = self.state.lock().await;
+        let before = self.changes.load(Ordering::SeqCst);
         let password = self.kept.password().filter(|p| !p.is_empty()).ok_or(SignInError::Wrong)?;
         let owner = Owner::new(user, &password);
         if state.owner.as_ref() != Some(&owner) {
@@ -84,13 +88,20 @@ impl Account {
         if ended.is_some() && state.session.as_ref() == ended {
             state.session = None;
         }
-        if let Some(session) = &state.session {
-            return Ok(session.clone());
-        }
         if state.refused && !again {
             return Err(SignInError::Wrong);
         }
+        if let Some(session) = &state.session {
+            return Ok(session.clone());
+        }
         match account::sign_in(http, user, &password, code).await {
+            answer if self.changes.load(Ordering::SeqCst) != before || self.kept.password().as_ref() != Some(&password) => {
+                *state = State::default();
+                if let Ok(session) = answer {
+                    let _ = account::sign_out(http, &session).await;
+                }
+                Err(SignInError::Changed)
+            }
             Ok(session) => {
                 state.refused = false;
                 state.session = Some(session.clone());
@@ -110,9 +121,9 @@ impl Account {
 
     /// The address of a file, with the account's traffic where it has any. `user`: the account in the settings.
     pub async fn address(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<Address, MegaError> {
-        let limited = self.limited.lock().unwrap().is_some_and(|until| until > Instant::now());
-        if limited {
-            return self.without(http, link).await;
+        let left = self.limited.lock().unwrap().map(|until| until.saturating_duration_since(Instant::now()).as_secs());
+        if let Some(seconds) = left.filter(|s| *s > 0) {
+            return Err(MegaError::Limit { seconds });
         }
         let mut ended = None;
         // A session that has ended is renewed once.
@@ -122,7 +133,7 @@ impl Account {
                 Err(MegaError::SignedOut) => ended = Some(session),
                 Err(MegaError::Limit { seconds }) => {
                     *self.limited.lock().unwrap() = Some(Instant::now() + Duration::from_secs(seconds));
-                    return self.without(http, link).await;
+                    return Err(MegaError::Limit { seconds });
                 }
                 // Also what MEGA says of a blocked account.
                 Err(MegaError::Gone) => break,
@@ -132,18 +143,9 @@ impl Account {
         api::address(http, link, None).await
     }
 
-    /// While the account is at its limit. When this PC is at its own, too, the file waits for the earlier end.
-    async fn without(&self, http: &dyn Http, link: &FileLink) -> Result<Address, MegaError> {
-        let answer = api::address(http, link, None).await;
-        let left = self.limited.lock().unwrap().map(|until| until.saturating_duration_since(Instant::now()).as_secs().max(1));
-        match (answer, left) {
-            (Err(MegaError::Limit { seconds }), Some(left)) => Err(MegaError::Limit { seconds: seconds.min(left) }),
-            (answer, _) => answer,
-        }
-    }
-
     /// The user asks what the account has, or types its code.
     pub async fn check(&self, http: &dyn Http, user: &str, code: Option<&str>) -> Result<Standing, SignInError> {
+        let before = self.changes.load(Ordering::SeqCst);
         let mut ended = None;
         loop {
             let session = self.session(http, user, code, ended.as_ref(), true).await?;
@@ -151,11 +153,14 @@ impl Account {
             match account::standing(http, &session, now).await {
                 Err(SignInError::Mega(MegaError::SignedOut)) if ended.is_none() => ended = Some(session),
                 answer => {
-                    self.says(answer.as_ref().err().map(ToString::to_string));
-                    if answer.is_ok() {
-                        // The plan may have changed since the limit was met.
-                        *self.limited.lock().unwrap() = None;
+                    let mut state = self.state.lock().await;
+                    if self.changes.load(Ordering::SeqCst) != before {
+                        return Err(SignInError::Changed);
                     }
+                    let gives_all = answer.as_ref().is_ok_and(Standing::gives_all);
+                    // Files go on without an account that cannot serve them.
+                    state.refused = gives_all;
+                    self.says(if gives_all { Some(SignInError::GivesAll.to_string()) } else { answer.as_ref().err().map(ToString::to_string) });
                     return answer;
                 }
             }
@@ -164,6 +169,7 @@ impl Account {
 
     /// The user has removed the sign-in: MEGA ends the session, and nothing of it stays here, also when MEGA cannot be reached.
     pub async fn forget(&self, http: &dyn Http) -> Result<(), String> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
         let mut state = self.state.lock().await;
         let kept = self.kept.session().and_then(|text| Session::kept(text.split_once('\n')?.1));
         let session = state.session.take().or(kept);

@@ -43,6 +43,10 @@ pub enum SignInError {
     /// The account has a second factor: the code of now is needed. `refused`: one was sent and is not right.
     Code { refused: bool },
     Blocked,
+    /// All its traffic is given to others, so none is for downloads.
+    GivesAll,
+    /// The sign-in was changed or removed while MEGA was asked.
+    Changed,
     Mega(MegaError),
 }
 
@@ -53,6 +57,8 @@ impl fmt::Display for SignInError {
             Self::Code { refused: false } => f.write_str("Mega asks for the account's code"),
             Self::Code { refused: true } => f.write_str("Mega did not take the code"),
             Self::Blocked => f.write_str("Mega has blocked this account"),
+            Self::GivesAll => f.write_str("This account gives all its traffic to others, so downloads cannot use it; that is changed in the account at Mega"),
+            Self::Changed => f.write_str("The sign-in was changed meanwhile"),
             Self::Mega(e) => e.fmt(f),
         }
     }
@@ -201,6 +207,13 @@ pub struct Standing {
     pub shared: Option<(f64, u64)>,
 }
 
+impl Standing {
+    /// Traffic may be left and still not be for the account's own downloads.
+    pub fn gives_all(&self) -> bool {
+        self.shared.is_some_and(|(percent, _)| percent >= 100.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Traffic {
     pub most: u64,
@@ -212,6 +225,11 @@ pub struct Traffic {
 impl Traffic {
     pub fn left(&self) -> u64 {
         self.most.saturating_sub(self.used)
+    }
+
+    /// What a new download can use.
+    pub fn usable(&self) -> u64 {
+        self.left().saturating_sub(self.reserved)
     }
 }
 
@@ -250,5 +268,5 @@ pub async fn standing(http: &dyn Http, session: &Session, now: u64) -> Result<St
     paid |= traffic.is_some_and(|t| t.left() > 0);
     let ratio = body["srvratio"].as_f64().or_else(|| body["srvratio"].as_str()?.parse().ok()).unwrap_or(0.0);
     let cycle = body["scycle"].as_str().filter(|c| !c.is_empty() && kind != 0).map(str::to_string);
-    Ok(Standing { kind: name, paid, until, expired, cycle, traffic, shared: (ratio > 0.0 && of("ruo") > 0).then(|| (ratio, of("ruo"))) })
+    Ok(Standing { kind: name, paid, until, expired, cycle, traffic, shared: (ratio > 0.0).then(|| (ratio, of("rua"))) })
 }

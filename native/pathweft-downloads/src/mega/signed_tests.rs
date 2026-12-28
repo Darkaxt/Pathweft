@@ -138,17 +138,29 @@ async fn a_busy_sign_in_is_tried_again_with_the_next_file() {
 }
 
 #[tokio::test]
-async fn at_its_limit_files_go_on_without_the_account() {
+async fn at_its_limit_the_account_is_left_alone() {
     let (account, _) = account();
     let mega = Mega::new(&["-17"], ADDRESS);
-    assert!(account.address(&mega, EMAIL, &a_file(None)).await.is_ok());
-    assert_eq!(mega.asked(), ["us0", "us", "with", "without"]);
-    // The account is not asked again before its limit ends.
-    assert!(account.address(&mega, EMAIL, &a_file(None)).await.is_ok());
-    assert_eq!(mega.asked(), ["without"]);
-    let both = Mega::new(&["-17"], "-17");
-    let waits = account.address(&both, EMAIL, &a_file(None)).await;
-    assert!(matches!(waits, Err(MegaError::Limit { seconds }) if (3500..=3600).contains(&seconds)));
+    for expected in [&["us0", "us", "with"][..], &[]] {
+        let waits = account.address(&mega, EMAIL, &a_file(None)).await;
+        assert!(matches!(waits, Err(MegaError::Limit { seconds }) if (3500..=3600).contains(&seconds)));
+        assert_eq!(mega.asked(), expected);
+    }
+}
+
+/// The newest change of the user wins over an answer that comes later.
+#[tokio::test]
+async fn a_sign_in_removed_meanwhile_does_not_come_back() {
+    let (account, store) = account();
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    let (checked, _) = tokio::join!(account.check(&mega, EMAIL, None), async {
+        tokio::task::yield_now().await;
+        store.password.lock().unwrap().clear();
+        account.forget(&mega).await.unwrap();
+    });
+    assert_eq!(checked, Err(SignInError::Changed));
+    assert_eq!((store.session.lock().unwrap().clone(), account.trouble()), (None, None));
+    assert_eq!(mega.asked().last(), Some(&"sml"));
 }
 
 #[tokio::test]

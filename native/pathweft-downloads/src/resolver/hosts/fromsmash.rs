@@ -47,7 +47,7 @@ impl Host for FromSmash {
         let t = &v["transfer"];
         let files = t["files"].as_array().ok_or(Refusal::Gone)?;
         let mut out = Listing { package: t["title"].as_str().filter(|s| !s.is_empty()).map(str::to_string), ..Default::default() };
-        for f in files.iter().take(500) {
+        for f in files.iter() {
             let Some(fid) = f["id"].as_str() else { continue };
             out.files.push(HostFile {
                 page: format!("https://fromsmash.com/{id}?file={fid}"),

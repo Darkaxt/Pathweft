@@ -51,7 +51,7 @@ impl Host for SwissTransfer {
         }
         let files = data["container"]["files"].as_array().ok_or(Refusal::Gone)?;
         let mut out = Listing { package: data["container"]["message"].as_str().filter(|s| !s.is_empty()).map(str::to_string), ..Default::default() };
-        for f in files.iter().take(500) {
+        for f in files.iter() {
             let Some(fid) = f["UUID"].as_str() else { continue };
             out.files.push(HostFile {
                 page: format!("https://www.swisstransfer.com/dl/{uuid}?file={fid}"),

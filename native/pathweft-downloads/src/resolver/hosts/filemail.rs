@@ -44,7 +44,7 @@ impl Host for Filemail {
             return Err(Refusal::Gone);
         }
         let mut out = Listing { package: v["subject"].as_str().filter(|s| !s.is_empty()).map(str::to_string), ..Default::default() };
-        for (idx, f) in files.iter().take(500).enumerate() {
+        for (idx, f) in files.iter().enumerate() {
             let fid = f["fileid"].as_str().map(str::to_string).unwrap_or_else(|| idx.to_string());
             out.files.push(HostFile {
                 page: format!("https://www.filemail.com/d/{id}?file={fid}"),

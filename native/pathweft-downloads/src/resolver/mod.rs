@@ -23,6 +23,7 @@ use tokio::task::JoinSet;
 use url::Url;
 
 pub const MAX_LINKS: usize = 500;
+
 const MAX_PAGES: usize = 60;
 const MAX_DEPTH: u8 = 5;
 const AT_ONCE: usize = 8;
@@ -513,6 +514,8 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     // A pasted page takes no place away from the links on it.
     let room = MAX_LINKS + queue.len().min(MAX_LINKS);
     let (mut more_links, mut more_pages) = (0usize, 0usize);
+    // Links that were looked at one by one.
+    let mut alone = 0usize;
     let deadline = tokio::time::Instant::now() + MAX_TIME;
     let host = |i: Item| (Url::parse(&i.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default(), i);
     let mut queue: VecDeque<(String, Item)> = queue.into_iter().map(host).collect();
@@ -548,7 +551,8 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 let left = open.drain().map(|(_, (_, i))| i).chain(queue.drain(..).map(|(_, i)| i).filter(|i| seen.insert(i.url.clone())).collect::<Vec<_>>());
                 let mut p = session.progress();
                 for i in left {
-                    if p.found.len() >= MAX_LINKS { more_links += 1; continue; }
+                    if alone >= MAX_LINKS { more_links += 1; continue; }
+                    alone += 1;
                     p.found.push(i.not_checked(crawl.password.as_deref()));
                 }
                 break;
@@ -564,14 +568,19 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 more_links += out.more;
                 let mut p = session.progress();
                 p.checked += 1;
+                // What one answer lists costs no request for each file (MEGA-R4).
+                let list = out.found.len() > 1;
                 for f in out.found {
-                    if p.found.len() >= MAX_LINKS { more_links += 1; } else { p.found.push(f); }
+                    if !list && alone >= MAX_LINKS { more_links += 1; continue; }
+                    alone += usize::from(!list);
+                    p.found.push(f);
                 }
             }
         }
     }
     if more_links > 0 {
-        notes.push(format!("Only the first {MAX_LINKS} links are listed ({more_links} more)."));
+        let listed = session.progress().found.len();
+        notes.push(format!("Only the first {listed} links are listed ({more_links} more)."));
     }
     if more_pages > 0 {
         notes.push(format!("Only the first {MAX_PAGES} pages and folders were opened ({more_pages} more)."));
@@ -912,5 +921,17 @@ pub mod tests {
         let v = resolve(web, text_request("https://a.example/many"), TorBoxScope::default()).await;
         assert_eq!(names(&v).len(), MAX_LINKS);
         assert!(v["note"].as_str().unwrap().contains("200 more"));
+    }
+
+    /// Its files are in one answer; a link beside it keeps its place.
+    #[tokio::test]
+    async fn a_long_folder_is_listed_whole() {
+        {
+            let files = 20_001;
+            let page: String = (0..files).map(|i| format!("<a href=\"{i}.zip\">{i}.zip</a>")).collect();
+            let web = Pages::new([("https://a.example/many/", 200, &format!("<title>Index of /many</title>{page}")), ("https://a.example/one.zip", 200, "x")]);
+            let v = resolve(web, text_request("https://a.example/many/ https://a.example/one.zip"), TorBoxScope::default()).await;
+            assert_eq!((names(&v).len(), &v["note"]), (files + 1, &Value::Null));
+        }
     }
 }

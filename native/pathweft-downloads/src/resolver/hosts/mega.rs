@@ -7,7 +7,6 @@ use crate::mega::api::{self, Http};
 use crate::mega::crypt::FileKey;
 use crate::mega::link::{self, FileLink, FolderLink, MegaLink, keyed, kept, parse};
 use crate::mega::{MegaError, folder};
-use crate::resolver::MAX_LINKS;
 use crate::resolver::web::{Body, Req, Web};
 use async_trait::async_trait;
 use serde_json::Value;
@@ -48,7 +47,7 @@ fn files_in(found: folder::Listing, link: &FolderLink) -> Result<Listing, Refusa
     }
     let start = format!("https://mega.nz/folder/{}#{}/file/", link.id, link.key.encode());
     let files = found.files.into_iter().map(|f| HostFile { page: format!("{start}{}", f.node), name: Some(f.name), size: Some(f.size), folder: f.path, key: Some(f.key), ..Default::default() });
-    Ok(Listing { package: found.name, files: files.collect(), more: found.more, unread: found.skipped, ..Default::default() })
+    Ok(Listing { package: found.name, files: files.collect(), unread: found.skipped, ..Default::default() })
 }
 
 /// "needs its password" makes the Add box ask.
@@ -108,7 +107,7 @@ impl Host for Mega {
         let answer = if !files.is_empty() {
             api::file_info(&api, &files).await.map(|(n, info)| Ok(Listing::file(files[n].address(), Some(info.name), Some(info.size))))
         } else {
-            folder::list(&api, &folders, MAX_LINKS).await.map(|(n, found)| files_in(found, &folders[n]))
+            folder::list(&api, &folders).await.map(|(n, found)| files_in(found, &folders[n]))
         };
         match answer {
             Ok(listing) => listing,

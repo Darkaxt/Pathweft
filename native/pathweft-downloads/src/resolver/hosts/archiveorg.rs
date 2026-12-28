@@ -52,9 +52,6 @@ impl Host for ArchiveOrg {
         }
         let mut out = Listing { package: v["metadata"]["title"].as_str().map(str::to_string).or_else(|| Some(id.clone())), ..Default::default() };
         for f in v["files"].as_array().into_iter().flatten() {
-            if out.files.len() >= 500 {
-                break;
-            }
             let Some(raw_name) = f["name"].as_str() else { continue };
             if f["private"].as_str() == Some("true") || f["private"].as_bool() == Some(true) {
                 continue;
