@@ -57,12 +57,12 @@ internal sealed class GameCubeWiiFormat : IGameFormat
         if (!headerOnly && disc is not null)
         {
             long regOff = isWii ? 0x4E000 : 0x458; // RVL_RegionSetting or bi2.bin + 0x18
-            byte[] regBytes = disc.Take(regOff, 4);
+            byte[] regBytes = GameBytes.Optional(() => disc.Take(regOff, 4));
             if (regBytes is not null) regionCode = GameText.U32Big(regBytes, 0);
         }
 
         string region = FormatRegion(regionCode, idRegion);
-        GamePicture banner = (!headerOnly && isGcn && disc is not null) ? ReadGcnBanner(disc) : null;
+        GamePicture banner = (!headerOnly && isGcn && disc is not null) ? GameBytes.Optional(() => ReadGcnBanner(disc)) : null;
 
         var info = new GameInfo(isWii ? "Nintendo Wii" : "Nintendo GameCube", title)
         {

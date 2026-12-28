@@ -38,15 +38,34 @@ internal static class GameFiles
     internal static GameInfo Read(string path, CancellationToken cancel, bool forPicture = false)
     {
         string file = path;
+        string[] sheet = null;
         if (Sheets.Contains(Path.GetExtension(path)))
         {
-            file = DataTrack(path);
+            sheet = SheetLines(path);
+            file = sheet == null ? null : Beside(path, TrackName(sheet, Path.GetExtension(path)));
             if (file == null) return null;
         }
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+        using var stream = Open(file);
         var bytes = new GameStream(stream, cancel);
-        return forPicture && ChdImage.TooLargeForAPicture(bytes) ? null : Read(bytes, Path.GetFileName(path));
+        var later = new List<FileStream>();
+        try
+        {
+            if (sheet != null && HighDensity(sheet, Path.GetExtension(path)))
+            {
+                bytes.FirstSector = HighDensityStart;
+                bytes.TrackAt = sector =>
+                {
+                    if (later.Count >= 4 || LaterTrack(sheet, Path.GetExtension(path), sector) is not var (first, name)) return null;
+                    if (Beside(path, name) is not { } other || other.Equals(file, StringComparison.OrdinalIgnoreCase)) return null;
+                    later.Add(Open(other));
+                    return new GameStream(later[^1], cancel, bytes) { FirstSector = first };
+                };
+            }
+            return forPicture && ChdImage.TooLargeForAPicture(bytes) ? null : Read(bytes, Path.GetFileName(path));
+        }
+        finally { foreach (var one in later) one.Dispose(); }
     }
+    static FileStream Open(string file) => new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
 
     /// name: the file's own name; its extension chooses the readers.
     internal static GameInfo Read(GameBytes bytes, string name)
@@ -57,7 +76,7 @@ internal static class GameFiles
             try { if (format.Read(bytes, name) is { } game) return game; }
             catch (InvalidDataException) { }
             // a reader's own slip on a hostile file must not cost the window more than this card (GAME-07)
-            catch (Exception ex) when (ex is EndOfStreamException or not (OperationCanceledException or IOException or UnauthorizedAccessException or OutOfMemoryException)) { }
+            catch (Exception ex) when (GameBytes.OnlyThisPart(ex)) { }
         }
         return null;
     }
@@ -71,14 +90,37 @@ internal static class GameFiles
 #endif
 
     const int LongestSheet = 256 * 1024;
-    /// The file with the first data track, in the sheet's own folder: a name with a path in it is not followed.
-    static string DataTrack(string sheet)
+    /// A Dreamcast game starts at this sector of its GD-ROM.
+    const long HighDensityStart = 45000;
+    static string[] SheetLines(string sheet)
     {
         var info = new FileInfo(sheet);
-        if (!info.Exists || info.Length > LongestSheet) return null;
-        string name = TrackName(File.ReadAllLines(sheet), Path.GetExtension(sheet));
+        return !info.Exists || info.Length > LongestSheet ? null : File.ReadAllLines(sheet);
+    }
+    static bool HighDensity(string[] lines, string extension) => extension.Equals(".gdi", StringComparison.OrdinalIgnoreCase)
+        || lines.Any(l => l.TrimStart().StartsWith("REM HIGH-DENSITY", StringComparison.OrdinalIgnoreCase));
+    /// The last data track of a .gdi that starts at or before a sector; a .cue does not say where its tracks start on the disc.
+    internal static (long First, string Name)? LaterTrack(IReadOnlyList<string> lines, string extension, long sector)
+    {
+        if (!extension.Equals(".gdi", StringComparison.OrdinalIgnoreCase)) return null;
+        (long First, string Name)? found = null;
+        foreach (string line in lines.Skip(1))
+            if (GdiTrack(line) is var (first, data, name) && data && first > HighDensityStart && first <= sector && (found == null || first > found.Value.First)) found = (first, name);
+        return found;
+    }
+    /// "track, first sector, type (4 = data), sector size, file, offset"
+    static (long First, bool Data, string Name)? GdiTrack(string line)
+    {
+        var parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 6 || !long.TryParse(parts[1], out long first)) return null;
+        int quote = line.IndexOf('"');
+        return (first, parts[2] == "4", quote >= 0 ? Quoted(line[quote..]) : parts[4]);
+    }
+    /// A track in the sheet's own folder: a name with a path in it is not followed.
+    static string Beside(string sheet, string name)
+    {
         if (name == null || name != Path.GetFileName(name)) return null;
-        string file = Path.Combine(info.DirectoryName, name);
+        string file = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sheet)), name);
         var track = new FileInfo(file);
         // CORE-51: choosing a small sheet does not download the disc beside it
         return track.Exists && !HashCache.IsPlaceholder(track.Attributes) ? file : null;
@@ -98,14 +140,8 @@ internal static class GameFiles
             }
             return found ?? before;
         }
-        // .gdi: "track, first sector, type (4 = data), sector size, file, offset"; a Dreamcast game starts at sector 45000
         foreach (string line in lines.Skip(1))
-        {
-            var parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 6 || parts[1] != "45000" || parts[2] != "4") continue;
-            int quote = line.IndexOf('"');
-            return quote >= 0 ? Quoted(line[quote..]) : parts[4];
-        }
+            if (GdiTrack(line) is var (first, data, name) && data && first == HighDensityStart) return name;
         return null;
     }
     static string Quoted(string text)

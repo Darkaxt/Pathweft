@@ -37,6 +37,19 @@ internal abstract class GameBytes
     internal const int MostAtOnce = 4 << 20;
     /// The disc in this file, once DiscImages has opened it: the readers asked one after another share it.
     internal GameBytes Disc;
+    /// The disc's sector this file starts with, when a sheet states it; -1: not known. Places inside the disc count from the disc's start.
+    internal long FirstSector = -1;
+    /// The data track that holds a sector of the disc, other than this one, when a sheet names it; its FirstSector is set. Reads count with this file's.
+    internal Func<long, GameBytes> TrackAt;
+
+    /// A picture, or another part the card can do without: over the reading budget, damaged or a reader's slip, it alone is missing.
+    internal static T Optional<T>(Func<T> read) where T : class
+    {
+        try { return read(); }
+        catch (Exception ex) when (OnlyThisPart(ex)) { return null; }
+    }
+    /// Not when the file is gone or in use, the user moved on or memory ran out (GAME-07).
+    internal static bool OnlyThisPart(Exception ex) => ex is EndOfStreamException or not (OperationCanceledException or IOException or UnauthorizedAccessException or OutOfMemoryException);
 
     /// A window on this one: a partition, a file of a disc image.
     internal GameBytes Part(long at, long length) => new Window(this, at, Math.Clamp(length, 0, Math.Max(0, Length - at)));
@@ -52,21 +65,23 @@ internal abstract class GameBytes
     }
 }
 
-/// A stream with a budget: one file never costs more than 16 MB of reading.
-internal sealed class GameStream(Stream stream, CancellationToken cancel) : GameBytes
+/// A stream with a budget: one file never costs more than 16 MB of reading, the other tracks of its sheet included.
+/// with: the file whose budget this one shares.
+internal sealed class GameStream(Stream stream, CancellationToken cancel, GameStream with = null) : GameBytes
 {
     internal const long Budget = 16 << 20;
-    long left = Budget;
-    internal long Used => Budget - left;
+    sealed class Purse { internal long Left = Budget; }
+    readonly Purse purse = with?.purse ?? new Purse();
+    internal long Used => Budget - purse.Left;
     internal override long Length { get; } = stream.Length;
     internal override int Read(long at, Span<byte> into)
     {
         cancel.ThrowIfCancellationRequested();
         if (at < 0 || at >= Length || into.IsEmpty) return 0;
-        if (into.Length > left) throw new InvalidDataException("This game file asks for too much reading.");
+        if (into.Length > purse.Left) throw new InvalidDataException("This game file asks for too much reading.");
         stream.Position = at;
         int got = stream.ReadAtLeast(into, into.Length, throwOnEndOfStream: false);
-        left -= got;
+        purse.Left -= got;
         return got;
     }
 }
