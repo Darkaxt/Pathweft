@@ -40,8 +40,9 @@ public partial class SettingsWindow
             var (problem, kept) = await Task.Run(() => (path == "" ? null : SwitchKeyFile.Problem(), KeptPictures.OnDisk()));
             if (path != Settings.SwitchKeyFile || asked != gameFilesAsked) return;
             if (path != "") SwitchKeysText.Text = $"{Path.GetFileName(path)} · {problem ?? "the keys needed were found"}";
-            GamePicturesUsed.Text = kept.Count == 0 ? "No game pictures kept" : $"{kept.Count:N0} game files remembered, {MainWindow.Fmt(kept.Bytes)}";
-            GamePicturesClear.IsEnabled = kept.Count > 0;
+            bool stay = KeptPictures.NotCleared;
+            GamePicturesUsed.Text = stay ? "Not cleared on disk: Windows does not let the kept files be changed now" : kept.Count == 0 ? "No game pictures kept" : $"{kept.Count:N0} game files remembered, {MainWindow.Fmt(kept.Bytes)}";
+            GamePicturesClear.IsEnabled = stay || kept.Count > 0;
         }
     }
 

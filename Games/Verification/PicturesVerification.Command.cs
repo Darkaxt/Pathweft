@@ -212,8 +212,20 @@ public partial class MainWindow
                 using (var to = zip.CreateEntry(file, CompressionLevel.Fastest).Open()) to.Write(content);
             return path;
         }
-        foreach (string archive in new[] { Disc("named.zip", "intro.bin", "music.raw", "main.raw"), Disc("image.zip", "track01.bin", "track02.raw", "track03.img"), Disc("order.zip", "end3.bin", "music.raw", "game.bin") })
+        foreach (string archive in new[] { Disc("named.zip", "intro.bin", "music.raw", "main.raw"), Disc("image.zip", "track01.bin", "track02.raw", "track03.img"), Disc("order.zip", "end3.bin", "music2.raw", "game1.bin") })
             check(Read(archive) is { Title: "COMET NAMED", Banner: not null } && GameInArchive.UsedForVerification is > 0 and <= 16 << 20, $"GAME-13: the sheet of a packed GD-ROM says which track is the game ({Path.GetFileName(archive)})");
+        // a solid archive is unpacked from its start for the sheet and again for the track: 64 MB for both
+        string Solid(string name, int before)
+        {
+            string path = Path.Combine(folder, name);
+            using var gzip = new GZipStream(File.Create(path), CompressionLevel.Fastest); using var tar = new System.Formats.Tar.TarWriter(gzip);
+            foreach (var (file, content) in new[] { ("notes.txt", new byte[before]), ("disc.gdi", Encoding.ASCII.GetBytes("3\r\n1 0 4 2048 intro.bin 0\r\n2 600 0 2352 music.raw 0\r\n3 45000 4 2048 main.raw 0\r\n")), ("intro.bin", new byte[2048 * 40]), ("music.raw", new byte[2352 * 90]), ("main.raw", SampleDreamcast("COMET SOLID")) })
+                tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, file) { DataStream = new MemoryStream(content) });
+            return path;
+        }
+        check(Read(Solid("near.tgz", 20 << 20)) is { Title: "COMET SOLID" }, "GAME-13: a sheet and its track behind 20 MB of a solid archive show the card");
+        var far = Read(Solid("twice.tgz", 40 << 20));
+        check(far == null, "GAME-13: behind 40 MB they do not: what is unpacked for both counts together");
         // two volumes: only the first is read
         string early = Path.Combine(folder, "early.3dsx"), rest = Path.Combine(folder, "rest.dat");
         File.WriteAllBytes(early, SampleGame3ds("Orbit Example")); var random = new byte[600_000]; new Random(14).NextBytes(random); File.WriteAllBytes(rest, random);
@@ -271,6 +283,18 @@ public partial class MainWindow
             check(!File.ReadAllText(Path.Combine(DataFolder.Cache, "game-pictures", Path.GetFileName(KeptPictures.FilesForVerification.Single()))).Contains("header_key", StringComparison.OrdinalIgnoreCase), "GAME-09a: no key is kept with it");
             settings.ShowPage(SettingsWindow.SettingsPage.Previews); settings.GamePicturesClear.BringIntoView(); await Task.Delay(300); settings.UpdateLayout();
             LaptopPicture(settings, (int)settings.ActualWidth, (int)settings.ActualHeight, "game-settings");
+            string store = Path.Combine(DataFolder.Cache, "game-pictures"), state = Path.Combine(store, "switch.state"), kept = KeptPictures.FilesForVerification.Single(), gone = Path.Combine(store, File.ReadAllText(state) + ".gone");
+            void Clear() => settings.GamePicturesClear.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Directory.CreateDirectory(gone); // no file can be written there
+            using (new FileStream(state, FileMode.Open, FileAccess.Read, FileShare.Read)) using (new FileStream(kept, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Clear();
+                check(await GameUntil(() => settings.GamePicturesUsed.Text.StartsWith("Not cleared on disk") && settings.GamePicturesClear.IsEnabled), $"GAME-12c: when nothing of the kept pictures can be changed, Settings says so and Clear can be pressed again ({settings.GamePicturesUsed.Text})");
+            }
+            Directory.Delete(gone);
+            Clear();
+            check(await GameUntil(() => !KeptPictures.NotCleared && !File.Exists(kept) && !settings.GamePicturesUsed.Text.StartsWith("Not cleared")), $"GAME-12c: then it clears them ({settings.GamePicturesUsed.Text})");
+            check(await GameUntil(() => GamePictures.Own(Row().SmallIcon)), "GAME-12c: and the list shows its own again");
             settings.UseSwitchKeys("");
             check(await GameUntil(() => !GamePictures.Own(Row().SmallIcon) && KeptPictures.OnDisk().Count == 0 && settings.SwitchKeysText.Text == "None chosen"), "GAME-09a: removed, the icon goes and nothing is kept");
         }

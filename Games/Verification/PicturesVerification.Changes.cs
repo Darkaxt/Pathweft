@@ -45,6 +45,12 @@ public partial class MainWindow
             string sheet = Put("disc.gdi", "1\r\n1 45000 4 2048 track03.raw 0\r\n"u8.ToArray(), false), data = Put("track03.raw", track, true);
             await S1Verification.Navigate(Left, folder); await Left.ThumbsCompletionForVerification;
             check(await GameUntil(() => Left.Items.Single(e => e.Path == data).Thumb != null) && !made.Contains(data) && !made.Contains(online) && !opened.Contains(data), "GAME-12b: nor to make the tile of a sheet's online track, whatever its type");
+            string cueOnly = Directory.CreateDirectory(Path.Combine(root, "game-cue")).FullName, lone = Path.Combine(cueOnly, "track03.raw");
+            File.WriteAllText(Path.Combine(cueOnly, "disc.cue"), "FILE \"track03.raw\" BINARY\r\n  TRACK 01 MODE1/2352\r\n"); File.WriteAllBytes(lone, track); File.SetAttributes(lone, FileAttributes.Offline);
+            await S1Verification.Navigate(Left, cueOnly); await Left.ThumbsCompletionForVerification;
+            check(await GameUntil(() => Left.Items.Single(e => e.Path == lone).Thumb != null) && !made.Contains(lone) && !opened.Contains(lone), "GAME-12b: nor of one beside a .cue");
+            await S1Verification.Navigate(Left, folder); await Left.ThumbsCompletionForVerification;
+            File.SetAttributes(lone, FileAttributes.Normal);
             opened.Clear();
             using (var cancel = new CancellationTokenSource())
             {

@@ -138,15 +138,13 @@ internal static class GamePictures
     /// Still this row's: neither cleared, nor was the file or a track of the sheet rewritten. Asks the folder for the tracks: not on the window's thread.
     internal static bool Current(ImageSource image, Entry entry) => image != null && own.TryGetValue(image, out var given) && !Forgotten(image)
         && given.Modified == entry.Modified && given.Size == entry.Size && TrackStamp.AllHold(given.Tracks, entry.Path);
-    /// A .raw is a photo as well: by the names in its folder it is a disc's track. Opens nothing.
-    static bool BesideSheet(string path) => !RemoteAddress.IsRemote(path) && Path.GetDirectoryName(path) is { } folder && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.gdi").Any();
-    /// A game no list may open: Windows is not asked to make a thumbnail of it either, as the programs it has for that open the file.
+    /// A game no list may open, or what can be a disc's track, whatever lies beside it: Windows is not asked to make a thumbnail of it either, as the programs it has for that open the file.
     internal static bool LeaveClosed(Entry entry)
     {
         if (entry.IsDir || entry.IsUp) return false;
         try
         {
-            if (!GameFiles.SurelyGame(entry.Path) && !(GameFiles.TrackType(entry.Path) && BesideSheet(entry.Path))) return false;
+            if (!GameFiles.SurelyGame(entry.Path) && !GameFiles.TrackType(entry.Path)) return false;
             // one that does not answer is closed too: nobody says that it is here
             return GameSource.Of(entry.Path, GameSource.Known(entry)?.Attributes ?? 0) is GameOrigin.Online or GameOrigin.Vault;
         }

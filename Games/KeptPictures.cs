@@ -21,6 +21,9 @@ internal static class KeptPictures
     sealed class State(int number, string name) { internal readonly int Number = number; internal readonly string Name = name; internal bool OnDisk; }
     static State games, switches;
     static long onDisk = -1;
+    static bool gamesStay, switchesStay;
+    /// The last Clear could not reach the disk: what lies there would be found again after a restart. Clear may be asked again.
+    internal static bool NotCleared => Volatile.Read(ref gamesStay) || Volatile.Read(ref switchesStay);
 
     /// A file has a new picture. Raised on any thread.
     internal static event Action<string> Arrived;
@@ -102,7 +105,7 @@ internal static class KeptPictures
     {
         foreach (bool kind in switches is { } one ? [one] : new[] { false, true })
         {
-            List<FileInfo> old;
+            List<FileInfo> old; bool holds = true;
             lock (gate)
             {
                 var before = Now(kind); var next = Fresh(kind, before.Number + 1);
@@ -111,11 +114,12 @@ internal static class KeptPictures
                 Delete(new(StateFile(kind)));
                 if (!File.Exists(StateFile(kind))) Unmark(kind);
                 // in use: it cannot be rewritten either, and must not name the old answers after a restart. A file of its own says so, which nobody holds
-                else foreach (string name in old.Where(f => f.Name.Length > 9).Select(f => f.Name[..9]).Append(before.Name).Distinct()) Mark(name);
+                else foreach (string name in old.Where(f => f.Name.Length > 9).Select(f => f.Name[..9]).Append(before.Name).Distinct()) holds &= Mark(name);
                 Volatile.Write(ref kind ? ref KeptPictures.switches : ref games, next);
             }
             // from here on nobody finds the old files; removing them may take its time. A Clear after this one has others
             foreach (var file in old) Delete(file);
+            Volatile.Write(ref kind ? ref switchesStay : ref gamesStay, !holds && old.Any(f => File.Exists(f.FullName)));
             lock (gate) onDisk = -1;
             if (!quiet) Cleared?.Invoke(kind);
         }
@@ -149,12 +153,12 @@ internal static class KeptPictures
 
     static bool Remember(bool ofSwitch, State state)
     {
-        try { File.WriteAllText(StateFile(ofSwitch), state.Name); Unmark(ofSwitch); return state.OnDisk = true; }
+        try { File.WriteAllText(StateFile(ofSwitch), state.Name); Unmark(ofSwitch); Volatile.Write(ref ofSwitch ? ref switchesStay : ref gamesStay, false); return state.OnDisk = true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
-    static void Mark(string name)
+    static bool Mark(string name)
     {
-        try { File.WriteAllBytes(GoneFile(name), []); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        try { File.WriteAllBytes(GoneFile(name), []); return true; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return File.Exists(GoneFile(name)); }
     }
     /// The state file names none of them any more.
     static void Unmark(bool ofSwitch)
@@ -239,6 +243,7 @@ internal static class KeptPictures
     internal static void ForgetMemoryForVerification()
     {
         lock (gate) { memory.Remove(_ => true); games = Saved(false, Number(false)); switches = Saved(true, Number(true)); }
+        gamesStay = switchesStay = false;
         SwitchKeyFile.Forget();
     }
     internal static string[] FilesForVerification => [.. Files().Select(f => f.FullName)];

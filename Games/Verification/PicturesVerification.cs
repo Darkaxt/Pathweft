@@ -177,6 +177,7 @@ public partial class MainWindow
                     check(KeptPictures.OnDisk().Count == 0 && KeptPictures.Get(KeptPictures.Ask(orbit, File.GetLastWriteTime(orbit), new FileInfo(orbit).Length, GameOrigin.Local)) == null, "GAME-12c: with the file that says which answers hold in use as well, the old ones are not found after a restart");
                     check(Reads(() => shown = GameRow(orbit)) == 1 && shown != null, "GAME-12c: the picture is read again meanwhile");
                 }
+                check(!KeptPictures.NotCleared, "GAME-12c: which counts as cleared");
                 KeptPictures.ForgetMemoryForVerification();
                 check(KeptPictures.OnDisk().Count == 0 && Reads(() => GameRow(orbit)) == 1 && KeptPictures.OnDisk().Count == 1, "GAME-12c: nor once both are free, and the next answer is kept");
                 KeptPictures.ForgetMemoryForVerification();

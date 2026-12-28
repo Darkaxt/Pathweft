@@ -37,20 +37,23 @@ internal static partial class GameInArchive
     }
 
     /// Not worth a title when the archive is solid: all of that would be unpacked first.
-    internal static bool FarInside(IReadOnlyList<Archive.Raw> entries, Archive.Raw game) =>
-        entries.Where(e => !e.IsDir && e.Index < game.Index).Sum(e => e.Size) > MostBefore;
+    /// spent: what was unpacked for the game already.
+    internal static bool FarInside(IReadOnlyList<Archive.Raw> entries, Archive.Raw game, long spent = 0) => Before(entries, game) + spent > MostBefore;
+    static long Before(IReadOnlyList<Archive.Raw> entries, Archive.Raw game) => entries.Where(e => !e.IsDir && e.Index < game.Index).Sum(e => e.Size);
 
     static bool WholeBlocks(Archive.Raw entry) => Path.GetExtension(entry.Path).ToLowerInvariant() is not (".md" or ".bin" or ".iso" or ".img") || entry.Size % 512 == 0 || entry.Size % 2352 == 0;
     static bool Patch(string path) => Path.GetExtension(path).ToLowerInvariant() is ".ips" or ".bps" or ".ups" or ".xdelta" or ".vcdiff" or ".ppf";
     static Archive.Raw Gdi(IReadOnlyList<Archive.Raw> entries) => entries.FirstOrDefault(e => !e.IsDir && e.Path.EndsWith(".gdi", StringComparison.OrdinalIgnoreCase));
-    /// The names count the tracks from 1 on, each once: then the third is the one named so.
+    /// The same name for all but its number, and the numbers count from 1 on: then the third is the one named so. Any other names leave it to the sheet.
     static bool NumberedTracks(IReadOnlyList<Archive.Raw> entries)
     {
-        var numbers = entries.Where(e => !e.IsDir && Track(e.Path) && !e.Path.EndsWith(".cue", StringComparison.OrdinalIgnoreCase))
-            .Select(e => LastNumber().Match(Path.GetFileName(e.Path)) is { Success: true } m && int.TryParse(m.Groups[1].Value, out int n) ? n : -1).Order().ToList();
-        return numbers.Count >= 3 && numbers.SequenceEqual(Enumerable.Range(1, numbers.Count));
+        var names = entries.Where(e => !e.IsDir && Track(e.Path) && !e.Path.EndsWith(".cue", StringComparison.OrdinalIgnoreCase))
+            .Select(e => LastNumber().Match(Path.GetFileNameWithoutExtension(e.Path)))
+            .Select(m => (Stem: m.Groups[1].Value + "?" + m.Groups[3].Value, Number: int.TryParse(m.Groups[2].Value, out int n) ? n : -1)).ToList();
+        return names.Count >= 3 && names.Select(n => n.Stem).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1
+            && names.Select(n => n.Number).Order().SequenceEqual(Enumerable.Range(1, names.Count));
     }
-    [System.Text.RegularExpressions.GeneratedRegex(@"(\d+)\D*$")] private static partial System.Text.RegularExpressions.Regex LastNumber();
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(.*?)(\d+)(\D*)$")] private static partial System.Text.RegularExpressions.Regex LastNumber();
     static bool Raw(string path) => path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase);
     [System.Text.RegularExpressions.GeneratedRegex(@"(?<!\d)0*3\D*$")] private static partial System.Text.RegularExpressions.Regex Third();
     static bool Track(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cue" or ".bin" or ".raw" or ".iso" or ".img";
@@ -73,16 +76,18 @@ internal static partial class GameInArchive
             try { split = RarHeaders.SplitIn(new Counted(counted, cancel), cancel); }
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException)) { return null; } // a volume that does not say what lies in it whole
             var sheet = Gdi(entries);
+            long spent = 0;
             // a sheet that cannot be had leaves the track Find chose; its content still decides whether it is the game
             if (sheet != null && !NumberedTracks(entries) && !sheet.Encrypted && sheet.Size is > 0 and <= GameFiles.LongestSheet && split?.Contains(sheet.Path) != true
                 && Unpacked(counted, archive, entries, sheet, sheet.Path, cancel) is { Enough: true } lines)
             {
+                spent = Before(entries, sheet) + sheet.Size;
                 string track = GameFiles.TrackName(GameFiles.SheetLines(lines.Bytes), ".gdi"), folder = sheet.Path[..(sheet.Path.LastIndexOf('/') + 1)];
                 entry = track == null ? null : entries.FirstOrDefault(e => !e.IsDir && e.Path.Equals(folder + track, StringComparison.OrdinalIgnoreCase));
                 if (entry == null || entry.Encrypted || entry.Size <= 0) { entry = sheet; return null; }
             }
             // one that ends in another volume has no card, however much of it is here
-            return split?.Contains(entry.Path) == true ? null : Game(counted, archive, entries, entry, sheet != null, cancel);
+            return split?.Contains(entry.Path) == true ? null : Game(counted, archive, entries, entry, sheet != null, spent, cancel);
         }
         finally
         {
@@ -91,21 +96,21 @@ internal static partial class GameInArchive
 #endif
         }
     }
-    static GameInfo Game(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, bool ofSheet, CancellationToken cancel)
+    static GameInfo Game(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, bool ofSheet, long spent, CancellationToken cancel)
     {
         string name = ofSheet ? "disc.gdi" : Path.GetFileName(entry.Path); // a disc's track, whatever its type is: read as the sheet would be
         if (entry.Method == "Store" && GameBytes.Optional(() => GameInZip.Stored(counted, entry)) is { } whole) return GameFiles.Read(whole, name);
-        var start = Unpacked(counted, archive, entries, entry, name, cancel);
+        var start = Unpacked(counted, archive, entries, entry, name, cancel, spent);
         // it ended although nobody stopped it: damaged
         if (!start.Enough && counted.Left > 0) return null;
         return start.Count == 0 ? null : GameFiles.Read(start.Read().Marked(), name);
     }
-    static Start Unpacked(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, string name, CancellationToken cancel)
+    static Start Unpacked(GameStream counted, string archive, IReadOnlyList<Archive.Raw> entries, Archive.Raw entry, string name, CancellationToken cancel, long spent = 0)
     {
         var start = new Start(entry.Size, Path.GetExtension(name).ToLowerInvariant() is ".nds" or ".dsi" or ".srl", cancel);
         using var from = new Counted(counted, cancel);
         // stopped by the output once it has enough, or by the end of the budget
-        try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry)); }
+        try { Archive.CopyFrom(from, archive, entry, start, solidToo: !FarInside(entries, entry, spent)); // a solid archive begins anew for the second file: both count }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
         return start;
