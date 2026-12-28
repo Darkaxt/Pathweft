@@ -19,13 +19,17 @@ internal static class AmbientJson
 }
 
 /// Night: the light's own level at night, or null when it follows the screen.
-internal sealed record AmbientLight(string Id, string Name, bool Online, double Level, double? Night);
+internal sealed record AmbientLight(string Id, string Name, bool Online, double Level, double? Night)
+{
+    /// "keyboard", "mouse", "strip" or "lamp"; null: the program does not tell.
+    internal string Kind { get; init; }
+}
 
 internal sealed record AmbientLevels(double All, double Fullscreen, double? NightNow, AmbientLight[] Lights)
 {
     internal static AmbientLevels Parse(JsonNode root) => new(root.Number("master", 100), root.Number("fullscreen", 100), root.Number("night_weight"),
         (root.At("devices") as JsonArray ?? []).Where(d => d.Text("id") is { Length: > 0 })
-            .Select(d => new AmbientLight(d.Text("id"), d.Text("name") is { Length: > 0 } name ? name : d.Text("id"), d.Yes("online"), d.Number("value", 100), d.Number("night")))
+            .Select(d => new AmbientLight(d.Text("id"), d.Text("name") is { Length: > 0 } name ? name : d.Text("id"), d.Yes("online"), d.Number("value", 100), d.Number("night")) { Kind = d.Text("kind") })
             .DistinctBy(d => d.Id).ToArray());
 }
 

@@ -144,13 +144,17 @@ internal sealed partial class AmbientDevicesTab
         return chip;
     }
 
-    /// Segoe Fluent Icons, and the same in words. The OpenRGB program does not tell what a light is: its name and its LEDs have to.
+    /// The LEDs of a mouse can stand in rows and columns too, but there are only a few.
+    const int FewestKeys = 17;
+
+    /// Segoe Fluent Icons, and the same in words. An older OpenRGB program does not tell what a light is: its name and its LEDs have to.
     internal static (string Glyph, string Kind) Sign(AmbientLight light, AmbientDevice device, AmbientOldLight old)
     {
         bool Called(params string[] words) => words.Any(w => light.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
-        string kind = device?.Kind is "keyboard" or "mouse" ? device.Kind
+        string told = light.Kind is { Length: > 0 } ? light.Kind : old?.Kind;
+        string kind = device?.Kind is "keyboard" or "mouse" ? device.Kind : told is "keyboard" or "mouse" or "strip" or "lamp" ? told
             : Called("keyboard") ? "keyboard" : Called("mouse") ? "mouse" : Called("strip", "neon", "rope") ? "strip" : Called("lamp", "bulb", "bar") ? "lamp"
-            : old is { Matrix: true } ? "keyboard" : device?.Network is { Sections: > 0 } || device == null && old is { LedNames.Length: > 3 } ? "strip" : "lamp";
+            : old is { Matrix: true } ? old.LedNames.Length < FewestKeys ? "mouse" : "keyboard" : device?.Network is { Sections: > 0 } || device == null && old is { LedNames.Length: > 3 } ? "strip" : "lamp";
         return kind switch { "keyboard" => ("\uE765", "Keyboard"), "mouse" => ("\uE962", "Mouse"), "strip" => ("\uE781", "Light strip"), _ => ("\uEA80", "Lamp") };
     }
 
