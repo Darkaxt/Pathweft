@@ -588,7 +588,7 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     assert_eq!(site.questions.load(SeqCst), asked, "restart + Resume asked before limit ended");
     // Once the limit ends, it completes once.
     crate::links::LATER.set(7300);
-    s.ended("complete", 2).await;
+    s.ended("complete", 1).await;
     assert_eq!(site.questions.load(SeqCst), asked + 1);
     let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
     assert!(has("film.bin", "CCCCdddd") && has("film (2).bin", "AAAAbbbb"), "two sizes are two files");
@@ -829,6 +829,12 @@ async fn a_damaged_file_is_deleted_or_fetched_again_as_chosen() {
     // Whichever came last is there under its own name.
     assert!(s.out.join("film.bin").exists() && !s.out.join("film (2).bin").exists());
     // #715: removing a settled damaged download and adding the same link anew gives it its own first retry.
+    for d in s.rpc.tell_stopped_all().await.unwrap() {
+        if let Some(gid) = d["gid"].as_str() {
+            let _ = s.rpc.remove_download_result(gid).await;
+        }
+    }
+    let _ = std::fs::remove_file(s.out.join("film.bin"));
     site.damaged.store(true, SeqCst);
     choose("again_delete");
     let before_readd = site.given.load(SeqCst);

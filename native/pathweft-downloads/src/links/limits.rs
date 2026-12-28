@@ -164,4 +164,57 @@ mod tests {
         assert_eq!(s.limited_until("file:AAAAbbbb", "", false, 100), Some(900));
         assert_eq!(s.limited_until("folder:FFFFgggg/NNNNmmmm", "me", false, 100), Some(900));
     }
+
+    #[tokio::test]
+    async fn address_discards_answer_when_sign_in_changes_in_flight_and_reports_account_usage() {
+        use crate::mega::api::Http;
+        use crate::mega::crypt::FileKey;
+        use crate::mega::link::FileLink;
+        use crate::mega::signed::{Account, Kept};
+        use async_trait::async_trait;
+        use serde_json::Value;
+        use std::sync::{Arc, Mutex};
+
+        struct MemKept(Mutex<(Option<String>, Option<String>)>);
+        impl Kept for MemKept {
+            fn password(&self) -> Option<String> { self.0.lock().unwrap().0.clone() }
+            fn session(&self) -> Option<String> { self.0.lock().unwrap().1.clone() }
+            fn keep(&self, session: Option<&str>) -> Result<(), String> {
+                self.0.lock().unwrap().1 = session.map(str::to_string);
+                Ok(())
+            }
+        }
+        impl Kept for Arc<MemKept> {
+            fn password(&self) -> Option<String> { (**self).password() }
+            fn session(&self) -> Option<String> { (**self).session() }
+            fn keep(&self, session: Option<&str>) -> Result<(), String> { (**self).keep(session) }
+        }
+
+        struct MutatingHttp {
+            kept: Arc<MemKept>,
+            mutate_on_g: bool,
+        }
+        #[async_trait]
+        impl Http for MutatingHttp {
+            async fn post(&self, _url: &str, body: Value, _most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+                if self.mutate_on_g && body[0]["a"] == "g" {
+                    // Simulate sign-in password change while the address request is in flight (#709).
+                    self.kept.0.lock().unwrap().0 = Some("new-password".into());
+                    return Ok((200, Some(3600), b"[-17]".to_vec()));
+                }
+                Ok((200, None, br#"[{"g":"https://g.example/f","s":10}]"#.to_vec()))
+            }
+        }
+
+        let key = FileKey::parse("0123456789abcdef0123456789abcdef0123456789a").unwrap();
+        let link = FileLink { id: "AAAAbbbb".into(), key, folder: None };
+        let kept = Arc::new(MemKept(Mutex::new((None, None))));
+        let account = Account::new(Box::new(Arc::clone(&kept)));
+        // Anonymous fallback reports with_account == false (#718).
+        let (addr, used) = account.address(&MutatingHttp { kept: Arc::clone(&kept), mutate_on_g: false }, "me@example.com", &link).await.unwrap();
+        assert_eq!((addr.url.as_str(), used), ("https://g.example/f", false));
+        // Sign-in change during in-flight address request discards the stale limit and asks again without failing (#709).
+        let err = account.address(&MutatingHttp { kept: Arc::clone(&kept), mutate_on_g: true }, "me@example.com", &link).await.unwrap_err();
+        assert!(matches!(err, mega::MegaError::Again { .. }), "{err:?}");
+    }
 }
