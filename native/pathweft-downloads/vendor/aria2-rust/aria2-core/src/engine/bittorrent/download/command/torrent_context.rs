@@ -244,26 +244,34 @@ pub(crate) fn apply_file_mappings(
         entry.set_requested(false);
     }
 
-    for mapping in mappings {
-        let inside = folder
-            .as_deref()
-            .and_then(|folder| mapping.original_name.strip_prefix(folder));
-        let position = inside
-            .and_then(|name| entries.iter().position(|entry| entry.original_name() == name))
-            .or_else(|| {
-                entries
-                    .iter()
-                    .position(|entry| entry.original_name() == mapping.original_name)
-            });
-        let entry = position
-            .and_then(|position| entries.get_mut(position))
-            .ok_or_else(|| {
-                Aria2Error::Fatal(FatalError::Config(format!(
-                    "No entry '{}' in torrent metadata",
-                    mapping.original_name
-                )))
-            })?;
-        apply_file_mapping(entry, mapping);
+    let position = |name: &str| {
+        entries
+            .iter()
+            .position(|entry| entry.original_name() == name)
+    };
+    // One way of naming holds for the whole list: a folder in the torrent can have the torrent's own name.
+    let inside: Option<Vec<usize>> = folder.as_deref().and_then(|folder| {
+        mappings
+            .iter()
+            .map(|mapping| position(mapping.original_name.strip_prefix(folder)?))
+            .collect()
+    });
+    let positions = match inside {
+        Some(positions) => positions,
+        None => mappings
+            .iter()
+            .map(|mapping| {
+                position(&mapping.original_name).ok_or_else(|| {
+                    Aria2Error::Fatal(FatalError::Config(format!(
+                        "No entry '{}' in torrent metadata",
+                        mapping.original_name
+                    )))
+                })
+            })
+            .collect::<Result<_>>()?,
+    };
+    for (position, mapping) in positions.into_iter().zip(mappings) {
+        apply_file_mapping(&mut entries[position], mapping);
     }
     Ok(())
 }
@@ -341,8 +349,10 @@ pub(super) fn apply_index_out_paths(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_file_mapping, file_web_seed_urls, normalized_announce_list, normalized_web_seed_list,
+        apply_file_mapping, apply_file_mappings, file_web_seed_urls, normalized_announce_list,
+        normalized_web_seed_list,
     };
+    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::download::file_entry::FileEntry;
     use crate::request::request_group::BtFileMapping;
 
@@ -363,6 +373,61 @@ mod tests {
 
         assert_eq!(entry.path(), "renamed.bin");
         assert_eq!(entry.uris(), vec![torrent_web_seed, metalink_mirror]);
+    }
+
+    /// Pathweft: the torrent "pack" has b.bin, and a folder "pack" with another b.bin.
+    #[test]
+    fn metalink_names_of_a_torrent_are_read_one_way_for_the_whole_list() {
+        let requested = |names: &[&str]| {
+            let mut context = DownloadContext::new_default();
+            let entries = ["b.bin", "pack/b.bin", "c.bin"].map(|name| {
+                let mut entry = FileEntry::new(name.into(), 8, 0, vec![]);
+                entry.set_original_name(name.into());
+                entry
+            });
+            context.set_file_entries(entries.into());
+            let mut torrent = TorrentAttribute::new("00".repeat(20));
+            torrent.name = "pack".into();
+            torrent.mode = BtFileMode::Multi;
+            context.set_attribute(ContextAttributeType::BitTorrent, Box::new(torrent));
+            let mappings: Vec<_> = names
+                .iter()
+                .map(|name| BtFileMapping {
+                    original_name: name.to_string(),
+                    path: format!("to/{name}"),
+                    uris: vec![],
+                    max_connection_per_server: 1,
+                    unique_protocol: false,
+                })
+                .collect();
+            apply_file_mappings(&mut context, &mappings).map(|()| {
+                context
+                    .get_file_entries()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.is_requested())
+                    .map(|(at, entry)| (at, entry.path().to_string()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let to = |files: &[(usize, &str)]| {
+            files
+                .iter()
+                .map(|(at, name)| (*at, format!("to/{name}")))
+                .collect::<Vec<_>>()
+        };
+        // aria2's names, with the torrent's folder in front.
+        assert_eq!(
+            requested(&["pack/b.bin", "pack/pack/b.bin"]).unwrap(),
+            to(&[(0, "pack/b.bin"), (1, "pack/pack/b.bin")])
+        );
+        // Names without it.
+        assert_eq!(
+            requested(&["b.bin", "pack/b.bin"]).unwrap(),
+            to(&[(0, "b.bin"), (1, "pack/b.bin")])
+        );
+        assert_eq!(requested(&["pack/c.bin"]).unwrap(), to(&[(2, "pack/c.bin")]));
+        assert!(requested(&["pack/d.bin"]).is_err());
     }
 
     #[test]
