@@ -560,7 +560,8 @@ internal sealed partial class PerformancePanel
     {
         var chosen = SelectedDownloadRows().Select(r => r.Gid).ToHashSet();
         if (chosen.Count == 0 || await DownloadsClientInstance.ListAllAsync() is not { } list) return;
-        await DownloadsClientInstance.MoveInQueueAsync(list, chosen, where);
+        var errors = await DownloadsClientInstance.MoveInQueueAsync(list, chosen, where);
+        if (errors.Count > 0) ShowDownloadsMessage(string.Join("\n", errors.Select(e => (list.FirstOrDefault(r => r.Gid == e.Gid)?.Name is { } name ? name + ": " : "") + e.Error)));
         await RefreshDownloadsAsync();
     }
 

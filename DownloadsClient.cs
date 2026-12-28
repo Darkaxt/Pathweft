@@ -308,6 +308,8 @@ internal sealed partial class DownloadsClient
 #if DEBUG
     /// Methods the service is taken not to answer in time.
     internal Func<string, bool> SilentForVerification;
+    /// Write methods the service is taken to be stopped before sending.
+    internal Func<string, bool> OfflineForVerification;
 #endif
 
     async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
@@ -356,10 +358,20 @@ internal sealed partial class DownloadsClient
             LastError = "The downloads service is not running.";
             return null;
         }
+#if DEBUG
+        if (OfflineForVerification?.Invoke(method) == true)
+        {
+            LastError = "The downloads service is not running.";
+            return null;
+        }
+#endif
         JsonElement? result;
         try
         {
             result = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
+#if DEBUG
+            if (SilentForVerification?.Invoke(method) == true) throw new TaskCanceledException();
+#endif
             LastError = null;
             recoveryAttempts = 0;
         }

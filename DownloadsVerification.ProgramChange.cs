@@ -76,6 +76,25 @@ internal static partial class DownloadsVerification
             await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "up");
             check(top == "two,mine,four,three" && bottom == "four,three,two,mine" && stays == bottom && await Queue() == "four,two,mine,three", $"DL-25 several that are moved together keep their order, also at the end: {top}; {bottom}; {stays}; {await Queue()}");
 
+            // #629: a cut after the first move, and a loss before the second is sent, both keep the selected rows' order.
+            int posCalls = 0;
+            client.SilentForVerification = m => m == "aria2.changePosition" && ++posCalls == 1;
+            List<(string Gid, string Error)> cutErr;
+            try { cutErr = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "top"); }
+            finally { client.SilentForVerification = null; }
+            string afterCut = await Queue();
+            posCalls = 0;
+            client.OfflineForVerification = m => m == "aria2.changePosition" && ++posCalls == 2;
+            List<(string Gid, string Error)> lossErr;
+            try { lossErr = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "bottom"); }
+            finally { client.OfflineForVerification = null; }
+            string afterLoss = await Queue();
+            check(cutErr.Count == 1 && cutErr[0].Gid == mineGid && afterCut == "two,four,mine,three"
+                && lossErr.Count == 1 && lossErr[0].Gid == twoGid && afterLoss == "two,four,three,mine",
+                $"DL-25 a cut or lost move stops the rest and keeps the selected order: {afterCut} ({cutErr.Count}); {afterLoss} ({lossErr.Count})");
+            await client.MoveInQueueAsync(await client.ListAllAsync(), [await Gid("change-four.bin")], "top");
+            await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid], "up");
+
             // --- starting at once ---
             Close();
             var early = await Ask("change", new() { ["submission"] = three, ["start"] = "now", ["review"] = "never" });
@@ -166,9 +185,29 @@ internal static partial class DownloadsVerification
             bool came = await WaitUntilAsync(async () => State((end = await Ask("status", new() { ["submission"] = film })).Say) == "complete", TimeSpan.FromSeconds(60));
             check(sent.Exit == 0 && came && end.Say["submission"]!["files"]!.AsArray().Count == 2 && end.Say["submission"]!["files"]!.AsArray().All(f => File.Exists((string)f["path"])),
                 "PROG-17 a magnet comes through TorBox as its two files, without the right to upload: " + end.Say?.ToJsonString());
+
+            // --- #634: starting several at once by number ---
+            foreach (var i in await Mine()) await client.RemoveAndDeleteAsync(i.Gid, true);
+            client.UpdateSettings(s => (s.MaxConcurrent, s.ConcurrentBelowKbps) = (2, 0));
+            await WaitUntilAsync(async () => await client.PlacesByNumberAsync() == 2, TimeSpan.FromSeconds(10));
+            for (int n = 1; n <= 5; n++) await Submit($"change-s{n}.bin");
+            bool readyTwo = await Is("change-s1.bin", "active") && await Is("change-s2.bin", "active")
+                && await Is("change-s3.bin", "waiting") && await Is("change-s4.bin", "waiting") && await Is("change-s5.bin", "waiting");
+            var snap2 = await client.ListAllAsync();
+            var twoErr = await client.StartNowAsync([snap2.First(i => i.Name == "change-s3.bin"), snap2.First(i => i.Name == "change-s4.bin")], snap2);
+            bool swapped = await Is("change-s3.bin", "active") && await Is("change-s4.bin", "active")
+                && await Is("change-s1.bin", "waiting") && await Is("change-s2.bin", "waiting");
+            var snap3 = await client.ListAllAsync();
+            var s5 = snap3.First(i => i.Name == "change-s5.bin");
+            var threeErr = await client.StartNowAsync([snap3.First(i => i.Name == "change-s1.bin"), snap3.First(i => i.Name == "change-s2.bin"), s5], snap3);
+            bool twoOfThree = await Is("change-s1.bin", "active") && await Is("change-s2.bin", "active");
+            check(readyTwo && twoErr.Count == 0 && swapped && threeErr.Count == 1 && threeErr[0].Gid == s5.Gid && twoOfThree,
+                $"DL-48 starting two by number makes room for both, and a third beyond two places is reported: {twoErr.Count}, swapped={swapped}, {threeErr.Count}");
         }
         finally
         {
+            client.SilentForVerification = null;
+            client.OfflineForVerification = null;
             DownloadChangeWindow.ShownForVerification = null;
             client.UpdateSettings(s => { (s.MaxConcurrent, s.ConcurrentBelowKbps, s.Dir) = (before.MaxConcurrent, before.ConcurrentBelowKbps, before.Dir); s.Folders.Enabled = before.Folders.Enabled; (s.TorBox.Enabled, s.TorBox.Use) = (before.TorBox.Enabled, before.TorBox.Use); });
             foreach (var i in await Mine()) await client.RemoveAndDeleteAsync(i.Gid, true);

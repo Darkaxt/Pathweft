@@ -25,21 +25,57 @@ internal sealed partial class DownloadsClient
         return queue.Select((i, at) => (i, at)).Where(x => gids.Contains(x.i.Gid)).Any(x => where == "top" ? queue.Take(x.at).Any(Other) : x.at > 0 && Other(queue[x.at - 1]));
     }
 
-    /// DL-25: moves waiting downloads to the "top" or "bottom", one place "up" or "down". Several keep their order among themselves, and one that
-    /// is at the end already is not passed by the next.
-    internal async Task MoveInQueueAsync(IEnumerable<DownloadItem> list, ICollection<string> gids, string where, CancellationToken cancel = default)
+    /// DL-25: moves waiting downloads to the "top" or "bottom", one place "up" or "down". Every step keeps their relative order, and one that
+    /// is at the end already is not passed by the next. Stops on a null answer or error and re-reads the queue before reporting what did not move.
+    internal async Task<List<(string Gid, string Error)>> MoveInQueueAsync(IEnumerable<DownloadItem> list, ICollection<string> gids, string where, CancellationToken cancel = default)
     {
         var queue = QueueOf(list);
         var moving = queue.Select((i, at) => (i.Gid, i.Status, At: at)).Where(x => x.Status == "waiting" && gids.Contains(x.Gid)).ToList();
-        // To the front the last goes first, and down as well: each then lands before those that went.
-        if (where is "top" or "down") moving.Reverse();
-        int stuck = where == "up" ? 0 : queue.Count - 1;
-        foreach (var (gid, _, at) in moving)
+        var steps = new List<(string Gid, int Target)>(moving.Count);
+        if (where == "top")
+            for (int i = 0; i < moving.Count; i++) steps.Add((moving[i].Gid, i));
+        else if (where == "bottom")
+            for (int i = moving.Count - 1, k = 0; i >= 0; i--, k++) steps.Add((moving[i].Gid, queue.Count - 1 - k));
+        else if (where == "up")
         {
-            if (where is "up" or "down" && at == stuck) { stuck += where == "up" ? 1 : -1; continue; }
-            var (pos, how) = where switch { "top" => (0, "POS_SET"), "bottom" => (0, "POS_END"), "up" => (-1, "POS_CUR"), _ => (1, "POS_CUR") };
-            await ChangePositionAsync(gid, pos, how, cancel);
+            int stuck = 0;
+            foreach (var (gid, _, at) in moving)
+                if (at == stuck) stuck++; else steps.Add((gid, at - 1));
         }
+        else
+        {
+            int stuck = queue.Count - 1;
+            for (int i = moving.Count - 1; i >= 0; i--)
+                if (moving[i].At == stuck) stuck--; else steps.Add((moving[i].Gid, moving[i].At + 1));
+        }
+
+        var errors = new List<(string, string)>();
+        int failedAt = -1;
+        string stopError = null;
+        bool uncertain = false;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            try
+            {
+                if (await ChangePositionAsync(steps[i].Gid, steps[i].Target, "POS_SET", cancel) != null) continue;
+                stopError = LastError ?? "The downloads service did not answer.";
+                failedAt = i;
+                break;
+            }
+            catch (DownloadUncertainOutcomeException ex) { stopError = ex.Message; uncertain = true; failedAt = i; break; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { stopError = ex.Message; failedAt = i; break; }
+        }
+        if (failedAt >= 0)
+        {
+            var after = await ListAllPagedAsync(cancel);
+            var afterQueue = after is { Complete: true } ? QueueOf(after.Items) : null;
+            for (int j = failedAt; j < steps.Count; j++)
+            {
+                if (j == failedAt && uncertain && afterQueue != null && afterQueue.FindIndex(x => x.Gid == steps[j].Gid) == steps[j].Target) continue;
+                errors.Add((steps[j].Gid, stopError));
+            }
+        }
+        return errors;
     }
 
     /// DL-25: takes what has ended off the list; the files stay. A list that is only half read clears nothing.
@@ -92,16 +128,39 @@ internal sealed partial class DownloadsClient
             && o.TryGetProperty("max-concurrent-downloads", out var n) && int.TryParse(n.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int places)
             ? places == 0 ? int.MaxValue : places : null;
 
-    /// DL-25, DL-48: starts these at once. By number, if all places are taken, the last started download is paused and resumed at once, so it waits
+    /// Plans which running downloads must wait when starting `targets` by number.
+    internal static List<(DownloadItem Target, DownloadItem Displace, bool CanStart)> PlanStartByNumber(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list, int places)
+    {
+        var targetList = targets.ToList();
+        var targetIds = targetList.Select(i => i.Gid).ToHashSet(StringComparer.Ordinal);
+        var active = list.Where(i => i.Status == "active" && !IsJob(i.Gid)).ToList();
+        var displaceable = active.Where(i => !targetIds.Contains(i.Gid)).ToList();
+        int free = Math.Max(0, places - active.Count);
+        var plan = new List<(DownloadItem, DownloadItem, bool)>(targetList.Count);
+        for (int i = 0; i < targetList.Count; i++)
+        {
+            if (i < free) plan.Add((targetList[i], null, true));
+            else
+            {
+                int need = i - free;
+                plan.Add(need < displaceable.Count ? (targetList[i], displaceable[displaceable.Count - 1 - need], true) : (targetList[i], null, false));
+            }
+        }
+        return plan;
+    }
+
+    /// DL-25, DL-48: starts these at once. By number, if all places are taken, the last started downloads are paused and resumed at once, so they wait
     /// at position 1; by speed the service gives one more start without pausing another. What went wrong comes back, by its id.
     internal async Task<List<(string Gid, string Error)>> StartNowAsync(IEnumerable<DownloadItem> targets, IEnumerable<DownloadItem> list)
     {
-        var active = list.Where(i => i.Status == "active" && !IsJob(i.Gid)).ToList();
+        var targetList = targets.ToList();
         var errors = new List<(string, string)>();
         int? places = null;
+        Dictionary<string, (DownloadItem Target, DownloadItem Displace, bool CanStart)> plan = null;
         // One that cannot be started does not keep the others from it.
-        foreach (var one in targets)
+        for (int i = 0; i < targetList.Count; i++)
         {
+            var one = targetList[i];
             try
             {
                 // The service knows which of the two is in force; it may change between two of them.
@@ -112,7 +171,14 @@ internal sealed partial class DownloadsClient
                     errors.Add((one.Gid, LastError ?? "Could not read how many downloads may run at once; nothing was changed."));
                     break;
                 }
-                await StartByNumberAsync(one, active, most, errors);
+                plan ??= PlanStartByNumber(targetList.Skip(i), list, most).ToDictionary(s => s.Target.Gid, StringComparer.Ordinal);
+                var step = plan[one.Gid];
+                if (!step.CanStart)
+                {
+                    errors.Add((one.Gid, $"Only {most} {(most == 1 ? "download" : "downloads")} may run at once; it cannot start now."));
+                    continue;
+                }
+                await StartByNumberAsync(one, step.Displace, errors);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
         }
@@ -120,7 +186,7 @@ internal sealed partial class DownloadsClient
         return errors;
     }
 
-    async Task StartByNumberAsync(DownloadItem one, List<DownloadItem> active, int places, List<(string Gid, string Error)> errors)
+    async Task StartByNumberAsync(DownloadItem one, DownloadItem displace, List<(string Gid, string Error)> errors)
     {
         // As it is now: the service may have let go of it already.
         if (one.Status == "paused" && (await TellStatusAsync(one.Gid))?.Status == "paused" && await UnpauseAsync(one.Gid) == null)
@@ -133,19 +199,17 @@ internal sealed partial class DownloadsClient
         // By speed since then: it has its start, and no other is paused for it (#478).
         if (await ForceStartAsync(one.Gid)) return;
         if (refused != null) throw new InvalidOperationException(refused);
-        if (active.Count < places || active.Count == 0) return;
-        var last = active[^1];
-        active.RemoveAt(active.Count - 1);
+        if (displace == null) return;
         bool pauseSent = true; // also when the answer is lost
         try
         {
-            pauseSent = await PauseAsync(last.Gid) != null;
+            pauseSent = await PauseAsync(displace.Gid) != null;
             // Only a paused one can go back to the queue; it then waits behind the one started here.
-            if (pauseSent) await WaitPausedAsync(last.Gid);
+            if (pauseSent) await WaitPausedAsync(displace.Gid);
         }
         finally
         {
-            if (pauseSent) await GoesOnAfterOwnPauseAsync(last, await ResumeAfterOwnPauseAsync(last.Gid), errors);
+            if (pauseSent) await GoesOnAfterOwnPauseAsync(displace, await ResumeAfterOwnPauseAsync(displace.Gid), errors);
             // The rule may have changed during the pause: then the chosen one needs a start of its own too.
             try { await ForceStartAsync(one.Gid); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { errors.Add((one.Gid, ex.Message)); }
