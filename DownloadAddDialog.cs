@@ -169,7 +169,7 @@ internal sealed class DownloadAddDialog : Window
         {
             settle.Stop();
             looking?.Cancel();
-            if (Request == null && listId != null) _ = client.ForgetResolveAsync(listId);
+            if (Request == null && listId != null) _ = client.LeaveListAsync(listId);
         };
         Loaded += (_, _) =>
         {
@@ -349,7 +349,7 @@ internal sealed class DownloadAddDialog : Window
         settle.Stop();
         looking?.Cancel();
         done = false;
-        if (listId != null) { _ = client.ForgetResolveAsync(listId); listId = null; }
+        if (listId != null) { _ = client.LeaveListAsync(listId); listId = null; }
         string text = linksBox.Text;
         string[] files = Files;
         if (string.IsNullOrWhiteSpace(text) && files.Length == 0) { Show(new(true, 0, 0, null, [])); found.Visibility = Visibility.Collapsed; return; }

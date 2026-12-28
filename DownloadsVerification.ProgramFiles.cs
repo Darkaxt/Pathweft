@@ -73,6 +73,10 @@ internal static partial class DownloadsVerification
             var none = await Ask(Take("t-1", session, (source, [])));
             var wrong = await Ask(Take("t-1", session, (source, [4])));
             check(Of(none.Say, "reason") == "nothing_chosen" && Of(wrong.Say, "reason") == "not_in_list" && reviews == 1, $"PROG-15 no file and a file that is not there are refused before anyone is asked: {none.Say.ToJsonString()} {wrong.Say.ToJsonString()}");
+            // #614: that also holds for a torrent behind a link, whose files only opening it tells.
+            var away = await Ask(new { protocol = 1, request = "find", full = true, links = new[] { pack } });
+            var blind = await Ask(new { protocol = 1, request = "submit", full = true, program = Who(), key = "t-0", folder = staging, torrents = "start", session = Of(away.Say, "session"), take = new[] { new { source = away.Say["links"]?[0]?["source"]?.ToString() } } });
+            check(away.Exit == 0 && Of(blind.Say, "reason") == "nothing_chosen" && reviews == 1 && await Count() == before, "PROG-15 a linked torrent that is taken without its files is refused, not fetched whole: " + blind.Say.ToJsonString());
             DownloadChangeWindow.ShownForVerification = w => { reviews++; shown = w; w.AllowForVerification(); return w.ApplyForVerification(); };
             var first = await Ask(Take("t-1", session, (source, [2])));
             key = first.Say["program"]?["key"]?.ToString();

@@ -34,8 +34,13 @@ internal sealed partial class DownloadProgramsCommand
     {
         if (ask.Forget)
         {
-            await client.ForgetResolveAsync(ask.Session);
-            return new JsonObject { ["session"] = ask.Session, ["forgotten"] = true };
+            var (ended, waits) = await client.EndListAsync(ask.Session);
+            if (!waits) return new JsonObject { ["session"] = ask.Session, ["forgotten"] = ended };
+            // Contract 9: a web page has sent it, and to forget it is to drop it.
+            if (ask.Program == null) throw new BadRequestException("program.name is missing: a web page has sent these links, and they wait for an answer.");
+            ask.Sessions = [ask.Session];
+            var told = await DropLinksAsync(ask, allowed);
+            return told.Also("session", ask.Session).Also("forgotten", ((JsonArray)told["dropped"]).Count > 0);
         }
         if (ask.Again != null) return await AgainAsync(ask, allowed);
         if (ask.Plan.TorBox && allowed?.Rights.TorBox != true)
@@ -85,8 +90,8 @@ internal sealed partial class DownloadProgramsCommand
             {
                 ["source"] = l.Source, ["package"] = l.Package, ["folder"] = l.Folder.Length > 0 ? l.Folder : null, ["name"] = l.Name, ["url"] = l.Url, ["kind"] = l.Kind, ["host"] = l.Host, ["size"] = l.Size,
                 ["found"] = l.State, ["detail"] = l.Detail, ["retry_at"] = l.RetryAt, ["can_take"] = l.Wanted, ["mirror"] = l.Mirror, ["torbox"] = l.TorBox != "no",
-                // Whether it has it ready: only the account can say, and of a site's link not even that.
-                ["torbox_ready"] = l.TorBox == "cached" ? true : found.Account && l.Kind is "magnet" or "torrent" ? false : null,
+                // Whether it has it ready: only an answer of the account can say, and of a site's link not even that.
+                ["torbox_ready"] = l.Ready,
                 ["files"] = l.Files == null ? null : new JsonArray([.. l.Files.Select(f => new JsonObject { ["number"] = f.Index, ["path"] = f.Path, ["size"] = f.Size })]),
             })]),
             ["chosen"] = new JsonObject { ["count"] = chosen.Length, ["size"] = chosen.Sum(l => l.Size ?? 0), ["unknown_sizes"] = chosen.Count(l => l.Size == null) },
@@ -230,7 +235,7 @@ internal sealed partial class DownloadProgramsCommand
         if (gone.Length > 0 && (!ask.Partial || all.Length == 0))
             throw new Refusal(Refused, "refused", "links_gone", gone.All(l => l.ListFrom != null) ? "Nothing was added: the site gives the list of files only later; retry_at says when." : $"Nothing was added: {gone.Length} of {found.Links.Length} found are gone or lead to no file.", Links(gone));
         if (all.Length == 0) throw new Refusal(Refused, "refused", "nothing_found", "Nothing was added: " + (found.Note ?? "these links lead to no file."));
-        return [.. all.Select(l => new ProgramTake(l.Source, ask.Plan.Choose ? [] : [.. (l.Files ?? []).Select(f => f.Index)]))];
+        return [.. all.Select(l => new ProgramTake(l.Source, ask.Plan.Choose ? [] : [.. (l.Files ?? []).Select(f => f.Index)]) { Whole = !ask.Plan.Choose })];
     }
 
     /// What the review shows, and how many files that is.

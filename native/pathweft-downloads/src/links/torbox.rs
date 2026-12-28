@@ -31,7 +31,9 @@ impl Links {
                 continue;
             };
             match self.send_one(&account, &job).await {
-                Ok(c) => {
+                // Paused or taken away while TorBox was asked: nothing was sent.
+                Ok(None) => {}
+                Ok(Some(c)) => {
                     self.edit(&job.id, |j| {
                         j.step = Step::Fetching;
                         j.remote = c.0;
@@ -47,7 +49,7 @@ impl Links {
     }
 
     /// Sends it, unless the account already has it: from an earlier try, or because the user added it himself.
-    async fn send_one(&self, t: &TorBox, job: &Job) -> Result<(Option<u64>, String), TorBoxError> {
+    async fn send_one(&self, t: &TorBox, job: &Job) -> Result<Option<(Option<u64>, String)>, TorBoxError> {
         let (section, hash) = match &job.work {
             Work::Magnet { link } => (Section::Torrents, aria2_protocol::bittorrent::magnet::MagnetLink::parse(link).map(|m| m.info_hash_hex().to_ascii_lowercase()).unwrap_or_default()),
             Work::Torrent { path } => (Section::Torrents, std::fs::read(path).ok().and_then(|b| aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&b).ok()).map(|m| hex::encode(m.network_info_hash())).unwrap_or_default()),
@@ -56,12 +58,16 @@ impl Links {
         let link = if let Work::Link { link, .. } = &job.work { Some(link.as_str()) } else { None };
         let there = t.list(section).await?.into_iter().find(|e| e.error.is_none() && (!hash.is_empty() && e.hash == hash || link.is_some() && e.source.as_deref() == link));
         if let Some(e) = there {
-            return Ok((Some(e.id), e.hash));
+            return Ok(Some((Some(e.id), e.hash)));
         }
         if job.step == Step::Sending && !hash.is_empty() && t.queued(section).await?.contains(&hash) {
-            return Ok((None, hash));
+            return Ok(Some((None, hash)));
         }
-        self.edit(&job.id, |j| j.step = Step::Sending);
+        {
+            let mut s = self.store();
+            let Some(live) = s.jobs.iter_mut().find(|j| j.id == job.id && !j.paused && matches!(j.step, Step::Waiting | Step::Sending)) else { return Ok(None) };
+            live.step = Step::Sending;
+        }
         let _ = self.save();
         let c = match &job.work {
             Work::Magnet { link } => t.add_magnet(link).await?,
@@ -72,7 +78,7 @@ impl Links {
             Work::Link { link, .. } => t.add_link(link, job.password.as_deref()).await?,
             Work::File { .. } => return Err(TorBoxError { unreachable: false, retry: None, message: "Nothing to send".into() }),
         };
-        Ok((c.id, if c.hash.is_empty() { hash } else { c.hash }))
+        Ok(Some((c.id, if c.hash.is_empty() { hash } else { c.hash })))
     }
 
     pub(super) async fn not_sent(&self, job: &Job, e: TorBoxError) {
@@ -320,4 +326,44 @@ fn match_torbox_files<'a>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::replacement::tests::{mock_rpc, test_links};
+    use super::*;
+    use crate::resolver::web::{Req, Resp, Web};
+
+    /// The account's list is empty, and the owner pauses while it is asked for.
+    struct PausedMeanwhile(Arc<Links>, std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl Web for PausedMeanwhile {
+        async fn send(&self, _req: Req) -> Result<Resp, String> {
+            if self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                self.0.pause(None, true)?;
+            }
+            Ok(Resp { status: 200, body: br#"{"success":true,"data":[]}"#.to_vec(), ..Default::default() })
+        }
+        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
+        fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
+        fn cookie_header(&self, _url: &str) -> Option<String> { None }
+        fn user_agent(&self, _url: &str) -> String { String::new() }
+    }
+
+    #[tokio::test]
+    async fn a_job_that_is_paused_during_the_look_is_not_sent() {
+        let (l, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": [] })).await);
+        let mut f = Found::default();
+        (f.kind, f.url) = (Kind::TorBoxOnly, "https://share.example/f".into());
+        l.add(vec![(0, Some(f))], Plan { dir: Some(dir.clone()), torbox: true, start: "now".into(), ..Default::default() }).await;
+        let job = l.store().jobs[0].clone();
+        let web = Arc::new(PausedMeanwhile(Arc::clone(&l), Default::default()));
+        let account = TorBox::new(Arc::clone(&web) as Arc<dyn Web>, "key".into());
+        assert!(l.send_one(&account, &job).await.is_ok_and(|sent| sent.is_none()));
+        // Only the look: nothing was added, and it waits to be resumed.
+        assert_eq!(web.1.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(matches!(l.store().jobs.as_slice(), [j] if j.paused && j.step == Step::Waiting));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

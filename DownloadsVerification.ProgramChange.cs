@@ -76,24 +76,23 @@ internal static partial class DownloadsVerification
             await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "up");
             check(top == "two,mine,four,three" && bottom == "four,three,two,mine" && stays == bottom && await Queue() == "four,two,mine,three", $"DL-25 several that are moved together keep their order, also at the end: {top}; {bottom}; {stays}; {await Queue()}");
 
-            // #629: a cut after the first move, and a loss before the second is sent, both keep the selected rows' order.
-            int posCalls = 0;
-            client.SilentForVerification = m => m == "aria2.changePosition" && ++posCalls == 1;
-            List<(string Gid, string Error)> cutErr;
-            try { cutErr = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "top"); }
+            // #629: they move in one step, so a lost answer or a call that never went out leaves no half of it.
+            client.SilentForVerification = m => m == "aria2.changePosition";
+            List<(string Gid, string Error)> cut, step, lost;
+            string afterCut, afterStep;
+            try
+            {
+                cut = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "top");
+                afterCut = await Queue();
+                step = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "down");
+                afterStep = await Queue();
+            }
             finally { client.SilentForVerification = null; }
-            string afterCut = await Queue();
-            posCalls = 0;
-            client.OfflineForVerification = m => m == "aria2.changePosition" && ++posCalls == 2;
-            List<(string Gid, string Error)> lossErr;
-            try { lossErr = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "bottom"); }
+            client.OfflineForVerification = m => m == "aria2.changePosition";
+            try { lost = await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid, twoGid], "bottom"); }
             finally { client.OfflineForVerification = null; }
-            string afterLoss = await Queue();
-            check(cutErr.Count == 1 && cutErr[0].Gid == mineGid && afterCut == "two,four,mine,three"
-                && lossErr.Count == 1 && lossErr[0].Gid == twoGid && afterLoss == "two,four,three,mine",
-                $"DL-25 a cut or lost move stops the rest and keeps the selected order: {afterCut} ({cutErr.Count}); {afterLoss} ({lossErr.Count})");
-            await client.MoveInQueueAsync(await client.ListAllAsync(), [await Gid("change-four.bin")], "top");
-            await client.MoveInQueueAsync(await client.ListAllAsync(), [mineGid], "up");
+            check(cut.Count == 0 && afterCut == "two,mine,four,three" && step.Select(e => e.Gid).SequenceEqual([twoGid, mineGid]) && afterStep == "four,two,mine,three" && lost.Select(e => e.Gid).SequenceEqual([twoGid, mineGid]) && await Queue() == afterStep,
+                $"DL-25 a lost answer at an end of the queue is looked up, of one step both are told, and what was not sent moved nothing: {afterCut} ({cut.Count}); {afterStep} ({step.Count}); {await Queue()} ({lost.Count})");
 
             // --- starting at once ---
             Close();
@@ -244,6 +243,19 @@ internal static partial class DownloadsVerification
             var s5 = snap3.First(i => i.Name == "change-s5.bin");
             var threeErr = await client.StartNowAsync([snap3.First(i => i.Name == "change-s1.bin"), snap3.First(i => i.Name == "change-s2.bin"), s5], snap3);
             bool twoOfThree = await Is("change-s1.bin", "active") && await Is("change-s2.bin", "active");
+            // Neither the places nor a pause may fail without a word.
+            var snap4 = await client.ListAllAsync();
+            DownloadItem s3 = snap4.First(i => i.Name == "change-s3.bin"), s4 = snap4.First(i => i.Name == "change-s4.bin");
+            List<(string Gid, string Error)> unread, unpaused;
+            client.SilentForVerification = m => m == "aria2.getGlobalOption";
+            try { unread = await client.StartNowAsync([s3, s4], snap4); }
+            finally { client.SilentForVerification = null; }
+            client.OfflineForVerification = m => m == "aria2.pause";
+            try { unpaused = await client.StartNowAsync([s3], snap4); }
+            finally { client.OfflineForVerification = null; }
+            check(unread.Select(e => e.Gid).SequenceEqual([s3.Gid, s4.Gid]) && unpaused is [{ } waits] && waits.Gid == s3.Gid && waits.Error.Contains("could not be paused", StringComparison.Ordinal)
+                && await Is("change-s1.bin", "active") && await Is("change-s2.bin", "active") && await Is("change-s3.bin", "waiting"),
+                $"DL-48 every one that did not start is told, also when the places cannot be read or no room could be made: {string.Join(" | ", unread.Concat(unpaused).Select(e => e.Error))}");
             check(readyTwo && twoErr.Count == 0 && swapped && threeErr.Count == 1 && threeErr[0].Gid == s5.Gid && twoOfThree,
                 $"DL-48 starting two by number makes room for both, and a third beyond two places is reported: {twoErr.Count}, swapped={swapped}, {threeErr.Count}");
         }

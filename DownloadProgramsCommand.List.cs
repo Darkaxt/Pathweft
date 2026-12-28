@@ -253,9 +253,12 @@ internal sealed partial class DownloadProgramsCommand
     {
         if (ask.Plan.Options is { } options && await client.CheckOptionsAsync(options, "download") is { Count: > 0 } wrong)
             throw new Refusal(Refused, "refused", "bad_option", string.Join(" ", wrong.Select(w => $"{w.Key}: {w.Value}")));
-        if (agent && ask.Kind == "details") return await OnListNowAsync(ask);
-        var beyond = await ReachedAsync(ask, allowed);
-        if (allowed != null && (allowed.Rights.All || beyond.Count == 0)) return await OnListNowAsync(ask);
+        if (agent && ask.Kind == "details" || allowed?.Rights.All == true) return await OnListNowAsync(ask);
+        // Without the right for the whole list, "all" are the ones that are there now: a later one was in no question and may be the owner's.
+        var there = On(ask, await WholeListAsync());
+        HashSet<string> seen = [.. there.Select(i => i.Gid)];
+        var beyond = await ReachedAsync(ask, allowed, seen);
+        if (allowed != null && beyond.Count == 0) return await OnListNowAsync(ask, seen);
         string heading = ask.Kind == "details" ? "see all about downloads" : ask.Delete ? "delete downloads and their files" : ask.Kind + " downloads";
         string why = ask.Delete && beyond.Count == 1 ? "It deletes files, and that is asked each time." : AllWhy;
         List<string> rows = [];
@@ -263,18 +266,22 @@ internal sealed partial class DownloadProgramsCommand
         if (ask.StartNow) rows.Add("Starts at once");
         if (ask.Files.Length > 0) rows.Add($"Fetches {ask.Files.Length} of its files");
         if (ask.Plan.Options != null) rows.Add("Changes the options: " + string.Join(", ", ask.Given.Select(o => o.Replace('_', ' '))));
-        return await AskedAsync(ask, allowed, "list\n" + ask.Program + "\n" + ask.Kind, heading, why, rows, beyond, () => ReachedAsync(ask, allowed), () => OnListNowAsync(ask));
+        // What is deleted is named, also the program's own.
+        if (ask.Delete) rows.AddRange(there.Select(Named).Except(beyond));
+        return await AskedAsync(ask, allowed, "list\n" + ask.Program + "\n" + ask.Kind, heading, why, rows, beyond, () => ReachedAsync(ask, allowed, seen), () => OnListNowAsync(ask, seen));
     }
 
-    /// Contract 6, as the review shows it.
-    async Task<List<string>> ReachedAsync(Request ask, AllowedProgram allowed)
+    static string Named(DownloadItem i) => $"{Public(i.Name)}  ({i.Gid})";
+
+    /// Contract 6, as the review shows it: of these downloads, those that are not the program's own.
+    async Task<List<string>> ReachedAsync(Request ask, AllowedProgram allowed, HashSet<string> seen)
     {
         var list = await WholeListAsync();
-        var ids = On(ask, list).Select(i => i.Gid).ToHashSet();
+        var ids = On(ask, list).Select(i => i.Gid).Where(seen.Contains).ToHashSet();
         HashSet<string> own = allowed == null ? [] : [.. await client.ProgramOwnAsync(allowed.Id)];
         var rows = new List<string>();
         if (ask.Delete) rows.Add("Deletes what was downloaded of these; the files don't go to the Recycle Bin");
-        rows.AddRange(list.Where(i => ids.Contains(i.Gid) && !own.Contains(i.Gid)).Select(i => $"{Public(i.Name)}  ({i.Gid})"));
+        rows.AddRange(list.Where(i => ids.Contains(i.Gid) && !own.Contains(i.Gid)).Select(Named));
         if (ask.Queue != null || ask.StartNow) await PassedAsync(ask, list, ids, own, rows);
         return rows;
     }
@@ -290,11 +297,14 @@ internal sealed partial class DownloadProgramsCommand
     static bool CanPause(DownloadItem i) => i.Status is "active" or "waiting" && !i.Returning;
     static bool CanResume(DownloadItem i) => i.Status is "paused" or "error" || i.Status == "waiting" && (i.Returning || DownloadsClient.IsJob(i.Gid));
 
-    async Task<JsonObject> OnListNowAsync(Request ask)
+    /// `seen`: the downloads the request was looked at with; without it, all that are there.
+    async Task<JsonObject> OnListNowAsync(Request ask, HashSet<string> seen = null)
     {
         var items = On(ask, await WholeListAsync());
+        string[] later = seen == null ? [] : [.. items.Where(i => !seen.Contains(i.Gid)).Select(i => i.Gid)];
+        if (later.Length > 0) items = [.. items.Where(i => seen.Contains(i.Gid))];
         HashSet<string> ids = [.. items.Select(i => i.Gid)];
-        if (ask.Kind == "details") return await DetailsOfAsync(ids);
+        if (ask.Kind == "details") return Later(await DetailsOfAsync(ids));
         JsonArray errors = [], deleted = [], kept = [];
         void Fail(string id, string message) => errors.Add(new JsonObject { ["download"] = id, ["message"] = Public(message) });
         async Task Each(Func<DownloadItem, bool> fits, string not, Func<DownloadItem, Task> act)
@@ -312,8 +322,8 @@ internal sealed partial class DownloadProgramsCommand
 
         switch (ask.Kind)
         {
-            case "pause" when ask.All: if (await client.PauseAllAsync() == null) throw Silent(); break;
-            case "resume" when ask.All: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
+            case "pause" when ask.All && seen == null: if (await client.PauseAllAsync() == null) throw Silent(); break;
+            case "resume" when ask.All && seen == null: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
             case "pause": await Each(CanPause, "Only a download that is running or waiting can be paused.", async i => { if (await client.PauseAsync(i.Gid) == null) throw Silent(); }); break;
             case "resume": await Each(CanResume, "Only a paused or failed download can be resumed.", async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid)); break;
             case "cancel":
@@ -341,7 +351,9 @@ internal sealed partial class DownloadProgramsCommand
         var (after, state) = await ReadRowsAsync(gaps);
         var o = gaps.Into(new JsonObject { ["downloads"] = new JsonArray([.. after.Where(i => ids.Contains(i.Gid)).Select(i => Row(i, state))]), ["errors"] = errors });
         if (ask.Delete) (o["deleted"], o["kept"]) = (deleted, kept);
-        return o;
+        return Later(o);
+
+        JsonObject Later(JsonObject told) => later.Length > 0 ? told.Also("arrived_later", Array(later)) : told;
 
         static bool DownloadRowEnded(DownloadItem i) => i.Status is "complete" or "removed";
     }

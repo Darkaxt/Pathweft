@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod choices;
 mod full;
 mod lists;
 mod routes;
@@ -88,6 +89,9 @@ struct Submission {
     /// The links that were taken, of a full submission.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parts: Vec<lists::Part>,
+    /// Files that were chosen, until the engine has the choice in its session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choice: Option<choices::Choice>,
 }
 
 fn none(n: &usize) -> bool {
@@ -195,6 +199,8 @@ impl Book {
             i.error.clear();
             i.missing = None;
         }
+        self.submissions.iter_mut().filter_map(|s| s.choice.as_mut()).for_each(|c| c.follow(old, new));
+        self.keep_owner(new);
         if self.adding.is_some() {
             self.moves.push((old.to_string(), new.to_string()));
         }
@@ -204,14 +210,18 @@ impl Book {
         self.begin_with(o, links.iter().map(Item::of).collect(), Vec::new())
     }
 
-    fn begin_with(&mut self, o: Order, items: Vec<Item>, parts: Vec<lists::Part>) -> String {
+    fn begin_with(&mut self, o: Order, mut items: Vec<Item>, parts: Vec<lists::Part>) -> String {
+        // Contract 8: a program is shown these again, also in the older form.
+        for i in items.iter_mut().filter(|_| !parts.is_empty()) {
+            i.url = crate::resolver::text::public_address(&i.url);
+        }
         let id = format!("sub-{}", hex::encode(rand::random::<[u8; 16]>()));
         // Old ones make room, never one with a file that is still to come.
         while self.submissions.len() >= KEPT {
             let Some(at) = self.submissions.iter().position(|s| s.items.iter().all(|i| i.state != State::Open)) else { break };
             self.submissions.remove(at);
         }
-        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts });
+        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts, choice: None });
         self.adding = Some(id.clone());
         self.moves.clear();
         id
@@ -224,20 +234,32 @@ impl Book {
         }
     }
 
+    /// Whoever joins a download that the owner has shares it with him, also when the submission that joined first has let go of it.
+    fn keep_owner(&mut self, id: &str) {
+        if self.submissions.iter().flat_map(|s| &s.items).any(|i| i.id == id && i.shared) {
+            self.share(id);
+        }
+    }
+
     fn added(&mut self, id: &str, ids: &[(usize, String)], errors: &[(usize, String, bool)]) {
         let moves = std::mem::take(&mut self.moves);
         self.adding = None;
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
+        let mut now = HashSet::new();
         for (n, first) in ids {
             let Some(i) = s.items.get_mut(*n) else { continue };
             i.id = moves.iter().fold(first.clone(), |at, (old, new)| if *old == at { new.clone() } else { at });
             i.state = State::Open;
             i.error.clear();
+            now.insert(i.id.clone());
         }
         for (n, message, uncertain) in errors {
             let Some(i) = s.items.get_mut(*n) else { continue };
             i.state = if *uncertain { State::Uncertain } else { State::Failed };
             i.error = message.clone();
+        }
+        for id in now {
+            self.keep_owner(&id);
         }
     }
 
@@ -623,13 +645,14 @@ impl Links {
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
+        let _ = self.settle(id).await;
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
         }
-        let mut errors = Vec::new();
+        let (mut errors, mut off) = (Vec::new(), Vec::new());
         let named = |at: usize| files.is_empty() || files.contains(&(at + 1));
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
@@ -653,8 +676,8 @@ impl Links {
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) => self.try_again(&i.id).await.map(|_| ()),
-                ("cancel", _) => match self.cancel_file(i, stays).await {
-                    Ok(()) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
+                ("cancel", _) => match self.cancel_file(id, at, i, stays).await {
+                    Ok(()) => { off.push(at + 1); self.programs.cancelled(id, at, &i.id); Ok(()) }
                     Err(e) => Err(e),
                 },
                 _ => Ok(()),
@@ -669,8 +692,13 @@ impl Links {
                 Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
             }
         }
-        let _ = self.programs.save();
-        let _ = self.rpc.save_session().await;
+        // The engine writes first: what the submission calls cancelled must not come back with an older session.
+        if self.rpc.save_session().await.is_err() {
+            errors.extend(off.iter().map(|n| json!({ "number": n, "message": "It is off the list, but the downloads service could not write that down; after a restart it may be there again" })));
+        }
+        if self.programs.save().is_err() {
+            errors.extend(off.iter().map(|n| json!({ "number": n, "message": "Pathweft could not write its files" })));
+        }
         let mut now = self.after_change(id).await?;
         now["errors"] = json!(errors);
         Ok(now)

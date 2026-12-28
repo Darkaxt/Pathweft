@@ -1,6 +1,7 @@
 //! Which way a torrent or a magnet of a submission goes (docs/DOWNLOADS-PARITY.md, Contract 3 and 4): through TorBox it is a job, and what
 //! becomes of the job is written down with it. When TorBox cannot be reached it starts here only if the submission may do that.
 
+use super::choices::Choice;
 use super::lists::{Hand, Part};
 use super::*;
 use crate::links::torbox::chosen_numbers;
@@ -244,6 +245,7 @@ impl Links {
     /// PROG-15, PROG-19: which files of a link are fetched, by its source and the numbers inside it. All is checked before anything changes.
     pub async fn program_take(&self, id: &str, takes: &[(String, Vec<usize>)]) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
+        let _ = self.settle(id).await;
         self.look_at(Some(id), true).await?;
         let Some(s) = self.programs.book().submissions.iter().find(|s| s.id == id).cloned() else {
             return Ok(refused("unknown_submission", "Pathweft has no such submission."));
@@ -274,43 +276,24 @@ impl Links {
             // One that was to be added paused stays so until it is resumed.
             let held = s.parts[part].choose && !s.parts[part].paused;
             let done = match &whole {
-                Some(gid) => self.choose_inside(gid, files).await,
+                Some(gid) => self.choose(id, Choice::take(gid, part, files, &there, held)).await,
                 None => self.choose_among(&s, part, files, held).await,
             };
             if let Err(message) = done {
                 errors.push(json!({ "source": s.parts[part].source, "message": message }));
-                continue;
-            }
-            self.programs.book().chosen(id, part, files, whole.is_some().then_some(there.as_slice()));
-            if self.programs.save().is_err() {
-                errors.push(json!({ "source": s.parts[part].source, "message": "Pathweft could not write its files" }));
-                continue;
-            }
-            if let Some(gid) = whole.filter(|_| held) {
-                if self.rpc.tell_status(&gid).await.is_ok_and(|d| d["status"] == "paused") {
-                    if let Err(message) = self.engine_does("aria2.unpause", &gid).await {
-                        errors.push(json!({ "source": s.parts[part].source, "message": message }));
-                    }
-                }
             }
         }
-        let _ = self.rpc.save_session().await;
         let mut now = self.after_change(id).await?;
         now["errors"] = json!(errors);
         Ok(now)
     }
 
-    async fn choose_inside(&self, gid: &str, files: &[usize]) -> Result<(), String> {
-        let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        self.choose_files(gid, &list).await
-    }
-
     /// Each file is a download of its own, or all are one job of TorBox that has not become its files yet.
     async fn choose_among(&self, s: &Submission, part: usize, files: &[usize], held: bool) -> Result<(), String> {
-        let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part && !i.id.is_empty() && matches!(i.state, State::Open | State::Failed)).collect();
-        let (wanted, left): (Vec<&Item>, Vec<&Item>) = items.into_iter().partition(|i| files.contains(&i.file));
-        if let Some(job) = wanted.first().filter(|w| w.id.starts_with("job-") && !w.alone) {
-            let names: Vec<String> = wanted.iter().map(|i| i.name.clone()).collect();
+        let items: Vec<(usize, &Item)> = s.items.iter().enumerate().filter(|(_, i)| i.part == part && !i.id.is_empty() && matches!(i.state, State::Open | State::Failed)).collect();
+        let (wanted, left): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, i)| files.contains(&i.file));
+        if let Some((_, job)) = wanted.first().filter(|(_, w)| w.id.starts_with("job-") && !w.alone) {
+            let names: Vec<String> = wanted.iter().map(|(_, i)| i.name.clone()).collect();
             let mut store = self.store();
             let Some(j) = store.jobs.iter_mut().find(|j| j.id == job.id) else { return Err("Its files are being taken over this moment; try again".into()) };
             j.selected_paths = names;
@@ -318,18 +301,21 @@ impl Links {
                 a.choose = false;
             }
             drop(store);
-            return self.save();
-        }
-        for i in left {
-            let shared = wanted.iter().any(|w| w.id == i.id);
-            self.cancel_file(i, shared).await?;
-        }
-        if held {
-            for i in wanted {
-                self.pause_one(&i.id, false).await?;
+            self.save()?;
+        } else {
+            for (at, i) in left {
+                let stays = wanted.iter().any(|(_, w)| w.id == i.id);
+                self.cancel_file(&s.id, at, i, stays).await?;
             }
+            // Several of its files can be one download.
+            let on: HashSet<&str> = wanted.iter().filter(|_| held).map(|(_, i)| i.id.as_str()).collect();
+            for gid in on {
+                self.go_on(gid).await?;
+            }
+            self.rpc.save_session().await.map_err(|_| "The downloads service could not write its list; choose the files again")?;
         }
-        Ok(())
+        self.programs.book().chosen(&s.id, part, files, None);
+        self.programs.save().map_err(|_| "Pathweft could not write its files".into())
     }
 }
 
@@ -353,7 +339,7 @@ impl Book {
     }
 
     /// Writes a choice down. `there`: the files of the torrent, when ones can be taken that were not in the submission before.
-    fn chosen(&mut self, id: &str, part: usize, files: &[usize], there: Option<&[(usize, String, u64)]>) {
+    pub(super) fn chosen(&mut self, id: &str, part: usize, files: &[usize], there: Option<&[(usize, String, u64)]>) {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
         let Some(one) = s.items.iter().find(|i| i.part == part).cloned() else { return };
         for i in s.items.iter_mut().filter(|i| i.part == part) {
@@ -400,6 +386,15 @@ mod tests {
 
     fn file(id: &str, wanted: &str, shown: &str) -> PartedFile {
         PartedFile { id: id.into(), wanted: wanted.into(), shown: shown.into(), size: 9 }
+    }
+
+    #[test]
+    fn a_saved_row_has_no_address_that_opens_its_file() {
+        let mut f = Found::default();
+        f.url = "https://files.example/f.zip?sig=SECRET".into();
+        let b = book(vec![Item::of(&f)], Part { source: "s".into(), ..Default::default() });
+        assert!(!serde_json::to_string(&b).unwrap().contains("SECRET"));
+        assert_eq!(b.view(&b.submissions[0], &HashMap::new())["files"][0]["url"], "https://files.example/f.zip");
     }
 
     fn rows(b: &Book) -> Vec<(&str, &str, usize, State)> {

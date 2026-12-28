@@ -6,8 +6,12 @@ namespace FileExplorer;
 /// Who submits what (PROG-03). Program: the allowed program's id, empty for one without a key.
 internal sealed record ProgramOrder(string Program, string Name, string Key, string Fingerprint, string Folder);
 
-/// A link that is taken, by its source, and of a torrent or a link list the numbers of its files.
-internal sealed record ProgramTake(string Source, int[] Files);
+/// A link that is taken, by its source, and of a torrent or a link list the numbers of its files. Whole: nothing was chosen, so all of its files
+/// are meant, also those that are known only once it is opened.
+internal sealed record ProgramTake(string Source, int[] Files)
+{
+    internal bool Whole { get; init; }
+}
 
 /// How the files of a submission are added: torrents behind links are started, each package gets a folder; Start is now, next or paused.
 /// TorBox: what it takes goes through the owner's account. Choose: files that are not named yet wait until they are.
@@ -65,7 +69,7 @@ internal sealed partial class DownloadsClient
     {
         bool check = folders == null;
         var answer = Submission(await CallLinksAsync("pathweft.submissionAdd", new { program = o.Program, name = o.Name, key = o.Key, fingerprint = o.Fingerprint, folder = o.Folder, id = session,
-            take = take.Select(t => new { source = t.Source, files = t.Files }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders }, !check, cancel));
+            take = take.Select(t => new { source = t.Source, files = t.Files, whole = t.Whole }).ToArray(), torrents = plan.Torrents ? "start" : null, start = plan.Start, subfolders = plan.Subfolders, options = plan.Options, torbox = plan.TorBox, choose_files = plan.Choose, upload, check, folders }, !check, cancel));
         if (!check) DownloadProgressWatcher.NotifyChanged();
         return answer;
     }

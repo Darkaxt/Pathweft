@@ -20,9 +20,9 @@ internal sealed class DownloadsClickNLoadSettings
 /// One file inside a torrent or metalink (DL-24).
 internal sealed record ResolvedTorrentFile(int Index, string Path, long Size);
 
-/// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached.
+/// One file the service found (DL-13, DL-24). State: online, offline or unknown. TorBox: no, yes or cached. Ready: what the account said of it, if it did.
 internal sealed record ResolvedLink(int Id, string Package, string Name, string Folder, long? Size, string State, string Host, string Url, string Detail, string TorBox, bool Mirror,
-    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null)
+    string Kind = "file", ResolvedTorrentFile[] Files = null, bool NoFile = false, long? RetryAt = null, string Source = null, bool? Ready = null)
 {
     /// Taken unless it is gone. A mirror is taken too: it serves when the first address gives no file (DL-35).
     internal bool Wanted => State != "offline" && !NotAFile;
@@ -41,8 +41,7 @@ internal sealed record ResolvedLink(int Id, string Package, string Name, string 
         [.. links.Select(l => Uri.TryCreate(l.Url, UriKind.Absolute, out var u) ? u.Host : l.Host).Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase)];
     internal string ShownName => (Folder.Length > 0 ? Folder + "\\" : "") + (Name ?? Url);
 }
-/// Account: the TorBox account was asked what it has ready.
-internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links, bool Account = false)
+internal sealed record ResolvedList(bool Done, int Checked, int Total, string Note, ResolvedLink[] Links)
 {
     internal bool NeedsPassword => Links.Any(l => l.NeedsPassword);
 }
@@ -116,10 +115,10 @@ internal sealed partial class DownloadsClient
                 links.Add(new((int)ParseLong(l, "id"), package, Str(l, "name"), Str(l, "folder") ?? "", ParseLong(l, "size", -1) is >= 0 and var size ? size : null, Str(l, "state"), Str(l, "host"),
                     Str(l, "url"), Str(l, "detail"), Str(l, "torbox") ?? "no", l.TryGetProperty("mirror", out var m) && m.ValueKind == JsonValueKind.True,
                     Str(l, "kind") ?? "file", tfiles, l.TryGetProperty("nofile", out var none) && none.ValueKind == JsonValueKind.True,
-                    ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source")));
+                    ParseLong(l, "retry_at") is > 0 and var again ? again : null, Str(l, "source"), l.TryGetProperty("ready", out var ready) && ready.ValueKind is JsonValueKind.True or JsonValueKind.False ? ready.GetBoolean() : null));
             }
         }
-        return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray(), r.TryGetProperty("account", out var account) && account.ValueKind == JsonValueKind.True);
+        return new(Str(r, "state") == "done", (int)ParseLong(r, "checked"), (int)ParseLong(r, "total"), Str(r, "note"), links.ToArray());
     }
 
     /// Asks until the list is complete; the service itself stops after three minutes.
@@ -134,10 +133,25 @@ internal sealed partial class DownloadsClient
         }
     }
 
+    /// A list nobody needs any more. One that a web page has sent stays until it is decided (DL-17).
     internal async Task ForgetResolveAsync(string id)
     {
-        try { await CallLinksAsync("pathweft.resolveCancel", new { id }, false, CancellationToken.None); }
+        try { await EndListAsync(id); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { } // it is forgotten after half an hour anyway
+    }
+
+    /// Whether the list was there and is ended now, or waits for an answer to the web page that sent it.
+    internal async Task<(bool Ended, bool Waits)> EndListAsync(string id, CancellationToken cancel = default)
+    {
+        var r = await CallLinksAsync("pathweft.resolveCancel", new { id }, true, cancel);
+        return (r.GetProperty("cancelled").GetBoolean(), r.GetProperty("waits").GetBoolean());
+    }
+
+    /// The box is closed or shows something else: a web page's links it showed are decided with that (DL-17).
+    internal async Task LeaveListAsync(string id)
+    {
+        try { if ((await EndListAsync(id)).Waits) await DropPendingAsync([id]); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
     }
 
     /// Adds links of a finished list. Ids are the engine's or a waiting job's.

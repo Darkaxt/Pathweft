@@ -217,6 +217,11 @@ impl RpcBackend for CoreRpcBackend {
                 position,
                 mode,
             } => self.change_position(&gid, position, mode),
+            BackendRequest::MoveTogether {
+                gids,
+                position,
+                mode,
+            } => self.move_together(&gids, position, mode),
             BackendRequest::Shutdown { force } => {
                 let count = self.group_man.count();
                 if force {

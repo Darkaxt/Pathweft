@@ -15,7 +15,7 @@ impl Book {
         self.submissions.iter().flat_map(|s| &s.items).any(|i| i.id == id && i.state != State::Cancelled)
     }
 
-    fn share(&mut self, id: &str) -> bool {
+    pub(super) fn share(&mut self, id: &str) -> bool {
         let mut any = false;
         for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == id && !i.shared) {
             (i.shared, any) = (true, true);
@@ -189,6 +189,29 @@ mod tests {
         assert_eq!(b.shared(), ["a", "c", "d"]);
         b.submissions[1].items[0].state = State::Cancelled;
         assert_eq!(told(&b, &[4])["downloads"][0]["shared"], json!(false));
+    }
+
+    #[test]
+    fn the_owners_download_stays_his_when_the_first_that_joined_lets_go() {
+        let mut b = Book::default();
+        let join = |b: &mut Book, key: &str, first: bool| {
+            let id = b.begin(Order { program: key.into(), key: key.into(), ..Default::default() }, &[Found::default()]);
+            if first {
+                b.joined(&id, &[0]);
+            }
+            b.added(&id, &[(0, "his".into())], &[]);
+            id
+        };
+        let one = join(&mut b, "p1", true);
+        // While the first is there, the second only joins that.
+        let alone = !b.knows("his");
+        let two = join(&mut b, "p2", alone);
+        assert!(!alone && b.uses("his", &one));
+        b.submissions[0].items[0].state = State::Cancelled;
+        // Also under another id, and after a restart.
+        b.follow("his", "his-2");
+        let b: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert!(b.uses("his-2", &two) && b.own(|s| s.program == "p2").is_empty());
     }
 
     #[tokio::test]

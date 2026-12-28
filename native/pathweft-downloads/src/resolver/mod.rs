@@ -196,8 +196,6 @@ pub struct Request {
     pub engine: HashMap<String, String>,
     /// What the links' sources are made with (PROG-14).
     pub secret: Vec<u8>,
-    /// The TorBox account is asked what it has ready (PROG-17).
-    pub account: bool,
 }
 
 /// What TorBox can take right now (DL-14).

@@ -1,6 +1,7 @@
 //! Submissions of links that were looked at before (docs/DOWNLOADS-PARITY.md, Contract 2 to 4): each link by its source, of a torrent or a
 //! link list the files that were chosen, and only on the routes the submission may take.
 
+use super::choices::Choice;
 use super::lists::{Hand, Part, check_list};
 use super::*;
 use crate::links::Asked;
@@ -249,36 +250,19 @@ impl Links {
     }
 
     /// Takes one file out. A download that has more of the submission's files goes on without it.
-    pub(super) async fn cancel_file(&self, i: &Item, stays: bool) -> Result<(), String> {
+    pub(super) async fn cancel_file(&self, id: &str, at: usize, i: &Item, stays: bool) -> Result<(), String> {
         if !stays {
             return self.cancel_one(&i.id).await;
         }
         let row = from_engine(&self.rpc.tell_status(&i.id).await?);
         let Some(own) = i.own(&row).map(|f| f.index) else { return Err("Its files are not known yet; try again when the download has begun".into()) };
         // A choice that waits for the download's next start counts too.
-        let set = self.engine_option(&i.id, "select-file").await?;
-        let left: Vec<String> = row.files.iter().filter(|f| f.index != own && if set.is_empty() { f.chosen } else { has_number(&set, f.index) }).map(|f| f.index.to_string()).collect();
+        let set = self.selected(&i.id).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        let left: Vec<usize> = row.files.iter().filter(|f| f.index != own && if set.is_empty() { f.chosen } else { has_number(&set, f.index) }).map(|f| f.index).collect();
         if left.is_empty() {
             return Err("It is the last file of its download".into());
         }
-        self.choose_files(&i.id, &left.join(",")).await
-    }
-
-    /// Which files of a download are fetched. The engine itself stops a running one for that, and it keeps its place.
-    pub(super) async fn choose_files(&self, id: &str, list: &str) -> Result<(), String> {
-        let change = json!({ "select-file": list, "pathweft-restart": "true" });
-        match self.rpc.call_checked("aria2.changeOption", vec![json!(id), change]).await {
-            Ok(_) => Ok(()),
-            Err(CallError::Rejected(e)) => Err(super::super::plain_error(&e)),
-            // The answer was lost: the engine says what it has.
-            Err(CallError::Uncertain(_)) if self.engine_option(id, "select-file").await.is_ok_and(|now| now == list) => Ok(()),
-            Err(CallError::Uncertain(_)) => Err("The engine's answer was lost; ask for the state".into()),
-        }
-    }
-
-    async fn engine_option(&self, id: &str, name: &str) -> Result<String, String> {
-        let options = self.rpc.call_checked("aria2.getOption", vec![json!(id)]).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
-        Ok(options[name].as_str().unwrap_or("").to_string())
+        self.choose(id, Choice::without(&i.id, at, &left)).await
     }
 }
 
@@ -320,29 +304,9 @@ mod tests {
         assert_eq!((i[0].state, i[1].state, i[1].error.as_str()), (State::Complete, State::Failed, "Gone"));
     }
 
-    #[tokio::test]
-    async fn a_choice_does_not_pause_a_running_download() {
-        use super::super::super::replacement::tests::{mock_rpc, test_links};
-        let said: Arc<Mutex<Vec<String>>> = Arc::default();
-        let noted = Arc::clone(&said);
-        // The engine takes the change, but its answer is lost.
-        let (l, dir) = test_links(mock_rpc(move |method, params| {
-            let ok = |v: Value| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": v });
-            noted.lock().unwrap().push(method.to_string());
-            match method {
-                "aria2.tellStatus" => ok(json!({ "gid": params[1], "status": "active", "pathweftMark": "sub-x:0", "dir": "D:/Out", "files": [
-                    { "index": "1", "path": "D:/Out/a", "length": "4", "selected": "true" }, { "index": "2", "path": "D:/Out/b", "length": "4", "selected": "true" }, { "index": "3", "path": "D:/Out/c", "length": "4", "selected": "false" }] })),
-                "aria2.getOption" => ok(json!({ "select-file": "1-2" })),
-                _ => json!({}),
-            }
-        }).await);
-        assert_eq!(l.choose_files("g", "1-2").await, Ok(()));
-        assert!(l.choose_files("g", "3").await.is_err());
-        let lost = l.cancel_file(&Item { id: "g".into(), ..item(2, "b", "") }, true).await;
-        assert!(lost.is_err_and(|e| e.contains("ask for the state")));
-        assert!(said.lock().unwrap().iter().all(|m| !m.ends_with("ause") && m != "aria2.changePosition"));
+    #[test]
+    fn numbers_are_read_as_the_engine_writes_them() {
         assert!(has_number("1,3-5", 4) && !has_number("1,3-5", 2) && has_number("3-", 9) && !has_number("", 1));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

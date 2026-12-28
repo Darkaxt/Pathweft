@@ -65,7 +65,6 @@ impl Api {
 
     /// `account`: TorBox may be asked what it has of these links.
     fn resolve(&self, mut request: Request, account: bool) -> Result<String, String> {
-        request.account = account;
         request.sites = self.links.sites();
         request.secret = crate::resolver::source::secret(self.links.data_dir())?;
         let web = self.links.web();
@@ -73,7 +72,7 @@ impl Api {
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
         let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
         let keep = self.from_pages.waiting_ids();
-        self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { Default::default() } })
+        self.sessions.start(web, public, request, &keep, async move { scoped.scope(account).await }, move |hashes| async move { if account { links.cached(hashes).await } else { None } })
     }
 
     /// Submissions of other programs (docs/DOWNLOADS-PROGRAMS.md).
@@ -135,13 +134,15 @@ impl Api {
         let Some(session) = self.sessions.get(id).filter(|s| s.done()) else {
             return Ok(json!({ "refused": "session_expired", "message": "This list of links is no longer kept; look at the links again." }));
         };
-        let mut takes = Vec::new();
+        let (mut takes, mut whole) = (Vec::new(), Vec::new());
         for t in p["take"].as_array().into_iter().flatten() {
             let source = t["source"].as_str().unwrap_or("");
             let Some(found) = session.by_source(source) else {
                 return Ok(json!({ "refused": "not_in_list", "message": "A link that was chosen is not in this list." }));
             };
             takes.push(Take { source: source.into(), found, files: numbers(&t["files"]) });
+            // Contract 2: all of its files only when the request named no links at all.
+            whole.push(t["whole"] == true);
         }
         // Before a link to a torrent is fetched: nothing is asked for a submission that is refused anyway.
         if let Some(message) = takes.iter().find_map(|t| gone(&t.found)) {
@@ -149,7 +150,7 @@ impl Api {
         }
         let (choose, torbox) = (p["choose_files"] == true, p["torbox"] == true);
         if p["torrents"] == "start" {
-            if let Err(message) = self.open_lists(&session, &mut takes, choose, torbox).await {
+            if let Err(message) = self.open_lists(&session, &mut takes, &whole, torbox).await {
                 return Ok(json!({ "refused": "not_added", "message": message }));
             }
         }
@@ -173,9 +174,9 @@ impl Api {
     }
 
     /// PROG-13: a link to a torrent or a link list that is to be started is fetched first, so that its files are known before any of it
-    /// is added. All of them are taken when none was named; `choose` leaves them for later.
-    async fn open_lists(&self, session: &Session, takes: &mut [Take], choose: bool, torbox: bool) -> Result<(), String> {
-        for t in takes.iter_mut().filter(|t| opened::starts_more(&t.found)) {
+    /// is added. `whole`: of which all of them are taken.
+    async fn open_lists(&self, session: &Session, takes: &mut [Take], whole: &[bool], torbox: bool) -> Result<(), String> {
+        for (t, whole) in takes.iter_mut().zip(whole).filter(|(t, _)| opened::starts_more(&t.found)) {
             t.found = match session.opened(&t.source) {
                 Some(f) => f,
                 None => {
@@ -186,7 +187,7 @@ impl Api {
                 }
             };
             t.found.torbox &= torbox;
-            if t.files.is_empty() && !choose {
+            if *whole {
                 t.files = t.found.files.iter().map(|f| f.index).collect();
             }
         }
@@ -274,8 +275,11 @@ impl Api {
             "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
             "pathweft.resolveCancel" => {
                 let id = text("id").unwrap_or_default();
-                self.from_pages.drop_these(std::slice::from_ref(&id));
-                Ok(json!({ "cancelled": self.sessions.cancel(&id) }))
+                // Contract 9: a request of a web page that waits is only decided by whoever answers it.
+                if self.from_pages.waiting_ids().contains(&id) {
+                    return Ok(json!({ "cancelled": false, "waits": true }));
+                }
+                Ok(json!({ "cancelled": self.sessions.cancel(&id), "waits": false }))
             }
             "pathweft.addResolved" => self.add_resolved(p).await,
             "pathweft.engineOptions" => Ok(crate::options::catalogue()),

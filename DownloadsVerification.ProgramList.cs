@@ -142,6 +142,23 @@ internal static partial class DownloadsVerification
         var on = await me.Ask("resume", new() { ["all"] = true });
         check(all.Fine && still && on.Exit == 0 && await WaitUntilAsync(async () => (await Now(slow))?.Status == "active", TimeSpan.FromSeconds(20)), $"PROG-21 pause and resume of all: {Limit(all.Text, 200)} {Limit(on.Text, 400)}");
 
+        // #619: without that right "all" are those that were there when it was asked.
+        me.Rights(r => r with { All = false });
+        string late = null;
+        DownloadChangeWindow.ShownForVerification = async w =>
+        {
+            (me.Reviews, me.Shown) = (me.Reviews + 1, w);
+            late = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/atonce/list-late.bin", new() { ["dir"] = outDir, ["out"] = "list-late.bin" });
+            await WaitUntilAsync(async () => (await Now(late))?.Status == "active", TimeSpan.FromSeconds(15));
+            await w.ApplyForVerification();
+        };
+        var these = await me.Ask("pause", new() { ["all"] = true });
+        bool asSeen = await WaitUntilAsync(async () => (await Now(slow))?.Status == "paused" && (await Now(pack))?.Status == "paused", TimeSpan.FromSeconds(15));
+        check(these.Fine && asSeen && (await Now(late))?.Status == "active" && these.List("arrived_later").Select(i => (string)i).SequenceEqual([late]) && !me.Rows.Contains("list-late.bin", StringComparison.Ordinal),
+            $"PROG-21, Contract 6 one that came while the owner was asked is left alone and named: {me.Rows} {Limit(these.Text, 600)}");
+        await client.RemoveAndDeleteAsync(late, true);
+        foreach (string gid in new[] { slow, pack }) await client.ResumeAsync(gid);
+
         // --- finished ones ---
         string small = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/slow.bin", new() { ["dir"] = outDir, ["out"] = "list-small.bin" });
         bool done = await WaitUntilAsync(async () => (await Now(small))?.Status == "complete", TimeSpan.FromSeconds(60));
@@ -157,8 +174,12 @@ internal static partial class DownloadsVerification
         was = me.Reviews;
         me.Apply();
         me.Rights(r => r with { All = false });
-        var delete = await me.Ask("cancel", new() { ["downloads"] = new JsonArray(slow), ["delete_files"] = true });
-        check(delete.Fine && me.Reviews == was + 1 && me.Rows.Contains("Deletes what was downloaded", StringComparison.Ordinal) && await Now(slow) == null && !File.Exists(Path.Combine(outDir, "list-slow.bin")), $"PROG-21, Contract 6 deleting files of the owner's download is asked for: {me.Rows} {delete.Text}");
+        var own = await me.Ask("submit", new() { ["key"] = "list-own", ["folder"] = outDir, ["links"] = new JsonArray($"http://127.0.0.1:{fixturePort}/atonce/list-own.bin"), ["start"] = "paused" });
+        string mine = null;
+        await WaitUntilAsync(async () => (mine = (await client.ListAllAsync())?.FirstOrDefault(i => i.Name == "list-own.bin")?.Gid) is { Length: 16 }, TimeSpan.FromSeconds(15));
+        bool free = own.Exit == 0 && me.Reviews == was;
+        var delete = await me.Ask("cancel", new() { ["downloads"] = new JsonArray(slow, mine), ["delete_files"] = true });
+        check(free && delete.Fine && me.Reviews == was + 1 && me.Rows.Contains("Deletes what was downloaded", StringComparison.Ordinal) && me.Rows.Contains("list-slow.bin", StringComparison.Ordinal) && me.Rows.Contains("list-own.bin", StringComparison.Ordinal) && await Now(slow) == null && await Now(mine) == null && !File.Exists(Path.Combine(outDir, "list-slow.bin")), $"PROG-21, Contract 6 deleting files of the owner's download is asked for: {me.Rows} {delete.Text}");
     }
 
     /// Contract 8: what opens an address stays in the service, whichever full answer the address is in.
@@ -298,6 +319,16 @@ internal static partial class DownloadsVerification
         bool still = (await client.PendingAsync()).Any(p => p.Id == second);
         check(open && first != null && found.Exit == 0 && drop.Fine && (string)drop.List("dropped").FirstOrDefault() == first && twice.List("dropped").Count == 0 && (string)twice.List("decided_before").FirstOrDefault() == first && stays && shut.Of("state") == "declined" && still,
             $"PROG-25, Contract 9 links of the browser are listed, looked up and dropped one by one, and only once: {list.Say["browser_links"]?.ToJsonString()} {Limit(found.Text, 300)} {drop.Text} {twice.Text} {shut.Text}");
+        // #620: to forget a list that a web page has sent is to drop it, and that is asked for in the same way.
+        JsonObject Forget() => new() { ["session"] = second, ["forget"] = true };
+        var keep = await me.Ask("find", Forget());
+        bool waits = (await client.PendingAsync()).Any(p => p.Id == second);
+        me.Rights(r => r with { All = true });
+        var forget = await me.Ask("find", Forget());
+        bool gone = !(await client.PendingAsync()).Any(p => p.Id == second);
+        var past = await me.Ask("find", Forget());
+        check(keep.Of("state") == "declined" && waits && forget.Exit == 0 && (bool?)forget.Say["forgotten"] == true && gone && past.Exit == 0 && (bool?)past.Say["forgotten"] == false,
+            $"Contract 9 forgetting links of the browser decides them, with the owner's word or his right for it: {keep.Text} {forget.Text} {past.Text}");
         await client.DropPendingAsync([second]);
     }
 

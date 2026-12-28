@@ -547,11 +547,9 @@ impl Links {
         Ok(sites)
     }
 
-    pub async fn cached(&self, hashes: Vec<String>) -> HashSet<String> {
-        match self.torbox() {
-            Some(t) => t.cached(&hashes).await.unwrap_or_default(),
-            None => HashSet::new(),
-        }
+    /// Which of these TorBox has; None when it was not asked or did not answer.
+    pub async fn cached(&self, hashes: Vec<String>) -> Option<HashSet<String>> {
+        self.torbox()?.cached(&hashes).await.ok()
     }
 
     // --- the list ---

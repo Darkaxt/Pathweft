@@ -25,7 +25,8 @@ pub(super) struct Progress {
     sources: Vec<String>,
     /// By source: linked torrents and link lists that were opened to be started.
     opened: HashMap<String, Found>,
-    account: bool,
+    /// The torrents that the account was asked about and answered for.
+    answered: HashSet<String>,
 }
 
 pub struct Session {
@@ -83,6 +84,7 @@ impl Session {
                 "url": shown(&f.url),
                 "detail": f.detail,
                 "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
+                "ready": if f.cached { Some(true) } else if p.answered.is_empty() { None } else { magnet_hash(f).filter(|h| p.answered.contains(h)).map(|_| false) },
                 "mirror": f.mirror,
                 "nofile": f.no_file,
                 "retry_at": f.again_at,
@@ -105,7 +107,6 @@ impl Session {
             "state": if p.done { "done" } else { "running" },
             "checked": p.checked,
             "total": p.total,
-            "account": p.account,
             "note": (!p.notes.is_empty()).then(|| p.notes.join(" ")),
             "packages": packages.into_iter().map(|(n, l)| json!({ "name": n.map(text::safe_name), "links": l })).collect::<Vec<_>>(),
         })
@@ -131,12 +132,12 @@ impl Sessions {
         self.all().remove(id).map(|s| s.cancel.send(true)).is_some()
     }
 
-    /// Starts a resolve; `keep` ids are never evicted while waiting, and `cached` answers which of these magnet hashes TorBox has.
+    /// Starts a resolve; `keep` ids are never evicted while waiting, and `cached` answers which of these magnet hashes TorBox has, if it was asked.
     pub fn start<S, F, R>(&self, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, keep: &HashSet<String>, torbox: S, cached: F) -> Result<String, String>
     where
         S: Future<Output = TorBoxScope> + Send + 'static,
         F: FnOnce(Vec<String>) -> R + Send + 'static,
-        R: Future<Output = HashSet<String>> + Send + 'static,
+        R: Future<Output = Option<HashSet<String>>> + Send + 'static,
     {
         let id = {
             let mut all = self.all();
@@ -154,7 +155,6 @@ impl Sessions {
             all.insert(id.clone(), Arc::clone(&session));
             tokio::spawn(async move {
                 let given = Given::of(&request);
-                session.progress().account = request.account;
                 run(&session, web, public, request, torbox.await, cancelled).await;
                 {
                     let mut p = session.progress();
@@ -162,9 +162,12 @@ impl Sessions {
                 }
                 let hashes: Vec<String> = session.progress().found.iter().filter(|f| f.torbox).filter_map(magnet_hash).collect();
                 if !hashes.is_empty() {
-                    let have = cached(hashes).await;
-                    for f in session.progress().found.iter_mut() {
-                        f.cached = magnet_hash(f).is_some_and(|h| have.contains(&h));
+                    if let Some(have) = cached(hashes.clone()).await {
+                        let mut p = session.progress();
+                        for f in p.found.iter_mut() {
+                            f.cached = magnet_hash(f).is_some_and(|h| have.contains(&h));
+                        }
+                        p.answered = hashes.into_iter().collect();
                     }
                 }
                 session.progress().done = true;
@@ -197,17 +200,35 @@ mod tests {
     async fn a_waiting_request_survives_newer_finished_lists() {
         let sessions = Sessions::default();
         let web: Arc<dyn Web> = Arc::new(EmptyWeb);
-        let kept = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &HashSet::new(), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        let kept = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &HashSet::new(), async { TorBoxScope::default() }, |_| async { None }).unwrap();
         while !sessions.get(&kept).unwrap().done() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let keep = HashSet::from([kept.clone()]);
         for _ in 0..MAX_SESSIONS {
-            let id = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &keep, async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+            let id = sessions.start(Arc::clone(&web), Arc::clone(&web), Request::default(), &keep, async { TorBoxScope::default() }, |_| async { None }).unwrap();
             while !sessions.get(&id).unwrap().done() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
         assert!(sessions.get(&kept).is_some());
+    }
+
+    #[tokio::test]
+    async fn an_account_that_does_not_answer_says_nothing_of_a_torrent() {
+        let sessions = Sessions::default();
+        let web: Arc<dyn Web> = Arc::new(EmptyWeb);
+        let (one, two) = ("0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef");
+        for (answer, ready) in [(None, [Value::Null, Value::Null]), (Some(HashSet::from([two.to_string()])), [json!(false), json!(true)])] {
+            let request = Request { text: format!("magnet:?xt=urn:btih:{one}\nmagnet:?xt=urn:btih:{two}"), ..Default::default() };
+            let scope = TorBoxScope { torrents: true, ..Default::default() };
+            let id = sessions.start(Arc::clone(&web), Arc::clone(&web), request, &HashSet::new(), async move { scope }, move |_| async move { answer }).unwrap();
+            let s = sessions.get(&id).unwrap();
+            while !s.done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let told: Vec<Value> = s.status()["packages"].as_array().unwrap().iter().flat_map(|p| p["links"].as_array().unwrap()).map(|l| l["ready"].clone()).collect();
+            assert_eq!(told, ready);
+        }
     }
 }

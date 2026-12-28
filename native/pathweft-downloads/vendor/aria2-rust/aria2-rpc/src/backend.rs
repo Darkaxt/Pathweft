@@ -272,6 +272,12 @@ pub enum BackendRequest {
         position: i32,
         mode: PositionMode,
     },
+    /// Several at once, in the order they have in the queue.
+    MoveTogether {
+        gids: Vec<String>,
+        position: i32,
+        mode: PositionMode,
+    },
     ForceRemove {
         gids: Vec<String>,
     },
