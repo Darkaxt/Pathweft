@@ -121,6 +121,8 @@ pub(super) struct Mega {
 impl Http for Mega {
     async fn post(&self, url: &str, body: Value, _: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
         self.asked.lock().unwrap().push((url.into(), body));
+        // A real one takes a while: whoever asks at the same time gets a turn.
+        tokio::task::yield_now().await;
         self.answers.lock().unwrap().pop_front().expect("a request too many")
     }
 }
