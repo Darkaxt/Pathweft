@@ -31,22 +31,23 @@ internal sealed partial class DownloadsClient
     {
         var queue = QueueOf(list);
         var moving = queue.Select((i, at) => (i.Gid, i.Status, At: at)).Where(x => x.Status == "waiting" && gids.Contains(x.Gid)).ToList();
-        var steps = new List<(string Gid, int Target)>(moving.Count);
+        var steps = new List<(string Gid, int Target, string How)>(moving.Count);
         if (where == "top")
-            for (int i = 0; i < moving.Count; i++) steps.Add((moving[i].Gid, i));
+            for (int i = 0; i < moving.Count; i++) steps.Add((moving[i].Gid, i, "POS_SET"));
         else if (where == "bottom")
-            for (int i = moving.Count - 1, k = 0; i >= 0; i--, k++) steps.Add((moving[i].Gid, queue.Count - 1 - k));
+            // Counted from the end: the queue may be shorter by now.
+            for (int i = moving.Count - 1, k = 0; i >= 0; i--, k++) steps.Add((moving[i].Gid, k, "POS_END"));
         else if (where == "up")
         {
             int stuck = 0;
             foreach (var (gid, _, at) in moving)
-                if (at == stuck) stuck++; else steps.Add((gid, at - 1));
+                if (at == stuck) stuck++; else steps.Add((gid, at - 1, "POS_SET"));
         }
         else
         {
             int stuck = queue.Count - 1;
             for (int i = moving.Count - 1; i >= 0; i--)
-                if (moving[i].At == stuck) stuck--; else steps.Add((moving[i].Gid, moving[i].At + 1));
+                if (moving[i].At == stuck) stuck--; else steps.Add((moving[i].Gid, moving[i].At + 1, "POS_SET"));
         }
 
         var errors = new List<(string, string)>();
@@ -57,7 +58,7 @@ internal sealed partial class DownloadsClient
         {
             try
             {
-                if (await ChangePositionAsync(steps[i].Gid, steps[i].Target, "POS_SET", cancel) != null) continue;
+                if (await ChangePositionAsync(steps[i].Gid, steps[i].Target, steps[i].How, cancel) != null) continue;
                 stopError = LastError ?? "The downloads service did not answer.";
                 failedAt = i;
                 break;
@@ -71,7 +72,8 @@ internal sealed partial class DownloadsClient
             var afterQueue = after is { Complete: true } ? QueueOf(after.Items) : null;
             for (int j = failedAt; j < steps.Count; j++)
             {
-                if (j == failedAt && uncertain && afterQueue != null && afterQueue.FindIndex(x => x.Gid == steps[j].Gid) == steps[j].Target) continue;
+                int target = steps[j].How == "POS_END" ? (afterQueue?.Count ?? 0) - 1 - steps[j].Target : steps[j].Target;
+                if (j == failedAt && uncertain && afterQueue != null && afterQueue.FindIndex(x => x.Gid == steps[j].Gid) == target) continue;
                 errors.Add((steps[j].Gid, stopError));
             }
         }
