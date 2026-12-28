@@ -1,6 +1,8 @@
 # Pathweft specification
 
-Version 1.252 - 2026-12-27. Owner: Darkaxt.
+Version 1.253 - 2026-12-28. Owner: Darkaxt.
+
+Spec 1.253 adds PROG-13 to PROG-27 in [DOWNLOADS-PARITY.md](DOWNLOADS-PARITY.md) and PROG-28 in [DOWNLOADS-PROGRAMS.md](DOWNLOADS-PROGRAMS.md): programs can do everything the Downloads page can.
 
 Spec 1.252 adds UPDATE-06: a failed update leaves the previous version whole.
 
