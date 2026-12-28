@@ -787,11 +787,13 @@ mod tests {
     #[tokio::test]
     async fn scope_without_account_makes_no_account_calls() {
         struct CountingWeb(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
         impl crate::resolver::web::Web for CountingWeb {
-            fn send<'a>(&'a self, _req: crate::resolver::web::Req) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::resolver::web::Resp, String>> + Send + 'a>> {
+            async fn send(&self, _req: crate::resolver::web::Req) -> Result<crate::resolver::web::Resp, String> {
                 self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Box::pin(async { Err("unexpected account call".into()) })
+                Err("unexpected account call".into())
             }
+            fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
             fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
             fn cookie_header(&self, _url: &str) -> Option<String> { None }
             fn user_agent(&self, _url: &str) -> String { String::new() }

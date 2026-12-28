@@ -182,10 +182,12 @@ mod tests {
 
     struct EmptyWeb;
 
+    #[async_trait::async_trait]
     impl Web for EmptyWeb {
-        fn send<'a>(&'a self, _req: Req) -> std::pin::Pin<Box<dyn Future<Output = Result<Resp, String>> + Send + 'a>> {
-            Box::pin(async { Err("offline".into()) })
+        async fn send(&self, _req: Req) -> Result<Resp, String> {
+            Err("offline".into())
         }
+        fn cookie(&self, _url: &str, _name: &str) -> Option<String> { None }
         fn set_cookie(&self, _url: &str, _name: &str, _value: &str) {}
         fn cookie_header(&self, _url: &str) -> Option<String> { None }
         fn user_agent(&self, _url: &str) -> String { String::new() }
