@@ -137,15 +137,13 @@ async fn a_busy_sign_in_is_tried_again_with_the_next_file() {
     assert_eq!(mega.asked(), ["us0", "us", "with"]);
 }
 
+/// Its times are kept by links/limits.rs.
 #[tokio::test]
-async fn at_its_limit_the_account_is_left_alone() {
+async fn at_its_limit_the_account_is_not_left_for_none() {
     let (account, _) = account();
     let mega = Mega::new(&["-17"], ADDRESS);
-    for expected in [&["us0", "us", "with"][..], &[]] {
-        let waits = account.address(&mega, EMAIL, &a_file(None)).await;
-        assert!(matches!(waits, Err(MegaError::Limit { seconds }) if (3500..=3600).contains(&seconds)));
-        assert_eq!(mega.asked(), expected);
-    }
+    assert!(matches!(account.address(&mega, EMAIL, &a_file(None)).await, Err(MegaError::Limit { seconds: 3600 })));
+    assert_eq!(mega.asked(), ["us0", "us", "with"]);
 }
 
 /// The newest change of the user wins over an answer that comes later.

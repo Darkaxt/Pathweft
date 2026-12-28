@@ -429,7 +429,7 @@ impl Links {
     }
 
     /// A name no download of the list and no file in the folder has.
-    async fn free_name(&self, dir: &Path, name: &str) -> Result<String, String> {
+    pub(super) async fn free_name(&self, dir: &Path, name: &str) -> Result<String, String> {
         let mut taken: HashSet<String> = self.everything().await?.iter().filter_map(folder_and_name).map(|(d, n)| path_key(&d, &n)).collect();
         taken.extend(self.store().jobs.iter().map(|j| path_key(&j.dir, &j.name)));
         taken.insert(path_key(dir, name));
@@ -457,7 +457,9 @@ impl Links {
             // beside it.
             let encrypted = self.store().downloads.get(gid).is_some_and(|h| super::keys::of(&h.source).is_some());
             if status["errorCode"] == "32" && encrypted {
-                name = self.free_name(&dir, &name).await?;
+                if dir.join(&name).exists() {
+                    name = self.free_name(&dir, &name).await?;
+                }
                 return self.back_to_waiting(gid, 0, &dir, &name, o, |_| Next::Restart).await;
             }
             return self.back_to_waiting(gid, done(&status), &dir, &name, o, |_| Next::Restart).await;

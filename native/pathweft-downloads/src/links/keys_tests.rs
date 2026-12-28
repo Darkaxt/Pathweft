@@ -729,11 +729,22 @@ async fn a_limit_while_the_address_is_renewed_keeps_what_there_is() {
         Some(job.id.clone())
     })
     .await;
-    // Afterwards it goes on where it was, with a new address.
     *site.limit.lock().unwrap() = None;
     site.slow.store(false, SeqCst);
     let before = site.sent.lock().unwrap().len();
+    // Pause and Resume do not end the wait, and Mega is not asked (#707).
+    let asked = site.questions.load(SeqCst);
+    s.links.pause(Some(&job), true).unwrap();
     s.links.resume(&job).await.unwrap();
+    until("it waits again", async || s.links.store().jobs.iter().any(|j| j.id == job && j.after > now() + 7000 && j.note.contains("transfer limit")).then_some(())).await;
+    assert_eq!((site.questions.load(SeqCst), site.sent.lock().unwrap().len()), (asked, before));
+    // Afterwards it goes on where it was, with a new address.
+    {
+        let mut list = s.links.store();
+        list.limits.clear();
+        list.jobs[0].after = 0;
+    }
+    s.links.wake_all();
     s.ended("complete", 1).await;
     assert!(std::fs::read(s.out.join("two.bin")).unwrap() == site.files["file0002"].plain);
     let sent = site.sent.lock().unwrap()[before..].to_vec();
@@ -757,6 +768,38 @@ async fn a_damaged_file_is_fetched_again_under_a_new_name() {
     assert!(std::fs::read(s.out.join("film (2).bin")).unwrap() == file.plain);
     // What came first is left to the user.
     assert!(std::fs::read(s.out.join("film.bin")).unwrap() != file.plain);
+    s.end().await;
+}
+
+/// MEGA-R8, with the same wrong value each time.
+#[tokio::test]
+async fn a_damaged_file_is_deleted_or_fetched_again_as_chosen() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let file = &site.files["AAAAbbbb"];
+    let choose = |what: &str| s.links.settings.write().unwrap().mega.damaged = what.into();
+    site.damaged.store(true, SeqCst);
+    // Once more, and no third time for the same value; then it is deleted.
+    choose("again_delete");
+    let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
+    s.add(&session, 1).await;
+    until("it is given up", async || s.links.store().downloads.values().any(|h| h.settled() && h.note.contains("deleted")).then_some(())).await;
+    assert_eq!(site.given.load(SeqCst), 2);
+    assert!(!s.out.join("film.bin").exists() && !s.out.join("film (2).bin").exists());
+    // The user starts it again: it is counted anew and has its own name, and the good one stays.
+    let row = s.ended("error", 1).await.remove(0);
+    s.links.resume(row["gid"].as_str().unwrap()).await.unwrap();
+    until("it was fetched again", async || (site.given.load(SeqCst) >= 4).then_some(())).await;
+    until("it is given up again", async || s.links.store().downloads.values().any(|h| h.settled() && h.note.contains("deleted")).then_some(())).await;
+    choose("again_keep");
+    let row = s.ended("error", 1).await.remove(0);
+    let had = site.given.load(SeqCst);
+    s.links.resume(row["gid"].as_str().unwrap()).await.unwrap();
+    until("it is asked for once more", async || (site.given.load(SeqCst) >= had + 2).then_some(())).await;
+    site.damaged.store(false, SeqCst);
+    until("it ends", async || s.links.store().downloads.values().any(Handed::settled).then_some(())).await;
+    // Whichever came last is there under its own name.
+    assert!(s.out.join("film.bin").exists() && !s.out.join("film (2).bin").exists());
     s.end().await;
 }
 

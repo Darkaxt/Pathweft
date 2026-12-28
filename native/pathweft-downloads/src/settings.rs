@@ -173,6 +173,29 @@ pub struct HostsSettings {
     pub daily_update: bool,
 }
 
+/// MEGA-R7 to MEGA-R9.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MegaSettings {
+    /// At the transfer limit all files of Mega wait, and not only the one that met it.
+    #[serde(rename = "allWait")]
+    pub all_wait: bool,
+    /// Files over 5 GiB are not started without a paid account.
+    #[serde(rename = "largeNeedPaid")]
+    pub large_need_paid: bool,
+    /// How long a folder's list is kept; 0 for not at all.
+    #[serde(rename = "folderMinutes")]
+    pub folder_minutes: u64,
+    /// A file that does not match its key: `keep`, `delete`, or fetched again and then `again_keep`, `again_delete`.
+    pub damaged: String,
+}
+
+impl Default for MegaSettings {
+    fn default() -> Self {
+        Self { all_wait: false, large_need_paid: false, folder_minutes: 5, damaged: "keep".into() }
+    }
+}
+
 /// Leniently deserialize `engine` so numbers/booleans become strings and non-scalar values
 /// do not reset the entire `settings.json` to defaults.
 fn deserialize_engine_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
@@ -240,6 +263,8 @@ pub struct Settings {
     pub folders: FoldersSettings,
     #[serde(default)]
     pub hosts: HostsSettings,
+    #[serde(default)]
+    pub mega: MegaSettings,
 }
 
 impl Default for Settings {
@@ -263,6 +288,7 @@ impl Default for Settings {
             schedule: ScheduleSettings::default(),
             folders: FoldersSettings::default(),
             hosts: HostsSettings::default(),
+            mega: MegaSettings::default(),
         }
     }
 }
@@ -338,6 +364,7 @@ impl Settings {
         if !self.seed_ratio.is_finite() || self.seed_ratio < 0.0 {
             self.seed_ratio = 0.0;
         }
+        self.mega.folder_minutes = self.mega.folder_minutes.min(60);
         if self.byparr.url.trim().is_empty() {
             self.byparr.url = default_byparr_url();
         }

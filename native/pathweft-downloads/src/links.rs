@@ -23,6 +23,7 @@ use url::Url;
 mod accounts;
 mod add;
 mod bad_output;
+mod damaged;
 mod blocked;
 mod engine;
 mod failure;
@@ -30,6 +31,7 @@ mod finished;
 mod hand_over;
 mod in_memory;
 mod keys;
+mod limits;
 mod mirrors;
 mod places;
 mod programs;
@@ -317,6 +319,12 @@ struct Store {
     /// DL-32: what stands on a blocked name, and what goes on once it has an address.
     #[serde(default, skip_serializing_if = "shared::Names::is_empty")]
     names: shared::Names,
+    /// Until when Mega is not asked again (limits.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    limits: Vec<limits::Limit>,
+    /// Files that did not match their key, by their page (damaged.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    damaged: BTreeMap<String, damaged::Damage>,
 }
 
 pub struct Links {

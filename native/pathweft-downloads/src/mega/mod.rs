@@ -34,12 +34,15 @@ pub enum MegaError {
     Other(String),
 }
 
+/// How the words for a limit begin.
+pub const LIMIT: &str = "The transfer limit is reached";
+
 impl fmt::Display for MegaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Gone => f.write_str("Mega no longer has this file or folder"),
             Self::WrongKey => f.write_str("The key in the link is wrong"),
-            Self::Limit { seconds } => write!(f, "The transfer limit is reached; it ends in {} minutes", seconds.div_ceil(60)),
+            Self::Limit { seconds } => write!(f, "{LIMIT}; it ends in {} minutes", seconds.div_ceil(60)),
             Self::Again { seconds } => write!(f, "Busy; try again in {} minutes", seconds.div_ceil(60)),
             Self::SignedOut => f.write_str("Mega has ended the account's sign-in"),
             Self::Other(text) => f.write_str(text),

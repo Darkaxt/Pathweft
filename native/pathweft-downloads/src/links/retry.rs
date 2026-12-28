@@ -58,7 +58,7 @@ fn passing_at(d: &Value, source: &Source) -> Option<(String, bool, Option<u64>)>
 
 /// The words of a row that goes on by itself in a moment.
 const RENEWING: &str = "Getting a fresh link";
-const STARTING: &str = "Starting again";
+pub(super) const STARTING: &str = "Starting again";
 pub(super) const ANOTHER: &str = "Going on with another address";
 
 /// What becomes of a failed download, asked by the part that does it and by every list that shows it.
@@ -204,6 +204,9 @@ impl Links {
         if h.renewing {
             return Some(RENEWING.into());
         }
+        if let Some(why) = self.fetched_again(s, h, d) {
+            return Some(why.into());
+        }
         match way(h, d) {
             Way::FromZero | Way::Refresh => Some(RENEWING.into()),
             Way::Later(why, _) => Some(why),
@@ -257,6 +260,9 @@ impl Links {
         let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
         let Some(source) = self.store().downloads.get(gid).map(|h| h.source.clone()) else { return false };
         let (Some((why, answered, pause)), Some((dir, name))) = (passing_at(d, &source), folder_and_name(d)) else { return false };
+        if let Some(seconds) = pause.filter(|_| http_status(d["errorMessage"].as_str().unwrap_or("")) == Some(509)) {
+            self.limit_met(&source, seconds);
+        }
         match self.back_to_waiting(gid, had, &dir, &name, options, |h| h.waits(had, why, answered, pause)).await {
             Ok(id) => {
                 if let Some(url) = addresses(d).first().and_then(|u| Url::parse(u).ok()).filter(|_| !answered && !self.settings().proxy.enabled) {

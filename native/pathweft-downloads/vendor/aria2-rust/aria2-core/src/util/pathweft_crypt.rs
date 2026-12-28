@@ -121,6 +121,27 @@ pub fn get(gid: u64) -> Option<Arc<Cipher>> {
 
 pub fn forget(gid: u64) {
     table().remove(&gid);
+    wrongs().remove(&gid);
+}
+
+/// A finished file that did not match its key: the value it has instead, and the file as it was when it was checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrong {
+    pub value: [u8; 8],
+    pub path: PathBuf,
+    pub length: u64,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+static WRONG: LazyLock<Mutex<HashMap<u64, Wrong>>> = LazyLock::new(Mutex::default);
+
+fn wrongs() -> MutexGuard<'static, HashMap<u64, Wrong>> {
+    WRONG.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What was wrong with the file of the download with this id; None when it was not checked in this run.
+pub fn wrong(gid: u64) -> Option<Wrong> {
+    wrongs().get(&gid).cloned()
 }
 
 /// When Mega's limit on transfers ends, in seconds since 1970. It holds for the whole connection to the internet, not for one file.
@@ -176,9 +197,14 @@ pub async fn verify(group: &Arc<RwLock<RequestGroup>>, path: PathBuf) -> Result<
         let message = "The site sent less than the whole file".into();
         return Err(Aria2Error::Recoverable(RecoverableError::TemporaryNetworkFailure { message }));
     }
-    let task = Box::new(FileCheck::new(cipher, path, total));
+    let found = Arc::new(Mutex::new(None));
+    let task = Box::new(FileCheck { found: Arc::clone(&found), ..FileCheck::new(cipher, path.clone(), total) });
     let outcome = man::enqueue_with_outcome_for_group(&man::shared(), Arc::clone(group), task).await?;
     if !outcome.verified {
+        let value = *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (Some(value), Ok(file)) = (value, tokio::fs::metadata(&path).await) {
+            wrongs().insert(group.recover().gid().value(), Wrong { value, path, length: file.len(), modified: file.modified().ok() });
+        }
         return Err(Aria2Error::Checksum("the finished file does not match the check value in its key".into()));
     }
     Ok(())
@@ -207,12 +233,14 @@ struct FileCheck {
     done: u64,
     finished: bool,
     passed: bool,
+    /// The value the file has, once it is read.
+    found: Arc<Mutex<Option<[u8; 8]>>>,
 }
 
 impl FileCheck {
     fn new(cipher: Arc<Cipher>, path: PathBuf, total: u64) -> Self {
         let state = State { file: None, buffer: Vec::new(), size: FIRST, whole: [0; 16], done: 0, ended: false };
-        Self { cipher, path, total, state: Some(state), done: 0, finished: false, passed: false }
+        Self { cipher, path, total, state: Some(state), done: 0, finished: false, passed: false, found: Arc::default() }
     }
 }
 
@@ -274,6 +302,7 @@ impl CheckIntegrityTask for FileCheck {
             let whole = self.cipher.size.map_or(self.total == 0 || self.total == state.done, |size| size == state.done);
             self.passed = whole && check == self.cipher.check;
             self.finished = true;
+            *self.found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(check);
         }
         self.state = Some(state);
         Ok(())

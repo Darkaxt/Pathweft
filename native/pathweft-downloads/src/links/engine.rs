@@ -279,6 +279,7 @@ impl Links {
     /// DL-26: "Try again" on a failed download.
     pub(super) async fn try_again(&self, gid: &str) -> Result<String, String> {
         let _reservation = self.reserve_replacement(gid).ok_or("This download is being added again already")?;
+        self.forget_damage(gid);
         self.add_again(gid).await
     }
 
@@ -303,6 +304,9 @@ impl Links {
         hooks: Option<Arc<dyn DirectHooks>>,
     ) -> Result<(Direct, RealWeb), NotGiven> {
         let web = self.web();
+        if let Some(why) = self.held_by_limit(source) {
+            return Err(why);
+        }
         match source {
             Source::Host { host, page, key } => {
                 let account = self.signed_in(host);
@@ -312,7 +316,12 @@ impl Links {
                 let url = Url::parse(page).map_err(|_| "The stored address is damaged".to_string())?;
                 let name = h.name_at(&url);
                 let direct = h.direct_keyed(&web, &url, key.as_ref(), account.as_ref(), password, hooks).await.map_err(|e| match e {
-                    Refusal::Retry(secs, msg) => NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false },
+                    Refusal::Retry(secs, msg) => {
+                        if msg.starts_with(crate::mega::LIMIT) {
+                            self.limit_met(source, u64::from(secs));
+                        }
+                        NotGiven { message: format!("{name}: {msg}"), retry: Some(u64::from(secs)), unresolved: web.unresolved(), out_of_reach: false }
+                    }
                     other => NotGiven { out_of_reach: no_answer(&other.to_string()), message: format!("{name}: {other}"), retry: None, unresolved: web.unresolved() },
                 })?;
                 web.refuse_private(&direct.url).await.map_err(|e| NotGiven { out_of_reach: no_answer(&e), message: format!("{name}: {e}"), retry: None, unresolved: web.unresolved() })?;
@@ -380,11 +389,17 @@ impl Links {
             turned,
         });
         // Pause and Remove end it wherever it is, also a script that waits for nothing.
+        let asked = async {
+            match self.too_large(&job).await {
+                Some(why) => Err(why),
+                None => self.direct(source, job.password.as_deref(), Some(hooks)).await,
+            }
+        };
         let answer = tokio::select! {
             biased;
             _ = cancelled(&mut cancel_rx) => None,
             _ = cancelled(&mut turned_rx) => return,
-            answer = self.direct(source, job.password.as_deref(), Some(hooks)) => Some(answer.and_then(|a| same_file(a, source, (job.size, job.size_precision)))),
+            answer = asked => Some(answer.and_then(|a| same_file(a, source, (job.size, job.size_precision)))),
         };
         // The site gave up in the same moment as it was put behind another mirror.
         if *turned_rx.borrow() {
@@ -536,6 +551,10 @@ impl Links {
             let Some(_reservation) = self.reserve_replacement(gid) else { open = true; continue };
             if !self.store().downloads.contains_key(gid) {
                 open |= self.plain_again_later(d).await;
+                continue;
+            }
+            if let Some(again) = self.damaged(gid, d).await {
+                open |= again;
                 continue;
             }
             let next = {
@@ -731,7 +750,7 @@ impl Handed {
     }
 
     /// It is finished, or its new address brought nothing: only the user starts it again.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         (self.refreshed, self.had) = (true, u64::MAX);
     }
 
