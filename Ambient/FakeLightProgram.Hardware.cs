@@ -11,6 +11,7 @@ internal sealed partial class FakeLightProgram
 
     /// Null: the program tells nothing of its hardware.
     internal JsonObject Hardware;
+    internal string RefuseHardware;
     internal int HardwareLooks;
 
     /// l1 a lamp with every kind of mode, l2 not connected, l3 a keyboard, l4 a strip. One lamp is there a second time and not in the light map.

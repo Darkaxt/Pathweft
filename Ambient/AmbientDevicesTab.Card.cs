@@ -84,7 +84,7 @@ internal sealed partial class AmbientDevicesTab
         bool here = there || unasked;
         bool pathweft = device != null && lamps.Any(l => AmbientOwner.Same(l, device)); // Pathweft's own effects have it
 
-        var (glyph, kind) = Sign(light, device, old);
+        var (glyph, kind) = Sign(light, device);
         (card.Sign.Text, card.Sign.ToolTip) = (glyph, kind);
         AutomationProperties.SetName(card.Sign, kind);
         (card.Name.Text, card.Name.ToolTip) = (light.Name, light.Name);
@@ -121,7 +121,7 @@ internal sealed partial class AmbientDevicesTab
     /// AMB-59: a light the OpenRGB program has found and that is not in the light map. Nothing but what is chosen here sets it.
     void ShowOther(LightCard card, AmbientOldLight old)
     {
-        var (glyph, kind) = Sign(new(old.Id, old.Name, true, 100, null), null, old);
+        var (glyph, kind) = Sign(new(old.Id, old.Name, true, 100, null) { Kind = old.Kind, Leds = new(old.Matrix, old.LedNames.Length, old.Kind) }, null);
         (card.Sign.Text, card.Sign.ToolTip) = (glyph, kind);
         AutomationProperties.SetName(card.Sign, kind);
         (card.Name.Text, card.Name.ToolTip) = (old.Name, old.Name);
@@ -148,13 +148,13 @@ internal sealed partial class AmbientDevicesTab
     const int FewestKeys = 17;
 
     /// Segoe Fluent Icons, and the same in words. An older OpenRGB program does not tell what a light is: its name and its LEDs have to.
-    internal static (string Glyph, string Kind) Sign(AmbientLight light, AmbientDevice device, AmbientOldLight old)
+    internal static (string Glyph, string Kind) Sign(AmbientLight light, AmbientDevice device)
     {
         bool Called(params string[] words) => words.Any(w => light.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
-        string told = light.Kind is { Length: > 0 } ? light.Kind : old?.Kind;
+        string told = light.Kind is { Length: > 0 } ? light.Kind : light.Leds?.Kind;
         string kind = device?.Kind is "keyboard" or "mouse" ? device.Kind : told is "keyboard" or "mouse" or "strip" or "lamp" ? told
             : Called("keyboard") ? "keyboard" : Called("mouse") ? "mouse" : Called("strip", "neon", "rope") ? "strip" : Called("lamp", "bulb", "bar") ? "lamp"
-            : old is { Matrix: true } ? old.LedNames.Length < FewestKeys ? "mouse" : "keyboard" : device?.Network is { Sections: > 0 } || device == null && old is { LedNames.Length: > 3 } ? "strip" : "lamp";
+            : light.Leds is { Matrix: true } leds ? leds.Count < FewestKeys ? "mouse" : "keyboard" : device?.Network is { Sections: > 0 } || device == null && light.Leds is { Count: > 3 } ? "strip" : "lamp";
         return kind switch { "keyboard" => ("\uE765", "Keyboard"), "mouse" => ("\uE962", "Mouse"), "strip" => ("\uE781", "Light strip"), _ => ("\uEA80", "Lamp") };
     }
 
