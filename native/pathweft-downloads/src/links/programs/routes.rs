@@ -339,11 +339,10 @@ impl Book {
     /// The program paused it before it was let go, or before its files were chosen: neither starts it now.
     pub(super) fn paused(&mut self, id: &str, at: usize) {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
-        let Some((part, gid)) = s.items.get(at).map(|i| (i.part, i.id.clone())) else { return };
+        let Some(part) = s.items.get(at).map(|i| i.part) else { return };
         if let Some(p) = s.parts.get_mut(part).filter(|p| p.hand != Hand::Done || p.choose) {
             p.paused = true;
         }
-        self.hold(Some(&gid));
     }
 
     /// Writes down which files of a link are fetched, when each is a download or all are one job.

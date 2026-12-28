@@ -568,9 +568,12 @@ internal sealed partial class DownloadsClient
         return tr?.ValueKind == JsonValueKind.String ? tr.Value.GetString() : null;
     }
 
-    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
+    /// A choice of its files that is still being carried out must not start it again, also after a restart: that is written down first (#639).
+    internal async Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default)
     {
-        return IsJob(gid) ? PauseJobAsync(gid, true, cancel) : CallWriteAsync("aria2.pause", [gid], cancel);
+        if (IsJob(gid)) return await PauseJobAsync(gid, true, cancel);
+        await CallLinksAsync("pathweft.hold", new { id = gid }, true, cancel);
+        return await CallWriteAsync("aria2.pause", [gid], cancel);
     }
     /// Only what is paused; what the user resumes goes through ResumeAsync.
     internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default)

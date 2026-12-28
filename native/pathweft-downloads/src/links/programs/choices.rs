@@ -20,11 +20,8 @@ pub(super) struct Choice {
     /// The files that are fetched from now on, as the engine numbers them.
     list: String,
     says: Vec<Says>,
-    /// It only waited for its files. A pause that comes before it was let go takes this back.
+    /// It only waited for its files. Every pause takes this back before the engine is told.
     start: bool,
-    /// It was let go in this run: a pause since then stays one.
-    #[serde(skip)]
-    went: bool,
 }
 
 /// What a submission says once the engine has the choice: its files by their places.
@@ -85,7 +82,7 @@ impl Book {
             says
         }).collect();
         let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false, went: false }
+        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false }
     }
 
     /// Their download has another id now; a file that was left out of it can be chosen again.
@@ -96,13 +93,12 @@ impl Book {
         }
     }
 
-    /// This download, or every one, was paused after its files were chosen: the choice does not start it any more. True when that is news.
-    pub(super) fn hold(&mut self, gid: Option<&str>) -> bool {
-        let mut any = false;
-        for c in self.choices.iter_mut().filter(|c| c.start && gid.is_none_or(|g| g == c.gid)) {
-            (c.start, any) = (false, true);
-        }
-        any
+    /// The choices of this download, or of all, do not start it any more; tells which would have.
+    fn hold(&mut self, gid: Option<&str>) -> Vec<String> {
+        self.choices.iter_mut().filter(|c| c.start && gid.is_none_or(|g| g == c.gid)).map(|c| {
+            c.start = false;
+            c.key.clone()
+        }).collect()
     }
 
     fn settle(&mut self, key: &str) {
@@ -244,34 +240,35 @@ impl Links {
         }
     }
 
-    /// Lets the download of a choice go, once, unless it was paused since. The outer error: that is not known, and a later round looks again.
+    /// Lets the download of a choice go. The outer error: it is not known to run, and a later round looks again. Telling it twice undoes nobody's
+    /// pause: every pause takes the start back first, and that is written down (`hold_choices`).
     async fn let_go(&self, key: &str) -> Result<Result<(), String>, String> {
-        let waits = |l: &Self| l.chosen_now(key).filter(|c| c.start && !c.went);
-        let Some(c) = waits(self) else { return Ok(Ok(())) };
-        let held = |d: &Value| d["status"] == "paused";
-        let mut said = Ok(());
-        // A pause can come while the engine is asked.
-        if held(&self.rpc.tell_status(&c.gid).await.map_err(|_| LATER)?) && waits(self).is_some() {
-            match self.rpc.call_checked("aria2.unpause", vec![json!(c.gid)]).await {
-                Ok(_) => {}
-                Err(CallError::Rejected(e)) => said = Err(super::super::plain_error(&e)),
-                // The answer was lost: held as before, it is told again. One that cannot be read may run, and a pause since then would be undone.
-                Err(CallError::Uncertain(_)) if self.rpc.tell_status(&c.gid).await.is_ok_and(|d| held(&d)) => return Err(LATER.into()),
-                Err(CallError::Uncertain(_)) => {}
-            }
+        // No pause comes between the look and the start.
+        let _go = self.programs.go.lock().await;
+        let Some(c) = self.chosen_now(key).filter(|c| c.start) else { return Ok(Ok(())) };
+        let held = |d: Value| d["status"] == "paused";
+        if !held(self.rpc.tell_status(&c.gid).await.map_err(|_| LATER)?) {
+            return Ok(Ok(()));
         }
-        if let Some(c) = self.programs.book().choices.iter_mut().find(|c| c.key == key) {
-            c.went = true;
+        match self.rpc.call_checked("aria2.unpause", vec![json!(c.gid)]).await {
+            Ok(_) => Ok(Ok(())),
+            Err(CallError::Rejected(e)) => Ok(Err(super::super::plain_error(&e))),
+            // Only a download that is seen to run counts as started; one that cannot be read does not.
+            Err(CallError::Uncertain(_)) if self.rpc.tell_status(&c.gid).await.is_ok_and(|d| !held(d)) => Ok(Ok(())),
+            Err(CallError::Uncertain(_)) => Err(LATER.into()),
         }
-        Ok(said)
     }
 
-    /// The owner paused everything: no choice that is still open starts its download.
-    pub fn hold_choices(&self) {
-        let news = self.programs.book().hold(None);
-        if news {
-            let _ = self.programs.save();
+    /// Before this download, or every one, is paused: a choice that is still open does not start it any more, also after a restart. An error,
+    /// with nothing changed, when that cannot be written down.
+    pub async fn hold_choices(&self, gid: Option<&str>) -> Result<(), String> {
+        let _go = self.programs.go.lock().await;
+        let held = self.programs.book().hold(gid);
+        if held.is_empty() || self.programs.save().is_ok() {
+            return Ok(());
         }
+        self.programs.book().choices.iter_mut().filter(|c| held.contains(&c.key)).for_each(|c| c.start = true);
+        Err("Pathweft could not write its files; it was not paused".into())
     }
 
     /// A download that was held goes on; one that runs already is left as it is.
@@ -319,6 +316,8 @@ mod tests {
         deaf: bool,
         /// The same of its start.
         stuck: bool,
+        /// So many answers about its state are lost once it was told to start.
+        blind: usize,
         said: Vec<String>,
     }
 
@@ -334,7 +333,15 @@ mod tests {
                 json!({ "gid": "t", "status": if t.held { "paused" } else { "active" }, "pathweftMark": "sub-x:0", "dir": "D:/Out", "totalLength": "12", "files": files })
             };
             match method {
+                "aria2.tellStatus" if t.blind > 0 && t.said.iter().any(|m| m == "aria2.unpause") => {
+                    t.blind -= 1;
+                    json!({})
+                }
                 "aria2.tellStatus" => ok(row(&t)),
+                "aria2.pause" => {
+                    t.held = true;
+                    ok(json!("t"))
+                }
                 "aria2.tellActive" => ok(json!([row(&t)])),
                 "aria2.tellWaiting" | "aria2.tellStopped" => ok(json!([])),
                 "aria2.getOption" => ok(json!({ "select-file": t.list })),
@@ -446,7 +453,7 @@ mod tests {
             let (l, dir) = links(&t, true).await;
             assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["errors"][0]["message"], LATER);
             if all {
-                l.hold_choices();
+                l.hold_choices(None).await.unwrap();
             } else {
                 assert_eq!(l.program_change("sub-x", "pause", &[]).await.unwrap()["errors"], json!([]));
             }
@@ -470,6 +477,54 @@ mod tests {
         t.lock().unwrap().stuck = false;
         l.finish_lists().await;
         assert!(!t.lock().unwrap().held && l.programs.book().choices.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Neither the start nor its state is answered: that is no success, although the session can be saved.
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), held: true, stuck: true, blind: 1, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        assert_eq!(l.choose_files("t", &[1], true).await.unwrap_err(), LATER);
+        assert!(t.lock().unwrap().held && l.programs.book().choices[0].start);
+        t.lock().unwrap().stuck = false;
+        l.finish_lists().await;
+        assert!(!t.lock().unwrap().held && l.programs.book().choices.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_pause_after_the_start_stays_when_the_start_was_not_written_down() {
+        for by_row in [true, false] {
+            let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), held: true, no_session: true, ..Default::default() }));
+            let (l, dir) = links(&t, true).await;
+            // It runs, but the engine could not save that.
+            assert_eq!(l.choose_files("t", &[1], true).await.unwrap_err(), LATER);
+            assert!(!t.lock().unwrap().held);
+            if by_row {
+                // The window, a command and MCP: this first, then the engine.
+                l.hold_choices(Some("t")).await.unwrap();
+                l.engine_does("aria2.pause", "t").await.unwrap();
+            } else {
+                assert_eq!(l.program_change("sub-x", "pause", &[]).await.unwrap()["errors"], json!([]));
+            }
+            t.lock().unwrap().no_session = false;
+            again(&l);
+            l.finish_lists().await;
+            assert!(t.lock().unwrap().held && l.programs.book().choices.is_empty());
+            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pause_that_cannot_be_written_down_is_refused() {
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), no_session: true, held: true, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        let _ = l.choose_files("t", &[1], true).await;
+        // A folder in the place of the file.
+        std::fs::remove_file(&l.programs.file).unwrap();
+        std::fs::create_dir_all(l.programs.file.join("x")).unwrap();
+        assert!(l.hold_choices(Some("t")).await.is_err() && l.programs.book().choices[0].start);
+        let v = l.program_change("sub-x", "pause", &[1, 2]).await.unwrap();
+        assert!(!v["errors"].as_array().unwrap().is_empty() && !t.lock().unwrap().said.iter().any(|m| m == "aria2.pause"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

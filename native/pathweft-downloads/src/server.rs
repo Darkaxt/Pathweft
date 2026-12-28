@@ -329,9 +329,13 @@ impl Api {
             "pathweft.jobPause" => {
                 let changed = self.links.pause(text("id").as_deref(), flag("paused"))?;
                 if p["id"].is_null() && flag("paused") {
-                    self.links.hold_choices();
+                    self.links.hold_choices(None).await?;
                 }
                 Ok(json!({ "changed": changed }))
+            }
+            "pathweft.hold" => {
+                self.links.hold_choices(Some(&text("id").ok_or("Missing id")?)).await?;
+                Ok(json!({}))
             }
             "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {

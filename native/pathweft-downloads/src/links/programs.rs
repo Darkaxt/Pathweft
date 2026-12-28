@@ -146,6 +146,8 @@ pub struct Programs {
     book: Mutex<Book>,
     /// One submission at a time: two with the same key must not both find nothing.
     one: tokio::sync::Mutex<()>,
+    /// A chosen download is let go, or a pause takes that back: never both at once.
+    go: tokio::sync::Mutex<()>,
 }
 
 /// A file that is gone cannot be compared any more: its request ends in `?` and is known by its path and choices.
@@ -409,7 +411,7 @@ impl Programs {
         for i in book.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.state == State::Failed && !i.id.is_empty()) {
             i.state = State::Open;
         }
-        Ok(Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default() }))
+        Ok(Arc::new(Self { file, book: Mutex::new(book), one: tokio::sync::Mutex::default(), go: tokio::sync::Mutex::default() }))
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {
@@ -652,7 +654,7 @@ impl Links {
         if files.iter().any(|n| *n == 0 || *n > items.len()) {
             return Ok(refused("unknown_submission", "The submission has no file of that number."));
         }
-        let (mut errors, mut off) = (Vec::new(), Vec::new());
+        let (mut errors, mut off, mut held) = (Vec::new(), Vec::new(), Vec::new());
         let named = |at: usize| files.is_empty() || files.contains(&(at + 1));
         // Files of one torrent share a download: it is told once.
         let mut told: HashMap<&str, Result<(), String>> = HashMap::new();
@@ -671,7 +673,10 @@ impl Links {
                 ("cancel", _) if before == Some(Ok(())) => { self.programs.cancelled(id, at, &i.id); Ok(()) }
                 _ if apart.is_some() => Err(apart.unwrap_or_default()),
                 (_, State::Open | State::Failed) if before.is_some() => before.unwrap_or(Ok(())),
-                ("pause", State::Open) if state != "paused" => self.pause_one(&i.id, true).await,
+                ("pause", State::Open) => match self.hold_choices(Some(&i.id)).await {
+                    Ok(()) if state != "paused" => self.pause_one(&i.id, true).await,
+                    r => r,
+                },
                 ("resume", State::Open) if state == "paused" && of.as_ref().is_some_and(|s| s.waits_for_choice(i)) => Err("Its files are still to be chosen".into()),
                 ("resume", State::Open) if state == "paused" => self.pause_one(&i.id, false).await,
                 ("resume", State::Failed) if i.id.starts_with("job-") => self.pause_one(&i.id, false).await,
@@ -687,7 +692,7 @@ impl Links {
             }
             match done {
                 Ok(()) if action == "resume" => self.programs.book().resumed(id, at),
-                Ok(()) if action == "pause" => self.programs.book().paused(id, at),
+                Ok(()) if action == "pause" => { self.programs.book().paused(id, at); held.push(at + 1); }
                 Ok(()) => {}
                 Err(message) => errors.push(json!({ "number": at + 1, "message": message })),
             }
@@ -697,7 +702,7 @@ impl Links {
             errors.extend(off.iter().map(|n| json!({ "number": n, "message": "It is off the list, but the downloads service could not write that down; after a restart it may be there again" })));
         }
         if self.programs.save().is_err() {
-            errors.extend(off.iter().map(|n| json!({ "number": n, "message": "Pathweft could not write its files" })));
+            errors.extend(off.iter().chain(&held).map(|n| json!({ "number": n, "message": "Pathweft could not write its files; after a restart this may be undone" })));
         }
         let mut now = self.after_change(id).await?;
         now["errors"] = json!(errors);
