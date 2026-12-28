@@ -1,7 +1,7 @@
 //! Which way a torrent or a magnet of a submission goes (docs/DOWNLOADS-PARITY.md, Contract 3 and 4): through TorBox it is a job, and what
 //! becomes of the job is written down with it. When TorBox cannot be reached it starts here only if the submission may do that.
 
-use super::choices::Choice;
+use super::choices::NOT_CHOSEN;
 use super::lists::{Hand, Part};
 use super::*;
 use crate::links::torbox::chosen_numbers;
@@ -18,7 +18,7 @@ pub(in crate::links) enum Stands {
     Gone,
 }
 
-fn whose(mark: &str) -> Option<(&str, usize)> {
+pub(super) fn whose(mark: &str) -> Option<(&str, usize)> {
     let (id, part) = mark.rsplit_once(':')?;
     Some((id, part.parse().ok()?))
 }
@@ -101,7 +101,7 @@ impl Book {
 }
 
 /// The files a torrent's row names, by their place inside the torrent; none while its description is not there.
-fn named(d: &Value) -> Vec<(usize, String, u64)> {
+pub(super) fn named(d: &Value) -> Vec<(usize, String, u64)> {
     let total: u64 = d["totalLength"].as_str().and_then(|n| n.parse().ok()).unwrap_or(0);
     if total == 0 {
         return Vec::new();
@@ -245,7 +245,7 @@ impl Links {
     /// PROG-15, PROG-19: which files of a link are fetched, by its source and the numbers inside it. All is checked before anything changes.
     pub async fn program_take(&self, id: &str, takes: &[(String, Vec<usize>)]) -> Result<Value, String> {
         let _one = self.programs.one.lock().await;
-        let _ = self.settle_choice(id).await;
+        self.settle_choices().await;
         self.look_at(Some(id), true).await?;
         let Some(s) = self.programs.book().submissions.iter().find(|s| s.id == id).cloned() else {
             return Ok(refused("unknown_submission", "Pathweft has no such submission."));
@@ -262,21 +262,28 @@ impl Links {
             let items: Vec<&Item> = s.items.iter().filter(|i| i.part == part).collect();
             // One torrent in the engine has all of its files, also those that were not taken before.
             let whole = items.first().filter(|f| f.file > 0 && !f.alone && !f.id.is_empty() && !f.id.starts_with("job-") && f.place.is_empty()).map(|f| f.id.clone());
-            let there = match &whole {
-                Some(gid) => named(&self.rpc.tell_status(gid).await?),
-                None => items.iter().filter(|i| i.file > 0 && !matches!(i.state, State::Cancelled)).map(|i| (i.file, i.name.clone(), i.size)).collect(),
+            let whole = match whole {
+                Some(gid) => Some((self.rpc.tell_status(&gid).await?, gid)),
+                None => None,
             };
-            if let Some(n) = files.iter().find(|n| there.iter().all(|(number, ..)| number != *n)) {
+            let there: Vec<usize> = match &whole {
+                Some((d, _)) => named(d).into_iter().map(|(n, ..)| n).collect(),
+                None => items.iter().filter(|i| i.file > 0 && !matches!(i.state, State::Cancelled)).map(|i| i.file).collect(),
+            };
+            if let Some(n) = files.iter().find(|n| !there.contains(n)) {
                 return Ok(refused("not_in_list", &format!("There is no file {n} to choose.")));
             }
-            all.push((part, files, whole, there));
+            all.push((part, files, whole));
         }
         let mut errors = Vec::new();
-        for (part, files, whole, there) in all {
+        for (part, files, whole) in all {
             // One that was to be added paused stays so until it is resumed.
             let held = s.parts[part].choose && !s.parts[part].paused;
             let done = match &whole {
-                Some(gid) => self.choose(id, Choice::take(gid, part, files, &there, held)).await,
+                Some((d, gid)) => {
+                    let choice = self.programs.book().choice(gid, d, files, Some(id)).and_start(held);
+                    self.choose(choice).await
+                }
                 None => self.choose_among(&s, part, files, held).await,
             };
             if let Err(message) = done {
@@ -314,7 +321,7 @@ impl Links {
             }
             self.rpc.save_session().await.map_err(|_| "The downloads service could not write its list; choose the files again")?;
         }
-        self.programs.book().chosen(&s.id, part, files, None);
+        self.programs.book().chosen(&s.id, part, files);
         self.programs.save().map_err(|_| "Pathweft could not write its files".into())
     }
 }
@@ -332,30 +339,18 @@ impl Book {
     /// The program paused it before it was let go, or before its files were chosen: neither starts it now.
     pub(super) fn paused(&mut self, id: &str, at: usize) {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
-        let Some(part) = s.items.get(at).map(|i| i.part) else { return };
+        let Some((part, gid)) = s.items.get(at).map(|i| (i.part, i.id.clone())) else { return };
         if let Some(p) = s.parts.get_mut(part).filter(|p| p.hand != Hand::Done || p.choose) {
             p.paused = true;
         }
+        self.hold(Some(&gid));
     }
 
-    /// Writes a choice down. `there`: the files of the torrent, when ones can be taken that were not in the submission before.
-    pub(super) fn chosen(&mut self, id: &str, part: usize, files: &[usize], there: Option<&[(usize, String, u64)]>) {
+    /// Writes down which files of a link are fetched, when each is a download or all are one job.
+    fn chosen(&mut self, id: &str, part: usize, files: &[usize]) {
         let Some(s) = self.submissions.iter_mut().find(|s| s.id == id) else { return };
-        let Some(one) = s.items.iter().find(|i| i.part == part).cloned() else { return };
-        for i in s.items.iter_mut().filter(|i| i.part == part) {
-            if !files.contains(&i.file) {
-                if i.state != State::Complete {
-                    (i.state, i.error) = (State::Cancelled, "Not chosen".into());
-                }
-            } else if there.is_some() && i.state == State::Cancelled {
-                (i.state, i.missing) = (State::Open, None);
-                i.error.clear();
-            }
-        }
-        for (number, name, size) in there.into_iter().flatten().filter(|(n, ..)| files.contains(n)) {
-            if s.items.iter().all(|i| i.part != part || i.file != *number) {
-                s.items.push(Item { name: name.clone(), size: *size, file: *number, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() });
-            }
+        for i in s.items.iter_mut().filter(|i| i.part == part && !files.contains(&i.file) && i.state != State::Complete) {
+            (i.state, i.error) = (State::Cancelled, NOT_CHOSEN.into());
         }
         if let Some(p) = s.parts.get_mut(part) {
             p.choose = false;
@@ -444,11 +439,9 @@ mod tests {
         assert_eq!(b.unnamed(), [("sub-x".to_string(), 0, "g".to_string())]);
         b.name("sub-x", 0, &files);
         assert!(b.unnamed().is_empty());
-        b.chosen("sub-x", 0, &[2], Some(&files));
+        b.chosen("sub-x", 0, &[2]);
         assert_eq!(rows(&b), [("g", "a.bin", 1, State::Cancelled), ("g", "sub/b.bin", 2, State::Open)]);
-        // Another choice brings the first one back.
-        b.chosen("sub-x", 0, &[1, 2], Some(&files));
-        assert!(b.submissions[0].items.iter().all(|i| i.state == State::Open) && !b.submissions[0].parts[0].choose);
+        assert!(!b.submissions[0].parts[0].choose);
     }
 
     #[tokio::test]

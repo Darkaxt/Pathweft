@@ -1,7 +1,6 @@
 //! Submissions of links that were looked at before (docs/DOWNLOADS-PARITY.md, Contract 2 to 4): each link by its source, of a torrent or a
 //! link list the files that were chosen, and only on the routes the submission may take.
 
-use super::choices::Choice;
 use super::lists::{Hand, Part, check_list};
 use super::*;
 use crate::links::Asked;
@@ -73,7 +72,7 @@ pub(super) fn inside(d: &Value) -> Vec<Inside> {
 
 impl Item {
     /// This file among those of the download. A torrent in a link list does not tell its own before its description is there.
-    fn own<'a>(&self, has: &'a Seen) -> Option<&'a Inside> {
+    pub(super) fn own<'a>(&self, has: &'a Seen) -> Option<&'a Inside> {
         match has.holds {
             0 => has.files.iter().find(|f| f.index == self.file),
             1 => has.files.first(),
@@ -254,7 +253,8 @@ impl Links {
         if !stays {
             return self.cancel_one(&i.id).await;
         }
-        let row = from_engine(&self.rpc.tell_status(&i.id).await?);
+        let d = self.rpc.tell_status(&i.id).await?;
+        let row = from_engine(&d);
         let Some(own) = i.own(&row).map(|f| f.index) else { return Err("Its files are not known yet; try again when the download has begun".into()) };
         // A choice that waits for the download's next start counts too.
         let set = self.selected(&i.id).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
@@ -262,7 +262,8 @@ impl Links {
         if left.is_empty() {
             return Err("It is the last file of its download".into());
         }
-        self.choose(id, Choice::without(&i.id, at, &left)).await
+        let choice = self.programs.book().choice(&i.id, &d, &left, Some(id)).without(id, at);
+        self.choose(choice).await
     }
 }
 

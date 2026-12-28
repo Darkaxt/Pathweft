@@ -365,8 +365,7 @@ internal sealed partial class DownloadProgramsCommand
         var files = await client.GetFilesAsync(i.Gid);
         if (files.Length == 0) throw new IOException(client.LastError ?? "Its files could not be read.");
         if (numbers.Except(files.Select(f => f.Index)).Any()) throw new InvalidOperationException("It has no file of that number.");
-        if (!await client.ChangeOptionWithRestartAsync(i.Gid, new() { ["select-file"] = string.Join(',', numbers.Distinct().Order()) }, needsRestart: true)) throw new IOException(client.LastError ?? "Could not update selected files.");
-        if (i.ModuleNote == "Choose files" && await client.UnpauseAsync(i.Gid) == null) throw new IOException(client.LastError ?? "It did not go on.");
+        await client.ChooseFilesAsync(i.Gid, numbers, i.ModuleNote == "Choose files");
     }
 
     // --- the rest of the page ---

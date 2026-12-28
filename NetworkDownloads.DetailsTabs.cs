@@ -145,21 +145,15 @@ internal sealed partial class PerformancePanel
         detailsFilesMessage.Text = chosen == 0 && detailsFileRows.Count > 0 ? "Choose at least one file." : "";
     }
 
-    // DL-24: Apply select-file (pausing and resuming active downloads; starting a magnet waiting for Choose files).
+    // DL-24: which files are fetched from now on; a magnet that waited for the choice starts.
     internal async Task ApplyDetailsFilesAsync()
     {
         if (string.IsNullOrEmpty(detailsFilesGid)) return;
-        var indices = detailsFileRows.Where(r => r.Selected).Select(r => r.Index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        int[] indices = [.. detailsFileRows.Where(r => r.Selected).Select(r => r.Index)];
         if (indices.Length == 0) { detailsFilesMessage.Text = "Choose at least one file."; return; }
         string gid = detailsFilesGid;
-        var opts = new Dictionary<string, string> { ["select-file"] = string.Join(",", indices) };
-        bool ok = await DownloadsClientInstance.ChangeOptionWithRestartAsync(gid, opts, needsRestart: true);
-        if (!ok) { ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not update selected files."); return; }
-        if (detailsFilesChooseMode)
-        {
-            await DownloadsClientInstance.UnpauseAsync(gid);
-            DownloadProgressWatcher.NotifyChanged();
-        }
+        try { await DownloadsClientInstance.ChooseFilesAsync(gid, indices, detailsFilesChooseMode); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { ShowDownloadsMessage(ex.Message); return; }
         detailsFilesDirty = false;
         detailsFilesChooseMode = false;
         UpdateFilesApplyState();

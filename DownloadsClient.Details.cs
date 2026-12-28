@@ -219,6 +219,14 @@ internal sealed partial class DownloadsClient
         return changed;
     }
 
+    /// DL-24, PROG-19: which files of a download are fetched, by the engine's numbers. The service keeps the submissions that have the download in
+    /// step with it. start: it only waited for the choice.
+    internal async Task ChooseFilesAsync(string gid, IEnumerable<int> files, bool start, CancellationToken cancel = default)
+    {
+        await CallLinksAsync("pathweft.chooseFiles", new { id = gid, files = files.Distinct().Order().ToArray(), start }, true, cancel);
+        DownloadProgressWatcher.NotifyChanged();
+    }
+
     /// Takes back a pause of ours. The engine refuses to resume what has not paused yet, so a pause that lands late is waited for:
     /// 10 seconds, or until the download ended. True when it goes on.
     internal async Task<bool> ResumeAfterOwnPauseAsync(string gid)

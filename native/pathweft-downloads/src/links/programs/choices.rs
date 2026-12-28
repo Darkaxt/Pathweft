@@ -1,121 +1,236 @@
-//! A choice of files inside one download stands in two places: the engine's session and the submission (docs/DOWNLOADS-PARITY.md, Contracts 2
-//! and 3). It is written down with the submission before the engine is told, and the files read as chosen or cancelled only once the engine has
-//! it in its session. A cut or a lost answer in between leaves the note, and the next round carries it out.
+//! A choice of files inside one download stands in two places: the engine's session and the submissions that have it (docs/DOWNLOADS-PARITY.md,
+//! Contracts 2 and 3). Whoever makes it, a program, the owner in Details or a change of the list, it is written down before the engine is told,
+//! and the files read as chosen or cancelled only once the engine has it in its session. A cut or a lost answer in between leaves the note, and
+//! the next round carries it out.
 
+use super::lists::Hand;
+use super::routes::{named, whose};
 use super::*;
 
 const LATER: &str = "It is not known yet whether the engine took the choice of files; Pathweft goes on with it. Ask for the state";
 const BUSY: &str = "An earlier choice of its files is still being carried out; ask for the state and try again";
+/// What a file says that a choice left out. Another choice brings it back.
+pub(super) const NOT_CHOSEN: &str = "Not chosen";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Choice {
+    /// Its download can get another id meanwhile; this stays.
+    key: String,
     gid: String,
     /// The files that are fetched from now on, as the engine numbers them.
     list: String,
-    then: Then,
+    says: Vec<Says>,
+    /// It only waited for its files. A pause that comes before it was let go takes this back.
+    start: bool,
     /// It was let go in this run: a pause since then stays one.
     #[serde(skip)]
     went: bool,
 }
 
-/// What the submission says once the engine has it.
+/// What a submission says once the engine has the choice: its files by their places.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Then {
-    /// These files of a link, of those that its torrent has; `start`: it only waited for them.
-    Take { part: usize, files: Vec<usize>, there: Vec<(usize, String, u64)>, start: bool },
-    /// The file at this place of the submission goes out.
-    Cancel { at: usize },
+struct Says {
+    id: String,
+    on: Vec<usize>,
+    off: Vec<usize>,
+    /// The program itself took these out.
+    gone: Vec<usize>,
+    /// Files of the torrent that it did not have before.
+    new: Vec<(usize, String, u64)>,
 }
 
 impl Choice {
-    pub(super) fn take(gid: &str, part: usize, files: &[usize], there: &[(usize, String, u64)], start: bool) -> Self {
-        let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-        Self { gid: gid.into(), list, then: Then::Take { part, files: files.into(), there: there.into(), start }, went: false }
+    pub(super) fn and_start(mut self, start: bool) -> Self {
+        self.start = start;
+        self
     }
 
-    pub(super) fn without(gid: &str, at: usize, left: &[usize]) -> Self {
-        Self { gid: gid.into(), list: left.iter().map(usize::to_string).collect::<Vec<_>>().join(","), then: Then::Cancel { at }, went: false }
-    }
-
-    /// Its download has another id now.
-    pub(super) fn follow(&mut self, old: &str, new: &str) {
-        if self.gid == old {
-            self.gid = new.into();
+    pub(super) fn without(mut self, id: &str, at: usize) -> Self {
+        for s in self.says.iter_mut().filter(|s| s.id == id) {
+            s.off.retain(|n| *n != at);
+            s.gone.push(at);
         }
+        self
     }
 }
 
 impl Book {
-    fn choice(&mut self, id: &str) -> Option<&mut Option<Choice>> {
-        self.submissions.iter_mut().find(|s| s.id == id).map(|s| &mut s.choice)
+    /// What comes of fetching only these files of a download, of which `d` is the engine's row, for every submission that has it. `by`: the
+    /// submission that chose; a file that is new comes to that one, or to the only one there is when the owner does not have the download too.
+    pub(super) fn choice(&self, gid: &str, d: &Value, files: &[usize], by: Option<&str>) -> Choice {
+        let mut files = files.to_vec();
+        files.sort_unstable();
+        files.dedup();
+        let row = from_engine(d);
+        // One that let go of the download altogether stays out of it.
+        let in_it = |i: &Item| i.id == gid && i.file > 0 && !i.alone && (i.state != State::Cancelled || i.error == NOT_CHOSEN);
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it)).collect();
+        let only = of.len() == 1 && !of[0].items.iter().any(|i| i.id == gid && i.shared);
+        let says = of.iter().map(|s| {
+            let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new() };
+            let mut has = Vec::new();
+            for (at, i) in s.items.iter().enumerate().filter(|(_, i)| i.id == gid && i.file > 0 && !i.alone) {
+                let Some(n) = i.own(&row).map(|f| f.index) else { continue };
+                has.push(n);
+                match (files.contains(&n), i.state) {
+                    (true, State::Cancelled) => says.on.push(at),
+                    (false, State::Open | State::Failed) => says.off.push(at),
+                    _ => {}
+                }
+            }
+            // A torrent in a link list numbers its files in its own way.
+            if row.holds == 0 && (by == Some(s.id.as_str()) || by.is_none() && only) {
+                says.new = named(d).into_iter().filter(|(n, ..)| files.contains(n) && !has.contains(n)).collect();
+            }
+            says
+        }).collect();
+        let list = files.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        Choice { key: hex::encode(rand::random::<[u8; 8]>()), gid: gid.into(), list, says, start: false, went: false }
     }
 
-    fn settle(&mut self, id: &str) {
-        let Some(c) = self.choice(id).and_then(Option::take) else { return };
-        match c.then {
-            Then::Take { part, files, there, .. } => self.chosen(id, part, &files, Some(&there)),
-            Then::Cancel { at } => {
-                let of = self.submissions.iter_mut().find(|s| s.id == id).and_then(|s| s.items.get_mut(at));
-                if let Some(i) = of.filter(|i| i.id == c.gid && i.state != State::Complete) {
+    /// Their download has another id now; a file that was left out of it can be chosen again.
+    pub(super) fn follow_choices(&mut self, old: &str, new: &str) {
+        self.choices.iter_mut().filter(|c| c.gid == old).for_each(|c| c.gid = new.into());
+        for i in self.submissions.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.id == old && i.file > 0 && !i.alone && i.state == State::Cancelled) {
+            i.id = new.into();
+        }
+    }
+
+    /// This download, or every one, was paused after its files were chosen: the choice does not start it any more. True when that is news.
+    pub(super) fn hold(&mut self, gid: Option<&str>) -> bool {
+        let mut any = false;
+        for c in self.choices.iter_mut().filter(|c| c.start && gid.is_none_or(|g| g == c.gid)) {
+            (c.start, any) = (false, true);
+        }
+        any
+    }
+
+    fn settle(&mut self, key: &str) {
+        let Some(at) = self.choices.iter().position(|c| c.key == key) else { return };
+        let c = self.choices.remove(at);
+        for says in c.says {
+            let Some(s) = self.submissions.iter_mut().find(|s| s.id == says.id) else { continue };
+            let Some(one) = s.items.iter().find(|i| i.id == c.gid).cloned() else { continue };
+            for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| i.id == c.gid && i.state != State::Complete) {
+                if says.on.contains(&at) {
+                    (i.state, i.missing) = (State::Open, None);
+                    i.error.clear();
+                } else if says.off.contains(&at) {
+                    (i.state, i.error) = (State::Cancelled, NOT_CHOSEN.into());
+                } else if says.gone.contains(&at) {
                     i.state = State::Cancelled;
                     i.error.clear();
                 }
             }
+            for (file, name, size) in says.new {
+                if s.items.iter().all(|i| i.id != c.gid || i.file != file) {
+                    s.items.push(Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() });
+                }
+            }
+            for i in s.items.iter().filter(|i| i.id == c.gid) {
+                if let Some(p) = s.parts.get_mut(i.part) {
+                    p.choose = false;
+                }
+            }
         }
+    }
+
+    /// A submission has this download and waits for its files to be chosen, not paused on purpose.
+    fn waits(&self, gid: &str) -> bool {
+        self.submissions.iter().any(|s| s.items.iter().any(|i| i.id == gid && s.waits_for_choice(i) && s.parts.get(i.part).is_some_and(|p| !p.paused)))
+    }
+
+    /// The link that brought this download is still on its way into the engine, or its files have no names yet.
+    fn coming(&mut self, d: &Value) -> bool {
+        let mark = d["pathweftMark"].as_str().and_then(|m| m.split('/').next()).and_then(whose);
+        mark.is_some_and(|(id, part)| self.part(id, part).is_some_and(|(p, _)| p.hand != Hand::Done || p.names))
     }
 }
 
 impl Links {
-    /// Writes the choice down and carries it out. After an error the submission is as it was, or the note is there and a later round goes on.
-    pub(super) async fn choose(&self, id: &str, choice: Choice) -> Result<(), String> {
-        {
+    /// DL-24, PROG-19: which files of a download are fetched, by its id, as Details and a change of the list choose them. Every submission that
+    /// has the download says the same afterwards. `start`: it only waited for this.
+    pub async fn choose_files(&self, gid: &str, files: &[usize], start: bool) -> Result<(), String> {
+        if files.is_empty() {
+            return Err("Choose at least one file".into());
+        }
+        if gid.starts_with("job-") {
+            return Err("Its files are not known yet".into());
+        }
+        let _one = self.programs.one.lock().await;
+        self.settle_choices().await;
+        self.name_files().await;
+        let d = self.rpc.tell_status(gid).await?;
+        let there = |n: &usize| d["files"].as_array().into_iter().flatten().any(|f| f["index"].as_str() == Some(n.to_string().as_str()));
+        if !files.iter().all(there) {
+            return Err("It has no file of that number".into());
+        }
+        let (choice, waits) = {
             let mut b = self.programs.book();
-            let place = b.choice(id).ok_or("Pathweft has no such submission")?;
-            if place.is_some() {
-                return Err(BUSY.into());
+            if b.coming(&d) {
+                return Err("It is being added this moment; try again".into());
             }
-            *place = Some(choice);
+            (b.choice(gid, &d, files, None), b.waits(gid))
+        };
+        let choice = choice.and_start(start || waits);
+        if !choice.says.is_empty() {
+            return self.choose(choice).await;
         }
-        if self.programs.save().is_err() {
-            if let Some(place) = self.programs.book().choice(id) {
-                *place = None;
-            }
-            return Err("Pathweft could not write its files; nothing was changed".into());
+        // No submission has it: there is nothing to keep in step.
+        self.select(gid, &choice.list).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        if start {
+            self.go_on(gid).await?;
         }
-        self.settle_choice(id).await
+        self.rpc.save_session().await.map(|_| ()).map_err(|_| "The files are chosen, but the downloads service could not write that down; after a restart the earlier choice may be back".into())
     }
 
-    /// Carries out what is written down for this submission, if anything.
-    pub(super) async fn settle_choice(&self, id: &str) -> Result<(), String> {
-        let Some(c) = self.programs.book().choice(id).and_then(|c| c.clone()) else { return Ok(()) };
+    /// Writes the choice down and carries it out. After an error the submissions are as they were, or the note is there and a later round goes on.
+    pub(super) async fn choose(&self, choice: Choice) -> Result<(), String> {
+        let key = choice.key.clone();
+        {
+            let mut b = self.programs.book();
+            if b.choices.iter().any(|c| c.gid == choice.gid) {
+                return Err(BUSY.into());
+            }
+            b.choices.push(choice);
+        }
+        if self.programs.save().is_err() {
+            self.programs.book().choices.retain(|c| c.key != key);
+            return Err("Pathweft could not write its files; nothing was changed".into());
+        }
+        self.settle_choice(&key).await
+    }
+
+    fn chosen_now(&self, key: &str) -> Option<Choice> {
+        self.programs.book().choices.iter().find(|c| c.key == key).cloned()
+    }
+
+    async fn settle_choice(&self, key: &str) -> Result<(), String> {
+        let Some(c) = self.chosen_now(key) else { return Ok(()) };
         match self.select(&c.gid, &c.list).await {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
-                let dropped = self.programs.book().choice(id).is_some_and(|place| place.take_if(|now| now.gid == c.gid).is_some());
-                if !dropped {
+                let mut b = self.programs.book();
+                let before = b.choices.len();
+                b.choices.retain(|now| now.key != key || now.gid != c.gid);
+                if b.choices.len() == before {
                     return Err(LATER.into());
                 }
+                drop(b);
                 let _ = self.programs.save();
                 return Err(super::super::plain_error(&e));
             }
             Err(CallError::Uncertain(_)) => return Err(LATER.into()),
         }
-        let mut went = Ok(());
-        if matches!(c.then, Then::Take { start: true, .. }) && !c.went {
-            went = self.go_on(&c.gid).await;
-            if let Some(Some(now)) = self.programs.book().choice(id).filter(|_| went.is_ok()) {
-                now.went = true;
-            }
-        }
+        let went = self.let_go(key).await?;
         if self.rpc.save_session().await.is_err() {
             return Err(LATER.into());
         }
         {
             // Between two changes of an id, never during one.
             let _lists = self.store();
-            self.programs.book().settle(id);
+            self.programs.book().settle(key);
         }
         self.programs.save()?;
         went
@@ -123,9 +238,39 @@ impl Links {
 
     /// The choices that a cut or a lost answer left half way.
     pub(super) async fn settle_choices(&self) {
-        let open: Vec<String> = self.programs.book().submissions.iter().filter(|s| s.choice.is_some()).map(|s| s.id.clone()).collect();
-        for id in open {
-            let _ = self.settle_choice(&id).await;
+        let open: Vec<String> = self.programs.book().choices.iter().map(|c| c.key.clone()).collect();
+        for key in open {
+            let _ = self.settle_choice(&key).await;
+        }
+    }
+
+    /// Lets the download of a choice go, once, unless it was paused since. The outer error: that is not known, and a later round looks again.
+    async fn let_go(&self, key: &str) -> Result<Result<(), String>, String> {
+        let waits = |l: &Self| l.chosen_now(key).filter(|c| c.start && !c.went);
+        let Some(c) = waits(self) else { return Ok(Ok(())) };
+        let held = |d: &Value| d["status"] == "paused";
+        let mut said = Ok(());
+        // A pause can come while the engine is asked.
+        if held(&self.rpc.tell_status(&c.gid).await.map_err(|_| LATER)?) && waits(self).is_some() {
+            match self.rpc.call_checked("aria2.unpause", vec![json!(c.gid)]).await {
+                Ok(_) => {}
+                Err(CallError::Rejected(e)) => said = Err(super::super::plain_error(&e)),
+                // The answer was lost: held as before, it is told again. One that cannot be read may run, and a pause since then would be undone.
+                Err(CallError::Uncertain(_)) if self.rpc.tell_status(&c.gid).await.is_ok_and(|d| held(&d)) => return Err(LATER.into()),
+                Err(CallError::Uncertain(_)) => {}
+            }
+        }
+        if let Some(c) = self.programs.book().choices.iter_mut().find(|c| c.key == key) {
+            c.went = true;
+        }
+        Ok(said)
+    }
+
+    /// The owner paused everything: no choice that is still open starts its download.
+    pub(in crate::links) fn hold_choices(&self) {
+        let news = self.programs.book().hold(None);
+        if news {
+            let _ = self.programs.save();
         }
     }
 
@@ -172,6 +317,8 @@ mod tests {
         no_session: bool,
         /// The change is not taken and its answer is lost.
         deaf: bool,
+        /// The same of its start.
+        stuck: bool,
         said: Vec<String>,
     }
 
@@ -196,6 +343,7 @@ mod tests {
                     t.list = params[2]["select-file"].as_str().unwrap().into();
                     ok(json!("OK"))
                 }
+                "aria2.unpause" if t.stuck => json!({}),
                 "aria2.unpause" => {
                     t.held = false;
                     ok(json!("t"))
@@ -239,7 +387,89 @@ mod tests {
             assert_eq!((t.list.as_str(), t.held), ("1,3", false));
         }
         assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled), (3, State::Open)]);
-        assert!(l.programs.book().submissions[0].choice.is_none() && !std::fs::read_to_string(&l.programs.file).unwrap().contains("choice"));
+        assert!(l.programs.book().choices.is_empty() && !std::fs::read_to_string(&l.programs.file).unwrap().contains("choice"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn again(l: &Links) {
+        *l.programs.book() = serde_json::from_slice(&std::fs::read(&l.programs.file).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_choice_by_the_download_is_one_of_its_submission() {
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), ..Default::default() }));
+        let (l, dir) = links(&t, false).await;
+        l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap();
+        assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+        // Details, or a change of the list: what was left out comes back, also after a restart, and a file it never had is new.
+        l.choose_files("t", &[2, 3], false).await.unwrap();
+        again(&l);
+        assert_eq!((t.lock().unwrap().list.as_str(), states(&l)), ("2,3", vec![(1, State::Cancelled), (2, State::Open), (3, State::Open)]));
+        assert!(l.choose_files("t", &[4], false).await.is_err() && l.choose_files("t", &[], false).await.is_err());
+        // An older choice that is still open is carried out before a newer one, never after it.
+        t.lock().unwrap().deaf = true;
+        assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["errors"][0]["message"], LATER);
+        t.lock().unwrap().deaf = false;
+        l.choose_files("t", &[1, 2], false).await.unwrap();
+        l.finish_lists().await;
+        assert_eq!((t.lock().unwrap().list.as_str(), states(&l)), ("1,2", vec![(1, State::Open), (2, State::Open), (3, State::Cancelled)]));
+        // Under another id the files that were left out are still its own.
+        l.programs.book().follow("t", "u");
+        assert!(l.programs.book().submissions[0].items.iter().all(|i| i.id == "u"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn every_submission_that_has_the_download_follows_and_no_other() {
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), ..Default::default() }));
+        let (l, dir) = links(&t, false).await;
+        {
+            let mut b = l.programs.book();
+            let first = b.submissions[0].clone();
+            b.submissions.push(Submission { id: "sub-y".into(), key: "l".into(), items: vec![first.items[1].clone()], ..first.clone() });
+            let gone = Item { state: State::Cancelled, error: String::new(), ..first.items[0].clone() };
+            b.submissions.push(Submission { id: "sub-z".into(), key: "m".into(), items: vec![gone], ..first });
+        }
+        l.choose_files("t", &[1, 3], false).await.unwrap();
+        let of = |n: usize| l.programs.book().submissions[n].items.iter().map(|i| (i.file, i.state)).collect::<Vec<_>>();
+        // Nobody asked for the third in a submission; the last one had let go of all of it.
+        assert_eq!((of(0), of(1), of(2)), (vec![(1, State::Open), (2, State::Cancelled)], vec![(2, State::Cancelled)], vec![(1, State::Cancelled)]));
+        l.choose_files("t", &[2], false).await.unwrap();
+        assert_eq!((of(0), of(1), of(2)), (vec![(1, State::Cancelled), (2, State::Open)], vec![(2, State::Open)], vec![(1, State::Cancelled)]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_pause_after_a_choice_wins_over_its_start() {
+        for all in [false, true] {
+            let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), held: true, deaf: true, ..Default::default() }));
+            let (l, dir) = links(&t, true).await;
+            assert_eq!(l.program_take("sub-x", &[("s".into(), vec![1])]).await.unwrap()["errors"][0]["message"], LATER);
+            if all {
+                l.hold_choices();
+            } else {
+                assert_eq!(l.program_change("sub-x", "pause", &[]).await.unwrap()["errors"], json!([]));
+            }
+            t.lock().unwrap().deaf = false;
+            again(&l);
+            l.finish_lists().await;
+            assert!(matches!(&*t.lock().unwrap(), Torrent { list, held: true, .. } if list == "1"));
+            assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled)]);
+            assert_eq!(l.program_change("sub-x", "resume", &[1]).await.unwrap()["errors"], json!([]));
+            assert!(!t.lock().unwrap().held);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_that_was_not_taken_is_told_again() {
+        let t = Arc::new(Mutex::new(Torrent { list: "1,2".into(), held: true, stuck: true, ..Default::default() }));
+        let (l, dir) = links(&t, true).await;
+        // Details did not know that the submission waits for this; the service does.
+        assert_eq!(l.choose_files("t", &[1], false).await.unwrap_err(), LATER);
+        t.lock().unwrap().stuck = false;
+        l.finish_lists().await;
+        assert!(!t.lock().unwrap().held && l.programs.book().choices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -89,9 +89,6 @@ struct Submission {
     /// The links that were taken, of a full submission.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parts: Vec<lists::Part>,
-    /// Files that were chosen, until the engine has the choice in its session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    choice: Option<choices::Choice>,
 }
 
 fn none(n: &usize) -> bool {
@@ -112,6 +109,9 @@ impl Submission {
 struct Book {
     #[serde(default)]
     submissions: Vec<Submission>,
+    /// Files that were chosen, until the engine has the choice in its session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<choices::Choice>,
     /// The submission being added this moment, and the ids that changed meanwhile.
     #[serde(skip)]
     adding: Option<String>,
@@ -199,7 +199,7 @@ impl Book {
             i.error.clear();
             i.missing = None;
         }
-        self.submissions.iter_mut().filter_map(|s| s.choice.as_mut()).for_each(|c| c.follow(old, new));
+        self.follow_choices(old, new);
         self.keep_owner(new);
         if self.adding.is_some() {
             self.moves.push((old.to_string(), new.to_string()));
@@ -221,7 +221,7 @@ impl Book {
             let Some(at) = self.submissions.iter().position(|s| s.items.iter().all(|i| i.state != State::Open)) else { break };
             self.submissions.remove(at);
         }
-        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts, choice: None });
+        self.submissions.push(Submission { id: id.clone(), program: o.program, name: o.name, key: o.key, fingerprint: o.fingerprint, folder: o.folder, created: now(), items, parts });
         self.adding = Some(id.clone());
         self.moves.clear();
         id
@@ -645,7 +645,7 @@ impl Links {
     pub async fn program_change(&self, id: &str, action: &str, files: &[usize]) -> Result<Value, String> {
         // While a submission is let go, nothing it was told is overtaken by that.
         let _one = self.programs.one.lock().await;
-        let _ = self.settle_choice(id).await;
+        self.settle_choices().await;
         let (lives, _) = self.look_at(Some(id), true).await?;
         let of = self.programs.book().submissions.iter().find(|s| s.id == id).cloned();
         let items: Vec<Item> = of.as_ref().map(|s| s.items.clone()).unwrap_or_default();

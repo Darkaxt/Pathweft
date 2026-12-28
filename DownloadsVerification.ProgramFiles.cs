@@ -101,6 +101,27 @@ internal static partial class DownloadsVerification
             bool still = gid != null && (await client.GetFilesAsync(gid)).Where(f => f.Selected).Select(f => f.Index).SequenceEqual([2]);
             check(still, "PROG-15 the choice holds after a restart");
 
+            // --- #636: the same files chosen by the download, in a change of the list and in Details: the submission says what is fetched ---
+            async Task<string> Fetched() => string.Join(",", (await client.GetFilesAsync(gid)).Where(f => f.Selected).Select(f => f.Index));
+            async Task<string> Open() => string.Join(",", Files((await Status(Id(first.Say))).Say).Where(f => (string)f["state"] != "cancelled").Select(f => (int)f["file"]).Order());
+            var by = await Ask(new { protocol = 1, request = "change", full = true, program = Who(), downloads = new[] { gid }, files = new[] { 1, 3 } });
+            string listed = $"{await Fetched()} {await Open()}";
+            await client.StopAsync(); await client.StartAsync();
+            string kept = $"{await Fetched()} {await Open()}";
+            var panel = new PerformancePanel { DownloadsClientInstance = client };
+            panel.BuildDownloadsForVerification();
+            await panel.RefreshDownloadsAsync();
+            panel.DownloadsListForVerification.SelectedItem = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == gid);
+            panel.OpenDetailsForVerification();
+            panel.SelectDetailsTabForVerification(1);
+            await panel.RefreshDownloadDetailsAsync();
+            foreach (var f in panel.DetailsFilesForVerification) f.Selected = f.Index is 1 or 2;
+            await panel.ApplyDetailsFilesAsync();
+            string details = $"{await Fetched()} {await Open()}";
+            panel.CloseDetailsForVerification();
+            check(by.Exit == 0 && listed == "1,3 1,3" && kept == listed && details == "1,2 1,2",
+                $"PROG-15, PROG-19 files chosen by the download's id and in Details are those the submission has open, also after a restart: {listed}; {kept}; {details} {panel.DownloadsMessageForVerification} {by.Say.ToJsonString()}");
+
             // --- the file itself ---
             asked = reviews;
             var direct = await Ask(Whole("t-2", second));

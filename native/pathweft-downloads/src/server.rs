@@ -321,8 +321,18 @@ impl Api {
                 Ok(self.links.unresolved(gids).await)
             }
             "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
+            "pathweft.chooseFiles" => {
+                self.links.choose_files(&text("id").ok_or("Missing id")?, &numbers(&p["files"]), flag("start")).await?;
+                Ok(json!({}))
+            }
             "pathweft.jobPause" if flag("block") => Ok(json!({ "changed": self.links.stop_for_name(&text("id").unwrap_or_default())? })),
-            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused"))? })),
+            "pathweft.jobPause" => {
+                let changed = self.links.pause(text("id").as_deref(), flag("paused"))?;
+                if p["id"].is_null() && flag("paused") {
+                    self.links.hold_choices();
+                }
+                Ok(json!({ "changed": changed }))
+            }
             "pathweft.jobOptions" => self.links.job_options(&text("id").unwrap_or_default(), p["options"].as_object()),
             "pathweft.forceStart" => {
                 let gid = text("gid").ok_or("Missing gid")?;

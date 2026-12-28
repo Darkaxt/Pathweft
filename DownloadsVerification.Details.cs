@@ -142,14 +142,14 @@ internal static partial class DownloadsVerification
             tFilesBefore = await client.GetFilesAsync(tGid);
             return tFilesBefore.Length == 3 && tFilesBefore[0].Selected && tFilesBefore[1].Selected && !tFilesBefore[2].Selected;
         }, TimeSpan.FromSeconds(8));
-        bool thirdApplied = twoSelected && await client.ChangeOptionWithRestartAsync(tGid, new Dictionary<string, string> { ["select-file"] = "1,2,3" }, needsRestart: true);
-        bool allThreeSelected = thirdApplied && await WaitUntilAsync(async () =>
+        if (twoSelected) await client.ChooseFilesAsync(tGid, [1, 2, 3], false);
+        bool allThreeSelected = twoSelected && await WaitUntilAsync(async () =>
         {
             var f = await client.GetFilesAsync(tGid);
             return f.Length == 3 && f.All(x => x.Selected);
         }, TimeSpan.FromSeconds(8));
         check(twoSelected && allThreeSelected,
-            "DL-24 two of three torrent files chosen at add, third chosen later via select-file");
+            "DL-24 two of three torrent files chosen at add, third chosen later");
 
         // --- DL-26: limit and piece order changed while torrent is running ---
         bool optChanged = tGid != null && await client.ChangeOptionWithRestartAsync(tGid, new Dictionary<string, string>
