@@ -1,6 +1,9 @@
-// GAME-04 (docs/GAMES.md): Nintendo Switch packages (.nsp, .nsz, .xci, .xcz).
-// Written from the public PFS0 / HFS0 / XCI header specifications.
-using System.Text;
+// GAME-04, GAME-09b to GAME-09f (docs/GAMES.md, docs/GAMES-PICTURES.md): Nintendo Switch packages (.nsp, .nsz, .xci, .xcz).
+// Written from the public PFS0 / HFS0 / XCI / NCA / NACP / Ticket specifications.
+using System.Globalization;
+using System.IO;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace FileExplorer.Games;
 
@@ -9,6 +12,11 @@ internal sealed class SwitchFormat : IGameFormat
     static readonly byte[] Pfs0Magic = "PFS0"u8.ToArray();
     static readonly byte[] Hfs0Magic = "HFS0"u8.ToArray();
     static readonly byte[] HeadMagic = "HEAD"u8.ToArray();
+    const int MaxXmlBytes = 64 * 1024;
+    const int MaxNcasToScan = 64;
+
+    /// Set by the manager when the user chooses a Switch key file; null by default.
+    internal static Func<SwitchKeys> Keys;
 
     public string[] Extensions { get; } = [".nsp", ".nsz", ".xci", ".xcz"];
 
@@ -19,21 +27,9 @@ internal sealed class SwitchFormat : IGameFormat
         if (head is null) return null;
 
         if (head.AsSpan(0, 4).SequenceEqual(Pfs0Magic))
-            return ReadPfs0(file);
+            return ReadPackage(file, SwitchContent.ReadFsEntries(file, 0, Pfs0Magic, 24), null);
 
         return ReadXci(file);
-    }
-
-    static GameInfo ReadPfs0(GameBytes file)
-    {
-        List<string> names = ReadFsNames(file, 0, Pfs0Magic, 24);
-        if (names is null) return null;
-
-        ExtractIds(names, out string titleId, out string keyGen);
-        return new GameInfo("Nintendo Switch") { Encrypted = true }
-            .With("Title ID", titleId)
-            .With("Key generation", keyGen)
-            .With("Files", names.Count.ToString());
     }
 
     static GameInfo ReadXci(GameBytes file)
@@ -60,99 +56,207 @@ internal sealed class SwitchFormat : IGameFormat
         };
 
         long hfs0Off = (long)GameText.U64(h, 0x30);
-        List<string> names = null;
+        List<SwitchFsEntry> entries = null;
         if (hfs0Off > 0 && keyArea + hfs0Off + 16 <= file.Length)
         {
-            names = ReadXciSecureNames(file, keyArea + hfs0Off)
-                ?? ReadFsNames(file, keyArea + hfs0Off, Hfs0Magic, 64);
+            entries = ReadXciSecureEntries(file, keyArea + hfs0Off)
+                ?? SwitchContent.ReadFsEntries(file, keyArea + hfs0Off, Hfs0Magic, 64);
         }
 
-        string titleId = null, keyGen = null;
-        if (names is not null) ExtractIds(names, out titleId, out keyGen);
-
-        var info = new GameInfo("Nintendo Switch") { Encrypted = true }
-            .With("Title ID", titleId)
-            .With("Key generation", keyGen);
-        if (names is not null) info.With("Files", names.Count.ToString());
-        info.With("Cartridge size", cartSize);
-        return info;
+        return ReadPackage(file, entries, cartSize);
     }
 
-    static List<string> ReadXciSecureNames(GameBytes file, long rootOff)
+    static List<SwitchFsEntry> ReadXciSecureEntries(GameBytes file, long rootOff)
     {
-        byte[] hdr = file.Take(rootOff, 16);
-        if (hdr is null || !hdr.AsSpan(0, 4).SequenceEqual(Hfs0Magic)) return null;
-        uint count = GameText.U32(hdr, 4);
-        uint strSize = GameText.U32(hdr, 8);
-        if (count == 0 || count > 64 || strSize > (1 << 20)) return null;
-
-        long tableBytes = count * 64L;
-        byte[] tbl = file.Take(rootOff + 16, (int)tableBytes);
-        byte[] strs = file.Take(rootOff + 16 + tableBytes, (int)strSize);
-        if (tbl is null || strs is null) return null;
-
-        long dataBase = rootOff + 16 + tableBytes + strSize;
-        for (int i = 0; i < count; i++)
+        var root = SwitchContent.ReadFsEntries(file, rootOff, Hfs0Magic, 64);
+        if (root is null) return null;
+        foreach (var part in root)
         {
-            uint nameOff = GameText.U32(tbl, i * 64 + 16);
-            string partName = ReadNullString(strs, (int)nameOff);
-            if (partName is not null && partName.Equals("secure", StringComparison.OrdinalIgnoreCase))
-            {
-                long partOff = (long)GameText.U64(tbl, i * 64);
-                return ReadFsNames(file, dataBase + partOff, Hfs0Magic, 64);
-            }
+            if (part.Name.Equals("secure", StringComparison.OrdinalIgnoreCase))
+                return SwitchContent.ReadFsEntries(file, part.Offset, Hfs0Magic, 64);
         }
         return null;
     }
 
-    static List<string> ReadFsNames(GameBytes file, long offset, byte[] magic, int entrySize)
+    static GameInfo ReadPackage(GameBytes file, List<SwitchFsEntry> entries, string cartSize)
     {
-        byte[] hdr = file.Take(offset, 16);
-        if (hdr is null || !hdr.AsSpan(0, 4).SequenceEqual(magic)) return null;
-        uint count = GameText.U32(hdr, 4);
-        uint strSize = GameText.U32(hdr, 8);
-        if (count > 4096 || strSize > (2 << 20)) return null;
+        if (entries is null && cartSize is null) return null;
 
-        long tableBytes = count * (long)entrySize;
-        if (offset + 16 + tableBytes + strSize > file.Length) return null;
-        byte[] tbl = file.Take(offset + 16, (int)tableBytes);
-        byte[] strs = file.Take(offset + 16 + tableBytes, (int)strSize);
-        if (tbl is null || strs is null) return null;
+        SwitchKeys keys = Keys?.Invoke();
+        if (keys is null)
+            return ReadWithoutKeys(file, entries, cartSize);
 
-        var names = new List<string>((int)count);
-        for (int i = 0; i < count; i++)
+        return ReadWithKeys(file, entries, cartSize, keys);
+    }
+
+    static GameInfo ReadWithoutKeys(GameBytes file, List<SwitchFsEntry> entries, string cartSize)
+    {
+        string titleId = null, keyGen = null, versionNum = null;
+        if (entries is not null)
         {
-            uint nameOff = GameText.U32(tbl, i * entrySize + 16);
-            string s = ReadNullString(strs, (int)nameOff);
-            if (s is not null) names.Add(s);
+            ReadCnmtXml(file, entries, out titleId, out versionNum);
+            ExtractIds(entries, out string tikTitleId, out keyGen);
+            titleId ??= tikTitleId;
         }
-        return names;
+
+        var info = new GameInfo("Nintendo Switch") { Encrypted = true }
+            .With("Title ID", titleId)
+            .With("Version number", versionNum)
+            .With("Key generation", keyGen);
+        if (entries is not null) info.With("Files", entries.Count.ToString());
+        info.With("Cartridge size", cartSize);
+        return info;
     }
 
-    static string ReadNullString(byte[] buf, int off)
+    static GameInfo ReadWithKeys(GameBytes file, List<SwitchFsEntry> entries, string cartSize, SwitchKeys keys)
     {
-        if (off < 0 || off >= buf.Length) return null;
-        int end = Array.IndexOf(buf, (byte)0, off);
-        if (end < 0) end = buf.Length;
-        return end > off ? Encoding.UTF8.GetString(buf, off, end - off) : null;
+        string fallbackTitleId = null, fallbackKeyGen = null, fallbackVer = null;
+        var tickets = new List<SwitchTicket>();
+        if (entries is not null)
+        {
+            ReadCnmtXml(file, entries, out fallbackTitleId, out fallbackVer);
+            ExtractIds(entries, out string tikId, out fallbackKeyGen);
+            fallbackTitleId ??= tikId;
+
+            foreach (var e in entries)
+            {
+                if (e.Name.EndsWith(".tik", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (SwitchContent.ReadTicket(file, e) is { } t) tickets.Add(t);
+                }
+            }
+        }
+
+        string titleKeyText = tickets.Count > 0
+            ? Convert.ToHexString(tickets[0].EncryptedTitleKey)
+            : "No ticket";
+
+        if (keys.HeaderKey is null)
+        {
+            var noHdr = new GameInfo("Nintendo Switch") { Encrypted = true }
+                .With("Title ID", fallbackTitleId)
+                .With("Version number", fallbackVer)
+                .With("Key generation", fallbackKeyGen)
+                .With("Title key (encrypted)", titleKeyText)
+                .With("Keys", "Missing header_key");
+            if (entries is not null) noHdr.With("Files", entries.Count.ToString());
+            noHdr.With("Cartridge size", cartSize);
+            return noHdr;
+        }
+
+        SwitchMeta meta = null;
+        SwitchControl control = null;
+        string sdkVersion = null, keyGen = null, missingKey = null;
+        bool wrongHeaderKey = false, sawNca = false;
+
+        if (entries is not null)
+        {
+            int scanned = 0;
+            foreach (var e in entries)
+            {
+                if (!e.Name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase)) continue;
+                if (++scanned > MaxNcasToScan) break;
+                sawNca = true;
+
+                var ncaBytes = file.Part(e.Offset, e.Size);
+                var hdr = GameBytes.Optional(() => SwitchContent.ReadNcaHeader(ncaBytes, keys, out wrongHeaderKey));
+                if (wrongHeaderKey) break;
+                if (hdr is null) continue;
+
+                keyGen ??= hdr.KeyGenerationRaw.ToString(CultureInfo.InvariantCulture);
+                if (hdr.ContentType is 0 or 2 && sdkVersion is null)
+                    sdkVersion = hdr.SdkVersion;
+
+                if (hdr.ContentType == 1 && meta is null)
+                {
+                    byte[] secKey = SwitchContent.ResolveSectionKey(hdr, keys, tickets, out string miss);
+                    if (miss is not null) missingKey ??= miss;
+                    else if (secKey is not null) meta = GameBytes.Optional(() => SwitchContent.ReadMeta(ncaBytes, hdr, secKey));
+                }
+                else if (hdr.ContentType == 2 && control is null)
+                {
+                    byte[] secKey = SwitchContent.ResolveSectionKey(hdr, keys, tickets, out string miss);
+                    if (miss is not null) missingKey ??= miss;
+                    else if (secKey is not null) control = GameBytes.Optional(() => SwitchContent.ReadControl(ncaBytes, hdr, secKey));
+                }
+
+                if (meta is not null && control is not null && sdkVersion is not null) break;
+            }
+        }
+
+        string keysRow = wrongHeaderKey ? "The key file does not fit"
+            : missingKey is not null ? $"Missing {missingKey}"
+            : null;
+        bool encrypted = keysRow is not null || (sawNca && meta is null && control is null);
+
+        string titleId = meta?.TitleId ?? fallbackTitleId;
+        string versionNum = meta is not null ? $"v{meta.Version}" : fallbackVer;
+
+        var info = new GameInfo("Nintendo Switch", control?.Title) { Icon = control?.Icon, Encrypted = encrypted }
+            .With("Publisher", control?.Publisher)
+            .With("Title ID", titleId)
+            .With("Type", meta?.Type)
+            .With("Belongs to", meta?.BelongsTo)
+            .With("Version", control?.Version)
+            .With("Version number", versionNum)
+            .With("SDK", sdkVersion)
+            .With("Key generation", keyGen ?? fallbackKeyGen)
+            .With("Languages", control?.Languages)
+            .With("Title key (encrypted)", titleKeyText)
+            .With("Keys", keysRow);
+        if (entries is not null) info.With("Files", entries.Count.ToString());
+        info.With("Cartridge size", cartSize);
+        return info;
     }
 
-    static void ExtractIds(List<string> names, out string titleId, out string keyGen)
+    static void ReadCnmtXml(GameBytes file, List<SwitchFsEntry> entries, out string titleId, out string versionNum)
+    {
+        titleId = null;
+        versionNum = null;
+        foreach (var e in entries)
+        {
+            if (!e.Name.EndsWith(".cnmt.xml", StringComparison.OrdinalIgnoreCase)) continue;
+            if (e.Size <= 0 || e.Size > MaxXmlBytes) continue;
+            byte[] bytes = file.Take(e.Offset, (int)e.Size);
+            if (bytes is null) continue;
+            try
+            {
+                using var ms = new MemoryStream(bytes, false);
+                using var reader = XmlReader.Create(ms, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+                var root = XDocument.Load(reader).Root;
+                string id = root?.Element("Id")?.Value?.Trim();
+                if (!string.IsNullOrEmpty(id))
+                {
+                    if (id.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) id = id[2..];
+                    if (id.Length == 16 && IsHex(id)) titleId = id.ToUpperInvariant();
+                }
+                string ver = root?.Element("Version")?.Value?.Trim();
+                if (uint.TryParse(ver, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint v))
+                    versionNum = $"v{v}";
+                if (titleId is not null || versionNum is not null) return;
+            }
+            catch (XmlException) { }
+        }
+    }
+
+    static void ExtractIds(List<SwitchFsEntry> entries, out string titleId, out string keyGen)
     {
         titleId = null;
         keyGen = null;
-        foreach (string n in names)
+        foreach (var e in entries)
         {
+            string n = e.Name;
             if (n.EndsWith(".tik", StringComparison.OrdinalIgnoreCase) && n.Length >= 36 && IsHex(n.AsSpan(0, 32)))
             {
                 titleId = n[..16].ToUpperInvariant();
-                if (int.TryParse(n.AsSpan(30, 2), System.Globalization.NumberStyles.HexNumber, null, out int kg) && kg > 0)
-                    keyGen = kg.ToString();
+                if (int.TryParse(n.AsSpan(30, 2), NumberStyles.HexNumber, null, out int kg) && kg > 0)
+                    keyGen = kg.ToString(CultureInfo.InvariantCulture);
                 return;
             }
         }
-        foreach (string n in names)
+        foreach (var e in entries)
         {
+            string n = e.Name;
             // Like the ticket it is named after the rights ID; a .cnmt.nca is named after its content.
             if (n.EndsWith(".cert", StringComparison.OrdinalIgnoreCase) && n.Length >= 37 && IsHex(n.AsSpan(0, 32)))
             {
