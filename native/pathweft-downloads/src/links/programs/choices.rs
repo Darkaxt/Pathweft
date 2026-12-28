@@ -234,7 +234,10 @@ mod tests {
         }
         *l.programs.book() = serde_json::from_slice(&std::fs::read(&l.programs.file).unwrap()).unwrap();
         l.finish_lists().await;
-        assert_eq!((t.lock().unwrap().list.as_str(), t.lock().unwrap().held), ("1,3", false));
+        {
+            let t = t.lock().unwrap();
+            assert_eq!((t.list.as_str(), t.held), ("1,3", false));
+        }
         assert_eq!(states(&l), [(1, State::Open), (2, State::Cancelled), (3, State::Open)]);
         assert!(l.programs.book().submissions[0].choice.is_none() && !std::fs::read_to_string(&l.programs.file).unwrap().contains("choice"));
         let _ = std::fs::remove_dir_all(&dir);
