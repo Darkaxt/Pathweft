@@ -1,4 +1,4 @@
-// GAME-04, GAME-07 (docs/GAMES.md): PlayStation, PS2, and PSP disc reader (.iso, .bin, .img, .cso, .zso, .jso, .dax).
+// GAME-04, GAME-07, GAME-11 (docs/GAMES.md, docs/GAMES-PICTURES.md): PlayStation, PS2, and PSP disc reader (.iso, .bin, .img, .cso, .zso, .jso, .dax).
 // Ported from rom-properties v2.9 (Console/PlayStationDisc.cpp, Handheld/PSP.cpp).
 using System.Text;
 
@@ -7,6 +7,8 @@ namespace FileExplorer.Games;
 internal sealed class PlayStationFormat : IGameFormat
 {
     static readonly byte[] PngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const int MaxIconBytes = 1 << 20;
+    const int MaxBannerBytes = 9 << 20;
 
     public string[] Extensions { get; } = [".iso", ".bin", ".img", ".cso", ".zso", ".jso", ".dax"];
 
@@ -18,10 +20,15 @@ internal sealed class PlayStationFormat : IGameFormat
         IsoFiles iso = IsoFiles.TryOpen(disc);
         if (iso is null) return null;
 
-        // Check PSP first (/PSP_GAME/PARAM.SFO).
+        // Check PSP game first (/PSP_GAME/PARAM.SFO).
         GameBytes sfoFile = iso.Open("PSP_GAME/PARAM.SFO");
         if (sfoFile is not null)
-            return ReadPsp(iso, sfoFile);
+            return ReadPsp(iso, sfoFile, isFilm: false);
+
+        // Check PSP UMD Video (/UMD_VIDEO/PARAM.SFO).
+        GameBytes filmSfo = iso.Open("UMD_VIDEO/PARAM.SFO");
+        if (filmSfo is not null)
+            return ReadPsp(iso, filmSfo, isFilm: true);
 
         // Check PS1 / PS2 (SYSTEM.CNF).
         GameBytes cnfFile = iso.Open("SYSTEM.CNF");
@@ -31,7 +38,7 @@ internal sealed class PlayStationFormat : IGameFormat
         return null;
     }
 
-    static GameInfo ReadPsp(IsoFiles iso, GameBytes sfoFile)
+    static GameInfo ReadPsp(IsoFiles iso, GameBytes sfoFile, bool isFilm)
     {
         if (sfoFile.Length < 20 || sfoFile.Length > 256 * 1024) return null;
         byte[] sfoBytes = sfoFile.Take(0, (int)sfoFile.Length);
@@ -49,21 +56,36 @@ internal sealed class PlayStationFormat : IGameFormat
         string productCode = FormatSerial(discId);
         string region = RegionFromSerial(productCode);
 
-        GamePicture icon = null;
-        GameBytes iconFile = iso.Open("PSP_GAME/ICON0.PNG");
-        if (iconFile is not null && iconFile.Length >= 8 && iconFile.Length <= 1024 * 1024)
-        {
-            byte[] png = iconFile.Take(0, (int)iconFile.Length);
-            if (png is not null && png.AsSpan(0, 8).SequenceEqual(PngMagic))
-                icon = new GamePicture(0, 0, png);
-        }
+        string folder = isFilm ? "UMD_VIDEO" : "PSP_GAME";
+        GamePicture icon = GameBytes.Optional(() => ReadPng(iso, $"{folder}/ICON0.PNG", MaxIconBytes));
+        GamePicture banner = GameBytes.Optional(() => ReadPng(iso, $"{folder}/PIC0.PNG", MaxBannerBytes))
+            ?? (isFilm ? null : GameBytes.Optional(() => ReadPng(iso, "PSP_GAME/PIC1.PNG", MaxBannerBytes)));
 
-        var info = new GameInfo("PlayStation Portable", title ?? iso.VolumeId) { Icon = icon };
+        var info = new GameInfo("PlayStation Portable", title ?? iso.VolumeId) { Icon = icon, Banner = banner };
+        if (isFilm) info.With("Type", "Film");
         info.With("Product code", productCode)
             .With("Region", region)
             .With("Version", version)
             .With("Firmware", firmware);
         return info;
+    }
+
+    static GamePicture ReadPng(IsoFiles iso, string path, int maxBytes)
+    {
+        GameBytes file = iso.Open(path);
+        if (file is null || file.Length < 8 || file.Length > maxBytes) return null;
+        int len = (int)file.Length;
+        byte[] png;
+        if (len <= GameBytes.MostAtOnce)
+        {
+            png = file.Take(0, len);
+        }
+        else
+        {
+            png = new byte[len];
+            if (file.Read(0, png) != len) return null;
+        }
+        return png is not null && png.AsSpan(0, 8).SequenceEqual(PngMagic) ? new GamePicture(0, 0, png) : null;
     }
 
     static GameInfo ReadPs1OrPs2(IsoFiles iso, GameBytes cnfFile)

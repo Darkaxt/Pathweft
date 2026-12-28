@@ -1,4 +1,4 @@
-// GAME-04 (docs/GAMES.md): DiscJuggler (.cdi) last data track locator.
+// GAME-04, GAME-14 (docs/GAMES.md, docs/GAMES-PICTURES.md): DiscJuggler (.cdi) last data track locator.
 // Ported from rom-properties v2.9: src/libromdata/disc/CdiReader.cpp.
 namespace FileExplorer.Games;
 
@@ -30,7 +30,7 @@ internal static class CdiReader
         if (sessions == 0 || sessions > 64) return null;
 
         long trackOff = 0;
-        long bestOff = -1, bestLen = 0;
+        long bestOff = -1, bestLen = 0, bestFirstSector = -1;
         int bestSectorSize = 2048;
 
         for (int s = 0; s < sessions; s++)
@@ -42,7 +42,7 @@ internal static class CdiReader
 
             for (int t = 0; t < tracks; t++)
             {
-                if (!ParseTrack(meta, ref pos, version, ref trackOff, ref bestOff, ref bestLen, ref bestSectorSize))
+                if (!ParseTrack(meta, ref pos, version, ref trackOff, ref bestOff, ref bestLen, ref bestSectorSize, ref bestFirstSector))
                     return null;
             }
 
@@ -53,11 +53,13 @@ internal static class CdiReader
 
         if (bestOff < 0 || bestLen <= 0 || bestOff >= file.Length) return null;
         GameBytes slice = file.Part(bestOff, bestLen);
-        return bestSectorSize == 2048 ? slice : Cdrom2352Reader.Of(slice, bestSectorSize);
+        GameBytes result = bestSectorSize == 2048 ? slice : Cdrom2352Reader.Of(slice, bestSectorSize);
+        if (result is not null) result.FirstSector = bestFirstSector;
+        return result;
     }
 
     static bool ParseTrack(byte[] meta, ref int pos, uint version, ref long trackOff,
-        ref long bestOff, ref long bestLen, ref int bestSectorSize)
+        ref long bestOff, ref long bestLen, ref int bestSectorSize, ref long bestFirstSector)
     {
         if (pos + 24 > meta.Length) return false;
         pos += 4;
@@ -85,6 +87,7 @@ internal static class CdiReader
         uint cdTextCount = GameText.U32(meta, pos);
         if (cdTextCount != 0) return false;
         uint mode = GameText.U32(meta, pos + 6);
+        uint startLba = GameText.U32(meta, pos + 22);
         uint totalLen = GameText.U32(meta, pos + 26);
         uint readMode = GameText.U32(meta, pos + 46);
         pos += 50;
@@ -109,6 +112,7 @@ internal static class CdiReader
             bestOff = dataStart;
             bestLen = Math.Max(0, byteLen - (long)pregap * secSize);
             bestSectorSize = secSize;
+            bestFirstSector = (long)startLba + pregap;
         }
         trackOff += byteLen;
         return pos <= meta.Length;

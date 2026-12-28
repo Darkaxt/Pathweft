@@ -1,10 +1,12 @@
-// GAME-04 (docs/GAMES.md): Sega Dreamcast (.gdi, .cue, .cdi, .bin, .iso).
+// GAME-04, GAME-14 (docs/GAMES.md, docs/GAMES-PICTURES.md): Sega Dreamcast (.gdi, .cue, .cdi, .bin, .iso).
 // Ported from rom-properties v2.9: src/libromdata/Console/Dreamcast.cpp, dc_structs.h.
 namespace FileExplorer.Games;
 
 internal sealed class DreamcastFormat : IGameFormat
 {
     static readonly byte[] HwId = "SEGA SEGAKATANA "u8.ToArray();
+    const int MaxPvrBytes = 4 << 20;
+    const long HighDensityStart = 45000;
 
     public string[] Extensions { get; } = [".gdi", ".cue", ".cdi", ".bin", ".iso"];
 
@@ -28,7 +30,9 @@ internal sealed class DreamcastFormat : IGameFormat
         string discNum = ParseDiscNumber(GameText.Ascii(h.AsSpan(0x20, 16)));
         string peripherals = ParsePeripherals(GameText.Ascii(h.AsSpan(0x38, 8)));
 
-        var info = new GameInfo("Sega Dreamcast", title)
+        GamePicture banner = GameBytes.Optional(() => ReadBanner(file, data));
+
+        var info = new GameInfo("Sega Dreamcast", title) { Banner = banner }
             .With("Product code", product)
             .With("Version", version)
             .With("Release date", release)
@@ -38,6 +42,67 @@ internal sealed class DreamcastFormat : IGameFormat
 
         if (peripherals is { Length: <= 48 }) info.With("Peripherals", peripherals);
         return info;
+    }
+
+    static GamePicture ReadBanner(GameBytes file, GameBytes data)
+    {
+        long firstSector = file.FirstSector >= 0 ? file.FirstSector : data.FirstSector;
+        IsoFiles iso;
+        if (firstSector >= 0)
+        {
+            iso = IsoFiles.TryOpen(data, firstSector);
+        }
+        else
+        {
+            iso = IsoFiles.TryOpen(data, 0);
+            if (iso is not null && iso.RootNamesItself()) firstSector = 0;
+            else
+            {
+                iso = IsoFiles.TryOpen(data, HighDensityStart);
+                if (iso is not null && iso.RootNamesItself()) firstSector = HighDensityStart;
+                else return null;
+            }
+        }
+        if (iso is null) return null;
+
+        GameBytes cachedTrack = null;
+        long cachedFirst = -1;
+        (GameBytes Track, long FirstSector) OpenTrackAt(long sector)
+        {
+            if (cachedTrack is not null && sector >= cachedFirst && (sector - cachedFirst) * iso.BlockSize < cachedTrack.Length)
+                return (cachedTrack, cachedFirst);
+            GameBytes raw = file.TrackAt?.Invoke(sector);
+            if (raw is null || raw.FirstSector < 0) return (null, -1);
+            cachedTrack = DiscImages.Open(raw);
+            cachedFirst = raw.FirstSector;
+            return (cachedTrack, cachedFirst);
+        }
+
+        if (!iso.TryLocate("0GDTEX.PVR", OpenTrackAt, out uint lba, out uint size)) return null;
+        if (size == 0 || size > MaxPvrBytes) return null;
+
+        byte[] pvrBytes = null;
+        long rel = (long)lba - firstSector;
+        if (rel >= 0 && rel <= long.MaxValue / iso.BlockSize)
+        {
+            long off = rel * iso.BlockSize;
+            if (off <= data.Length - size) pvrBytes = data.Take(off, (int)size);
+        }
+        if (pvrBytes is null)
+        {
+            var (other, otherFirst) = OpenTrackAt(lba);
+            if (other is not null && otherFirst >= 0)
+            {
+                long otherRel = (long)lba - otherFirst;
+                if (otherRel >= 0 && otherRel <= long.MaxValue / iso.BlockSize)
+                {
+                    long otherOff = otherRel * iso.BlockSize;
+                    if (otherOff <= other.Length - size) pvrBytes = other.Take(otherOff, (int)size);
+                }
+            }
+        }
+
+        return pvrBytes is not null ? PvrPicture.Decode(pvrBytes) : null;
     }
 
     static string FormatDate(string s) =>
