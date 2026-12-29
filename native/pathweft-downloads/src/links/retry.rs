@@ -256,7 +256,7 @@ impl Links {
     }
 
     /// Nothing is awaited before the row is in the list of the waiting ones. False when it could not be written down.
-    async fn wait_again(self: &Arc<Self>, d: &Value, options: Map<String, Value>) -> bool {
+    pub(super) async fn wait_again(self: &Arc<Self>, d: &Value, options: Map<String, Value>) -> bool {
         let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
         let Some((source, account_user)) = self.store().downloads.get(gid).map(|h| (h.source.clone(), h.account_user.clone())) else { return false };
         let (Some((why, answered, pause)), Some((dir, name))) = (passing_at(d, &source), folder_and_name(d)) else { return false };

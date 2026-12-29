@@ -180,36 +180,42 @@ impl Account {
 
     /// The address of a file, with the account's traffic where it has any, and whether the account was used. `user`: the account in the settings.
     pub async fn address(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<(Address, bool), MegaError> {
+        self.address_used(http, user, link).await.map_err(|(e, _)| e)
+    }
+
+    /// Same as `address`, also telling on error whether the failing request used the account (`true`) or anonymous fallback (`false`).
+    pub async fn address_used(&self, http: &dyn Http, user: &str, link: &FileLink) -> Result<(Address, bool), (MegaError, bool)> {
         let before = self.revision(user);
         let mut ended = None;
         // A session that has ended is renewed once.
         for _ in 0..2 {
             let session = match self.session(http, user, None, ended.as_ref(), false).await {
                 Ok(session) => session,
-                Err(SignInError::Changed) => return Err(MegaError::Again { seconds: 5 }),
+                Err(SignInError::Changed) => return Err((MegaError::Again { seconds: 5 }, false)),
                 Err(_) => {
                     if !self.unchanged(&before, user) {
-                        return Err(MegaError::Again { seconds: 5 });
+                        return Err((MegaError::Again { seconds: 5 }, false));
                     }
                     break;
                 }
             };
             let answer = api::address(http, link, Some(&session)).await;
             if !self.unchanged(&before, user) {
-                return Err(MegaError::Again { seconds: 5 });
+                return Err((MegaError::Again { seconds: 5 }, false));
             }
             match answer {
                 Err(MegaError::SignedOut) => ended = Some(session),
                 // Also what MEGA says of a blocked account.
                 Err(MegaError::Gone) => break,
-                answer => return answer.map(|a| (a, true)),
+                Ok(a) => return Ok((a, true)),
+                Err(e) => return Err((e, true)),
             }
         }
         let answer = api::address(http, link, None).await;
         if !self.unchanged(&before, user) {
-            return Err(MegaError::Again { seconds: 5 });
+            return Err((MegaError::Again { seconds: 5 }, false));
         }
-        answer.map(|a| (a, false))
+        answer.map(|a| (a, false)).map_err(|e| (e, false))
     }
 
     /// Whether files are asked for with a paid account. Asked once for a sign-in; one that does not work is none.

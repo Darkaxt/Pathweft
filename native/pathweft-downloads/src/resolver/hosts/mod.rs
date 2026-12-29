@@ -17,8 +17,8 @@ pub enum Refusal {
     Password,
     /// Try again after this many seconds (HOST-04).
     Retry(u32, String),
-    /// A transfer limit that holds across Resume and restart until this many seconds pass (MEGA-R1).
-    Limit(u32, String),
+    /// A transfer limit that holds across Resume and restart until this many seconds pass, and whether the account was used (MEGA-R1).
+    Limit(u32, String, bool),
     /// The address leads to no file as it is: a key is missing or wrong, or a folder has nothing in it. Asking later does not help.
     Unusable(String),
     /// The host asks for something Pathweft does not do (an account, a CAPTCHA, a check of the browser), or it failed; the text is
@@ -42,7 +42,7 @@ impl std::fmt::Display for Refusal {
         f.write_str(match self {
             Self::Gone => "The file is no longer there",
             Self::Password => "The share needs its password",
-            Self::Retry(_, s) | Self::Limit(_, s) => s,
+            Self::Retry(_, s) | Self::Limit(_, s, _) => s,
             Self::Unusable(s) | Self::Other(s) => s,
         })
     }
