@@ -1,15 +1,18 @@
 //! What Mega's transfer limit holds back (HOST-17, MEGA-R1, MEGA-R9). It is looked at where an address is asked for, so nothing on the way
 //! there, a Resume, a restart or a mirror, asks Mega before the time is over.
 
+use super::accounts::SignedIn;
 use super::engine::NotGiven;
-use super::{Job, Links, Source, Store, Work, now};
+use super::{Links, Source, Store, now};
 use crate::mega;
 use crate::mega::link::{FolderLink, MegaLink};
+use crate::resolver::hosts::Direct;
 use serde::{Deserialize, Serialize};
 
 pub(super) const MEGA: &str = "mega";
 /// Mega gives no larger file to somebody without a paid account in one go: 5 GiB.
 const LARGE: u64 = 5 * 1024 * 1024 * 1024;
+const LARGE_MSG: &str = "Mega: Over 5 GB, which waits for a paid account; Settings, Downloads, Mega has the switch";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Limit {
@@ -77,9 +80,9 @@ impl Store {
 }
 
 impl Links {
-    /// The account Mega's files are asked for with at the moment; empty when they go without one.
+    /// The account Mega's files are asked for with at the moment; empty when none or refused (I6, never looks at trouble text).
     fn mega_user(&self) -> String {
-        self.signed_in(MEGA).filter(|s| s.account.trouble().is_none()).map(|s| s.user).unwrap_or_default()
+        self.signed_in(MEGA).filter(|s| !s.account.is_refused(&s.user)).map(|s| s.user).unwrap_or_default()
     }
 
     /// Mega said how long its limit lasts for `user` (the account the request/transfer actually used; empty for anonymous).
@@ -106,28 +109,72 @@ impl Links {
         Some(NotGiven { message: format!("Mega: {}", mega::MegaError::Limit { seconds }), retry: Some(seconds), ..Default::default() })
     }
 
-    /// With the setting on, a file over 5 GiB waits for a paid account. Its size is the one of the list; the kind of the account is asked for once.
-    pub(super) async fn too_large(&self, job: &Job) -> Option<NotGiven> {
-        self.too_large_with(job, &crate::resolver::hosts::mega::Api(&self.account_web())).await
+    /// Pre-address gate for MEGA-R9 / #724: when the switch is on and size > 5 GiB, ensures `account` is an eligible paid sign-in under its snapshotted identity.
+    pub(super) async fn large_file_gate_before(&self, source: &Source, size: u64, account: Option<&SignedIn<'_>>) -> Result<bool, NotGiven> {
+        self.large_file_gate_before_with(source, size, account, &crate::resolver::hosts::mega::Api(&self.account_web())).await
     }
 
-    async fn too_large_with(&self, job: &Job, http: &dyn mega::api::Http) -> Option<NotGiven> {
-        let Work::File { source } = &job.work else { return None };
-        id_of(source).filter(|_| job.size > LARGE && self.settings().mega.large_need_paid)?;
-        let paid = match self.signed_in(MEGA) {
-            Some(own) => own.account.paid(http, &own.user).await,
-            None => Ok(false),
+    async fn large_file_gate_before_with(&self, source: &Source, size: u64, account: Option<&SignedIn<'_>>, http: &dyn mega::api::Http) -> Result<bool, NotGiven> {
+        if id_of(source).is_none() || size <= LARGE || !self.settings().mega.large_need_paid {
+            return Ok(false);
+        }
+        let Some(own) = account else {
+            return Err(LARGE_MSG.to_string().into());
         };
-        too_large_result(paid)
+        match own.account.paid_for(http, &own.identity, &own.user).await {
+            Ok(true) => {
+                if !own.account.unchanged(&own.identity, &own.user) {
+                    return Err(NotGiven { message: "Mega: The sign-in changed while checking the account".into(), retry: Some(5), ..Default::default() });
+                }
+                Ok(true)
+            }
+            Ok(false) => Err(LARGE_MSG.to_string().into()),
+            Err(mega::MegaError::Limit { seconds }) => {
+                self.limit_met(source, &own.user, seconds);
+                Err(NotGiven { message: format!("Mega: {}", mega::MegaError::Limit { seconds }), retry: Some(seconds), ..Default::default() })
+            }
+            Err(mega::MegaError::Again { seconds }) => Err(NotGiven { message: format!("Mega: {}", mega::MegaError::Again { seconds }), retry: Some(seconds), ..Default::default() }),
+            Err(e) => Err(NotGiven { message: format!("Mega: {e}"), retry: Some(300), ..Default::default() }),
+        }
     }
-}
 
-fn too_large_result(paid: Result<bool, mega::MegaError>) -> Option<NotGiven> {
-    match paid {
-        Ok(true) => None,
-        Ok(false) => Some("Mega: Over 5 GB, which waits for a paid account; Settings, Downloads, Mega has the switch".to_string().into()),
-        Err(mega::MegaError::Again { seconds }) => Some(NotGiven { message: format!("Mega: {}", mega::MegaError::Again { seconds }), retry: Some(seconds), ..Default::default() }),
-        Err(e) => Some(NotGiven { message: format!("Mega: {e}"), retry: Some(300), ..Default::default() }),
+    /// Post-address gate for MEGA-R9 / #724: ensures a > 5 GiB address actually came from the eligible paid account under the same identity,
+    /// including when the size only became known from the address itself.
+    pub(super) async fn large_file_gate_after(
+        &self,
+        source: &Source,
+        known_size: u64,
+        direct: &Direct,
+        account: Option<&SignedIn<'_>>,
+        paid_checked: bool,
+    ) -> Result<(), NotGiven> {
+        self.large_file_gate_after_with(source, known_size, direct, account, paid_checked, &crate::resolver::hosts::mega::Api(&self.account_web())).await
+    }
+
+    async fn large_file_gate_after_with(
+        &self,
+        source: &Source,
+        known_size: u64,
+        direct: &Direct,
+        account: Option<&SignedIn<'_>>,
+        paid_checked: bool,
+        http: &dyn mega::api::Http,
+    ) -> Result<(), NotGiven> {
+        let actual_size = direct.size.unwrap_or(known_size).max(known_size);
+        if id_of(source).is_none() || actual_size <= LARGE || !self.settings().mega.large_need_paid {
+            return Ok(());
+        }
+        if !direct.with_account {
+            return Err(LARGE_MSG.to_string().into());
+        }
+        if !paid_checked {
+            self.large_file_gate_before_with(source, actual_size, account, http).await?;
+        }
+        let still_same = account.is_some_and(|own| own.account.unchanged(&own.identity, &own.user));
+        if !still_same {
+            return Err(NotGiven { message: "Mega: The sign-in changed while checking the account".into(), retry: Some(5), ..Default::default() });
+        }
+        Ok(())
     }
 }
 
@@ -222,11 +269,29 @@ mod tests {
         // Anonymous fallback reports with_account == false (#718).
         let (addr, used) = account.address(&MutatingHttp { kept: Arc::clone(&kept), mutate_on_g: false }, "me@example.com", &link).await.unwrap();
         assert_eq!((addr.url.as_str(), used), ("https://g.example/f", false));
-        // Sign-in change during in-flight address request discards the stale limit and asks again without failing (#709).
-        let err = account.address_used(&MutatingHttp { kept: Arc::clone(&kept), mutate_on_g: true }, "me@example.com", &link).await.unwrap_err();
-        assert!(matches!(err, (mega::MegaError::Again { seconds: 5 }, false)), "{err:?}");
+        // #707(a) / S2: 3,600 s limit while sign-in changes stays 3,600 s (NEVER becomes 5 s!) and carries the old user.
+        struct LimitAndSwitchHttp {
+            kept: Arc<MemKept>,
+            answer: &'static [u8],
+            time_left: Option<u64>,
+        }
+        #[async_trait]
+        impl Http for LimitAndSwitchHttp {
+            async fn post(&self, _url: &str, body: Value, _most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+                if body[0]["a"] == "g" {
+                    self.kept.0.lock().unwrap().0 = Some("new-password".into());
+                    return Ok((200, self.time_left, self.answer.to_vec()));
+                }
+                Ok((200, None, br#"[{"g":"https://g.example/f","s":10}]"#.to_vec()))
+            }
+        }
+        let err = account.address_used(&LimitAndSwitchHttp { kept: Arc::clone(&kept), answer: b"[-17]", time_left: Some(3600) }, "me@example.com", &link).await.unwrap_err();
+        assert_eq!(err, (mega::MegaError::Limit { seconds: 3600 }, None));
+        // A stale SUCCESS (not a limit) during sign-in change becomes Again { seconds: 5 }.
+        let err = account.address_used(&LimitAndSwitchHttp { kept: Arc::clone(&kept), answer: br#"[{"g":"https://g.example/f","s":10}]"#, time_left: None }, "me@example.com", &link).await.unwrap_err();
+        assert_eq!(err, (mega::MegaError::Again { seconds: 5 }, None));
 
-        // #707(b): anonymous fallback hitting a limit reports used=false so the account is not held.
+        // #707(b): anonymous fallback hitting a limit reports user=None so the account is not held.
         struct AnonLimitHttp;
         #[async_trait]
         impl Http for AnonLimitHttp {
@@ -235,7 +300,7 @@ mod tests {
             }
         }
         let err = account.address_used(&AnonLimitHttp, "me@example.com", &link).await.unwrap_err();
-        assert!(matches!(err, (mega::MegaError::Limit { seconds: 3600 }, false)), "{err:?}");
+        assert_eq!(err, (mega::MegaError::Limit { seconds: 3600 }, None));
     }
 
     #[tokio::test]
@@ -280,7 +345,7 @@ mod tests {
         ).unwrap();
         assert_eq!(reloaded.store().downloads["g1"].account_user, "a@example.com");
         // Switch current sign-in in settings to B, then simulate 509 on running transfer g1.
-        reloaded.settings.write().unwrap().sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "b@example.com".into() });
+        reloaded.settings.write().unwrap().sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "b@example.com".into(), revision: "rev-b".into() });
         let row = json!({
             "gid": "g1", "status": "error", "errorCode": "22",
             "errorMessage": "Recoverable error: Server returned error: 509",
@@ -295,40 +360,132 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn too_large_retries_in_5_seconds_when_sign_in_changes_during_paid_inquiry() {
+    async fn large_file_gate_enforces_paid_account_and_size_from_address_and_passing_trouble_keeps_attribution() {
         use super::super::replacement::tests::{mock_rpc, test_links};
         use crate::mega::api::Http;
         use async_trait::async_trait;
         use serde_json::{Value, json};
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let (links, dir) = test_links(mock_rpc(|_, _| json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" })).await);
         {
             let mut s = links.settings.write().unwrap();
             s.mega.large_need_paid = true;
-            s.sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "a@example.com".into() });
+            s.sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "a@example.com".into(), revision: "rev-1".into() });
         }
-        // Http that returns a transient network error vs Again: test real too_large_with path.
-        struct ChangedHttp;
+        let key = "0123456789abcdef0123456789abcdef0123456789a";
+        let source = Source::Host { host: MEGA.into(), page: format!("https://mega.nz/file/AAAAbbbb#{key}"), key: None };
+
+        // I6: a passing trouble text does NOT erase mega_user() attribution (only durable refusal does).
+        assert_eq!(links.mega_user(), "a@example.com");
+
+        // #724: anonymous Direct over 5 GiB is rejected by post-gate even if pre-gate was bypassed (e.g. renewal or late size).
+        let anon_big = Direct { url: "https://g.example/f".into(), size: Some(LARGE + 1), with_account: false, ..Default::default() };
+        let err = links.large_file_gate_after(&source, 0, &anon_big, None, false).await.unwrap_err();
+        assert!(err.retry.is_none() && err.message.contains("Over 5 GB"));
+
+        // #724: when size was 0 and becomes > 5 GiB from the address, and account is removed or free, post-gate rejects it.
+        let calls = AtomicUsize::new(0);
+        struct CountHttp<'a>(&'a AtomicUsize);
         #[async_trait]
-        impl Http for ChangedHttp {
+        impl Http for CountHttp<'_> {
             async fn post(&self, _url: &str, _body: Value, _most: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
                 Ok((200, None, b"[-3]".to_vec()))
             }
         }
+        let signed_big = Direct { url: "https://g.example/f".into(), size: Some(LARGE + 1), with_account: true, ..Default::default() };
+        // Account removed before post-gate: rejected immediately without handing on the address.
+        links.settings.write().unwrap().sites.clear();
+        let err = links.large_file_gate_after_with(&source, 0, &signed_big, None, false, &CountHttp(&calls)).await.unwrap_err();
+        assert!(err.retry.is_none() && err.message.contains("Over 5 GB"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // Switch off: no check, no extra request, anonymous big file allowed.
+        links.settings.write().unwrap().mega.large_need_paid = false;
+        assert!(matches!(links.large_file_gate_before_with(&source, LARGE + 1, None, &CountHttp(&calls)).await, Ok(false)));
+        assert!(links.large_file_gate_after_with(&source, 0, &anon_big, None, false, &CountHttp(&calls)).await.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn large_file_refresh_and_first_handover_never_replace_or_add_uri_without_paid_account() {
+        use super::super::replacement::tests::{mock_rpc, test_links};
+        use crate::links::{Handed, Job, Step};
+        use serde_json::json;
+        use std::sync::{Arc, Mutex};
+
+        let methods: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept_methods = Arc::clone(&methods);
+        let rpc = mock_rpc(move |method, _| {
+            kept_methods.lock().unwrap().push(method.to_string());
+            match method {
+                "aria2.getOption" | "aria2.getGlobalOption" => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": {} }),
+                _ => json!({ "jsonrpc": "2.0", "id": "pathweft", "result": "OK" }),
+            }
+        })
+        .await;
+        let (links, dir) = test_links(rpc);
+        links.settings.write().unwrap().mega.large_need_paid = true;
         let key = "0123456789abcdef0123456789abcdef0123456789a";
+        let page = format!("https://mega.nz/file/AAAAbbbb#{key}");
+
+        // (a) Renewal (Links::refresh) over 5 GiB with account removed: no addUri/removeDownloadResult, partial Handed stays with reason.
+        let mut h: Handed = serde_json::from_value(json!({
+            "source": { "kind": "host", "host": "mega", "page": page },
+            "size": LARGE + 1,
+            "account_user": "a@example.com"
+        }))
+        .unwrap();
+        h.key = "k".into();
+        links.store().downloads.insert("g1".into(), h);
+        let row = json!({
+            "gid": "g1", "status": "error", "errorCode": "22",
+            "errorMessage": "Recoverable error: Server returned error: 403",
+            "completedLength": "1048576",
+            "files": [{ "path": "D:/Out/big.bin", "uris": [{ "uri": "https://g.example/f" }] }]
+        });
+        links.refresh(&row).await;
+        {
+            let called = methods.lock().unwrap();
+            assert!(!called.iter().any(|m| m == "aria2.addUri" || m == "aria2.removeDownloadResult"), "{called:?}");
+        }
+        {
+            let st = links.store();
+            let kept = &st.downloads["g1"];
+            assert!(kept.note.contains("Over 5 GB"), "{}", kept.note);
+            assert!(st.moving.is_empty());
+        }
+
+        // (b) First hand-over (Links::hand_over_one) over 5 GiB without paid account: no addUri, job fails with reason.
+        methods.lock().unwrap().clear();
         let job: Job = serde_json::from_value(json!({
             "id": "job-big",
-            "work": { "kind": "file", "source": { "kind": "host", "host": "mega", "page": format!("https://mega.nz/file/AAAAbbbb#{key}") } },
+            "work": { "kind": "file", "source": { "kind": "host", "host": "mega", "page": page } },
             "name": "big.bin",
             "size": LARGE + 1,
             "dir": "D:\\Out"
-        })).unwrap();
-        // With no password stored in Credential Manager, paid() returns Ok(false) (waits for paid account).
-        let res = links.too_large_with(&job, &ChangedHttp).await.unwrap();
-        assert!(res.retry.is_none() && res.message.contains("Over 5 GB"));
-        // Sign-in change during paid inquiry produces Again { seconds: 5 }, which too_large turns into a 5s retry (other errors stay 300s).
-        assert_eq!(too_large_result(Err(mega::MegaError::Again { seconds: 5 })).and_then(|n| n.retry), Some(5));
-        assert_eq!(too_large_result(Err(mega::MegaError::Other("network".into()))).and_then(|n| n.retry), Some(300));
+        }))
+        .unwrap();
+        links.store().jobs.push(job.clone());
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        links.hand_over_one(job, rx).await;
+        {
+            let called = methods.lock().unwrap();
+            assert!(!called.iter().any(|m| m == "aria2.addUri"), "{called:?}");
+        }
+        {
+            let st = links.store();
+            let j = st.jobs.iter().find(|j| j.id == "job-big").unwrap();
+            assert_eq!(j.step, Step::Failed);
+            assert!(j.note.contains("Over 5 GB"), "{}", j.note);
+        }
+
+        // (d) Unreadable settings.json on disk: signed_in falls back to in-memory settings (not treated as removal).
+        links.settings.write().unwrap().sites.push(crate::settings::SiteSignIn { host: "mega.nz".into(), user: "a@example.com".into(), revision: "rev-1".into() });
+        std::fs::write(dir.join("settings.json"), b"{corrupt json").unwrap();
+        assert_eq!(links.signed_in("mega").map(|s| s.user), Some("a@example.com".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

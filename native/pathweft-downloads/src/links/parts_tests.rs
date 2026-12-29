@@ -145,12 +145,11 @@ async fn only_more_than_five_gib_waits_for_a_paid_account() {
     let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
     let plan = Plan { dir: Some(s.out.clone()), start: "paused".into(), ..Default::default() };
     s.links.add(session.take(&[0]), plan).await;
-    let mut job = s.links.store().jobs[0].clone();
+    let Work::File { source } = s.links.store().jobs[0].work.clone() else { unreachable!() };
     let limit = 5u64 << 30;
     for (on, size, held) in [(false, limit + 1, false), (true, limit, false), (true, limit + 1, true)] {
         s.links.settings.write().unwrap().mega.large_need_paid = on;
-        job.size = size;
-        assert_eq!(s.links.too_large(&job).await.is_some(), held, "{on} {size}");
+        assert_eq!(s.links.large_file_gate_before(&source, size, s.links.signed_in("mega").as_ref()).await.is_err(), held, "{on} {size}");
     }
     s.end().await;
 }

@@ -4,7 +4,7 @@ use super::MegaError;
 use super::account::SignInError;
 use super::account_tests::{EMAIL, NEW_KEY, PASSWORD, SALT, SESSION, keys};
 use super::api::Http;
-use super::signed::{Account, Kept};
+use super::signed::{Account, Kept, Saved};
 use super::tests::a_file;
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 struct Store {
     password: Mutex<String>,
     session: Mutex<Option<String>>,
+    /// Simulates settings.json's saved state.
+    saved: Mutex<Option<Saved>>,
 }
 
 impl Kept for Arc<Store> {
@@ -26,6 +28,9 @@ impl Kept for Arc<Store> {
     fn keep(&self, session: Option<&str>) -> Result<(), String> {
         *self.session.lock().unwrap() = session.map(str::to_string);
         Ok(())
+    }
+    fn saved(&self) -> Saved {
+        self.saved.lock().unwrap().clone().unwrap_or(Saved::Untracked)
     }
 }
 
@@ -264,4 +269,148 @@ async fn a_delayed_paid_lookup_does_not_win_over_a_same_user_password_change() {
     });
     assert_eq!(res, Err(MegaError::Again { seconds: 5 }));
     assert_eq!(account.trouble(), None);
+}
+
+#[tokio::test]
+async fn refusal_survives_restart_and_clears_on_new_revision() {
+    for (standing, needle) in [("-16", "blocked"), (r#"[{"utype":1,"mxfer":100,"caxfer":0,"srvratio":100}]"#, "all its traffic")] {
+        let (acc, store) = account();
+        *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+        let mega = Mega::new(&[ADDRESS], ADDRESS);
+        *mega.standing.lock().unwrap() = standing.into();
+        let _ = acc.check_at(&mega, EMAIL, None, 1000).await;
+        assert!(acc.is_refused(EMAIL));
+        // Fresh Account over the same store (simulating service restart): refusal and trouble persist (#717, I3).
+        let restarted = Account::new(Box::new(Arc::clone(&store)));
+        assert!(restarted.is_refused(EMAIL));
+        assert!(restarted.trouble().unwrap().contains(needle));
+        mega.asked();
+        let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
+        assert!(!used);
+        assert_eq!(mega.asked(), ["without"]);
+
+        // Same user saved again with a new revision drops the refusal and signs in fresh (I1, I2, I3).
+        *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-2".into()));
+        *mega.standing.lock().unwrap() = r#"[{"utype":1}]"#.into();
+        assert!(!restarted.is_refused(EMAIL));
+        mega.asked();
+        let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
+        assert!(used);
+        // Old session from rev-1 is signed out before writing rev-2 (I5).
+        assert!(mega.asked().contains(&"sml"));
+    }
+}
+
+#[tokio::test]
+async fn two_line_record_still_read_and_late_forget_leaves_new_session() {
+    let (acc, store) = account();
+    // Legacy 2-line record (empty revision): must still be read without re-signing in (I2, I3).
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    acc.address(&mega, EMAIL, &a_file(None)).await.unwrap();
+    let kept = store.session.lock().unwrap().clone().unwrap();
+    assert_eq!(kept.lines().count(), 2);
+    let restarted = Account::new(Box::new(Arc::clone(&store)));
+    mega.asked();
+    let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
+    assert!(used);
+    assert_eq!(mega.asked(), ["with"]);
+
+    // Late forget after a new revision already saved its session must NOT end or delete the new session (I5).
+    *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-new".into()));
+    let (_, used) = restarted.address(&mega, EMAIL, &a_file(None)).await.unwrap();
+    assert!(used);
+    let new_kept = store.session.lock().unwrap().clone().unwrap();
+    mega.asked();
+    restarted.forget(&mega).await.unwrap();
+    assert!(mega.asked().is_empty(), "late forget must not sign out current session");
+    assert_eq!(store.session.lock().unwrap().as_deref(), Some(new_kept.as_str()));
+
+    // Unreadable settings.json: session stays and forget ends nothing (correction 2 / 4d).
+    *store.saved.lock().unwrap() = Some(Saved::Unreadable);
+    restarted.forget(&mega).await.unwrap();
+    assert!(mega.asked().is_empty(), "unreadable settings.json must not sign out");
+    assert_eq!(store.session.lock().unwrap().as_deref(), Some(new_kept.as_str()));
+}
+
+#[tokio::test]
+async fn late_signed_out_after_change_makes_no_renewal() {
+    struct ChangeOnFirst {
+        store: Arc<Store>,
+        asked: Mutex<Vec<&'static str>>,
+    }
+    #[async_trait]
+    impl Http for ChangeOnFirst {
+        async fn post(&self, _url: &str, body: Value, _: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+            let a = body[0]["a"].as_str().unwrap();
+            let tag = match a { "us0" => "us0", "us" => "us", "uq" => "uq", "g" => "g", _ => "other" };
+            self.asked.lock().unwrap().push(tag);
+            if a == "g" || a == "uq" {
+                *self.store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-2".into()));
+                return Ok((200, None, b"-15".to_vec()));
+            }
+            if a == "us0" { return Ok((200, None, json!([{ "v": 2, "s": SALT }]).to_string().into_bytes())); }
+            Ok((200, None, json!([keys(NEW_KEY)]).to_string().into_bytes()))
+        }
+    }
+    for mode in ["address", "paid", "check"] {
+        let (acc, store) = account();
+        *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+        let prime = Mega::new(&[ADDRESS], ADDRESS);
+        acc.address(&prime, EMAIL, &a_file(None)).await.unwrap();
+        let http = ChangeOnFirst { store: Arc::clone(&store), asked: Mutex::default() };
+        match mode {
+            "address" => assert!(matches!(acc.address_used(&http, EMAIL, &a_file(None)).await, Err((MegaError::Again { seconds: 5 }, None)))),
+            "paid" => assert!(matches!(acc.paid_at(&http, EMAIL, 1000).await, Err(MegaError::Again { seconds: 5 }))),
+            _ => assert_eq!(acc.check_at(&http, EMAIL, None, 1000).await, Err(SignInError::Changed)),
+        }
+        let asked = http.asked.lock().unwrap().clone();
+        assert!(!asked.contains(&"us0") && !asked.contains(&"us"), "{mode} renewed after change: {asked:?}");
+    }
+}
+
+#[tokio::test]
+async fn limit_during_sign_in_address_and_paid_preserves_full_wait_on_switch() {
+    // Limit during sign-in does not fall back to anonymous and preserves the old user (S2).
+    let (acc, store) = account();
+    *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+    let mega = Mega::new(&[ADDRESS], ADDRESS);
+    *mega.sign_in.lock().unwrap() = "-17".into();
+    let err = acc.address_used(&mega, EMAIL, &a_file(None)).await.unwrap_err();
+    assert_eq!(err, (MegaError::Limit { seconds: 3600 }, Some(EMAIL.to_lowercase())));
+    assert_eq!(mega.asked(), ["us0", "us"]);
+
+    // Save between taking identity and calling session(): returns Again { 5 } at once with zero requests and nothing booked (4c).
+    let (acc, store) = account();
+    *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+    let before = acc.revision_for(EMAIL, "rev-1");
+    *store.saved.lock().unwrap() = Some(Saved::Present("other@example.com".into(), "rev-2".into()));
+    let mega = Mega::new(&["-17"], "-17");
+    let err = acc.address_for(&mega, &before, EMAIL, &a_file(None)).await.unwrap_err();
+    assert_eq!(err, (MegaError::Again { seconds: 5 }, None));
+    assert!(mega.asked().is_empty(), "must not ask Mega after save between signed_in and session");
+
+    // Limit during signed address or paid look-up while sign-in switches to another user still returns Limit { 3600 } on old user (S2).
+    struct LimitOnSwitch(Arc<Store>);
+    #[async_trait]
+    impl Http for LimitOnSwitch {
+        async fn post(&self, _url: &str, body: Value, _: usize) -> Result<(u16, Option<u64>, Vec<u8>), String> {
+            let a = body[0]["a"].as_str().unwrap();
+            if a == "g" || a == "uq" {
+                *self.0.saved.lock().unwrap() = Some(Saved::Present("other@example.com".into(), "rev-2".into()));
+                return Ok((200, Some(3600), b"-17".to_vec()));
+            }
+            if a == "us0" { return Ok((200, None, json!([{ "v": 2, "s": SALT }]).to_string().into_bytes())); }
+            Ok((200, None, json!([keys(NEW_KEY)]).to_string().into_bytes()))
+        }
+    }
+    let (acc, store) = account();
+    *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+    let prime = Mega::new(&[ADDRESS], ADDRESS);
+    acc.address(&prime, EMAIL, &a_file(None)).await.unwrap();
+    let err = acc.address_used(&LimitOnSwitch(Arc::clone(&store)), EMAIL, &a_file(None)).await.unwrap_err();
+    assert_eq!(err, (MegaError::Limit { seconds: 3600 }, Some(EMAIL.to_lowercase())));
+
+    *store.saved.lock().unwrap() = Some(Saved::Present(EMAIL.into(), "rev-1".into()));
+    let err = acc.paid_at(&LimitOnSwitch(Arc::clone(&store)), EMAIL, 1000).await.unwrap_err();
+    assert_eq!(err, MegaError::Limit { seconds: 3600 });
 }

@@ -108,6 +108,9 @@ pub struct SiteSignIn {
     pub host: String,
     #[serde(default)]
     pub user: String,
+    /// Random GUID ("N" format) written with every save of a Mega sign-in; empty for older saves (I1).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
 }
 
 /// DL-27: speed limit schedule (1 = Monday .. 7 = Sunday).
