@@ -234,6 +234,7 @@ public partial class MainWindow : Window
 
     IntPtr ShellNotify(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == 0x0219 /* WM_DEVICECHANGE */) { ClearDriveConnectionCache(); return IntPtr.Zero; }
         if (msg != WM_SHELLNOTIFY) return IntPtr.Zero;
         handled = true;
         var lk = SHChangeNotification_Lock(wParam, (int)lParam, out var pidls, out _);

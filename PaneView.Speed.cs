@@ -139,4 +139,18 @@ public partial class PaneView
             d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         return d as System.Windows.Controls.ListViewItem;
     }
+
+    bool PopulateRowToolTip(DependencyObject source)
+    {
+        var item = FindRowContainer(source);
+        if (item == null) return false;
+        var entry = RowAt(source);
+        if (entry == null) return true; // suppress tooltip over empty strip
+        if (entry.Tip is { Length: > 0 } tip) { item.ToolTip = tip; return false; }
+        return true; // no tip (e.g. ".."): suppress
+    }
+
+#if DEBUG
+    internal bool OpenToolTipForVerification(System.Windows.Controls.ListViewItem item) => PopulateRowToolTip(item);
+#endif
 }

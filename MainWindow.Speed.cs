@@ -25,7 +25,21 @@ public partial class MainWindow
     static string driveConnectionKey = "";
     static Dictionary<string, string> driveConnectionCache = new(StringComparer.OrdinalIgnoreCase);
 
-    static List<DriveRow> AttachDriveConnections(List<DriveRow> rows)
+    internal static void ClearDriveConnectionCache()
+    {
+        lock (driveConnectionLock)
+        {
+            driveConnectionKey = "";
+            driveConnectionCache = new(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+#if DEBUG
+    internal static Func<IEnumerable<string>, Dictionary<string, string>> DriveConnectionsReaderForVerification;
+    internal static int DriveConnectionReadsForVerification;
+#endif
+
+    internal static List<DriveRow> AttachDriveConnections(List<DriveRow> rows)
     {
         var eligible = rows.Where(d => !d.Network && d.Total > 0 && d.Format != "Cloud").ToArray();
         string key = string.Join("|", eligible.Select(d => $"{d.Name}:{d.VolumeLabel}:{d.Total}"));
@@ -34,14 +48,22 @@ public partial class MainWindow
         lock (driveConnectionLock)
         {
             snapshot = driveConnectionCache;
-            miss = key != driveConnectionKey || eligible.Any(d => !snapshot.ContainsKey(d.Name));
+            miss = key != driveConnectionKey;
         }
         if (miss)
         {
-            var links = DriveConnections.Read(eligible.Select(d => d.Name));
-            snapshot = links
-                .Where(kv => !string.IsNullOrEmpty(kv.Value.Text))
-                .ToDictionary(kv => kv.Key, kv => kv.Value.Text, StringComparer.OrdinalIgnoreCase);
+            var names = eligible.Select(d => d.Name).ToArray();
+#if DEBUG
+            Interlocked.Increment(ref DriveConnectionReadsForVerification);
+            var read = DriveConnectionsReaderForVerification != null
+                ? DriveConnectionsReaderForVerification(names)
+                : DriveConnections.Read(names).ToDictionary(kv => kv.Key, kv => kv.Value.Text ?? "", StringComparer.OrdinalIgnoreCase);
+#else
+            var read = DriveConnections.Read(names).ToDictionary(kv => kv.Key, kv => kv.Value.Text ?? "", StringComparer.OrdinalIgnoreCase);
+#endif
+            snapshot = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in eligible)
+                snapshot[d.Name] = read.TryGetValue(d.Name, out var text) && text != null ? text : "";
             lock (driveConnectionLock)
             {
                 driveConnectionCache = snapshot;
@@ -82,7 +104,7 @@ public partial class MainWindow
                 driveButtons.Add(state);
                 Drives.Children.Add(state.Button);
             }
-            if (plugged) ShowDriveNodes(); // only when drives came or went: rebuilding closes opened branches
+            if (plugged) { ClearDriveConnectionCache(); ShowDriveNodes(); } // only when drives came or went: rebuilding closes opened branches
         }
         UpdateStats();
     }
