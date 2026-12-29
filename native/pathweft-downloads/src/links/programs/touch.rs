@@ -34,10 +34,19 @@ impl Book {
         let s = self.submissions.iter().find(|s| s.id == id)?;
         let asked = |n: usize| files.is_empty() || files.contains(&(n + 1));
         let there = |i: &Item| !i.id.is_empty() && i.state != State::Cancelled;
-        let list: Vec<Value> = s.items.iter().enumerate().filter(|(n, i)| asked(*n) && there(i)).map(|(n, i)| {
+        let waiting = if files.is_empty() { Vec::new() } else { self.numbered(s).into_iter().enumerate().filter_map(|(n, (at, file))| file.map(|_| (at, n + 1))).collect() };
+        let unchosen: HashSet<usize> = waiting.iter().map(|(at, _)| *at).collect();
+        let mut list: Vec<Value> = s.items.iter().enumerate().filter(|(n, i)| asked(*n) && there(i) && !unchosen.contains(n)).map(|(n, i)| {
             let whole = s.items.iter().enumerate().all(|(m, o)| o.id != i.id || asked(m) || o.state == State::Cancelled);
             json!({ "number": n + 1, "id": i.id, "whole": whole, "with": others(&s.items, n, files), "shared": self.uses(&i.id, id) })
         }).collect();
+        // Files that are only shown are one download, by all of their numbers. A few of the others say enough.
+        let named: HashSet<usize> = files.iter().copied().collect();
+        for at in unchosen {
+            let (of, left): (Vec<usize>, Vec<usize>) = waiting.iter().filter(|(a, _)| *a == at).map(|(_, n)| *n).partition(|n| named.contains(n));
+            let (gid, shared) = (&s.items[at].id, self.uses(&s.items[at].id, id));
+            list.extend(of.iter().map(|n| json!({ "number": n, "id": gid, "whole": left.is_empty(), "with": left[..left.len().min(10)], "shared": shared })));
+        }
         Some(json!({ "downloads": list, "own": self.own(|o| o.id == id || !s.program.is_empty() && o.program == s.program) }))
     }
 
@@ -121,6 +130,7 @@ impl Links {
     pub async fn program_deleted(&self, id: &str, files: &[usize], deleted: bool) -> Result<Value, String> {
         {
             let mut b = self.programs.book();
+            let files = b.meant(id, files).map_or_else(|| files.to_vec(), |(rows, _)| rows);
             let items = b.submissions.iter_mut().find(|s| s.id == id).map(|s| &mut s.items).into_iter().flatten().enumerate();
             for (_, i) in items.filter(|(n, i)| files.contains(&(n + 1)) && (deleted || i.state != State::Complete)) {
                 i.state = State::Cancelled;
