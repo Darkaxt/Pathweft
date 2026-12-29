@@ -132,13 +132,13 @@ internal static partial class DownloadsVerification
             string last = Source(rest.List("links")[0]), one = Source(part.List("links")[0]), two = Source(part.List("links")[1]);
             var a = await me.Ask("submit", Give("part-a", session, true, last));
             var same = await me.Ask("submit", Give("part-a", session, true, last));
+            // #721: changing only keep on the same key must be rejected as key_used, not replayed.
+            var diffKeep = await me.Ask("submit", Give("part-a", session, false, last));
             var other = await me.Ask("submit", Give("part-a", session, true, one));
             var twice = await me.Ask("submit", Give("part-b", session, true, one, last));
             var told = await me.Ask("find", new() { ["session"] = session, ["from"] = 500 });
             var b = await me.Ask("submit", Give("part-c", session, false, one, two));
             var ended = await me.Ask("find", new() { ["session"] = session });
-            // #721: changing only keep on the same key must be rejected as key_used, not replayed.
-            var diffKeep = await me.Ask("submit", Give("part-1", session, false, Source(first.List("links")[0]), Source(first.List("links")[1])));
             check(a.Fine && same.Of("repeated") == "true" && other.Of("reason") == "key_used" && diffKeep.Of("reason") == "key_used" && twice.Of("reason") == "taken_already" && twice.Of("message").Contains(((string)rest.List("links")[0]["name"])!, StringComparison.Ordinal)
                 && (bool?)told.List("links")[0]["taken"] == true && (bool?)told.List("links")[0]["can_take"] == false && b.Fine && ended.Of("reason") == "session_expired" && await Rows() == rows + 3,
                 $"MEGA-R4 two submissions from one list take each file once: {same.Of("repeated")}, {other.Of("reason")}, keep:{diffKeep.Of("reason")}, {twice.Of("message")}, {told.List("links").FirstOrDefault()?["taken"]}, {ended.Of("reason")}, {await Rows() - rows} rows");
@@ -203,6 +203,7 @@ internal static partial class DownloadsVerification
         int nextFrom = reqFind1.GetProperty("next_from").GetInt32();
         var reqFind2 = await ToolAsync("download_request", new { request = new { request = "find", session = reqSession, from = nextFrom } });
         int secondCount = reqFind2.GetProperty("links").GetArrayLength();
+        await ToolAsync("download_request", new { request = new { request = "find", session = reqSession, forget = true } });
         check(!bigNote.Contains("\"full\": true", StringComparison.Ordinal) && bigNote.Contains("next_from", StringComparison.Ordinal) && reqFind1.GetProperty("state").GetString() == "ok" && nextFrom == 500 && reqFind2.GetProperty("state").GetString() == "ok" && secondCount == 5,
             $"MEGA-R4 find_download_links >500 note matches download_request without full: {bigNote} | next_from={nextFrom}, second={secondCount}");
     }
@@ -462,6 +463,7 @@ internal static partial class DownloadsVerification
                 ["options"] = new JsonObject { ["sign_in"] = new JsonObject { ["user"] = "code@mail.example", ["password"] = "pw-code" } },
             });
             string pausedTrouble = paused.Say["account_trouble"]?.ToString() ?? "";
+            await DownloadSignIns.Ending;
             check(paused.Fine && siteChecks == 1 && pausedTrouble.Contains("authenticator", StringComparison.Ordinal) && pausedTrouble.Contains("Settings, Downloads", StringComparison.Ordinal),
                 $"#718 paused submit with explicit Mega sign-in checks once and returns code trouble: checks={siteChecks}, trouble={pausedTrouble}");
         }
