@@ -34,7 +34,8 @@ impl Http for Api<'_> {
 fn refusal(e: MegaError) -> Refusal {
     match e {
         MegaError::Gone => Refusal::Gone,
-        MegaError::Limit { seconds } | MegaError::Again { seconds } => Refusal::Retry(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string()),
+        MegaError::Limit { seconds } => Refusal::Limit(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string()),
+        MegaError::Again { seconds } => Refusal::Retry(u32::try_from(seconds).unwrap_or(u32::MAX), e.to_string()),
         MegaError::WrongKey | MegaError::SignedOut | MegaError::Other(_) => Refusal::Other(e.to_string()),
     }
 }
@@ -138,12 +139,12 @@ impl Host for Mega {
             },
             MegaLink::Refused(why) => return Err(Refusal::Other(why.to_string())),
         };
-        let address = match account {
+        let (address, with_account) = match account {
             Some(own) => own.account.address(&Api(web), &own.user, &link).await,
-            None => api::address(&Api(web), &link, None).await,
+            None => api::address(&Api(web), &link, None).await.map(|a| (a, false)),
         }
         .map_err(refusal)?;
         // Up to ten connections, as the reference opens them.
-        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), ..Default::default() })
+        Ok(Direct { url: address.url, connections: Some(10), name: address.name, size: Some(address.size), with_account, ..Default::default() })
     }
 }

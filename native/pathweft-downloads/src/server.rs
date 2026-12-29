@@ -267,7 +267,7 @@ impl Api {
         if a.errors.is_empty() {
             self.sessions.cancel(&id);
         }
-        Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
+        Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>(), "accountTrouble": a.account_trouble }))
     }
 
     pub(crate) async fn call(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value, String> {

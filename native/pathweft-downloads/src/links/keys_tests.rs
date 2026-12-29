@@ -575,16 +575,28 @@ async fn a_limit_while_the_link_is_looked_at_keeps_its_time() {
     let (waits, after, note) = kept.unwrap();
     assert!(waits && after == at && note.contains("transfer limit"), "{after} {note}");
     assert_eq!(site.questions.load(SeqCst), asked, "it asked before its time");
-    // Resume does not wait for it.
+    // Resume does not bypass the transfer limit (#716).
     *site.limit.lock().unwrap() = None;
     s.links.resume(&job).await.unwrap();
-    s.ended("complete", 2).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.questions.load(SeqCst), asked, "Resume asked before limit ended");
+    s.end().await;
+    // Neither does a restart.
+    let s = Service::start(&dir, &site, 4).await;
+    s.links.resume(&job).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(site.questions.load(SeqCst), asked, "restart + Resume asked before limit ended");
+    // Once the limit ends, it completes once.
+    crate::links::LATER.set(7300);
+    s.ended("complete", 1).await;
+    assert_eq!(site.questions.load(SeqCst), asked + 1);
     let has = |name: &str, id: &str| std::fs::read(s.out.join(name)).unwrap() == site.files[id].plain;
     assert!(has("film.bin", "CCCCdddd") && has("film (2).bin", "AAAAbbbb"), "two sizes are two files");
+    crate::links::LATER.set(0);
     s.end().await;
 }
 
-/// DL-38 (#598): a typed name is another file's, and the size is only known once the limit is over; then one whose name was free when it was added.
+/// DL-38 (#598): a typed name is another file's, and the size is only known once the busy wait is over; then one whose name was free when it was added.
 #[tokio::test]
 async fn a_typed_name_is_looked_at_again_when_it_starts() {
     let (dir, site) = (Scratch::new(), Site::start().await);
@@ -593,7 +605,7 @@ async fn a_typed_name_is_looked_at_again_when_it_starts() {
     let session = s.resolve(&file_link("CCCCdddd", &site.files["CCCCdddd"].key)).await;
     s.links.add(session.take(&[0]), typed("mine.bin", "now")).await;
     s.ended("complete", 1).await;
-    *site.limit.lock().unwrap() = Some((7200, "-17"));
+    *site.limit.lock().unwrap() = Some((7200, "-3"));
     let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
     let job = s.links.add(session.take(&[0]), typed("mine.bin", "now")).await.jobs.remove(0);
     *site.limit.lock().unwrap() = None;
@@ -675,7 +687,7 @@ async fn a_paused_plain_link_is_no_mirror_of_another_size() {
         (found.size, found.state) = (Some(size as u64), crate::resolver::State::Online);
         let paused = Plan { dir: Some(s.out.clone()), start: "paused".into(), ..Default::default() };
         let gid = s.links.add(vec![(0, Some(found))], paused).await.gids.remove(0);
-        *site.limit.lock().unwrap() = Some((7200, "-17"));
+        *site.limit.lock().unwrap() = Some((7200, "-3"));
         let session = s.resolve(&file_link("AAAAbbbb", &site.files["AAAAbbbb"].key)).await;
         let job = s.add(&session, 1).await.remove(0);
         *site.limit.lock().unwrap() = None;
@@ -816,6 +828,49 @@ async fn a_damaged_file_is_deleted_or_fetched_again_as_chosen() {
     until("it ends", async || s.links.store().downloads.values().any(Handed::settled).then_some(())).await;
     // Whichever came last is there under its own name.
     assert!(s.out.join("film.bin").exists() && !s.out.join("film (2).bin").exists());
+    s.end().await;
+}
+
+/// #715: removing a settled damaged download and adding the same link anew gives it its own first retry.
+#[tokio::test]
+async fn a_removed_and_readded_damaged_download_gets_its_own_retry() {
+    let (dir, site) = (Scratch::new(), Site::start().await);
+    let s = Service::start(&dir, &site, 4).await;
+    let file = &site.files["AAAAbbbb"];
+    s.links.settings.write().unwrap().mega.damaged = "again_delete".into();
+    site.damaged.store(true, SeqCst);
+    let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
+    s.add(&session, 1).await;
+    until("first download settles after one retry", async || s.links.store().downloads.values().any(|h| h.settled() && h.note.contains("deleted")).then_some(())).await;
+    assert_eq!(site.given.load(SeqCst), 2);
+    let row = s.ended("error", 1).await.remove(0);
+    s.rpc.remove_download_result(row["gid"].as_str().unwrap()).await.unwrap();
+    // Add the same link anew: it must get its own first retry (2 more fetches -> 4 total).
+    let session = s.resolve(&file_link("AAAAbbbb", &file.key)).await;
+    s.add(&session, 1).await;
+    for _ in 0..500 {
+        if site.given.load(SeqCst) >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if site.given.load(SeqCst) < 4 {
+        let (jobs, downloads) = {
+            let st = s.links.store();
+            (
+                st.jobs.len(),
+                st.downloads.iter().map(|(g, h)| (g.clone(), h.settled(), h.note.clone())).collect::<Vec<_>>(),
+            )
+        };
+        let stopped = s.rpc.tell_stopped_all().await;
+        panic!(
+            "re-added download did not retry: given={} jobs={} downloads={:?} stopped={:?}",
+            site.given.load(SeqCst),
+            jobs,
+            downloads,
+            stopped
+        );
+    }
     s.end().await;
 }
 

@@ -385,7 +385,7 @@ impl Job {
 impl Handed {
     /// A link the engine had from the start.
     pub(super) fn plain(source: Source, key: String, size: Size) -> Self {
-        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, empty: false, at: now(), password: None }
+        Self { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key, size: size.0, size_precision: size.1, damage: Default::default(), account_user: String::new(), empty: false, at: now(), password: None }
     }
 
     fn known_size(&self) -> Option<Size> {
@@ -456,9 +456,9 @@ impl Store {
         if let Some(i) = self.jobs.iter().position(|j| j.id != not && plain(j) && path_key(&j.dir, &j.name) == key && matches_size(size_of_job(j))) {
             return Some(Same::Job(i));
         }
-        // One the engine's list does not have is gone, unless it was handed over after the list was read.
+        // One the engine's list does not have is gone, unless it was handed over after the list was read (never one already settled).
         let new = self.downloads.iter().find(|(gid, h)| {
-            h.key == key && matches_size(h.known_size()) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
+            !h.settled() && h.key == key && matches_size(h.known_size()) && now().saturating_sub(h.at) < 30 && !matches!(h.source, Source::TorBox { .. }) && !all.iter().any(|d| d["gid"] == gid.as_str())
         });
         if let Some((gid, _)) = new {
             return Some(Same::Download(gid.clone()));
@@ -532,8 +532,8 @@ impl Store {
             .filter(|d| self.size_of_row(d).is_some_and(other))
             .filter_map(|d| folder_and_name(d).map(|(dir, name)| path_key(&dir, &name)))
             .collect();
-        // Handed over after the list was read.
-        let new = |gid: &str, h: &Handed| now().saturating_sub(h.at) < 30 && !all.iter().any(|d| d["gid"] == gid);
+        // Handed over after the list was read (never one already settled).
+        let new = |gid: &str, h: &Handed| !h.settled() && now().saturating_sub(h.at) < 30 && !all.iter().any(|d| d["gid"] == gid);
         others.extend(self.downloads.iter().filter(|(gid, h)| new(gid, h) && h.known_size().is_some_and(other)).map(|(_, h)| h.key.clone()));
         loop {
             let one = unique(taken, dir, name);
@@ -729,7 +729,7 @@ mod tests {
         assert_eq!(at(&first), 1);
         first.mirrors.ended("B: gone".into());
         let Work::File { source } = first.work else { unreachable!() };
-        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: None };
+        let handed = Handed { source, note: String::new(), refreshed: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: first.mirrors, key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: None };
         let handed: Handed = serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap();
         let to = handed.mirrors.next(now()).unwrap();
         let mut resumed = Job::replacement("job-2".into(), handed, 0, Path::new("out"), "f.zip", Map::new(), Some(to));

@@ -204,7 +204,7 @@ impl Links {
         if h.renewing {
             return Some(RENEWING.into());
         }
-        if let Some(why) = self.fetched_again(s, h, d) {
+        if let Some(why) = self.fetched_again(h, d) {
             return Some(why.into());
         }
         match way(h, d) {
@@ -258,10 +258,10 @@ impl Links {
     /// Nothing is awaited before the row is in the list of the waiting ones. False when it could not be written down.
     async fn wait_again(self: &Arc<Self>, d: &Value, options: Map<String, Value>) -> bool {
         let (gid, had) = (d["gid"].as_str().unwrap_or(""), done(d));
-        let Some(source) = self.store().downloads.get(gid).map(|h| h.source.clone()) else { return false };
+        let Some((source, account_user)) = self.store().downloads.get(gid).map(|h| (h.source.clone(), h.account_user.clone())) else { return false };
         let (Some((why, answered, pause)), Some((dir, name))) = (passing_at(d, &source), folder_and_name(d)) else { return false };
         if let Some(seconds) = pause.filter(|_| http_status(d["errorMessage"].as_str().unwrap_or("")) == Some(509)) {
-            self.limit_met(&source, seconds);
+            self.limit_met(&source, &account_user, seconds);
         }
         match self.back_to_waiting(gid, had, &dir, &name, options, |h| h.waits(had, why, answered, pause)).await {
             Ok(id) => {
@@ -332,6 +332,8 @@ impl Links {
             key: if named { d["files"][0]["path"].as_str().map(key_of).unwrap_or_default() } else { String::new() },
             size: size_again(d, &options),
             size_precision: None,
+            damage: Default::default(),
+            account_user: String::new(),
             empty: false,
             busy: 0,
             silent: 0,

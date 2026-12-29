@@ -236,6 +236,12 @@ struct Job {
     /// Of a submission that sent it through TorBox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<Asked>,
+    /// Damaged-file retry count carried with this download (#715).
+    #[serde(default, skip_serializing_if = "damaged::Damage::is_empty")]
+    damage: damaged::Damage,
+    /// Account used for this download's address/transfer; empty when anonymous (#707, #718).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account_user: String,
     /// Never written: after a restart the share asks for it again.
     #[serde(skip)]
     password: Option<String>,
@@ -272,6 +278,12 @@ struct Handed {
     size: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size_precision: Option<crate::resolver::text::SizePrecision>,
+    /// Damaged-file retry count carried with this download (#715).
+    #[serde(default, skip_serializing_if = "damaged::Damage::is_empty")]
+    damage: damaged::Damage,
+    /// Account used for this download's address/transfer; empty when anonymous (#707, #718).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account_user: String,
     /// The file was found with no byte in it. The engine's list has that too, once it is read.
     #[serde(skip)]
     empty: bool,
@@ -322,9 +334,9 @@ struct Store {
     /// Until when Mega is not asked again (limits.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     limits: Vec<limits::Limit>,
-    /// Files that did not match their key, by their page (damaged.rs).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    damaged: BTreeMap<String, damaged::Damage>,
+    /// Legacy page-keyed damage map from older links.json; dropped on startup (#715, #722).
+    #[serde(default, rename = "damaged", skip_serializing)]
+    legacy_damaged: BTreeMap<String, Value>,
 }
 
 pub struct Links {
@@ -401,7 +413,12 @@ impl Links {
             None => Store::default(),
         };
         store.downloads.values_mut().for_each(Handed::after_a_start);
-        let migrated = store.migrate_failure_episodes();
+        let mut migrated = store.migrate_failure_episodes();
+        migrated |= store.migrate_limits();
+        if !store.legacy_damaged.is_empty() {
+            store.legacy_damaged.clear();
+            migrated = true;
+        }
         let again = store.newer_hosts(crate::resolver::ext::load::current_revision(downloads_dir));
         if again > 0 {
             tracing::info!("Newer site files: {again} failed downloads are asked for again");
@@ -592,15 +609,17 @@ impl Links {
                 "state": if j.step == Step::Failed { "failed" } else if j.paused { "paused" } else if j.step == Step::Fetching { "fetching" } else { "waiting" },
                 "note": j.row_note(on_the_way.contains(&j.id), &turn), "unresolved": j.unresolved, "from": j.from(asking.contains(&j.id)),
                 "again": if j.step == Step::Waiting && !j.paused { j.after.saturating_sub(now()) } else { 0 },
+                "withAccount": !j.account_user.is_empty(),
             }))
         }).collect();
         let notes: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.note.is_empty()).map(|(g, d)| (g.clone(), json!(d.note))).collect();
         let sources: Map<String, Value> = s.downloads.iter().map(|(g, d)| (g.clone(), d.from())).collect();
+        let with_account: Map<String, Value> = s.downloads.iter().filter(|(_, d)| !d.account_user.is_empty()).map(|(g, _)| (g.clone(), json!(true))).collect();
         let moved = s.recent_moved(now());
         // One the engine is just taking is still shown as its job (#470).
         let replaced: Vec<&String> = s.replaced.iter().chain(s.adding()).collect();
         let (for_name, allowed) = Self::names_told(&s);
-        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed }))
+        Ok(json!({ "jobs": jobs, "notes": notes, "sources": sources, "withAccount": with_account, "replaced": replaced, "returning": returning, "moved": moved, "unpack": self.unpack_notes(), "forName": for_name, "allowed": allowed }))
     }
 
     /// Takes the job off the list. What TorBox already has stays in the account.
@@ -787,8 +806,8 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, password: Some("secret".into()) };
-        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, empty: false, at: 0, password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into(), key: None } }, name: "a".into(), size: 1, size_precision: None, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, gid: String::new(), failure_episode: String::new(), note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors: Mirrors::default(), turned: false, asked: None, damage: Default::default(), account_user: String::new(), password: Some("secret".into()) };
+        let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, renewing: false, mirrors: Mirrors::default(), key: String::new(), size: 0, size_precision: None, damage: Default::default(), account_user: String::new(), empty: false, at: 0, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]), hosts: 1, ..Default::default() }).unwrap();
         assert!(!text.contains("secret"));
         let back: Store = serde_json::from_str(&text).unwrap();

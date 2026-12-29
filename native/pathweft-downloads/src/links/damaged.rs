@@ -4,7 +4,7 @@
 use super::mirrors::folder_and_name;
 use super::replacement::Next;
 use super::retry::STARTING;
-use super::{Handed, Links, Source, Store, Work, keys};
+use super::{Handed, Links, keys};
 use aria2_core::request::request_group::GroupId;
 use aria2_core::util::pathweft_crypt::{self, Wrong};
 use serde::{Deserialize, Serialize};
@@ -49,16 +49,18 @@ pub(super) struct Damage {
 }
 
 impl Damage {
+    pub(super) fn is_empty(&self) -> bool {
+        self.times == 0 && self.last.is_empty()
+    }
+
     /// A value that is not known, after a restart, is not the same as another.
     fn once_more(&self, value: &str) -> bool {
         self.times < MOST && (value.is_empty() || self.last != value)
     }
-}
 
-fn page_of(source: &Source) -> &str {
-    match source {
-        Source::Host { page, .. } => page,
-        _ => "",
+    fn note(&mut self, value: String) {
+        self.times += 1;
+        self.last = value;
     }
 }
 
@@ -75,26 +77,53 @@ fn said(wrong: Option<&Wrong>) -> String {
     wrong.map(|w| hex::encode(w.value)).unwrap_or_default()
 }
 
-/// Only the very file that was checked: whatever has its name by now is not touched.
+/// Only the very file that was checked: opened with DELETE access, not following reparse points, sharing neither write nor delete,
+/// compared on that handle and unlinked through it. Any doubt leaves the file untouched.
+#[cfg(windows)]
 fn remove(file: &Path, wrong: Option<&Wrong>) -> bool {
+    use std::fs::File;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FileDispositionInfo, OPEN_EXISTING, SetFileInformationByHandle,
+    };
     let Some(w) = wrong.filter(|w| w.path == file) else { return false };
-    let same = std::fs::symlink_metadata(file).is_ok_and(|now| now.is_file() && now.len() == w.length && now.modified().ok() == w.modified);
-    same && std::fs::remove_file(file).is_ok()
+    let Some(expected) = w.identity else { return false };
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            DELETE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let open = unsafe { File::from_raw_handle(handle as _) };
+    if pathweft_crypt::file_identity(&open) != Some(expected) {
+        return false;
+    }
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe {
+        SetFileInformationByHandle(
+            open.as_raw_handle() as _,
+            FileDispositionInfo,
+            &info as *const _ as *const _,
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        ) != 0
+    }
 }
 
-impl Store {
-    /// The count of a file that is no longer in the list goes with the next one's.
-    fn note_damage(&mut self, page: &str, value: String) {
-        let here = |p: &str| {
-            let of_job = |w: &Work| matches!(w, Work::File { source } if page_of(source) == p);
-            self.downloads.values().any(|h| page_of(&h.source) == p) || self.jobs.iter().any(|j| of_job(&j.work))
-        };
-        let gone: Vec<String> = self.damaged.keys().filter(|p| !here(p)).cloned().collect();
-        gone.iter().for_each(|p| { self.damaged.remove(p); });
-        let damage = self.damaged.entry(page.into()).or_default();
-        damage.times += 1;
-        damage.last = value;
-    }
+#[cfg(not(windows))]
+fn remove(_file: &Path, _wrong: Option<&Wrong>) -> bool {
+    false
 }
 
 impl Links {
@@ -103,42 +132,44 @@ impl Links {
     }
 
     /// The words for a damaged file that is fetched again in a moment.
-    pub(super) fn fetched_again(&self, s: &Store, h: &Handed, d: &Value) -> Option<&'static str> {
+    pub(super) fn fetched_again(&self, h: &Handed, d: &Value) -> Option<&'static str> {
         let again = is_damaged(h, d) && self.damage_choice().again();
-        (again && s.damaged.get(page_of(&h.source)).cloned().unwrap_or_default().once_more(&said(wrong(d).as_ref()))).then_some(STARTING)
+        (again && h.damage.once_more(&said(wrong(d).as_ref()))).then_some(STARTING)
     }
 
     /// The user starts it again, so it is counted anew.
     pub(super) fn forget_damage(&self, gid: &str) {
-        let mut s = self.store();
-        if let Some(page) = s.downloads.get(gid).map(|h| page_of(&h.source).to_string()) {
-            s.damaged.remove(&page);
+        if let Some(h) = self.store().downloads.get_mut(gid) {
+            h.damage = Damage::default();
         }
     }
 
     /// None: it is no such failure, or the file stays as it is. Else whether it has to be looked at again.
     pub(super) async fn damaged(&self, gid: &str, d: &Value) -> Option<bool> {
         let choice = self.damage_choice();
-        let page = {
+        let can_retry = {
             let s = self.store();
             let h = s.downloads.get(gid).filter(|h| choice != Choice::Keep && is_damaged(h, d))?;
-            page_of(&h.source).to_string()
+            h.damage.clone()
         };
         let (dir, name) = folder_and_name(d)?;
         let file = dir.join(&name);
         let wrong = wrong(d);
         let value = said(wrong.as_ref());
-        if choice.again() && self.store().damaged.get(&page).cloned().unwrap_or_default().once_more(&value) {
+        if choice.again() && can_retry.once_more(&value) {
             let Ok(options) = self.kept_options(gid, d).await else { return Some(true) };
             // Counted before anything is taken away; without that on the disk it could go on without end.
             let before = {
                 let mut s = self.store();
-                let before = s.damaged.clone();
-                s.note_damage(&page, value);
+                let Some(h) = s.downloads.get_mut(gid) else { return Some(false) };
+                let before = h.damage.clone();
+                h.damage.note(value);
                 before
             };
             if self.save().is_err() {
-                self.store().damaged = before;
+                if let Some(h) = self.store().downloads.get_mut(gid) {
+                    h.damage = before;
+                }
                 return Some(true);
             }
             tracing::info!("A damaged file is fetched again");
@@ -174,5 +205,26 @@ mod tests {
         assert!(d.once_more("aa"));
         assert!(!Damage { times: 3, last: "cc".into() }.once_more("dd"));
         assert_eq!([Choice::of("keep"), Choice::of("anything"), Choice::of("again_delete")], [Choice::Keep, Choice::Keep, Choice::AgainDelete]);
+    }
+
+    #[test]
+    fn remove_deletes_only_the_checked_file_and_keeps_a_replacement() {
+        let dir = std::env::temp_dir().join(format!("pathweft-dmg-{}", hex::encode(rand::random::<[u8; 6]>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file.bin");
+        std::fs::write(&path, b"damaged!").unwrap();
+        let identity = pathweft_crypt::file_identity(&std::fs::File::open(&path).unwrap());
+        let w = Wrong { value: [1; 8], path: path.clone(), identity };
+        // Replace the file with another of the same length before cleanup: it must stay.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"restored").unwrap();
+        assert!(!remove(&path, Some(&w)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"restored");
+        // An unchanged file matching the checked handle is removed.
+        let id2 = pathweft_crypt::file_identity(&std::fs::File::open(&path).unwrap());
+        let w2 = Wrong { value: [2; 8], path: path.clone(), identity: id2 };
+        assert!(remove(&path, Some(&w2)));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -139,6 +139,8 @@ struct Live {
     retry_at: u64,
     /// It comes from TorBox.
     torbox: bool,
+    /// Its address was fetched with the user's account (#718).
+    with_account: bool,
 }
 
 pub struct Programs {
@@ -342,7 +344,7 @@ impl Book {
             let error = if state == "waiting" { "" } else { &i.error };
             let mut told = json!({ "number": n + 1, "url": i.url, "name": text(&i.name), "state": state, "size": (i.size > 0).then_some(i.size), "done": i.done,
                 "speed": live.map_or(0, |l| l.speed), "path": text(&i.path), "error": text(error), "note": live.and_then(|l| text(&l.note)),
-                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at) });
+                "retry_at": live.filter(|l| state == "waiting" && l.retry_at > 0).map(|l| l.retry_at), "with_account": live.is_some_and(|l| l.with_account) });
             if let Some(p) = s.parts.get(i.part) {
                 told["source"] = json!(p.source);
                 told["file"] = json!((i.file > 0).then_some(i.file));
@@ -534,13 +536,14 @@ impl Links {
                     (row.live.state, row.live.note, row.error) = ("waiting", note, String::new());
                 }
                 row.live.torbox = s.downloads.get(gid).is_some_and(|h| matches!(h.source, Source::TorBox { .. }));
+                row.live.with_account = s.downloads.get(gid).is_some_and(|h| !h.account_user.is_empty());
                 seen.insert(gid.to_string(), row);
             }
             for j in s.jobs.iter().filter(|j| ids.contains(&j.id)) {
                 let failed = j.step == Step::Failed;
                 let state = if failed { "failed" } else if j.paused { "paused" } else if asking.contains(&j.id) { "needs_owner" } else { "waiting" };
                 let torbox = !matches!(j.work, super::Work::File { source: Source::Host { .. } | Source::Direct { .. } });
-                let live = Live { state, speed: j.speed, torbox, note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
+                let live = Live { state, speed: j.speed, torbox, with_account: !j.account_user.is_empty(), note: if failed { String::new() } else { j.row_note(on_the_way.contains(&j.id), &turn) }, retry_at: if j.after > now() { j.after } else { 0 } };
                 seen.insert(j.id.clone(), Seen { live, name: if j.unnamed { String::new() } else { j.name.clone() }, size: j.size, done: j.done(), error: if failed { j.note.clone() } else { String::new() }, ..Default::default() });
             }
             // The engine forgets at its start what it finished: the finish history still knows. Not read, it is asked at the next look.
@@ -622,7 +625,11 @@ impl Links {
         let added = self.add(numbered.collect(), plan).await;
         self.programs.book().joined(&id, &added.joined);
         self.program_added(&id, &added.ids, &added.errors);
-        self.after_change(&id).await
+        let mut out = self.after_change(&id).await?;
+        if let Some(trouble) = added.account_trouble {
+            out["account_trouble"] = json!(trouble);
+        }
+        Ok(out)
     }
 
     /// The submission after something was done to it: an engine that does not answer now must not read as "nothing was done".

@@ -124,13 +124,46 @@ pub fn forget(gid: u64) {
     wrongs().remove(&gid);
 }
 
+/// The identity of a file on disk, taken from the very handle that was checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub volume_serial: u32,
+    pub file_index: u64,
+    pub length: u64,
+    pub modified: u64,
+}
+
+/// Reads the identity of an open regular file handle; None on non-Windows, on a reparse point or directory, or on error.
+#[cfg(windows)]
+pub fn file_identity(file: &File) -> Option<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+    };
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+    if ok == 0 || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 {
+        return None;
+    }
+    Some(FileIdentity {
+        volume_serial: info.dwVolumeSerialNumber,
+        file_index: ((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64),
+        length: ((info.nFileSizeHigh as u64) << 32) | (info.nFileSizeLow as u64),
+        modified: ((info.ftLastWriteTime.dwHighDateTime as u64) << 32) | (info.ftLastWriteTime.dwLowDateTime as u64),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn file_identity(_file: &File) -> Option<FileIdentity> {
+    None
+}
+
 /// A finished file that did not match its key: the value it has instead, and the file as it was when it was checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wrong {
     pub value: [u8; 8],
     pub path: PathBuf,
-    pub length: u64,
-    pub modified: Option<std::time::SystemTime>,
+    pub identity: Option<FileIdentity>,
 }
 
 static WRONG: LazyLock<Mutex<HashMap<u64, Wrong>>> = LazyLock::new(Mutex::default);
@@ -201,9 +234,9 @@ pub async fn verify(group: &Arc<RwLock<RequestGroup>>, path: PathBuf) -> Result<
     let task = Box::new(FileCheck { found: Arc::clone(&found), ..FileCheck::new(cipher, path.clone(), total) });
     let outcome = man::enqueue_with_outcome_for_group(&man::shared(), Arc::clone(group), task).await?;
     if !outcome.verified {
-        let value = *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let (Some(value), Ok(file)) = (value, tokio::fs::metadata(&path).await) {
-            wrongs().insert(group.recover().gid().value(), Wrong { value, path, length: file.len(), modified: file.modified().ok() });
+        let found = *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((value, identity)) = found {
+            wrongs().insert(group.recover().gid().value(), Wrong { value, path, identity });
         }
         return Err(Aria2Error::Checksum("the finished file does not match the check value in its key".into()));
     }
@@ -222,6 +255,7 @@ struct State {
     whole: [u8; 16],
     done: u64,
     ended: bool,
+    identity: Option<FileIdentity>,
 }
 
 struct FileCheck {
@@ -233,13 +267,13 @@ struct FileCheck {
     done: u64,
     finished: bool,
     passed: bool,
-    /// The value the file has, once it is read.
-    found: Arc<Mutex<Option<[u8; 8]>>>,
+    /// The value and identity of the file, once it is read.
+    found: Arc<Mutex<Option<([u8; 8], Option<FileIdentity>)>>>,
 }
 
 impl FileCheck {
     fn new(cipher: Arc<Cipher>, path: PathBuf, total: u64) -> Self {
-        let state = State { file: None, buffer: Vec::new(), size: FIRST, whole: [0; 16], done: 0, ended: false };
+        let state = State { file: None, buffer: Vec::new(), size: FIRST, whole: [0; 16], done: 0, ended: false, identity: None };
         Self { cipher, path, total, state: Some(state), done: 0, finished: false, passed: false, found: Arc::default() }
     }
 }
@@ -266,6 +300,9 @@ fn next_piece(cipher: &Cipher, path: &Path, mut state: State) -> Result<State> {
     }
     state.done += have as u64;
     state.ended = have < state.size;
+    if state.ended {
+        state.identity = file_identity(&file);
+    }
     state.size = (state.size + FIRST).min(LARGEST);
     state.file = Some(file);
     Ok(state)
@@ -302,7 +339,7 @@ impl CheckIntegrityTask for FileCheck {
             let whole = self.cipher.size.map_or(self.total == 0 || self.total == state.done, |size| size == state.done);
             self.passed = whole && check == self.cipher.check;
             self.finished = true;
-            *self.found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(check);
+            *self.found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((check, state.identity));
         }
         self.state = Some(state);
         Ok(())

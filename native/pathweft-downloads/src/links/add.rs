@@ -45,6 +45,8 @@ pub struct Added {
     pub errors: Vec<(usize, String, bool)>,
     /// Of a program: the links whose file was in the list already, added by the owner.
     pub joined: Vec<usize>,
+    /// Known account trouble for a host in this add, without making any extra request (#718).
+    pub account_trouble: Option<String>,
 }
 
 /// One file to add: its links' numbers, the first of them, and the others as mirrors.
@@ -112,6 +114,9 @@ impl Links {
     pub async fn add(&self, links: Vec<(usize, Option<Found>)>, plan: Plan) -> Added {
         let mut out = Added::default();
         let files = self.files_of(links, &plan, &mut out);
+        if files.iter().any(|o| matches!(o.found.kind, Kind::Host(h) if h == super::limits::MEGA)) {
+            out.account_trouble = self.signed_in(super::limits::MEGA).and_then(|s| s.account.trouble());
+        }
         let mut taken: HashSet<String> = self.store().jobs.iter().map(|j| path_key(&j.dir, &j.name)).collect();
         let mut jobs = Vec::new();
         let single_link = files.len() == 1;
@@ -221,15 +226,19 @@ impl Links {
             if exact.as_deref() == Some("0") {
                 job_opts.insert(SIZE.into(), json!("0"));
             }
-            // The check was told when to ask again: so long this one waits too.
-            let (after, note) = match (&work, f.again_at) {
-                (Work::File { source: Source::Host { .. } }, Some(at)) => (at, f.detail.clone().unwrap_or_default()),
+            // The check was told when to ask again: so long this one waits too. A transfer limit becomes a durable hold (#716).
+            let (after, note) = match (&work, f.again_at, f.limit_until) {
+                (Work::File { source }, Some(at), Some(until)) => {
+                    self.limit_until(source, "", until);
+                    (at, f.detail.clone().unwrap_or_default())
+                }
+                (Work::File { source: Source::Host { .. } }, Some(at), None) => (at, f.detail.clone().unwrap_or_default()),
                 _ => (0, String::new()),
             };
             let asked = plan.asked.get(&index).filter(|_| !matches!(work, Work::File { .. })).cloned();
             let id = new_id();
             out.ids.extend(numbers.iter().map(|n| (*n, id.clone())));
-            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, asked, password: f.password.clone() });
+            jobs.push(Job { id, work, name: shown, size: f.size.unwrap_or(0), size_precision: f.size_precision, dir, unnamed, plain: plan.plain, step: Step::Waiting, gid: String::new(), failure_episode: String::new(), note, paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, had: 0, restart_416_used: false, single_use: false, busy: 0, silent: 0, no_link: 0, unresolved: String::new(), mirrors, turned: false, asked, damage: Default::default(), account_user: String::new(), password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).
