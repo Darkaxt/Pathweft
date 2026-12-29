@@ -361,3 +361,247 @@ async fn engine_cleanup_cancels_only_its_running_gids() {
     file_alloc_man.write().await.cancel_all();
     assert!(other_rx.await.unwrap().is_err());
 }
+
+#[tokio::test]
+async fn pause_and_remove_cancel_active_file_allocation_and_resume_finishes() {
+    use crate::filesystem::file_allocation::AllocationStrategy;
+    use crate::filesystem::file_allocation_man::{enqueue_path, shared};
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let target_size: u64 = 64 * 1024 * 1024;
+
+    // Pause during active preallocation ends it cleanly, and resuming finishes the file.
+    let mut ctx = test_ctx(true);
+    ctx.file_alloc_man = shared();
+    let gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/big.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    ctx.group_man.find_group(gid).unwrap().recover().inc_commands();
+
+    let pause_path = temp.path().join("pause_alloc.bin");
+    let alloc_task = tokio::spawn({
+        let man = Arc::clone(&ctx.file_alloc_man);
+        let path = pause_path.clone();
+        async move {
+            enqueue_path(&man, &path, target_size, AllocationStrategy::Prealloc, false, gid.value())
+                .await
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ctx.file_alloc_man.read().await.has_gid(gid.value()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("allocation should start");
+
+    let (cmd_tx, mut cmd_rx) = crate::engine::engine_command::channel();
+    cmd_tx.send(EngineCommand::Pause { gid }).unwrap();
+    let (completion_tx, mut completion_rx) = mpsc::unbounded_channel();
+    let mut running_downloads = Vec::new();
+    let mut halt_requested = false;
+    let mut force_halt_requested = false;
+    process_engine_commands(
+        &mut ctx,
+        &mut cmd_rx,
+        &mut running_downloads,
+        &mut halt_requested,
+        &mut force_halt_requested,
+        &completion_tx,
+    )
+    .await;
+
+    let alloc_result = tokio::time::timeout(Duration::from_secs(5), alloc_task)
+        .await
+        .expect("pause must cancel allocation")
+        .expect("task join");
+    let err = alloc_result.expect_err("cancelled allocation returns error");
+    completion_tx
+        .send((gid, 1, TaskResult::Failed(err)))
+        .unwrap();
+    process_task_completions(&ctx, &mut completion_rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    assert_eq!(
+        ctx.group_man.find_group(gid).unwrap().recover().status(),
+        DownloadStatus::Paused
+    );
+    let partial_len = std::fs::metadata(&pause_path).map(|m| m.len()).unwrap_or(0);
+    assert!(partial_len < target_size, "allocation should stop before full size");
+
+    // Resume finishes the remaining space.
+    enqueue_path(
+        &ctx.file_alloc_man,
+        &pause_path,
+        target_size,
+        AllocationStrategy::Prealloc,
+        false,
+        gid.value(),
+    )
+    .await
+    .expect("resumed allocation finishes");
+    assert_eq!(std::fs::metadata(&pause_path).unwrap().len(), target_size);
+
+    // Same for remove: cancels active allocation and ends as Removed.
+    let remove_gid = ctx
+        .group_man
+        .add_group(
+            vec!["http://example.com/big2.bin".to_string()],
+            DownloadOptions::default(),
+        )
+        .unwrap();
+    ctx.group_man.fill_from_reserver();
+    ctx.group_man
+        .find_group(remove_gid)
+        .unwrap()
+        .recover()
+        .inc_commands();
+
+    let remove_path = temp.path().join("remove_alloc.bin");
+    let remove_task = tokio::spawn({
+        let man = Arc::clone(&ctx.file_alloc_man);
+        let path = remove_path.clone();
+        async move {
+            enqueue_path(
+                &man,
+                &path,
+                target_size,
+                AllocationStrategy::Prealloc,
+                false,
+                remove_gid.value(),
+            )
+            .await
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ctx.file_alloc_man.read().await.has_gid(remove_gid.value()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("remove allocation should start");
+
+    cmd_tx
+        .send(EngineCommand::RemoveDownload { gid: remove_gid })
+        .unwrap();
+    process_engine_commands(
+        &mut ctx,
+        &mut cmd_rx,
+        &mut running_downloads,
+        &mut halt_requested,
+        &mut force_halt_requested,
+        &completion_tx,
+    )
+    .await;
+
+    let remove_result = tokio::time::timeout(Duration::from_secs(5), remove_task)
+        .await
+        .expect("remove must cancel allocation")
+        .expect("task join");
+    let err = remove_result.expect_err("cancelled allocation returns error");
+    completion_tx
+        .send((remove_gid, 1, TaskResult::Failed(err)))
+        .unwrap();
+    process_task_completions(&ctx, &mut completion_rx, &mut Vec::new(), &mut HashSet::new()).await;
+
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&remove_gid.to_hex_string())
+            .expect("removed result")
+            .status,
+        DownloadStatus::Removed
+    );
+}
+
+#[cfg(feature = "bittorrent")]
+#[tokio::test]
+async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
+    let ctx = test_ctx(false);
+    ctx.group_man.set_max_concurrent(4);
+
+    let mut torrent = b"d4:infod5:filesl\
+        d6:lengthi4096e4:pathl5:a.binee\
+        d6:lengthi4096e4:pathl5:b.binee\
+        e4:name4:pair12:piece lengthi8192e6:pieces20:"
+        .to_vec();
+    torrent.extend_from_slice(&[0u8; 20]);
+    torrent.extend_from_slice(b"ee");
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir1 = temp.path().join("d1").to_string_lossy().into_owned();
+    let dir2 = temp.path().join("d2").to_string_lossy().into_owned();
+
+    let gid1 = ctx
+        .group_man
+        .add_group(
+            vec!["bt://0000000000000001".to_string()],
+            DownloadOptions {
+                dir: Some(dir1),
+                select_file: Some("1".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+    let gid2 = ctx
+        .group_man
+        .add_group(
+            vec!["bt://0000000000000002".to_string()],
+            DownloadOptions {
+                dir: Some(dir2),
+                select_file: Some("2".to_string()),
+                ..DownloadOptions::default()
+            },
+        )
+        .unwrap();
+
+    for gid in [gid1, gid2] {
+        ctx.group_man
+            .find_group(gid)
+            .unwrap()
+            .recover_mut()
+            .set_bt_metadata_data(torrent.clone());
+    }
+
+    // First promotion starts only gid1; gid2 waits in the queue without failing.
+    let first = ctx.group_man.fill_from_reserver();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].recover().gid(), gid1);
+    assert_eq!(
+        ctx.group_man.find_group(gid2).unwrap().recover().status(),
+        DownloadStatus::Waiting
+    );
+
+    // Complete gid1 -> gid2 is promoted next and also completes.
+    ctx.group_man.find_group(gid1).unwrap().recover().inc_commands();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    tx.send((gid1, 1, TaskResult::Success)).unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid1.to_hex_string())
+            .expect("gid1 stopped")
+            .status,
+        DownloadStatus::Complete
+    );
+
+    let second = ctx.group_man.fill_from_reserver();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].recover().gid(), gid2);
+
+    ctx.group_man.find_group(gid2).unwrap().recover().inc_commands();
+    tx.send((gid2, 2, TaskResult::Success)).unwrap();
+    process_task_completions(&ctx, &mut rx, &mut Vec::new(), &mut HashSet::new()).await;
+    assert_eq!(
+        ctx.group_man
+            .find_stopped_result(&gid2.to_hex_string())
+            .expect("gid2 stopped")
+            .status,
+        DownloadStatus::Complete
+    );
+}

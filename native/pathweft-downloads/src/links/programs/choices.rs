@@ -16,7 +16,7 @@ pub(super) const NOT_CHOSEN: &str = "Not chosen";
 pub(super) struct Choice {
     /// Its download can get another id meanwhile; this stays.
     key: String,
-    gid: String,
+    pub(super) gid: String,
     /// The files that are fetched from now on, as the engine numbers them.
     list: String,
     says: Vec<Says>,
@@ -58,26 +58,28 @@ impl Book {
         let mut files = files.to_vec();
         files.sort_unstable();
         files.dedup();
+        let wanted: HashSet<usize> = files.iter().copied().collect();
         let row = from_engine(d);
         // One that let go of the download altogether stays out of it.
         let in_it = |i: &Item| i.id == gid && i.file > 0 && !i.alone && (i.state != State::Cancelled || i.error == NOT_CHOSEN);
-        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it)).collect();
+        let unchosen = |s: &Submission| s.items.iter().any(|i| i.id == gid && s.holds_place(i));
+        let of: Vec<&Submission> = self.submissions.iter().filter(|s| by == Some(s.id.as_str()) || s.items.iter().any(in_it) || unchosen(s)).collect();
         let only = of.len() == 1 && !of[0].items.iter().any(|i| i.id == gid && i.shared);
         let says = of.iter().map(|s| {
             let mut says = Says { id: s.id.clone(), on: Vec::new(), off: Vec::new(), gone: Vec::new(), new: Vec::new() };
-            let mut has = Vec::new();
+            let mut has = HashSet::new();
             for (at, i) in s.items.iter().enumerate().filter(|(_, i)| i.id == gid && i.file > 0 && !i.alone) {
                 let Some(n) = i.own(&row).map(|f| f.index) else { continue };
-                has.push(n);
-                match (files.contains(&n), i.state) {
+                has.insert(n);
+                match (wanted.contains(&n), i.state) {
                     (true, State::Cancelled) => says.on.push(at),
                     (false, State::Open | State::Failed) => says.off.push(at),
                     _ => {}
                 }
             }
-            // A torrent in a link list numbers its files in its own way.
-            if row.holds == 0 && (by == Some(s.id.as_str()) || by.is_none() && only) {
-                says.new = named(d).into_iter().filter(|(n, ..)| files.contains(n) && !has.contains(n)).collect();
+            // A torrent in a link list numbers its files in its own way. One that waited for the choice has none of them yet.
+            if row.holds == 0 && (unchosen(s) || by == Some(s.id.as_str()) || by.is_none() && only) {
+                says.new = named(d).into_iter().filter(|(n, ..)| wanted.contains(n) && !has.contains(n)).collect();
             }
             says
         }).collect();
@@ -111,6 +113,10 @@ impl Book {
         for says in c.says {
             let Some(s) = self.submissions.iter_mut().find(|s| s.id == says.id) else { continue };
             let Some(one) = s.items.iter().find(|i| i.id == c.gid).cloned() else { continue };
+            // The row that stood for all files becomes the first that was chosen; the places of the others stay. Cancelled meanwhile, it stays so.
+            let mut place = s.items.iter().position(|i| i.id == c.gid && s.holds_place(i));
+            let gone = one.file == 0 && place.is_none();
+            let has: HashSet<usize> = s.items.iter().filter(|i| i.id == c.gid).map(|i| i.file).collect();
             for (at, i) in s.items.iter_mut().enumerate().filter(|(_, i)| i.id == c.gid && i.state != State::Complete) {
                 if says.on.contains(&at) {
                     (i.state, i.missing) = (State::Open, None);
@@ -122,9 +128,11 @@ impl Book {
                     i.error.clear();
                 }
             }
-            for (file, name, size) in says.new {
-                if s.items.iter().all(|i| i.id != c.gid || i.file != file) {
-                    s.items.push(Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() });
+            for (file, name, size) in says.new.into_iter().filter(|(file, ..)| !gone && !has.contains(file)) {
+                let new = Item { name, size, file, path: String::new(), done: 0, state: State::Open, error: String::new(), missing: None, ..one.clone() };
+                match place.take() {
+                    Some(at) => s.items[at] = new,
+                    None => s.items.push(new),
                 }
             }
             for i in s.items.iter().filter(|i| i.id == c.gid) {
@@ -177,7 +185,7 @@ impl Links {
             return self.choose(choice).await;
         }
         // No submission has it: there is nothing to keep in step.
-        self.select(gid, &choice.list).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
+        self.select(gid, &choice.list, start).await.map_err(|e| super::super::plain_error(&e.to_string()))?;
         if start {
             self.go_on(gid).await?;
         }
@@ -207,7 +215,7 @@ impl Links {
 
     async fn settle_choice(&self, key: &str) -> Result<(), String> {
         let Some(c) = self.chosen_now(key) else { return Ok(()) };
-        match self.select(&c.gid, &c.list).await {
+        match self.select(&c.gid, &c.list, c.start).await {
             Ok(()) => {}
             Err(CallError::Rejected(e)) => {
                 // Under another id by now, that one is asked in the next round.
@@ -311,11 +319,15 @@ impl Links {
     }
 
     /// Which files of a download are fetched. The engine itself stops a running one for that, and it keeps its place.
-    async fn select(&self, gid: &str, list: &str) -> Result<(), CallError> {
+    /// `start`: it is let go next, which ends its waiting for a choice; one that stays paused is told here.
+    async fn select(&self, gid: &str, list: &str, start: bool) -> Result<(), CallError> {
         if self.selected(gid).await? == list {
             return Ok(());
         }
-        let change = json!({ "select-file": list, "pathweft-restart": "true" });
+        let mut change = json!({ "select-file": list, "pathweft-restart": "true" });
+        if !start {
+            change["pause-metadata"] = json!("false");
+        }
         match self.rpc.call_checked("aria2.changeOption", vec![json!(gid), change]).await {
             Ok(_) => Ok(()),
             // The answer was lost: the engine says what it has.

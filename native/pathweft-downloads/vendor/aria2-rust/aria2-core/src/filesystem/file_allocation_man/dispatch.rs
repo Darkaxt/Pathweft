@@ -103,6 +103,9 @@ async fn run_entry_allocation(entry: &mut FileAllocationEntry) -> Result<()> {
                 return Ok(());
             }
             for (path, length) in files {
+                if entry.is_cancelled() {
+                    return Err(cancelled_error());
+                }
                 if *length == 0 {
                     continue;
                 }

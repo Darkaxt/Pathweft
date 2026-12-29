@@ -164,13 +164,23 @@ impl Command for BtDownloadCommand {
             if strategy != AllocationStrategy::None {
                 let gid = self.group.recover().gid().value();
                 let man = file_allocation_man::shared();
+                let selected_files = self.allocation_files(total_size);
                 let allocation_files = if self.hash_check_completed {
                     integrity_finished_action
                         .file_allocation
-                        .clone()
-                        .unwrap_or_else(|| self.integrity_files(total_size))
+                        .as_ref()
+                        .map(|files| {
+                            let wanted: std::collections::HashSet<&std::path::Path> =
+                                selected_files.iter().map(|f| f.path.as_path()).collect();
+                            files
+                                .iter()
+                                .filter(|f| wanted.contains(f.path.as_path()))
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or(selected_files)
                 } else {
-                    self.integrity_files(total_size)
+                    selected_files
                 };
                 if self.multi_file_layout.is_some() {
                     let files: Vec<(std::path::PathBuf, u64)> = allocation_files
