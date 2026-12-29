@@ -141,6 +141,7 @@ impl super::RequestGroup {
             self.clear_bt_file_errors();
             self.clear_pause();
             self.control_flags.clear_halt();
+            *self.halt_reason.recover_mut() = HaltReason::None;
             // Also clear a pending restart intent so a group that was paused
             // by `reduce_to_limit()` (which sets the restart flag alongside
             // pause) does not carry a stale flag after a manual unpause.

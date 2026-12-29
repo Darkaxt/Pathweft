@@ -64,7 +64,7 @@ internal sealed partial class DownloadProgramsCommand
     /// A row of the page.
     static JsonObject Row(DownloadItem i, string note) => new()
     {
-        ["id"] = i.Gid, ["name"] = Public(i.Name), ["state"] = i.ModuleNote == "Choose files" ? "choose_files" : i.Status, ["status"] = Public(DownloadRow.StatusOf(i, note)), ["folder"] = i.Dir,
+        ["id"] = i.Gid, ["name"] = Public(i.Name), ["state"] = DownloadsClient.WaitsForChoice(i) ? "choose_files" : i.Status, ["status"] = Public(DownloadRow.StatusOf(i, note)), ["folder"] = i.Dir,
         ["size"] = i.TotalLength > 0 ? i.TotalLength : null, ["done"] = i.CompletedLength, ["progress"] = Math.Round(i.Progress, 1), ["speed"] = i.DownloadSpeed, ["upload_speed"] = i.UploadSpeed, ["uploaded"] = i.Uploaded,
         ["seconds_left"] = DownloadRow.SecondsLeft(i) is { } left ? (long)Math.Ceiling(left) : null, ["torrent"] = i.IsTorrent, ["seeding"] = i.Seeding && i.Status == "active",
         ["source"] = i.From?.Site, ["torbox"] = i.From?.TorBox, ["with_account"] = i.WithAccount, ["mirrors"] = i.From is { Mirrors.Length: > 1 } from ? Array(from.Mirrors.Select(m => m.Site)) : null,
@@ -325,7 +325,16 @@ internal sealed partial class DownloadProgramsCommand
             case "pause" when ask.All && seen == null: if (await client.PauseAllAsync() == null) throw Silent(); break;
             case "resume" when ask.All && seen == null: foreach (string error in await client.ResumeAllAsync()) Fail(null, error); break;
             case "pause": await Each(CanPause, "Only a download that is running or waiting can be paused.", async i => { if (await client.PauseAsync(i.Gid) == null) throw Silent(); }); break;
-            case "resume": await Each(CanResume, "Only a paused or failed download can be resumed.", async i => ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid)); break;
+            case "resume":
+                // CHO-2: one that is named alone starts, with all of its files.
+                bool several = ask.All || items.Length > 1;
+                await Each(i => CanResume(i) && !(ask.All && DownloadsClient.WaitsForChoice(i)), "Only a paused or failed download can be resumed.", async i =>
+                {
+                    if (several && DownloadsClient.WaitsForChoice(i)) throw new InvalidOperationException(DownloadsClient.ChooseFirst);
+                    ids.Add(await client.ResumeAsync(i.Gid) ?? i.Gid);
+                });
+                if (ask.All && items.Count(DownloadsClient.WaitsForChoice) is > 0 and var still) Fail(null, DownloadsClient.StillWait(still));
+                break;
             case "cancel":
                 // Contract 6: what another submission or the owner uses too keeps its files, with the third right as well.
                 HashSet<string> shared = ask.Delete ? [.. await client.ProgramSharedAsync()] : [];
@@ -365,7 +374,7 @@ internal sealed partial class DownloadProgramsCommand
         var files = await client.GetFilesAsync(i.Gid);
         if (files.Length == 0) throw new IOException(client.LastError ?? "Its files could not be read.");
         if (numbers.Except(files.Select(f => f.Index)).Any()) throw new InvalidOperationException("It has no file of that number.");
-        await client.ChooseFilesAsync(i.Gid, numbers, i.ModuleNote == "Choose files");
+        await client.ChooseFilesAsync(i.Gid, numbers, DownloadsClient.WaitsForChoice(i));
     }
 
     // --- the rest of the page ---

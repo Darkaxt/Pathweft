@@ -254,28 +254,6 @@ impl Links {
         Ok(id.into())
     }
 
-    /// DL-34: Resume all: what is paused and what failed. Gives what could not be started, with its name.
-    pub async fn resume_all(&self) -> Result<Vec<String>, String> {
-        // Not the engine's either then: it may have one of those that stay paused already (#490).
-        self.pause(None, false)?;
-        self.rpc.call_checked("aria2.unpauseAll", vec![]).await.map_err(|e| match e {
-            CallError::Rejected(m) => plain_error(&m),
-            CallError::Uncertain(_) => "The engine's answer was lost; look at the list".into(),
-        })?;
-        let mut errors = Vec::new();
-        let stopped = self.rpc.tell_stopped_all_keys(&["gid", "status", "pathweftFiles"]).await?;
-        let taken: HashSet<String> = { let s = self.store(); s.replaced.iter().chain(s.in_moves()).chain(s.adding()).cloned().collect() };
-        for d in stopped.iter().filter(|d| d["status"] == "error" && !taken.contains(d["gid"].as_str().unwrap_or(""))) {
-            if let Err(e) = self.try_again(d["gid"].as_str().unwrap_or("")).await {
-                let path = crate::rpc_client::first_file(d)["path"].as_str().unwrap_or("");
-                let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("A download");
-                errors.push(format!("{name}: {e}"));
-            }
-        }
-        let _ = self.rpc.save_session().await;
-        Ok(errors)
-    }
-
     /// DL-26: "Try again" on a failed download.
     pub(super) async fn try_again(&self, gid: &str) -> Result<String, String> {
         let _reservation = self.reserve_replacement(gid).ok_or("This download is being added again already")?;
@@ -294,6 +272,9 @@ impl Links {
         let own = self.rpc.get_option(gid).await?;
         let mut options = super::in_memory::split(preserved_download_options(&own, &self.rpc.get_global_option().await?));
         self.believe(gid, d, &mut options);
+        if self.programs.awaits_choice(gid) {
+            options.insert("pause-metadata".into(), json!("true"));
+        }
         Ok(options)
     }
 

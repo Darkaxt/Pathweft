@@ -211,6 +211,7 @@ pub fn prepare_group_metadata(
         meta.info.piece_length,
         meta.info_hash.as_hex(),
     );
+    group.set_total_length(meta.total_size());
     group.set_download_context(std::sync::Arc::new(context));
     Ok(())
 }

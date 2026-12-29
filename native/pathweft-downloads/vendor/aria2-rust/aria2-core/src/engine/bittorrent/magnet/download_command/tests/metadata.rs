@@ -177,6 +177,7 @@ async fn a_magnet_waits_for_the_choice_of_files() {
         assert_eq!(group.status(), DownloadStatus::Paused);
         assert!(group.is_pause_requested());
         assert!(group.waits_for_choice());
+        assert!(group.total_length() > 0);
         assert!(group.bt_metadata_data().is_some());
         let context = group.get_download_context().expect("its files are known");
         assert!(!context.get_file_entries().is_empty());

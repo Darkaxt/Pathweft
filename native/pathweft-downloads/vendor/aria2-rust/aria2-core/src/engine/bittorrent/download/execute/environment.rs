@@ -90,6 +90,37 @@ impl BtDownloadCommand {
         }
     }
 
+    pub(crate) fn allocation_files(
+        &self,
+        total_size: u64,
+    ) -> Vec<crate::checksum::check_integrity::IntegrityFile> {
+        let context = self.group.recover().get_download_context();
+        match self.multi_file_layout.as_ref() {
+            Some(layout) => layout
+                .file_list()
+                .iter()
+                .filter(|entry| {
+                    context
+                        .as_ref()
+                        .and_then(|ctx| ctx.get_file_entries().get(entry.index))
+                        .is_none_or(|file_entry| file_entry.is_requested())
+                })
+                .filter_map(|entry| {
+                    layout.file_absolute_path(entry.index).map(|path| {
+                        crate::checksum::check_integrity::IntegrityFile::new(
+                            path.to_path_buf(),
+                            entry.length,
+                        )
+                    })
+                })
+                .collect(),
+            None => vec![crate::checksum::check_integrity::IntegrityFile::new(
+                self.output_path.clone(),
+                total_size,
+            )],
+        }
+    }
+
     pub(super) fn bt_payload_exists(&self) -> bool {
         match self.multi_file_layout.as_ref() {
             Some(layout) => layout.file_list().into_iter().all(|entry| {
