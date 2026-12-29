@@ -1344,25 +1344,44 @@ public partial class PaneView : UserControl
                 if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest,counts);}
                 catch(OperationCanceledException)when(!cts.Token.IsCancellationRequested){}
                 catch(Exception ex)when(ex is InvalidOperationException or System.ComponentModel.Win32Exception){} // unavailable metadata: actual scoped traversal below
-                await Task.Run(()=>Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
+                await Task.Run(()=>
                 {
-                    using var publication=new SizeCache.Measurement(e.Path);
-                    string source=Path.TrimEndingDirectorySeparator(sources[e]);
-                    long total;bool fromIndex=indexed.TryGetValue(source,out total);
-                    (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
-                    try{if(!fromIndex){var directory=new DirectoryInfo(source);total=SizeCache.Get(source,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(source,cts.Token);}}}
-                    catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
-                    // Await dispatch so the invalidation registration survives until
-                    // publication; eviction from the bounded hot cache is irrelevant.
-                    Dispatcher.InvokeAsync(()=>
+                    var ui=new UiBatch(Dispatcher);
+                    object uiLock=new();
+                    try
                     {
-                        if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
-                        e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
-                        e.Size=total;if(fromIndex&&newest.TryGetValue(source,out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
-                        if(fromIndex&&content&&counts.TryGetValue(source,out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
-                        else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
-                    }).Task.GetAwaiter().GetResult();
-                }),cts.Token);
+                        Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
+                        {
+                            var publication=new SizeCache.Measurement(e.Path);
+                            bool handedOff=false;
+                            try
+                            {
+                                string source=Path.TrimEndingDirectorySeparator(sources[e]);
+                                long total;bool fromIndex=indexed.TryGetValue(source,out total);
+                                (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
+                                try{if(!fromIndex){var directory=new DirectoryInfo(source);total=SizeCache.Get(source,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(source,cts.Token);}}}
+                                catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
+                                lock(uiLock)
+                                {
+                                    ui.Add(()=>
+                                    {
+                                        using(publication)
+                                        {
+                                            if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
+                                            e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
+                                            e.Size=total;if(fromIndex&&newest.TryGetValue(source,out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
+                                            if(fromIndex&&content&&counts.TryGetValue(source,out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
+                                            else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
+                                        }
+                                    });
+                                    handedOff=true;
+                                }
+                            }
+                            finally{if(!handedOff)publication.Dispose();}
+                        });
+                    }
+                    finally{lock(uiLock)ui.Flush();}
+                },cts.Token);
             }
             catch(OperationCanceledException)when(cts.IsCancellationRequested){}
         }

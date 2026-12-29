@@ -77,23 +77,32 @@ public partial class PaneView
 
     async Task FillFolders(List<Entry> folders, CancellationToken token)
     {
+        // L4: folders still waiting on StartSizing get their Content counts from StartSizing in one pass.
+        folders = folders.Where(e => e.Size >= 0 || suspendSizing).ToList();
         if (folders.Count == 0) return;
         var counts = new Dictionary<string, FolderCounts>(StringComparer.OrdinalIgnoreCase);
         // a junction or folder link shows what the folder it points to holds
         var sources = folders.ToDictionary(e => e, e => Path.TrimEndingDirectorySeparator(e.SourcePath));
         try { await IndexedSearch.FolderSizesAsync(sources.Values.Distinct(StringComparer.OrdinalIgnoreCase), token, counts: counts); }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException) { } // counted on disk below
-        foreach (var e in folders)
+        var ui = new UiBatch(Dispatcher);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            if (counts.TryGetValue(sources[e], out var c))
+            foreach (var e in folders)
             {
-                Post(() => ShowFolder(e, c.Files, c.Dirs, c.HiddenFiles, c.HiddenDirs, 0, false));
-                continue;
+                token.ThrowIfCancellationRequested();
+                if (counts.TryGetValue(sources[e], out var c))
+                {
+                    var row = e;
+                    ui.Add(() => ShowFolder(row, c.Files, c.Dirs, c.HiddenFiles, c.HiddenDirs, 0, false));
+                    continue;
+                }
+                var (files, dirs, unreadable, partial) = CountTree(sources[e], token);
+                var entry = e;
+                ui.Add(() => ShowFolder(entry, files, dirs, 0, 0, unreadable, partial));
             }
-            var (files, dirs, unreadable, partial) = CountTree(sources[e], token);
-            Post(() => ShowFolder(e, files, dirs, 0, 0, unreadable, partial));
         }
+        finally { ui.Flush(); }
     }
 
     static readonly EnumerationOptions EveryEntry = new() { IgnoreInaccessible = false, AttributesToSkip = 0 };
@@ -151,12 +160,18 @@ public partial class PaneView
             try { kinds = await IndexedSearch.FileKindsAsync(todo.Select(e => e.Path), token); }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException) { kinds = new(StringComparer.OrdinalIgnoreCase); }
             var pending = new List<Entry>();
-            foreach (var e in todo)
+            var ui = new UiBatch(Dispatcher);
+            try
             {
-                var k = kinds.GetValueOrDefault(e.Path);
-                if (k is { Pending: true } && round < PendingRounds) { pending.Add(e); continue; }
-                Post(() => ShowFile(e, k));
+                foreach (var e in todo)
+                {
+                    var k = kinds.GetValueOrDefault(e.Path);
+                    if (k is { Pending: true } && round < PendingRounds) { pending.Add(e); continue; }
+                    var row = e;
+                    ui.Add(() => ShowFile(row, k));
+                }
             }
+            finally { ui.Flush(); }
             todo = pending;
             if (todo.Count > 0) await Task.Delay(PendingWait, token);
         }
