@@ -325,17 +325,22 @@ public partial class PaneView
 /// themselves by the pane's own order.
 sealed class NestSort(IComparer inner) : IComparer
 {
-    static List<Entry> Chain(Entry e) { var chain = new List<Entry>(); for (var p = e; p != null; p = p.NestParent) chain.Insert(0, p); return chain; }
+    static int Depth(Entry e) { int d = 0; for (var p = e.NestParent; p != null; p = p.NestParent) d++; return d; }
+    static Entry StepUp(Entry e, int steps) { while (steps-- > 0 && e != null) e = e.NestParent; return e; }
     public int Compare(object a, object b)
     {
         var x = (Entry)a; var y = (Entry)b;
         if (ReferenceEquals(x, y)) return 0;
         if (x.NestParent == y.NestParent) return inner.Compare(x, y);
-        var xs = Chain(x); var ys = Chain(y);
-        int i = 0;
-        while (i < xs.Count && i < ys.Count && ReferenceEquals(xs[i], ys[i])) i++;
-        if (i == xs.Count) return -1; // x holds y
-        if (i == ys.Count) return 1;
-        return inner.Compare(xs[i], ys[i]);
+        int dx = Depth(x), dy = Depth(y);
+        Entry px = dx > dy ? StepUp(x, dx - dy) : x;
+        Entry py = dy > dx ? StepUp(y, dy - dx) : y;
+        if (ReferenceEquals(px, py)) return dx < dy ? -1 : 1; // ancestor holds descendant
+        while (!ReferenceEquals(px.NestParent, py.NestParent))
+        {
+            px = px.NestParent;
+            py = py.NestParent;
+        }
+        return inner.Compare(px, py);
     }
 }

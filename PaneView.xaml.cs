@@ -520,7 +520,16 @@ public partial class PaneView : UserControl
         // 50 → 100 → 50 (Rico, 1.0.61). Nothing is brought into view while a rectangle is drawn.
         // (Caught under the list's ScrollViewer, which acts on it first: ArmMarquee hooks its content presenter.)
         // A row's tooltip only over the row's columns: the empty strip past them in Details is the folder's (Rico, 1.0.61)
-        List.AddHandler(ToolTipOpeningEvent, new ToolTipEventHandler((_, e) => { if (FindRow(e.OriginalSource as DependencyObject) != null && RowAt(e.OriginalSource as DependencyObject) == null) e.Handled = true; }));
+        // L8: build Entry.Tip lazily on hover instead of binding it on every realized row.
+        List.AddHandler(ToolTipOpeningEvent, new ToolTipEventHandler((_, e) =>
+        {
+            var row = FindRow(e.OriginalSource as DependencyObject);
+            if (row == null) return;
+            var entry = RowAt(e.OriginalSource as DependencyObject);
+            if (entry == null) { e.Handled = true; return; }
+            if (entry.Tip is { Length: > 0 } tip) row.ToolTip = tip;
+            else e.Handled = true;
+        }));
         // During a rectangle the list holds the mouse, so the wheel lands on the list itself and never reaches its scroller.
         List.MouseWheel += (_, e) =>
         {
