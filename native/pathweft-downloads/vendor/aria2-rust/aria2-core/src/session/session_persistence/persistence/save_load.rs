@@ -40,6 +40,9 @@ impl SessionPersistence {
     ///
     /// Each command is saved as `{gid}.aria2` in JSON format.
     /// Global options are saved as `session_options.json`.
+    ///
+    /// Pathweft: a separate export. Each file holds everything inside itself, torrent descriptions too; the description files beside a
+    /// session text are neither used nor removed. Pathweft's service does not call it.
     pub async fn save_state(
         &self,
         groups: &[Arc<std::sync::RwLock<RequestGroup>>],
@@ -491,8 +494,7 @@ fn restore_metalink_graphs(
         let file_mappings = persisted_options
             .and_then(|options| decode_json_file_mappings(options.get("aria2-rust-file-mappings")))
             .unwrap_or_default();
-        let metadata_data = persisted_options
-            .and_then(|options| decode_base64_bytes(options.get("aria2-rust-bt-metadata-data")));
+        let metadata_data = payload.recover().bt_metadata_data();
         let memory_source = persisted_options
             .and_then(|options| options.get("aria2-rust-metadata-memory"))
             .is_some_and(|value| value == "true")
@@ -533,8 +535,8 @@ fn restore_metalink_graphs(
             )));
             if memory_source {
                 group.recover().mark_in_memory_download();
-                if let Some(data) = metadata_data.clone() {
-                    group.recover().set_in_memory_data(data);
+                if let Some(data) = &metadata_data {
+                    group.recover().set_in_memory_data(data.bytes());
                 }
             }
             group.recover().set_belongs_to_gid(payload_gid);

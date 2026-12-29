@@ -32,26 +32,6 @@ impl DownloadCommand {
     async fn execute_in_memory_attempt(&mut self, uri: &str) -> Result<()> {
         self.check_cancelled()?;
 
-        // A JSON/session restore may already carry the completed metadata
-        // bytes. Reuse them before opening the network source; this preserves
-        // `follow-*=mem` across a restart and keeps a completed metadata
-        // prerequisite from becoming an unnecessary second download.
-        if let Some(data) = self.group.recover().in_memory_data() {
-            let completed = data.len() as u64;
-            let group = self.group.recover();
-            group.set_total_length(completed);
-            group.set_completed_length(completed);
-            if group.content_type().is_none() {
-                group.set_content_type("application/octet-stream");
-            }
-            group.set_in_memory_data(data);
-            drop(group);
-            self.completed_bytes = completed;
-            self.completed = true;
-            self.group.recover_mut().complete()?;
-            return Ok(());
-        }
-
         let mut current_url = reqwest::Url::parse(uri).map_err(|error| {
             Aria2Error::Recoverable(crate::error::RecoverableError::TemporaryNetworkFailure {
                 message: format!("invalid HTTP metadata URL {uri}: {error}"),

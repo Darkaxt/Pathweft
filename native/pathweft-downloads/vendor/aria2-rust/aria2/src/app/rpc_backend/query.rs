@@ -1,10 +1,12 @@
+use std::sync::{Arc, RwLock};
+
 #[cfg(feature = "bittorrent")]
 use aria2_core::download::download_context::{BtFileMode, ContextAttributeType, TorrentAttribute};
 use aria2_core::request::request_group::{DownloadStatus, RequestGroup};
 use aria2_core::util::rwlock_ext::RwLockRecover;
 use aria2_rpc::{
     BackendError, BackendReadSnapshot, BackendResponse, BackendResult, BittorrentInfo,
-    BittorrentMetaInfo, GlobalStat, StatusInfo,
+    BittorrentMetaInfo, GlobalStat, StatusFileMode, StatusInfo,
 };
 
 use super::CoreRpcBackend;
@@ -17,35 +19,6 @@ use files::{
     build_file_infos_from_result, build_file_infos_with_bitfield, build_files_summary_from_result,
     build_files_summary_with_bitfield,
 };
-
-#[derive(Clone, Copy)]
-struct StatusFileMode {
-    include_files: bool,
-    include_summary: bool,
-}
-
-impl StatusFileMode {
-    fn from_keys(keys: &[String]) -> Self {
-        if keys.is_empty() {
-            Self {
-                include_files: true,
-                include_summary: false,
-            }
-        } else {
-            Self {
-                include_files: keys.iter().any(|k| k == "files"),
-                include_summary: keys.iter().any(|k| k == "pathweftFiles"),
-            }
-        }
-    }
-
-    fn full() -> Self {
-        Self {
-            include_files: true,
-            include_summary: false,
-        }
-    }
-}
 
 fn encode_bitfield_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -294,31 +267,29 @@ impl CoreRpcBackend {
             .sum()
     }
 
-    pub(super) fn capture_snapshot(&self) -> BackendReadSnapshot {
+    pub(super) fn capture_snapshot(&self, files: StatusFileMode) -> BackendReadSnapshot {
+        let status = |group: Arc<RwLock<RequestGroup>>| {
+            let group = group.recover();
+            Self::status_from_group_mode(&group, &group.gid().to_hex_string(), files)
+        };
         let active = self
             .group_man
             .get_active_groups()
             .into_iter()
-            .map(|group| {
-                let group = group.recover();
-                Self::status_from_group(&group, &group.gid().to_hex_string())
-            })
+            .map(status)
             .collect::<Vec<_>>();
         let waiting = self
             .group_man
             .get_waiting_groups()
             .into_iter()
-            .map(|group| {
-                let group = group.recover();
-                Self::status_from_group(&group, &group.gid().to_hex_string())
-            })
+            .map(status)
             .collect::<Vec<_>>();
-        let stopped = self
-            .group_man
-            .get_stopped_results(0, usize::MAX)
-            .iter()
-            .map(Self::status_from_result)
-            .collect::<Vec<_>>();
+        let stopped = self.group_man.with_stopped_results(|results| {
+            results
+                .iter()
+                .map(|result| Self::status_from_result_mode(result, files))
+                .collect::<Vec<_>>()
+        });
         let global_stat = global_stat(&active, &waiting, stopped.len());
         BackendReadSnapshot {
             active,
@@ -392,8 +363,8 @@ impl CoreRpcBackend {
         keys: Vec<String>,
     ) -> Result<BackendResult, BackendError> {
         let file_mode = StatusFileMode::from_keys(&keys);
-        let page = paginate(self.group_man.get_waiting_groups(), offset, num);
-        let statuses = page
+        let waiting = self.group_man.get_waiting_groups();
+        let statuses = page_of(&waiting, offset, num)
             .into_iter()
             .map(|group| {
                 let group = group.recover();
@@ -410,11 +381,12 @@ impl CoreRpcBackend {
         keys: Vec<String>,
     ) -> Result<BackendResult, BackendError> {
         let file_mode = StatusFileMode::from_keys(&keys);
-        let page = paginate(self.group_man.get_stopped_results(0, usize::MAX), offset, num);
-        let statuses = page
-            .iter()
-            .map(|r| Self::status_from_result_mode(r, file_mode))
-            .collect::<Vec<_>>();
+        let statuses = self.group_man.with_stopped_results(|results| {
+            page_of(results, offset, num)
+                .into_iter()
+                .map(|result| Self::status_from_result_mode(result, file_mode))
+                .collect::<Vec<_>>()
+        });
         Ok(BackendResult::response(BackendResponse::Statuses(statuses)))
     }
 
@@ -476,7 +448,30 @@ fn global_stat(active: &[StatusInfo], waiting: &[StatusInfo], stopped: usize) ->
     }
 }
 
-pub(super) fn paginate<T>(items: Vec<T>, offset: i64, num: usize) -> Vec<T> {
+/// A list of a batch out of its snapshot. That has the file lists of every request of the batch; this answer gets its own.
+pub(super) fn snapshot_statuses<'a>(
+    statuses: impl IntoIterator<Item = &'a StatusInfo>,
+    keys: &[String],
+) -> BackendResult {
+    let files = StatusFileMode::from_keys(keys);
+    let statuses = statuses
+        .into_iter()
+        .map(|status| {
+            let mut status = status.clone();
+            if !files.include_files {
+                status.files = None;
+            }
+            if !files.include_summary {
+                status.pathweft_files = None;
+            }
+            status
+        })
+        .collect();
+    BackendResult::response(BackendResponse::Statuses(statuses))
+}
+
+/// The items of a page, in place. A negative offset counts from the end and pages backwards.
+pub(super) fn page_of<T>(items: &[T], offset: i64, num: usize) -> Vec<&T> {
     if num == 0 {
         return Vec::new();
     }
@@ -506,10 +501,8 @@ pub(super) fn paginate<T>(items: Vec<T>, offset: i64, num: usize) -> Vec<T> {
         return Vec::new();
     }
     let end = start.saturating_add(count).min(size).max(start);
-    let mut selected = items
-        .into_iter()
-        .skip(start as usize)
-        .take((end - start) as usize)
+    let mut selected = items[start as usize..end as usize]
+        .iter()
         .collect::<Vec<_>>();
     if originally_negative {
         selected.reverse();

@@ -62,6 +62,9 @@ pub use deserialization::deserialize;
 pub use file_io::{
     load_from_bytes, load_from_file, save_to_file, save_to_file_with_entries, save_to_file_with_results,
 };
+pub(crate) use file_io::{save_manager, save_parts};
+pub(crate) use serialize::{group_parts, result_parts};
+#[cfg(test)]
 pub(crate) use serialize::should_save_download_result;
 pub use serialize::{
     download_result_to_entry, group_to_entry, serialize_groups, serialize_groups_with_results,

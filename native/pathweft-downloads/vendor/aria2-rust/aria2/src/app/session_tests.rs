@@ -1,0 +1,347 @@
+//! A session with torrent descriptions over restarts of the application.
+
+use super::App;
+use aria2_core::config::OptionValue;
+use aria2_core::request::request_group::{DownloadOptions, GroupId, RequestGroup};
+use aria2_core::session::bt_metadata_store::{
+    BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY, BtMetadata, torrents_dir_for_session,
+};
+use aria2_core::session::session_serializer::{group_to_entry, save_to_file_with_entries};
+use aria2_core::util::rwlock_ext::RwLockRecover;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+use tempfile::TempDir;
+
+/// An application that reads and writes this session, as the service does.
+async fn app_with(session: &Path) -> App {
+    let app = App::new();
+    for name in ["input-file", "save-session"] {
+        app.config
+            .write()
+            .await
+            .set_global_option(
+                name,
+                OptionValue::Str(session.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("configure the session");
+    }
+    app
+}
+
+fn group(gid: u64, uri: &str, description: Option<&[u8]>) -> RequestGroup {
+    let group = RequestGroup::new(
+        GroupId::new(gid),
+        vec![uri.to_string()],
+        DownloadOptions::default(),
+    );
+    if let Some(description) = description {
+        group.set_bt_metadata_data(description.to_vec());
+    }
+    group
+}
+
+fn held(app: &App, gid: u64) -> Arc<RwLock<RequestGroup>> {
+    app.request_man
+        .find_group(GroupId::new(gid))
+        .expect("the download is in the list")
+}
+
+fn description(app: &App, gid: u64) -> Option<BtMetadata> {
+    held(app, gid).recover().bt_metadata_data()
+}
+
+#[tokio::test]
+async fn an_old_session_with_the_text_inside_is_changed_over_at_the_next_save() {
+    let dir = TempDir::new().unwrap();
+    let session = dir.path().join("session.txt");
+    let bytes = vec![7u8; 1024 * 1024];
+    let entries: Vec<_> = (1..=2)
+        .map(|gid| {
+            let group = group(gid, &format!("bt://{gid:016x}"), Some(&bytes));
+            group_to_entry(&group).expect("an entry")
+        })
+        .collect();
+    save_to_file_with_entries(&session, &entries).await.unwrap();
+    let old = std::fs::read_to_string(&session).unwrap();
+    assert!(old.contains(BT_METADATA_DATA_KEY) && old.len() > 4 * bytes.len());
+
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 2);
+    let (first, second) = (description(&app, 1).unwrap(), description(&app, 2).unwrap());
+    assert_eq!(&first[..], &bytes[..]);
+    assert!(Arc::ptr_eq(&first.bytes(), &second.bytes()), "one copy in memory");
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(2));
+    let new = std::fs::read_to_string(&session).unwrap();
+    assert!(!new.contains(BT_METADATA_DATA_KEY));
+    assert_eq!(new.matches(BT_METADATA_REF_KEY).count(), 2);
+    assert!(new.len() < 10_000, "{} bytes", new.len());
+
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 2);
+    for gid in [1, 2] {
+        assert_eq!(description(&app, gid).as_deref(), Some(&bytes[..]));
+    }
+}
+
+#[tokio::test]
+async fn a_missing_and_a_damaged_description_harm_no_download_and_can_come_back() {
+    let dir = TempDir::new().unwrap();
+    let session = dir.path().join("session.txt");
+    let (missing, damaged) = (b"description-one".as_slice(), b"description-two".as_slice());
+    let magnet = "magnet:?xt=urn:btih:abc123def45678901234567890abcdef12345678";
+    let app = app_with(&session).await;
+    for group in [
+        group(1, "bt://0000000000000001", Some(missing)),
+        group(2, magnet, Some(damaged)),
+        group(3, "https://example.test/plain.bin", None),
+    ] {
+        app.request_man.add_group_arc(Arc::new(RwLock::new(group)));
+    }
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(3));
+
+    let folder = torrents_dir_for_session(&session);
+    let path_of = |bytes: &[u8]| folder.join(BtMetadata::from_slice(bytes).sha256());
+    std::fs::remove_file(path_of(missing)).unwrap();
+    std::fs::write(path_of(damaged), vec![0u8; damaged.len()]).unwrap();
+
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 3);
+    assert!(description(&app, 1).is_none() && description(&app, 2).is_none());
+    assert_eq!(held(&app, 2).recover().uris()[0].as_ref(), magnet);
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(3));
+    let text = std::fs::read_to_string(&session).unwrap();
+    for bytes in [missing, damaged] {
+        assert!(text.contains(BtMetadata::from_slice(bytes).sha256()));
+    }
+
+    // The magnet link has fetched its description again, and the other file is back.
+    held(&app, 2)
+        .recover()
+        .set_bt_metadata_data(damaged.to_vec());
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(3));
+    assert_eq!(std::fs::read(path_of(damaged)).unwrap(), damaged);
+    std::fs::write(path_of(missing), missing).unwrap();
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 3);
+    assert_eq!(description(&app, 1).as_deref(), Some(missing));
+    assert_eq!(description(&app, 2).as_deref(), Some(damaged));
+}
+
+#[cfg(feature = "metalink")]
+#[tokio::test]
+async fn a_metalink_torrent_that_has_not_begun_keeps_its_description_over_restarts() {
+    use aria2_core::engine::metalink::request_graph::MetalinkRequestGraph;
+
+    let dir = TempDir::new().unwrap();
+    let session = dir.path().join("session.txt");
+    let bytes = b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi0e4:name9:empty.bin12:piece lengthi16384e6:pieces0:ee";
+    let graph = MetalinkRequestGraph::new_memory_with_fallback(
+        "https://example.test/payload.torrent",
+        "payload.bin",
+        &DownloadOptions {
+            dir: Some(dir.path().to_string_lossy().into_owned()),
+            out: Some("payload.bin".to_string()),
+            ..Default::default()
+        },
+        GroupId::new(0x30),
+        GroupId::new(0x40),
+        vec!["https://mirror.example.test/payload.bin".to_string()],
+    )
+    .expect("graph");
+    let app = app_with(&session).await;
+    app.request_man.add_metalink_graph(graph).expect("queued");
+    held(&app, 0x40)
+        .recover()
+        .set_bt_metadata_data(bytes.to_vec());
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+
+    let meta = BtMetadata::from_slice(bytes);
+    let file = torrents_dir_for_session(&session).join(meta.sha256());
+    let aside = dir.path().join("aside");
+    for readable in [true, false, true] {
+        if !readable {
+            std::fs::rename(&file, &aside).unwrap();
+        }
+        let app = app_with(&session).await;
+        assert_eq!(app.restore_session().await.unwrap(), 2);
+        assert_eq!(
+            held(&app, 0x30).recover().in_memory_data().is_some(),
+            readable
+        );
+        assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1));
+        let text = std::fs::read_to_string(&session).unwrap();
+        assert!(text.contains(meta.sha256()), "readable: {readable}");
+        if !readable {
+            std::fs::rename(&aside, &file).unwrap();
+        }
+        assert!(file.exists(), "readable: {readable}");
+    }
+}
+
+/// A torrent of two files, each with an address to fetch it from as well when `web_seed` is given.
+fn two_files(web_seed: Option<&str>) -> Vec<u8> {
+    let seed = web_seed.map_or(String::new(), |uri| format!("8:url-list{}:{uri}", uri.len()));
+    let mut torrent = b"d8:announce27:http://127.0.0.1:1/announce4:infod5:filesld6:lengthi500e4:pathl5:a.txteed6:lengthi524e4:pathl5:b.txteee4:name3:two12:piece lengthi1024e6:pieces20:".to_vec();
+    torrent.extend([1u8; 20]);
+    torrent.push(b'e');
+    torrent.extend(seed.into_bytes());
+    torrent.push(b'e');
+    torrent
+}
+
+#[tokio::test]
+async fn a_paused_torrent_with_its_second_file_chosen_stays_over_every_save() {
+    use aria2_core::engine::bittorrent::download::command::prepare_group_metadata;
+
+    let magnet = "magnet:?xt=urn:btih:abc123def45678901234567890abcdef12345678";
+    let cases = [
+        ("bt://0000000000000007", None),
+        (magnet, Some("http://127.0.0.1:1/seed/")),
+    ];
+    for (uri, web_seed) in cases {
+        let dir = TempDir::new().unwrap();
+        let session = dir.path().join("session.txt");
+        let torrent = two_files(web_seed);
+        let options = DownloadOptions {
+            dir: Some(dir.path().to_string_lossy().into_owned()),
+            select_file: Some("2".to_string()),
+            ..Default::default()
+        };
+        let group = RequestGroup::new(GroupId::new(7), vec![uri.to_string()], options.clone());
+        group.set_bt_metadata_data(torrent.clone());
+        let group = Arc::new(RwLock::new(group));
+        prepare_group_metadata(
+            Arc::clone(&group),
+            &torrent,
+            &options,
+            options.dir.as_deref(),
+            &[],
+        )
+        .expect("the files of the torrent");
+        let mut app = app_with(&session).await;
+        app.request_man.add_group_arc(group);
+        app.request_man.pause_group(GroupId::new(7)).unwrap();
+
+        for round in 1..=3 {
+            assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(1), "{uri}, {round}");
+            app = app_with(&session).await;
+            assert_eq!(app.restore_session().await.unwrap(), 1, "{uri}, {round}");
+            assert_eq!(description(&app, 7).as_deref(), Some(&torrent[..]));
+            let group = held(&app, 7);
+            let group = group.recover();
+            assert_eq!(group.uris()[0].as_ref(), uri);
+            assert_eq!(group.options().select_file.as_deref(), Some("2"));
+            assert!(group.status().is_paused());
+        }
+    }
+}
+
+#[cfg(feature = "metalink")]
+const EMPTY_FILE: &[u8] = b"d8:announce27:http://127.0.0.1:1/announce4:infod6:lengthi0e4:name9:empty.bin12:piece lengthi16384e6:pieces0:ee";
+
+/// Saves link lists' torrents with the same description; the address of that answers nothing.
+#[cfg(feature = "metalink")]
+async fn save_link_lists(dir: &Path, paused: bool, gids: &[(u64, u64)]) -> std::path::PathBuf {
+    use aria2_core::engine::metalink::request_graph::MetalinkRequestGraph;
+
+    let session = dir.join("session.txt");
+    let app = app_with(&session).await;
+    for (metadata, payload) in gids {
+        let options = DownloadOptions {
+            allow_overwrite: true,
+            dir: Some(dir.to_string_lossy().into_owned()),
+            out: Some("empty.bin".to_string()),
+            enable_dht: false,
+            enable_public_trackers: false,
+            seed_time: Some(0.0),
+            max_retries: 1,
+            pause: paused,
+            ..Default::default()
+        };
+        let graph = MetalinkRequestGraph::new_memory(
+            "http://127.0.0.1:1/empty.torrent",
+            "empty.bin",
+            &options,
+            GroupId::new(*metadata),
+            GroupId::new(*payload),
+        )
+        .expect("graph");
+        app.request_man.add_metalink_graph(graph).expect("queued");
+        held(&app, *payload)
+            .recover()
+            .set_bt_metadata_data(EMPTY_FILE.to_vec());
+    }
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(gids.len()));
+    session
+}
+
+#[cfg(feature = "metalink")]
+#[tokio::test]
+async fn paused_link_lists_with_one_torrent_hold_it_once() {
+    let dir = TempDir::new().unwrap();
+    let session = save_link_lists(dir.path(), true, &[(0x31, 0x41), (0x32, 0x42)]).await;
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 4);
+    let first = held(&app, 0x31).recover().in_memory_data().unwrap();
+    let second = held(&app, 0x32).recover().in_memory_data().unwrap();
+    let saved = BtMetadata::from_slice(EMPTY_FILE).bytes();
+    assert!(held(&app, 0x31).recover().status().is_paused());
+    assert!(Arc::ptr_eq(&first, &second) && Arc::ptr_eq(&first, &saved));
+}
+
+#[cfg(feature = "metalink")]
+#[test]
+fn a_link_lists_torrent_starts_from_the_session_and_not_from_the_network() {
+    use super::startup::{StartupInputs, StartupPlan};
+    use aria2_core::request::request_group::DownloadStatus;
+
+    for held_at_the_start in [false, true] {
+        let (tell, told) = std::sync::mpsc::channel();
+        // In a thread of its own: a download that waits for its own lock blocks the runtime, and no timeout of tokio's would tell.
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let dir = TempDir::new().unwrap();
+                let session = save_link_lists(dir.path(), false, &[(0x33, 0x43)]).await;
+                let file = torrents_dir_for_session(&session)
+                    .join(BtMetadata::from_slice(EMPTY_FILE).sha256());
+                let aside = dir.path().join("aside");
+                let app = app_with(&session).await;
+                app.initialize_engine().await;
+                if held_at_the_start {
+                    std::fs::rename(&file, &aside).unwrap();
+                }
+                assert_eq!(app.restore_session().await.unwrap(), 2);
+                if held_at_the_start {
+                    std::fs::rename(&aside, &file).unwrap();
+                }
+                let plan = StartupPlan::resolve(StartupInputs {
+                    has_initial_downloads: true,
+                    has_input_file: false,
+                    restored_tasks: 0,
+                    tui: false,
+                    configured_rpc: false,
+                    explicit_rpc: None,
+                })
+                .unwrap();
+                app.run_engine(plan, false, false, None, None).await.unwrap();
+                for gid in [0x33, 0x43] {
+                    let result = app
+                        .request_man
+                        .find_stopped_result(&GroupId::new(gid).to_hex_string())
+                        .expect("it has ended");
+                    assert_eq!(result.status, DownloadStatus::Complete, "{gid:x}");
+                }
+                assert!(dir.path().join("empty.bin").exists());
+            });
+            tell.send(()).unwrap();
+        });
+        told.recv_timeout(std::time::Duration::from_secs(90))
+            .unwrap_or_else(|_| panic!("not complete; held at the start: {held_at_the_start}"));
+    }
+}

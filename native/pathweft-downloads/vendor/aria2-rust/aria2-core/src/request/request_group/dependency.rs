@@ -381,7 +381,7 @@ impl BtDependency {
                 path.display()
             )
         })?;
-        self.resolve_metadata_bytes(data)
+        self.resolve_metadata_bytes(Arc::new(data))
     }
 
     /// Mark metadata complete and resolve it immediately when the torrent is valid.
@@ -396,10 +396,10 @@ impl BtDependency {
             .as_ref()
             .cloned()
             .ok_or_else(|| "Torrent metadata source is file-backed".to_string())?;
-        self.resolve_metadata_bytes(data)
+        self.resolve_metadata_bytes(Arc::new(data))
     }
 
-    fn resolve_metadata_bytes(&self, data: Vec<u8>) -> Result<(), String> {
+    fn resolve_metadata_bytes(&self, data: Arc<Vec<u8>>) -> Result<(), String> {
         let payload = self
             .payload
             .upgrade()
@@ -426,7 +426,7 @@ impl BtDependency {
         apply_select_file_filter(&mut ctx, select_file.as_deref())
             .map_err(|error| error.to_string())?;
         let payload = payload.recover();
-        payload.set_bt_metadata_data(data.clone());
+        payload.set_bt_metadata_data(data);
         payload.set_bt_metadata(
             meta.num_pieces() as u32,
             meta.info.piece_length,

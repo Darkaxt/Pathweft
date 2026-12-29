@@ -115,7 +115,7 @@ impl MetalinkPostDownloadHandler {
     /// C++: `diskAdaptor->openExistingFile()` then `util::toString(diskAdaptor)`.
     fn read_metalink_data(
         info: &CompletedDownloadInfo,
-    ) -> std::result::Result<Vec<u8>, Aria2Error> {
+    ) -> std::result::Result<Arc<Vec<u8>>, Aria2Error> {
         if info.in_memory_download {
             info.in_memory_data
                 .clone()
@@ -125,7 +125,7 @@ impl MetalinkPostDownloadHandler {
                 Aria2Error::Io("File-based Metalink download has no file path".to_string())
             })?;
 
-            std::fs::read(path).map_err(|e| {
+            std::fs::read(path).map(Arc::new).map_err(|e| {
                 Aria2Error::Io(format!("Failed to read Metalink file '{}': {}", path, e))
             })
         }

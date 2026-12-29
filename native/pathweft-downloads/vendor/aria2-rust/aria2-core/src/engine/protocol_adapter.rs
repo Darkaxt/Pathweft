@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use crate::dns::dns_cache::DnsCache;
 use crate::engine::command::Command;
 use crate::engine::engine_loop::EngineLoopContext;
+use crate::engine::memory_source::MemorySourceCommand;
 use crate::error::{Aria2Error, FatalError, Result};
 use crate::network::OutboundNetworkPolicy;
 use crate::rate_limiter::RateLimiter;
@@ -178,6 +179,9 @@ impl ProtocolAdapterRegistry {
         request: ProtocolCommandRequest,
         services: &ProtocolServices,
     ) -> Result<Box<dyn Command>> {
+        if let Some(command) = MemorySourceCommand::for_group(&request.group).await {
+            return Ok(Box::new(command));
+        }
         let adapter = self
             .adapters
             .iter()
