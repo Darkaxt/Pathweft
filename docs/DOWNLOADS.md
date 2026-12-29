@@ -109,7 +109,7 @@ All files are in `<profile>\downloads\`, where `<profile>` is Pathweft's profile
 - S283, resolver port, new, for the page and the command: `pathweft.submissionAdd` (a session, what is taken of it, the routes, the plan of folders), `pathweft.programDownloads` {id} (the downloads of a submission; {program} without an id: all of a program's own), `pathweft.speeds` {id} (the last five minutes, in memory), `pathweft.unpackNotes`, `pathweft.nameAllowed` (the service goes on with the download within five minutes), `pathweft.again` {id} (a session of what a download came from), `pathweft.pending` and `pathweft.drop` {ids} (links of a browser, each decided once). Engine: `aria2.changeOption` takes `pathweft-restart`, which starts a running download anew with its options and keeps its place.
 - S239: Pathweft calls the engine directly for tellStatus, getFiles, getPeerDetails, getTrackers, getServers, getOption, changeOption and changePosition.
 - `modules.json` (written by the service when a module note changes): `{"<gid>":{"module":"byparr","note":"Through Byparr|Byparr unreachable|<Byparr message>","replaces":"<old gid>"}}`.
-- `session.txt` (the engine's session file) and `logs\service.log` (events, no debug lines).
+- `session.txt` (the engine's session file), `session-torrents` (each torrent's description, once; [DOWNLOADS-LIST.md](DOWNLOADS-LIST.md)) and `logs\service.log` (events, no debug lines).
 
 ## Rulings
 
