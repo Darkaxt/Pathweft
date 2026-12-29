@@ -82,7 +82,7 @@ impl Store {
 
 impl Links {
     /// The account Mega's files are asked for with at the moment; empty when none or refused (I6, never looks at trouble text).
-    fn mega_user_of(account: Option<&SignedIn<'_>>) -> &str {
+    fn mega_user_of<'a>(account: Option<&'a SignedIn<'_>>) -> &'a str {
         account.filter(|s| !s.account.is_refused_for(&s.identity)).map(|s| s.user.as_str()).unwrap_or("")
     }
 
@@ -539,7 +539,7 @@ mod tests {
         let key = "0123456789abcdef0123456789abcdef0123456789a";
         let src = Source::Host { host: MEGA.into(), page: format!("https://mega.nz/file/AAAAbbbb#{key}"), key: None };
         let why = links.held_by_limit(&src, links.signed_in(MEGA).as_ref()).expect("file of checked account must be held");
-        assert!(why.retry.is_some_and(|s| s > 3500), "{why:?}");
+        assert!(why.retry.is_some_and(|s| s > 3500), "{:?} {}", why.retry, why.message);
 
         // Reload store from disk: account-only limit survives restart.
         let mut reloaded = Links::new(
