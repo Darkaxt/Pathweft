@@ -30,8 +30,8 @@ internal static class MarkdownContent
 #endif
     internal static FlowDocumentScrollViewer Render(MarkdownDocument parsed)
     {
-        var document = new FlowDocument { PagePadding = new(18), FontFamily = new("Segoe UI"), FontSize = 14,
-            Background = Brushes.Transparent, Foreground = MainWindow.Hex("#E8EEF6") };
+        var document = new FlowDocument { PagePadding = new(18), FontFamily = new("Segoe UI"), FontSize = 14, Background = Brushes.Transparent };
+        document.SetResourceReference(FlowDocument.ForegroundProperty, "Palette.E8EEF6");
         foreach (var block in parsed) document.Blocks.Add(Block(block));
         return new FlowDocumentScrollViewer { Document = document, IsToolBarVisible = false,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Transparent };
@@ -39,7 +39,11 @@ internal static class MarkdownContent
     static WpfBlock Block(MdBlock block)
     {
         if (block is CodeBlock code)
-            return new Paragraph(new Run(code.Lines.ToString())) { FontFamily = new("Cascadia Mono, Consolas"), FontSize = 12, Background = MainWindow.Hex("#252830"), Padding = new(12), Margin = new(0, 8, 0, 8) };
+        {
+            var codeParagraph = new Paragraph(new Run(code.Lines.ToString())) { FontFamily = new("Cascadia Mono, Consolas"), FontSize = 12, Padding = new(12), Margin = new(0, 8, 0, 8) };
+            codeParagraph.SetResourceReference(WpfBlock.BackgroundProperty, "Palette.252830");
+            return codeParagraph;
+        }
         if (block is ListBlock list)
         {
             var result = new System.Windows.Documents.List { MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc, Margin = new(0, 4, 0, 8), Padding = new(18, 0, 0, 0) };
@@ -55,7 +59,7 @@ internal static class MarkdownContent
             section.SetResourceReference(WpfBlock.BorderBrushProperty, "Accent");
             foreach (var child in quote) section.Blocks.Add(Block(child)); return section;
         }
-        if (block is ThematicBreakBlock) return new Paragraph(new Run("────────")) { Foreground = MainWindow.Hex("#8A97AA") };
+        if (block is ThematicBreakBlock) { var rule = new Paragraph(new Run("────────")); rule.SetResourceReference(WpfBlock.ForegroundProperty, "Palette.8A97AA"); return rule; }
         var paragraph = new Paragraph { Margin = new(0, 0, 0, 10) };
         if (block is HeadingBlock heading) { paragraph.FontSize = Math.Max(15, 30 - heading.Level * 3); paragraph.FontWeight = FontWeights.SemiBold; }
         if (block is LeafBlock leaf && leaf.Inline != null)
@@ -67,7 +71,10 @@ internal static class MarkdownContent
         switch (inline)
         {
             case LiteralInline literal: target.Add(new Run(literal.Content.ToString())); break;
-            case CodeInline code: target.Add(new Run(code.Content) { FontFamily = new("Cascadia Mono, Consolas"), Background = MainWindow.Hex("#252830") }); break;
+            case CodeInline code:
+                var inlineCode = new Run(code.Content) { FontFamily = new("Cascadia Mono, Consolas") };
+                inlineCode.SetResourceReference(TextElement.BackgroundProperty, "Palette.252830");
+                target.Add(inlineCode); break;
             case LineBreakInline: target.Add(new LineBreak()); break;
             case EmphasisInline emphasis:
                 Span span = emphasis.DelimiterCount >= 2 ? new Bold() : new Italic();

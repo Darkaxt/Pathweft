@@ -84,6 +84,15 @@ public partial class MainWindow
             var missing = preservedNames.Where(n => settings.FindName(n) == null).ToArray();
             check(missing.Length == 0, "SETTINGS-01: every named control of 1.1.264 still exists: missing " + string.Join(", ", missing));
 
+            // S7, S11, S12: Tab style has no 140px cap, RestoreFolderHandlers uses Tab, and accent swatches are named Buttons.
+            var tabStyle = (Style)settings.FindResource("Tab");
+            check(double.IsPositiveInfinity(settings.RestoreFolderHandlers.MaxWidth) && ReferenceEquals(settings.RestoreFolderHandlers.Style, tabStyle),
+                "S7/S12: RestoreFolderHandlers uses shared Tab style with no 140px MaxWidth cap");
+            var swatches = settings.Swatches.Children.OfType<Button>().ToArray();
+            check(swatches.Length == settings.Swatches.Children.Count && swatches.Length > 0
+                && swatches.All(b => !string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(b))),
+                "S11: accent colour swatches are keyboard-focusable Buttons with AutomationProperties.Name");
+
             // SETTINGS-03: one place per setting.
             check(settings.StartMenuBox.IsDescendantOf(settings.StartMenuCard)
                 && settings.IndexChips.IsDescendantOf(settings.IndexCard)

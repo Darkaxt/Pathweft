@@ -85,9 +85,9 @@ public partial class MainWindow
         }
 #endif
         var password = new PasswordBox { Name = "ArchivePassword", Margin = new(0, 12, 0, 12) };
-        password.SetResourceReference(Control.BackgroundProperty, "Palette.08FFFFFF"); password.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6"); password.SetResourceReference(PasswordBox.CaretBrushProperty, "Palette.E8EEF6");
+        password.SetResourceReference(FrameworkElement.StyleProperty, "SettingsSecret");
         var open = new Button { Name = "ArchivePasswordOpen", Content = "OK", Style = (Style)FindResource("Ghost"), IsDefault = true, Padding = new(12, 6, 12, 6) };
-        var panel = new StackPanel { Margin = new(20), LayoutTransform = ArchiveTextScale() };
+        var panel = new StackPanel { Margin = new(20) };
         panel.Children.Add(new TextBlock { Text = "Password for " + Path.GetFileName(archive), TextWrapping = TextWrapping.Wrap });
         if (wrong)
         {
@@ -95,8 +95,14 @@ public partial class MainWindow
             retry.SetResourceReference(TextBlock.ForegroundProperty, "TransferError");
             panel.Children.Add(retry);
         }
-        panel.Children.Add(password); panel.Children.Add(new TextBlock { Text = "Kept only in memory for this session. Editing depends on the archive's preservation capabilities.", TextWrapping = TextWrapping.Wrap, Foreground = Hex("#8A97AA") }); panel.Children.Add(open);
-        var dialog = new Window { Owner = this, Title = "Archive password", Content = panel, Width = 440, SizeToContent = SizeToContent.Height, Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        var note = new TextBlock { Text = "Kept only in memory for this session. Editing depends on the archive's preservation capabilities.", TextWrapping = TextWrapping.Wrap };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+        panel.Children.Add(password); panel.Children.Add(note); panel.Children.Add(open);
+        var root = new Grid { Background = Tint() };
+        root.Children.Add(panel);
+        var dialog = new Window { Owner = this, Title = "Archive password", Content = root, Width = 440, SizeToContent = SizeToContent.Height, Background = System.Windows.Media.Brushes.Transparent, Foreground = Foreground, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        AuxiliaryWindows.Prepare(dialog, root);
+        dialog.SourceInitialized += (_, _) => ApplyAcrylic(dialog);
         System.Windows.Automation.AutomationProperties.SetName(password, "Archive password");
         dialog.Loaded += (_, _) =>
         {

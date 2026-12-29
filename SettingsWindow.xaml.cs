@@ -301,19 +301,34 @@ public partial class SettingsWindow : Window
 
     static void Open(string url) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
     // Protagonist Labs blue first, then the colours the app already uses for file kinds and recency.
-    static readonly string[] Palette = { "#4C8DFF", "#3DDCC8", "#34D399", "#FFD23F", "#FB923C", "#F87171", "#F472B6", "#A78BFA" };
+    static readonly (string Hex, string Name)[] Palette =
+    {
+        ("#4C8DFF", "Blue"), ("#3DDCC8", "Teal"), ("#34D399", "Green"), ("#FFD23F", "Yellow"),
+        ("#FB923C", "Orange"), ("#F87171", "Red"), ("#F472B6", "Pink"), ("#A78BFA", "Purple")
+    };
 
     void BuildSwatches()
     {
-        foreach (var hex in Palette)
+        var template = new ControlTemplate(typeof(System.Windows.Controls.Button));
+        var ring = new FrameworkElementFactory(typeof(System.Windows.Controls.Border));
+        ring.SetValue(System.Windows.Controls.Border.CornerRadiusProperty, new CornerRadius(11));
+        ring.SetValue(System.Windows.Controls.Border.BackgroundProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BackgroundProperty));
+        ring.SetValue(System.Windows.Controls.Border.BorderBrushProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BorderBrushProperty));
+        ring.SetValue(System.Windows.Controls.Border.BorderThicknessProperty, new TemplateBindingExtension(System.Windows.Controls.Control.BorderThicknessProperty));
+        template.VisualTree = ring;
+        var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(System.Windows.Controls.Control.BorderBrushProperty, new DynamicResourceExtension("Accent")));
+        template.Triggers.Add(focus);
+        foreach (var (hex, name) in Palette)
         {
             var colour = hex;
-            var dot = new System.Windows.Controls.Border
+            var dot = new System.Windows.Controls.Button
             {
-                Width = 22, Height = 22, CornerRadius = new(11), Margin = new(0, 0, 6, 0), Cursor = System.Windows.Input.Cursors.Hand,
-                Background = MainWindow.Hex(hex), BorderThickness = new(2), ToolTip = hex,
+                Width = 22, Height = 22, Margin = new(0, 0, 6, 0), Cursor = System.Windows.Input.Cursors.Hand,
+                Background = MainWindow.Hex(hex), BorderThickness = new(2), ToolTip = hex, Template = template,
             };
-            dot.MouseLeftButtonDown += (_, _) => SetAccent(colour);
+            System.Windows.Automation.AutomationProperties.SetName(dot, $"Accent colour {name} ({hex})");
+            dot.Click += (_, _) => SetAccent(colour);
             Swatches.Children.Add(dot);
         }
     }
@@ -538,7 +553,7 @@ public partial class SettingsWindow : Window
         AccentHex.Text = Settings.Accent;
         ShowAccentOnWheel();
         StrengthText.Text = $"{Settings.AccentStrength * 100:0}%";
-        foreach (System.Windows.Controls.Border dot in Swatches.Children)
+        foreach (System.Windows.Controls.Button dot in Swatches.Children)
             dot.BorderBrush = (string)dot.ToolTip == Settings.Accent ? MainWindow.Hex("#FFFFFF") : System.Windows.Media.Brushes.Transparent;
         Root.Background = MainWindow.Tint();
     }
