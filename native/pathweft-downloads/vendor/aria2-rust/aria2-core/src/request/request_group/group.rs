@@ -131,6 +131,14 @@ pub struct RequestGroup {
     pub(crate) bt_selection_generation: Arc<AtomicU64>,
     /// Dedicated wake-up for BT sessions waiting for live selection changes.
     pub(crate) bt_selection_notify: Arc<Notify>,
+    /// Extra trackers joined onto a live torrent/magnet (TORR-01).
+    pub(crate) bt_extra_trackers: std::sync::RwLock<Vec<String>>,
+    /// Changes when new trackers are joined onto a live torrent.
+    pub(crate) bt_trackers_generation: Arc<AtomicU64>,
+    /// Dedicated wake-up for BT sessions waiting for newly joined trackers.
+    pub(crate) bt_trackers_notify: Arc<Notify>,
+    /// Dedicated wake-up for an in-flight magnet when `.torrent` metadata arrives via join.
+    pub(crate) bt_metadata_notify: Arc<Notify>,
 
     /// Download context — central metadata (file entries, piece hashes, attributes).
     /// In C++ aria2, `RequestGroup` owns `shared_ptr<DownloadContext> dctx_`.
@@ -316,6 +324,10 @@ impl RequestGroup {
             uri_notify: Arc::new(Notify::new()),
             bt_selection_generation: Arc::new(AtomicU64::new(0)),
             bt_selection_notify: Arc::new(Notify::new()),
+            bt_extra_trackers: std::sync::RwLock::new(Vec::new()),
+            bt_trackers_generation: Arc::new(AtomicU64::new(0)),
+            bt_trackers_notify: Arc::new(Notify::new()),
+            bt_metadata_notify: Arc::new(Notify::new()),
             download_context: std::sync::RwLock::new(None),
             bt_num_pieces: AtomicU32::new(0),
             bt_piece_length: AtomicU32::new(0),

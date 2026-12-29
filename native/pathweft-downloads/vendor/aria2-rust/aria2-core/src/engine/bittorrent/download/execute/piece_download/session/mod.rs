@@ -66,8 +66,10 @@ pub(super) struct PieceDownloadSession<'a> {
     /// Seam to Part 2's per-file layout (make_file_wanted / make_file_unwanted).
     pub(super) selection_seam:
         Box<dyn crate::engine::bittorrent::piece::file_selection_seam::FileLayoutSelectionSeam>,
-    /// Snapshot of which 0-based files were wanted on the last selection pass.
-    pub(super) last_wanted_files: Vec<bool>,
+    /// Snapshot of which 0-based files were chosen (`select-file`) on the last selection pass.
+    pub(super) last_chosen_files: Vec<bool>,
+    /// Whether explicit per-file priorities have been installed on `piece_picker`.
+    pub(super) has_custom_file_priorities: bool,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal

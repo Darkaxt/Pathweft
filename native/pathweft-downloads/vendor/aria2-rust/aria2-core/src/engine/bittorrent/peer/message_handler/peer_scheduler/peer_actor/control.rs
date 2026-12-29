@@ -43,6 +43,10 @@ pub(crate) enum PeerCommand {
         piece_index: u32,
         request: BlockRequest,
     },
+    /// Cancel all in-flight block requests for `piece_index` (live narrowing, TORR-02/06).
+    CancelPiece {
+        piece_index: u32,
+    },
     HavePiece {
         piece_index: u32,
     },

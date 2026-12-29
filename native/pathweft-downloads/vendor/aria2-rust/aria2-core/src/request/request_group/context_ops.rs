@@ -77,6 +77,64 @@ impl super::RequestGroup {
         self.notify_activity_changed();
     }
 
+    pub(crate) fn bt_trackers_generation(&self) -> u64 {
+        self.bt_trackers_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn bt_trackers_generation_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.bt_trackers_generation)
+    }
+
+    pub(crate) fn bt_trackers_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_trackers_notify)
+    }
+
+    pub fn bt_extra_trackers(&self) -> Vec<String> {
+        self.bt_extra_trackers.recover().clone()
+    }
+
+    /// Append non-duplicate trackers to a torrent/magnet group, merge them into
+    /// persisted `bt_metadata_data` if already present, and wake live announcers.
+    pub fn append_bt_trackers(&self, trackers: &[String]) -> Vec<String> {
+        let mut added = Vec::new();
+        {
+            let mut list = self.bt_extra_trackers.recover_mut();
+            for tracker in trackers {
+                let trimmed = tracker.trim();
+                if !trimmed.is_empty() && !list.iter().any(|existing| existing == trimmed) {
+                    list.push(trimmed.to_string());
+                    added.push(trimmed.to_string());
+                }
+            }
+        }
+        if !added.is_empty() {
+            #[cfg(feature = "bittorrent")]
+            if let Some(data) = self.get_bt_metadata_data()
+                && let Ok(updated) =
+                    aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
+                        &data, &added,
+                    )
+            {
+                self.set_bt_metadata_data(updated);
+            }
+            self.bt_trackers_generation
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+            self.bt_trackers_notify.notify_waiters();
+            self.notify_activity_changed();
+        }
+        added
+    }
+
+    pub(crate) fn bt_metadata_notifier(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.bt_metadata_notify)
+    }
+
+    pub fn notify_bt_metadata_arrived(&self) {
+        self.bt_metadata_notify.notify_waiters();
+        self.notify_activity_changed();
+    }
+
     /// Append non-duplicate URIs (trackers / web seeds) to this group and notify schedulers.
     pub fn append_uris_dedup(&mut self, extra: &[String]) {
         let mut changed = false;

@@ -318,18 +318,44 @@ impl Command for MagnetDownloadCommand {
             )
         };
 
-        let torrent_bytes = if load_saved_metadata
+        let torrent_bytes = if let Some(joined) = self.group.recover().get_bt_metadata_data() {
+            joined.as_ref().clone()
+        } else if load_saved_metadata
             && let Some(metadata) = self.load_saved_metadata_for_magnet(&ml)
         {
             metadata
         } else {
-            self.fetch_magnet_metadata(&ml).await?
+            // Pathweft TORR-01: if a .torrent joins this magnet while it searches for metadata,
+            // stop searching immediately and proceed with the joined description.
+            let metadata_notify = self.group.recover().bt_metadata_notifier();
+            let group_ref = Arc::clone(&self.group);
+            tokio::select! {
+                fetched = self.fetch_magnet_metadata(&ml) => fetched?,
+                joined = async move {
+                    loop {
+                        let notified = metadata_notify.notified();
+                        if let Some(data) = group_ref.recover().get_bt_metadata_data() {
+                            return data.as_ref().clone();
+                        }
+                        notified.await;
+                    }
+                } => {
+                    info!("Magnet received torrent metadata via join; stopping metadata search");
+                    joined
+                }
+            }
         };
 
+        let mut all_trackers = ml.trackers.clone();
+        for extra in self.group.recover().bt_extra_trackers() {
+            if !all_trackers.contains(&extra) {
+                all_trackers.push(extra);
+            }
+        }
         let torrent_bytes =
             aria2_protocol::bittorrent::torrent::metainfo::normalize_magnet_metadata(
                 &torrent_bytes,
-                &ml.trackers,
+                &all_trackers,
             )
             .map_err(|error| {
                 Aria2Error::Fatal(FatalError::Config(format!(

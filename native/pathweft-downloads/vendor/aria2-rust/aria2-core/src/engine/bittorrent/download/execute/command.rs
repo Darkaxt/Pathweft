@@ -254,74 +254,103 @@ impl Command for BtDownloadCommand {
         self.restored_bytes = self.completed_bytes;
         let speed_reporter = super::spawn_download_speed_reporter(Arc::clone(&self.progress));
         let transfer_result = async {
-            let piece_result = self
-                .download_pieces_loop(
-                    &mut session,
-                    &mut meta,
-                    piece_length,
-                    total_size,
-                    num_pieces,
-                    &verified_piece_indices,
-                )
-                .await;
-            self.group.recover().clear_bt_peer_snapshots();
-            if let Err(error) = piece_result {
-                session.swarm.shutdown_all().await;
-                if let Some(actor) = self.tracker_actor.as_ref() {
-                    actor.stop().await;
+            loop {
+                let piece_result = self
+                    .download_pieces_loop(
+                        &mut session,
+                        &mut meta,
+                        piece_length,
+                        total_size,
+                        num_pieces,
+                        &verified_piece_indices,
+                    )
+                    .await;
+                self.group.recover().clear_bt_peer_snapshots();
+                if let Err(error) = piece_result {
+                    session.swarm.shutdown_all().await;
+                    if let Some(actor) = self.tracker_actor.as_ref() {
+                        actor.stop().await;
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
 
-            if let Some(actor) = self.tracker_actor.as_ref() {
-                actor.announce_completed().await;
-            }
+                if let Some(actor) = self.tracker_actor.as_ref() {
+                    actor.announce_completed().await;
+                }
 
-            if self.seed_enabled {
-                let seeding_connections = if session.initial_peers.is_empty() {
-                    Vec::new()
-                } else {
+                if self.seed_enabled {
+                    let seeding_connections = if session.initial_peers.is_empty() {
+                        Vec::new()
+                    } else {
+                        match self
+                            .connect_to_peers(
+                                &session.initial_peers,
+                                &network_info_hash,
+                                meta.info_hash_v2,
+                                num_pieces,
+                                piece_length,
+                                total_size,
+                            )
+                            .await
+                        {
+                            Ok(connections) => connections,
+                            Err(error) => {
+                                session.swarm.shutdown_all().await;
+                                return Err(error);
+                            }
+                        }
+                    };
+                    info!(
+                        "Starting seeding phase with {} connected peers ({} new connections, {} retained actors)...",
+                        seeding_connections.len() + session.swarm.len(),
+                        seeding_connections.len(),
+                        session.swarm.len()
+                    );
+                    let swarm = std::mem::replace(
+                        &mut session.swarm,
+                        crate::engine::bittorrent::peer::message_handler::PeerSwarm::new(0),
+                    );
                     match self
-                        .connect_to_peers(
-                            &session.initial_peers,
-                            &network_info_hash,
-                            meta.info_hash_v2,
-                            num_pieces,
+                        .run_seeding_phase_with_swarm(
+                            seeding_connections,
+                            swarm,
+                            Arc::clone(&session.upload_counter),
+                            session.last_pex_send,
                             piece_length,
+                            num_pieces,
+                            network_info_hash,
+                            meta.info_hash_v2,
                             total_size,
                         )
-                        .await
+                        .await?
                     {
-                        Ok(connections) => connections,
-                        Err(error) => {
-                            session.swarm.shutdown_all().await;
-                            return Err(error);
+                        crate::engine::bittorrent::download::seeding::SeedingOutcome::Finished => {
+                            break;
+                        }
+                        crate::engine::bittorrent::download::seeding::SeedingOutcome::ResumeDownload(
+                            mut live_swarm,
+                        ) => {
+                            live_swarm.set_local_seeder(false);
+                            session.swarm = live_swarm;
+                            session.initial_peers.clear();
+                            if let Some(bf) = self.group.recover().get_bt_bitfield() {
+                                verified_piece_indices = (0..num_pieces as usize)
+                                    .filter(|&i| {
+                                        bf.get(i / 8)
+                                            .is_some_and(|byte| byte & (1 << (7 - (i % 8))) != 0)
+                                    })
+                                    .collect();
+                            }
+                            continue;
                         }
                     }
-                };
-                info!(
-                    "Starting seeding phase with {} connected peers ({} new connections, {} retained actors)...",
-                    seeding_connections.len() + session.swarm.len(),
-                    seeding_connections.len(),
-                    session.swarm.len()
-                );
-                self.run_seeding_phase_with_swarm(
-                    seeding_connections,
-                    session.swarm,
-                    session.upload_counter,
-                    session.last_pex_send,
-                    piece_length,
-                    num_pieces,
-                    network_info_hash,
-                    meta.info_hash_v2,
-                    total_size,
-                )
-                .await?;
-            } else {
-                info!("Skipping seeding (enabled={})", self.seed_enabled,);
-                session.swarm.shutdown_all().await;
-                if let Some(actor) = self.tracker_actor.as_ref() {
-                    actor.stop().await;
+                } else {
+                    info!("Skipping seeding (enabled={})", self.seed_enabled,);
+                    session.swarm.shutdown_all().await;
+                    if let Some(actor) = self.tracker_actor.as_ref() {
+                        actor.stop().await;
+                    }
+                    break;
                 }
             }
 

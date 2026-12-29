@@ -86,6 +86,36 @@ pub struct TrackerAnnouncer {
 }
 
 impl TrackerAnnouncer {
+    /// Add non-duplicate tracker URLs to this announcer and return those added.
+    pub fn add_trackers(&mut self, urls: &[String]) -> Vec<String> {
+        let added = self.announce.add_trackers(urls);
+        for url in &added {
+            self.tracker_states
+                .entry(url.clone())
+                .or_insert_with(TrackerState::default);
+        }
+        if !added.is_empty() {
+            self.publish_runtime_snapshot();
+        }
+        added
+    }
+
+    /// Spawn a single-tracker announcer inheriting this announcer's network/TLS/timeout settings.
+    pub fn spawn_extra_tracker_announcer(&self, url: String) -> Self {
+        let mut extra = Self::new(&[vec![url]], &None);
+        extra.http_tls = self.http_tls.clone();
+        extra.outbound_network_policy = Arc::clone(&self.outbound_network_policy);
+        extra.dns_resolver = self.dns_resolver.clone();
+        extra.websocket_options = self.websocket_options.clone();
+        extra.tracker_timeout_secs = self.tracker_timeout_secs;
+        extra.tracker_connect_timeout_secs = self.tracker_connect_timeout_secs;
+        extra.user_defined_interval = self.user_defined_interval;
+        extra.force_encryption = self.force_encryption;
+        extra.external_ip = self.external_ip.clone();
+        extra.stopped_timeout = self.stopped_timeout;
+        extra
+    }
+
     /// Create a new tracker announcer from an announce list and optional single URL.
     pub fn new(announce_list: &[Vec<String>], announce: &Option<String>) -> Self {
         Self {

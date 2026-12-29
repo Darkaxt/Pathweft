@@ -14,6 +14,8 @@ mod registry;
 mod state;
 
 #[cfg(test)]
+mod one_torrent_live_tests;
+#[cfg(test)]
 mod runtime_tests;
 #[cfg(test)]
 mod tests;

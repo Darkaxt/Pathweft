@@ -26,6 +26,7 @@ use runtime::{
 };
 
 enum TrackerActorCommand {
+    AddTrackers(Vec<String>),
     Completed(oneshot::Sender<()>),
     Stop(oneshot::Sender<()>),
 }
@@ -99,6 +100,18 @@ impl BtTrackerAnnouncerActor {
         };
         let initial_peers = started_rx.await.unwrap_or_default();
         (actor, initial_peers)
+    }
+
+    /// Add newly joined trackers to the running actor and announce to them immediately (TORR-01).
+    pub(crate) async fn add_trackers(&self, urls: Vec<String>) {
+        if urls.is_empty() || self.inner.stopped.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = self
+            .inner
+            .command_tx
+            .send(TrackerActorCommand::AddTrackers(urls))
+            .await;
     }
 
     /// Queue the completed event behind any in-flight announce, preserving the
@@ -311,6 +324,45 @@ async fn run_tracker_actor(
                 }
             } => {
                 match command {
+                    Some(TrackerActorCommand::AddTrackers(urls)) => {
+                        let added = announcer.add_trackers(&urls);
+                        let mut new_extra = Vec::new();
+                        for url in added {
+                            if active_public_urls.insert(url.clone()) {
+                                let mut extra = announcer.spawn_extra_tracker_announcer(url);
+                                extra.set_less_than_min_peers(runtime.less_than_min_peers());
+                                new_extra.push(extra);
+                            }
+                        }
+                        if !new_extra.is_empty() {
+                            let start_idx = public_announcers.len();
+                            public_announcers.extend(new_extra);
+                            let downloaded = progress.completed_length();
+                            let left = total_size.saturating_sub(downloaded);
+                            let uploaded = progress.upload_length();
+                            let results = announce_many(
+                                &mut public_announcers[start_idx..],
+                                &info_hash,
+                                &peer_id,
+                                downloaded,
+                                left,
+                                uploaded,
+                                download_complete,
+                            )
+                            .await;
+                            let peers = results_to_peer_addrs(results);
+                            if peer_event_tx.is_some() && !peers.is_empty() {
+                                pending_tracker_peers =
+                                    merge_pending_peers(pending_tracker_peers, peers);
+                            }
+                            publish_tracker_runtime(
+                                tracker_runtime.as_ref(),
+                                &announcer,
+                                &public_announcers,
+                                &public_urls,
+                            );
+                        }
+                    }
                     Some(TrackerActorCommand::Completed(reply)) => {
                         download_complete = true;
                         announcer.set_less_than_min_peers(runtime.less_than_min_peers());

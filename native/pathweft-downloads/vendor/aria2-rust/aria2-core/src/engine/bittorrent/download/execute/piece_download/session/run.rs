@@ -9,7 +9,9 @@ use tracing::{debug, warn};
 
 use super::lifecycle::DownloadHalt;
 use super::peer_dials::{PeerDialConfig, PeerDialQueue};
-use super::wait::{NoPeerWaitEvent, PieceDownloadWait, wait_for_incoming_peer};
+use super::wait::{
+    NoPeerWaitEvent, PieceDownloadWait, wait_for_generation, wait_for_incoming_peer,
+};
 use super::web_seed::{MAX_WEB_SEED_PIECES_IN_FLIGHT, wait_for_uri_generation};
 use super::work::{requeue_interrupted_piece_work, retry_bt_piece_work};
 use super::{PieceDownloadSession, PieceLoopAction, bt_work_scheduler_error};
@@ -34,6 +36,8 @@ impl PieceDownloadSession<'_> {
         let mut observed_uri_generation = self.command.group.recover().uri_generation();
         let mut observed_selection_generation =
             self.command.group.recover().bt_selection_generation();
+        let mut observed_trackers_generation =
+            self.command.group.recover().bt_trackers_generation();
         let web_seed_concurrency =
             self.command
                 .group
@@ -95,8 +99,22 @@ impl PieceDownloadSession<'_> {
                 self.command.group.recover().bt_selection_generation();
             if current_selection_generation != observed_selection_generation {
                 observed_selection_generation = current_selection_generation;
-                self.apply_live_selection_update(&mut piece_work_queue, &mut web_seed_work_queue)
-                    .await?;
+                self.apply_live_selection_update(
+                    &mut piece_work_queue,
+                    &mut web_seed_work_queue,
+                    &mut web_seed_tasks,
+                    &mut active_web_seed_work,
+                    &[],
+                )
+                .await?;
+            }
+            let current_trackers_generation = self.command.group.recover().bt_trackers_generation();
+            if current_trackers_generation != observed_trackers_generation {
+                observed_trackers_generation = current_trackers_generation;
+                let extra = self.command.group.recover().bt_extra_trackers();
+                if let Some(actor) = self.command.tracker_actor.as_ref() {
+                    actor.add_trackers(extra).await;
+                }
             }
             let mut joined_web_seed_task = false;
             while let Some(joined) = web_seed_tasks.try_join_next() {
@@ -179,9 +197,23 @@ impl PieceDownloadSession<'_> {
                     .map_or(protocol_deadline, |snub_deadline| {
                         protocol_deadline.min(snub_deadline)
                     });
-                let (uri_generation, uri_notifier) = {
+                let (
+                    uri_generation,
+                    uri_notifier,
+                    sel_generation,
+                    sel_notifier,
+                    trk_generation,
+                    trk_notifier,
+                ) = {
                     let group = self.command.group.recover();
-                    (group.uri_generation_handle(), group.uri_notifier())
+                    (
+                        group.uri_generation_handle(),
+                        group.uri_notifier(),
+                        group.bt_selection_generation_handle(),
+                        group.bt_selection_notifier(),
+                        group.bt_trackers_generation_handle(),
+                        group.bt_trackers_notifier(),
+                    )
                 };
                 let peer_event = self.command.wait_for_swarm_peer_event(self.swarm, deadline);
                 let event = tokio::select! {
@@ -197,6 +229,16 @@ impl PieceDownloadSession<'_> {
                         uri_notifier,
                         observed_uri_generation,
                     ) => NoPeerWaitEvent::UriChanged,
+                    _ = wait_for_generation(
+                        sel_generation,
+                        sel_notifier,
+                        observed_selection_generation,
+                    ) => NoPeerWaitEvent::SelectionChanged,
+                    _ = wait_for_generation(
+                        trk_generation,
+                        trk_notifier,
+                        observed_trackers_generation,
+                    ) => NoPeerWaitEvent::TrackersChanged,
                 };
                 let event = match event {
                     NoPeerWaitEvent::WebSeed(Some(Ok((piece_index, result)))) => {
@@ -231,7 +273,10 @@ impl PieceDownloadSession<'_> {
                         continue;
                     }
                     NoPeerWaitEvent::PeerDial(None) => continue,
-                    NoPeerWaitEvent::WebSeed(None) | NoPeerWaitEvent::UriChanged => continue,
+                    NoPeerWaitEvent::WebSeed(None)
+                    | NoPeerWaitEvent::UriChanged
+                    | NoPeerWaitEvent::SelectionChanged
+                    | NoPeerWaitEvent::TrackersChanged => continue,
                     NoPeerWaitEvent::Peer(event) => event,
                 };
                 self.handle_peer_wait_event(event).await;
@@ -290,9 +335,23 @@ impl PieceDownloadSession<'_> {
                             let deadline = self
                                 .next_snub_check_deadline()
                                 .map_or(deadline, |snub_deadline| deadline.min(snub_deadline));
-                            let (uri_generation, uri_notifier) = {
+                            let (
+                                uri_generation,
+                                uri_notifier,
+                                sel_generation,
+                                sel_notifier,
+                                trk_generation,
+                                trk_notifier,
+                            ) = {
                                 let group = self.command.group.recover();
-                                (group.uri_generation_handle(), group.uri_notifier())
+                                (
+                                    group.uri_generation_handle(),
+                                    group.uri_notifier(),
+                                    group.bt_selection_generation_handle(),
+                                    group.bt_selection_notifier(),
+                                    group.bt_trackers_generation_handle(),
+                                    group.bt_trackers_notifier(),
+                                )
                             };
                             let peer_event =
                                 self.command.wait_for_swarm_peer_event(self.swarm, deadline);
@@ -301,6 +360,16 @@ impl PieceDownloadSession<'_> {
                                 uri_notifier,
                                 observed_uri_generation,
                             );
+                            let sel_changed = wait_for_generation(
+                                sel_generation,
+                                sel_notifier,
+                                observed_selection_generation,
+                            );
+                            let trk_changed = wait_for_generation(
+                                trk_generation,
+                                trk_notifier,
+                                observed_trackers_generation,
+                            );
                             let event = tokio::select! {
                                 event = peer_event => NoPeerWaitEvent::Peer(event),
                                 joined = web_seed_tasks.join_next() => NoPeerWaitEvent::WebSeed(joined),
@@ -308,6 +377,8 @@ impl PieceDownloadSession<'_> {
                                     NoPeerWaitEvent::PeerDial(joined)
                                 },
                                 _ = uri_changed => NoPeerWaitEvent::UriChanged,
+                                _ = sel_changed => NoPeerWaitEvent::SelectionChanged,
+                                _ = trk_changed => NoPeerWaitEvent::TrackersChanged,
                             };
                             match event {
                                 NoPeerWaitEvent::WebSeed(Some(Ok((piece_index, result)))) => {
@@ -344,7 +415,10 @@ impl PieceDownloadSession<'_> {
                                         &peer_dial_config,
                                     );
                                 }
-                                NoPeerWaitEvent::PeerDial(None) | NoPeerWaitEvent::UriChanged => {}
+                                NoPeerWaitEvent::PeerDial(None)
+                                | NoPeerWaitEvent::UriChanged
+                                | NoPeerWaitEvent::SelectionChanged
+                                | NoPeerWaitEvent::TrackersChanged => {}
                                 NoPeerWaitEvent::Peer(event) => {
                                     self.handle_peer_wait_event(event).await;
                                 }
@@ -375,6 +449,15 @@ impl PieceDownloadSession<'_> {
                         let deadline = self
                             .next_snub_check_deadline()
                             .map_or(deadline, |snub_deadline| deadline.min(snub_deadline));
+                        let (sel_generation, sel_notifier, trk_generation, trk_notifier) = {
+                            let group = self.command.group.recover();
+                            (
+                                group.bt_selection_generation_handle(),
+                                group.bt_selection_notifier(),
+                                group.bt_trackers_generation_handle(),
+                                group.bt_trackers_notifier(),
+                            )
+                        };
                         let peer_event =
                             self.command.wait_for_swarm_peer_event(self.swarm, deadline);
                         let event = tokio::select! {
@@ -382,6 +465,16 @@ impl PieceDownloadSession<'_> {
                             joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
                                 NoPeerWaitEvent::PeerDial(joined)
                             }
+                            _ = wait_for_generation(
+                                sel_generation,
+                                sel_notifier,
+                                observed_selection_generation,
+                            ) => NoPeerWaitEvent::SelectionChanged,
+                            _ = wait_for_generation(
+                                trk_generation,
+                                trk_notifier,
+                                observed_trackers_generation,
+                            ) => NoPeerWaitEvent::TrackersChanged,
                         };
                         let event = match event {
                             NoPeerWaitEvent::PeerDial(Some(result)) => {
@@ -391,7 +484,10 @@ impl PieceDownloadSession<'_> {
                             }
                             NoPeerWaitEvent::PeerDial(None) => continue,
                             NoPeerWaitEvent::Peer(event) => event,
-                            NoPeerWaitEvent::WebSeed(_) | NoPeerWaitEvent::UriChanged => continue,
+                            NoPeerWaitEvent::WebSeed(_)
+                            | NoPeerWaitEvent::UriChanged
+                            | NoPeerWaitEvent::SelectionChanged
+                            | NoPeerWaitEvent::TrackersChanged => continue,
                         };
                         self.handle_peer_wait_event(event).await;
                         continue;
@@ -493,6 +589,15 @@ impl PieceDownloadSession<'_> {
                 .map(|lease| (*lease.payload(), lease))
                 .collect::<HashMap<_, _>>();
             let incoming_receiver = self.command.incoming_peers.clone();
+            let (sel_generation, sel_notifier, trk_generation, trk_notifier) = {
+                let group = self.command.group.recover();
+                (
+                    group.bt_selection_generation_handle(),
+                    group.bt_selection_notifier(),
+                    group.bt_trackers_generation_handle(),
+                    group.bt_trackers_notifier(),
+                )
+            };
             let wait = if let Some(deadline) = self.stop_timeout.deadline() {
                 tokio::select! {
                     actions = self.download_piece_batch(&selected_pieces) => PieceDownloadWait::Completed(actions?),
@@ -500,6 +605,16 @@ impl PieceDownloadSession<'_> {
                     joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
                         PieceDownloadWait::PeerDial(joined)
                     }
+                    _ = wait_for_generation(
+                        sel_generation,
+                        sel_notifier,
+                        observed_selection_generation,
+                    ) => PieceDownloadWait::SelectionChanged,
+                    _ = wait_for_generation(
+                        trk_generation,
+                        trk_notifier,
+                        observed_trackers_generation,
+                    ) => PieceDownloadWait::TrackersChanged,
                     _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                         PieceDownloadWait::StopTimeout
                     }
@@ -511,6 +626,16 @@ impl PieceDownloadSession<'_> {
                     joined = peer_dials.join_next(), if peer_dials.has_active_batch() => {
                         PieceDownloadWait::PeerDial(joined)
                     }
+                    _ = wait_for_generation(
+                        sel_generation,
+                        sel_notifier,
+                        observed_selection_generation,
+                    ) => PieceDownloadWait::SelectionChanged,
+                    _ = wait_for_generation(
+                        trk_generation,
+                        trk_notifier,
+                        observed_trackers_generation,
+                    ) => PieceDownloadWait::TrackersChanged,
                 }
             };
             let action = match wait {
@@ -547,6 +672,40 @@ impl PieceDownloadSession<'_> {
                     continue;
                 }
                 PieceDownloadWait::PeerDial(None) => {
+                    requeue_interrupted_piece_work(
+                        &mut piece_work_queue,
+                        &mut self.piece_picker,
+                        &mut active_work,
+                    )?;
+                    continue;
+                }
+                PieceDownloadWait::SelectionChanged => {
+                    observed_selection_generation =
+                        self.command.group.recover().bt_selection_generation();
+                    self.apply_live_selection_update(
+                        &mut piece_work_queue,
+                        &mut web_seed_work_queue,
+                        &mut web_seed_tasks,
+                        &mut active_web_seed_work,
+                        &selected_pieces,
+                    )
+                    .await?;
+                    // Drop leases for pieces that are no longer allowed; requeue still-allowed ones.
+                    active_work.retain(|&piece_idx, _| self.piece_picker.is_allowed(piece_idx));
+                    requeue_interrupted_piece_work(
+                        &mut piece_work_queue,
+                        &mut self.piece_picker,
+                        &mut active_work,
+                    )?;
+                    continue;
+                }
+                PieceDownloadWait::TrackersChanged => {
+                    observed_trackers_generation =
+                        self.command.group.recover().bt_trackers_generation();
+                    let extra = self.command.group.recover().bt_extra_trackers();
+                    if let Some(actor) = self.command.tracker_actor.as_ref() {
+                        actor.add_trackers(extra).await;
+                    }
                     requeue_interrupted_piece_work(
                         &mut piece_work_queue,
                         &mut self.piece_picker,

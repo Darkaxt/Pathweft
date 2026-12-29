@@ -102,6 +102,19 @@ impl PeerRequestLedger {
         matching
     }
 
+    pub(super) fn drain_piece(&mut self, piece_index: u32) -> Vec<BlockRequest> {
+        let matching = self
+            .requests
+            .iter()
+            .filter(|((piece, _), _)| *piece == piece_index)
+            .map(|(_, (_, request))| *request)
+            .collect::<Vec<_>>();
+        for request in &matching {
+            self.requests.remove(&(piece_index, request.offset));
+        }
+        matching
+    }
+
     pub(super) fn drain_all(&mut self) -> Vec<(u32, BlockRequest)> {
         self.requests
             .drain()

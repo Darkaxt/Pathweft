@@ -120,8 +120,7 @@ pub fn info_hashes_from_group(group: &RequestGroup) -> Vec<InfoHashKey> {
     #[cfg(feature = "bittorrent")]
     {
         if let Some(data) = group.get_bt_metadata_data()
-            && let Ok(meta) =
-                aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
+            && let Ok(meta) = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
         {
             return info_hashes_from_meta(&meta);
         }
@@ -175,9 +174,50 @@ impl RequestGroupMan {
     }
 
     /// Remove all info-hash index entries belonging to `gid`.
+    /// If another live group (e.g. a restored duplicate from the saved list) still
+    /// holds any of those hashes, promote that group into the index (TORR-01).
     pub(super) fn unregister_info_hashes_unlocked(&self, gid: GroupId) {
-        let mut index = self.info_hashes.recover_mut();
-        index.retain(|_, existing| *existing != gid);
+        let mut removed_keys = Vec::new();
+        {
+            let mut index = self.info_hashes.recover_mut();
+            index.retain(|key, existing| {
+                if *existing == gid {
+                    removed_keys.push(key.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if removed_keys.is_empty() {
+            return;
+        }
+        let mut replacements: Vec<(InfoHashKey, GroupId)> = Vec::new();
+        for entry in self.groups.iter() {
+            let other_gid = *entry.key();
+            if other_gid == gid {
+                continue;
+            }
+            let other_hashes = info_hashes_from_group(&entry.value().recover());
+            for key in &removed_keys {
+                if other_hashes.contains(key)
+                    && !replacements
+                        .iter()
+                        .any(|(existing_key, _)| existing_key == key)
+                {
+                    replacements.push((key.clone(), other_gid));
+                }
+            }
+            if replacements.len() == removed_keys.len() {
+                break;
+            }
+        }
+        if !replacements.is_empty() {
+            let mut index = self.info_hashes.recover_mut();
+            for (key, other_gid) in replacements {
+                index.entry(key).or_insert(other_gid);
+            }
+        }
     }
 
     /// Atomically check the info-hash index under `lifecycle_guard()`:
@@ -253,55 +293,162 @@ impl RequestGroupMan {
         }
     }
 
-    /// Filter post-download child groups: any torrent child whose info hash is already held
-    /// by a live download joins that download and is dropped.
-    pub(super) fn join_or_keep_child_torrents(
+    /// Atomically hand off a completed parent (magnet or followed `.torrent`) to its
+    /// child group(s) under a single `lifecycle_guard()`:
+    /// - Transfers the parent's latest choice, file pause/priority, and extra trackers.
+    /// - If another live download already holds the child's info hash, joins into it
+    ///   and records the held GID in `parent.followed_by`.
+    /// - Otherwise registers the child and queues it at the front of `reserved`
+    ///   before releasing the lock, leaving zero window for duplicate adds.
+    /// Returns the list of followed GIDs (inserted children or joined existing GIDs).
+    pub(super) fn demote_and_handoff_children_atomic(
         &self,
+        parent_gid: GroupId,
+        parent_group: &Arc<std::sync::RwLock<RequestGroup>>,
         children: Vec<Arc<std::sync::RwLock<RequestGroup>>>,
-    ) -> Vec<Arc<std::sync::RwLock<RequestGroup>>> {
-        let mut keep = Vec::with_capacity(children.len());
+        is_complete: bool,
+        fallback_result: crate::request::request_group::DownloadResult,
+    ) -> Vec<GroupId> {
+        let _lifecycle = self.lifecycle_guard();
+        let (parent_select, parent_pause, parent_prio, parent_extra_trackers) = {
+            let g = parent_group.recover();
+            (
+                g.options().select_file.clone(),
+                g.options().pathweft_file_pause.clone(),
+                g.options().pathweft_file_priority.clone(),
+                g.bt_extra_trackers(),
+            )
+        };
+
+        let mut followed_gids = Vec::with_capacity(children.len());
+        let mut to_insert = Vec::with_capacity(children.len());
+
         for child in children {
+            // Transfer the parent's latest choice, pauses, priorities, and joined trackers.
+            {
+                let mut cg = child.recover_mut();
+                let mut changes = HashMap::new();
+                if let Some(ref sel) = parent_select {
+                    changes.insert(
+                        "select-file".to_string(),
+                        serde_json::Value::String(sel.clone()),
+                    );
+                }
+                if let Some(ref pause) = parent_pause {
+                    changes.insert(
+                        "pathweft-file-pause".to_string(),
+                        serde_json::Value::String(pause.clone()),
+                    );
+                }
+                if let Some(ref prio) = parent_prio {
+                    changes.insert(
+                        "pathweft-file-priority".to_string(),
+                        serde_json::Value::String(prio.clone()),
+                    );
+                }
+                if !changes.is_empty() {
+                    let _ = cg.apply_runtime_options(changes);
+                    let sel = cg.options().select_file.clone();
+                    let _ = cg.apply_select_file_to_context(sel.as_deref());
+                }
+                if !parent_extra_trackers.is_empty() && !is_group_private(&cg) {
+                    cg.append_bt_trackers(&parent_extra_trackers);
+                }
+            }
+
             let incoming = incoming_from_group(&child.recover());
             if !incoming.info_hashes.is_empty()
-                && let Ok(Some(outcome)) = self.join_into_existing_by_info_hash(None, incoming)
+                && let Some(existing_gid) =
+                    self.find_live_by_hash_unlocked(&incoming.info_hashes, Some(parent_gid))
+                && let Ok(outcome) = self.join_into_group_unlocked(existing_gid, incoming)
             {
                 info!(
+                    parent_gid = parent_gid.to_hex_string(),
                     child_gid = child.recover().gid().to_hex_string(),
                     existing_gid = outcome.gid.to_hex_string(),
                     "Joined post-download child torrent into existing download"
                 );
+                followed_gids.push(outcome.gid);
                 continue;
             }
-            keep.push(child);
+            followed_gids.push(child.recover().gid());
+            to_insert.push(child);
         }
-        keep
+
+        // Record actual followed_by GIDs (including joined existing GIDs) on parent before demoting.
+        if !followed_gids.is_empty() {
+            let g = parent_group.recover();
+            for &fgid in &followed_gids {
+                g.add_followed_by_gid(fgid);
+            }
+        }
+        let result = if is_complete {
+            parent_group.recover().create_download_result()
+        } else {
+            fallback_result
+        };
+
+        // Demote parent under the same lifecycle_guard().
+        if let Some((_, group)) = self.active.remove(&parent_gid) {
+            {
+                let g = group.recover();
+                *g.download_context.recover_mut() = None;
+                g.rate_limiter.recover_mut().take();
+            }
+            self.record_stopped_result(result);
+            self.unregister_group(parent_gid);
+        }
+
+        // Insert surviving children at the front of reserved under the same lifecycle_guard().
+        if !to_insert.is_empty() {
+            let mut registered = Vec::with_capacity(to_insert.len());
+            for child in to_insert {
+                let cid = child.recover().gid();
+                let waits = child.recover().is_pause_requested();
+                if waits && let Err(error) = child.recover_mut().pause() {
+                    tracing::warn!(gid = cid.value(), %error, "Failed to pause a child download");
+                }
+                if self.register_group(Arc::clone(&child)) {
+                    registered.push(child);
+                }
+            }
+            self.reserved.insert_front_batch(registered);
+        }
+
+        followed_gids
     }
 
     /// If a resolved Metalink torrent payload matches an already-held live download,
-    /// join into that download and remove the duplicate payload from `reserved`.
+    /// join into that download under one `lifecycle_guard()`, leave a stopped result
+    /// whose `followedBy` names the held download, and remove the duplicate from `reserved`.
     #[cfg(feature = "bittorrent")]
-    pub(super) fn try_join_resolved_metalink_torrent(&self, payload_gid: GroupId) -> bool {
-        let Some(payload) = self.find_group(payload_gid) else {
-            return false;
-        };
+    pub(super) fn try_join_resolved_metalink_torrent(
+        &self,
+        payload_gid: GroupId,
+    ) -> Option<GroupId> {
+        let _lifecycle = self.lifecycle_guard();
+        let payload = self.find_group(payload_gid)?;
         let incoming = incoming_from_group(&payload.recover());
         if incoming.info_hashes.is_empty() {
-            return false;
+            return None;
         }
-        match self.join_into_existing_by_info_hash(Some(payload_gid), incoming) {
-            Ok(Some(outcome)) => {
-                let _lifecycle = self.lifecycle_guard();
-                let _ = self.reserved.remove_by_gid(payload_gid);
-                self.unregister_group(payload_gid);
-                info!(
-                    payload_gid = payload_gid.to_hex_string(),
-                    existing_gid = outcome.gid.to_hex_string(),
-                    "Joined resolved Metalink torrent into existing download"
-                );
-                true
-            }
-            _ => false,
+        let existing_gid =
+            self.find_live_by_hash_unlocked(&incoming.info_hashes, Some(payload_gid))?;
+        let outcome = self.join_into_group_unlocked(existing_gid, incoming).ok()?;
+        let _ = self.reserved.remove_by_gid(payload_gid);
+        {
+            let mut pg = payload.recover_mut();
+            pg.add_followed_by_gid(outcome.gid);
+            let _ = pg.complete();
+            self.record_stopped_result(pg.create_download_result());
         }
+        self.unregister_group(payload_gid);
+        info!(
+            payload_gid = payload_gid.to_hex_string(),
+            existing_gid = outcome.gid.to_hex_string(),
+            "Joined resolved Metalink torrent into existing download"
+        );
+        Some(outcome.gid)
     }
 
     fn find_live_by_hash_unlocked(
@@ -341,51 +488,48 @@ impl RequestGroupMan {
         let existing_private = is_group_private(&group);
         let allow_source_mix = !existing_private && !incoming.is_private;
 
-        // If existing has no torrent metadata yet (e.g. in-flight magnet) and incoming has it, attach it.
+        // If existing has no torrent metadata yet (e.g. in-flight magnet) and incoming has it,
+        // attach it (failing the join if it cannot be attached) and wake the magnet command.
         #[cfg(feature = "bittorrent")]
         if group.get_bt_metadata_data().is_none()
             && let Some(data) = incoming.torrent_data.as_deref()
         {
             let opts = group.options().clone();
             drop(group);
-            if let Err(err) =
-                crate::engine::bittorrent::download::command::prepare_group_metadata(
-                    Arc::clone(&group_lock),
-                    data,
-                    &opts,
-                    opts.dir.as_deref(),
-                    if allow_source_mix {
-                        &incoming.web_seeds
-                    } else {
-                        &[]
-                    },
-                )
-            {
-                debug!(%err, "Could not attach incoming torrent metadata to existing magnet");
-            }
+            crate::engine::bittorrent::download::command::prepare_group_metadata(
+                Arc::clone(&group_lock),
+                data,
+                &opts,
+                opts.dir.as_deref(),
+                if allow_source_mix {
+                    &incoming.web_seeds
+                } else {
+                    &[]
+                },
+            )?;
             group = group_lock.recover_mut();
             group.set_bt_metadata_data(data.to_vec());
+            group.notify_bt_metadata_arrived();
         }
 
-        // Mix trackers and web seeds when neither is private.
+        // Mix trackers (to the announcer + persisted metadata) and web seeds (to uris)
+        // when neither torrent is private.
         if allow_source_mix {
-            let mut extra_uris = Vec::new();
-            for tracker in &incoming.trackers {
-                if !tracker.is_empty() && !extra_uris.contains(tracker) {
-                    extra_uris.push(tracker.clone());
-                }
+            if !incoming.trackers.is_empty() {
+                group.append_bt_trackers(&incoming.trackers);
             }
+            let mut extra_web_seeds = Vec::new();
             for ws in &incoming.web_seeds {
-                if !ws.is_empty() && !extra_uris.contains(ws) {
-                    extra_uris.push(ws.clone());
+                if !ws.is_empty() && !extra_web_seeds.contains(ws) {
+                    extra_web_seeds.push(ws.clone());
                 }
             }
-            if !extra_uris.is_empty() {
-                group.append_uris_dedup(&extra_uris);
+            if !extra_web_seeds.is_empty() {
+                group.append_uris_dedup(&extra_web_seeds);
             }
         }
 
-        // Merge select-file choice.
+        // Merge select-file choice; propagate any option/context error before claiming success.
         let file_count = group
             .get_download_context()
             .map(|ctx| ctx.get_file_entries().len());
@@ -403,8 +547,12 @@ impl RequestGroupMan {
                 "select-file".to_string(),
                 serde_json::Value::String(merged.merged_spec.clone().unwrap_or_default()),
             );
-            let _ = group.apply_runtime_options(changes);
-            let _ = group.apply_select_file_to_context(merged.merged_spec.as_deref());
+            group
+                .apply_runtime_options(changes)
+                .map_err(crate::error::Aria2Error::InvalidArgument)?;
+            group
+                .apply_select_file_to_context(merged.merged_spec.as_deref())
+                .map_err(crate::error::Aria2Error::InvalidArgument)?;
             group.notify_bt_selection_changed();
         }
 
@@ -428,8 +576,7 @@ fn is_group_private(group: &RequestGroup) -> bool {
     #[cfg(feature = "bittorrent")]
     {
         if let Some(data) = group.get_bt_metadata_data()
-            && let Ok(meta) =
-                aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
+            && let Ok(meta) = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data)
         {
             return meta.info.private;
         }

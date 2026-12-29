@@ -20,7 +20,12 @@ mod bittorrent_one_torrent_tests {
     use std::sync::{Arc, Barrier};
     use std::time::Instant;
 
-    fn make_multi_file_torrent(name: &str, files: &[(&str, usize)], private: bool, tracker: &str) -> Vec<u8> {
+    fn make_multi_file_torrent(
+        name: &str,
+        files: &[(&str, usize)],
+        private: bool,
+        tracker: &str,
+    ) -> Vec<u8> {
         let piece_len: usize = 16384;
         let total: usize = files.iter().map(|(_, len)| *len).sum();
         let num_pieces = total.div_ceil(piece_len).max(1);
@@ -29,7 +34,9 @@ mod bittorrent_one_torrent_tests {
         let mut info = Vec::new();
         info.extend_from_slice(b"d5:filesl");
         for (fname, len) in files {
-            info.extend_from_slice(format!("d6:lengthi{len}e4:pathl{}:{fname}ee", fname.len()).as_bytes());
+            info.extend_from_slice(
+                format!("d6:lengthi{len}e4:pathl{}:{fname}ee", fname.len()).as_bytes(),
+            );
         }
         info.extend_from_slice(b"e");
         info.extend_from_slice(format!("4:name{}:{name}", name.len()).as_bytes());
@@ -88,7 +95,12 @@ mod bittorrent_one_torrent_tests {
     fn concurrent_magnet_and_torrent_give_one_download() {
         let man = Arc::new(RequestGroupMan::new());
         let barrier = Arc::new(Barrier::new(2));
-        let data = make_multi_file_torrent("pack", &[("a.bin", 10000), ("b.bin", 10000)], false, "http://t1.example/a");
+        let data = make_multi_file_torrent(
+            "pack",
+            &[("a.bin", 10000), ("b.bin", 10000)],
+            false,
+            "http://t1.example/a",
+        );
         let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data).unwrap();
         let keys = info_hashes_from_meta(&meta);
 
@@ -104,8 +116,13 @@ mod bittorrent_one_torrent_tests {
                 ..Default::default()
             };
             b1.wait();
-            m1.add_or_join_torrent_with_gid(gid, vec!["magnet:?xt=urn:btih:00".into()], DownloadOptions::default(), incoming)
-                .unwrap()
+            m1.add_or_join_torrent_with_gid(
+                gid,
+                vec!["magnet:?xt=urn:btih:00".into()],
+                DownloadOptions::default(),
+                incoming,
+            )
+            .unwrap()
         });
 
         let m2 = Arc::clone(&man);
@@ -122,8 +139,13 @@ mod bittorrent_one_torrent_tests {
                 ..Default::default()
             };
             b2.wait();
-            m2.add_or_join_torrent_with_gid(gid, vec![format!("bt://{}", gid.to_hex_string())], DownloadOptions::default(), incoming)
-                .unwrap()
+            m2.add_or_join_torrent_with_gid(
+                gid,
+                vec![format!("bt://{}", gid.to_hex_string())],
+                DownloadOptions::default(),
+                incoming,
+            )
+            .unwrap()
         });
 
         let o1 = t1.join().unwrap();
@@ -174,7 +196,12 @@ mod bittorrent_one_torrent_tests {
     #[test]
     fn post_download_child_and_metalink_torrent_join_held_download() {
         let man = RequestGroupMan::new();
-        let data = make_multi_file_torrent("pack", &[("a.bin", 20000), ("b.bin", 20000)], false, "http://t1.example/a");
+        let data = make_multi_file_torrent(
+            "pack",
+            &[("a.bin", 20000), ("b.bin", 20000)],
+            false,
+            "http://t1.example/a",
+        );
         let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data).unwrap();
         let keys = info_hashes_from_meta(&meta);
 
@@ -195,29 +222,203 @@ mod bittorrent_one_torrent_tests {
         .unwrap();
 
         // Simulate HTTP .torrent post-download child arriving with file 2 selected.
+        let parent_gid = man.next_available_gid();
+        let parent = Arc::new(std::sync::RwLock::new(RequestGroup::new(
+            parent_gid,
+            vec!["http://example.invalid/pack.torrent".into()],
+            DownloadOptions::default(),
+        )));
+        man.add_group_arc(Arc::clone(&parent));
+        let _ = man.fill_from_reserver();
         let child_gid = man.next_available_gid();
         let mut child_opts = DownloadOptions::default();
         child_opts.select_file = Some("2".into());
         let child = RequestGroup::new(child_gid, vec!["http://t2.example/a".into()], child_opts);
         child.set_bt_metadata_data(data.clone());
-        let kept = man.join_or_keep_child_torrents(vec![Arc::new(std::sync::RwLock::new(child))]);
-        assert!(kept.is_empty(), "duplicate child torrent must join existing and leave nothing");
+        let fallback_res = parent.recover().create_download_result();
+        let followed = man.demote_and_handoff_children_atomic(
+            parent_gid,
+            &parent,
+            vec![Arc::new(std::sync::RwLock::new(child))],
+            true,
+            fallback_res,
+        );
+        assert_eq!(
+            followed,
+            vec![gid1],
+            "followedBy must name the held download"
+        );
+        let stopped_parent = man
+            .find_stopped_result(&parent_gid.to_hex_string())
+            .unwrap();
+        assert_eq!(stopped_parent.followed_by, vec![gid1]);
         assert_eq!(man.count(), 1);
 
         // Simulate Metalink resolved torrent payload joining the same held download.
         let payload_gid = man.next_available_gid();
-        let payload = RequestGroup::new(payload_gid, vec!["http://t3.example/a".into()], DownloadOptions::default());
+        let payload = RequestGroup::new(
+            payload_gid,
+            vec!["http://t3.example/a".into()],
+            DownloadOptions::default(),
+        );
         payload.set_bt_metadata_data(data);
         let payload = Arc::new(std::sync::RwLock::new(payload));
         man.add_group_arc(Arc::clone(&payload));
-        assert!(man.try_join_resolved_metalink_torrent(payload_gid));
+        assert_eq!(
+            man.try_join_resolved_metalink_torrent(payload_gid),
+            Some(gid1)
+        );
+        let stopped_payload = man
+            .find_stopped_result(&payload_gid.to_hex_string())
+            .unwrap();
+        assert_eq!(stopped_payload.followed_by, vec![gid1]);
         assert_eq!(man.count(), 1);
+    }
+
+    #[test]
+    fn magnet_join_carries_second_choice_and_trackers_to_child_atomically() {
+        let man = Arc::new(RequestGroupMan::new());
+        let data = make_multi_file_torrent(
+            "pack",
+            &[("a.bin", 16384), ("b.bin", 16384)],
+            false,
+            "http://t1.example/a",
+        );
+        let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data).unwrap();
+        let keys = info_hashes_from_meta(&meta);
+
+        let parent_gid = man.next_available_gid();
+        let mut opts1 = DownloadOptions::default();
+        opts1.select_file = Some("1".into());
+        man.add_or_join_torrent_with_gid(
+            parent_gid,
+            vec![format!("magnet:?xt=urn:btih:{}", meta.info_hash.as_hex())],
+            opts1,
+            IncomingTorrentJoin {
+                info_hashes: keys.clone(),
+                select_file: Some("1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Second magnet joins with file 2 and an extra tracker before handoff.
+        let gid2 = man.next_available_gid();
+        let o2 = man
+            .add_or_join_torrent_with_gid(
+                gid2,
+                vec![format!("magnet:?xt=urn:btih:{}", meta.info_hash.as_hex())],
+                DownloadOptions::default(),
+                IncomingTorrentJoin {
+                    info_hashes: keys.clone(),
+                    trackers: vec!["http://t-extra.example/announce".into()],
+                    select_file: Some("2".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(o2.joined);
+        assert_eq!(o2.gid, parent_gid);
+
+        // Promote parent so it's in active, then race handoff against a concurrent add!
+        let _ = man.fill_from_reserver();
+        let parent = man.find_group(parent_gid).unwrap();
+        let child_gid = man.next_available_gid();
+        let child = RequestGroup::new(
+            child_gid,
+            vec!["bt://child".into()],
+            DownloadOptions::default(),
+        );
+        child.set_bt_metadata_data(data);
+        let child = Arc::new(std::sync::RwLock::new(child));
+
+        let barrier = Arc::new(Barrier::new(2));
+        let man_racer = Arc::clone(&man);
+        let b_racer = Arc::clone(&barrier);
+        let k_racer = keys.clone();
+        let racer = thread::spawn(move || {
+            let gid_r = man_racer.next_available_gid();
+            b_racer.wait();
+            man_racer
+                .add_or_join_torrent_with_gid(
+                    gid_r,
+                    vec!["magnet:?xt=urn:btih:racer".into()],
+                    DownloadOptions::default(),
+                    IncomingTorrentJoin {
+                        info_hashes: k_racer,
+                        select_file: Some("1,2".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        });
+
+        let fallback = parent.recover().create_download_result();
+        barrier.wait();
+        let followed = man.demote_and_handoff_children_atomic(
+            parent_gid,
+            &parent,
+            vec![Arc::clone(&child)],
+            true,
+            fallback,
+        );
+        let racer_outcome = racer.join().unwrap();
+
+        assert_eq!(followed, vec![child_gid]);
+        assert!(
+            racer_outcome.joined,
+            "concurrent add during handoff must join, never duplicate"
+        );
+        assert_eq!(man.count(), 1);
+        assert_eq!(
+            child.recover().options().select_file.as_deref(),
+            Some("1-2")
+        );
+        assert!(
+            child
+                .recover()
+                .bt_extra_trackers()
+                .iter()
+                .any(|t| t == "http://t-extra.example/announce")
+        );
+        let stopped_parent = man
+            .find_stopped_result(&parent_gid.to_hex_string())
+            .unwrap();
+        assert_eq!(stopped_parent.followed_by, vec![child_gid]);
+    }
+
+    #[test]
+    fn restored_duplicate_removal_promotes_second_duplicate_in_index() {
+        let man = RequestGroupMan::new();
+        let data =
+            make_multi_file_torrent("dup", &[("a.bin", 16384)], false, "http://t1.example/a");
+        let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data).unwrap();
+        let keys = info_hashes_from_meta(&meta);
+
+        let gid1 = man.next_available_gid();
+        let g1 = RequestGroup::new(gid1, vec!["bt://1".into()], DownloadOptions::default());
+        g1.set_bt_metadata_data(data.clone());
+        man.add_restored_group(Arc::new(std::sync::RwLock::new(g1)))
+            .unwrap();
+
+        let gid2 = man.next_available_gid();
+        let g2 = RequestGroup::new(gid2, vec!["bt://2".into()], DownloadOptions::default());
+        g2.set_bt_metadata_data(data);
+        man.add_restored_group(Arc::new(std::sync::RwLock::new(g2)))
+            .unwrap();
+
+        // Index names the first restored duplicate.
+        assert_eq!(man.find_group_by_info_hash(&keys), Some(gid1));
+        // Removing the first promotes the second into the index!
+        man.remove_group(gid1).unwrap();
+        assert_eq!(man.find_group_by_info_hash(&keys), Some(gid2));
     }
 
     #[test]
     fn private_torrent_does_not_mix_trackers() {
         let man = RequestGroupMan::new();
-        let data = make_multi_file_torrent("priv", &[("a.bin", 16384)], true, "http://priv1.example/a");
+        let data =
+            make_multi_file_torrent("priv", &[("a.bin", 16384)], true, "http://priv1.example/a");
         let meta = aria2_protocol::bittorrent::torrent::parser::TorrentMeta::parse(&data).unwrap();
         let keys = info_hashes_from_meta(&meta);
 
@@ -299,7 +500,8 @@ mod bittorrent_one_torrent_tests {
         let gid = man.next_available_gid();
         let mut opts = DownloadOptions::default();
         opts.select_file = Some("1".into());
-        man.add_group_with_gid(gid, vec!["bt://1".into()], opts).unwrap();
+        man.add_group_with_gid(gid, vec!["bt://1".into()], opts)
+            .unwrap();
 
         let group = man.find_group(gid).unwrap();
         let mut ctx = DownloadContext::new();
@@ -317,9 +519,13 @@ mod bittorrent_one_torrent_tests {
         let gen_before = group.recover().bt_selection_generation();
         let mut changes = HashMap::new();
         changes.insert("select-file".into(), serde_json::json!("1,2"));
-        man.change_group_options(&gid.to_hex_string(), changes).unwrap();
+        man.change_group_options(&gid.to_hex_string(), changes)
+            .unwrap();
 
-        assert!(group.recover().status().is_running(), "widening must not pause or restart");
+        assert!(
+            group.recover().status().is_running(),
+            "widening must not pause or restart"
+        );
         assert!(!group.recover().is_restart_requested());
         assert!(group.recover().bt_selection_generation() > gen_before);
 
@@ -333,7 +539,10 @@ mod bittorrent_one_torrent_tests {
 
         picker.mark_in_progress(1, true);
         picker.set_allowed_pieces(&[0]);
-        assert!(!picker.is_allowed(1), "narrowed piece 1 is no longer allowed");
+        assert!(
+            !picker.is_allowed(1),
+            "narrowed piece 1 is no longer allowed"
+        );
     }
 
     #[test]
@@ -344,12 +553,22 @@ mod bittorrent_one_torrent_tests {
         opts.pathweft_file_priority = Some("2=high".into());
 
         let entry = SessionEntry::from_options(vec!["bt://1".into()], &opts);
-        assert_eq!(entry.options.get("pathweft-file-pause").map(String::as_str), Some("1"));
-        assert_eq!(entry.options.get("pathweft-file-priority").map(String::as_str), Some("2=high"));
+        assert_eq!(
+            entry.options.get("pathweft-file-pause").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            entry
+                .options
+                .get("pathweft-file-priority")
+                .map(String::as_str),
+            Some("2=high")
+        );
 
         let restored = DownloadOptions::from_string_map(&entry.options);
         let paused = parse_index_list(restored.pathweft_file_pause.as_deref().unwrap()).unwrap();
-        let prios = parse_file_priorities(restored.pathweft_file_priority.as_deref().unwrap()).unwrap();
+        let prios =
+            parse_file_priorities(restored.pathweft_file_priority.as_deref().unwrap()).unwrap();
         assert!(paused.contains(&1));
         assert_eq!(prios.get(&2), Some(&FilePriority::High));
 
@@ -404,7 +623,8 @@ mod bittorrent_one_torrent_tests {
         let t1 = Instant::now();
         let mut changes = HashMap::new();
         changes.insert("select-file".into(), serde_json::json!("1-501"));
-        man.change_group_options(&gid.to_hex_string(), changes).unwrap();
+        man.change_group_options(&gid.to_hex_string(), changes)
+            .unwrap();
         let change_elapsed = t1.elapsed();
 
         eprintln!(
@@ -412,6 +632,10 @@ mod bittorrent_one_torrent_tests {
             add_elapsed, change_elapsed
         );
         assert!(add_elapsed.as_millis() < 2000, "add took {:?}", add_elapsed);
-        assert!(change_elapsed.as_millis() < 2000, "selection change took {:?}", change_elapsed);
+        assert!(
+            change_elapsed.as_millis() < 2000,
+            "selection change took {:?}",
+            change_elapsed
+        );
     }
 }

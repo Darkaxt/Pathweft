@@ -79,6 +79,11 @@ pub struct BtAnnounce {
 }
 
 impl BtAnnounce {
+    /// Add non-duplicate tracker URLs as new tiers and return those added.
+    pub fn add_trackers(&mut self, urls: &[String]) -> Vec<String> {
+        self.announce_list.add_trackers(urls)
+    }
+
     /// Create a new BtAnnounce from an announce list and optional single announce URL.
     pub fn new(announce_list: &[Vec<String>], announce: &Option<String>) -> Self {
         Self {

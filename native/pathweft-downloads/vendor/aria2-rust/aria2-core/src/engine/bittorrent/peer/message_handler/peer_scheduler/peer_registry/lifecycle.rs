@@ -304,6 +304,24 @@ impl PeerSwarm {
         }
     }
 
+    /// Send `Cancel` to every live peer actor for all open block requests of `piece_index`.
+    pub(crate) fn cancel_piece(&mut self, piece_index: u32) {
+        let actors = self
+            .actors
+            .iter()
+            .filter(|actor| !actor.dead)
+            .map(|actor| (actor.actor_id, actor.handle()))
+            .collect::<Vec<_>>();
+        for (actor_id, control) in actors {
+            if control
+                .try_send(PeerCommand::CancelPiece { piece_index })
+                .is_err()
+            {
+                self.mark_dead(actor_id);
+            }
+        }
+    }
+
     pub(crate) async fn remove_dead(&mut self) -> Vec<(PeerActorId, SocketAddr)> {
         let mut removed = Vec::new();
         let mut dropped_advertisements = Vec::new();

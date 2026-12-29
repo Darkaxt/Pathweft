@@ -107,11 +107,14 @@ impl CoreRpcBackend {
         let gid = chosen.unwrap_or_else(|| self.group_man.next_available_gid());
 
         #[cfg(feature = "bittorrent")]
-        if let Some(magnet_uri) = uris
+        if let Some(magnet_idx) = uris
             .iter()
-            .find(|u| u.trim().to_ascii_lowercase().starts_with("magnet:?"))
-            && let Ok(magnet) = aria2_protocol::bittorrent::magnet::MagnetLink::parse(magnet_uri)
+            .position(|u| u.trim().to_ascii_lowercase().starts_with("magnet:?"))
+            && let Ok(magnet) =
+                aria2_protocol::bittorrent::magnet::MagnetLink::parse(uris[magnet_idx].trim())
         {
+            let mut uris = uris;
+            uris[magnet_idx] = uris[magnet_idx].trim().to_string();
             let incoming = IncomingTorrentJoin {
                 info_hashes:
                     aria2_core::request::request_group_man::info_hash_index::info_hashes_from_magnet(

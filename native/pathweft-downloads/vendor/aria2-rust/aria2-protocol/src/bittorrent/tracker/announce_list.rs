@@ -228,6 +228,30 @@ impl AnnounceList {
         }
     }
 
+    /// Add non-duplicate tracker URLs as new tiers and return the URLs that were added.
+    pub fn add_trackers(&mut self, urls: &[String]) -> Vec<String> {
+        let mut existing = std::collections::HashSet::new();
+        for tier in &self.tiers {
+            for url in &tier.urls {
+                existing.insert(url.clone());
+            }
+        }
+        let mut added = Vec::new();
+        for url in urls {
+            let trimmed = url.trim();
+            if trimmed.is_empty() || !existing.insert(trimmed.to_string()) {
+                continue;
+            }
+            self.tiers
+                .push(AnnounceTier::from_urls(vec![trimmed.to_string()]));
+            added.push(trimmed.to_string());
+        }
+        if !self.current_tracker_initialized && !self.tiers.is_empty() {
+            self.reset_iterator();
+        }
+        added
+    }
+
     /// Returns the current event from the current tier.
     ///
     /// If not initialized, returns `AnnounceEvent::Started`.

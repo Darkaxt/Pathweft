@@ -219,7 +219,13 @@ impl<'a> PieceDownloadSession<'a> {
         // aria2_original uses RarestPieceSelector as the base BitTorrent
         // selector. `bt-prioritize-piece` is an additive wrapper around it,
         // not a replacement for the torrent-wide selection strategy.
-        let (allowed_pieces, initial_priorities, initial_wanted_files, selection_seam_ctx) = {
+        let (
+            allowed_pieces,
+            initial_priorities,
+            initial_chosen_files,
+            has_custom_file_priorities,
+            selection_seam_ctx,
+        ) = {
             let group = command.group.recover();
             let state = super::live_selection::ActiveSelectionState::from_group(&group);
             let ctx = group.get_download_context();
@@ -231,16 +237,21 @@ impl<'a> PieceDownloadSession<'a> {
                     &state.paused_files,
                 )
             });
-            let prios = ctx.as_ref().map(|context| {
-                crate::engine::bittorrent::piece::selector::piece_priorities_from_files(
-                    context,
-                    piece_length as u64,
-                    num_pieces,
-                    &state.paused_files,
-                    &state.file_priorities,
-                )
-            });
-            (allowed, prios, state.wanted_files, ctx)
+            let has_custom = !state.file_priorities.is_empty();
+            let prios = if has_custom {
+                ctx.as_ref().map(|context| {
+                    crate::engine::bittorrent::piece::selector::piece_priorities_from_files(
+                        context,
+                        piece_length as u64,
+                        num_pieces,
+                        &state.paused_files,
+                        &state.file_priorities,
+                    )
+                })
+            } else {
+                None
+            };
+            (allowed, prios, state.chosen_files, has_custom, ctx)
         };
         if let Some(allowed_pieces) = allowed_pieces {
             info!(
@@ -525,7 +536,8 @@ impl<'a> PieceDownloadSession<'a> {
                     selection_seam_ctx,
                 ),
             ),
-            last_wanted_files: initial_wanted_files,
+            last_chosen_files: initial_chosen_files,
+            has_custom_file_priorities,
         })
     }
 }
