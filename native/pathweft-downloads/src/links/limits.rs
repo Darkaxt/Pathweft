@@ -509,7 +509,7 @@ mod tests {
     async fn check_account_limit_holds_account_files_across_reload_and_not_other_accounts() {
         use super::super::replacement::tests::{mock_rpc, test_links};
         use crate::mega::api::Http;
-        use crate::mega::signed::{Account, Kept};
+        use crate::mega::signed::{Account, Kept, Saved};
         use async_trait::async_trait;
         use serde_json::{Value, json};
         use std::sync::Arc;
@@ -519,6 +519,7 @@ mod tests {
             fn password(&self) -> Option<String> { Some("pw".into()) }
             fn session(&self) -> Option<String> { None }
             fn keep(&self, _session: Option<&str>) -> Result<(), String> { Ok(()) }
+            fn saved(&self) -> Saved { Saved::Present("a@example.com".into(), "rev-a".into()) }
         }
         struct LimitCheckHttp;
         #[async_trait]
