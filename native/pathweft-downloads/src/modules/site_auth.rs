@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn extract_uri_reads_pathweft_files_summary() {
-        let row = json!({
+        let row = serde_json::json!({
             "gid": "1",
             "pathweftFiles": {
                 "count": 1,
