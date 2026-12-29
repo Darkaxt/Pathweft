@@ -4,6 +4,7 @@
 ## 1.1.295 | 2026-12-29 | Mega with your account, and folders of any length
 - **Your Mega account, free or paid:** add a site sign-in for mega.nz in Settings, Downloads, and downloads use its transfer allowance. Check, under Mega, shows the kind of account, when it ends and the traffic left. An account with two-factor sign-in asks once for its code. If Mega refuses the sign-in, Pathweft says so and files go on without it.
 - **Folders of any length:** a shared folder is listed whole, not only its first 500 files. The Add box groups files by folder, each with its whole path, and has a search; All then works on what the search shows.
+- **Long folders on other sites too:** pCloud, BuzzHeavier, Gofile, Google Drive, MediaFire, Mail.ru and Yandex Disk are read to the end.
 - **The folder as it is now:** what was added, renamed or deleted since is taken into account. When the file or folder a link names is gone, the box says so and shows the rest with nothing ticked.
 - **Look again** in the Add box asks the sites anew and keeps what you chose. A Mega folder's list is otherwise kept for 5 minutes, or as long as you set.
 - **At Mega's limit** Resume now waits too, instead of asking again at once. A switch makes all files of Mega wait, not only the one that met the limit.
@@ -11,6 +12,7 @@
 - **Files over 5 GB** can be held back until a paid account is signed in. Off at first.
 - **Other programs and agents** read and submit long lists in parts, see whether a sign-in needs your attention, and reach the same settings.
 - **Lights:** each light shows the sign of what it is (keyboard, mouse, strip, lamp) on every page and in Quick controls.
+- Fixed: a download that you removed and added again within half a minute was not added.
 - Left out on purpose: getting a new internet address at the limit, because it gets round Mega's limit and cuts every connection in the house; and using a damaged file as if it were complete.
 
 ## 1.1.294 | 2026-12-28 | The pictures inside your game files
