@@ -25,8 +25,9 @@ PrefetchViewer, ChmViewer, CLSIDViewer and OfficeViewer. Their original source
 and hashes are preserved beside the earlier imports. Pathweft adapts the format,
 inspection and lifecycle boundaries to its existing WPF/HTML/native host; donor
 export/edit functions, unrestricted browsers, HexEditor, automatic unblocking,
-standalone services and plugin downloading are not imported. Office uses a
-qualified installed Windows preview handler inside the existing PreviewHost.
+standalone services and plugin downloading are not imported. Office uses
+the bundled renderers in docs/PREVIEW-MODULES.md, not the donor's host for
+installed Windows preview handlers.
 Exact separately licensed parser sources/packages/notices and native MediaInfo
 are recorded under vendor/Specialists and included in corresponding sources.
 

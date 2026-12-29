@@ -84,7 +84,6 @@ public partial class MainWindow
             check(sourceHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(locked))),"Locked database bytes remain unchanged");
             string huge=Path.Combine(root,"oversize.csv");using(var file=File.Create(huge))file.SetLength(16*1024*1024+1);
             session.Show(new Entry{Path=huge,Name="oversize.csv"});await session.Completion;check(session.State=="error","CSV size boundary is explicit before decoding");
-            var missing=PreviewHost.For(Path.Combine(root,"no-handler.pathweft-office-missing"));check(missing==null,"Missing Office handler is detected without launching an application");
             foreach(var (id,file) in samples)
             {
                 session.Show(new Entry{Path=Path.Combine(root,file),Name=file},id);
