@@ -851,14 +851,15 @@ async fn v2_only_integrity_check_verifies_existing_files_without_refetch() {
         CheckIntegrityTask, MultiFileChunkValidator,
     };
     use crate::checksum::message_digest::HashType;
-    use aria2_protocol::bittorrent::torrent::merkle::piece_root;
+    use aria2_protocol::bittorrent::torrent::merkle::file_root;
 
     let tmp = tempfile::tempdir().unwrap();
     let user_dir = tmp.path().join("user");
     let part_path = tmp.path().join("parts").join("v2ci.part");
     std::fs::create_dir_all(&user_dir).unwrap();
 
-    let piece_len = 16384u32;
+    // 64 KiB pieces with small (< 1 piece) files so file_root != piece_root (#763).
+    let piece_len = 64 * 1024u32;
     let a_data = vec![0x11u8; 5000];
     let b_data = vec![0x22u8; 7000];
     std::fs::write(user_dir.join("a.bin"), &a_data).unwrap();
@@ -892,8 +893,8 @@ async fn v2_only_integrity_check_verifies_existing_files_without_refetch() {
         .with_part_file(pf);
 
     let expected_hex = vec![
-        hex::encode(piece_root(&a_data, piece_len as usize).unwrap()),
-        hex::encode(piece_root(&b_data, piece_len as usize).unwrap()),
+        hex::encode(file_root(&a_data)),
+        hex::encode(file_root(&b_data)),
     ];
     let mut validator =
         MultiFileChunkValidator::with_layout(layout, expected_hex, HashType::Sha256, true).unwrap();
@@ -963,4 +964,136 @@ async fn corrupt_slot_index_and_duplicate_slot_rejected_on_load() {
         !pf2.has_piece(2).await,
         "out-of-bounds slot must be treated as empty"
     );
+}
+
+#[tokio::test]
+async fn four_mib_piece_in_16kib_blocks_syncs_at_most_twice() {
+    use crate::engine::bittorrent::piece::downloader::write_piece_block_to_multi_files;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("sync4m.part");
+
+    let piece_len = 4 * 1024 * 1024u32;
+    let block_size = 16 * 1024u32;
+    let unselected_len = piece_len - block_size;
+    let mut payload = vec![0u8; piece_len as usize];
+    for (i, b) in payload.iter_mut().enumerate() {
+        *b = (i % 251) as u8;
+    }
+
+    let info = make_v1_info(
+        "sync4m",
+        piece_len,
+        vec![
+            ("a.bin", unselected_len as u64),
+            ("b.bin", block_size as u64),
+        ],
+        &payload,
+    );
+    let pf = Arc::new(PartFile::new(part_path.clone(), piece_len, 1));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf));
+    layout.set_selected_files(&[false, true]);
+    layout.create_directories().unwrap();
+
+    // Receive all 256 x 16 KiB blocks one by one via block-wise writer.
+    let mut off = 0u32;
+    while off < piece_len {
+        let end = (off + block_size).min(piece_len);
+        write_piece_block_to_multi_files(
+            &layout,
+            0,
+            off,
+            &Bytes::copy_from_slice(&payload[off as usize..end as usize]),
+            8,
+        )
+        .await
+        .unwrap();
+        off = end;
+    }
+    // Zero syncs before hash check / commit!
+    assert_eq!(pf.sync_count(), 0);
+    // Reading inside the running download sees staged bytes.
+    assert_eq!(
+        pf.read_piece_range(0, 0, unselected_len, None)
+            .await
+            .unwrap()
+            .unwrap(),
+        payload[..unselected_len as usize]
+    );
+
+    // Commit once after hash verification -> at most 2 syncs total.
+    pf.commit_piece(0, None).await.unwrap();
+    assert!(
+        pf.sync_count() <= 2,
+        "expected at most 2 syncs for 4 MiB piece, got {}",
+        pf.sync_count()
+    );
+
+    // Reopen from disk and verify bytes survived.
+    let pf2 = PartFile::new(part_path, piece_len, 1);
+    assert_eq!(
+        pf2.read_piece_range(0, 0, unselected_len, None)
+            .await
+            .unwrap()
+            .unwrap(),
+        payload[..unselected_len as usize]
+    );
+}
+
+#[tokio::test]
+async fn stop_between_blocks_and_commit_leaves_no_recorded_range() {
+    let tmp = tempfile::tempdir().unwrap();
+    let part_path = tmp.path().join("uncommitted.part");
+
+    let pf = PartFile::new(part_path.clone(), 64 * 1024, 2);
+    pf.stage_piece_range(0, 0, &[0xAB; 16 * 1024], None)
+        .await
+        .unwrap();
+    pf.stage_piece_range(0, 16 * 1024, &[0xCD; 16 * 1024], None)
+        .await
+        .unwrap();
+    assert_eq!(pf.sync_count(), 0);
+    drop(pf);
+
+    // Reopen after stop before commit: nothing is recorded on disk.
+    let pf2 = PartFile::new(part_path, 64 * 1024, 2);
+    assert!(!pf2.has_piece(0).await);
+    assert!(!pf2.has_piece_range(0, 0, 16 * 1024).await);
+    assert!(
+        pf2.read_piece_range(0, 0, 16 * 1024, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn failed_hash_check_drops_pending_ranges_and_slot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let part_path = tmp.path().join("rejected.part");
+
+    let pf = PartFile::new(part_path.clone(), 64 * 1024, 2);
+    pf.stage_piece_range(0, 0, &[0x55; 16 * 1024], None)
+        .await
+        .unwrap();
+    assert!(pf.has_piece_range(0, 0, 16 * 1024).await);
+
+    // Hash check failed -> discard pending ranges and uncommitted slot.
+    pf.discard_pending_piece(0).await;
+    assert!(!pf.has_piece(0).await);
+    assert!(!pf.has_piece_range(0, 0, 16 * 1024).await);
+    assert!(
+        pf.read_piece_range(0, 0, 16 * 1024, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(pf.sync_count(), 0);
+
+    // Reopen from disk: nothing recorded.
+    let pf2 = PartFile::new(part_path, 64 * 1024, 2);
+    assert!(!pf2.has_piece(0).await);
 }

@@ -120,7 +120,7 @@ pub async fn write_piece_to_multi_files(
                 && let Some(part_file) = layout.part_file()
             {
                 part_file
-                    .write_piece_range(piece_idx, piece_offset, chunk, None)
+                    .stage_piece_range(piece_idx, piece_offset, chunk, None)
                     .await
                     .map_err(|error| map_part_file_io_error(part_file.path(), error))?;
                 data_offset += write_len;
@@ -179,6 +179,13 @@ pub async fn write_piece_to_multi_files(
         writer.flush().await.map_err(|error| {
             Aria2Error::Fatal(FatalError::Config(format!("flush failed: {error}")))
         })?;
+    }
+
+    if let Some(part_file) = layout.part_file() {
+        part_file
+            .commit_piece(piece_idx, None)
+            .await
+            .map_err(|error| map_part_file_io_error(part_file.path(), error))?;
     }
 
     Ok(())
@@ -247,6 +254,7 @@ pub async fn write_piece_to_multi_files_coalesced_with_limit(
         piece_data,
         max_open_files,
         None,
+        true,
     )
     .await
     .map(|_| ())
@@ -269,6 +277,7 @@ pub(crate) async fn write_piece_to_multi_files_coalesced_with_limit_tracked(
         piece_data,
         max_open_files,
         None,
+        true,
     )
     .await
 }
@@ -288,6 +297,7 @@ pub(crate) async fn write_piece_block_to_multi_files(
         block_data,
         max_open_files,
         None,
+        false,
     )
     .await
 }
@@ -305,6 +315,7 @@ pub(crate) async fn write_piece_to_multi_files_coalesced_with_budget_tracked(
         piece_data,
         usize::MAX,
         Some(budget),
+        true,
     )
     .await
 }
@@ -323,6 +334,7 @@ pub(crate) async fn write_piece_block_to_multi_files_with_budget(
         block_data,
         usize::MAX,
         Some(budget),
+        false,
     )
     .await
 }
@@ -334,6 +346,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
     piece_data: &bytes::Bytes,
     max_open_files: usize,
     budget: Option<&Arc<OpenFileBudget>>,
+    commit_part_file: bool,
 ) -> Result<Vec<usize>> {
     // ------------------------------------------------------------------
     // Phase 1: Collect all raw write operations
@@ -383,7 +396,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
     if let Some(part_file) = layout.part_file() {
         for (piece_offset, slice) in part_writes {
             part_file
-                .write_piece_range(piece_idx, piece_offset, &slice, budget)
+                .stage_piece_range(piece_idx, piece_offset, &slice, budget)
                 .await
                 .map_err(|error| map_part_file_io_error(part_file.path(), error))?;
         }
@@ -534,7 +547,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                 for (file_idx, piece_offset, data) in failed_writes {
                     failed_indices.insert(file_idx);
                     part_file
-                        .write_piece_range(piece_idx, piece_offset, &data, budget)
+                        .stage_piece_range(piece_idx, piece_offset, &data, budget)
                         .await
                         .map_err(|e| map_part_file_io_error(part_file.path(), e))?;
                 }
@@ -549,6 +562,13 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             .count()
             + 1;
         batch_start = batch_end;
+    }
+
+    if commit_part_file && let Some(part_file) = layout.part_file() {
+        part_file
+            .commit_piece(piece_idx, budget)
+            .await
+            .map_err(|e| map_part_file_io_error(part_file.path(), e))?;
     }
 
     Ok(touched_file_indices)

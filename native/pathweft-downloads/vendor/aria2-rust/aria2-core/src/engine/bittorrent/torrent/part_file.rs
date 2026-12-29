@@ -18,6 +18,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::fs::{File, OpenOptions};
@@ -57,6 +58,8 @@ struct PartFileState {
     header_on_disk: bool,
     piece_to_slot: Vec<u32>,
     slot_ranges: Vec<Vec<(u32, u32)>>,
+    pending_slots: HashMap<u32, u32>,
+    pending_ranges: HashMap<u32, Vec<(u32, u32)>>,
 }
 
 pub struct PartFile {
@@ -64,6 +67,7 @@ pub struct PartFile {
     piece_length: u32,
     num_pieces: u32,
     state: Mutex<PartFileState>,
+    sync_count: AtomicU64,
 }
 
 impl PartFile {
@@ -77,8 +81,15 @@ impl PartFile {
                 header_on_disk: false,
                 piece_to_slot: vec![UNASSIGNED_SLOT; num_pieces as usize],
                 slot_ranges: vec![Vec::new(); num_pieces as usize],
+                pending_slots: HashMap::new(),
+                pending_ranges: HashMap::new(),
             }),
+            sync_count: AtomicU64::new(0),
         }
+    }
+
+    pub fn sync_count(&self) -> u64 {
+        self.sync_count.load(Ordering::Relaxed)
     }
 
     /// Return the process-wide shared `Arc<PartFile>` for `path`, creating one
@@ -243,6 +254,8 @@ impl PartFile {
         for r in &mut state.slot_ranges {
             r.clear();
         }
+        state.pending_slots.clear();
+        state.pending_ranges.clear();
     }
 
     async fn load_header_locked(&self, state: &mut PartFileState) -> std::io::Result<()> {
@@ -316,16 +329,52 @@ impl PartFile {
         Ok(())
     }
 
-    fn allocate_free_slot(piece_to_slot: &[u32]) -> u32 {
+    fn allocate_free_slot(piece_to_slot: &[u32], pending_slots: &HashMap<u32, u32>) -> u32 {
         let mut used = vec![false; piece_to_slot.len()];
         for &slot in piece_to_slot {
             if slot != UNASSIGNED_SLOT && (slot as usize) < used.len() {
                 used[slot as usize] = true;
             }
         }
+        for &slot in pending_slots.values() {
+            if (slot as usize) < used.len() {
+                used[slot as usize] = true;
+            }
+        }
         used.iter()
             .position(|&is_used| !is_used)
             .unwrap_or(piece_to_slot.len()) as u32
+    }
+
+    fn effective_slot(state: &PartFileState, piece_idx: u32) -> Option<u32> {
+        let committed = state.piece_to_slot[piece_idx as usize];
+        if committed != UNASSIGNED_SLOT {
+            Some(committed)
+        } else {
+            state.pending_slots.get(&piece_idx).copied()
+        }
+    }
+
+    fn effective_range_covered(
+        state: &PartFileState,
+        piece_idx: u32,
+        start: u32,
+        end: u32,
+    ) -> bool {
+        if Self::range_is_covered(&state.slot_ranges[piece_idx as usize], start, end) {
+            return true;
+        }
+        if let Some(pending) = state.pending_ranges.get(&piece_idx) {
+            if Self::range_is_covered(pending, start, end) {
+                return true;
+            }
+            let mut combined = state.slot_ranges[piece_idx as usize].clone();
+            for &(s, e) in pending {
+                let _ = Self::merge_range(&mut combined, s, e);
+            }
+            return Self::range_is_covered(&combined, start, end);
+        }
+        false
     }
 
     /// Returns whether `piece_idx` has an assigned slot with at least one
@@ -338,13 +387,17 @@ impl PartFile {
         if self.load_header_locked(&mut state).await.is_err() {
             return false;
         }
-        state.header_on_disk
+        (state.header_on_disk
             && state.piece_to_slot[piece_idx as usize] != UNASSIGNED_SLOT
-            && !state.slot_ranges[piece_idx as usize].is_empty()
+            && !state.slot_ranges[piece_idx as usize].is_empty())
+            || state
+                .pending_ranges
+                .get(&piece_idx)
+                .is_some_and(|r| !r.is_empty())
     }
 
     /// Returns whether `[offset_in_piece, offset_in_piece + len)` is recorded
-    /// as written in `piece_idx`'s slot.
+    /// as written (or staged in memory) in `piece_idx`'s slot.
     pub async fn has_piece_range(&self, piece_idx: u32, offset_in_piece: u32, len: u32) -> bool {
         if len == 0 {
             return true;
@@ -358,16 +411,20 @@ impl PartFile {
         if self.load_header_locked(&mut state).await.is_err() {
             return false;
         }
-        state.header_on_disk
-            && state.piece_to_slot[piece_idx as usize] != UNASSIGNED_SLOT
-            && Self::range_is_covered(
-                &state.slot_ranges[piece_idx as usize],
+        Self::effective_slot(&state, piece_idx).is_some()
+            && Self::effective_range_covered(
+                &state,
+                piece_idx,
                 offset_in_piece,
                 offset_in_piece + len,
             )
     }
 
-    pub async fn write_piece_range(
+    /// Stage payload bytes for `piece_idx` without calling `sync_data` and
+    /// without updating the on-disk range record or header. Call
+    /// [`commit_piece`] once the piece passes its hash check, or
+    /// [`discard_pending_piece`] if verification fails.
+    pub async fn stage_piece_range(
         &self,
         piece_idx: u32,
         offset_in_piece: u32,
@@ -407,57 +464,139 @@ impl PartFile {
             .open(&self.path)
             .await?;
 
-        if !state.header_on_disk {
-            let header = self.encode_header(&state.piece_to_slot);
-            file.seek(SeekFrom::Start(0)).await?;
-            file.write_all(&header).await?;
-            file.sync_data().await?;
-            state.header_on_disk = true;
+        let slot = match Self::effective_slot(&state, piece_idx) {
+            Some(s) => s,
+            None => {
+                let s = Self::allocate_free_slot(&state.piece_to_slot, &state.pending_slots);
+                state.pending_slots.insert(piece_idx, s);
+                s
+            }
+        };
+
+        let write_pos = self.slot_data_offset(slot) + u64::from(offset_in_piece);
+        file.seek(SeekFrom::Start(write_pos)).await?;
+        file.write_all(data).await?;
+
+        let pending = state.pending_ranges.entry(piece_idx).or_default();
+        let _ = Self::merge_range(
+            pending,
+            offset_in_piece,
+            offset_in_piece + data.len() as u32,
+        );
+        Ok(())
+    }
+
+    /// Persist all staged bytes for `piece_idx` in crash-safe order with at
+    /// most 2 `sync_data` calls: sync data once, write range record and header
+    /// slot entry, then sync once more.
+    pub async fn commit_piece(
+        &self,
+        piece_idx: u32,
+        budget: Option<&Arc<OpenFileBudget>>,
+    ) -> std::io::Result<()> {
+        if piece_idx >= self.num_pieces {
+            return Ok(());
+        }
+
+        let _permit = match budget {
+            Some(b) => Some(b.reserve_up_to(1).await),
+            None => None,
+        };
+
+        let mut state = self.state.lock().await;
+        let Some(pending_ranges) = state.pending_ranges.remove(&piece_idx) else {
+            state.pending_slots.remove(&piece_idx);
+            return Ok(());
+        };
+        let pending_slot = state.pending_slots.remove(&piece_idx);
+        if pending_ranges.is_empty() {
+            return Ok(());
         }
 
         let existing_slot = state.piece_to_slot[piece_idx as usize];
         let (slot, newly_assigned) = if existing_slot != UNASSIGNED_SLOT {
             (existing_slot, false)
+        } else if let Some(s) = pending_slot {
+            (s, true)
         } else {
-            (Self::allocate_free_slot(&state.piece_to_slot), true)
+            return Ok(());
         };
 
-        let range_start = offset_in_piece;
-        let range_end = offset_in_piece + data.len() as u32;
         let mut updated_ranges = if newly_assigned {
             Vec::new()
         } else {
             state.slot_ranges[piece_idx as usize].clone()
         };
-        if !Self::merge_range(&mut updated_ranges, range_start, range_end) {
-            // More than SLOT_RANGE_CAP disjoint ranges in one piece: leave
-            // unrecorded so it safely reads as "not there" if ever selected.
+        let mut all_fit = true;
+        for (s, e) in pending_ranges {
+            if !Self::merge_range(&mut updated_ranges, s, e) {
+                all_fit = false;
+                break;
+            }
+        }
+        if !all_fit && updated_ranges.is_empty() {
             return Ok(());
         }
 
-        // Write and sync payload bytes BEFORE updating the slot range table and
-        // header entry so a crash never exposes unwritten bytes.
-        let write_pos = self.slot_data_offset(slot) + u64::from(offset_in_piece);
-        file.seek(SeekFrom::Start(write_pos)).await?;
-        file.write_all(data).await?;
-        file.sync_data().await?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .await?;
 
+        if !state.header_on_disk {
+            let header = self.encode_header(&state.piece_to_slot);
+            file.seek(SeekFrom::Start(0)).await?;
+            file.write_all(&header).await?;
+            state.header_on_disk = true;
+        }
+
+        // Sync #1: make all staged payload bytes (and initial empty header) durable.
+        file.sync_data().await?;
+        self.sync_count.fetch_add(1, Ordering::Relaxed);
+
+        // Write slot range record and (if newly assigned) header slot entry.
         let meta_bytes = Self::encode_slot_meta(&updated_ranges);
         file.seek(SeekFrom::Start(self.slot_meta_offset(slot)))
             .await?;
         file.write_all(&meta_bytes).await?;
-        file.sync_data().await?;
 
         if newly_assigned {
             let entry_pos = HEADER_PREFIX_LEN as u64 + u64::from(piece_idx) * 4;
             file.seek(SeekFrom::Start(entry_pos)).await?;
             file.write_all(&slot.to_le_bytes()).await?;
-            file.sync_data().await?;
+        }
+
+        // Sync #2: make range record and header entry durable.
+        file.sync_data().await?;
+        self.sync_count.fetch_add(1, Ordering::Relaxed);
+
+        if newly_assigned {
             state.piece_to_slot[piece_idx as usize] = slot;
         }
         state.slot_ranges[piece_idx as usize] = updated_ranges;
-
         Ok(())
+    }
+
+    /// Drop staged ranges and any uncommitted slot for `piece_idx` (e.g. after
+    /// a failed hash check). Nothing was recorded on disk for them.
+    pub async fn discard_pending_piece(&self, piece_idx: u32) {
+        let mut state = self.state.lock().await;
+        state.pending_ranges.remove(&piece_idx);
+        state.pending_slots.remove(&piece_idx);
+    }
+
+    pub async fn write_piece_range(
+        &self,
+        piece_idx: u32,
+        offset_in_piece: u32,
+        data: &[u8],
+        budget: Option<&Arc<OpenFileBudget>>,
+    ) -> std::io::Result<()> {
+        self.stage_piece_range(piece_idx, offset_in_piece, data, budget)
+            .await?;
+        self.commit_piece(piece_idx, budget).await
     }
 
     pub async fn read_piece_range(
@@ -483,16 +622,10 @@ impl PartFile {
 
         let mut state = self.state.lock().await;
         self.load_header_locked(&mut state).await?;
-        if !state.header_on_disk {
+        let Some(slot) = Self::effective_slot(&state, piece_idx) else {
             return Ok(None);
-        }
-        let slot = state.piece_to_slot[piece_idx as usize];
-        if slot == UNASSIGNED_SLOT
-            || !Self::range_is_covered(
-                &state.slot_ranges[piece_idx as usize],
-                offset_in_piece,
-                offset_in_piece + len,
-            )
+        };
+        if !Self::effective_range_covered(&state, piece_idx, offset_in_piece, offset_in_piece + len)
         {
             return Ok(None);
         }
@@ -612,7 +745,7 @@ impl PartFile {
             file.sync_data().await?;
             state.header_on_disk = true;
         }
-        let slot = Self::allocate_free_slot(&state.piece_to_slot);
+        let slot = Self::allocate_free_slot(&state.piece_to_slot, &state.pending_slots);
         let write_pos = self.slot_data_offset(slot) + u64::from(offset_in_piece);
         file.seek(SeekFrom::Start(write_pos)).await?;
         file.write_all(data).await?;

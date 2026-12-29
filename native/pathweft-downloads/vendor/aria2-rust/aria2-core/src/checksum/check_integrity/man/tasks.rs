@@ -443,11 +443,24 @@ impl CheckIntegrityTask for MultiFileChunkValidator {
                 if data.is_empty() {
                     false
                 } else {
-                    aria2_protocol::bittorrent::torrent::merkle::piece_root(
-                        &data,
-                        self.piece_length as usize,
-                    )
-                    .is_some_and(|root| {
+                    let is_single = self.layout.as_ref().is_some_and(|layout| {
+                        let overlapping = layout.files_overlapping_piece(self.current_piece as u32);
+                        overlapping.len() == 1
+                            && layout
+                                .get_file_info(overlapping[0])
+                                .is_some_and(|f| f.length <= self.piece_length)
+                    });
+                    let actual = if is_single {
+                        Some(aria2_protocol::bittorrent::torrent::merkle::file_root(
+                            &data,
+                        ))
+                    } else {
+                        aria2_protocol::bittorrent::torrent::merkle::piece_root(
+                            &data,
+                            self.piece_length as usize,
+                        )
+                    };
+                    actual.is_some_and(|root| {
                         self.expected.get(self.current_piece) == Some(&root.to_vec())
                     })
                 }

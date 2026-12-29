@@ -75,6 +75,22 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
     }
 
     async fn persist(&mut self, _committed_bytes: u64) -> Result<()> {
+        if let Some(ref layout) = self.session.command.multi_file_layout
+            && let Some(part_file) = layout.part_file()
+        {
+            part_file
+                .commit_piece(
+                    self.piece_index,
+                    self.session.command.open_file_budget.as_ref(),
+                )
+                .await
+                .map_err(|error| {
+                    Aria2Error::Fatal(crate::error::FatalError::Config(format!(
+                        "part file commit failed ({}): {error}",
+                        part_file.path().display()
+                    )))
+                })?;
+        }
         self.session
             .command
             .sync_checkpoint_payload(&mut self.session.writer)
@@ -184,7 +200,14 @@ impl PieceDownloadSession<'_> {
         };
         match commit_work_result(&mut committer, data).await {
             Ok(WorkCommitOutcome::Committed) => Ok(PieceCommitOutcome::Committed),
-            Ok(WorkCommitOutcome::Rejected) => Ok(PieceCommitOutcome::HashRejected),
+            Ok(WorkCommitOutcome::Rejected) => {
+                if let Some(ref layout) = self.command.multi_file_layout
+                    && let Some(part_file) = layout.part_file()
+                {
+                    part_file.discard_pending_piece(piece_index).await;
+                }
+                Ok(PieceCommitOutcome::HashRejected)
+            }
             Err(Aria2Error::FileIo(error))
                 if self
                     .command

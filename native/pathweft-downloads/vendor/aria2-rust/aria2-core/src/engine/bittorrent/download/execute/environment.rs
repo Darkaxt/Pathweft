@@ -146,6 +146,7 @@ impl BtDownloadCommand {
         move |bitfield: &[u8]| match layout.as_ref() {
             Some(layout) => (0..layout.num_files()).all(|index| {
                 layout.file_completed_bytes(index, bitfield) == 0
+                    || (layout.part_file().is_some() && !layout.is_file_selected(index))
                     || layout
                         .file_absolute_path(index)
                         .is_some_and(|path| path.is_file())
@@ -157,6 +158,7 @@ impl BtDownloadCommand {
     pub(super) async fn create_zero_length_payload(&self) -> Result<()> {
         let paths = match self.multi_file_layout.as_ref() {
             Some(layout) => (0..layout.num_files())
+                .filter(|&index| layout.part_file().is_none() || layout.is_file_selected(index))
                 .filter_map(|index| layout.file_absolute_path(index).map(PathBuf::from))
                 .collect(),
             None => vec![self.output_path.clone()],
