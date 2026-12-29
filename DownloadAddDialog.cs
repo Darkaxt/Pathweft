@@ -420,10 +420,19 @@ internal sealed class DownloadAddDialog : Window
         Count();
     }
 
+    bool fallbackShown;
+    string fallbackInput;
+
     void Show(ResolvedList now)
     {
+        bool fallback = now.Links.Any(l => !l.Chosen);
+        // #713: reset ticks when entering a nothing-chosen fallback; keep explicit choices only within that same fallback.
+        bool keepChoices = !fallback || (fallbackShown && string.Equals(fallbackInput, linksBox.Text, StringComparison.Ordinal));
         var chosen = new Dictionary<(string, string, int), bool>();
-        foreach (var r in rows.Where(r => r.CanTake)) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
+        if (keepChoices)
+            foreach (var r in rows.Where(r => r.CanTake)) chosen[(r.Link.Url, r.Name, r.TorrentFile?.Index ?? 0)] = r.Take;
+        fallbackShown = fallback;
+        fallbackInput = fallback ? linksBox.Text : null;
 
         var built = new List<DownloadLinkRow>();
         foreach (var l in now.Links)

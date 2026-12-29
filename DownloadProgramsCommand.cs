@@ -346,6 +346,7 @@ internal sealed partial class DownloadProgramsCommand(DownloadsClient client, (s
         if ((string)s["folder"] == "") s["folder"] = null;
         var o = new JsonObject { ["repeated"] = repeated ?? a.Repeated, ["submission"] = s };
         if (a.Errors is JsonArray errors) { o.Remove("repeated"); o["errors"] = errors.DeepClone(); }
+        if (!string.IsNullOrEmpty(a.AccountTrouble)) o["account_trouble"] = PerformancePanel.AccountAttentionText(a.AccountTrouble);
         return o;
     }
 

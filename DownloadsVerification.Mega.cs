@@ -137,9 +137,11 @@ internal static partial class DownloadsVerification
             var told = await me.Ask("find", new() { ["session"] = session, ["from"] = 500 });
             var b = await me.Ask("submit", Give("part-c", session, false, one, two));
             var ended = await me.Ask("find", new() { ["session"] = session });
-            check(a.Fine && same.Of("repeated") == "true" && other.Of("reason") == "key_used" && twice.Of("reason") == "taken_already" && twice.Of("message").Contains(((string)rest.List("links")[0]["name"])!, StringComparison.Ordinal)
+            // #721: changing only keep on the same key must be rejected as key_used, not replayed.
+            var diffKeep = await me.Ask("submit", Give("part-1", session, false, Source(first.List("links")[0]), Source(first.List("links")[1])));
+            check(a.Fine && same.Of("repeated") == "true" && other.Of("reason") == "key_used" && diffKeep.Of("reason") == "key_used" && twice.Of("reason") == "taken_already" && twice.Of("message").Contains(((string)rest.List("links")[0]["name"])!, StringComparison.Ordinal)
                 && (bool?)told.List("links")[0]["taken"] == true && (bool?)told.List("links")[0]["can_take"] == false && b.Fine && ended.Of("reason") == "session_expired" && await Rows() == rows + 3,
-                $"MEGA-R4 two submissions from one list take each file once: {same.Of("repeated")}, {other.Of("reason")}, {twice.Of("message")}, {told.List("links").FirstOrDefault()?["taken"]}, {ended.Of("reason")}, {await Rows() - rows} rows");
+                $"MEGA-R4 two submissions from one list take each file once: {same.Of("repeated")}, {other.Of("reason")}, keep:{diffKeep.Of("reason")}, {twice.Of("message")}, {told.List("links").FirstOrDefault()?["taken"]}, {ended.Of("reason")}, {await Rows() - rows} rows");
             foreach (var s in new[] { a, b }) if ((string)s.Say["submission"]?["id"] is { } given) await me.Ask("cancel", new() { ["submission"] = given });
 
             // --- a place that is gone: all is shown, nothing is chosen ---
@@ -191,6 +193,18 @@ internal static partial class DownloadsVerification
         bool came = await WaitUntilAsync(() => Task.FromResult(arrived(folder, 65)), TimeSpan.FromSeconds(120));
         check(count == 65 && listed.GetProperty("count").GetInt32() == 65 && reviews == 2 && meanwhile == before && closed.Contains("Declined", StringComparison.Ordinal) && after == before && shown.Contains("65", StringComparison.Ordinal) && came,
             $"MEGA-R4 an agent gets the whole list of 65, a review of all of them, and nothing before Apply: {count} listed, {reviews} reviews, {meanwhile - before} and {after - before} added before, arrived {came}; {shown} {applied[..Math.Min(200, applied.Length)]}");
+
+        // #719: find_download_links over 500 directs callers to download_request without "full": true, and that call works.
+        string bigUrl = MegaFolder(505);
+        var bigListed = await ToolAsync("find_download_links", new { text = bigUrl });
+        string bigNote = bigListed.TryGetProperty("note", out var bn) ? bn.GetString() ?? "" : "";
+        var reqFind1 = await ToolAsync("download_request", new { request = new { request = "find", text = bigUrl } });
+        string reqSession = reqFind1.GetProperty("session").GetString();
+        int nextFrom = reqFind1.GetProperty("next_from").GetInt32();
+        var reqFind2 = await ToolAsync("download_request", new { request = new { request = "find", session = reqSession, from = nextFrom } });
+        int secondCount = reqFind2.GetProperty("links").GetArrayLength();
+        check(!bigNote.Contains("\"full\": true", StringComparison.Ordinal) && bigNote.Contains("next_from", StringComparison.Ordinal) && reqFind1.GetProperty("state").GetString() == "ok" && nextFrom == 500 && reqFind2.GetProperty("state").GetString() == "ok" && secondCount == 5,
+            $"MEGA-R4 find_download_links >500 note matches download_request without full: {bigNote} | next_from={nextFrom}, second={secondCount}");
     }
 
     static async Task MegaAccountAsync(DownloadsClient client, LinksFixture web, ProgramCaller me, string outDir, Func<string, int, bool> arrived, Action<bool, string> check)
@@ -212,6 +226,11 @@ internal static partial class DownloadsVerification
         // The made-up files fit their keys: none may end as damaged.
         string[] misfits = [.. (await client.ListAllAsync() ?? []).Where(i => i.Status == "error").Select(i => i.Name + ": " + i.Problem)];
         check(misfits.Length == 0, "MEGA-R8 every file that arrived fits its key: " + string.Join("; ", misfits.Take(3)));
+        string submitTrouble = files.Say["account_trouble"]?.ToString() ?? "";
+        string sourceLine = new DownloadSource("mega.nz", "https://mega.nz/file/demo", [], false).Line("https://mega.nz/file/demo", withAccount: true);
+        check(submitTrouble.Contains("Settings, Downloads", StringComparison.Ordinal) && submitTrouble.Contains("needs attention", StringComparison.Ordinal)
+            && sourceLine.Contains("with your account", StringComparison.Ordinal),
+            $"MEGA-R1 submit reports sign-in attention with Settings path and Details formats account use: {submitTrouble} | {sourceLine}");
         check(files.Fine && came && quiet == asked && web.MegaSignIns > quiet && again.Text.Contains("does not know", StringComparison.Ordinal),
             $"MEGA-R1 its files go on without the account and do not ask with it again; a check does: arrived {came}, asked {asked}, {quiet}, {web.MegaSignIns}; {again.Say["did"]?.ToJsonString()}");
         await me.Ask("settings", new() { ["secrets"] = new JsonObject { ["sign_ins"] = new JsonArray(new JsonObject { ["host"] = "mega.nz", ["password"] = null }) } });
@@ -255,6 +274,19 @@ internal static partial class DownloadsVerification
         box.AgainForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         bool again = await WaitUntilAsync(() => Task.FromResult(web.MegaLists == asked + 1 && box.DoneForVerification && box.RowsForVerification.Length == 600), TimeSpan.FromSeconds(30));
         check(again && box.RowsForVerification.Count(r => r.Take) == 590 && box.RowsForVerification.Where(r => !r.Take).All(r => r.Name.Contains("part 059", StringComparison.Ordinal)), $"MEGA-R7 Look again asks the site and keeps what was chosen: asked {web.MegaLists - asked} times, {box.RowsForVerification.Count(r => r.Take)} chosen");
+        // #713: replacing the input in the same box with a missing-child fallback resets old ticks, then keeps explicit choices within that fallback.
+        box.LinksForVerification.Text = MegaFolder(9);
+        bool nine = await WaitUntilAsync(() => Task.FromResult(box.DoneForVerification && box.RowsForVerification.Length == 9), TimeSpan.FromSeconds(20));
+        bool allNineTicked = nine && box.RowsForVerification.All(r => r.Take);
+        box.LinksForVerification.Text = MegaFolder(9, "/folder/gone0009");
+        bool fallback = await WaitUntilAsync(() => Task.FromResult(box.DoneForVerification && box.RowsForVerification.Length == 9 && box.SummaryForVerification.Contains("no longer", StringComparison.Ordinal)), TimeSpan.FromSeconds(20));
+        bool noneTicked = fallback && box.RowsForVerification.All(r => !r.Take && r.CanTake);
+        if (noneTicked) box.RowsForVerification[0].Take = true;
+        int beforeFallbackAgain = web.MegaLists;
+        box.AgainForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        bool fallbackAgain = await WaitUntilAsync(() => Task.FromResult(web.MegaLists == beforeFallbackAgain + 1 && box.DoneForVerification && box.RowsForVerification.Length == 9), TimeSpan.FromSeconds(20));
+        bool keptExplicit = fallbackAgain && box.RowsForVerification.Count(r => r.Take) == 1 && box.RowsForVerification[0].Take;
+        check(allNineTicked && noneTicked && keptExplicit, $"MEGA-R6 same-box transition into fallback resets ticks and keeps explicit choices within it: nine={allNineTicked}, none={noneTicked}, kept={keptExplicit}");
         box.Close();
 
         var other = DownloadAddDialog.MakeForVerification(client, outDir);

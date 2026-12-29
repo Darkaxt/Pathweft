@@ -178,7 +178,7 @@ internal sealed partial class DownloadsClient
             unknown |= e.TryGetProperty("uncertain", out var u) && u.ValueKind == JsonValueKind.True;
         }
         if (ids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-        return new(ids.Count + errors.Count, ids, errors, unknown, 0);
+        return new(ids.Count + errors.Count, ids, errors, unknown, 0, Str(r, "accountTrouble"));
     }
 
     /// What the service keeps beside the engine's rows. Returning: failed and complete rows that go on by themselves, with the reason (DL-46). Moved: old ids and
@@ -190,6 +190,8 @@ internal sealed partial class DownloadsClient
         internal HashSet<string> GoingOn { get; init; } = [];
         /// DL-29: by download, what Pathweft's window did with its archive; empty while no window runs.
         internal Dictionary<string, string> Unpack { get; init; } = [];
+        /// MEGA-R1: engine downloads that used the saved site account.
+        internal HashSet<string> WithAccount { get; init; } = [];
         internal static JobsRead Failed(string why) => new([], [], null, [], [], [], why);
     }
 
@@ -219,7 +221,8 @@ internal sealed partial class DownloadsClient
                 source = source == null ? torBox == true ? DownloadSource.ByTorBox : null : source with { TorBox = source.TorBox ?? torBox };
                 jobs.Add(new(Str(j, "id"), Str(j, "name"), state switch { "failed" => "error", "fetching" => "active", _ => state }, ParseLong(j, "size"), ParseLong(j, "done"), ParseLong(j, "speed"), 0,
                     Str(j, "dir"), [], "", ended ? note : "", false, ended ? "" : note, [], Unresolved: Str(j, "unresolved"),
-                    FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again")));
+                    FailureEpisode: ended ? Str(j, "failureEpisode") : null, From: source, Again: ParseLong(j, "again"),
+                    WithAccount: j.TryGetProperty("withAccount", out var wa) && wa.ValueKind == JsonValueKind.True));
             }
             Dictionary<string, string> Words(string name) => r.TryGetProperty(name, out var all) && all.ValueKind == JsonValueKind.Object
                 ? all.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal) : [];
@@ -233,8 +236,12 @@ internal sealed partial class DownloadsClient
             var replaced = new HashSet<string>(StringComparer.Ordinal);
             if (r.TryGetProperty("replaced", out var gone) && gone.ValueKind == JsonValueKind.Array)
                 replaced.UnionWith(gone.EnumerateArray().Select(g => g.GetString()));
+            var withAccount = new HashSet<string>(StringComparer.Ordinal);
+            if (r.TryGetProperty("withAccount", out var used) && used.ValueKind == JsonValueKind.Object)
+                foreach (var p in used.EnumerateObject())
+                    if (p.Value.ValueKind == JsonValueKind.True) withAccount.Add(p.Name);
             ClickNLoadProblem = Str(r, "clicknload");
-            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null) { Unpack = Words("unpack"), GoingOn = r.TryGetProperty("allowed", out var going) && going.ValueKind == JsonValueKind.Array ? [.. going.EnumerateArray().Select(g => g.GetString())] : [] };
+            return new(jobs, Words("notes"), sources, replaced, Words("returning"), Words("moved"), null) { Unpack = Words("unpack"), WithAccount = withAccount, GoingOn = r.TryGetProperty("allowed", out var going) && going.ValueKind == JsonValueKind.Array ? [.. going.EnumerateArray().Select(g => g.GetString())] : [] };
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException or KeyNotFoundException
             || ex is OperationCanceledException && !cancel.IsCancellationRequested) { return JobsRead.Failed(Reason(ex)); }
@@ -305,6 +312,7 @@ internal sealed partial class DownloadsClient
             if (i.ModuleNote.Length == 0 && known.Notes.TryGetValue(gid, out string note)) i = i with { ModuleNote = note };
             // What the service does not name the engine fetches by itself.
             if (known.Sources != null) i = i with { From = known.Sources.GetValueOrDefault(gid) ?? (i.From == null ? null : i.From with { TorBox = false }) };
+            if (known.WithAccount.Contains(gid)) i = i with { WithAccount = true };
             list.Add(known.Unpack.TryGetValue(gid, out string unpacked) ? i with { Unpack = unpacked } : i);
         }
         list.AddRange(known.Jobs.Select(j => j.ModuleNote == CaptchaNote && Preview.CaptchaQuiet.Busy(j.Gid) ? j with { ModuleNote = CheckNote } : j));

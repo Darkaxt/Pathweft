@@ -36,6 +36,8 @@ internal sealed record ProgramAnswer(JsonObject Submission, string Refused, stri
     internal ProgramDownload[] Downloads => [.. (More?["downloads"]?.AsArray() ?? []).Select(d => new ProgramDownload((int)d["number"], (string)d["id"], (bool)d["whole"], (bool)d["shared"], [.. (d["with"]?.AsArray() ?? []).Select(n => (int)n)]))];
     /// Those of the whole list that more than one has a hand in.
     internal string[] Shared => Texts("shared");
+    /// MEGA-R1: why the saved site account was not used for this add, if any.
+    internal string AccountTrouble => (string)More?["account_trouble"];
 }
 
 // docs/DOWNLOADS-PROGRAMS.md: the service's calls for submissions of other programs.

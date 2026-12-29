@@ -123,6 +123,7 @@ internal static partial class McpTools
             down_speed = i.DownloadSpeed,
             up_speed = i.UploadSpeed,
             folder = i.Dir,
+            with_account = i.WithAccount,
             note = string.IsNullOrEmpty(i.ModuleNote) ? null : i.ModuleNote
         }).ToArray();
         string status = $"{rows.Length} download{(rows.Length == 1 ? "" : "s")}." + (listResult.Complete ? "" : " List incomplete: " + listResult.Error);
@@ -146,6 +147,7 @@ internal static partial class McpTools
             down_speed = item.DownloadSpeed,
             up_speed = item.UploadSpeed,
             folder = item.Dir,
+            with_account = item.WithAccount,
             files = item.Files,
             error_code = string.IsNullOrEmpty(item.ErrorCode) ? null : item.ErrorCode,
             error = string.IsNullOrEmpty(item.Problem) ? null : item.Problem,
@@ -221,7 +223,9 @@ internal static partial class McpTools
         {
             if (RequireEnabledAtApply() is { } off) return off;
             var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, wanted, folder, torBox: true, plain: false, readBack: true, ct);
-            return new DownloadChangeWindow.Outcome(added.State, added.Detail(named: true), new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray() });
+            string accountTrouble = string.IsNullOrEmpty(added.AccountTrouble) ? null : PerformancePanel.AccountAttentionText(added.AccountTrouble);
+            string detail = accountTrouble == null ? added.Detail(named: true) : added.Detail(named: true) + " " + accountTrouble;
+            return new DownloadChangeWindow.Outcome(added.State, detail, new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray(), account_trouble = accountTrouble });
         }, cancel);
     }
 
@@ -237,7 +241,7 @@ internal static partial class McpTools
         var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, text == null ? [] : [text], file == null ? null : FullPath(file), arguments.Text("password", max: 256), cancel);
         _ = McpDownloadsClient.ForgetResolveAsync(id);
         const int most = 500;
-        string more = found.Links.Length > most ? $"These are the first {most} of {found.Links.Length:N0} files; download_request reads the rest (its request find with \"full\": true, then with session and from)." : null;
+        string more = found.Links.Length > most ? $"These are the first {most} of {found.Links.Length:N0} files; download_request reads the rest (start a new find with the same input, then call find with its session and next_from as from; do not pass full)." : null;
         return new
         {
             enabled = true, count = found.Links.Length, note = more == null ? found.Note : string.Join(" ", new[] { found.Note, more }.OfType<string>()),
@@ -255,11 +259,13 @@ internal static partial class McpTools
         Directory.CreateDirectory(targetDir);
         // A link to a .torrent or .metalink is saved as a file: following it would start a torrent without the review.
         var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, files, targetDir, torBox: false, plain: true, readBack: true, cancel);
+        string accountTrouble = string.IsNullOrEmpty(added.AccountTrouble) ? null : PerformancePanel.AccountAttentionText(added.AccountTrouble);
         return new
         {
             enabled = true, applied_without_review = true, state = added.State,
-            detail = (added.Gids.Count > 0 ? "Applied without review. " : "") + added.Detail(named: false, " into " + targetDir),
-            folder = targetDir, ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Error).ToArray()
+            detail = (added.Gids.Count > 0 ? "Applied without review. " : "") + added.Detail(named: false, " into " + targetDir) + (accountTrouble == null ? "" : " " + accountTrouble),
+            folder = targetDir, ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Error).ToArray(),
+            account_trouble = accountTrouble
         };
     }
 
