@@ -52,6 +52,7 @@ Pushing `native/pathweft-downloads/hosts` to main is a deployment by itself: ins
 ## Scenarios
 
 - Never on a PC in use: `performance-analysis`, `maintenance`, `menus`, `menus-ui`, the S4 archive scenario, content-live. They write system state, use the clipboard or need a private window station. They run in a Windows Sandbox.
+- `network` runs in a Windows Sandbox too, not on a PC in use: beside it, programs with many graphics surfaces in one window stop answering for seconds (#731). A desktop of its own does not help. It passes in the Sandbox.
 - A scenario stops at its first failure unless its parts are wrapped in `EveryPart`: one failure can hide unrun checks.
 - Timing checks (menus, slow drives, downloads with byte limits, the fake index) fail beside other load, or when the scratch drive is held by other programs. Run them again alone before judging.
 - `full` and `content-index` need the private inputs of the main checkout; a worktree has none.
