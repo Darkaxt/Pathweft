@@ -254,6 +254,18 @@ impl RpcBackend for CoreRpcBackend {
         request: BackendRequest,
         snapshot: Option<Arc<BackendReadSnapshot>>,
     ) -> Result<BackendResult, BackendError> {
+        let wants_summary = match &request {
+            BackendRequest::TellActive { keys }
+            | BackendRequest::TellWaiting { keys, .. }
+            | BackendRequest::TellStopped { keys, .. }
+            | BackendRequest::TellStatus { keys, .. } => {
+                keys.iter().any(|k| k == "pathweftFiles")
+            }
+            _ => false,
+        };
+        if wants_summary {
+            return self.execute(request).await;
+        }
         match (&request, snapshot) {
             (BackendRequest::TellActive { .. }, Some(snapshot)) => Ok(BackendResult::response(
                 BackendResponse::Statuses(snapshot.active.clone()),

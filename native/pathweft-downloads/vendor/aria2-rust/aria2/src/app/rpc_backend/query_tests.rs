@@ -54,12 +54,17 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
                 ..Default::default()
             },
         );
-        let mut ctx = DownloadContext::new();
+        let mut ctx = DownloadContext::default();
         let mut entries = Vec::with_capacity(NUM_FILES);
         for f in 0..NUM_FILES {
-            let mut fe = FileEntry::new(format!("D:/Downloads/Torrent/dir/file_{f:05}.bin"), 1024, (f as u64) * 1024);
+            let mut fe = FileEntry::new(
+                format!("D:/Downloads/Torrent/dir/file_{f:05}.bin"),
+                1024,
+                (f as u64) * 1024,
+                vec![],
+            );
             fe.set_requested(f == g);
-            entries.push(Arc::new(fe));
+            entries.push(fe);
         }
         ctx.set_file_entries(entries);
         group.set_download_context(Arc::new(ctx));
@@ -101,29 +106,57 @@ fn pathweft_files_summary_for_36_downloads_of_14000_files_is_compact_and_fast() 
         summary.first.as_ref().unwrap().path,
         "D:/Downloads/Torrent/dir/file_00000.bin"
     );
+    assert_eq!(summary.selected.as_ref().unwrap().len(), 1);
 
-    // Verify 2..=256 selected files populate `selected`, and >256 omits it.
-    let mut ctx_multi = DownloadContext::new();
-    ctx_multi.set_file_entries(
-        (0..3)
+    // 300 selected files: all 300 are returned in `selected` (no cut).
+    let mut ctx_300 = DownloadContext::default();
+    ctx_300.set_file_entries(
+        (0..300)
             .map(|f| {
-                let mut fe = FileEntry::new(format!("D:/Downloads/Set/f{f}.bin"), 512, (f as u64) * 512);
+                let mut fe = FileEntry::new(
+                    format!("D:/Downloads/Set/f{f:03}.bin"),
+                    512,
+                    (f as u64) * 512,
+                    vec![],
+                );
                 fe.set_requested(true);
-                Arc::new(fe)
+                fe
             })
             .collect(),
     );
-    let g_multi = RequestGroup::new(
+    let g_300 = RequestGroup::new(
         GroupId::new(2000),
         vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002000".to_string()],
         DownloadOptions::default(),
     );
-    g_multi.set_download_context(Arc::new(ctx_multi));
-    let st_multi = CoreRpcBackend::status_from_group_mode(&g_multi, "00000000000007d0", summary_mode);
-    let sel = st_multi.pathweft_files.as_ref().unwrap().selected.as_ref().unwrap();
-    assert_eq!(sel.len(), 3);
+    g_300.set_download_context(Arc::new(ctx_300));
+    let st_300 = CoreRpcBackend::status_from_group_mode(&g_300, "00000000000007d0", summary_mode);
+    let sel = st_300.pathweft_files.as_ref().unwrap().selected.as_ref().unwrap();
+    assert_eq!(sel.len(), 300);
     assert_eq!(sel[0].index, 1);
-    assert_eq!(sel[2].path, "D:/Downloads/Set/f2.bin");
+    assert_eq!(sel[299].path, "D:/Downloads/Set/f299.bin");
+
+    // While waiting for file choice, `selected` is omitted.
+    let g_choose = RequestGroup::new(
+        GroupId::new(2001),
+        vec!["magnet:?xt=urn:btih:0000000000000000000000000000000000002001".to_string()],
+        DownloadOptions {
+            pause_metadata: Some(true),
+            ..Default::default()
+        },
+    );
+    let _ = g_choose.pause();
+    let mut ctx_choose = DownloadContext::default();
+    ctx_choose.set_file_entries(vec![
+        FileEntry::new("D:/Downloads/Wait/a.bin".into(), 100, 0, vec![]),
+        FileEntry::new("D:/Downloads/Wait/b.bin".into(), 200, 100, vec![]),
+    ]);
+    g_choose.set_download_context(Arc::new(ctx_choose));
+    let st_choose =
+        CoreRpcBackend::status_from_group_mode(&g_choose, "00000000000007d1", summary_mode);
+    if g_choose.waits_for_choice() {
+        assert!(st_choose.pathweft_files.as_ref().unwrap().selected.is_none());
+    }
 
     // Without keys, pathweftFiles must not be populated and full files are returned.
     let full = CoreRpcBackend::status_from_group(&groups[0], &groups[0].gid().to_hex_string());

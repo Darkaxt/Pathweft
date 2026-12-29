@@ -232,7 +232,7 @@ internal sealed partial class PerformancePanel
             var first = single ? sel[0].Item : null;
             open.IsEnabled = single && first.Status == "complete";
             show.IsEnabled = single && first.FirstFile is { Length: > 0 };
-            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.FileCount > 1 || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
+            chooseFiles.Visibility = single && !DownloadsClient.IsJob(first.Gid) && (first.IsTorrent || first.Files.Length > 1 || string.Equals(first.ModuleNote, "Choose files", StringComparison.OrdinalIgnoreCase))
                 ? Visibility.Visible : Visibility.Collapsed;
             limit.IsEnabled = any && sel.Any(r => !DownloadsClient.IsJob(r.Gid));
             bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !r.Item.Returning && !DownloadsClient.IsJob(r.Gid));
@@ -387,9 +387,26 @@ internal sealed partial class PerformancePanel
         var result = await DownloadsClientInstance.ListAllPagedAsync();
         if (result == null)
         {
+            if (DownloadsClientInstance.ServiceProcessRunning)
+            {
+                string why = DownloadsClientInstance.LastError ?? "no answer";
+                if (!downloadsEverLoaded)
+                {
+                    downloadsWaitingLine = "The downloads service has not answered yet (" + why + "). Trying again.";
+                    downloadsCardValue.Text = "Loading...";
+                    downloadsCardText.Text = "Waiting for downloads service";
+                }
+                else
+                {
+                    downloadsWaitingLine = "The downloads service is slow to answer. The list is as last read (" + why + ").";
+                }
+                downloadsStoppedBanner.Visibility = Visibility.Collapsed;
+                ShowDownloadsMessage(downloadsWaitingLine);
+                return;
+            }
             // #218, #236: show why the list could not be read, with Start on the banner.
-            string why = DownloadsClientInstance.LastError;
-            downloadsStoppedText.Text = string.IsNullOrEmpty(why) ? "The downloads service stopped." : "The downloads service is not answering: " + why;
+            string stoppedWhy = DownloadsClientInstance.LastError;
+            downloadsStoppedText.Text = string.IsNullOrEmpty(stoppedWhy) ? "The downloads service stopped." : "The downloads service is not answering: " + stoppedWhy;
             downloadsStoppedBanner.Visibility = Visibility.Visible;
             downloadsCardValue.Text = "Stopped";
             downloadsCardText.Text = "Service not running";

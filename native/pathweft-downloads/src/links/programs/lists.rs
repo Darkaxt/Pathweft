@@ -183,40 +183,6 @@ impl Links {
             Ok(_) | Err(CallError::Uncertain(_)) => self.let_in(id, part, false).await,
         }
     }
-}
-
-/// Indices of rows whose summary is cut (`selectedCount > 256`) and therefore need `aria2.getFiles`.
-pub(super) fn rows_needing_get_files(
-    rows: &[Value],
-    only_gids: Option<&HashSet<String>>,
-) -> Vec<usize> {
-    rows.iter()
-        .enumerate()
-        .filter(|(_, d)| {
-            d["pathweftMark"].is_string()
-                && !d["files"].is_array()
-                && d["pathweftFiles"]["selectedCount"].as_u64().unwrap_or(0) > 256
-                && only_gids
-                    .is_none_or(|set| d["gid"].as_str().is_some_and(|g| set.contains(g)))
-        })
-        .map(|(i, _)| i)
-        .collect()
-}
-
-impl Links {
-    /// Fetches `aria2.getFiles` only for asked marked downloads whose summary is cut (>256 selected).
-    pub(super) async fn hydrate_marked_files(
-        &self,
-        rows: &mut [Value],
-        only_gids: Option<&HashSet<String>>,
-    ) -> Result<(), String> {
-        for idx in rows_needing_get_files(rows, only_gids) {
-            let Some(gid) = rows[idx]["gid"].as_str().map(str::to_string) else { continue };
-            let files = self.rpc.call("aria2.getFiles", vec![json!(gid)]).await?;
-            rows[idx]["files"] = files;
-        }
-        Ok(())
-    }
 
     /// Writes the held downloads of a link down and lets them go. What does not work now is done in a later round.
     pub(super) async fn let_in(&self, id: &str, part: usize, last: bool) {
@@ -512,20 +478,5 @@ mod tests {
                    (from_full[0].index, from_full[0].size, from_full[0].done, from_full[0].chosen));
         assert_eq!((from_summary[1].index, from_summary[1].size, from_summary[1].done, from_summary[1].chosen),
                    (from_full[2].index, from_full[2].size, from_full[2].done, from_full[2].chosen));
-
-        // 34 asked rows with <= 256 chosen files must trigger zero getFiles calls; >256 triggers 1.
-        let asked: HashSet<String> = (0..35).map(|i| format!("{i:016x}")).collect();
-        let mut batch: Vec<Value> = (0..34).map(|i| json!({
-            "gid": format!("{i:016x}"),
-            "pathweftMark": "m",
-            "pathweftFiles": { "count": 14375, "selectedCount": 1 }
-        })).collect();
-        assert!(rows_needing_get_files(&batch, Some(&asked)).is_empty());
-        batch.push(json!({
-            "gid": format!("{:016x}", 34),
-            "pathweftMark": "m",
-            "pathweftFiles": { "count": 14375, "selectedCount": 300 }
-        }));
-        assert_eq!(rows_needing_get_files(&batch, Some(&asked)), vec![34]);
     }
 }

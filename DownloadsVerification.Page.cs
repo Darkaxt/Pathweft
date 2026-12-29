@@ -251,44 +251,41 @@ internal static partial class DownloadsVerification
             check(fromFull.Files.SequenceEqual(fromSum.Files)
                 && fromFull.FileLengths.SequenceEqual(fromSum.FileLengths)
                 && fromFull.FirstFile == fromSum.FirstFile
-                && fromFull.FileCount == fromSum.FileCount
                 && fromFull.SelectedFileCount == fromSum.SelectedFileCount,
                 "#732: row parsed from pathweftFiles summary matches row parsed from files");
 
-            // 2. Cut list (300 selected) returns all 300 paths via SelectedFilesAsync.
+            // 2. Row with pathweftChoose gets "Choose files" note.
+            using var chooseDoc = JsonDocument.Parse("""
+                { "gid": "0000000000000002", "status": "paused", "dir": "D:\\Out", "pathweftChoose": "true",
+                  "pathweftFiles": { "count": 3, "selectedCount": 3, "first": { "index": "1", "path": "D:\\Out\\a.bin", "length": "10", "completedLength": "0", "uris": [] } } }
+                """);
+            var chooseItem = DownloadsClient.ParseItemForVerification(chooseDoc.RootElement);
+            check(chooseItem.ModuleNote == "Choose files", "#737: pathweftChoose sets ModuleNote to Choose files");
+
+            // 3. Earlier service returning neither pathweftFiles nor files is retried without keys.
             var client = new DownloadsClient(scratch);
-            string sharedPath = Path.Combine(scratch, "shared_299.bin");
+            string sharedPath = Path.Combine(scratch, "shared.bin");
             File.WriteAllText(sharedPath, "keep-me");
-            var cutFilesJson = JsonSerializer.Serialize(Enumerable.Range(0, 300).Select(i => new
-            {
-                index = (i + 1).ToString(),
-                path = i == 299 ? sharedPath : Path.Combine(scratch, $"f_{i}.bin"),
-                length = "7",
-                completedLength = "7",
-                selected = "true",
-                uris = Array.Empty<object>()
-            }));
-            bool unreadable = false;
+            bool sawNoKeysRetry = false;
             client.RpcReadOverrideForVerification = (method, args) =>
             {
-                if (method == "aria2.getFiles")
+                if (method == "aria2.tellActive")
                 {
-                    if (unreadable) return Task.FromResult<JsonElement?>(null);
-                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(cutFilesJson).RootElement.Clone());
+                    if (args.Length > 0)
+                        return Task.FromResult<JsonElement?>(JsonDocument.Parse("""[{"gid":"0000000000000003","status":"active","dir":"D:\\Out"}]""").RootElement.Clone());
+                    sawNoKeysRetry = true;
+                    string full = JsonSerializer.Serialize(new[]
+                    {
+                        new { gid = "0000000000000003", status = "active", dir = scratch, files = new[] { new { index = "1", path = sharedPath, length = "7", completedLength = "7", selected = "true", uris = Array.Empty<object>() } } }
+                    });
+                    return Task.FromResult<JsonElement?>(JsonDocument.Parse(full).RootElement.Clone());
                 }
                 return Task.FromResult<JsonElement?>(JsonDocument.Parse("[]").RootElement.Clone());
             };
-            var cutItem = new DownloadItem("0000000000000002", "Big", "active", 2100, 2100, 0, 0, scratch,
-                [Path.Combine(scratch, "f_0.bin")], "", "", true, "", [7], FileCount: 300, SelectedFileCount: 300);
-            var allPaths = await client.SelectedFilesAsync(cutItem, fresh: true);
-            check(allPaths is { Length: 300 } && allPaths.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
-                "#732: cut list (300 selected) returns all paths through SelectedFilesAsync");
-
-            // 3. Unreadable getFiles returns null so callers refuse to delete.
-            unreadable = true;
-            var failedPaths = await client.SelectedFilesAsync(cutItem, fresh: true);
-            check(failedPaths == null && File.Exists(sharedPath),
-                "#732: unreadable cut list returns null and keeps shared file");
+            client.ResolverOverrideForVerification = (_, _) => Task.FromResult(JsonDocument.Parse("""{"jobs":[],"notes":{}}""").RootElement.Clone());
+            var fallbackList = await client.ListAllPagedAsync();
+            check(sawNoKeysRetry && fallbackList is { Complete: true, Items.Count: 1 } && fallbackList.Items[0].Files.Contains(sharedPath, StringComparer.OrdinalIgnoreCase),
+                "#734: earlier service without pathweftFiles is retried without keys and keeps files");
         }
         finally
         {

@@ -11,8 +11,6 @@ use aria2_rpc::{
 
 use super::CoreRpcBackend;
 
-const MAX_INLINE_SELECTED: usize = 256;
-
 impl CoreRpcBackend {
     pub(in crate::app::rpc_backend) fn get_uris(
         &self,
@@ -294,6 +292,7 @@ pub(super) fn build_files_summary_with_bitfield(
         );
         let mut selected_count = 0usize;
         let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
+        let include_selected = !group.waits_for_choice();
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
         for (index, file) in entries.iter().enumerate() {
             if file.is_requested() {
@@ -301,7 +300,7 @@ pub(super) fn build_files_summary_with_bitfield(
                 if first_selected.is_none() {
                     first_selected = Some((index, file));
                 }
-                if selected_count <= MAX_INLINE_SELECTED {
+                if include_selected {
                     selected_buf.push(PathweftSelectedFile {
                         index: index + 1,
                         path: resolve_entry_path(group, resolved_ref, index, file.path()),
@@ -313,9 +312,6 @@ pub(super) fn build_files_summary_with_bitfield(
                             file.length(),
                         ),
                     });
-                } else if !selected_buf.is_empty() {
-                    selected_buf.clear();
-                    selected_buf.shrink_to_fit();
                 }
             }
         }
@@ -331,9 +327,7 @@ pub(super) fn build_files_summary_with_bitfield(
             ),
             uris: build_uri_entries(file),
         });
-        let selected = (2..=MAX_INLINE_SELECTED)
-            .contains(&selected_count)
-            .then_some(selected_buf);
+        let selected = (include_selected && !selected_buf.is_empty()).then_some(selected_buf);
         return PathweftFilesSummary {
             count,
             selected_count,
@@ -369,17 +363,12 @@ pub(super) fn build_files_summary_from_result(
             if first_selected.is_none() {
                 first_selected = Some(file);
             }
-            if selected_count <= MAX_INLINE_SELECTED {
-                selected_buf.push(PathweftSelectedFile {
-                    index: file.index,
-                    path: file.path.clone(),
-                    length: file.length,
-                    completed_length: file.completed_length,
-                });
-            } else if !selected_buf.is_empty() {
-                selected_buf.clear();
-                selected_buf.shrink_to_fit();
-            }
+            selected_buf.push(PathweftSelectedFile {
+                index: file.index,
+                path: file.path.clone(),
+                length: file.length,
+                completed_length: file.completed_length,
+            });
         }
     }
     let first = first_selected.map(|file| PathweftFirstFile {
@@ -399,9 +388,7 @@ pub(super) fn build_files_summary_from_result(
             })
             .collect(),
     });
-    let selected = (2..=MAX_INLINE_SELECTED)
-        .contains(&selected_count)
-        .then_some(selected_buf);
+    let selected = (!selected_buf.is_empty()).then_some(selected_buf);
     PathweftFilesSummary {
         count,
         selected_count,
