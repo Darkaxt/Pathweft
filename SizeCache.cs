@@ -28,10 +28,10 @@ public static class SizeCache
     internal static string Unavailable=>unavailable;
     // Verification only: makes an open attempt fail as the mapped profile folder did (null in normal use).
     internal static Func<bool,Exception> OpenFailure;
-    internal static void ResetForVerification(){lock(opening)lock(state){try{database?.Dispose();}catch(Exception){}database=null;unavailable=null;hot.Clear();recent.Clear();cleared.Clear();lock(gate)loading=null;}}
+    internal static void ResetForVerification(){lock(opening)lock(state){writeFlushTimer?.Change(Timeout.Infinite,Timeout.Infinite);FlushWritesLocked();try{database?.Dispose();}catch(Exception){}database=null;unavailable=null;hot.Clear();recent.Clear();cleared.Clear();pendingWrites.Clear();lock(gate)loading=null;}}
     static void Degrade(string what,Exception ex)
     {
-        lock(state){if(unavailable!=null)return;unavailable=$"{what}: {ex.GetType().Name}: {ex.Message}";try{database?.Dispose();}catch(Exception){}database=null;}
+        lock(state){if(unavailable!=null)return;unavailable=$"{what}: {ex.GetType().Name}: {ex.Message}";writeFlushTimer?.Change(Timeout.Infinite,Timeout.Infinite);pendingWrites.Clear();try{database?.Dispose();}catch(Exception){}database=null;}
         StartupClock.Note("folder size cache kept in memory only ("+unavailable+")");
     }
     // Failures of the cache itself (SQLite, the disk, the profile folder); anything else is a defect and still surfaces.
@@ -58,6 +58,11 @@ public static class SizeCache
             if(hot.TryGetValue(key,out var node))
             {
                 if(node.Value.Stamp==lastWriteUtc.Ticks){recent.Remove(node);recent.AddFirst(node);return node.Value.Size;}
+                stale=true;
+            }
+            else if(pendingWrites.TryGetValue(key,out var pending))
+            {
+                if(pending.Stamp==lastWriteUtc.Ticks){Remember(new(key,pending.Bytes,pending.Stamp));return pending.Bytes;}
                 stale=true;
             }
             else if(database!=null)
@@ -125,7 +130,7 @@ public static class SizeCache
         }
         Invalidated?.Invoke(path);
     }
-    static readonly Dictionary<string,(long Bytes,long Stamp)> pendingWrites=new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string,(long Bytes,long Stamp)> pendingWrites=new(StringComparer.Ordinal);
     static Timer writeFlushTimer;
     const int WriteBatchSize=64;
 
@@ -254,6 +259,7 @@ public static class SizeCache
     {
         if(loading==null)return;Ready();lock(state)
         {
+            FlushWritesLocked();
             if(database==null)return;
             try{using var command=database.CreateCommand();command.CommandText="PRAGMA wal_checkpoint(PASSIVE)";command.ExecuteNonQuery();}
             catch(Exception ex)when(Usable(ex)){Degrade("save",ex);}

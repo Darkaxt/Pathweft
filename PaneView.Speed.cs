@@ -140,17 +140,18 @@ public partial class PaneView
         return d as System.Windows.Controls.ListViewItem;
     }
 
-    bool PopulateRowToolTip(DependencyObject source)
+    bool PopulateRowToolTip(DependencyObject source, bool checkPointer = true)
     {
         var item = FindRowContainer(source);
         if (item == null) return false;
-        var entry = RowAt(source);
-        if (entry == null) return true; // suppress tooltip over empty strip
-        if (entry.Tip is { Length: > 0 } tip) { item.ToolTip = tip; return false; }
-        return true; // no tip (e.g. ".."): suppress
+        var entry = checkPointer ? RowAt(source) : FindRow(source);
+        if (entry?.Tip is { Length: > 0 } tip) { item.ToolTip = tip; return false; }
+        // Clear any stale tip on recycled containers while keeping ToolTip non-null so ToolTipOpening still fires.
+        item.ToolTip = "";
+        return true; // suppress tooltip over empty strip or tip-less row (e.g. "..")
     }
 
 #if DEBUG
-    internal bool OpenToolTipForVerification(System.Windows.Controls.ListViewItem item) => PopulateRowToolTip(item);
+    internal bool OpenToolTipForVerification(System.Windows.Controls.ListViewItem item) => PopulateRowToolTip(item, checkPointer: false);
 #endif
 }
