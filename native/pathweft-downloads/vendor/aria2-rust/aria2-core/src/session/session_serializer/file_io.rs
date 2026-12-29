@@ -4,7 +4,7 @@
 //! using atomic write patterns for data integrity.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use super::serialize::{SessionPart, group_parts, result_parts, serialize_parts_t
 use crate::request::request_group::DownloadResult;
 use crate::request::request_group_man::RequestGroupMan;
 use crate::session::bt_metadata_store::{
-    BT_METADATA_REF_KEY, beside_session, prune_unreferenced_metadata_files, torrents_dir_for_session,
+    BT_METADATA_REF_KEY, beside_session, load_metadata_from_ref, prune_unreferenced_metadata_files,
 };
 
 /// One name for a session, however its path is written. By its folder, as the file itself is not there before the first save.
@@ -226,12 +226,6 @@ async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
     };
     if replaced.is_err() {
         let _ = tokio::fs::remove_file(&tmp_path).await;
-    } else {
-        // Versions before this one named it without the extension; what a crash of theirs left can be as large as a whole session.
-        let old_name = path.with_extension("sess.tmp");
-        if std::fs::symlink_metadata(&old_name).is_ok_and(|file| file.is_file()) {
-            let _ = tokio::fs::remove_file(&old_name).await;
-        }
     }
     replaced
 }
@@ -263,9 +257,9 @@ async fn replace_session_file(path: &Path, content: &[u8]) -> Result<()> {
 /// # Torrent descriptions
 ///
 /// Pathweft: an entry goes into the file as it is. No description file is
-/// written or removed here, and an entry that refers to one that is not beside
-/// this session is refused, unless the session refers to it already. The
-/// service does not call it.
+/// written or removed here, and an entry that refers to one that cannot be
+/// read beside this session is refused, unless an entry of the session refers
+/// to it already. The service does not call it.
 ///
 /// # Example
 ///
@@ -296,22 +290,27 @@ pub async fn save_to_file_with_entries(path: &Path, entries: &[SessionEntry]) ->
 }
 
 async fn refuse_dangling_references(path: &Path, entries: &[SessionEntry]) -> Result<()> {
-    let folder = torrents_dir_for_session(path);
-    let missing: Vec<&String> = entries
-        .iter()
-        .filter_map(|entry| entry.options.get(BT_METADATA_REF_KEY))
-        .filter(|sha256| !folder.join(sha256).is_file())
-        .collect();
-    if missing.is_empty() {
+    fn references(entries: &[SessionEntry]) -> HashSet<&str> {
+        entries
+            .iter()
+            .filter_map(|entry| entry.options.get(BT_METADATA_REF_KEY))
+            .map(String::as_str)
+            .collect()
+    }
+
+    let mut unread = references(entries);
+    unread.retain(|sha256| load_metadata_from_ref(path, sha256).is_none());
+    if unread.is_empty() {
         return Ok(());
     }
     let present = tokio::fs::read(path).await.unwrap_or_default();
-    let present = decode_session_content(path, &present).unwrap_or_default();
-    if missing.iter().all(|sha256| present.contains(sha256.as_str())) {
+    let present = load_from_bytes(path, &present).unwrap_or_default();
+    if unread.is_subset(&references(&present)) {
         return Ok(());
     }
     Err(Aria2Error::Io(
-        "An entry refers to a torrent description that is not beside this session".to_string(),
+        "An entry refers to a torrent description that cannot be read beside this session"
+            .to_string(),
     ))
 }
 

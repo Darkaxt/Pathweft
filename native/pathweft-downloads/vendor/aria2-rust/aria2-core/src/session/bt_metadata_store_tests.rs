@@ -456,14 +456,8 @@ async fn what_a_crash_leaves_is_read_and_goes_with_the_next_save() {
     for meta in &unused {
         write_metadata_file(&torrents_dir, meta).unwrap();
     }
-    // And that half as versions before named it.
-    let halves = [
-        dir.path().join("session.txt.sess.tmp"),
-        dir.path().join("session.sess.tmp"),
-    ];
-    for half in &halves {
-        std::fs::write(half, b"half").unwrap();
-    }
+    let half = dir.path().join("session.txt.sess.tmp");
+    std::fs::write(&half, b"half").unwrap();
 
     let entries = load_from_file(&session_path).await.unwrap();
     assert_eq!(entries.len(), 1);
@@ -478,9 +472,7 @@ async fn what_a_crash_leaves_is_read_and_goes_with_the_next_save() {
     for meta in &unused {
         assert!(!torrents_dir.join(meta.sha256()).exists());
     }
-    for half in &halves {
-        assert!(!half.exists());
-    }
+    assert!(!half.exists());
 }
 
 #[tokio::test]
@@ -509,6 +501,9 @@ async fn a_torrent_result_without_a_requested_address_stays_in_the_session() {
 async fn sessions_that_differ_only_in_the_extension_keep_their_own_descriptions() {
     let dir = TempDir::new().unwrap();
     let (text, packed) = (dir.path().join("queue.txt"), dir.path().join("queue.gz"));
+    // A session of this name, or what a session called "queue" is writing.
+    let other = dir.path().join("queue.sess.tmp");
+    std::fs::write(&other, b"not of these two").unwrap();
     let first = make_bt_group(91, b"description-of-the-text".to_vec());
     let second = make_bt_group(92, b"description-of-the-packed-one".to_vec());
     save_to_file_with_results(&text, &[first], &[]).await.unwrap();
@@ -523,6 +518,7 @@ async fn sessions_that_differ_only_in_the_extension_keep_their_own_descriptions(
         let loaded = load_metadata_from_ref(session, &sha);
         assert_eq!(loaded.as_deref(), Some(bytes));
     }
+    assert_eq!(std::fs::read(&other).unwrap(), b"not of these two");
 }
 
 #[test]
@@ -579,4 +575,45 @@ async fn a_reference_goes_into_another_session_only_with_its_description() {
     std::fs::remove_dir_all(torrents_dir_for_session(&source)).unwrap();
     save_to_file_with_results(&target, &groups, &[]).await.unwrap();
     assert!(load_metadata_from_ref(&target, meta.sha256()).is_some());
+}
+
+#[tokio::test]
+async fn an_entry_is_refused_when_its_description_cannot_be_read_at_the_target() {
+    use crate::session::session_entry::SessionEntry;
+
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("target.txt");
+    let meta = BtMetadata::from_slice(b"description-that-is-whole");
+    let sha = meta.sha256().to_string();
+    let entry = |uri: String, key: &str| {
+        SessionEntry::new(94, vec![uri]).with_options(std::collections::HashMap::from([(
+            key.to_string(),
+            sha.clone(),
+        )]))
+    };
+    let referring = [entry("bt://000000000000005e".to_string(), BT_METADATA_REF_KEY)];
+    let plain = || "https://example.test/plain.bin".to_string();
+
+    // The hash as another option or in an address is no reference.
+    let as_option = entry(plain(), "out").serialize();
+    let in_address = SessionEntry::new(95, vec![format!("https://example.test/{sha}")]).serialize();
+    let file = torrents_dir_for_session(&target).join(&sha);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for present in [as_option, in_address] {
+        std::fs::write(&target, &present).unwrap();
+        for damaged in [None, Some(&b""[..]), Some(&meta[..5])] {
+            let _ = std::fs::remove_file(&file);
+            if let Some(bytes) = damaged {
+                std::fs::write(&file, bytes).unwrap();
+            }
+            assert!(save_to_file_with_entries(&target, &referring).await.is_err());
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), present);
+        }
+    }
+
+    // An entry that has the reference already is kept, whatever its file is like.
+    std::fs::write(&target, referring[0].serialize()).unwrap();
+    save_to_file_with_entries(&target, &referring).await.unwrap();
+    let kept = load_from_file(&target).await.unwrap();
+    assert_eq!(kept[0].options.get(BT_METADATA_REF_KEY), Some(&sha));
 }
