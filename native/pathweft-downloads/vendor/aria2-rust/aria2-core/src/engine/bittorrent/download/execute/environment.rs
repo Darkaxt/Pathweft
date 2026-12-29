@@ -67,18 +67,22 @@ impl BtDownloadCommand {
         total_size: u64,
     ) -> Vec<crate::checksum::check_integrity::IntegrityFile> {
         match self.multi_file_layout.as_ref() {
-            Some(layout) => layout
-                .file_list()
-                .iter()
-                .filter_map(|entry| {
-                    layout.file_absolute_path(entry.index).map(|path| {
-                        crate::checksum::check_integrity::IntegrityFile::new(
-                            path.to_path_buf(),
-                            entry.length,
-                        )
+            Some(layout) => {
+                let only_selected = layout.part_file().is_some();
+                layout
+                    .file_list()
+                    .iter()
+                    .filter(|entry| !only_selected || layout.is_file_selected(entry.index))
+                    .filter_map(|entry| {
+                        layout.file_absolute_path(entry.index).map(|path| {
+                            crate::checksum::check_integrity::IntegrityFile::new(
+                                path.to_path_buf(),
+                                entry.length,
+                            )
+                        })
                     })
-                })
-                .collect(),
+                    .collect()
+            }
             None => vec![crate::checksum::check_integrity::IntegrityFile::new(
                 self.output_path.clone(),
                 total_size,

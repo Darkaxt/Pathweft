@@ -62,6 +62,16 @@ impl BtDownloadCommand {
             checkpoint.remove().await?;
         }
 
+        // Remove the part file when every file in the torrent is chosen and
+        // complete; keep it while seeding with unselected files.
+        if let Some(ref layout) = self.multi_file_layout
+            && layout.all_files_selected()
+            && let Some(part_file) = layout.part_file()
+            && let Err(error) = part_file.remove().await
+        {
+            warn!(%error, "Failed to remove part file after all files completed");
+        }
+
         // All output/checkpoint cleanup is complete. Release the reservation
         // before unregistering this torrent, so a same-torrent replacement
         // waits on the registry until its output paths are ready to reuse.

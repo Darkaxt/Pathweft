@@ -286,6 +286,10 @@ pub struct DownloadOptions {
     /// Pathweft DL-38: the exact size the file was found with, 0 for an empty
     /// one. It only tells another file of the same name from this one.
     pub pathweft_size: Option<u64>,
+    /// Pathweft TORR-07: directory for per-torrent part files (`<info_hash>.part`).
+    pub pathweft_part_dir: Option<String>,
+    /// Pathweft TORR-07: per-file absolute destination paths (`N=path` lines).
+    pub pathweft_file_places: Option<String>,
     /// Verify TLS certificates for HTTPS and the FTPS extension.
     pub check_certificate: bool,
     /// Custom CA certificate bundle used by HTTPS/FTPS TLS adapters.

@@ -89,26 +89,6 @@ pub async fn write_piece_to_multi_files(
         let piece_offset = data_offset as u32;
 
         if let Some((file_idx, file_offset)) = layout.resolve_file_offset(piece_idx, piece_offset) {
-            let file_path = layout
-                .file_absolute_path(file_idx)
-                .ok_or_else(|| {
-                    Aria2Error::Fatal(FatalError::Config("invalid file index".to_string()))
-                })?
-                .to_path_buf();
-
-            if let std::collections::hash_map::Entry::Vacant(e) = file_writers.entry(file_idx) {
-                // NOTE: Do NOT use .truncate(true) — it would destroy existing
-                // file content from previously completed pieces (data corruption
-                // on partial / resumed downloads).  We seek + write at the
-                // correct offset, so the file must be opened for random-access
-                // writing without truncation (matching C++ aria2 behavior).
-                let mut writer = PositionedDiskWriter::new(&file_path, None);
-                writer.open().await.map_err(|error| {
-                    Aria2Error::Fatal(FatalError::Config(format!("open failed: {error}")))
-                })?;
-                e.insert(writer);
-            }
-
             let file_info = layout.get_file_info(file_idx).ok_or_else(|| {
                 Aria2Error::Fatal(FatalError::Config("invalid file index".to_string()))
             })?;
@@ -123,12 +103,58 @@ pub async fn write_piece_to_multi_files(
 
             let chunk = &piece_data[data_offset..data_offset + write_len];
 
+            if !layout.is_file_selected(file_idx)
+                && let Some(part_file) = layout.part_file()
+            {
+                part_file
+                    .write_piece_range(piece_idx, piece_offset, chunk, None)
+                    .await
+                    .map_err(|error| {
+                        Aria2Error::FileIo(format!("part file write failed: {error}"))
+                    })?;
+                data_offset += write_len;
+                continue;
+            }
+
+            let file_path = layout
+                .file_absolute_path(file_idx)
+                .ok_or_else(|| {
+                    Aria2Error::Fatal(FatalError::Config("invalid file index".to_string()))
+                })?
+                .to_path_buf();
+
+            if let std::collections::hash_map::Entry::Vacant(e) = file_writers.entry(file_idx) {
+                if let Some(parent) = file_path.parent()
+                    && !parent.as_os_str().is_empty()
+                    && !parent.exists()
+                    && let Err(error) = tokio::fs::create_dir_all(parent).await
+                {
+                    let msg = format!("mkdir failed: {error}");
+                    layout.set_file_error(file_idx, msg.clone());
+                    return Err(Aria2Error::FileIo(msg));
+                }
+                // NOTE: Do NOT use .truncate(true) — it would destroy existing
+                // file content from previously completed pieces (data corruption
+                // on partial / resumed downloads).  We seek + write at the
+                // correct offset, so the file must be opened for random-access
+                // writing without truncation (matching C++ aria2 behavior).
+                let mut writer = PositionedDiskWriter::new(&file_path, None);
+                if let Err(error) = writer.open().await {
+                    let msg = format!("open failed: {error}");
+                    layout.set_file_error(file_idx, msg.clone());
+                    return Err(Aria2Error::FileIo(msg));
+                }
+                e.insert(writer);
+            }
+
             let writer = file_writers
                 .get_mut(&file_idx)
                 .expect("file writer was just inserted above and must exist");
-            writer.write_at(file_offset, chunk).await.map_err(|error| {
-                Aria2Error::Fatal(FatalError::Config(format!("write failed: {error}")))
-            })?;
+            if let Err(error) = writer.write_at(file_offset, chunk).await {
+                let msg = format!("write failed: {error}");
+                layout.set_file_error(file_idx, msg.clone());
+                return Err(Aria2Error::FileIo(msg));
+            }
 
             data_offset += write_len;
         } else {
@@ -304,6 +330,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
     // bytes::Bytes::slice() is zero-copy (just bumps the refcount),
     // avoiding a full data clone for each file boundary.
     let mut raw_writes: Vec<(usize, u64, bytes::Bytes)> = Vec::new();
+    let mut part_writes: Vec<(u32, bytes::Bytes)> = Vec::new();
     let mut data_offset = 0usize;
 
     while data_offset < piece_data.len() {
@@ -318,11 +345,12 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             let write_len = bytes_available.min(bytes_remaining) as usize;
 
             if write_len > 0 {
-                raw_writes.push((
-                    file_idx,
-                    file_offset,
-                    piece_data.slice(data_offset..data_offset + write_len),
-                ));
+                let slice = piece_data.slice(data_offset..data_offset + write_len);
+                if !layout.is_file_selected(file_idx) && layout.part_file().is_some() {
+                    part_writes.push((piece_offset, slice));
+                } else {
+                    raw_writes.push((file_idx, file_offset, slice));
+                }
                 data_offset += write_len;
             } else {
                 break;
@@ -336,6 +364,15 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
                 break;
             }
             data_offset += skip;
+        }
+    }
+
+    if let Some(part_file) = layout.part_file() {
+        for (piece_offset, slice) in part_writes {
+            part_file
+                .write_piece_range(piece_idx, piece_offset, &slice, budget)
+                .await
+                .map_err(|error| Aria2Error::FileIo(format!("part file write failed: {error}")))?;
         }
     }
 
@@ -407,6 +444,7 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
         let batch_end = file_batch_end(&file_indices, batch_start, batch_limit);
         let batch = batch_start..batch_end;
         let mut file_writers: HashMap<usize, PositionedDiskWriter> = HashMap::new();
+        let mut first_file_error: Option<String> = None;
 
         for cw in &coalesced[batch.clone()] {
             let file_path = layout
@@ -419,27 +457,52 @@ async fn write_piece_range_to_multi_files_coalesced_with_limit(
             let writer = match file_writers.entry(cw.file_idx) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
+                    if let Some(parent) = file_path.parent()
+                        && !parent.as_os_str().is_empty()
+                        && !parent.exists()
+                        && let Err(error) = tokio::fs::create_dir_all(parent).await
+                    {
+                        let msg = format!("mkdir failed: {error}");
+                        layout.set_file_error(cw.file_idx, msg.clone());
+                        if first_file_error.is_none() {
+                            first_file_error = Some(msg);
+                        }
+                        continue;
+                    }
                     let mut writer = PositionedDiskWriter::new(&file_path, None);
-                    writer.open().await.map_err(|error| {
-                        Aria2Error::Fatal(FatalError::Config(format!("open failed: {error}")))
-                    })?;
+                    if let Err(error) = writer.open().await {
+                        let msg = format!("open failed: {error}");
+                        layout.set_file_error(cw.file_idx, msg.clone());
+                        if first_file_error.is_none() {
+                            first_file_error = Some(msg);
+                        }
+                        continue;
+                    }
                     entry.insert(writer)
                 }
             };
-            writer
-                .write_bytes_at(cw.file_offset, cw.data.clone())
-                .await
-                .map_err(|error| {
-                    Aria2Error::Fatal(FatalError::Config(format!("write failed: {error}")))
-                })?;
+            if let Err(error) = writer.write_bytes_at(cw.file_offset, cw.data.clone()).await {
+                let msg = format!("write failed: {error}");
+                layout.set_file_error(cw.file_idx, msg.clone());
+                if first_file_error.is_none() {
+                    first_file_error = Some(msg);
+                }
+            }
         }
 
-        for (_, mut writer) in file_writers {
-            writer.flush().await.map_err(|error| {
-                Aria2Error::Fatal(FatalError::Config(format!("flush failed: {error}")))
-            })?;
+        for (file_idx, mut writer) in file_writers {
+            if let Err(error) = writer.flush().await {
+                let msg = format!("flush failed: {error}");
+                layout.set_file_error(file_idx, msg.clone());
+                if first_file_error.is_none() {
+                    first_file_error = Some(msg);
+                }
+            }
         }
         drop(reservation);
+        if let Some(error) = first_file_error {
+            return Err(Aria2Error::FileIo(error));
+        }
         processed_unique_files += file_indices[batch.clone()]
             .windows(2)
             .filter(|pair| pair[0] != pair[1])

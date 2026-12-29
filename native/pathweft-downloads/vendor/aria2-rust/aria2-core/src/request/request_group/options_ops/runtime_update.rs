@@ -507,6 +507,7 @@ pub(super) fn apply_runtime_option_value(
         | "metalink-preferred-protocol"
         | "select-file"
         | "index-out"
+        | "pathweft-file-places"
         | "listen-port"
         | "http-user"
         | "http-passwd"
@@ -538,6 +539,14 @@ pub(super) fn apply_runtime_option_value(
                 "metalink-preferred-protocol" => opts.metalink_preferred_protocol = Some(value),
                 "select-file" => opts.select_file = Some(value),
                 "index-out" => opts.index_out = Some(value),
+                "pathweft-file-places" => {
+                    if !value.trim().is_empty() {
+                        crate::config::parse_file_places(&value)?;
+                        opts.pathweft_file_places = Some(value);
+                    } else {
+                        opts.pathweft_file_places = None;
+                    }
+                }
                 "listen-port" => opts.listen_port = Some(value),
                 "http-user" => opts.http_user = Some(value),
                 "http-passwd" => opts.http_passwd = Some(value),

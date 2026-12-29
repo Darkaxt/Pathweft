@@ -346,6 +346,27 @@ pub(super) fn apply_index_out_paths(
     Ok(())
 }
 
+pub(super) fn apply_file_places(
+    context: &mut crate::download::DownloadContext,
+    file_places: Option<&str>,
+) -> Result<()> {
+    let Some(file_places) = file_places else {
+        return Ok(());
+    };
+    if file_places.trim().is_empty() {
+        return Ok(());
+    }
+
+    for (index, abs_path) in crate::config::parse_file_places(file_places)
+        .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?
+    {
+        context
+            .set_file_path_with_index(index, abs_path)
+            .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

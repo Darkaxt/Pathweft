@@ -188,6 +188,7 @@ pub(super) fn build_file_infos_with_bitfield(
                     ))
                     .with_uris(build_uri_entries(file));
                 info.selected = file.is_requested();
+                info.error = group.bt_file_error(index);
                 info
             })
             .collect();
@@ -311,6 +312,7 @@ pub(super) fn build_files_summary_with_bitfield(
                             file.offset(),
                             file.length(),
                         ),
+                        error: group.bt_file_error(index),
                     });
                 }
             }

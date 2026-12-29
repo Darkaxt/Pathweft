@@ -296,6 +296,8 @@ impl App {
         set_bool_true!("pathweft-no-torrents", h.pathweft_no_torrents);
         set_str!("pathweft-output", h.pathweft_output);
         set_str!("pathweft-size", h.pathweft_size);
+        set_str!("pathweft-part-dir", h.pathweft_part_dir);
+        set_str!("pathweft-file-places", h.pathweft_file_places);
         set_bool_true!("no-want-digest-header", h.no_want_digest_header);
         set_str!("http-user", h.http_user);
         set_str!("http-passwd", h.http_passwd);

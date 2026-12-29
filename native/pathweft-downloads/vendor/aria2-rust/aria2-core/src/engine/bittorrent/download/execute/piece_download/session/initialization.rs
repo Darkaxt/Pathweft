@@ -502,6 +502,24 @@ impl<'a> PieceDownloadSession<'a> {
             peer_last_data_time,
             stop_timeout,
             in_flight_pieces,
+            emitted_complete_files: {
+                let mut initially_complete = std::collections::HashSet::new();
+                if let Some(ref layout) = command.multi_file_layout {
+                    let bf = completed_bitfield
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for idx in 0..layout.num_files() {
+                        if let Some(info) = layout.get_file_info(idx)
+                            && info.selected
+                            && (info.length == 0
+                                || layout.file_completed_bytes(idx, &bf) == info.length)
+                        {
+                            initially_complete.insert(idx);
+                        }
+                    }
+                }
+                initially_complete
+            },
         })
     }
 }

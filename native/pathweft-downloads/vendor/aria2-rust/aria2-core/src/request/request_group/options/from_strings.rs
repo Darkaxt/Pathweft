@@ -420,6 +420,14 @@ impl DownloadOptions {
             pathweft_no_torrents: options.get("pathweft-no-torrents").is_some_and(|v| v == "true"),
             pathweft_output: options.get("pathweft-output").filter(|v| !v.is_empty()).cloned(),
             pathweft_size: options.get("pathweft-size").and_then(|v| v.parse().ok()),
+            pathweft_part_dir: options
+                .get("pathweft-part-dir")
+                .filter(|v| !v.is_empty())
+                .cloned(),
+            pathweft_file_places: options
+                .get("pathweft-file-places")
+                .filter(|v| !v.is_empty())
+                .cloned(),
             check_certificate: options
                 .get("check-certificate")
                 .map(|v| v != "false")

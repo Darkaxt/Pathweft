@@ -1,0 +1,385 @@
+use std::sync::Arc;
+use std::time::Instant;
+
+use aria2_protocol::bittorrent::torrent::parser::{FileInfo as ParserFileInfo, InfoDict};
+use bytes::Bytes;
+use sha1::{Digest, Sha1};
+
+use crate::config::parse_file_places;
+use crate::engine::bittorrent::peer::upload_session::PieceDataProvider;
+use crate::engine::bittorrent::piece::downloader::{
+    FileBackedPieceProvider, read_piece_range_from_files, write_piece_to_multi_files,
+    write_piece_to_multi_files_coalesced,
+};
+use crate::engine::bittorrent::torrent::file_layout::MultiFileLayout;
+use crate::engine::bittorrent::torrent::part_file::PartFile;
+use crate::engine::download_event_hooks::{DownloadEventHooks, DownloadNotification};
+use crate::filesystem::open_file_budget::OpenFileBudget;
+
+fn make_v1_info(name: &str, piece_length: u32, files: Vec<(&str, u64)>, data: &[u8]) -> InfoDict {
+    let pieces: Vec<[u8; 20]> = data
+        .chunks(piece_length as usize)
+        .map(|chunk| {
+            let mut h = [0u8; 20];
+            h.copy_from_slice(&Sha1::digest(chunk));
+            h
+        })
+        .collect();
+    InfoDict {
+        name: name.to_string(),
+        piece_length,
+        pieces,
+        length: None,
+        files: Some(
+            files
+                .into_iter()
+                .map(|(p, length)| ParserFileInfo {
+                    length,
+                    path: p.split('/').map(ToString::to_string).collect(),
+                    md5sum: None,
+                })
+                .collect(),
+        ),
+        private: None,
+        meta_version: None,
+        v2_files: None,
+    }
+}
+
+#[tokio::test]
+async fn abc_shared_pieces_select_b_then_restart_then_select_c() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_dir = tmp.path().join("parts");
+
+    // Piece length 100. A = 60 bytes (piece 0: 0..60), B = 100 bytes (piece 0: 60..100, piece 1: 0..60),
+    // C = 140 bytes (piece 1: 60..100, piece 2: 0..100).
+    let mut payload = Vec::with_capacity(300);
+    payload.extend(std::iter::repeat_n(b'A', 60));
+    payload.extend(std::iter::repeat_n(b'B', 100));
+    payload.extend(std::iter::repeat_n(b'C', 140));
+
+    let info = make_v1_info("pack", 100, vec![("a.bin", 60), ("b.bin", 100), ("c.bin", 140)], &payload);
+    let part_path = part_dir.join("deadbeef.part");
+    let pf = Arc::new(PartFile::new(part_path.clone(), 100, 3));
+
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf));
+    layout.set_selected_files(&[false, true, false]);
+    layout.create_directories().unwrap();
+
+    // Write pieces 0 and 1 (all of B, plus boundary bytes of A and C).
+    write_piece_to_multi_files_coalesced(&layout, 0, &Bytes::copy_from_slice(&payload[0..100]), 100)
+        .await
+        .unwrap();
+    write_piece_to_multi_files_coalesced(&layout, 1, &Bytes::copy_from_slice(&payload[100..200]), 100)
+        .await
+        .unwrap();
+
+    // B is in user_dir with exact bytes; A and C do NOT exist in user_dir!
+    assert_eq!(std::fs::read(user_dir.join("b.bin")).unwrap(), vec![b'B'; 100]);
+    assert!(!user_dir.join("a.bin").exists());
+    assert!(!user_dir.join("c.bin").exists());
+    assert!(pf.has_piece(0).await);
+    assert!(pf.has_piece(1).await);
+
+    // Simulate restart: new PartFile + new MultiFileLayout, now C is also chosen.
+    let pf2 = Arc::new(PartFile::new(part_path.clone(), 100, 3));
+    let mut layout2 = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf2));
+    layout2.set_selected_files(&[false, true, false]);
+
+    // Select C at its destination path; its leading 40 bytes come out of the part file without re-fetching.
+    let copied = layout2
+        .select_file_at(2, user_dir.join("c.bin"), None)
+        .await
+        .unwrap();
+    assert!(copied);
+    // Piece 1 has no remaining unselected files (only B and C overlap it), so its slot is freed!
+    assert!(!pf2.has_piece(1).await);
+    // Piece 0 still has unselected A, so its slot stays!
+    assert!(pf2.has_piece(0).await);
+
+    // Now write piece 2 (the rest of C) and verify the whole of C.
+    write_piece_to_multi_files_coalesced(&layout2, 2, &Bytes::copy_from_slice(&payload[200..300]), 100)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(user_dir.join("c.bin")).unwrap(), vec![b'C'; 140]);
+
+    // Verify all 3 pieces read back with exact SHA-1 hashes.
+    for p in 0..3u32 {
+        let got = read_piece_range_from_files(&layout2, p, 0, 100).await.unwrap();
+        assert_eq!(Sha1::digest(&got).as_slice(), info.pieces[p as usize].as_slice());
+    }
+}
+
+#[tokio::test]
+async fn sharing_border_piece_to_peer_reads_unselected_bytes_from_part_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("abcd.part");
+
+    let mut payload = Vec::with_capacity(100);
+    payload.extend(std::iter::repeat_n(0x11u8, 40));
+    payload.extend(std::iter::repeat_n(0x22u8, 60));
+
+    let info = make_v1_info("seed", 100, vec![("a.bin", 40), ("b.bin", 60)], &payload);
+    let pf = Arc::new(PartFile::new(part_path, 100, 1));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    layout.set_selected_files(&[false, true]);
+    layout.create_directories().unwrap();
+
+    write_piece_to_multi_files(&layout, 0, &payload, 100).await.unwrap();
+    assert!(!user_dir.join("a.bin").exists());
+
+    let provider = FileBackedPieceProvider::new(user_dir.clone(), 100, 1, Some(layout));
+    let served = provider.get_piece_data(0, 0, 100).await.unwrap();
+    assert_eq!(served, payload);
+}
+
+#[tokio::test]
+async fn crash_between_data_and_header_leaves_unreferenced_slot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let part_path = tmp.path().join("crash.part");
+
+    let pf = PartFile::new(part_path.clone(), 64, 2);
+    pf.write_uncommitted_slot_for_test(0, 0, &[0xAB; 64]).await.unwrap();
+
+    // Reopen after crash: piece 0 is NOT named by header, so it is treated as absent.
+    let pf2 = PartFile::new(part_path, 64, 2);
+    assert!(!pf2.has_piece(0).await);
+    assert!(pf2.read_piece_range(0, 0, 64, None).await.unwrap().is_none());
+
+    // Subsequent write succeeds cleanly and reuses slot 0.
+    pf2.write_piece_range(0, 0, &[0xCD; 64], None).await.unwrap();
+    assert_eq!(pf2.read_piece_range(0, 0, 64, None).await.unwrap().unwrap(), vec![0xCD; 64]);
+}
+
+#[tokio::test]
+async fn part_file_deleted_between_starts_returns_none_for_border_piece() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("del.part");
+
+    let payload = vec![0x5Au8; 100];
+    let info = make_v1_info("del", 100, vec![("a.bin", 40), ("b.bin", 60)], &payload);
+    let pf = Arc::new(PartFile::new(part_path.clone(), 100, 1));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    layout.set_selected_files(&[false, true]);
+    write_piece_to_multi_files_coalesced(&layout, 0, &Bytes::from(payload), 100)
+        .await
+        .unwrap();
+
+    // Delete part file by hand between starts.
+    std::fs::remove_file(&part_path).unwrap();
+
+    let pf2 = Arc::new(PartFile::new(part_path, 100, 1));
+    let mut layout2 = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(Arc::clone(&pf2));
+    layout2.set_selected_files(&[false, true]);
+
+    assert!(!pf2.has_piece(0).await);
+    assert!(read_piece_range_from_files(&layout2, 0, 0, 100).await.is_none());
+}
+
+#[tokio::test]
+async fn unwritable_folder_fails_only_that_file_while_other_goes_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let good_dir = tmp.path().join("good");
+    // Create a regular file where a directory is expected so mkdir/open fails on file 0.
+    let blocker = tmp.path().join("blocker_file");
+    std::fs::write(&blocker, b"not a dir").unwrap();
+
+    let payload = vec![0x77u8; 200];
+    let info = make_v1_info("err", 100, vec![("bad.bin", 100), ("good.bin", 100)], &payload);
+    let mut layout = MultiFileLayout::from_info_dict(&info, &good_dir).unwrap();
+    layout
+        .set_file_absolute_path(0, blocker.join("nested").join("bad.bin"))
+        .unwrap();
+    layout
+        .set_file_absolute_path(1, good_dir.join("good.bin"))
+        .unwrap();
+
+    // Piece 0 (bad.bin) fails and records per-file error on file 0.
+    let err = write_piece_to_multi_files_coalesced(&layout, 0, &Bytes::copy_from_slice(&payload[0..100]), 100).await;
+    assert!(err.is_err());
+    assert!(layout.file_error(0).is_some());
+    assert!(layout.file_error(1).is_none());
+    assert!(layout.any_selected_file_healthy());
+
+    // Piece 1 (good.bin) succeeds unaffected.
+    write_piece_to_multi_files_coalesced(&layout, 1, &Bytes::copy_from_slice(&payload[100..200]), 100)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(good_dir.join("good.bin")).unwrap(), vec![0x77u8; 100]);
+}
+
+#[tokio::test]
+async fn zero_length_files_and_five_files_inside_one_piece() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("five.part");
+
+    // 5 files inside one 100-byte piece, including a 0-length file.
+    let mut payload = Vec::new();
+    payload.extend(std::iter::repeat_n(1u8, 20));
+    payload.extend(std::iter::repeat_n(2u8, 20));
+    payload.extend(std::iter::repeat_n(3u8, 20));
+    payload.extend(std::iter::repeat_n(4u8, 20));
+    payload.extend(std::iter::repeat_n(5u8, 20));
+
+    let info = make_v1_info(
+        "five",
+        100,
+        vec![
+            ("f0.bin", 20),
+            ("zero.bin", 0),
+            ("f1.bin", 20),
+            ("f2.bin", 20),
+            ("f3.bin", 20),
+            ("f4.bin", 20),
+        ],
+        &payload,
+    );
+    let pf = Arc::new(PartFile::new(part_path, 100, 1));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    // Only f2.bin (index 3) is chosen.
+    layout.set_selected_files(&[false, false, false, true, false, false]);
+    layout.create_directories().unwrap();
+
+    write_piece_to_multi_files_coalesced(&layout, 0, &Bytes::from(payload.clone()), 100)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(user_dir.join("f2.bin")).unwrap(), vec![3u8; 20]);
+    for name in ["f0.bin", "zero.bin", "f1.bin", "f3.bin", "f4.bin"] {
+        assert!(!user_dir.join(name).exists(), "{name} should not exist");
+    }
+    let read_back = read_piece_range_from_files(&layout, 0, 0, 100).await.unwrap();
+    assert_eq!(read_back, payload);
+}
+
+#[tokio::test]
+async fn hybrid_torrent_with_padding_files_uses_part_file_cleanly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("hybrid.part");
+
+    // Hybrid v1+v2 style: file 0 (60 bytes), .pad/40 (40 bytes), file 1 (60 bytes).
+    let mut payload = Vec::new();
+    payload.extend(std::iter::repeat_n(0xAAu8, 60));
+    payload.extend(std::iter::repeat_n(0x00u8, 40));
+    payload.extend(std::iter::repeat_n(0xBBu8, 60));
+
+    let info = make_v1_info(
+        "hybrid",
+        100,
+        vec![("a.bin", 60), (".pad/40", 40), ("b.bin", 60)],
+        &payload,
+    );
+    let pf = Arc::new(PartFile::new(part_path, 100, 2));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    // .pad/40 is skipped by MultiFileLayout, so files are [a.bin, b.bin].
+    assert_eq!(layout.num_files(), 2);
+    layout.set_selected_files(&[false, true]);
+    layout.create_directories().unwrap();
+
+    write_piece_to_multi_files_coalesced(&layout, 1, &Bytes::copy_from_slice(&payload[100..160]), 100)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(user_dir.join("b.bin")).unwrap(), vec![0xBBu8; 60]);
+    assert!(!user_dir.join("a.bin").exists());
+}
+
+#[tokio::test]
+async fn fourteen_thousand_files_one_chosen_creates_one_file_fast() {
+    let tmp = tempfile::tempdir().unwrap();
+    let user_dir = tmp.path().join("user");
+    let part_path = tmp.path().join("parts").join("many.part");
+
+    let n = 14_000usize;
+    let files: Vec<ParserFileInfo> = (0..n)
+        .map(|i| ParserFileInfo {
+            length: 100,
+            path: vec![format!("dir_{}", i / 100), format!("f_{i}.bin")],
+            md5sum: None,
+        })
+        .collect();
+    let info = InfoDict {
+        name: "huge".to_string(),
+        piece_length: 16384,
+        pieces: vec![[0u8; 20]; (n * 100).div_ceil(16384)],
+        length: None,
+        files: Some(files),
+        private: None,
+        meta_version: None,
+        v2_files: None,
+    };
+
+    let start = Instant::now();
+    let pf = Arc::new(PartFile::new(part_path, 16384, info.pieces.len() as u32));
+    let mut layout = MultiFileLayout::from_info_dict(&info, &user_dir)
+        .unwrap()
+        .with_part_file(pf);
+    let mut selected = vec![false; n];
+    selected[7_000] = true;
+    layout.set_selected_files(&selected);
+    layout.create_directories().unwrap();
+    let elapsed = start.elapsed();
+
+    // Only dir_70 should exist in user_dir!
+    let created_dirs: Vec<_> = std::fs::read_dir(&user_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(created_dirs, vec!["dir_70".to_string()]);
+    eprintln!("14,000-file torrent start (1 chosen) took {:?}", elapsed);
+    assert!(elapsed.as_secs() < 5, "14,000-file start took too long: {elapsed:?}");
+}
+
+#[test]
+fn parse_file_places_refuses_duplicates_and_relative_paths() {
+    let p1 = if cfg!(windows) { r"C:\dl\a.bin" } else { "/dl/a.bin" };
+    let p2 = if cfg!(windows) { r"C:\dl\b.bin" } else { "/dl/b.bin" };
+    let parsed = parse_file_places(&format!("1={p1}\n2={p2}")).unwrap();
+    assert_eq!(parsed, vec![(1, p1.to_string()), (2, p2.to_string())]);
+
+    // Duplicate path refused.
+    let dup = parse_file_places(&format!("1={p1}\n2={p1}"));
+    assert!(dup.is_err());
+    assert!(dup.unwrap_err().contains("cannot share the same path"));
+
+    // Relative path refused.
+    assert!(parse_file_places("1=relative/a.bin").is_err());
+}
+
+#[tokio::test]
+async fn file_complete_event_fires_and_open_file_budget_works() {
+    let mut stream = DownloadEventHooks::shared().subscribe();
+    DownloadEventHooks::shared().fire_file_complete("0000000000000001", 3);
+    let notification = stream.recv().await.unwrap();
+    assert_eq!(
+        notification,
+        DownloadNotification::FileComplete {
+            gid: "0000000000000001".to_string(),
+            file_index: 3,
+        }
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let budget = Arc::new(OpenFileBudget::new(2));
+    let pf = PartFile::new(tmp.path().join("budget.part"), 32, 1);
+    pf.write_piece_range(0, 0, &[1u8; 32], Some(&budget)).await.unwrap();
+    let got = pf.read_piece_range(0, 0, 32, Some(&budget)).await.unwrap().unwrap();
+    assert_eq!(got, vec![1u8; 32]);
+}

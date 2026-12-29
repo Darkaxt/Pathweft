@@ -138,6 +138,7 @@ impl super::RequestGroup {
             self.invalidate_speed_sample();
             self.progress.set_upload_speed(0);
             self.clear_command_failure();
+            self.clear_bt_file_errors();
             self.clear_pause();
             self.control_flags.clear_halt();
             // Also clear a pending restart intent so a group that was paused
@@ -162,6 +163,7 @@ impl super::RequestGroup {
         *status = DownloadStatus::Removed;
         *end_time = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
+        self.remove_bt_part_file();
         self.notify_lifecycle_changed();
 
         tracing::info!("Removing download task #{}", self.gid.value());
@@ -173,6 +175,7 @@ impl super::RequestGroup {
         *self.status.recover_mut() = DownloadStatus::Removed;
         *self.end_time.recover_mut() = Some(std::time::Instant::now());
         *self.halt_reason.recover_mut() = HaltReason::UserRequest;
+        self.remove_bt_part_file();
         self.notify_lifecycle_changed();
         tracing::info!(gid = self.gid.value(), "Marked download as removed");
     }

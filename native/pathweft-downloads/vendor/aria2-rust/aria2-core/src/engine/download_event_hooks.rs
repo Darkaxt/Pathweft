@@ -124,6 +124,7 @@ pub struct MetadataResolvedEvent {
 pub enum DownloadNotification {
     Lifecycle { event: DownloadEvent, gid: String },
     MetadataResolved(MetadataResolvedEvent),
+    FileComplete { gid: String, file_index: usize },
 }
 
 /// A loss-aware stream of lifecycle and metadata notifications.
@@ -163,7 +164,8 @@ impl DownloadEventStream {
                     return Ok(event);
                 }
                 DownloadNotification::Lifecycle { .. }
-                | DownloadNotification::MetadataResolved(_) => {}
+                | DownloadNotification::MetadataResolved(_)
+                | DownloadNotification::FileComplete { .. } => {}
             }
         }
     }
@@ -186,7 +188,8 @@ impl DownloadEventStream {
                     return Ok(event);
                 }
                 DownloadNotification::Lifecycle { .. }
-                | DownloadNotification::MetadataResolved(_) => {}
+                | DownloadNotification::MetadataResolved(_)
+                | DownloadNotification::FileComplete { .. } => {}
             }
         }
     }

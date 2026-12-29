@@ -125,6 +125,26 @@ impl WorkCommitter for PieceWorkCommitter<'_, '_> {
             &mut self.session.last_progress_save,
             self.progress_index,
         );
+        if let Some(ref layout) = self.session.command.multi_file_layout {
+            let bf = self
+                .session
+                .completed_bitfield
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let gid_hex = self.session.command.group.recover().gid().to_hex_string();
+            for file_index in layout.files_overlapping_piece(self.piece_index) {
+                if let Some(info) = layout.get_file_info(file_index)
+                    && info.selected
+                    && !self.session.emitted_complete_files.contains(&file_index)
+                    && layout.file_completed_bytes(file_index, &bf) == info.length
+                {
+                    self.session.emitted_complete_files.insert(file_index);
+                    crate::engine::download_event_hooks::DownloadEventHooks::shared()
+                        .fire_file_complete(gid_hex.clone(), file_index);
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -136,10 +156,25 @@ impl PieceDownloadSession<'_> {
             piece_index,
             progress_index: piece_index as usize,
         };
-        Ok(matches!(
-            commit_work_result(&mut committer, data).await?,
-            WorkCommitOutcome::Committed
-        ))
+        match commit_work_result(&mut committer, data).await {
+            Ok(outcome) => Ok(matches!(outcome, WorkCommitOutcome::Committed)),
+            Err(Aria2Error::FileIo(error))
+                if self
+                    .command
+                    .multi_file_layout
+                    .as_ref()
+                    .is_some_and(|layout| layout.any_selected_file_healthy()) =>
+            {
+                tracing::warn!(
+                    piece_index,
+                    %error,
+                    "File I/O error isolated to failed file; other chosen files continue"
+                );
+                self.piece_picker.mark_reserved(piece_index, false);
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) async fn complete_web_seed_piece(

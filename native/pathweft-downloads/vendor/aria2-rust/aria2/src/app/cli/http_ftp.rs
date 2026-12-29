@@ -352,6 +352,14 @@ pub struct HttpFtpArgs {
     #[arg(long = "pathweft-size", value_name = "BYTES")]
     pub pathweft_size: Option<String>,
 
+    /// Directory for per-torrent part files
+    #[arg(long = "pathweft-part-dir", value_name = "DIR")]
+    pub pathweft_part_dir: Option<String>,
+
+    /// Per-file absolute destination paths (lines N=path)
+    #[arg(long = "pathweft-file-places", value_name = "PLACES")]
+    pub pathweft_file_places: Option<String>,
+
     /// Omit Want-Digest header from HTTP requests
     #[arg(
         long = "no-want-digest-header",

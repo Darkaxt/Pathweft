@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,7 @@ pub(super) struct PieceDownloadSession<'a> {
     pub(super) stop_timeout: BtStopTimeoutState,
     pub(super) in_flight_pieces:
         HashMap<u32, crate::filesystem::control_file::ControlFileInFlightPiece>,
+    pub(super) emitted_complete_files: HashSet<usize>,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal
