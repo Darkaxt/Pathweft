@@ -201,18 +201,9 @@ impl Account {
         }
     }
 
-    /// Whether the saved sign-in has a durable refusal (I3, I6). Never looks at passing trouble text.
-    pub fn is_refused(&self, user: &str) -> bool {
-        let Ok(Some(owner)) = self.current_owner(user) else { return false };
-        self.is_refused_owner(&owner)
-    }
-
     /// Whether the snapshotted sign-in identity has a durable refusal (I3, I6), without re-reading settings.json (#725).
     pub fn is_refused_for(&self, before: &Revision) -> bool {
-        before.owner.as_ref().is_some_and(|owner| self.is_refused_owner(owner))
-    }
-
-    fn is_refused_owner(&self, owner: &Owner) -> bool {
+        let Some(owner) = before.owner.as_ref() else { return false };
         if let Ok(st) = self.state.try_lock()
             && st.owner.as_ref() == Some(owner)
         {
@@ -499,10 +490,10 @@ impl Account {
         loop {
             let session = self.session(http, before, user, code, ended.as_ref(), true).await?;
             let answer = account::standing(http, &session, now).await;
-            if let Err(SignInError::Mega(MegaError::Limit { seconds })) = answer {
-                if !self.unchanged(before, user) {
-                    return Err(SignInError::Mega(MegaError::Limit { seconds }));
-                }
+            if let Err(SignInError::Mega(MegaError::Limit { seconds })) = answer
+                && !self.unchanged(before, user)
+            {
+                return Err(SignInError::Mega(MegaError::Limit { seconds }));
             }
             if !self.unchanged(before, user) {
                 return Err(SignInError::Changed);
