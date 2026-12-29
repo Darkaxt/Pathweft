@@ -16,13 +16,29 @@ public partial class PaneView : UserControl
 {
     // Browser-style tabs: folder icon + name + close (x), active one lifted with an accent underline.
     string tabsShown = "";
+    string tabListShown = "";
 
     void BuildTabs()
     {
-        var signature = string.Join("|", tabs) + "@" + tab + "#" + tabs.Count + "^" + string.Join("", pins.Select(p => p ? 1 : 0));
+        var listSignature = string.Join("|", tabs) + "#" + tabs.Count + "^" + string.Join("", pins.Select(p => p ? 1 : 0)) + (closeLast == null ? "0" : "1");
+        var signature = listSignature + "@" + tab;
         if (signature == tabsShown) return;
         tabsShown = signature;
         DropOrphanedSpaces();
+        if (listSignature == tabListShown && TabStrip.Children.Count == tabs.Count)
+        {
+            for (int i = 0; i < TabStrip.Children.Count; i++)
+            {
+                if (TabStrip.Children[i] is Button b)
+                {
+                    b.Tag = i == tab ? "on" : null;
+                    b.Uid = i == tab - 1 ? "beforeActive" : "";
+                }
+            }
+            Dispatcher.BeginInvoke(UpdateStripShape, DispatcherPriority.Loaded);
+            return;
+        }
+        tabListShown = listSignature;
         TabStrip.Children.Clear();
         for (int i = 0; i < tabs.Count; i++)
         {
@@ -185,12 +201,11 @@ public partial class PaneView : UserControl
     public List<int> PinnedTabs => Enumerable.Range(0, tabs.Count).Where(i => pins[i]).ToList();
 
     /// False when no saved destination is present. Missing local descendants
-    /// recover in place; offline tabs, their positions and pins are retained.
+    /// recover when shown; offline tabs, their positions and pins are retained.
     public bool Restore(List<string> paths, int active, List<int> pinned = null)
     {
         var usable = paths.Select((p, i) => (p, pin: pinned?.Contains(i) == true))
-                          .Where(x => !string.IsNullOrWhiteSpace(x.p))
-                          .Select(x => (p: RecoverMissingFolder(x.p), x.pin)).ToList();
+                          .Where(x => !string.IsNullOrWhiteSpace(x.p)).ToList();
         if (usable.Count == 0) return false;
         tabs.Clear(); pins.Clear();
         tabs.AddRange(usable.Select(x => x.p)); pins.AddRange(usable.Select(x => x.pin));
