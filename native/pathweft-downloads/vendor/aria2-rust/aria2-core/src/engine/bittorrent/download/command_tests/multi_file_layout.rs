@@ -409,7 +409,7 @@ async fn test_select_file_preallocates_only_selected_file() {
     use crate::filesystem::file_allocation::AllocationStrategy;
     use crate::filesystem::file_allocation_man;
 
-    let mut torrent = b"d4:infod5:filesl\
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
         d6:lengthi4096e4:pathl5:a.binee\
         d6:lengthi8192e4:pathl5:b.binee\
         d6:lengthi4096e4:pathl5:c.binee\
@@ -421,7 +421,7 @@ async fn test_select_file_preallocates_only_selected_file() {
     let temp = tempfile::tempdir().expect("temp dir");
     let options = DownloadOptions {
         select_file: Some("2".to_string()),
-        file_allocation: "prealloc".to_string(),
+        file_allocation: Some("prealloc".to_string()),
         ..DownloadOptions::default()
     };
     let cmd = BtDownloadCommand::new(GroupId::new(105), &torrent, &options, temp.path().to_str())
