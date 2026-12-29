@@ -132,13 +132,13 @@ internal static partial class DownloadsVerification
             string last = Source(rest.List("links")[0]), one = Source(part.List("links")[0]), two = Source(part.List("links")[1]);
             var a = await me.Ask("submit", Give("part-a", session, true, last));
             var same = await me.Ask("submit", Give("part-a", session, true, last));
+            // #721: changing only keep on the same key must be rejected as key_used, not replayed.
+            var diffKeep = await me.Ask("submit", Give("part-a", session, false, last));
             var other = await me.Ask("submit", Give("part-a", session, true, one));
             var twice = await me.Ask("submit", Give("part-b", session, true, one, last));
             var told = await me.Ask("find", new() { ["session"] = session, ["from"] = 500 });
             var b = await me.Ask("submit", Give("part-c", session, false, one, two));
             var ended = await me.Ask("find", new() { ["session"] = session });
-            // #721: changing only keep on the same key must be rejected as key_used, not replayed.
-            var diffKeep = await me.Ask("submit", Give("part-1", session, false, Source(first.List("links")[0]), Source(first.List("links")[1])));
             check(a.Fine && same.Of("repeated") == "true" && other.Of("reason") == "key_used" && diffKeep.Of("reason") == "key_used" && twice.Of("reason") == "taken_already" && twice.Of("message").Contains(((string)rest.List("links")[0]["name"])!, StringComparison.Ordinal)
                 && (bool?)told.List("links")[0]["taken"] == true && (bool?)told.List("links")[0]["can_take"] == false && b.Fine && ended.Of("reason") == "session_expired" && await Rows() == rows + 3,
                 $"MEGA-R4 two submissions from one list take each file once: {same.Of("repeated")}, {other.Of("reason")}, keep:{diffKeep.Of("reason")}, {twice.Of("message")}, {told.List("links").FirstOrDefault()?["taken"]}, {ended.Of("reason")}, {await Rows() - rows} rows");
@@ -203,6 +203,7 @@ internal static partial class DownloadsVerification
         int nextFrom = reqFind1.GetProperty("next_from").GetInt32();
         var reqFind2 = await ToolAsync("download_request", new { request = new { request = "find", session = reqSession, from = nextFrom } });
         int secondCount = reqFind2.GetProperty("links").GetArrayLength();
+        await ToolAsync("download_request", new { request = new { request = "find", session = reqSession, forget = true } });
         check(!bigNote.Contains("\"full\": true", StringComparison.Ordinal) && bigNote.Contains("next_from", StringComparison.Ordinal) && reqFind1.GetProperty("state").GetString() == "ok" && nextFrom == 500 && reqFind2.GetProperty("state").GetString() == "ok" && secondCount == 5,
             $"MEGA-R4 find_download_links >500 note matches download_request without full: {bigNote} | next_from={nextFrom}, second={secondCount}");
     }
@@ -233,6 +234,7 @@ internal static partial class DownloadsVerification
             $"MEGA-R1 submit reports sign-in attention with Settings path and Details formats account use: {submitTrouble} | {sourceLine}");
         check(files.Fine && came && quiet == asked && web.MegaSignIns > quiet && again.Text.Contains("does not know", StringComparison.Ordinal),
             $"MEGA-R1 its files go on without the account and do not ask with it again; a check does: arrived {came}, asked {asked}, {quiet}, {web.MegaSignIns}; {again.Say["did"]?.ToJsonString()}");
+        await MegaRound4Async(client, me, outDir, check);
         await me.Ask("settings", new() { ["secrets"] = new JsonObject { ["sign_ins"] = new JsonArray(new JsonObject { ["host"] = "mega.nz", ["password"] = null }) } });
         await DownloadSignIns.Ending;
         state = await client.StateAsync();
@@ -296,6 +298,45 @@ internal static partial class DownloadsVerification
         await Picture(other, Path.Combine(pictures, "downloads-mega-gone.png"));
         check(shown && other.RowsForVerification.All(r => !r.Take && r.CanTake) && other.SummaryForVerification.Contains("no longer", StringComparison.Ordinal), $"MEGA-R6 the box lists what is there instead with nothing chosen and says why: {other.SummaryForVerification}");
         other.Close();
+
+        // Closing the Add box during a held siteCheck rolls back to the former sign-in, leaves Request null, and throws nothing.
+        DownloadSignIns.Save("mega.nz", "box-former@mail.example", "box-former-pw", client);
+        await DownloadSignIns.Ending;
+        var closeBox = DownloadAddDialog.MakeForVerification(client, outDir);
+        closeBox.Show();
+        closeBox.LinksForVerification.Text = MegaFolder(1);
+        bool oneReady = await WaitUntilAsync(() => Task.FromResult(closeBox.DoneForVerification && closeBox.RowsForVerification.Length == 1), TimeSpan.FromSeconds(20));
+        closeBox.SignInUserForVerification.Text = "box-new@mail.example";
+        closeBox.SignInPassForVerification.Password = "box-new-pw";
+        var usual = client.ResolverOverrideForVerification;
+        var held = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            if (method == "pathweft.siteCheck") { checkEntered.TrySetResult(); return held.Task; }
+            return Task.FromResult(JsonDocument.Parse("""{"cancelled":true,"waits":false}""").RootElement.Clone());
+        };
+        Exception closeErr = null;
+        try
+        {
+            Task addTask = closeBox.AddForVerification();
+            await checkEntered.Task;
+            closeBox.Close();
+            held.TrySetResult(JsonDocument.Parse("""{"ok":true,"kind":"Free"}""").RootElement.Clone());
+            try { await addTask; }
+            catch (Exception ex) { closeErr = ex; }
+            await DownloadSignIns.Ending;
+        }
+        finally
+        {
+            client.ResolverOverrideForVerification = usual;
+        }
+        string boxUser = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User;
+        string boxPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
+        check(oneReady && closeErr == null && closeBox.Request == null && boxUser == "box-former@mail.example" && boxPw == "box-former-pw",
+            $"#709 closing Add box during held siteCheck rolls back sign-in with no Request or error: ready={oneReady}, err={closeErr?.Message}, req={closeBox.Request != null}, user={boxUser}");
+        DownloadSignIns.Remove("mega.nz", client);
+        await DownloadSignIns.Ending;
     }
 
     /// The part "Mega" of Settings, Downloads, with a service that is not there.
@@ -345,7 +386,7 @@ internal static partial class DownloadsVerification
                 && partialUsed.Contains("left of 1", StringComparison.Ordinal) && partialUsed.Contains("reserved by running transfers: not known", StringComparison.Ordinal),
                 "MEGA-R1 partial traffic and shared figures stay readable and not known: " + partial.Replace("\n", " / ") + " | " + partialUsed.Replace("\n", " / "));
 
-            // Two quick saves (same user, new password) with a delayed first check: the newer check runs and wins, and a save clears stale answers.
+            // Two quick saves (same user, new password) with a delayed first check: the newer check runs and wins, and a save from another client clears stale answers.
             var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var firstCheck = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
             var secondCheck = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -356,22 +397,24 @@ internal static partial class DownloadsVerification
                 if (Interlocked.Increment(ref checkCall) == 1) { firstStarted.TrySetResult(); return firstCheck.Task; }
                 return secondCheck.Task;
             };
-            DownloadSignIns.Save("mega.nz", "someone@mail.example", "first-pw", client);
+            string rev1 = DownloadSignIns.Save("mega.nz", "someone@mail.example", "first-pw", client);
             Task check1 = view.CheckMegaForVerification();
             await firstStarted.Task;
-            DownloadSignIns.Save("mega.nz", "someone@mail.example", "second-pw", client);
+            string rev2 = DownloadSignIns.Save("mega.nz", "someone@mail.example", "second-pw", client);
             Task check2 = view.CheckMegaForVerification();
-            secondCheck.SetResult(JsonDocument.Parse("""{"ok":true,"kind":"Pro II","paid":true}""").RootElement.Clone());
+            secondCheck.SetResult(JsonDocument.Parse(JsonSerializer.Serialize(new { ok = true, kind = "Pro II", paid = true, revision = rev2 })).RootElement.Clone());
             await check2;
-            firstCheck.SetResult(JsonDocument.Parse("""{"ok":true,"kind":"Free","paid":false}""").RootElement.Clone());
+            firstCheck.SetResult(JsonDocument.Parse(JsonSerializer.Serialize(new { ok = true, kind = "Free", paid = false, revision = rev1 })).RootElement.Clone());
             await check1;
             string latest = view.MegaForVerification;
-            DownloadSignIns.Save("mega.nz", "someone@mail.example", "third-pw", client);
+            var otherClient = new DownloadsClient(client.ProfileDir);
+            DownloadSignIns.Save("mega.nz", "other@mail.example", "third-pw", otherClient);
             await DownloadSignIns.Ending;
             await view.RefreshStateAsync();
             string cleared = view.MegaForVerification;
-            check(latest.Contains("Pro II", StringComparison.Ordinal) && !latest.Contains("Free", StringComparison.Ordinal) && !cleared.Contains("Pro II", StringComparison.Ordinal),
-                $"MEGA-R1 late check does not overwrite newer save and save clears stale UI: {latest.Replace("\n", " / ")} | {cleared.Replace("\n", " / ")}");
+            check(latest.Contains("Pro II", StringComparison.Ordinal) && !latest.Contains("Free", StringComparison.Ordinal)
+                && cleared.StartsWith("other@mail.example", StringComparison.Ordinal) && !cleared.Contains("Pro II", StringComparison.Ordinal),
+                $"MEGA-R1 late check does not overwrite newer save and save from another client clears stale UI: {latest.Replace("\n", " / ")} | {cleared.Replace("\n", " / ")}");
 
             var (allWait, large, minutes, damaged) = view.MegaBoxesForVerification;
             bool first = allWait.IsChecked == false && large.IsChecked == false && minutes.Text == "5" && client.ReadSettings().Mega is { Damaged: "keep" };
@@ -387,6 +430,175 @@ internal static partial class DownloadsVerification
             check(view.MegaForVerification.StartsWith("No account", StringComparison.Ordinal) && !view.MegaCodeShownForVerification, "MEGA-R1 without the sign-in the account is gone from the page");
         }
         finally { client.ResolverOverrideForVerification = usual; }
+    }
+
+    /// Round 4 (#709, #718): cross-process settings lock, conditional rollback, paused submit needing a code, and download_status with_account parity.
+    static async Task MegaRound4Async(DownloadsClient client, ProgramCaller me, string outDir, Action<bool, string> check)
+    {
+        var other = new DownloadsClient(client.ProfileDir);
+        var savedBefore = client.ReadSettings();
+        // Concurrent settings updates from two client objects keep both changes.
+        await Task.WhenAll(
+            Task.Run(() => { for (int i = 0; i < 6; i++) client.UpdateSettings(s => s.MaxConcurrent = 7); }),
+            Task.Run(() => { for (int i = 0; i < 6; i++) other.UpdateSettings(s => s.ConnectionsPerServer = 6); }));
+        var merged = client.ReadSettings();
+        client.UpdateSettings(s => { s.MaxConcurrent = savedBefore.MaxConcurrent; s.ConnectionsPerServer = savedBefore.ConnectionsPerServer; });
+        check(merged.MaxConcurrent == 7 && merged.ConnectionsPerServer == 6,
+            $"#709 concurrent settings updates across two clients keep both changes: {merged.MaxConcurrent}, {merged.ConnectionsPerServer}");
+
+        // Conditional rollback: newer save or removal wins; uncontested rollback puts former back with a new revision.
+        string revA = DownloadSignIns.Save("mega.nz", "user-a@mail.example", "pw-a", client);
+        var (revB1, back1) = DownloadSignIns.SaveWithRollback("mega.nz", "user-b@mail.example", "pw-b", client);
+        string revC = DownloadSignIns.Save("mega.nz", "user-c@mail.example", "pw-c", other);
+        back1();
+        bool newerWon = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User == "user-c@mail.example"
+            && DownloadSignIns.MegaRevision(client) == revC;
+
+        var (_, back2) = DownloadSignIns.SaveWithRollback("mega.nz", "user-b2@mail.example", "pw-b2", client);
+        DownloadSignIns.Remove("mega.nz", other);
+        back2();
+        bool removalWon = DownloadSignIns.List(client).All(s => s.Host != DownloadSignIns.Mega) && DownloadSignIns.MegaRevision(client) == null;
+
+        string revA2 = DownloadSignIns.Save("mega.nz", "user-a@mail.example", "pw-a", client);
+        var (revB3, back3) = DownloadSignIns.SaveWithRollback("mega.nz", "user-b3@mail.example", "pw-b3", client);
+        back3();
+        string revRestored = DownloadSignIns.MegaRevision(client);
+        bool restoredFresh = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User == "user-a@mail.example"
+            && !string.IsNullOrEmpty(revRestored) && revRestored != revA2 && revRestored != revB3;
+        var settingsOut = await me.Ask("settings");
+        bool noRevLeak = !settingsOut.Text.Contains(revRestored ?? "x", StringComparison.Ordinal) && !settingsOut.Text.Contains("\"revision\"", StringComparison.Ordinal);
+        check(revA != revB1 && newerWon && removalWon && restoredFresh && noRevLeak,
+            $"#709 conditional rollback preserves newer save/removal, restores with new revision, and never leaks revision: newer={newerWon}, removal={removalWon}, restored={restoredFresh}, noLeak={noRevLeak}");
+
+        // Paused submission with an explicit Mega sign-in needing a 2FA code checks once on save and returns account_trouble.
+        var usual = client.ResolverOverrideForVerification;
+        int siteChecks = 0;
+        string codeSubDir = Path.Combine(outDir, "paused-code");
+        client.ResolverOverrideForVerification = (method, args) =>
+        {
+            if (method == "pathweft.siteCheck")
+            {
+                siteChecks++;
+                return Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { ok = false, code = true, message = "Mega asks for the code of your authenticator app", revision = DownloadSignIns.MegaRevision(client) })).RootElement.Clone());
+            }
+            if (method == "pathweft.resolve") return Task.FromResult(JsonDocument.Parse("""{"id":"res-code"}""").RootElement.Clone());
+            if (method == "pathweft.resolveStatus") return Task.FromResult(JsonDocument.Parse("""{"state":"done","checked":1,"total":1,"packages":[{"name":"Mega","links":[{"id":1,"source":"s1","name":"a.bin","folder":"","size":10,"state":"online","host":"mega.nz","url":"https://mega.nz/file/demo","torbox":"no","kind":"file"}]}]}""").RootElement.Clone());
+            if (method == "pathweft.programFind") return Task.FromResult(JsonDocument.Parse("{}").RootElement.Clone());
+            if (method == "pathweft.submissionAdd")
+            {
+                var sent = JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement;
+                if (sent.TryGetProperty("check", out var ch) && ch.ValueKind == JsonValueKind.True)
+                    return Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { folders = new[] { codeSubDir }, torbox = Array.Empty<string>() })).RootElement.Clone());
+                return Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { submission = new { id = "sub-code", key = "paused-code", folder = codeSubDir, state = "paused", files = new[] { new { number = 1, name = "a.bin", state = "paused", with_account = false } } } })).RootElement.Clone());
+            }
+            return Task.FromResult(JsonDocument.Parse("""{"cancelled":true,"waits":false}""").RootElement.Clone());
+        };
+        try
+        {
+            var paused = await me.Ask("submit", new()
+            {
+                ["key"] = "paused-code", ["folder"] = codeSubDir, ["start"] = "paused",
+                ["links"] = new JsonArray("https://mega.nz/file/demo"),
+                ["options"] = new JsonObject { ["sign_in"] = new JsonObject { ["user"] = "code@mail.example", ["password"] = "pw-code" } },
+            });
+            string pausedTrouble = paused.Say["account_trouble"]?.ToString() ?? "";
+            await DownloadSignIns.Ending;
+            check(paused.Fine && siteChecks == 1 && pausedTrouble.Contains("authenticator", StringComparison.Ordinal) && pausedTrouble.Contains("Settings, Downloads", StringComparison.Ordinal),
+                $"#718 paused submit with explicit Mega sign-in checks once and returns code trouble: checks={siteChecks}, trouble={pausedTrouble}");
+
+            // Submit with sign_in cancelled while siteCheck is held rolls back to the former sign-in.
+            DownloadSignIns.Save("mega.nz", "former@mail.example", "former-pw", client);
+            await DownloadSignIns.Ending;
+            using var cts = new CancellationTokenSource();
+            var checkHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prevOverride = client.ResolverOverrideForVerification;
+            client.ResolverOverrideForVerification = (method, args) =>
+            {
+                if (method == "pathweft.siteCheck")
+                {
+                    checkHeld.TrySetResult();
+                    var held = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    cts.Token.Register(() => held.TrySetCanceled(cts.Token));
+                    return held.Task;
+                }
+                return prevOverride(method, args);
+            };
+            var cancelReq = new JsonObject
+            {
+                ["protocol"] = 1, ["request"] = "submit", ["full"] = true, ["program"] = new JsonObject { ["name"] = "mega-test", ["key"] = me.Key },
+                ["key"] = "cancel-during-check", ["folder"] = codeSubDir, ["start"] = "paused",
+                ["links"] = new JsonArray("https://mega.nz/file/demo"),
+                ["options"] = new JsonObject { ["sign_in"] = new JsonObject { ["user"] = "cancelled@mail.example", ["password"] = "cancelled-pw" } },
+            };
+            var running = new DownloadProgramsCommand(client, default, stop: cts.Token).AnswerAsync(Encoding.UTF8.GetBytes(cancelReq.ToJsonString()));
+            await checkHeld.Task;
+            cts.Cancel();
+            bool cancelled = false;
+            try { await running; }
+            catch (OperationCanceledException) { cancelled = true; }
+            await DownloadSignIns.Ending;
+            string afterCancelUser = DownloadSignIns.List(client).FirstOrDefault(s => s.Host == DownloadSignIns.Mega)?.User;
+            string afterCancelPw = RemoteCredentials.Read(DownloadsSecrets.SiteTarget(DownloadSignIns.Mega));
+            check(cancelled && afterCancelUser == "former@mail.example" && afterCancelPw == "former-pw",
+                $"#709 submit cancelled during held siteCheck rolls back to former sign-in: cancelled={cancelled}, user={afterCancelUser}");
+        }
+        finally { client.ResolverOverrideForVerification = usual; }
+
+        // download_status (TellStatusAsync) matches downloads_list (ListAllPagedAsync) for with_account on an active engine row.
+        var rpc = client.ReadRpcInfo();
+        if (rpc != null)
+        {
+            string fakeProfile = Path.Combine(outDir, "status-parity");
+            var fakeClient = new DownloadsClient(fakeProfile) { Enabled = true };
+            using var listener = new HttpListener();
+            int port = FreePort();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            listener.Start();
+            Directory.CreateDirectory(fakeClient.DownloadsDir);
+            File.WriteAllText(fakeClient.RpcPath, JsonSerializer.Serialize(new { port, secret = "s", pid = rpc.Value.Pid, engine = "aria2", resolver = port }));
+            const string gid = "0123456789abcdef";
+            var serve = Task.Run(async () =>
+            {
+                while (listener.IsListening)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = await listener.GetContextAsync(); }
+                    catch { break; }
+                    using var sr = new StreamReader(ctx.Request.InputStream);
+                    var req = JsonDocument.Parse(await sr.ReadToEndAsync()).RootElement;
+                    string id = req.GetProperty("id").GetString(), m = req.GetProperty("method").GetString();
+                    object row = new { gid, status = "active", totalLength = "100", completedLength = "50", downloadSpeed = "10", uploadSpeed = "0", dir = outDir, files = new[] { new { path = Path.Combine(outDir, "a.bin"), length = "100" } } };
+                    object res = m switch
+                    {
+                        "aria2.tellActive" => new[] { row },
+                        "aria2.tellWaiting" or "aria2.tellStopped" => Array.Empty<object>(),
+                        "aria2.tellStatus" => row,
+                        "pathweft.jobs" => new { jobs = Array.Empty<object>(), notes = new { }, returning = new { }, moved = new { }, withAccount = new Dictionary<string, bool> { [gid] = true } },
+                        _ => new { },
+                    };
+                    byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = res }));
+                    ctx.Response.ContentType = "application/json";
+                    await ctx.Response.OutputStream.WriteAsync(payload);
+                    ctx.Response.Close();
+                }
+            });
+            var prevMcp = McpTools.McpDownloadsClient;
+            McpTools.McpDownloadsClient = fakeClient;
+            try
+            {
+                var listOut = await ToolAsync("downloads_list", new { });
+                var statusOut = await ToolAsync("download_status", new { id = gid });
+                bool listWithAccount = listOut.GetProperty("rows")[0].GetProperty("with_account").GetBoolean();
+                bool statusWithAccount = statusOut.GetProperty("with_account").GetBoolean();
+                check(listWithAccount && statusWithAccount, $"#718 download_status matches downloads_list for signed active engine row: list={listWithAccount}, status={statusWithAccount}");
+            }
+            finally
+            {
+                McpTools.McpDownloadsClient = prevMcp;
+                listener.Stop();
+                await serve;
+            }
+        }
     }
 }
 #endif

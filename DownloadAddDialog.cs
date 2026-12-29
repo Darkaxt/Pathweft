@@ -14,13 +14,18 @@ namespace FileExplorer;
 /// What the Add box was closed with: links of a finished list (DL-13, DL-24, DL-26), where to, and how.
 internal sealed record DownloadAddRequest(
     string ListId, ResolvedLink[] Links, string Folder, bool Subfolders, bool TorBox,
-    Dictionary<string, string> Options = null, Dictionary<string, int[]> Files = null, string Start = "now")
+    Dictionary<string, string> Options = null, Dictionary<string, int[]> Files = null, string Start = "now", string AccountTrouble = null)
 {
     internal async Task<DownloadAddResult> AddAsync(DownloadsClient client)
     {
-        try { return await client.AddResolvedAsync(ListId, Links, Folder, Subfolders, TorBox, options: Options, files: Files, start: Start); }
-        catch (DownloadUncertainOutcomeException ex) { return new(Links.Length, [], [("", ex.Message)], true, 0); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new(Links.Length, [], [("", ex.Message)], false, 0); }
+        try
+        {
+            var result = await client.AddResolvedAsync(ListId, Links, Folder, Subfolders, TorBox, options: Options, files: Files, start: Start);
+            return string.IsNullOrEmpty(result.AccountTrouble) && !string.IsNullOrEmpty(AccountTrouble)
+                ? result with { AccountTrouble = AccountTrouble } : result;
+        }
+        catch (DownloadUncertainOutcomeException ex) { return new(Links.Length, [], [("", ex.Message)], true, 0, AccountTrouble); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return new(Links.Length, [], [("", ex.Message)], false, 0, AccountTrouble); }
     }
 }
 
@@ -87,6 +92,7 @@ internal sealed class DownloadAddDialog : Window
     readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(600) };
     DownloadLinkRow[] rows = [];
     CancellationTokenSource looking;
+    readonly CancellationTokenSource closed = new();
     string listId;
     bool done, adding, showing, modal;
     internal DownloadAddRequest Request { get; private set; }
@@ -179,6 +185,7 @@ internal sealed class DownloadAddDialog : Window
         settle.Tick += (_, _) => { settle.Stop(); _ = LookAsync(); };
         Closed += (_, _) =>
         {
+            closed.Cancel();
             settle.Stop();
             looking?.Cancel();
             if (Request == null && listId != null) _ = client.LeaveListAsync(listId);
@@ -497,13 +504,16 @@ internal sealed class DownloadAddDialog : Window
     /// Add waits for the check to finish; Cancel or a new text stops both.
     async Task AddAsync()
     {
-        if (adding || !HasInput && rows.Length == 0) return;
+        if (adding || closed.IsCancellationRequested || !HasInput && rows.Length == 0) return;
         adding = true;
+        Action signBack = null;
         Count();
         try
         {
             if (!done && looking == null) await LookAsync();
-            while (!done && looking != null) await Task.Delay(100);
+            if (closed.IsCancellationRequested) return;
+            while (!done && looking != null && !closed.IsCancellationRequested) await Task.Delay(100);
+            if (closed.IsCancellationRequested) return;
             var takenRows = rows.Where(r => r.Take).ToArray();
             if (!done || takenRows.Length == 0 || listId == null) return;
 
@@ -521,27 +531,49 @@ internal sealed class DownloadAddDialog : Window
             var opts = BuildOptions(ResolvedLink.FilesOf(links).Length, out string optErr);
             if (optErr != null) { summary.Text = optErr; found.Visibility = Visibility.Visible; return; }
 
-            // DL-21, DL-26: save sign-in for the link's host if typed.
+            // DL-21, DL-26, MEGA-R1: save sign-in for the link's host if typed, and check Mega once on save.
             string signUser = optSignInUserBox.Text.Trim();
             string signPass = optSignInPassBox.Password;
+            string signTrouble = null;
             if (!string.IsNullOrEmpty(signUser) && !string.IsNullOrEmpty(signPass))
             {
                 var hosts = ResolvedLink.SitesOf(links);
                 if (hosts.Length > 1) { summary.Text = "These links are on several sites. Save a sign-in for each site in Settings, Downloads, Site sign-ins, or add them one site at a time."; found.Visibility = Visibility.Visible; return; }
-                try { if (hosts.Length == 1) { DownloadSignIns.Save(hosts[0], signUser, signPass, client); await DownloadSignIns.Ending; } }
+                try
+                {
+                    if (hosts.Length == 1)
+                    {
+                        var (rev, back) = DownloadSignIns.SaveWithRollback(hosts[0], signUser, signPass, client);
+                        signBack = back;
+                        var checkedAccount = await DownloadSignIns.CheckAfterSaveAsync(hosts[0], rev, client, closed.Token);
+                        if (closed.IsCancellationRequested) return;
+                        signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
+                    }
+                }
+                catch (OperationCanceledException) when (closed.IsCancellationRequested) { return; }
                 catch (System.ComponentModel.Win32Exception ex) { summary.Text = "Credential Manager refused the sign-in: " + ex.Message; found.Visibility = Visibility.Visible; return; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { summary.Text = ex.Message; found.Visibility = Visibility.Visible; return; }
             }
 
+            if (closed.IsCancellationRequested) return;
             string start = (optStartCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "now";
             Request = new(listId, links, folder, subfolders.Visibility == Visibility.Visible && subfolders.IsChecked == true,
-                torBox.Visibility == Visibility.Visible && torBox.IsChecked == true, opts, selectedFiles, start);
+                torBox.Visibility == Visibility.Visible && torBox.IsChecked == true, opts, selectedFiles, start, signTrouble);
             if (modal) DialogResult = true;
         }
         finally
         {
+            if (Request == null && signBack != null)
+            {
+                try { signBack(); }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { }
+            }
             adding = false;
-            if (Request == null && done && rows.Any(r => r.Take)) addButton.IsEnabled = true;
-            addButton.Content = "Add";
+            if (!closed.IsCancellationRequested)
+            {
+                if (Request == null && done && rows.Any(r => r.Take)) addButton.IsEnabled = true;
+                addButton.Content = "Add";
+            }
         }
     }
 
@@ -615,6 +647,9 @@ internal sealed class DownloadAddDialog : Window
     internal CheckBox SubfoldersForVerification => subfolders;
     internal Visibility PasswordRowForVerification => passwordRow.Visibility;
     internal Task LookForVerification() => LookAsync();
+    internal TextBox SignInUserForVerification => optSignInUserBox;
+    internal PasswordBox SignInPassForVerification => optSignInPassBox;
+    internal Task AddForVerification() => AddAsync();
     internal void ShowForVerification(ResolvedList now) { Show(now); done = true; Count(); }
     internal TextBox SearchForVerification => search;
     internal ListView ListForVerification => list;

@@ -149,14 +149,19 @@ internal sealed partial class DownloadProgramsCommand
 
                 async Task<ProgramAnswer> AddAsync(ProgramOrder o, CancellationToken cancel)
                 {
-                    // The download needs it from its first request on; an add that was refused leaves what was saved before.
-                    var back = site == null ? null : SaveSignIn(site, ask.SignIn.Value);
+                    // The download needs it from its first request on; an add that was refused or cancelled leaves what was saved before unless superseded.
+                    (string rev, Action back) = site == null ? (null, null) : SaveSignIn(site, ask.SignIn.Value);
                     bool keep = false;
                     try
                     {
-                        if (site != null) await DownloadSignIns.Ending;
+                        using var checkCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel, stop);
+                        var checkedAccount = site == null ? null : await DownloadSignIns.CheckAfterSaveAsync(site, rev, client, checkCancel.Token);
+                        checkCancel.Token.ThrowIfCancellationRequested();
+                        string signTrouble = DownloadSignIns.TroubleOf(checkedAccount);
                         var added = await client.SubmissionAddAsync(o, id, take, ask.Plan, upload, look.Folders, ask.Keep, cancel);
                         keep = added.Refused == null;
+                        if (keep && string.IsNullOrEmpty(added.AccountTrouble) && !string.IsNullOrEmpty(signTrouble))
+                            added = added.WithAccountTrouble(signTrouble);
                         return added;
                     }
                     catch (DownloadUncertainOutcomeException) { keep = true; throw; }
@@ -172,15 +177,10 @@ internal sealed partial class DownloadProgramsCommand
         }
     }
 
-    /// Saves a sign-in; the result puts back what was there before.
-    Action SaveSignIn(string site, (string User, string Password) sign)
+    /// Saves a sign-in; the rollback puts back what was there before only if this revision is still saved.
+    (string Revision, Action Rollback) SaveSignIn(string site, (string User, string Password) sign)
     {
-        try
-        {
-            var back = DownloadSignIns.Former(site, client);
-            DownloadSignIns.Save(site, sign.User, sign.Password, client);
-            return back;
-        }
+        try { return DownloadSignIns.SaveWithRollback(site, sign.User, sign.Password, client); }
         catch (System.ComponentModel.Win32Exception ex) { throw new IOException("Credential Manager refused the sign-in: " + ex.Message); }
     }
 

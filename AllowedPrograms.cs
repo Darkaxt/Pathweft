@@ -122,31 +122,35 @@ internal sealed class AllowedPrograms(string file)
 
     internal void Remove(string id) => Change(list => list.RemoveAll(p => p.Id == id));
 
-    /// Settings and a program's review can write at the same time.
-    void Change(Action<List<AllowedProgram>> change)
+    /// Cross-process mutex keyed by the canonical file path; re-entrant on the same thread, abandoned counts as taken.
+    internal static T WithFileLock<T>(string prefix, string path, string busyMessage, Func<T> body)
     {
-        string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(file).ToLowerInvariant())))[..16];
-        using var one = new Mutex(false, @"Local\Pathweft.AllowedPrograms." + name);
+        string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToLowerInvariant())))[..16];
+        using var one = new Mutex(false, prefix + name);
         bool mine;
         try { mine = one.WaitOne(TimeSpan.FromSeconds(10)); }
         catch (AbandonedMutexException) { mine = true; }
-        if (!mine) throw new IOException("The list of allowed programs is in use.");
-        try
-        {
-            List<AllowedProgram> list;
-            try { list = [.. Read()]; }
-            catch (JsonException)
-            {
-                File.Move(file, Path.ChangeExtension(file, ".damaged.json"), overwrite: true);
-                list = [];
-            }
-            change(list);
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(list, Format), new UTF8Encoding(false));
-            File.Move(file + ".tmp", file, overwrite: true);
-        }
+        if (!mine) throw new IOException(busyMessage);
+        try { return body(); }
         finally { one.ReleaseMutex(); }
     }
+
+    /// Settings and a program's review can write at the same time.
+    void Change(Action<List<AllowedProgram>> change) => WithFileLock(@"Local\Pathweft.AllowedPrograms.", file, "The list of allowed programs is in use.", () =>
+    {
+        List<AllowedProgram> list;
+        try { list = [.. Read()]; }
+        catch (JsonException)
+        {
+            File.Move(file, Path.ChangeExtension(file, ".damaged.json"), overwrite: true);
+            list = [];
+        }
+        change(list);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(list, Format), new UTF8Encoding(false));
+        File.Move(file + ".tmp", file, overwrite: true);
+        return true;
+    });
 
     static string Random(int bytes) => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(bytes));
 }

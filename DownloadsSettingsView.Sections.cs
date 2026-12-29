@@ -460,7 +460,7 @@ internal sealed partial class DownloadsSettingsView
             remove.SetResourceReference(StyleProperty, "Tab");
             remove.Click += (_, _) =>
             {
-                try { DownloadSignIns.Remove(host, Client); megaAnswer = null; RebuildSitesList(); _ = RefreshStateAsync(); }
+                try { DownloadSignIns.Remove(host, Client); megaAnswer = null; megaAnswerRevision = null; RebuildSitesList(); _ = RefreshStateAsync(); }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { problem = "Site sign-in not removed: " + ex.Message; _ = RefreshStateAsync(); }
             };
             DockPanel.SetDock(remove, Dock.Right);
@@ -478,7 +478,7 @@ internal sealed partial class DownloadsSettingsView
         {
             DownloadSignIns.Save(result.Value.Host, result.Value.User, result.Value.Password, Client);
             RebuildSitesList();
-            if (result.Value.Host == DownloadSignIns.Mega && Client.Enabled) _ = CheckMegaAsync();
+            if (DownloadSignIns.NormalizeHost(result.Value.Host) == DownloadSignIns.Mega && Client.Enabled) _ = CheckMegaAsync();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or ArgumentException)
         {
