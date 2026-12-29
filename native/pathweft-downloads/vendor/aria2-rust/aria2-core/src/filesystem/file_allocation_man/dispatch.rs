@@ -46,7 +46,7 @@ pub fn shared() -> SharedFileAllocationMan {
 }
 
 #[cfg(test)]
-pub(super) fn test_manager() -> SharedFileAllocationMan {
+pub(crate) fn test_manager() -> SharedFileAllocationMan {
     let manager = Arc::new(RwLock::new(FileAllocationMan::new()));
     tokio::spawn(worker_loop(Arc::clone(&manager)));
     manager

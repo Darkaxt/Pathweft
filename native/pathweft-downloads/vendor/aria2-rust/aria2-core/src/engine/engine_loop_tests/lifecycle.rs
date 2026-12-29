@@ -365,14 +365,15 @@ async fn engine_cleanup_cancels_only_its_running_gids() {
 #[tokio::test]
 async fn pause_and_remove_cancel_active_file_allocation_and_resume_finishes() {
     use crate::filesystem::file_allocation::AllocationStrategy;
-    use crate::filesystem::file_allocation_man::{enqueue_path, shared};
+    use crate::filesystem::file_allocation_man::{enqueue_path, test_manager};
 
     let temp = tempfile::tempdir().expect("temp dir");
     let target_size: u64 = 64 * 1024 * 1024;
 
     // Pause during active preallocation ends it cleanly, and resuming finishes the file.
     let mut ctx = test_ctx(true);
-    ctx.file_alloc_man = shared();
+    // Not the shared one: tests that run beside this one can have the same GID.
+    ctx.file_alloc_man = test_manager();
     let gid = ctx
         .group_man
         .add_group(
@@ -525,7 +526,7 @@ async fn duplicate_info_hash_waits_for_turn_and_both_complete() {
     let ctx = test_ctx(false);
     ctx.group_man.set_max_concurrent(4);
 
-    let mut torrent = b"d4:infod5:filesl\
+    let mut torrent = b"d8:announce0:4:infod5:filesl\
         d6:lengthi4096e4:pathl5:a.binee\
         d6:lengthi4096e4:pathl5:b.binee\
         e4:name4:pair12:piece lengthi8192e6:pieces20:"

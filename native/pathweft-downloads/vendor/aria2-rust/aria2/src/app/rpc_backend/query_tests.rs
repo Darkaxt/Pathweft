@@ -327,7 +327,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
     use aria2_core::session::active_session::ActiveSessionManager;
     use std::collections::HashMap;
 
-    let mut torrent = b"d4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 
@@ -367,7 +367,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
     {
         let g = group.recover();
         let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
-        assert_eq!(st.total_length, "4096");
+        assert_eq!(st.total_length, Some(4096));
         assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
     }
 
@@ -395,7 +395,7 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
         assert_eq!(g.status(), DownloadStatus::Paused);
         assert!(g.waits_for_choice());
         let st = CoreRpcBackend::status_from_group(&g, &gid.to_hex_string());
-        assert_eq!(st.total_length, "4096");
+        assert_eq!(st.total_length, Some(4096));
         assert_eq!(st.pathweft_choose.as_deref(), Some("true"));
     }
 
@@ -427,7 +427,10 @@ async fn pause_metadata_status_restore_unpause_all_and_change_option() {
 
     // (d) restored entry saved with error/timeout status + pause-metadata=true still comes back paused and waiting
     let saved_text = std::fs::read_to_string(&session_path).expect("read session");
-    let errored_text = saved_text.replace(" pause=true", " pause=false");
+    let errored_text = saved_text
+        .replace(" PAUSE=true\n", "")
+        .replace(" STATUS=paused\n", " STATUS=error\n");
+    assert!(!errored_text.contains("PAUSE=true") && errored_text.contains(" STATUS=error\n"));
     std::fs::write(&session_path, errored_text).expect("write modified session");
 
     let restored_again = App::new();
@@ -457,7 +460,7 @@ async fn wait_for_choice_restores_all_four_states_without_starting_any() {
     use aria2_core::request::request_group::{DownloadOptions, DownloadStatus, GroupId};
     use aria2_core::session::active_session::ActiveSessionManager;
 
-    let mut torrent = b"d4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
+    let mut torrent = b"d8:announce0:4:infod6:lengthi4096e4:name8:test.bin12:piece lengthi4096e6:pieces20:".to_vec();
     torrent.extend_from_slice(&[0u8; 20]);
     torrent.extend_from_slice(b"ee");
 

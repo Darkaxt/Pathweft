@@ -84,6 +84,36 @@ async fn an_old_session_with_the_text_inside_is_changed_over_at_the_next_save() 
     }
 }
 
+/// For a look at the peak memory of the process: 36 downloads that each have the same description of 12 MB as text.
+#[tokio::test]
+#[ignore = "writes 610 MB; run it alone and read the peak memory"]
+async fn an_old_session_of_610_mb_is_read_and_changed_over() {
+    use std::io::Write;
+
+    let dir = TempDir::new().unwrap();
+    let session = dir.path().join("session.txt");
+    {
+        // In pieces, so that writing it does not count.
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&session).unwrap());
+        for gid in 1..=36 {
+            write!(file, "bt://{gid:016x}\n GID={gid:016x}\n {BT_METADATA_DATA_KEY}=").unwrap();
+            for _ in 0..1_060_000 {
+                file.write_all(b"AAECAwQFBgcICQoL").unwrap();
+            }
+            file.write_all(b"\n").unwrap();
+        }
+        file.flush().unwrap();
+    }
+    let old = std::fs::metadata(&session).unwrap().len();
+    assert!(old > 610_000_000, "{old}");
+    let app = app_with(&session).await;
+    assert_eq!(app.restore_session().await.unwrap(), 36);
+    assert!(Arc::ptr_eq(&description(&app, 1).unwrap().bytes(), &description(&app, 36).unwrap().bytes()));
+    assert_eq!(app.save_session_on_shutdown().await.unwrap(), Some(36));
+    let new = std::fs::metadata(&session).unwrap().len();
+    assert!(new < 100_000, "{new}");
+}
+
 #[tokio::test]
 async fn a_missing_and_a_damaged_description_harm_no_download_and_can_come_back() {
     let dir = TempDir::new().unwrap();
