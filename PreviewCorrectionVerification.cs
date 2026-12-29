@@ -32,17 +32,24 @@ public partial class MainWindow
         async Task Settle() => await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         string folder=Path.Combine(root,"folder-tree");Directory.CreateDirectory(Path.Combine(folder,"Nested","Deep"));Directory.CreateDirectory(Path.Combine(folder,"Empty"));
         File.WriteAllText(Path.Combine(folder,"Nested","Deep","leaf.txt"),"leaf");File.WriteAllText(Path.Combine(folder,".hidden"),"hidden");
-        await Show(folder,true);var folderTree=(TreeView)body.Content;
-        check(folderTree.Items.OfType<TreeViewItem>().Count()==2,"Native folder preview uses concise folder-first tree rows and hides dotfiles");
-        var branch=folderTree.Items.OfType<TreeViewItem>().Single(r=>((ArchiveTree.Node)r.Tag).Name=="Nested");
-        check(branch.Items[0] is string,"Native tree does not enumerate grandchildren before expansion");
-        ((IExpandCollapseProvider)new TreeViewItemAutomationPeer(branch).GetPattern(PatternInterface.ExpandCollapse)).Expand();await ((ArchiveTree.Node)branch.Tag).Expansion;
-        var deep=branch.Items.OfType<TreeViewItem>().Single();deep.IsExpanded=true;await ((ArchiveTree.Node)deep.Tag).Expansion;
-        check(deep.Items.OfType<TreeViewItem>().Single().ToolTip.ToString()==Path.Combine(folder,"Nested","Deep","leaf.txt"),"Accessible native branch expansion asynchronously resolves real nested files");
-        var emptyBranch=folderTree.Items.OfType<TreeViewItem>().Single(r=>((ArchiveTree.Node)r.Tag).Name=="Empty");emptyBranch.IsExpanded=true;await ((ArchiveTree.Node)emptyBranch.Tag).Expansion;
-        check(emptyBranch.Items.OfType<TextBlock>().Single().Text=="Empty folder","Empty native folders have an explicit empty state");
+        await Show(folder,true);var folderTree=(TreeView)body.Content;await Settle();
+        TreeViewItem ContainerOf(ItemsControl parent, ArchiveTree.Row item) => (TreeViewItem)parent.ItemContainerGenerator.ContainerFromItem(item);
+        check(folderTree.ItemsSource!=null&&folderTree.Resources[new DataTemplateKey(typeof(ArchiveTree.Row))] is HierarchicalDataTemplate,"P5: archive/folder tree binds data items with a HierarchicalDataTemplate");
+        check(folderTree.Items.OfType<ArchiveTree.Row>().Count()==2,"Native folder preview uses concise folder-first tree rows and hides dotfiles");
+        var branchData=folderTree.Items.OfType<ArchiveTree.Row>().Single(r=>r.Name=="Nested");
+        var branch=ContainerOf(folderTree,branchData);
+        check(branchData.Children[0] is string,"Native tree does not enumerate grandchildren before expansion");
+        ((IExpandCollapseProvider)new TreeViewItemAutomationPeer(branch).GetPattern(PatternInterface.ExpandCollapse)).Expand();await branchData.Node.Expansion;await Settle();
+        var deepData=branchData.Children.OfType<ArchiveTree.Row>().Single();
+        var deep=ContainerOf(branch,deepData);deep.IsExpanded=true;await deepData.Node.Expansion;await Settle();
+        var leafData=deepData.Children.OfType<ArchiveTree.Row>().Single();
+        var leafRow=ContainerOf(deep,leafData);
+        check(leafRow.ToolTip.ToString()==Path.Combine(folder,"Nested","Deep","leaf.txt"),"Accessible native branch expansion asynchronously resolves real nested files");
+        var emptyData=folderTree.Items.OfType<ArchiveTree.Row>().Single(r=>r.Name=="Empty");
+        var emptyBranch=ContainerOf(folderTree,emptyData);emptyBranch.IsExpanded=true;await emptyData.Node.Expansion;await Settle();
+        check(emptyData.Children.OfType<TextBlock>().Single().Text=="Empty folder","Empty native folders have an explicit empty state");
         // PREVIEW-52: Windows' menu for a row (with Pathweft's own commands), the folder's background menu, Enter opens a file
-        var leafRow=deep.Items.OfType<TreeViewItem>().Single();string leafPath=Path.Combine(folder,"Nested","Deep","leaf.txt");
+        string leafPath=Path.Combine(folder,"Nested","Deep","leaf.txt");
         var menus=new List<(string[] Items,string[] Own,int Verbs)>();var opened=new List<System.Diagnostics.ProcessStartInfo>();
         ShellMenu.InspectForVerification=(items,verbs,own)=>menus.Add((items.ToArray(),own.ToArray(),verbs.Count));ArchiveTree.OpenForVerification=opened.Add;
         try
@@ -64,11 +71,11 @@ public partial class MainWindow
         string many=Path.Combine(root,"many-items");Directory.CreateDirectory(Path.Combine(many,"zz-folder"));
         for(int i=0;i<3000;i++)File.WriteAllText(Path.Combine(many,$"item{i:D4}.txt"),"");
         var manyClock=System.Diagnostics.Stopwatch.StartNew();await Show(many,true);manyClock.Stop();
-        var manyTree=(TreeView)body.Content;var manyRows=manyTree.Items.OfType<TreeViewItem>().ToArray();var moreChip=manyTree.Items.OfType<Border>().SingleOrDefault();
+        var manyTree=(TreeView)body.Content;var manyRows=manyTree.Items.OfType<ArchiveTree.Row>().ToArray();var moreChip=manyTree.Items.OfType<Border>().SingleOrDefault();
         string moreText=(moreChip?.Child as TextBlock)?.Text;
-        check(manyRows.Length==ArchiveTree.RowLimit&&((ArchiveTree.Node)manyRows[0].Tag).Name=="zz-folder"&&moreText==$"+{3001-ArchiveTree.RowLimit:N0} more"&&manyTree.Items[^1]==moreChip&&manyClock.ElapsedMilliseconds<5000,
+        check(manyRows.Length==ArchiveTree.RowLimit&&manyRows[0].Name=="zz-folder"&&moreText==$"+{3001-ArchiveTree.RowLimit:N0} more"&&manyTree.Items[^1]==moreChip&&manyClock.ElapsedMilliseconds<5000,
             $"PREVIEW-58: a folder of 3,001 items previews {ArchiveTree.RowLimit} rows, folders first, then a +N more chip ({manyRows.Length} rows; {moreText}; {manyClock.ElapsedMilliseconds} ms)");
-        PaneView.ShowHidden=true;await Show(folder,true);check(((TreeView)body.Content).Items.OfType<TreeViewItem>().Count()==3,"Native folder tree honors enabled hidden-file visibility");PaneView.ShowHidden=false;
+        PaneView.ShowHidden=true;await Show(folder,true);check(((TreeView)body.Content).Items.OfType<ArchiveTree.Row>().Count()==3,"Native folder tree honors enabled hidden-file visibility");PaneView.ShowHidden=false;
         Settings.Preview=true;await S1Verification.Navigate(Left,root);SetActive(Left);
         Left.List.SelectedItem=Left.Items.Single(e=>e.Path==folder);PreviewFollow();await sidePreview.Completion;await Settle();
         double previewWidth=Settings.PreviewWidth;
@@ -84,7 +91,10 @@ public partial class MainWindow
         check(PreviewPane.Visibility==Visibility.Collapsed,"Selection does not re-enable a deliberately disabled preview");
         Settings.Preview=true;ApplyPreview();await sidePreview.Completion;
         ToggleHidden();await sidePreview.Completion;await Settle();
-        check(((TreeView)PreviewBody.Content).Items.OfType<TreeViewItem>().Any(r=>((ArchiveTree.Node)r.Tag).Name==".hidden"),"Actual Ctrl+H visibility action refreshes the selected native folder preview");
+        check(((TreeView)PreviewBody.Content).Items.OfType<ArchiveTree.Row>().Any(r=>r.Name==".hidden"),"Actual Ctrl+H visibility action refreshes the selected native folder preview");
+        var headerStyle=(Style)FindResource("CompactCommand");
+        var headerButtons=new[]{PreviewCloseButton,PreviewWindowButton,PreviewPipButton,PreviewPinButton,PreviewMarkButton,PreviewMarkNextButton,PreviewMarkPrevButton};
+        check(headerButtons.All(b=>ReferenceEquals(b.Style,headerStyle))&&headerButtons.Where(b=>b!=PreviewPipButton).All(b=>Math.Abs(b.FontSize-10)<0.01),"P18: preview header buttons share CompactCommand style and glyph size 10");
         ToggleHidden();await sidePreview.Completion;
         string executable=Path.Combine(AppContext.BaseDirectory,"Pathweft.exe");
         string executableHash=HashFile(executable);await Show(executable);
@@ -125,7 +135,7 @@ public partial class MainWindow
         previousPage.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await PreviewSession.DrainAsync();
         check(nextPage.IsEnabled&&!previousPage.IsEnabled,"PDF previous-page icon returns to the first page");
         await LayoutPreview(pdf,"pdf");
-        TreeViewItem[] Rows(ItemsControl tree) => tree.Items.OfType<TreeViewItem>().ToArray();
+        ArchiveTree.Row[] Rows(ItemsControl tree) => tree.Items.OfType<ArchiveTree.Row>().ToArray();
         var zip = Path.Combine(root,"tree.zip");
         using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
         {
@@ -133,17 +143,18 @@ public partial class MainWindow
             archive.CreateEntry("Top/Other.bin").Open().Dispose(); archive.CreateEntry("root.txt").Open().Dispose();
             for(int i=0;i<1200;i++) archive.CreateEntry($"Wide/item-{i:0000}.txt");
         }
-        await Show(zip);
+        await Show(zip);await Settle();
         var tree = body.Content as TreeView;
         check(tree!=null && Rows(tree).Length==4, "Archive is a tree with implicit directories and root files, not a flat text listing");
-        var top=Rows(tree).Single(r=>((ArchiveTree.Node)r.Tag).Name=="Top");
-        check(top.Items[0] is string, "Collapsed branches defer child WPF rows");
-        ((IExpandCollapseProvider)new TreeViewItemAutomationPeer(top).GetPattern(PatternInterface.ExpandCollapse)).Expand();
-        check(Rows(top).Length==2 && ((ArchiveTree.Node)Rows(top)[0].Tag).Directory, "Accessible expansion lists folders before files using concise names");
-        var nested=Rows(top)[0]; nested.IsExpanded=true;
-        check(Rows(nested).Single().ToolTip.ToString()=="Top/Nested/readme.txt" && Rows(tree).Single(r=>((ArchiveTree.Node)r.Tag).Name=="Empty").Items.Count==0, "Nested paths and explicit empty directories survive metadata-only tree construction");
-        var wide=Rows(tree).Single(r=>((ArchiveTree.Node)r.Tag).Name=="Wide"); wide.IsExpanded=true;
-        check(Rows(wide).Length==ArchiveTree.RowLimit && (wide.Items[^1] as Border)?.Child is TextBlock{Text:var wideMore} && wideMore==$"+{1200-ArchiveTree.RowLimit:N0} more" && VirtualizingPanel.GetIsVirtualizing(tree), "PREVIEW-58: a large archive branch lists its first rows and a +N more chip, with tree virtualization");
+        var topData=Rows(tree).Single(r=>r.Name=="Top");
+        var top=ContainerOf(tree,topData);
+        check(topData.Children[0] is string, "Collapsed branches defer child WPF rows");
+        ((IExpandCollapseProvider)new TreeViewItemAutomationPeer(top).GetPattern(PatternInterface.ExpandCollapse)).Expand();await Settle();
+        check(topData.Children.OfType<ArchiveTree.Row>().Count()==2 && topData.Children.OfType<ArchiveTree.Row>().First().Node.Directory, "Accessible expansion lists folders before files using concise names");
+        var nestedData=topData.Children.OfType<ArchiveTree.Row>().First(); var nested=ContainerOf(top,nestedData); nested.IsExpanded=true;await Settle();
+        check(nestedData.Children.OfType<ArchiveTree.Row>().Single().Path=="Top/Nested/readme.txt" && Rows(tree).Single(r=>r.Name=="Empty").Children.Count==0, "Nested paths and explicit empty directories survive metadata-only tree construction");
+        var wideData=Rows(tree).Single(r=>r.Name=="Wide"); var wide=ContainerOf(tree,wideData); wide.IsExpanded=true;await Settle();
+        check(wideData.Children.OfType<ArchiveTree.Row>().Count()==ArchiveTree.RowLimit && (wideData.Children[^1] as Border)?.Child is TextBlock{Text:var wideMore} && wideMore==$"+{1200-ArchiveTree.RowLimit:N0} more" && VirtualizingPanel.GetIsVirtualizing(tree), "PREVIEW-58: a large archive branch lists its first rows and a +N more chip, with tree virtualization");
         check(!Directory.Exists(Path.Combine(root,"Top"))&&!Directory.Exists(Path.Combine(root,"Wide")), "Tree inspection does not extract entries");
         await Show(Path.Combine(zip,"Top"),true);
         check(Rows((TreeView)body.Content).Length==2,"Archive-subfolder preview uses the same relative tree");

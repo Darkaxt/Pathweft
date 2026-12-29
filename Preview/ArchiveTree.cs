@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -5,6 +6,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -93,6 +95,20 @@ internal static class ArchiveTree
     // thread froze the window for minutes on a folder of 30,000 files; a preview is a glance, the folder shows them all.
     internal const int RowLimit = 500;
 
+    internal sealed class Row(Node node, ObservableCollection<object> parent)
+    {
+        ImageSource icon;
+        internal Node Node { get; } = node;
+        internal ObservableCollection<object> ParentCollection { get; } = parent;
+        public string Name => Node.Name;
+        public string Path => Node.Path;
+        public string SizeText => Node.Directory ? "" : MainWindow.Fmt(Node.Size);
+        public Visibility SizeVisibility => Node.Directory ? Visibility.Collapsed : Visibility.Visible;
+        // Use Windows' type icon by filename on demand; never opens or extracts an entry.
+        public ImageSource Icon => icon ??= Thumbnails.TypeIcon(Node.Name, Node.Directory);
+        public ObservableCollection<object> Children { get; } = new();
+    }
+
     internal static TreeView View(Node root, ContextObject context)
     {
         var tree = new TreeView { Background = Brushes.Transparent, BorderThickness = new(0), Padding = new(6) };
@@ -107,62 +123,76 @@ internal static class ArchiveTree
         ScrollViewer.SetHorizontalScrollBarVisibility(tree, ScrollBarVisibility.Auto);
         bool hidden=PaneView.ShowHidden;
         AutomationProperties.SetName(tree, root.PhysicalPath==null?"Archive contents":"Folder contents");
-        TreeViewItem Row(Node item)
-        {
-            var header = new StackPanel { Orientation = Orientation.Horizontal };
-            // Use Windows' type icon by filename; this never opens/extracts an entry.
-            header.Children.Add(new Image { Source = Thumbnails.TypeIcon(item.Name, item.Directory), Width = 16, Height = 16, Margin = new(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
-            header.Children.Add(new TextBlock { Text = item.Name, VerticalAlignment = VerticalAlignment.Center });
-            if (!item.Directory)
-            {
-                var size = new TextBlock { Text = MainWindow.Fmt(item.Size), Margin = new(12, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-                size.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA"); header.Children.Add(size);
-            }
-            var row = new TreeViewItem { Header = header, Tag = item, Padding = new(2, 3, 4, 3), ToolTip = item.Path };
-            row.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
-            AutomationProperties.SetName(row, item.Name);
-            if (item.Children.Count > 0 || item.Directory&&item.PhysicalPath!=null)
-            {
-                row.Items.Add("…");
-                row.Expanded += (_, e) =>
-                {
-                    e.Handled = true;
-                    if (!context.IsCurrent || row.Items.Count != 1 || row.Items[0] is not string) return;
-                    if(item.PhysicalPath==null){row.Items.Clear();Fill(row,item);}
-                    else{item.Expansion=Expand();context.Track(item.Expansion);}
-                };
-                async Task Expand()
-                {
-                    row.Items.Clear();row.Items.Add(BuiltinViewer.Message("Loading…"));
-                    try
-                    {
-                        var loaded=await PreviewThread.Run(()=>ReadDirectory(item.PhysicalPath,context.Token,hidden),context.Token);
-                        if(!context.IsCurrent)return;
-                        row.Items.Clear();Fill(row,loaded);
-                        if(row.Items.Count==0)row.Items.Add(BuiltinViewer.Message("Empty folder"));
-                    }
-                    catch(OperationCanceledException) when(!context.IsCurrent){}
-                    catch(Exception error) when(error is IOException or UnauthorizedAccessException)
-                    {if(context.IsCurrent){row.Items.Clear();row.Items.Add(BuiltinViewer.Message("Cannot read this folder: "+error.Message));}}
-                }
-            }
-            return row;
-        }
-        void Fill(ItemsControl parent, Node node)
+        var header = new FrameworkElementFactory(typeof(StackPanel));
+        header.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var icon = new FrameworkElementFactory(typeof(Image));
+        icon.SetBinding(Image.SourceProperty, new Binding(nameof(Row.Icon)));
+        icon.SetValue(FrameworkElement.WidthProperty, 16.0);
+        icon.SetValue(FrameworkElement.HeightProperty, 16.0);
+        icon.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 7, 0));
+        icon.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        header.AppendChild(icon);
+        var name = new FrameworkElementFactory(typeof(TextBlock));
+        name.SetBinding(TextBlock.TextProperty, new Binding(nameof(Row.Name)));
+        name.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        header.AppendChild(name);
+        var size = new FrameworkElementFactory(typeof(TextBlock));
+        size.SetBinding(TextBlock.TextProperty, new Binding(nameof(Row.SizeText)));
+        size.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(Row.SizeVisibility)));
+        size.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 4, 0));
+        size.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        size.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+        header.AppendChild(size);
+        tree.Resources[new DataTemplateKey(typeof(Row))] = new HierarchicalDataTemplate(typeof(Row)) { ItemsSource = new Binding(nameof(Row.Children)), VisualTree = header };
+        var containerStyle = new Style(typeof(TreeViewItem));
+        containerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(2, 3, 4, 3)));
+        containerStyle.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("Palette.E8EEF6")));
+        containerStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new Binding(nameof(Row.Path)) { FallbackValue = null }));
+        containerStyle.Setters.Add(new Setter(AutomationProperties.NameProperty, new Binding(nameof(Row.Name)) { FallbackValue = "" }));
+        tree.ItemContainerStyle = containerStyle;
+        void Fill(ObservableCollection<object> target, Node node)
         {
             var shown = node.Children.Values.Where(n=>FileVisibility.Visible(n.Name,n.Attributes,hidden)).OrderByDescending(n => n.Directory).ThenBy(n => n.Name, ExplorerOrder.Instance).ToList();
             foreach (var child in shown.Take(RowLimit))
-                parent.Items.Add(Row(child));
+            {
+                var row = new Row(child, target);
+                if (child.Children.Count > 0 || child.Directory && child.PhysicalPath != null) row.Children.Add("…");
+                target.Add(row);
+            }
             if (shown.Count > RowLimit)
             {
                 var more = PerformanceDetailBar.Chip($"+{shown.Count - RowLimit:N0} more", "Muted");
                 more.HorizontalAlignment = HorizontalAlignment.Left; more.Margin = new(24, 4, 0, 4);
                 more.ToolTip = $"The preview lists the first {RowLimit:N0} of {shown.Count:N0} items. Open the folder to see all of them.";
-                parent.Items.Add(more);
+                target.Add(more);
             }
         }
-        Fill(tree, root);
-        if (tree.Items.Count == 0) tree.Items.Add(new TextBlock { Text = root.PhysicalPath==null?"Empty archive folder":"Empty folder", Margin = new(8) });
+        async Task Expand(Row row)
+        {
+            row.Children.Clear(); row.Children.Add(BuiltinViewer.Message("Loading…"));
+            try
+            {
+                var loaded = await PreviewThread.Run(() => ReadDirectory(row.Node.PhysicalPath, context.Token, hidden), context.Token);
+                if (!context.IsCurrent) return;
+                row.Children.Clear(); Fill(row.Children, loaded);
+                if (row.Children.Count == 0) row.Children.Add(BuiltinViewer.Message("Empty folder"));
+            }
+            catch (OperationCanceledException) when (!context.IsCurrent) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { if (context.IsCurrent) { row.Children.Clear(); row.Children.Add(BuiltinViewer.Message("Cannot read this folder: " + error.Message)); } }
+        }
+        tree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is not TreeViewItem { DataContext: Row row }) return;
+            e.Handled = true;
+            if (!context.IsCurrent || row.Children.Count != 1 || row.Children[0] is not string) return;
+            if (row.Node.PhysicalPath == null) { row.Children.Clear(); Fill(row.Children, row.Node); }
+            else { row.Node.Expansion = Expand(row); context.Track(row.Node.Expansion); }
+        }));
+        var items = new ObservableCollection<object>();
+        Fill(items, root);
+        if (items.Count == 0) items.Add(new TextBlock { Text = root.PhysicalPath==null?"Empty archive folder":"Empty folder", Margin = new(8) });
+        tree.ItemsSource = items;
         if (root.PhysicalPath != null) FileActions(tree, root.PhysicalPath);
         return tree;
     }
@@ -195,27 +225,27 @@ internal static class ArchiveTree
             for (var d = source as DependencyObject; d != null && d != tree; d = Up(d)) if (d is TreeViewItem row) return row;
             return null;
         }
-        static string PathOf(TreeViewItem row) => row?.Tag is Node node ? node.Path : null;
+        static Row DataOf(TreeViewItem row) => row?.DataContext as Row;
         // after a menu command or a drag the file may be gone (deleted, moved); its row goes with it
-        static async void Prune(TreeViewItem row, string path)
+        static async void Prune(Row data, string path)
         {
-            if (await BrowsedPath.Soon(() => !File.Exists(path) && !System.IO.Directory.Exists(path))) (row.Parent as ItemsControl)?.Items.Remove(row);
+            if (await BrowsedPath.Soon(() => !File.Exists(path) && !System.IO.Directory.Exists(path))) data?.ParentCollection?.Remove(data);
         }
-        async void Menu(TreeViewItem row, (int X, int Y)? at)
+        async void Menu(Row data, (int X, int Y)? at)
         {
             var owner = Window.GetWindow(tree) ?? Application.Current.MainWindow;
             if (owner == null) return;
-            if (PathOf(row) is { } path)
+            if (data?.Node.Path is { } path)
             {
                 await ShellMenu.ShowAsync(owner, System.IO.Path.GetDirectoryName(path.TrimEnd('\\')), new[] { path }, rename: false,
                     top: new (string, Action)[] { ("&Show in folder", () => (Application.Current.MainWindow as MainWindow)?.RevealItem(path)), ("Copy &path", () => Clipboard.SetText(path)) }, at: at);
-                Prune(row, path);
+                Prune(data, path);
             }
             else _ = ShellMenu.ShowAsync(owner, folder, Array.Empty<string>(), rename: false, at: at);
         }
-        async void Open(TreeViewItem row)
+        async void Open(Node node)
         {
-            if (row?.Tag is not Node { Directory: false } node) return;
+            if (node is not { Directory: false }) return;
             var start = new ProcessStartInfo(node.Path) { UseShellExecute = true, WorkingDirectory = System.IO.Path.GetDirectoryName(node.Path) ?? "" };
 #if DEBUG
             if (OpenForVerification != null) { OpenForVerification(start); return; }
@@ -228,27 +258,30 @@ internal static class ArchiveTree
         {
             var row = RowAt(e.OriginalSource);
             if (row != null) row.IsSelected = true;
-            Menu(row, null); e.Handled = true;
+            Menu(DataOf(row), null); e.Handled = true;
         };
         tree.MouseDoubleClick += (_, e) =>
         {
-            if (e.ChangedButton == MouseButton.Left && RowAt(e.OriginalSource) is { Tag: Node { Directory: false } } row) { Open(row); e.Handled = true; }
+            if (e.ChangedButton == MouseButton.Left && DataOf(RowAt(e.OriginalSource)) is { Node: { Directory: false } node }) { Open(node); e.Handled = true; }
         };
         tree.PreviewKeyDown += (_, e) =>
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            var row = tree.SelectedItem as TreeViewItem;
+            var selected = tree.SelectedItem as Row;
+            var row = RowAt(e.OriginalSource) ?? RowAt(Keyboard.FocusedElement);
+            if (row != null && !ReferenceEquals(row.DataContext, selected)) row = null;
             if (MenuKey(key, Keyboard.Modifiers))
             {
                 var point = (row ?? (FrameworkElement)tree).PointToScreen(new Point(32, 22));
-                Menu(row, ((int)point.X, (int)point.Y)); e.Handled = true;
+                Menu(selected, ((int)point.X, (int)point.Y)); e.Handled = true;
             }
-            else if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && row?.Tag is Node node)
+            else if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && selected != null)
             {
-                if (node.Directory) row.IsExpanded = !row.IsExpanded; else Open(row);
+                if (selected.Node.Directory) { if (row != null) row.IsExpanded = !row.IsExpanded; }
+                else Open(selected.Node);
                 e.Handled = true;
             }
-            else if (key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && PathOf(row) is { } path)
+            else if (key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && selected?.Node.Path is { } path)
             {
                 Clipboard.SetFileDropList(new StringCollection { path }); e.Handled = true;
             }
@@ -262,9 +295,9 @@ internal static class ArchiveTree
             var now = e.GetPosition(tree);
             if (Math.Abs(now.X - pressedAt.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(now.Y - pressedAt.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             var row = pressed; pressed = null;
-            if (PathOf(row) is not { } path) return;
+            if (DataOf(row) is not { Node.Path: { } path } data) return;
             DragDrop.DoDragDrop(row, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
-            Prune(row, path);
+            Prune(data, path);
         };
     }
 }
