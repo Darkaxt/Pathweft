@@ -24,18 +24,22 @@ pub(super) async fn verify_piece_hash_async(
                         crate::engine::bittorrent::piece::PieceVerification::V2 {
                             piece_length,
                             hashes,
-                        } => hashes
-                            .first()
-                            .zip(aria2_protocol::bittorrent::torrent::merkle::piece_root(
+                            single_piece_files,
+                        } => hashes.first().and_then(Option::as_ref).is_some_and(|expected| {
+                            let is_single = single_piece_files.first().copied().unwrap_or(false);
+                            crate::engine::bittorrent::piece::manager::verify_v2_piece_bytes(
                                 &data,
-                                piece_length as usize,
-                            ))
-                            .is_some_and(|(expected, actual)| expected.as_ref() == Some(&actual)),
+                                piece_length,
+                                is_single,
+                                expected,
+                            )
+                        }),
                         crate::engine::bittorrent::piece::PieceVerification::Hybrid {
                             piece_length,
                             sha1,
                             v2_hashes,
                             v2_content_lengths,
+                            v2_single_piece_files,
                         } => {
                             let sha1_ok = sha1
                                 .first()
@@ -46,13 +50,18 @@ pub(super) async fn verify_piece_hash_async(
                                     .copied()
                                     .filter(|length| *length != 0)
                                     .and_then(|length| data.get(..length as usize))
-                                    .and_then(|content| {
-                                        aria2_protocol::bittorrent::torrent::merkle::piece_root(
+                                    .is_some_and(|content| {
+                                        let is_single = v2_single_piece_files
+                                            .first()
+                                            .copied()
+                                            .unwrap_or(false);
+                                        crate::engine::bittorrent::piece::manager::verify_v2_piece_bytes(
                                             content,
-                                            piece_length as usize,
+                                            piece_length,
+                                            is_single,
+                                            expected,
                                         )
-                                    })
-                                    .is_some_and(|actual| expected == &actual),
+                                    }),
                                 None => true,
                             };
                             sha1_ok && v2_ok

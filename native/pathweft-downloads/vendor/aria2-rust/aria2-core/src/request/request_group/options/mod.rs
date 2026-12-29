@@ -290,6 +290,10 @@ pub struct DownloadOptions {
     pub pathweft_file_pause: Option<String>,
     /// Pathweft TORR-06: per-file torrent priorities (`N=high|normal|low` lines).
     pub pathweft_file_priority: Option<String>,
+    /// Pathweft TORR-07: directory for per-torrent part files (`<info_hash>.part`).
+    pub pathweft_part_dir: Option<String>,
+    /// Pathweft TORR-07: per-file absolute destination paths (`N=path` lines).
+    pub pathweft_file_places: Option<String>,
     /// Verify TLS certificates for HTTPS and the FTPS extension.
     pub check_certificate: bool,
     /// Custom CA certificate bundle used by HTTPS/FTPS TLS adapters.

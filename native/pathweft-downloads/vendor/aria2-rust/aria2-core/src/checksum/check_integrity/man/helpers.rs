@@ -88,6 +88,27 @@ pub fn multi_file_task(
     )?)))
 }
 
+/// Build a [`MultiFileChunkValidator`] backed by a [`MultiFileLayout`] (reading
+/// unselected/errored file ranges from the part file with disk fallback, and
+/// supporting v2 Merkle piece verification).
+#[cfg(feature = "bittorrent")]
+pub fn multi_file_task_with_layout(
+    layout: crate::engine::bittorrent::torrent::file_layout::MultiFileLayout,
+    expected_hex: Vec<String>,
+    algo: HashType,
+    v2_merkle: bool,
+) -> Result<Option<Box<dyn CheckIntegrityTask>>> {
+    if expected_hex.is_empty() || layout.piece_space_size() == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Box::new(MultiFileChunkValidator::with_layout(
+        layout,
+        expected_hex,
+        algo,
+        v2_merkle,
+    )?)))
+}
+
 /// Truncate an output file when it contains bytes beyond the declared length.
 pub async fn cut_trailing_garbage(path: &Path, expected_length: u64) -> Result<()> {
     let path = path.to_path_buf();

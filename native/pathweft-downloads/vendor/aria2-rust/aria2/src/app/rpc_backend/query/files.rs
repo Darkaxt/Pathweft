@@ -190,6 +190,7 @@ pub(super) fn build_file_infos_with_bitfield(
                     .with_uris(build_uri_entries(file));
                 info.selected = file.is_requested();
                 apply_file_pause_priority(&mut info, index + 1, &paused_files, &file_priorities);
+                info.error = group.bt_file_error(index);
                 info
             })
             .collect();
@@ -294,7 +295,8 @@ pub(super) fn build_files_summary_with_bitfield(
             bt_bitfield,
         );
         let mut selected_count = 0usize;
-        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> = None;
+        let mut first_selected: Option<(usize, &aria2_core::download::file_entry::FileEntry)> =
+            None;
         let include_selected = !group.waits_for_choice();
         let mut selected_buf: Vec<PathweftSelectedFile> = Vec::new();
         for (index, file) in entries.iter().enumerate() {
@@ -319,6 +321,7 @@ pub(super) fn build_files_summary_with_bitfield(
                         priority: file_priorities
                             .get(&one_based)
                             .map(|p| p.as_str().to_string()),
+                        error: group.bt_file_error(index),
                     });
                 }
             }

@@ -8,6 +8,9 @@ pub enum PieceVerification {
     V2 {
         piece_length: u32,
         hashes: Vec<Option<[u8; 32]>>,
+        /// True when the piece is the sole piece of a file (`file.length <= piece_length`),
+        /// whose expected digest is `merkle::file_root(data)` rather than `merkle::piece_root`.
+        single_piece_files: Vec<bool>,
     },
     /// Hybrid torrents must validate the same piece against both BEP 3 and
     /// BEP 52 hashes before it can be written or announced.
@@ -18,7 +21,25 @@ pub enum PieceVerification {
         /// Content lengths indexed by piece; zero means no v2 hash/content.
         /// Valid torrent file lengths are positive and bounded by piece_length.
         v2_content_lengths: Vec<u32>,
+        /// True when the piece is the sole piece of a file (`file.length <= piece_length`).
+        v2_single_piece_files: Vec<bool>,
     },
+}
+
+/// Verify one BEP 52 piece payload: files of at most one piece are compared
+/// against `merkle::file_root`, larger files against `merkle::piece_root`.
+pub fn verify_v2_piece_bytes(
+    data: &[u8],
+    piece_length: u32,
+    is_single_piece_file: bool,
+    expected: &[u8; 32],
+) -> bool {
+    if is_single_piece_file {
+        aria2_protocol::bittorrent::torrent::merkle::file_root(data) == *expected
+    } else {
+        aria2_protocol::bittorrent::torrent::merkle::piece_root(data, piece_length as usize)
+            .is_some_and(|actual| actual == *expected)
+    }
 }
 
 pub struct PieceManager {
@@ -64,6 +85,8 @@ impl PieceManager {
         files: Vec<(u64, Vec<[u8; 32]>)>,
     ) -> Self {
         assert!(piece_length >= aria2_protocol::bittorrent::torrent::merkle::BLOCK_SIZE as u32);
+        let (hashes, _content_lengths, single_piece_files) =
+            Self::build_v2_hashes(piece_length, files);
         Self {
             num_pieces,
             piece_length,
@@ -72,7 +95,8 @@ impl PieceManager {
             total_downloaded: 0,
             verification: PieceVerification::V2 {
                 piece_length,
-                hashes: Self::build_v2_hashes(piece_length, files).0,
+                hashes,
+                single_piece_files,
             },
         }
     }
@@ -98,7 +122,8 @@ impl PieceManager {
     ) -> Self {
         assert_eq!(num_pieces as usize, sha1.len());
         assert!(piece_length >= aria2_protocol::bittorrent::torrent::merkle::BLOCK_SIZE as u32);
-        let (v2_hashes, v2_content_lengths) = Self::build_v2_hashes(piece_length, files);
+        let (v2_hashes, v2_content_lengths, v2_single_piece_files) =
+            Self::build_v2_hashes(piece_length, files);
         Self {
             num_pieces,
             piece_length,
@@ -110,6 +135,7 @@ impl PieceManager {
                 sha1,
                 v2_hashes,
                 v2_content_lengths,
+                v2_single_piece_files,
             },
         }
     }
@@ -117,9 +143,10 @@ impl PieceManager {
     fn build_v2_hashes(
         piece_length: u32,
         files: Vec<(u64, Vec<[u8; 32]>)>,
-    ) -> (Vec<Option<[u8; 32]>>, Vec<u32>) {
+    ) -> (Vec<Option<[u8; 32]>>, Vec<u32>, Vec<bool>) {
         let mut result = Vec::new();
         let mut content_lengths = Vec::new();
+        let mut single_piece_files = Vec::new();
         let mut address = 0u64;
         for (length, hashes) in files {
             if length == 0 {
@@ -128,7 +155,9 @@ impl PieceManager {
             let start_piece = address.div_ceil(piece_length as u64) as usize;
             result.resize(result.len().max(start_piece), None);
             content_lengths.resize(content_lengths.len().max(start_piece), 0);
+            single_piece_files.resize(single_piece_files.len().max(start_piece), false);
             let count = length.div_ceil(piece_length as u64) as usize;
+            let is_single = count == 1;
             result.extend(hashes.into_iter().take(count).map(Some));
             content_lengths.extend((0..count).map(|index| {
                 u32::try_from(
@@ -136,9 +165,10 @@ impl PieceManager {
                 )
                 .expect("v2 piece content length must fit in u32")
             }));
+            single_piece_files.extend(std::iter::repeat_n(is_single, count));
             address = start_piece as u64 * piece_length as u64 + length;
         }
-        (result, content_lengths)
+        (result, content_lengths, single_piece_files)
     }
 
     pub fn piece_size(&self, index: u32) -> u32 {
@@ -179,21 +209,23 @@ impl PieceManager {
             PieceVerification::V2 {
                 piece_length,
                 hashes,
+                single_piece_files,
             } => {
                 let Some(Some(expected)) = hashes.get(index as usize) else {
                     return false;
                 };
-                aria2_protocol::bittorrent::torrent::merkle::piece_root(
-                    data,
-                    *piece_length as usize,
-                )
-                .is_some_and(|actual| actual == *expected)
+                let is_single = single_piece_files
+                    .get(index as usize)
+                    .copied()
+                    .unwrap_or(false);
+                verify_v2_piece_bytes(data, *piece_length, is_single, expected)
             }
             PieceVerification::Hybrid {
                 piece_length,
                 sha1,
                 v2_hashes,
                 v2_content_lengths,
+                v2_single_piece_files,
             } => {
                 let Some(sha1_expected) = sha1.get(index as usize) else {
                     return false;
@@ -212,11 +244,11 @@ impl PieceManager {
                         let Some(content) = data.get(..content_length as usize) else {
                             return false;
                         };
-                        aria2_protocol::bittorrent::torrent::merkle::piece_root(
-                            content,
-                            *piece_length as usize,
-                        )
-                        .is_some_and(|actual| actual == *expected)
+                        let is_single = v2_single_piece_files
+                            .get(index as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        verify_v2_piece_bytes(content, *piece_length, is_single, expected)
                     }
                     None => true,
                 }
@@ -234,18 +266,26 @@ impl PieceManager {
             PieceVerification::V2 {
                 piece_length,
                 hashes,
+                single_piece_files,
             } => hashes
                 .get(index as usize)
                 .and_then(|expected| expected.as_ref())
                 .map(|expected| PieceVerification::V2 {
                     piece_length: *piece_length,
                     hashes: vec![Some(*expected)],
+                    single_piece_files: vec![
+                        single_piece_files
+                            .get(index as usize)
+                            .copied()
+                            .unwrap_or(false),
+                    ],
                 }),
             PieceVerification::Hybrid {
                 piece_length,
                 sha1,
                 v2_hashes,
                 v2_content_lengths,
+                v2_single_piece_files,
             } => sha1
                 .get(index as usize)
                 .map(|sha1_hash| PieceVerification::Hybrid {
@@ -254,6 +294,12 @@ impl PieceManager {
                     v2_hashes: vec![v2_hashes.get(index as usize).copied().flatten()],
                     v2_content_lengths: vec![
                         v2_content_lengths.get(index as usize).copied().unwrap_or(0),
+                    ],
+                    v2_single_piece_files: vec![
+                        v2_single_piece_files
+                            .get(index as usize)
+                            .copied()
+                            .unwrap_or(false),
                     ],
                 }),
         }

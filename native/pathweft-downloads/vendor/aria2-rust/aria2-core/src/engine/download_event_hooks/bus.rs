@@ -214,6 +214,14 @@ impl DownloadEventHooks {
         }
     }
 
+    /// Broadcast that a chosen file of a torrent is complete and flushed.
+    pub fn fire_file_complete(&self, gid: impl Into<String>, file_index: usize) {
+        let gid = gid.into();
+        let _ = self
+            .notifications
+            .send(DownloadNotification::FileComplete { gid, file_index });
+    }
+
     /// Register a global hook for the given event.
     ///
     /// Global hooks are used when no per-group hook is configured.

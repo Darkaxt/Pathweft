@@ -298,6 +298,8 @@ impl App {
         set_str!("pathweft-size", h.pathweft_size);
         set_str!("pathweft-file-pause", h.pathweft_file_pause);
         set_str!("pathweft-file-priority", h.pathweft_file_priority);
+        set_str!("pathweft-part-dir", h.pathweft_part_dir);
+        set_str!("pathweft-file-places", h.pathweft_file_places);
         set_bool_true!("no-want-digest-header", h.no_want_digest_header);
         set_str!("http-user", h.http_user);
         set_str!("http-passwd", h.http_passwd);

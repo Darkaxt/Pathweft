@@ -132,6 +132,8 @@ impl Default for DownloadOptions {
             pathweft_size: None,
             pathweft_file_pause: None,
             pathweft_file_priority: None,
+            pathweft_part_dir: None,
+            pathweft_file_places: None,
             check_certificate: true,
             ca_certificate: None,
             certificate: None,

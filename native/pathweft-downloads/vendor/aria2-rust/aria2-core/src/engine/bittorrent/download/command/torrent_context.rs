@@ -347,14 +347,35 @@ pub(super) fn apply_index_out_paths(
     Ok(())
 }
 
+pub(super) fn apply_file_places(
+    context: &mut crate::download::DownloadContext,
+    file_places: Option<&str>,
+) -> Result<()> {
+    let Some(file_places) = file_places else {
+        return Ok(());
+    };
+    if file_places.trim().is_empty() {
+        return Ok(());
+    }
+
+    for (index, abs_path) in crate::config::parse_file_places(file_places)
+        .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?
+    {
+        context
+            .set_file_path_with_index(index, abs_path)
+            .map_err(|error| Aria2Error::Fatal(FatalError::Config(error)))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         apply_file_mapping, apply_file_mappings, file_web_seed_urls, normalized_announce_list,
         normalized_web_seed_list,
     };
-    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::download::file_entry::FileEntry;
+    use crate::download::{BtFileMode, ContextAttributeType, DownloadContext, TorrentAttribute};
     use crate::request::request_group::BtFileMapping;
 
     #[test]
@@ -427,7 +448,10 @@ mod tests {
             requested(&["b.bin", "pack/b.bin"]).unwrap(),
             to(&[(0, "b.bin"), (1, "pack/b.bin")])
         );
-        assert_eq!(requested(&["pack/c.bin"]).unwrap(), to(&[(2, "pack/c.bin")]));
+        assert_eq!(
+            requested(&["pack/c.bin"]).unwrap(),
+            to(&[(2, "pack/c.bin")])
+        );
         assert!(requested(&["pack/d.bin"]).is_err());
     }
 

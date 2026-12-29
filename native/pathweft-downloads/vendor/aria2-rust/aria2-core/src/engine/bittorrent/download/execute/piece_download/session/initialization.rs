@@ -502,7 +502,7 @@ impl<'a> PieceDownloadSession<'a> {
             })
             .unwrap_or_default();
 
-        Ok(Self {
+        let mut session = Self {
             command,
             swarm,
             meta,
@@ -538,7 +538,34 @@ impl<'a> PieceDownloadSession<'a> {
             ),
             last_chosen_files: initial_chosen_files,
             has_custom_file_priorities,
-        })
+            emitted_complete_files: {
+                let mut initially_complete = std::collections::HashSet::new();
+                if let Some(ref layout) = command.multi_file_layout {
+                    let bf = completed_bitfield
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for idx in 0..layout.num_files() {
+                        if let Some(info) = layout.get_file_info(idx)
+                            && info.selected
+                            && (info.length == 0
+                                || layout.file_completed_bytes(idx, &bf) == info.length)
+                        {
+                            initially_complete.insert(idx);
+                        }
+                    }
+                }
+                initially_complete
+            },
+        };
+        if session
+            .command
+            .multi_file_layout
+            .as_ref()
+            .is_some_and(|layout| layout.first_selected_file_error().is_some())
+        {
+            session.refresh_healthy_allowed_pieces()?;
+        }
+        Ok(session)
     }
 }
 

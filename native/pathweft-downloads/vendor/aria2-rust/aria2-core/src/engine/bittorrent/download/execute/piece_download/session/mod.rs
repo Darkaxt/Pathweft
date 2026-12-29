@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -70,6 +70,7 @@ pub(super) struct PieceDownloadSession<'a> {
     pub(super) last_chosen_files: Vec<bool>,
     /// Whether explicit per-file priorities have been installed on `piece_picker`.
     pub(super) has_custom_file_priorities: bool,
+    pub(super) emitted_complete_files: HashSet<usize>,
 }
 
 /// Tells the outer loop whether this piece iteration reached its normal

@@ -110,6 +110,13 @@ pub struct RequestGroup {
     pub progress: Arc<AtomicProgress>,
     /// BT piece bitfield.
     pub bt_bitfield: std::sync::RwLock<Option<Arc<std::sync::RwLock<Vec<u8>>>>>,
+    /// Per-file write errors for BitTorrent multi-file downloads (0-based file index -> error).
+    pub bt_file_errors: Arc<std::sync::RwLock<HashMap<usize, String>>>,
+    /// Shared part file handle owned by this download so another download of
+    /// the same info hash keeps the file alive if one is removed (Point 9).
+    #[cfg(feature = "bittorrent")]
+    pub bt_part_file:
+        std::sync::RwLock<Option<Arc<crate::engine::bittorrent::torrent::part_file::PartFile>>>,
     /// Current active BT peer snapshots for read-only consumers.
     pub(crate) bt_peer_snapshots: Arc<std::sync::RwLock<Vec<BtPeerSnapshot>>>,
 
@@ -340,6 +347,9 @@ impl RequestGroup {
             end_time: std::sync::RwLock::new(None),
             progress: Arc::new(AtomicProgress::new()),
             bt_bitfield: std::sync::RwLock::new(None),
+            bt_file_errors: Arc::new(std::sync::RwLock::new(HashMap::new())),
+            #[cfg(feature = "bittorrent")]
+            bt_part_file: std::sync::RwLock::new(None),
             bt_peer_snapshots: Arc::new(std::sync::RwLock::new(Vec::new())),
             connection_state: Arc::new(ConnectionState::new()),
             server_uses: Arc::default(),
@@ -404,5 +414,61 @@ impl RequestGroup {
 
     pub(crate) fn set_event_scope_id(&mut self, scope_id: u64) {
         self.event_scope_id = scope_id;
+    }
+
+    pub fn bt_file_errors_handle(&self) -> Arc<std::sync::RwLock<HashMap<usize, String>>> {
+        Arc::clone(&self.bt_file_errors)
+    }
+
+    pub fn bt_file_error(&self, file_index: usize) -> Option<String> {
+        self.bt_file_errors
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&file_index)
+            .cloned()
+    }
+
+    pub fn clear_bt_file_errors(&self) {
+        self.bt_file_errors
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    #[cfg(feature = "bittorrent")]
+    pub fn set_bt_part_file(
+        &self,
+        part_file: Option<Arc<crate::engine::bittorrent::torrent::part_file::PartFile>>,
+    ) {
+        *self
+            .bt_part_file
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = part_file;
+    }
+
+    /// Remove this torrent's part file if `pathweft-part-dir` is configured
+    /// and no other download in this process still holds a handle to it.
+    pub fn remove_bt_part_file(&self) {
+        #[cfg(feature = "bittorrent")]
+        let owned = self
+            .bt_part_file
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(part_dir) = self.options().pathweft_part_dir.as_deref()
+            && let Some(info_hash) = self.get_bt_info_hash_hex()
+        {
+            let path = std::path::PathBuf::from(part_dir).join(format!("{info_hash}.part"));
+            #[cfg(feature = "bittorrent")]
+            {
+                let _ = crate::engine::bittorrent::torrent::part_file::PartFile::remove_if_unused(
+                    &path, owned,
+                );
+            }
+            #[cfg(not(feature = "bittorrent"))]
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 }

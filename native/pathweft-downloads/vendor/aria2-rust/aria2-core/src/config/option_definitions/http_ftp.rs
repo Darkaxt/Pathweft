@@ -487,10 +487,29 @@ impl crate::config::OptionRegistry {
             ..Default::default()
         });
         self.register(OptionDef {
+            name: "pathweft-part-dir".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description: "Directory for per-torrent part files holding unselected neighbour bytes"
+                .into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
             name: "pathweft-file-priority".into(),
             opt_type: OptionType::String,
             default_value: OptionValue::None,
             description: "Per-file torrent priorities as N=high|normal|low lines".into(),
+            category: OptionCategory::HttpFtp,
+            ..Default::default()
+        });
+        self.register(OptionDef {
+            name: "pathweft-file-places".into(),
+            opt_type: OptionType::String,
+            default_value: OptionValue::None,
+            description:
+                "Per-file absolute destination paths (lines N=path), overriding index-out and dir"
+                    .into(),
             category: OptionCategory::HttpFtp,
             ..Default::default()
         });

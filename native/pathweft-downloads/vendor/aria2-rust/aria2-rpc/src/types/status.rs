@@ -346,6 +346,8 @@ pub struct PathweftSelectedFile {
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// First selected file entry inside [`PathweftFilesSummary`].
@@ -586,6 +588,8 @@ pub struct FileInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     pub uris: Vec<UriEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Default for FileInfo {
@@ -599,6 +603,7 @@ impl Default for FileInfo {
             paused: None,
             priority: None,
             uris: vec![],
+            error: None,
         }
     }
 }

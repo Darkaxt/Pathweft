@@ -42,7 +42,7 @@ pub(super) async fn stage_received_block(
     let block_index = block.block_index;
     let offset = block.offset;
     if let Some(layout) = layout {
-        let touched_files = if let Some(budget) = write_limits.process_budget.as_ref() {
+        let write_result = if let Some(budget) = write_limits.process_budget.as_ref() {
             crate::engine::bittorrent::piece::downloader::write_piece_block_to_multi_files_with_budget(
                 layout,
                 piece_index,
@@ -50,7 +50,7 @@ pub(super) async fn stage_received_block(
                 &block.data,
                 budget,
             )
-            .await?
+            .await
         } else {
             crate::engine::bittorrent::piece::downloader::write_piece_block_to_multi_files(
                 layout,
@@ -59,9 +59,18 @@ pub(super) async fn stage_received_block(
                 &block.data,
                 write_limits.per_download,
             )
-            .await?
+            .await
         };
-        dirty_multi_file_indices.extend(touched_files);
+        match write_result {
+            Ok(touched_files) => dirty_multi_file_indices.extend(touched_files),
+            Err(Aria2Error::FileIo(_)) if layout.any_selected_file_healthy() => {
+                // Single-file write error isolated while other chosen files are
+                // healthy: do not mark this block staged; the piece committer
+                // will exclude failed-only pieces from the picker.
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
     } else {
         let global_offset = u64::from(piece_index) * u64::from(piece_length) + u64::from(offset);
         writer.write_bytes_at(global_offset, block.data).await?;
