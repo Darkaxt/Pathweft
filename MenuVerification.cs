@@ -121,12 +121,12 @@ public partial class MainWindow
         if(native){
         Click(single,"Copy");await clipboardOperation;
         check(System.Windows.Forms.Clipboard.GetFileDropList().Cast<string>().SequenceEqual(new[]{file}),"Menu Copy publishes the real Windows file-drop clipboard on the isolated station");
-        await Select(Right);Click(Menu(Right),"Paste");await jobs[0].Completion;
-        check(jobs[0].Successful&&File.ReadAllText(Path.Combine(target,Path.GetFileName(file)))==File.ReadAllText(file),"Grouped background Paste copies the actual clipboard file through Ferry");
+        await Select(Right);Click(Menu(Right),"Paste");var copied=jobs[0];await copied.Completion;
+        check(copied.Successful&&File.ReadAllText(Path.Combine(target,Path.GetFileName(file)))==File.ReadAllText(file),"Grouped background Paste copies the actual clipboard file through Ferry");
         await S1Verification.Navigate(Left,source);await Select(Left,"move.txt");Click(Menu(Left),"Cut");await clipboardOperation;
         check(System.Windows.Forms.Clipboard.GetData("Preferred DropEffect") is MemoryStream effect&&(BitConverter.ToInt32(effect.ToArray(),0)&2)!=0,"Menu Cut retains the native move effect");
-        await Select(Right);Click(Menu(Right),"Paste");await jobs[0].Completion;await clipboardOperation;
-        check(jobs[0].Successful&&!File.Exists(move)&&File.Exists(Path.Combine(target,"move.txt")),"Cut/Paste moves the real file and completes clipboard ownership normally");
+        await Select(Right);Click(Menu(Right),"Paste");var moved=jobs[0];await moved.Completion;await clipboardOperation; // held here: a successful job leaves the list
+        check(moved.Successful&&!File.Exists(move)&&File.Exists(Path.Combine(target,"move.txt")),"Cut/Paste moves the real file and completes clipboard ownership normally");
         }
         await S1Verification.Navigate(Left,source);await Select(Left,Path.GetFileName(file));Click(Menu(Left),"Rename");await Layout();
         var editor=Descendants<TextBox>(Left).Single(box=>box.Tag is Entry {Renaming:true});editor.Text="renamed é 子.txt";
