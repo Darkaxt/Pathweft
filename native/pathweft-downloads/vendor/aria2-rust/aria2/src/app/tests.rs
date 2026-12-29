@@ -1980,8 +1980,8 @@ async fn test_session_save_then_restart_restores_metalink_graph() {
         Some(GroupId::new(0x40))
     );
     assert_eq!(
-        metadata.recover().in_memory_data(),
-        Some(torrent_metadata),
+        metadata.recover().in_memory_data().as_deref(),
+        Some(&torrent_metadata),
         "a memory-backed Metalink graph must retain its torrent metadata across session restore"
     );
 

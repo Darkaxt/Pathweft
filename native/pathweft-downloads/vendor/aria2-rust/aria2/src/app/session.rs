@@ -11,11 +11,16 @@ use aria2_core::config::project_initial_options;
 use aria2_core::request::request_group::{BtDependency, BtFileMapping, MetadataInfo, RequestGroup};
 use aria2_core::request::request_group::{DownloadOptions, GroupId};
 use aria2_core::session::active_session::ActiveSessionManager;
+use aria2_core::session::bt_metadata_store::{BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY};
+#[cfg(feature = "bittorrent")]
+use aria2_core::session::bt_metadata_store::{
+    BtMetadata, LoadMetadataOutcome, SavedBtMetadata, load_metadata_from_ref_detailed,
+};
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use aria2_core::session::session_entry::SessionEntry;
 use aria2_core::session::session_serializer::load_from_bytes;
 use aria2_core::util::rwlock_ext::RwLockRecover;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(all(feature = "metalink", feature = "bittorrent"))]
 use std::sync::{Arc, RwLock};
 use tracing::{debug, info, warn};
@@ -29,6 +34,51 @@ fn decode_bt_session_metadata(encoded: &str) -> std::result::Result<Vec<u8>, Str
         .map_err(|error| format!("invalid base64 torrent metadata: {error}"))?;
     serde_json::from_slice(&json)
         .map_err(|error| format!("invalid encoded torrent metadata: {error}"))
+}
+
+#[cfg(feature = "bittorrent")]
+fn resolve_bt_session_metadata(
+    session_path: &Path,
+    options: &std::collections::HashMap<String, String>,
+    gid: u64,
+) -> Option<SavedBtMetadata> {
+    if let Some(sha) = options.get(BT_METADATA_REF_KEY) {
+        return match load_metadata_from_ref_detailed(session_path, sha) {
+            LoadMetadataOutcome::Loaded(meta) => Some(SavedBtMetadata::Here(meta)),
+            LoadMetadataOutcome::Unavailable => Some(SavedBtMetadata::NotRead {
+                sha256: sha.clone(),
+                session_path: session_path.to_path_buf(),
+            }),
+            LoadMetadataOutcome::InvalidRef => None,
+        };
+    }
+    if let Some(encoded) = options.get(BT_METADATA_DATA_KEY) {
+        match decode_bt_session_metadata(encoded) {
+            Ok(data) => return Some(SavedBtMetadata::Here(BtMetadata::from_bytes(data))),
+            Err(error) => warn!(
+                gid = %gid,
+                error = %error,
+                "Ignoring invalid BitTorrent metadata in session entry"
+            ),
+        }
+    }
+    None
+}
+
+/// A build without BitTorrent keeps no description, so its first save would lose those of the session for good.
+#[cfg(not(feature = "bittorrent"))]
+fn refuse_descriptions(
+    entries: &[aria2_core::session::session_entry::SessionEntry],
+) -> std::result::Result<(), String> {
+    let has_one = entries.iter().any(|entry| {
+        [BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY]
+            .iter()
+            .any(|key| entry.options.contains_key(*key))
+    });
+    if has_one {
+        return Err("the session holds torrents, and this build has no BitTorrent".to_string());
+    }
+    Ok(())
 }
 
 impl App {
@@ -78,13 +128,18 @@ impl App {
                 return Ok(0);
             }
         };
+        drop(bytes);
 
         if entries.is_empty() {
             info!("Session file is empty or has no recoverable entries");
             return Ok(0);
         }
 
+        #[cfg(not(feature = "bittorrent"))]
+        refuse_descriptions(&entries)?;
+
         let mut restored_count = 0;
+        let entry_count = entries.len();
 
         // Pathweft DL-20, DL-22: a restored download takes the proxy of this run. Its entry holds the one of its last run, without
         // the password, and the proxy may have been switched on or off since.
@@ -95,7 +150,9 @@ impl App {
             proxy.push((name, value.map(|value| value.to_string()).filter(|value| !value.is_empty())));
         }
 
-        for entry in &entries {
+        // One after the other they go again: in an old session each holds its description as text.
+        for entry in entries {
+            let entry = &entry;
             // Skip completed entries
             if entry.status == "complete" {
                 debug!("Skipping completed entry: GID={:x}", entry.gid);
@@ -133,6 +190,7 @@ impl App {
             if let Some(payload_gid) = standard_graph_payload_gid(entry) {
                 match self
                     .restore_standard_metalink_graph(
+                        &session_path,
                         entry,
                         payload_gid,
                         opts.clone(),
@@ -175,19 +233,19 @@ impl App {
 
                         // Pathweft DL-24: a torrent that is paused lists its files after a restart too.
                         #[cfg(feature = "bittorrent")]
+                        let resolved_bt_meta =
+                            resolve_bt_session_metadata(&session_path, &entry.options, gid.value());
+                        #[cfg(feature = "bittorrent")]
                         if (entry.paused || entry.status == "paused")
                             && !entry.options.contains_key("aria2-rust-file-mappings")
                             && let Some(group) = man.find_group(gid)
-                            && let Some(data) = entry
-                                .options
-                                .get("aria2-rust-bt-metadata-data")
-                                .and_then(|encoded| decode_bt_session_metadata(encoded).ok())
+                            && let Some(SavedBtMetadata::Here(meta)) = &resolved_bt_meta
                         {
                             let options = group.recover().options().clone();
                             if let Err(error) =
                                 aria2_core::engine::bittorrent::download::command::prepare_group_metadata(
                                     group,
-                                    &data,
+                                    meta.as_slice(),
                                     &options,
                                     options.dir.as_deref(),
                                     &[],
@@ -217,16 +275,12 @@ impl App {
                                 );
                             }
                             #[cfg(feature = "bittorrent")]
-                            if let Some(encoded) = entry.options.get("aria2-rust-bt-metadata-data")
-                            {
-                                match decode_bt_session_metadata(encoded) {
-                                    Ok(data) => group.set_bt_metadata_data(data),
-                                    Err(error) => warn!(
-                                        gid = %gid.value(),
-                                        error = %error,
-                                        "Ignoring invalid BitTorrent metadata in session entry"
-                                    ),
+                            match resolved_bt_meta {
+                                Some(SavedBtMetadata::Here(meta)) => {
+                                    group.set_bt_metadata_data(meta);
                                 }
+                                Some(unread) => group.set_saved_bt_metadata(unread),
+                                None => {}
                             }
                             group.update_progress(entry.completed_length);
                             group.set_total_length(entry.total_length);
@@ -246,7 +300,7 @@ impl App {
 
         info!(
             "Session restore complete: {} entries total, {} tasks restored",
-            entries.len(),
+            entry_count,
             restored_count
         );
         Ok(restored_count)
@@ -255,6 +309,7 @@ impl App {
     #[cfg(all(feature = "metalink", feature = "bittorrent"))]
     async fn restore_standard_metalink_graph(
         &self,
+        session_path: &Path,
         entry: &SessionEntry,
         payload_gid: GroupId,
         payload_options: DownloadOptions,
@@ -300,24 +355,14 @@ impl App {
             decode_session_uris(entry.options.get("aria2-rust-fallback-uris")).unwrap_or_default();
         let file_mappings = decode_session_mappings(entry.options.get("aria2-rust-file-mappings"))
             .unwrap_or_default();
-        let metadata_data = entry
-            .options
-            .get("aria2-rust-bt-metadata-data")
-            .and_then(|encoded| match decode_bt_session_metadata(encoded) {
-                Ok(data) => Some(data),
-                Err(error) => {
-                    warn!(
-                        gid = %entry.gid,
-                        error = %error,
-                        "Ignoring invalid BitTorrent metadata in Metalink session entry"
-                    );
-                    None
-                }
-            });
+        let saved_metadata =
+            resolve_bt_session_metadata(session_path, &entry.options, entry.gid);
         let memory_source = entry
             .options
             .get("aria2-rust-metadata-memory")
-            .is_some_and(|value| value == "true");
+            .is_some_and(|value| value == "true")
+            // The session keeps the description itself, so no file of it is needed.
+            || saved_metadata.is_some();
 
         let mut metadata_options = payload_options.clone();
         metadata_options.follow_torrent =
@@ -340,8 +385,13 @@ impl App {
             .set_option_snapshot(option_snapshot.clone());
         if memory_source {
             metadata.recover().mark_in_memory_download();
-            if let Some(data) = metadata_data {
-                metadata.recover().set_in_memory_data(data);
+            match &saved_metadata {
+                Some(SavedBtMetadata::Here(meta)) => {
+                    metadata.recover().set_in_memory_data(meta.bytes());
+                }
+                // It tries the file again before it goes online.
+                Some(unread) => metadata.recover().set_saved_bt_metadata(unread.clone()),
+                None => {}
             }
         }
         metadata.recover().set_belongs_to_gid(payload_gid);
@@ -354,6 +404,10 @@ impl App {
         payload.recover_mut().set_option_snapshot(option_snapshot);
         payload.recover().set_output_name(output_name);
         payload.recover().set_metadata_info(metadata_info.clone());
+        // The payload is what a save writes, and it takes the description in only when the metadata download has ended.
+        if let Some(saved) = saved_metadata {
+            payload.recover().set_saved_bt_metadata(saved);
+        }
         if let Some(bitfield) = entry.bitfield.clone() {
             payload.recover().set_bt_bitfield(Some(bitfield));
         }
@@ -433,16 +487,7 @@ impl App {
         let session_path = PathBuf::from(&save_path);
         let mgr = ActiveSessionManager::new(session_path);
 
-        // Snapshot group handles before the asynchronous file write. The
-        // manager lock must not be held while session serialization performs
-        // filesystem I/O, otherwise RPC mutations can be blocked at shutdown.
-        let groups = self.request_man.list_groups();
-        let stopped_results = self.request_man.get_stopped_results(0, usize::MAX);
-
-        match mgr
-            .save_session_with_results(&groups, &stopped_results)
-            .await
-        {
+        match mgr.save_session_of(&self.request_man).await {
             Ok(n) => {
                 info!("Successfully saved {} entries to {}", n, save_path);
                 Ok(Some(n))
@@ -498,4 +543,35 @@ fn decode_session_uris(value: Option<&String>) -> Option<Vec<String>> {
 fn decode_session_mappings(value: Option<&String>) -> Option<Vec<BtFileMapping>> {
     let bytes = decode_session_bytes(value)?;
     serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(all(test, not(feature = "bittorrent")))]
+mod tests {
+    use super::*;
+    use aria2_core::config::OptionValue;
+
+    #[tokio::test]
+    async fn a_session_with_torrents_is_refused_and_a_plain_one_is_not() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let session = dir.path().join("session.txt");
+        let app = App::new();
+        app.config
+            .write()
+            .await
+            .set_global_option(
+                "input-file",
+                OptionValue::Str(session.to_string_lossy().into_owned()),
+            )
+            .await
+            .unwrap();
+        let plain = "https://example.test/plain.bin\n GID=0000000000000001\n\n";
+        for key in [BT_METADATA_DATA_KEY, BT_METADATA_REF_KEY] {
+            let torrent = format!("bt://0000000000000002\n GID=0000000000000002\n {key}=00\n");
+            std::fs::write(&session, format!("{plain}{torrent}")).unwrap();
+            assert!(app.restore_session().await.is_err(), "{key}");
+            assert!(app.request_man.list_groups().is_empty(), "{key}");
+        }
+        std::fs::write(&session, plain).unwrap();
+        assert_eq!(app.restore_session().await, Ok(1));
+    }
 }

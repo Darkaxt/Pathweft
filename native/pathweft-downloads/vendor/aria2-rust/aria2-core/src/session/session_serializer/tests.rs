@@ -525,7 +525,7 @@ async fn test_gzip_session_file_roundtrip_is_atomic() {
 
     let bytes = tokio::fs::read(&path).await.unwrap();
     assert_eq!(&bytes[..2], &[0x1f, 0x8b]);
-    assert!(!path.with_extension("sess.tmp").exists());
+    assert!(!directory.path().join("aria2.session.gz.sess.tmp").exists());
 
     let restored = load_from_file(&path).await.unwrap();
     assert_eq!(restored.len(), 1);
@@ -546,4 +546,45 @@ async fn test_gzip_session_file_rejects_invalid_payload() {
             .to_string()
             .contains("Failed to decompress session file")
     );
+}
+
+#[test]
+fn a_session_has_one_lock_before_and_after_its_first_save() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("session.txt");
+    let first = super::file_io::session_save_lock(&path);
+    std::fs::write(&path, b"").unwrap();
+    let second = super::file_io::session_save_lock(&path);
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+}
+
+#[tokio::test]
+async fn a_save_that_waited_writes_the_downloads_of_its_own_turn() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("session.txt");
+    let man = std::sync::Arc::new(crate::request::request_group_man::RequestGroupMan::new());
+    man.add_group(
+        vec!["https://example.test/first".to_string()],
+        DownloadOptions::default(),
+    )
+    .unwrap();
+
+    let lock = super::file_io::session_save_lock(&path);
+    let turn = lock.lock().await;
+    let save = tokio::spawn({
+        let (path, man) = (path.clone(), std::sync::Arc::clone(&man));
+        async move { save_manager(&path, &man).await }
+    });
+    for _ in 0..5 {
+        tokio::task::yield_now().await;
+    }
+    man.add_group(
+        vec!["https://example.test/second".to_string()],
+        DownloadOptions::default(),
+    )
+    .unwrap();
+    drop(turn);
+
+    assert_eq!(save.await.unwrap().unwrap(), 2);
+    assert_eq!(load_from_file(&path).await.unwrap().len(), 2);
 }

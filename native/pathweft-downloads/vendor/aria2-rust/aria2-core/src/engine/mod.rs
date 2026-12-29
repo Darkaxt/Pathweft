@@ -20,6 +20,7 @@ pub mod hook_manager;
 pub mod http;
 #[cfg(feature = "metalink")]
 pub mod metalink;
+pub(crate) mod memory_source;
 pub mod mirror_coordinator;
 pub mod post_download_handler;
 mod process_wait;
