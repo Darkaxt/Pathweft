@@ -128,6 +128,11 @@ impl FileAllocationMan {
         self.picked = None;
     }
 
+    pub(crate) fn has_gid(&self, gid: u64) -> bool {
+        self.picked.as_ref().is_some_and(|meta| meta.gid == gid)
+            || self.queue.iter().any(|entry| entry.gid == gid)
+    }
+
     #[cfg(test)]
     pub(crate) fn is_picked(&self) -> bool {
         self.picked.is_some()

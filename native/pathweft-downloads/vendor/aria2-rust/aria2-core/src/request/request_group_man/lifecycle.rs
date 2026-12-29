@@ -344,8 +344,11 @@ impl RequestGroupMan {
         let mut visited = HashSet::with_capacity(gids.len());
         for gid in gids {
             for group_lock in self.metalink_graph_groups(gid) {
-                let related_gid = group_lock.recover().gid();
-                if visited.insert(related_gid) {
+                let (related_gid, waits_for_choice) = {
+                    let group = group_lock.recover();
+                    (group.gid(), group.waits_for_choice())
+                };
+                if visited.insert(related_gid) && !waits_for_choice {
                     let _ = group_lock.recover_mut().resume();
                 }
             }

@@ -177,6 +177,10 @@ impl App {
             // Pathweft PROG-15: whether it waits is the state the entry was saved in. The option is how it was added; one that was
             // added paused and started since would wait again after every start.
             restored_options.remove("pause");
+            if self.wait_for_choice_gids.contains(&GroupId::new(entry.gid)) {
+                restored_options.insert("pause-metadata".to_string(), "true".to_string());
+                restored_options.remove("select-file");
+            }
             for (name, value) in &proxy {
                 match value {
                     Some(value) => restored_options.insert((*name).to_string(), value.clone()),
@@ -236,7 +240,14 @@ impl App {
                         let resolved_bt_meta =
                             resolve_bt_session_metadata(&session_path, &entry.options, gid.value());
                         #[cfg(feature = "bittorrent")]
-                        if (entry.paused || entry.status == "paused")
+                        let wait_for_choice = matches!(resolved_bt_meta, Some(SavedBtMetadata::Here(_)))
+                            && man
+                                .find_group(gid)
+                                .is_some_and(|group| group.recover().options().pause_metadata);
+                        #[cfg(not(feature = "bittorrent"))]
+                        let wait_for_choice = false;
+                        #[cfg(feature = "bittorrent")]
+                        if (entry.paused || entry.status == "paused" || wait_for_choice)
                             && !entry.options.contains_key("aria2-rust-file-mappings")
                             && let Some(group) = man.find_group(gid)
                             && let Some(SavedBtMetadata::Here(meta)) = &resolved_bt_meta
@@ -283,9 +294,11 @@ impl App {
                                 None => {}
                             }
                             group.update_progress(entry.completed_length);
-                            group.set_total_length(entry.total_length);
+                            if entry.total_length > 0 || group.total_length() == 0 {
+                                group.set_total_length(entry.total_length);
+                            }
                         }
-                        if (entry.paused || entry.status == "paused")
+                        if (entry.paused || entry.status == "paused" || wait_for_choice)
                             && let Err(error) = self.request_man.pause_group(gid)
                         {
                             warn!(gid = %gid.value(), error = %error, "Failed to restore paused task state");
