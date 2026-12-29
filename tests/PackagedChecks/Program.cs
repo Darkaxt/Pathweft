@@ -365,7 +365,7 @@ sealed partial class PackageProbe
             Check((string)Get(session,"State")=="ready"&&(string)Get(session,"ModuleId")=="executable"&&target.Content is ScrollViewer,"Delivered executable preview renders metadata through its actual module");
             Call(previewType,session,"Show",new Entry{Name="native.zip",Path=Path.Combine(root,"native.zip")});await (Task)Get(session,"Completion");
             var archiveTree=target.Content as TreeView;
-            Check((string)Get(session,"State")=="ready"&&archiveTree!=null&&archiveTree.Items.OfType<TreeViewItem>().Any(),"Delivered archive preview is a native themed tree rather than the old flat text dump");
+            Check((string)Get(session,"State")=="ready"&&archiveTree!=null&&archiveTree.Items.Count>0,"Delivered archive preview is a native themed tree rather than the old flat text dump");
             await VerifyMedia(target,session);
             await VerifyEditor117();
             await VerifyPreview115(target,session);

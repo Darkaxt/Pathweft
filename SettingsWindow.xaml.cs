@@ -309,7 +309,7 @@ public partial class SettingsWindow : Window
 
     void BuildSwatches()
     {
-        var template = new ControlTemplate(typeof(System.Windows.Controls.Button));
+        var template = new System.Windows.Controls.ControlTemplate(typeof(System.Windows.Controls.Button));
         var grid = new FrameworkElementFactory(typeof(System.Windows.Controls.Grid));
         var ring = new FrameworkElementFactory(typeof(System.Windows.Controls.Border));
         ring.SetValue(System.Windows.Controls.Border.CornerRadiusProperty, new CornerRadius(11));
